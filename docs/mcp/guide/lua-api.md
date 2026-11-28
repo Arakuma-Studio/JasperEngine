@@ -3751,7 +3751,9 @@ makes a GameObject with one.
 ### 4.18 Other wrappers (partial)
 
 - `Points`: `addPoint(...)`, `updatePoint(i, ...)`, `removePoint(i)`, `clearPoints()`,
-  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`.
+  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`. `getPoint(i)` (0-based) gives a
+  copy (`PointData`: rw `position`, `color`, `size`, `rotation`, `textureRect`, `visible`): a change
+  goes back with `updatePoint(i, point)`; `PointData()` makes one for `addPoint`.
   `addSpriteFrame([id,] [name,] rect)` takes the rect in UV units (0..1), not pixels as
   `Sprite:addFrame` does; a rect outside them logs one warning per Points.
 - `LineRenderer` (Unity's LineRenderer, jasper://docs/lines-trails): the polyline:
