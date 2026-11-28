@@ -300,6 +300,17 @@ namespace jasperengine{
         std::map<int, Entity> getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const;
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
+        // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
+        // node's mesh (the loader lists them last first: submesh i of n is primitive n-1-i), that
+        // primitive's material name, and an FBX import's material slot (-1 without). False for a
+        // mesh no model load built or a model whose file is not loaded.
+        struct SubmeshSource {
+            int node = -1;
+            int primitive = -1;
+            std::string material;
+            int fbxSlot = -1;
+        };
+        bool getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const;
         bool hasCustomMeshParenting(Entity modelEntity, const ModelComponent& model) const;
 
         // Canonical form of a model path: the same file spelled in different ways maps to one key.

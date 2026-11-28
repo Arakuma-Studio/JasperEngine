@@ -3448,6 +3448,71 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
     return model.gltfModel->nodes[nodeIdx].name;
 }
 
+bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
+    out = SubmeshSource();
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
+    if (!mesh || submesh >= mesh->numSubmeshes || mesh->submeshes[submesh].sourcePrimitive < 0) {
+        return false;
+    }
+    // the model that built it: the GameObject itself, or the model a part belongs to (above it,
+    // unless the part was moved out)
+    auto owns = [&](const ModelComponent& model) {
+        auto has = [&](const std::map<int, Entity>& mapping) {
+            for (const auto& item : mapping)
+                if (item.second == meshEntity) return true;
+            return false;
+        };
+        return has(model.meshNodesMapping) || has(model.nodesIdMapping);
+    };
+    const ModelComponent* model = scene->findComponent<ModelComponent>(meshEntity);
+    for (Entity e = meshEntity; !model && e != NULL_ENTITY; ) {
+        const Transform* transform = scene->findComponent<Transform>(e);
+        e = transform ? transform->parent : NULL_ENTITY;
+        const ModelComponent* candidate = e != NULL_ENTITY ? scene->findComponent<ModelComponent>(e) : nullptr;
+        if (candidate && owns(*candidate)) model = candidate;
+    }
+    if (!model && scene->isComponentRegistered<ModelComponent>()) {
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size() && !model; i++)
+            if (owns(models->getComponentFromIndex(i))) model = &models->getComponentFromIndex(i);
+    }
+    if (!model) {
+        return false;
+    }
+    const Submesh& built = mesh->submeshes[submesh];
+    out.node = built.sourceNode;
+    out.primitive = built.sourcePrimitive;
+    if (model->gltfModel) {
+        const tinygltf::Model& gltf = *model->gltfModel;
+        if (!isValidGLTFIndex(built.sourceNode, gltf.nodes) || !isValidGLTFIndex(gltf.nodes[built.sourceNode].mesh, gltf.meshes)) {
+            return false;
+        }
+        const tinygltf::Mesh& gltfMesh = gltf.meshes[gltf.nodes[built.sourceNode].mesh];
+        if (!isValidGLTFIndex(built.sourcePrimitive, gltfMesh.primitives)) {
+            return false;
+        }
+        const tinygltf::Primitive& primitive = gltfMesh.primitives[built.sourcePrimitive];
+        if (isValidGLTFIndex(primitive.material, gltf.materials)) {
+            out.material = gltf.materials[primitive.material].name;
+        }
+        // an FBX import's slot (editor/util/GlbBuilder.cpp), and its material's name for an empty slot
+        if (primitive.extras.IsObject() && primitive.extras.Has("fbxMaterialSlot") && primitive.extras.Get("fbxMaterialSlot").IsNumber()) {
+            out.fbxSlot = primitive.extras.Get("fbxMaterialSlot").GetNumberAsInt();
+            if (out.material.empty() && primitive.extras.Has("fbxMaterial") && primitive.extras.Get("fbxMaterial").IsString()) {
+                out.material = primitive.extras.Get("fbxMaterial").Get<std::string>();
+            }
+        }
+        return true;
+    }
+    if (model->objModel) {
+        if (built.sourcePrimitive < static_cast<int>(model->objModel->materials.size())) {
+            out.material = model->objModel->materials[static_cast<size_t>(built.sourcePrimitive)].name;
+        }
+        return true;
+    }
+    return false;
+}
+
 std::map<int, Entity> MeshSystem::getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const {
     std::map<int, Entity> parents;
     for (const auto& node : model.meshNodesMapping) {
@@ -5999,6 +6064,8 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             mesh.submeshes[i].material = Material();
 
             mesh.submeshes[i].overrideFields = 0; // the slot may carry an edit from a past load
+            mesh.submeshes[i].sourceNode = nodeIdx;
+            mesh.submeshes[i].sourcePrimitive = static_cast<int>(p);
             mesh.submeshes[i].vertexCount = 0;
             mesh.submeshes[i].bakedLods.reset();
             mesh.submeshes[i].bakedLodRecipe = 0;
@@ -7032,6 +7099,8 @@ bool MeshSystem::loadOBJ(Entity entity, const std::string filename, bool asyncLo
 
         mesh.submeshes[i].overrideFields = 0;
         applyDefaultObjMaterial(mesh.submeshes[i]);
+        mesh.submeshes[i].sourceNode = -1;
+        mesh.submeshes[i].sourcePrimitive = static_cast<int>(i);
 
         if (!hasMaterials) {
             continue;

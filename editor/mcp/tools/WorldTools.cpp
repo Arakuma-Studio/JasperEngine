@@ -6198,6 +6198,23 @@ void createParticlesTool(const CallPtr& call) {
 
 // ================================================================== models
 
+// what each submesh of a model's mesh was built from, in submesh order (the file's primitives last first)
+Json submeshSourcesJson(Scene* scene, Entity meshEntity, unsigned int submeshes) {
+    Json sources = Json::array();
+    MeshSystem* meshSystem = scene->getSystem<MeshSystem>().get();
+    for (unsigned int s = 0; s < submeshes; s++) {
+        MeshSystem::SubmeshSource source;
+        if (!meshSystem || !meshSystem->getSubmeshSource(meshEntity, s, source)) {
+            sources.push_back(nullptr);
+            continue;
+        }
+        Json item = {{"primitive", source.primitive}, {"material", source.material}};
+        if (source.fbxSlot >= 0) item["fbx_slot"] = source.fbxSlot;
+        sources.push_back(item);
+    }
+    return sources;
+}
+
 Json modelInfoJson(const Target& target, Entity entity) {
     Scene* scene = target.engineScene();
     ModelComponent& model = scene->getComponent<ModelComponent>(entity);
@@ -6206,7 +6223,10 @@ Json modelInfoJson(const Target& target, Entity entity) {
         if (item.second != NULL_ENTITY && scene->isEntityCreated(item.second)) {
             Json m = entityJson(target, item.second);
             m["node"] = item.first;
-            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) m["submeshes"] = mesh->numSubmeshes;
+            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) {
+                m["submeshes"] = mesh->numSubmeshes;
+                m["submesh_sources"] = submeshSourcesJson(scene, item.second, mesh->numSubmeshes);
+            }
             meshes.push_back(m);
         }
     }
@@ -6215,6 +6235,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
             if (mesh->numSubmeshes > 0) {
                 Json m = entityJson(target, entity);
                 m["submeshes"] = mesh->numSubmeshes;
+                m["submesh_sources"] = submeshSourcesJson(scene, entity, mesh->numSubmeshes);
                 meshes.push_back(m);
             }
         }
