@@ -10760,7 +10760,7 @@ bool editor::Project::hasUnsavedPrefabs() const{
 }
 
 
-void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache){
+void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache, bool markModified){
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject) return;
 
@@ -10770,7 +10770,7 @@ void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropert
         Signature signature = sceneProject->scene->getSignature(entity);
         if (signature.test(sceneProject->scene->getComponentId<ScriptComponent>())) {
             ScriptComponent& scriptComponent = sceneProject->scene->getComponent<ScriptComponent>(entity);
-            updateScriptProperties(sceneProject, entity, scriptComponent.scripts, "", "", cache);
+            updateScriptProperties(sceneProject, entity, scriptComponent.scripts, "", "", cache, markModified);
         }
     }
 }
@@ -10800,7 +10800,7 @@ bool editor::Project::scriptEntryUsesFile(const ScriptEntry& entry, const fs::pa
 }
 
 bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
-                                             const std::string& inMemoryPath, ScriptPropertyCache* cache) {
+                                             const std::string& inMemoryPath, ScriptPropertyCache* cache, bool markModified) {
     bool hasChanges = false;
     const fs::path inMemoryFile = inMemoryContent.empty() ? fs::path() : fs::path(inMemoryPath).lexically_normal();
 
@@ -10840,7 +10840,7 @@ bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity 
         }
     }
 
-    if (hasChanges) {
+    if (hasChanges && markModified) {
         sceneProject->isModified = true;
     }
 
@@ -11099,7 +11099,8 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
         bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
 
         if (currentSceneProject.opened || (isInvolvedScene && currentSceneProject.scene)) {
-            updateAllScriptsProperties(currentSceneProject.id);
+            // the lists follow the scripts as at a load: not an edit, so no save of an unedited scene
+            updateAllScriptsProperties(currentSceneProject.id, nullptr, false);
 
             if (isInvolvedScene) {
                 warnPreservedNotInBuild(currentSceneProject);

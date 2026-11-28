@@ -67,3 +67,25 @@ async def test_scene_open_shows_current_fields(ed: Editor):
     scenes = (await ed.call("list_scenes"))["scenes"]
     opened = next(s for s in scenes if s["name"] == "Opened")
     ed.check_eq(opened["modified"], False, "the refresh at open is not an edit")
+
+
+async def test_external_field_change_is_no_edit_and_play_keeps_the_file(ed: Editor):
+    # a script that gained a field on disk is not an edit of the scenes using it: Play does not
+    # save them for it (#504)
+    scene = (await ed.call("create_scene", name="Kept"))["scene"]["id"]
+    entity = (await ed.call("create_entity", name="Keeper", type="box"))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name="Keeper", content=WITH_SPEED, entity=entity)
+    await ed.call("save_scene", path="Kept.scene")
+    scene_file = ed.project / "Kept.scene"
+    before = scene_file.read_bytes()
+
+    touch_write(ed.project / made["path"], WITH_JUMP)
+    await ed.call("editor_status")
+    listed = await ed.call("list_scripts", entity="Keeper")
+    ed.check_eq(names(listed["scripts"][0]), ["speed", "jump"], "the scene shows the script's new field")
+    scenes = (await ed.call("list_scenes"))["scenes"]
+    ed.check_eq(next(s for s in scenes if s["name"] == "Kept")["modified"], False, "the refresh is not an edit")
+
+    await ed.call("play", action="start", scene=scene)
+    await ed.call("play", action="stop")
+    ed.check(scene_file.read_bytes() == before, "Play left Kept.scene as it was saved")

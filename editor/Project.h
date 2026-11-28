@@ -3017,11 +3017,12 @@ namespace jasperengine::editor{
 
         // the declared properties of every script in the scene, from the saved files (one cache
         // for the pass when none is given)
-        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr);
+        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Returns true when a script property definition changed. inMemoryContent: the code being
-        // edited of the file at inMemoryPath. cache: shared by the calls of one pass
+        // edited of the file at inMemoryPath. cache: shared by the calls of one pass. markModified
+        // false: the lists only follow the script files (written with the next save, as a load does)
         bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
-                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr);
+                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Where a script entry's properties come from (absolute, normalised): the Lua file, or the
         // C++ header; empty when it names none
         std::filesystem::path scriptPropertyFile(const ScriptEntry& entry) const;

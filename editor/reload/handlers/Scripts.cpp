@@ -129,9 +129,13 @@ void reload::reloadScripts(Context& ctx, const std::vector<fs::path>& filesIn, b
 
                 std::vector<std::vector<std::string>> before;
                 for (const ScriptEntry& entry : scripts) before.push_back(propertyNames(entry));
-                if (project->updateScriptProperties(sceneProject, entity, scripts, "", "", &cache)) {
+                if (project->updateScriptProperties(sceneProject, entity, scripts, "", "", &cache, false)) {
+                    // a script edited on disk is not an edit of the scene (as at its load): the
+                    // lists are written with its next save, Play does not save it for them
+                    const bool wasModified = sceneProject->isModified;
                     PropertyCmd<std::vector<ScriptEntry>> refresh(project, sceneProject->id, entity, ComponentType::ScriptComponent, "scripts", scripts);
                     refresh.execute();
+                    sceneProject->isModified = wasModified;
                     for (size_t i = 0; i < scripts.size(); i++) {
                         std::vector<std::string> after = propertyNames(scripts[i]);
                         Json plus = Json::array(), minus = Json::array();
