@@ -671,10 +671,11 @@ by script: `cc:move(motion)` slides it at once (no gravity) and returns `Collisi
 capsule on Box2D's casts (at most 4 iterations a move). It climbs steps up to `stepOffset`
 (points), treats surfaces steeper than `slopeLimit` as walls (`isOnSteepSlope`), keeps
 `skinWidth` off colliders, sticks to the floor going down steps, is carried by the kinematic or
-dynamic body it stands on (`movingPlatforms`) and pushes dynamic bodies it walks into
+dynamic body it stands on (`movingPlatforms`: as far as the point under it moved in the step, along
+a turning platform's arc too) and pushes dynamic bodies it walks into
 (`pushBodies`: an impulse `pushStrength x dt` along the move; not what it stands on).
-- It has no Box2D body: ray casts, sensors and other controllers do not see it, and it does not
-  turn with a rotating platform. There is no `onControllerColliderHit` in 2D.
+- It has no Box2D body: ray casts, sensors and other controllers do not see it, and the capsule
+  stays upright on a rotating platform. There is no `onControllerColliderHit` in 2D.
 - It cannot share a GameObject with a Rigidbody 2D: Add Component and `add_component` refuse;
   one loaded with both does nothing and logs once.
 - Its layer, the 2D Layer Collision Matrix and `categoryBits`/`maskBits` filter what it hits.

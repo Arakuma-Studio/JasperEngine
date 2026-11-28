@@ -7,6 +7,7 @@
 // 60 Hz as the engine's fixed phase does (scripts' moves first, then the step).
 
 #include "Engine.h"
+#include "box2d/box2d.h"
 #include "Input.h"
 #include "LogCapture.h"
 #include "Scene.h"
@@ -255,6 +256,49 @@ TEST_F(CharacterController2DTest, MovingPlatform){
     EXPECT_TRUE(component(rider).isGrounded);
     EXPECT_EQ(component(rider).groundEntity, platform);
     EXPECT_NEAR(component(rider).groundVelocity.x, 1.0f * CharacterController2DM, 0.01f * CharacterController2DM);
+}
+
+// #439: the carry is the platform's real displacement over the step, so a rider keeps its place on
+// a platform that starts, stops and reverses (a script's simpleMove every step, as a game does),
+// and on a turning one, where a velocity times the step leaves the arc
+TEST_F(CharacterController2DTest, PlatformCarryKeepsTheRiderInPlace){
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(8.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector2(2.5f * CharacterController2DM, 1.1f * CharacterController2DM));
+    CharacterController2D cc(scene.get(), rider);
+    auto idle = [&](){ cc.simpleMove(Vector2(0.0f, 0.0f)); };
+    steps(30, idle);
+    ASSERT_TRUE(component(rider).isGrounded);
+    Rigidbody2D body(scene.get(), platform);
+
+    // where the rider is in the platform's frame (points)
+    auto local = [&](){
+        const b2Transform xf = b2Body_GetTransform(body.getComponent<Rigidbody2DComponent>().body);
+        const Vector2 p = position(rider);
+        const b2Vec2 l = b2InvTransformPoint(xf, {p.x / CharacterController2DM, p.y / CharacterController2DM});
+        return Vector2(l.x * CharacterController2DM, l.y * CharacterController2DM);
+    };
+    const Vector2 start = local();
+
+    // 1 m/s, waits of 0.5 s, back the other way
+    const float speeds[] = {1.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f};
+    for (float speed : speeds){
+        body.setLinearVelocity(Vector2(speed * CharacterController2DM, 0.0f));
+        steps(30, idle);
+    }
+    EXPECT_TRUE(component(rider).isGrounded);
+    EXPECT_NEAR(local().x, start.x, 0.002f * CharacterController2DM) << "drift on a platform that starts and stops";
+    EXPECT_NEAR(local().y, start.y, 0.002f * CharacterController2DM);
+
+    // a turn of 0.5 rad in 0.5 s about the platform's centre, 2.5 m from the rider; no moves of its
+    // own (its gravity would slide it down the tilted top)
+    body.setLinearVelocity(Vector2(0.0f, 0.0f));
+    body.setAngularVelocity(1.0f);
+    steps(30);
+    body.setAngularVelocity(0.0f);
+    steps(2);
+    EXPECT_TRUE(component(rider).isGrounded);
+    EXPECT_NEAR(local().x, start.x, 0.002f * CharacterController2DM) << "drift on a turning platform";
+    EXPECT_NEAR(local().y, start.y, 0.002f * CharacterController2DM);
 }
 
 TEST_F(CharacterController2DTest, PlatformDropsAway){

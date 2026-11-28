@@ -4491,6 +4491,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                                                                                   b2Joint_GetBodyB(joint.joint), pointsToMeterScale2D));
                 }
             }
+            // where the platforms the 2D controllers stand on are before the step
+            characters2D->preStep();
             steppingWorld2D = true;
             {
                 // what the PreSolve and filter callbacks destroy goes after the step
