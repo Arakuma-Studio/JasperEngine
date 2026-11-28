@@ -514,3 +514,27 @@ TEST_F(ScriptElementHtmlTest, AddStyleSheetTargetsPseudoElements){
     EXPECT_EQ(button.getStyle("padding-left"), "4px");
     lua("sheet, extra, bad = nil, nil, nil");
 }
+
+
+// #275: a geometry read lays the document out first when a change since its last update can move a box, as a browser
+// does. In the call that un-hid it, an element read 0 (its subtree still computed display: none) until the next frame.
+TEST_F(ScriptElementHtmlTest, GeometryReadAfterUnhidingLaysOut){
+    UIElement body = document->getBody();
+    UIElement button = document->getElementById("b");
+    ASSERT_TRUE(body.isValid() && button.isValid());
+    const float width = button.getOffsetWidth();
+    ASSERT_GT(width, 0.0f);
+
+    body.setStyle("display", "none");
+    update();
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), 0.0f);
+    body.setStyle("display", "");
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), width) << "read in the call that showed it";
+    EXPECT_FLOAT_EQ(button.getBoundingClientRect().width, width);
+
+    // a box that grows, read at once (from Lua too)
+    button.setStyle("padding-left", "40px");
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), width + 36.0f);
+    EXPECT_LUA("local el = doc:getElementById('b'); el.style.paddingLeft = '4px'; result = el.offsetWidth");
+    EXPECT_EQ(std::stof(luaString("result")), width);
+}
