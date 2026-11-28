@@ -105,4 +105,5 @@ local r = layer.usedRect
 print(layer.cellCount, grid.cellSize, grid.layout)
 ```
 
-Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
+Edits in one frame rebuild each touched chunk once. A Tilemap Collider 2D collides with the new cells
+from the next physics step, also when the cells change between frames. Edits in Play are not saved.

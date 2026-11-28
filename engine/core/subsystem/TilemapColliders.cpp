@@ -80,6 +80,32 @@ namespace {
         return colliders;
     }
 
+    // the chunks whose cells changed since the last update are dirty: the colliders follow the
+    // store itself, not the layer's frame update, so cells set between frames or earlier in the
+    // fixed step collide in that step (a clone of the store keeps its chunks' revisions)
+    void followCells(TileColliderState& state, const TileCells& cells){
+        if (state.seenStore == &cells && state.seenRevision == cells.getRevision()){
+            return;
+        }
+        for (auto it = state.seenChunks.begin(); it != state.seenChunks.end();){
+            if (!cells.chunk(it->first)){
+                state.dirty.insert(it->first);
+                it = state.seenChunks.erase(it);
+            }else{
+                ++it;
+            }
+        }
+        for (const auto& [coord, chunk] : cells.chunks()){
+            auto [seen, added] = state.seenChunks.try_emplace(coord, chunk.revision);
+            if (added || seen->second != chunk.revision){
+                seen->second = chunk.revision;
+                state.dirty.insert(coord);
+            }
+        }
+        state.seenStore = &cells;
+        state.seenRevision = cells.getRevision();
+    }
+
     void addWithin(ChunkCoord coord, int reach, std::vector<ChunkCoord>& out){
         for (int y = -reach; y <= reach; y++){
             for (int x = -reach; x <= reach; x++){
@@ -115,11 +141,17 @@ void tilemapcolliders::release(Scene* scene, Entity entity, TilemapCollider2DCom
 void tilemapcolliders::update(Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                               TilemapCollider2DComponent& collider, const TileGridSpec& grid,
                               const TilesetRuntime* tileset){
+    TileColliderState& state = colliderStateOf(collider);
     Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
     if (!body){
+        if (!state.warnedNoBody){
+            state.warnedNoBody = true;
+            Log::warn("Tilemap Collider 2D on '%s' has no Rigidbody 2D, so its tiles do not collide. Add a Rigidbody 2D (Body Type Static) to the GameObject.",
+                      scene->getEntityName(entity).c_str());
+        }
         return;
     }
-    TileColliderState& state = colliderStateOf(collider);
+    state.warnedNoBody = false;
     // a field of the collider (surface, geometry, source) changed: every chunk's colliders are
     // replaced; a layer-wide change (markAll) re-examines every chunk and replaces the ones whose
     // shapes differ, so the bodies resting on the others keep their contacts
@@ -136,6 +168,8 @@ void tilemapcolliders::update(Scene* scene, Entity entity, const TilemapLayerCom
                       std::clamp<int32_t>(collider.groupIndex, INT16_MIN, INT16_MAX));
         }
     }
+    const TileCells& cells = layer.cells.read();
+    followCells(state, cells);
     if (!state.allDirty && state.dirty.empty()){
         return;
     }
@@ -147,7 +181,6 @@ void tilemapcolliders::update(Scene* scene, Entity entity, const TilemapLayerCom
         return;
     }
 
-    const TileCells& cells = layer.cells.read();
     TileColliderSettings settings;
     settings.cells = &cells;
     settings.tileset = tileset && tileset->data ? tileset->data.get() : nullptr;
