@@ -3490,28 +3490,47 @@ void convertSpriteFrames(const CallPtr& call, Target& target, bool allUsers) {
 
 // S45 R35: slice / frames into the texture's Sprite Mode, the sprite showing one of its frames
 void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, bool created, const std::string& texture,
-                           const std::vector<SliceRect>& frames) {
+                           const std::vector<SliceRect>& frames, bool merge) {
     const Json& args = call->args();
     Scene* scene = target.engineScene();
     if (texture.empty()) {
         step.fail(call, "The sprite has no texture to hold the frames: pass texture.");
         return;
     }
+    const fs::path absolute = target.project->getAssetsPath() / texture;
     std::vector<SpriteFrameData> rects;
     for (const SliceRect& f : frames) rects.push_back({f.name, f.rect});
-    TextureSheetSettings sheet = sprite::sheetFromFrames(texture, rects);
-    int shown = intOr(args, "frame", 0);
-    if (has(args, "frame") && args["frame"].is_string()) {
+    // #547: frames cut from a texture that has frames join them (the ones other sprites show keep
+    // their indices); a slice is the whole sheet again, as the Slicer makes it
+    const sprite::TextureSheetInfo existing = sprite::textureSheetSettings(absolute);
+    const bool merging = merge && existing.source == sprite::TextureSheetInfo::Source::Meta && !existing.readOnly &&
+                         existing.settings.mode == TextureSpriteMode::MULTIPLE && !existing.settings.frames.empty();
+    sprite::SheetMerge merged;
+    if (merging) {
+        merged = sprite::mergeSheetFrames(existing.settings, rects, "frame_");
+    } else {
+        for (size_t i = 0; i < rects.size(); i++) {
+            if (rects[i].name.empty()) rects[i].name = "frame_" + std::to_string(i);
+        }
+        merged.sheet = sprite::sheetFromFrames(texture, rects);
+        for (size_t i = 0; i < merged.sheet.frames.size(); i++) merged.indices.push_back(static_cast<int>(i));
+    }
+    const TextureSheetSettings& sheet = merged.sheet;
+    int shown = merged.indices.empty() ? 0 : merged.indices[0];
+    if (has(args, "frame") && args["frame"].is_number()) {
+        // an index into this call's frames
+        const int picked = intOr(args, "frame", 0);
+        shown = picked >= 0 && picked < static_cast<int>(merged.indices.size()) ? merged.indices[static_cast<size_t>(picked)] : -1;
+    } else if (has(args, "frame") && args["frame"].is_string()) {
         shown = -1;
         for (size_t i = 0; i < sheet.frames.size(); i++) {
             if (sheet.frames[i].name == args["frame"].get<std::string>()) shown = static_cast<int>(i);
         }
     }
     if (sheet.frames.empty() || shown < 0 || shown >= static_cast<int>(sheet.frames.size())) {
-        step.fail(call, sheet.frames.empty() ? std::string("The slice gave no frames.") : "frame is not one of the " + std::to_string(sheet.frames.size()) + " frames.");
+        step.fail(call, sheet.frames.empty() ? std::string("The slice gave no frames.") : "frame is not one of the " + std::to_string(merged.indices.size()) + " frames.");
         return;
     }
-    const fs::path absolute = target.project->getAssetsPath() / texture;
     Command* meta = new SetAssetMetaCmd(target.project, target.project->normalizeToProjectRelative(absolute), sprite::kSpriteSheetKey,
                                         sprite::sheetSettingsToYaml(sheet));
     CommandHistory* projectHistory = target.project->getProjectCommandHistory();
@@ -3582,11 +3601,15 @@ void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, 
         Rect r = sheet.frames[i].rect;
         list.push_back({{"index", i}, {"name", sheet.frames[i].name}, {"rect", rectJson(r)}});
     }
-    call->ok("Wrote " + std::to_string(sheet.frames.size()) + " frame(s) to " + texture + "'s Sprite Mode; Sprite \"" + scene->getEntityName(target.entity) +
-             "\" shows frame " + std::to_string(shown) + ".",
-             Json{{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
-                  {"sheet", McpValues::assetPathToJson(target.project, texture)}, {"frame", shown},
-                  {"next", "The frames are the texture's now (every sprite of it can use them); inline: true keeps them in the sprite instead."}});
+    const std::string written = merging ? "Added " + std::to_string(merged.added) + " and re-cut " + std::to_string(merged.changed) + " of " +
+                                              std::to_string(sheet.frames.size()) + " frame(s) in "
+                                        : "Wrote " + std::to_string(sheet.frames.size()) + " frame(s) to ";
+    Json data = {{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
+                 {"sheet", McpValues::assetPathToJson(target.project, texture)}, {"frame", shown},
+                 {"next", merging ? "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."
+                                  : "The frames are the texture's now (every sprite of it can use them); inline: true keeps them in the sprite instead."}};
+    if (merging) data["frame_indices"] = merged.indices;
+    call->ok(written + texture + "'s Sprite Mode; Sprite \"" + scene->getEntityName(target.entity) + "\" shows frame " + std::to_string(shown) + ".", data);
 }
 
 void setSpriteFramesTool(const CallPtr& call) {
@@ -3695,7 +3718,8 @@ void setSpriteFramesTool(const CallPtr& call) {
         }
         for (const Json& item : args["frames"]) {
             SliceRect slice;
-            slice.name = stringOr(item, "name", "frame_" + std::to_string(frames.size()));
+            // unnamed: "frame_<i>", or the first free one of the texture's (sliceIntoTextureSheet)
+            slice.name = stringOr(item, "name", "");
             if (!has(item, "rect") || !parseRect(item["rect"], slice.rect)) {
                 delete multi;
                 failWith("frames: each item needs rect [x, y, width, height] in pixels from the image's top-left.");
@@ -3715,8 +3739,11 @@ void setSpriteFramesTool(const CallPtr& call) {
     // sprite show a frame of it; inline: true keeps the frames in the sprite
     if (framesGiven && !boolOr(args, "inline", false)) {
         delete multi;
-        sliceIntoTextureSheet(call, target, step, created, stored, frames);
+        sliceIntoTextureSheet(call, target, step, created, stored, frames, !has(args, "slice"));
         return;
+    }
+    for (size_t i = 0; i < frames.size(); i++) {
+        if (frames[i].name.empty()) frames[i].name = "frame_" + std::to_string(i);
     }
     if (framesGiven) {
         for (unsigned i = static_cast<unsigned>(frames.size()); i < sprite->numFramesRect; i++) {
