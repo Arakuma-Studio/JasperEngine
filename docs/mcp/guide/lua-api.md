@@ -2296,7 +2296,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 
 | Member | Kind |
 |---|---|
-| `color` | rw `Vector4` (sRGB) |
+| `color` | rw `Vector4` (sRGB): submesh 0's base colour; a custom or library shader's main colour `@property` (`main`, else `baseColor`) |
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |

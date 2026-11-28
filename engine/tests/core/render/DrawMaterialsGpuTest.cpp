@@ -14,7 +14,9 @@
 //   ShaderVariantGpu: @require vertexnormals feeds a_normal without the v_normal varying
 //     (F13, AC13);
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
-//     (F12, AC12).
+//     (F12, AC12);
+//   ShaderVariantGpu.MeshColourReachesTheShadersMainColour: Mesh.color writes a shader's main
+//     colour @property (#358).
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -445,6 +447,78 @@ TEST_F(TextureReadyGpu, ReadyAfterLoad){
     ASSERT_NE(texture.getRender(), nullptr);
     EXPECT_TRUE(texture.isReady());
     texture.destroy();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/TintMain: a colour marked main times the vertex colour; shaders/NoColour: no colour
+    // to write and no read of the material's base colour (#358)
+    bool readMeshColour(const std::string& path, std::string& content){
+        if (path == "shaders/TintMain.vert" || path == "shaders/NoColour.vert"){
+            content = drawLibrarySource("library/surface.vert");
+            return !content.empty();
+        }
+        const bool tint = path == "shaders/TintMain.frag";
+        if (tint || path == "shaders/NoColour.frag"){
+            content = std::string("#version 450\n// @shader mesh\n// @require color\n// @state blend=opaque\n") +
+                      (tint ? "// @property tint color (1, 1, 1, 1) \"Tint\" main\n" : "// @property glow color (1, 1, 1, 1)\n") +
+                      "uniform u_fs_customParams { vec4 " + (tint ? "tint" : "glow") + "; } customParams;\n"
+                      "in vec4 v_color;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(customParams." + (tint ? "tint" : "glow") + " * v_color); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #358: Mesh.color writes the main colour of a library or project shader (which never read the
+// material's base colour, so the colour did nothing), and a shader with none says so once
+TEST_F(ShaderVariantGpu, MeshColourReachesTheShadersMainColour){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readMeshColour);
+    ShaderManifests::clearForks();
+    Primitive unlit(&scene);
+    unlit.createPlane(1.5f, 1.5f);
+    unlit.setPosition(-2.0f, 0.0f, 0.0f);
+    Material material = unlit.getMaterial();
+    material.shader = "library:unlit";
+    unlit.setMaterial(material);
+    Primitive tinted(&scene);
+    tinted.createPlane(1.5f, 1.5f);
+    tinted.setPosition(2.0f, 0.0f, 0.0f);
+    material = tinted.getMaterial();
+    material.shader = "shaders/TintMain";
+    tinted.setMaterial(material);
+    Primitive plain(&scene);
+    plain.createPlane(1.5f, 1.5f);
+    plain.setPosition(0.0f, 0.0f, 2.0f);
+    material = plain.getMaterial();
+    material.shader = "shaders/NoColour";
+    plain.setMaterial(material);
+    camera.setPosition(0.0f, 8.0f, 0.01f);
+    ASSERT_TRUE(settle());
+
+    LogCapture log;
+    unlit.setColor(1.0f, 0.0f, 0.0f);
+    tinted.setColor(0.0f, 1.0f, 0.0f);
+    plain.setColor(0.0f, 0.0f, 1.0f);
+    plain.setColor(0.0f, 0.0f, 1.0f);
+    ASSERT_TRUE(settle());
+    const DrawPixel red = at(Vector3(-2.0f, 0.0f, 0.0f));
+    EXPECT_GT(red.r, 200);
+    EXPECT_LT(red.g, 40) << "library:unlit kept its white base colour";
+    const DrawPixel green = at(Vector3(2.0f, 0.0f, 0.0f));
+    EXPECT_GT(green.g, 200);
+    EXPECT_LT(green.r, 40) << "the main colour was not written";
+    EXPECT_NEAR(unlit.getColor().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(tinted.getColor().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(tinted.getColor().x, 0.0f, 1e-4f);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Mesh color: shader 'shaders/NoColour'"), 1u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Mesh color"), 1u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

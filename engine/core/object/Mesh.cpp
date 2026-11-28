@@ -13,6 +13,8 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/MeshSystem.h"
 #include "shader/ShaderManifest.h"
+#include "shader/ShaderUniforms.h"
+#include "render/ShaderRender.h"
 #include "component/VertexAnimatorComponent.h"
 #include "animation/VertexAnimatorRuntime.h"
 
@@ -23,6 +25,7 @@
 #include <cfloat>
 #include <cmath>
 #include <functional>
+#include <set>
 
 using namespace jasperengine;
 
@@ -467,10 +470,51 @@ std::string Mesh::getNormalTexture(unsigned int submesh) const{
     return path.empty() ? texture.getId() : path;
 }
 
+namespace {
+
+    // the main colour @property of the shader a submesh draws with: "" for none (the built-in
+    // Lit, a fork without a manifest, a shader reading the material's base colour)
+    std::string mainColorOf(Scene* scene, const MeshComponent& mesh, const Submesh& submesh){
+        const std::string& shader = RenderSystem::getSubmeshShader(mesh, submesh, scene->getDefaultCustomShader(ShaderType::MESH));
+        if (shader.empty())
+            return std::string();
+        std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
+        const ShaderManifestProperty* main = (manifest && manifest->present) ? manifest->getMainColor() : nullptr;
+        return main ? main->member : std::string();
+    }
+
+    // a shader with a manifest, no main colour and no read of the material's base colour
+    // (includes/base_color_fs.glsl) shows no Mesh colour: said once per shader
+    void warnColorNotShown(Scene* scene, const MeshComponent& mesh, const Submesh& submesh){
+        const std::string& shader = RenderSystem::getSubmeshShader(mesh, submesh, scene->getDefaultCustomShader(ShaderType::MESH));
+        if (shader.empty() || !submesh.shader)
+            return;
+        std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
+        if (!manifest || !manifest->present || submesh.shader->shaderData.getUniformBlockIndexByName("u_fs_pbrParams") != -1)
+            return;
+        static std::set<std::string> warned;
+        const std::string base = ShaderReference::getBase(shader);
+        if (warned.insert(base).second){
+            Log::warn("Mesh color: shader '%s' has no main colour (a color @property marked main, or one named baseColor) and does not read "
+                      "the material's base colour, so the colour does not show; give it one, or set its property (setShaderParam)", base.c_str());
+        }
+    }
+
+}
+
 void Mesh::setColor(Vector4 color){
     const Vector4 linear = Color::sRGBToLinear(color);
     for (const MeshTarget& target : getTargetMeshes()){
-        submeshAt(*target.mesh, 0).material.baseColorFactor = linear;
+        Submesh& submesh = submeshAt(*target.mesh, 0);
+        // a custom or library shader's own colour, as setTexture writes its main texture
+        const std::string main = mainColorOf(scene, *target.mesh, submesh);
+        if (!main.empty()){
+            if (ShaderUniforms::set(submesh.material.shaderParams, main, linear))
+                target.mesh->needUpdateShaderUniforms = true;
+        }else{
+            submesh.material.baseColorFactor = linear;
+            warnColorNotShown(scene, *target.mesh, submesh);
+        }
     }
 }
 
@@ -488,7 +532,14 @@ void Mesh::setAlpha(const float alpha){
 }
 
 Vector4 Mesh::getColor() const{
-    return Color::linearTosRGB(submeshAt(*getFirstMesh().mesh, 0).material.baseColorFactor);
+    const MeshTarget target = getFirstMesh();
+    const Submesh& submesh = submeshAt(*target.mesh, 0);
+    const std::string main = mainColorOf(scene, *target.mesh, submesh);
+    if (!main.empty()){
+        const std::string& shader = RenderSystem::getSubmeshShader(*target.mesh, submesh, scene->getDefaultCustomShader(ShaderType::MESH));
+        return Color::linearTosRGB(ShaderLibraryValues::getParam(submesh.material.shaderParams, shader, main));
+    }
+    return Color::linearTosRGB(submesh.material.baseColorFactor);
 }
 
 float Mesh::getAlpha() const{

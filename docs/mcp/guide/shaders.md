@@ -530,6 +530,9 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   `blendDstAlpha`, `blendOp`, `blendOpAlpha`.
 - `// @texture <uniform> <default> main`: the texture `Mesh:setTexture` writes (else the first
   `@texture`).
+- `// @property <member> color <default> main`: the colour `Mesh.color` / `Mesh:setColor` writes
+  (else a colour property named `baseColor`). A shader with neither and no read of the
+  material's base colour (`includes/base_color_fs.glsl`) shows no Mesh colour: a warning says so.
 - `// @depth` with `<name>_depth.vert` / `<name>_depth.frag` beside a fork: its own depth
   program, which shadows, the depth pre-pass and SSAO draw with (a missing one is the library's
   generic `surface_depth`); a mesh's `customDepthShader` wins. Forking a library shader with
