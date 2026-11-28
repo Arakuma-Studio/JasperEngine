@@ -5856,8 +5856,14 @@ bool applyParticleOverrides(const Json& args, ParticleSettings& s, std::string& 
     if (has(args, "rate")) s.rate = std::max(0, intOr(args, "rate", 10));
     s.loop = boolOr(args, "loop", s.loop);
     if (has(args, "life") && !readRange(args["life"], s.life)) { error = "life is seconds: a number or [min, max]."; return false; }
+    const Vector2 presetSize = s.size;
     if (has(args, "size") && !readRange(args["size"], s.size)) { error = "size is a number or [min, max]."; return false; }
     if (has(args, "size_over_life") && !McpValues::parseVector2(args["size_over_life"], s.sizeOverLife)) { error = "size_over_life is [from, to]."; return false; }
+    // the size over life is absolute (it overrides the start size): a size given without one
+    // scales the preset's with it, so the particles take the size asked for and keep the shape
+    const float presetMid = (presetSize.x + presetSize.y) * 0.5f;
+    if (has(args, "size") && !has(args, "size_over_life") && s.sizeOverLife.x >= 0.0f && presetMid > 0.0f)
+        s.sizeOverLife = s.sizeOverLife * ((s.size.x + s.size.y) * 0.5f / presetMid);
     if (has(args, "alpha_over_life") && !McpValues::parseVector2(args["alpha_over_life"], s.alphaOverLife)) { error = "alpha_over_life is [from, to] (0-1)."; return false; }
     if (has(args, "velocity") && !readMinMax3(args["velocity"], s.minVelocity, s.maxVelocity, error, "velocity")) return false;
     if (has(args, "acceleration") && !readMinMax3(args["acceleration"], s.minAcceleration, s.maxAcceleration, error, "acceleration")) return false;
