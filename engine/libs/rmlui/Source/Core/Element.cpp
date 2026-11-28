@@ -3408,6 +3408,7 @@ Element* Element::ClosestStackingContextContainer()
 
 void Element::DirtyDefinition(DirtyNodes dirty_nodes)
 {
+	ElementStyle::CountStyleChange();
 	switch (dirty_nodes)
 	{
 	case DirtyNodes::Self: dirty_definition = true; break;
