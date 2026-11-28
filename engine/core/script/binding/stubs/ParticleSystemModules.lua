@@ -46,6 +46,7 @@
 ---@field useUnscaledTime boolean
 ---@field stopAction string
 ---@field emitterVelocityMode string
+---@field cullingMode string
 ---@field randomSeed integer
 ---@field startSizeX MinMaxCurve|number|{min: number, max: number}
 ---@field startSizeXMultiplier number

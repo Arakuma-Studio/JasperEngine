@@ -184,7 +184,8 @@ end)
 ```
 
 Unity's module access works on the effect (inline: the GameObject's own; an asset: copied inline
-first, said once): `ps.main.startSpeed = 4` (a number, `MinMaxCurve`, `{min, max}`),
+first, said once): `ps.main.startSpeed = 4` (any curve value: a number, `MinMaxCurve`, `{min = 2, max = 5}`),
+`ps.main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate`,
 `ps.emission.rateOverTime`, `ps.shape.radius`, `ps.noise.enabled = true`; Unity's names map
 (`startLifetime`, `startRotation` in radians as in Unity, `...Multiplier` suffixes,
 `emission:getBurst(i)` / `setBurst(i, {time, count, cycles, interval, probability})` /
