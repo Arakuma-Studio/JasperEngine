@@ -3213,19 +3213,20 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
     const std::vector<tinygltf::Node>& nodes = model.gltfModel->nodes;
     // the name a GameObject of node `idx` was given (buildGLTFNodeHierarchy names a nameless node)
     auto namesNode = [&](int idx, Entity entity) {
-        const std::string& name = scene->getEntityName(entity);
+        const std::string name = scene->getEntityName(entity);
         return name == nodes[idx].name || (nodes[idx].name.empty() && name == "Node " + std::to_string(idx));
     };
 
     // the node hierarchy holds every node (its bone and mesh mappings point into it); a generated
-    // skeleton only its bones
+    // skeleton only its bones. A saved GameObject that is gone (a scene the factories rebuilt) keeps
+    // its entry: the load makes what it needs, as before.
     const bool hierarchy = !model.nodesIdMapping.empty();
-    const std::map<int, Entity>& saved = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
-    bool unchanged = true;
-    for (const auto& [idx, entity] : saved) {
-        if (!isValidGLTFIndex(idx, nodes) || !namesNode(idx, entity)) {
+    const std::map<int, Entity> saved = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+    // a hierarchy saved one GameObject per node: a node past them is new
+    bool unchanged = !hierarchy || saved.size() >= nodes.size();
+    for (auto it = saved.begin(); unchanged && it != saved.end(); ++it) {
+        if (scene->isEntityCreated(it->second) && (!isValidGLTFIndex(it->first, nodes) || !namesNode(it->first, it->second))) {
             unchanged = false;
-            break;
         }
     }
     if (unchanged) {
@@ -3235,9 +3236,11 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
     // Same index and name first, then the name alone, then the index for a GameObject the user
     // renamed; a GameObject no node takes is left out of the mappings
     std::map<int, Entity> paired;
-    std::vector<std::pair<int, Entity>> rest;
+    std::vector<std::pair<int, Entity>> rest, gone;
     for (const auto& [idx, entity] : saved) {
-        if (isValidGLTFIndex(idx, nodes) && namesNode(idx, entity)) {
+        if (!scene->isEntityCreated(entity)) {
+            gone.emplace_back(idx, entity);
+        } else if (isValidGLTFIndex(idx, nodes) && namesNode(idx, entity)) {
             paired[idx] = entity;
         } else {
             rest.emplace_back(idx, entity);
@@ -3250,6 +3253,7 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
         }
     }
     std::vector<std::pair<int, Entity>> unnamed;
+    bool moved = false;
     for (const auto& [idx, entity] : rest) {
         auto found = byName.find(scene->getEntityName(entity));
         int target = -1;
@@ -3260,6 +3264,7 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
         }
         if (target >= 0) {
             paired[target] = entity;
+            moved = moved || target != idx;
         } else {
             unnamed.emplace_back(idx, entity);
         }
@@ -3272,18 +3277,21 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
             lost++;
         }
     }
+    for (const auto& [idx, entity] : gone) {
+        if (!paired.count(idx)) paired[idx] = entity;
+    }
 
     std::unordered_map<Entity, int> indexOf;
     for (const auto& [idx, entity] : paired) {
         indexOf[entity] = idx;
     }
     auto rekey = [&](std::map<int, Entity>& mapping) {
-        std::map<int, Entity> moved;
+        std::map<int, Entity> rekeyed;
         for (const auto& [idx, entity] : mapping) {
             auto found = indexOf.find(entity);
-            if (found != indexOf.end()) moved[found->second] = entity;
+            if (found != indexOf.end()) rekeyed[found->second] = entity;
         }
-        mapping.swap(moved);
+        mapping.swap(rekeyed);
     };
     if (hierarchy) {
         model.nodesIdMapping = paired;
@@ -3302,8 +3310,9 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
     std::string firstMissing;
     for (const tinygltf::Skin& skin : model.gltfModel->skins) {
         for (int joint : skin.joints) {
-            const bool mapped = (hierarchy ? model.nodesIdMapping.count(joint) : model.bonesIdMapping.count(joint)) != 0;
-            if (!mapped && isValidGLTFIndex(joint, nodes)) {
+            const std::map<int, Entity>& mapping = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+            auto mapped = mapping.find(joint);
+            if (isValidGLTFIndex(joint, nodes) && (mapped == mapping.end() || !scene->isEntityCreated(mapped->second))) {
                 if (missingJoints++ == 0) firstMissing = nodes[joint].name;
             }
         }
@@ -3313,7 +3322,7 @@ void MeshSystem::remapNodesByName(ModelComponent& model) {
                    "%zu joint%s (first: \"%s\") have no GameObject; load the model again to rebuild its bones",
                    model.filename.c_str(), lost, lost == 1 ? "" : "s", missingJoints, missingJoints == 1 ? "" : "s",
                    firstMissing.c_str());
-    } else {
+    } else if (moved) {
         Log::warn("Model %s: its nodes moved since the scene was saved: paired its GameObjects again by name", model.filename.c_str());
     }
 }
