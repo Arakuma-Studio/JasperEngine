@@ -31,11 +31,13 @@
 #include "window/ProjectWindow.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <map>
 #include <set>
 #include <thread>
+#include <tuple>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -84,6 +86,14 @@ bool modelArg(const CallPtr& call, const std::string& given, std::string& assetP
     }
     file = file.lexically_normal();
     assetPath = project->normalizeToAssetsRelative(file).generic_string();
+    std::string extension = file.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (project->isInsideAssetsPath(file) && extension == ".obj") {
+        // an .obj loads as it is (no cook, no import settings): saving the file reloads it
+        call->fail(w4::projectRelative(project, file) + " is an OBJ model: OBJ files are not cooked and have no import settings; "
+                   "a change to the file on disk reloads it by itself.");
+        return false;
+    }
     if (!project->isInsideAssetsPath(file) || !isModelSource(assetPath)) {
         call->fail(w4::projectRelative(project, file) + " is not a model in the assets directory (gltf, glb, fbx).");
         return false;
@@ -496,6 +506,11 @@ void reimportModelsTool(const CallPtr& call) {
 
 // ---------------------------------------------------------------- check_render_budgets
 
+// the budget of a mobile or web scene whose project sets none (#593): about what a mid-range phone
+// draws at 60 fps with headroom for UI and post-processing
+constexpr long long kDefaultMobileTriangles = 300000;
+constexpr long long kDefaultMobileDrawCalls = 150;
+
 struct SceneGeometry {
     struct Model {
         long long triangles = 0;
@@ -503,10 +518,26 @@ struct SceneGeometry {
         int objects = 0;
     };
     long long triangles = 0;
-    long long drawCalls = 0;
+    long long drawCalls = 0;            // with the draws GPU Instancing merges counted once
+    long long drawCallsSeparate = 0;    // every submesh of every object its own draw
     uint64_t otherMeshBytes = 0;
     std::map<std::string, Model> models;    // asset-relative
 };
+
+// What the renderer's automatic instancing groups a submesh's draws by (S55: pipeline, material,
+// mesh; RenderSystem::buildVisibleQueue): its shader, the material's textures and base colour,
+// and its buffers
+using InstanceKey = std::tuple<const void*, const void*, const void*, const void*, float, float, float, float, uint32_t, uint32_t>;
+
+bool instanceKey(const MeshComponent& mesh, const Submesh& submesh, InstanceKey& key) {
+    // the submesh's instancing variants: loaded only while GPU Instancing is on and it can batch
+    if (!mesh.allowGpuInstancing || !submesh.batch || !submesh.batch->render.isBatchVariant()) return false;
+    const Material& m = submesh.material;
+    key = {submesh.shader.get(), m.baseColorTexture.peekRender(), m.normalTexture.peekRender(), m.metallicRoughnessTexture.peekRender(),
+           m.baseColorFactor.x, m.baseColorFactor.y, m.baseColorFactor.z, m.baseColorFactor.w,
+           submesh.render.getVertexBufferId(), submesh.render.getIndexBufferId()};
+    return true;
+}
 
 // The scene's geometry at LOD 0 with every object drawn: an upper bound of its main view
 SceneGeometry measureScene(Project* project, SceneProject* sceneProject) {
@@ -528,21 +559,30 @@ SceneGeometry measureScene(Project* project, SceneProject* sceneProject) {
             for (const auto& node : model.meshNodesMapping) owner[node.second] = path;
         }
     }
+    // the instanced draws already counted: one per group of like submeshes
+    std::set<InstanceKey> instancedGroups;
     auto meshes = scene->getComponentArray<MeshComponent>();
     for (size_t i = 0; i < meshes->size(); i++) {
         const MeshComponent& mesh = meshes->getComponentFromIndex(i);
         const Entity entity = meshes->getEntity(i);
         long long copies = 1;
-        if (const InstancedMeshComponent* instanced = scene->findComponent<InstancedMeshComponent>(entity))
-            copies = std::max<long long>(1, (long long)instanced->instances.size());
-        long long triangles = 0, draws = 0;
+        const InstancedMeshComponent* instancedMesh = scene->findComponent<InstancedMeshComponent>(entity);
+        if (instancedMesh) copies = std::max<long long>(1, (long long)instancedMesh->instances.size());
+        long long triangles = 0, draws = 0, separate = 0;
         for (unsigned int s = 0; s < mesh.numSubmeshes; s++) {
             const Submesh& submesh = mesh.submeshes[s];
             if (submesh.primitiveType == PrimitiveType::TRIANGLES) triangles += (long long)submesh.vertexCount / 3;
-            draws++;
+            separate++;
+            InstanceKey key;
+            if (!instancedMesh && instanceKey(mesh, submesh, key)) {
+                if (instancedGroups.insert(key).second) draws++;
+            } else {
+                draws++;
+            }
         }
         out.triangles += triangles * copies;
         out.drawCalls += draws;
+        out.drawCallsSeparate += separate;
         auto it = owner.find(entity);
         if (it != owner.end()) {
             SceneGeometry::Model& model = out.models[it->second];
@@ -575,8 +615,15 @@ void checkRenderBudgetsTool(const CallPtr& call) {
             call->fail(error);
             return;
         }
-        const RenderBudget budget = project->getModelSettings().renderBudgets[(size_t)family];
+        RenderBudget budget = project->getModelSettings().renderBudgets[(size_t)family];
         const std::string platformName = modelFamilyName(family);
+        // phones (and the web, which phones open too) get a starting budget when the project sets
+        // none: a mid-range phone's draws and triangles a frame
+        const bool defaultBudget = budget.empty() && family != ModelFamily::Desktop;
+        if (defaultBudget) {
+            budget.triangles = kDefaultMobileTriangles;
+            budget.drawCalls = kDefaultMobileDrawCalls;
+        }
         if (budget.empty()) {
             call->fail("No render budget for " + platformName + ": set one with set_project_settings (quality.render_budgets." + platformName +
                        ".triangles, .draw_calls, .mesh_memory_mb, .download_mb).",
@@ -593,7 +640,7 @@ void checkRenderBudgetsTool(const CallPtr& call) {
         for (const std::string& path : paths) queue.request(path, family, ModelCookQueue::Selected);
         JobPtr job = call->ctx().jobs().create("render-budget", "Check " + scene->name + " against the " + platformName + " budget");
         const std::string sceneName = scene->name;
-        finishWhenCooked(job, paths, {family}, [project, geometry, paths, family, budget, sceneName, platformName](const JobPtr& job) {
+        finishWhenCooked(job, paths, {family}, [project, geometry, paths, family, budget, defaultBudget, sceneName, platformName](const JobPtr& job) {
             using Offender = BudgetOffender;
             std::vector<Offender> offenders;
             uint64_t memory = geometry->otherMeshBytes, download = 0;
@@ -645,18 +692,23 @@ void checkRenderBudgetsTool(const CallPtr& call) {
             Json budgetJson = {{"triangles", budget.triangles}, {"draw_calls", budget.drawCalls}, {"mesh_memory_mb", budget.meshMemoryMB},
                                {"download_mb", budget.downloadMB}};
             Json result = {{"ok", violations.empty()}, {"scene", sceneName}, {"platform", platformName},
-                           {"measured", "the scene's geometry at LOD 0 with every object drawn: an upper bound of its main view"},
-                           {"values", {{"triangles", geometry->triangles}, {"draw_calls", geometry->drawCalls}, {"mesh_memory_mb", memoryMB},
+                           {"measured", "the scene's geometry at LOD 0 with every object drawn: an upper bound of its main view; "
+                                        "draw_calls counts each GPU Instancing group of the loaded meshes once"},
+                           {"values", {{"triangles", geometry->triangles}, {"draw_calls", geometry->drawCalls},
+                                       {"draw_calls_without_instancing", geometry->drawCallsSeparate}, {"mesh_memory_mb", memoryMB},
                                        {"download_mb", downloadMB}}},
-                           {"budgets", budgetJson}, {"violations", violations}, {"offenders", offendersJson}};
-            char values[200];
-            std::snprintf(values, sizeof(values), "triangles %lld, draw_calls %lld, mesh memory %.2f MB, download %.2f MB",
-                          geometry->triangles, geometry->drawCalls, memoryMB, downloadMB);
+                           {"budgets", budgetJson}, {"budget_source", defaultBudget ? "default" : "project"},
+                           {"violations", violations}, {"offenders", offendersJson}};
+            char values[240];
+            std::snprintf(values, sizeof(values), "triangles %lld, draw_calls %lld (%lld without instancing), mesh memory %.2f MB, download %.2f MB",
+                          geometry->triangles, geometry->drawCalls, geometry->drawCallsSeparate, memoryMB, downloadMB);
+            const std::string source = defaultBudget ? " Budget: the default " + platformName + " one (set quality.render_budgets." + platformName +
+                                                       ".* to your own)." : std::string();
             if (violations.empty()) {
-                job->succeed("OK " + sceneName + " on " + platformName + ": " + values + " (within the budget).", result);
+                job->succeed("OK " + sceneName + " on " + platformName + ": " + values + " (within the budget)." + source, result);
             } else {
                 result["next"] = {{"tool", "inspect_models"}, {"arguments", {{"scene", sceneName}, {"platform", platformName}, {"sort_by", "triangles"}}}};
-                job->fail("FAIL " + sceneName + " on " + platformName + ": " + over + ". Top: " + top + ".", result);
+                job->fail("FAIL " + sceneName + " on " + platformName + ": " + over + ". Top: " + top + "." + source, result);
             }
         });
         replyWhenJobDone(call, job, true, 300.0, [](const McpJob& finished) {
@@ -746,7 +798,8 @@ void editor::mcp::registerMeshTools(McpRegistry& registry) {
         tool.name = "check_render_budgets";
         tool.title = "Check Render Budgets";
         tool.description = "A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its "
-                           "geometry and cooks). Over budget is an error listing the offenders (exit 1 from jasperengine-editor call).";
+                           "geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders "
+                           "(exit 1 from jasperengine-editor call).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"platform", withDefault(platform, "desktop")}
