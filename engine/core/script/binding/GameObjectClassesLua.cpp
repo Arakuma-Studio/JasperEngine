@@ -3433,8 +3433,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
+        // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
-        // Unity's Flip X and SpriteRenderer.size (world units; an axis at 0 follows width/height)
         .addProperty("flipX", &Sprite::isFlipX, &Sprite::setFlipX)
         .addProperty("size", &Sprite::getQuadSize, &Sprite::setQuadSize)
         .addProperty("textureScaleFactor", &Sprite::getTextureScaleFactor, &Sprite::setTextureScaleFactor)
