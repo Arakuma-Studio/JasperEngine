@@ -129,8 +129,10 @@ window badges queued, cooking and failed textures.
   included); single-threaded web builds transcode on the main thread, everything while the scenes
   load, then in 4 ms slices of each frame (UASTC in bands of 32 block rows, ETC1S a level at a
   time).
-- **Fallbacks**: a desktop GPU without a cooked BC format gets it decoded on the CPU (bcdec);
-  the web transcodes to the first format its browser samples: ETC1S colour to ETC2 > BC1/BC3,
+- **Fallbacks**: a desktop GPU without a cooked BC format gets it decoded on the CPU (bcdec),
+  and an Android GPU without ASTC or ETC2 (an emulator, a sideloaded install) the same way
+  (astcenc's decompressor, linked into Android players, and the engine's ETC2 / EAC decoder), as
+  is every texture a CPU reader takes from a cook (the HTML UI's images); the web transcodes to the first format its browser samples: ETC1S colour to ETC2 > BC1/BC3,
   UASTC colour to ASTC 4x4 > BC7 > ETC2 > BC3/BC1, normal maps to BC5 > EAC RG11 > ASTC 4x4
   (UASTC) > RG8, single channel to BC4 > EAC R11 > ASTC 4x4 (UASTC) > R8, HDR to BC6H > RGB9E5 >
   RGBA16F, then uncompressed (every WebGL2 device with ASTC or BPTC has ETC2 or S3TC too, so ETC1S
