@@ -3798,9 +3798,62 @@ const std::string& RenderSystem::getSubmeshShader(const MeshComponent& mesh, con
     return sceneMeshShader;
 }
 
+namespace {
+
+    bool namesShaderTexture(const std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform){
+        return std::any_of(textures.begin(), textures.end(), [&uniform](const auto& entry){ return entry.first == uniform; });
+    }
+
+    // the base colour texture an override names, else the material's
+    const Texture& baseColorSource(const MeshComponent& mesh, const Submesh& submesh){
+        for (const ShaderPropertyOverrides* overrides : {&submesh.propertyOverrides.get(), &mesh.propertyOverrides.get()}){
+            for (const auto& [uniform, texture] : overrides->textures){
+                if (uniform == "baseColorTexture")
+                    return texture;
+            }
+        }
+        return submesh.material.baseColorTexture;
+    }
+
+}
+
+std::string RenderSystem::getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh){
+    const ShaderManifest* manifest = submesh.manifest.get();
+    if (!manifest || !manifest->present || !submesh.shader)
+        return std::string();
+    const ShaderManifestTexture* main = manifest->getMainTexture();
+    if (!main || !main->feature.empty() ||
+            main->getDefault(ShaderReference::getEnabledFeatures(submesh.material.shader, submesh.material.shaderFeatures)) != ShaderTextureDefault::WHITE)
+        return std::string();
+    if (submesh.shader->shaderData.getTextureIndexByName("u_baseColorTexture").first != -1)
+        return std::string();
+    if (namesShaderTexture(submesh.material.shaderTextures, main->uniform) ||
+            namesShaderTexture(submesh.propertyOverrides->textures, main->uniform) || namesShaderTexture(mesh.propertyOverrides->textures, main->uniform))
+        return std::string();
+    return main->uniform;
+}
+
+bool RenderSystem::baseColorMainTextureStale(const MeshComponent& mesh, Submesh& submesh){
+    const std::string main = getBaseColorMainTexture(mesh, submesh);
+    const Texture* wanted = (!main.empty() && !baseColorSource(mesh, submesh).empty()) ? &baseColorSource(mesh, submesh) : nullptr;
+    const SubmeshOverrideTextures* made = submesh.overrideTextures.editIfSet();
+    const Texture* bound = nullptr;
+    if (made && made->hasShaderTextures && !main.empty()){
+        for (const auto& entry : made->shaderTextures){
+            if (entry.first == main)
+                bound = &entry.second;
+        }
+    }
+    if (!wanted || !bound)
+        return wanted != bound;
+    return !(*wanted == *bound);
+}
+
 void RenderSystem::resolveOverrideTextures(const MeshComponent& mesh, Submesh& submesh){
     submesh.overrideTextures.reset();
-    if (mesh.propertyOverrides->textures.empty() && submesh.propertyOverrides->textures.empty())
+    const std::string baseColorMain = getBaseColorMainTexture(mesh, submesh);
+    const bool fromBaseColor = !baseColorMain.empty() && !baseColorSource(mesh, submesh).empty();
+    if (mesh.propertyOverrides->textures.empty() && submesh.propertyOverrides->textures.empty() && !fromBaseColor)
         return;
     SubmeshOverrideTextures& made = submesh.overrideTextures.edit();
     std::vector<std::pair<std::string, Texture>> textures = submesh.material.shaderTextures;
@@ -3820,6 +3873,10 @@ void RenderSystem::resolveOverrideTextures(const MeshComponent& mesh, Submesh& s
                 textures.push_back({uniform, texture});
             made.hasShaderTextures = true;
         }
+    }
+    if (fromBaseColor){
+        textures.push_back({baseColorMain, baseColorSource(mesh, submesh)});
+        made.hasShaderTextures = true;
     }
     if (made.hasShaderTextures)
         made.shaderTextures = std::move(textures);
@@ -19702,6 +19759,10 @@ void RenderSystem::update(double dt){
                             if (mesh.submeshes[s].hasNormalMap != !mesh.submeshes[s].material.normalTexture.empty()){
                                 mesh.needReload = true;
                             }
+                        }
+                        // its unset main @texture binds the base colour texture made at the load
+                        if (mesh.loaded && baseColorMainTextureStale(mesh, mesh.submeshes[s])){
+                            mesh.needReload = true;
                         }
                     }else if (terrain){
                         // a terrain keeps its own checks (its layers' above): a reload, which also

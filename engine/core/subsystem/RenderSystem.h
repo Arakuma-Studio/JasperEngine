@@ -4237,7 +4237,15 @@ namespace jasperengine{
 		// Property Overrides (S94 F7). The textures a submesh draws with, made at load: its
 		// material's shader textures with the overrides' over them (the Mesh's, then the
 		// submesh's), and the built-in Lit's overridden base colour texture
+		// A library or custom shader's main @texture (a white base map) that neither the material
+		// nor an override sets takes the material's base colour texture (#47: a model's own
+		// texture after switching it to a library shader): that uniform, "" when it does not
+		// apply (a shader reading the base colour texture itself, includes/base_color_fs.glsl)
 		static void resolveOverrideTextures(const MeshComponent& mesh, Submesh& submesh);
+		static std::string getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh);
+		// the base colour texture a loaded submesh's main @texture binds is not the one it would
+		// now (one set, changed or cleared since the load: a reload binds it)
+		static bool baseColorMainTextureStale(const MeshComponent& mesh, Submesh& submesh);
 		static std::vector<std::pair<std::string, Texture>>& drawnShaderTextures(Submesh& submesh);
 		static Texture* drawnBaseColor(Submesh& submesh);
 		// the material the built-in Lit's block is written from: the submesh's, or (an override

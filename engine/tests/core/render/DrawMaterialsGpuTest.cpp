@@ -522,4 +522,39 @@ TEST_F(ShaderVariantGpu, MeshColourReachesTheShadersMainColour){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// #47: a model's texture is its material's base colour texture; switched to a library shader,
+// whose main @texture (u_baseTexture) nothing sets, it keeps drawing that texture, one changed
+// after the load too; a texture set on the shader's slot wins
+TEST_F(ShaderVariantGpu, LibraryShaderMainTextureTakesTheBaseColourTexture){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    plane.createPlane(6.0f, 6.0f);
+    plane.setReceiveLights(false);
+    Material material = plane.getMaterial();
+    material.baseColorTexture = solidTexture("p47-red", 255, 0, 0);
+    material.shader = "library:unlit";
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    DrawPixel pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.r, 200);
+    EXPECT_LT(pixel.g, 40) << "library:unlit drew its white default, not the model's texture";
+
+    material = plane.getMaterial();
+    material.baseColorTexture = solidTexture("p47-blue", 0, 0, 255);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.b, 200);
+    EXPECT_LT(pixel.r, 40) << "the base colour texture changed after the load";
+
+    material = plane.getMaterial();
+    material.shaderTextures.push_back({"u_baseTexture", solidTexture("p47-green", 0, 255, 0)});
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.g, 200);
+    EXPECT_LT(pixel.b, 40) << "the shader's own texture wins";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace DrawMaterialsGpuTest_cpp

@@ -29,7 +29,10 @@ The engine ships ready-made shaders, referenced as `library:<name>`. Pick one in
 material's **Shader** row (mesh shaders, per submesh) or in the component's custom shader
 (UI, Points, Sky); from Lua set `material.shader = "library:toon"` (and
 `material:setShaderParam`, `setShaderTexture`, `setShaderFeature`), from MCP `list_shaders`
-describes them. Unset parameters and textures take the defaults listed here.
+describes them. Unset parameters and textures take the defaults listed here, but a mesh
+shader's main texture (`@texture ... main`, else its first; a white default) left unset draws
+the material's Base Colour texture: a textured model switched to a library shader keeps its
+texture.
 
 `ui` shaders are for the component UI (Image, Text, Polygon). HTML/CSS UI documents (UI
 Document component) draw with their own shaders; their GPU effects are a library of their own,

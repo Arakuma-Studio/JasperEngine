@@ -72,6 +72,7 @@ async def test_scene_stores_no_absolute_path(ed: Editor):
     (models / "bumpy_box.gltf").write_text(embedded_model())
     made = await ed.call("create_scene", name="Models", type="3D", path=SCENE)
     scene = made["scene"]["id"]
+    S["scene"] = scene
     await ed.call("set_model", scene=scene, create={"name": "Box"}, path="assets/models/bumpy_box.gltf")
     await ed.call("save_scene", scene=scene)
     texture = await normal_texture(ed, scene, "Box")
@@ -94,6 +95,24 @@ async def test_scene_stores_no_absolute_path(ed: Editor):
     await ed.call("save_scene", scene=scene)
     # the reference: the scene as saved, drawn by the editor that saved it
     S["shot"], S["size"] = await shot(ed, scene, "saved")
+
+
+async def test_embedded_image_assigned_to_a_shader_slot(ed: Editor):
+    """#47: a model's embedded image (as get_entity names it) goes into a library shader's slot,
+    as a string or as {"id": ...}; one whose model is not in the project is refused"""
+    scene = S["scene"]
+    part = await drawn_by(ed, scene, "Box")
+    slot = "submeshes[0].material.shaderTextures.u_baseTexture"
+    await ed.call("set_properties", scene=scene, entity=part,
+                  values={"mesh": {"submeshes[0].material.shader": "library:unlit", slot: S["id"]}})
+    got = await ed.call("get_entity", scene=scene, entity=part, components=["mesh"], properties=["submeshes[0].material.shaderTextures"],
+                        detail="values")
+    ed.check(S["id"] in json.dumps(got), f"the slot holds the model's image: {got}")
+    await ed.call("set_properties", scene=scene, entity=part, values={"mesh": {slot: {"id": S["id"], "min_filter": "nearest"}}})
+    await ed.check_error("set_properties", scene=scene, entity=part,
+                         values={"mesh": {slot: "models/missing.gltf|gltf-image|0|s0"}}, contains="is not in the project")
+    await ed.call("undo")
+    await ed.call("undo")
 
 
 async def test_moved_project_loads_the_model_textures(ed: Editor):
