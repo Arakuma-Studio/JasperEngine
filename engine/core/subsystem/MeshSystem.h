@@ -171,6 +171,13 @@ namespace jasperengine{
         bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
+        // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
+        // by name, so a re-export that reorders the nodes keeps every joint on its bone; a node
+        // change the saved GameObjects cannot cover is logged as an error
+        void remapNodesByName(ModelComponent& model);
+        // The same reload gives the saved bones the file's joint slot, inverse bind and bind pose;
+        // a bone still at its saved bind pose moves to the file's
+        void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
         TextureFilter convertFilter(int filter);
