@@ -1775,6 +1775,11 @@ void focusWindowTool(const CallPtr& call) {
         call->fail("title_designer: only for window \"title_designer\".");
         return;
     }
+    // a docked panel has no close here: the call used to answer "Focused" and leave it open
+    if (args.value("close", false) && window != "preferences") {
+        call->fail("close: only for window \"preferences\" (the docked panels stay open).");
+        return;
+    }
 
     if (window == "game") {
         ctx.gameWindow()->requestFocus();
@@ -2386,7 +2391,7 @@ void registerViewTools(McpRegistry& registry) {
         tool.title = "Set Scene View Camera";
         tool.description =
             "Aim the editor's Scene view camera (not a game camera; no undo). 3D: position, target, orbit (yaw/pitch "
-            "degrees around the target), distance; 2D/UI: center, zoom. No arguments: reads.";
+            "degrees added to the view around the target, +pitch up), distance; 2D/UI: center, zoom. No arguments: reads.";
         tool.inputSchema = object({
             {"scene", viewScene},
             {"position", vec3("")},

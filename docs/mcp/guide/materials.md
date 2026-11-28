@@ -14,7 +14,7 @@ preset:
 
 ```
 update_material path="materials/car.material" values={"pbr": {"clearcoat": {"enabled": true, "factor": 1, "roughness": 0.05}}}
-set_properties entity="Car" component="MeshComponent" properties={"submeshes[0].material.pbr.clearcoat.enabled": true}
+set_properties entity="Car" values={"mesh": {"submeshes[0].material.pbr.clearcoat.enabled": true}}
 create_material path="materials/glass.material" values={"pbr": {"transmission": {"enabled": true, "factor": 1}, "volume": {"enabled": true, "thickness": 0.1}, "specular": {"enabled": true, "ior": 1.5}}}
 ```
 
@@ -46,7 +46,7 @@ What Lit does with a mesh's vertex colours, `pbr.vertexColor` (Inspector: Vertex
 
 ```
 update_material path="materials/rock.material" values={"pbr": {"vertexColor": {"use": "masks", "r": "roughness_replace", "g": "emission"}}}
-set_properties entity="Rock" component="MeshComponent" properties={"submeshes[0].material.pbr.vertexColor.use": "off"}
+set_properties entity="Rock" values={"mesh": {"submeshes[0].material.pbr.vertexColor.use": "off"}}
 ```
 
 - `use`: `tint` (default: RGB multiplies the albedo, A the opacity while `alphaOpacity` is true),
