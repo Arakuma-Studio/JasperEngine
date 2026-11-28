@@ -28,7 +28,6 @@
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/CreatePrefabVariantAssetCmd.h"
 #include "command/type/DeleteEntityCmd.h"
-#include "command/type/EntityNameCmd.h"
 #include "command/type/ImportPrefabCmd.h"
 #include "command/type/PrefabOverrideCmd.h"
 #include "command/type/PrefabOverridesCmd.h"
@@ -957,14 +956,24 @@ void instantiatePrefabTool(const CallPtr& call) {
         call->fail("position must be [x,y,z].");
         return;
     }
+    Quaternion rotation;
+    const bool hasRotation = args.contains("rotation") && !args["rotation"].is_null();
+    std::string rotationError;
+    if (hasRotation && !McpValues::parseQuaternion(args["rotation"], rotation, &rotationError)) {
+        call->fail("rotation: " + (rotationError.empty() ? std::string("a quaternion [x,y,z,w] or {\"euler\": [x,y,z]} in degrees.") : rotationError));
+        return;
+    }
     const std::string name = args.value("name", std::string());
 
     CommandHistory* history = CommandHandle::get(sceneId);
-    const size_t mark = history->mark();
     const uint64_t since = Out::lastLogId();
     ImportPrefabCmd* command = new ImportPrefabCmd(project, sceneId, relative, parent, true);
     command->setQuiet(true);
     if (hasPosition) command->setDropPosition(position, false);
+    if (hasRotation) command->setDropRotation(rotation);
+    // numbered like create_entity's name when a sibling has it: a re-run batch makes "Door 2",
+    // never a second "Door" that paths would not tell apart
+    if (!name.empty()) command->setRootName(name);
     if (args.value("nest_in_parent_prefab", false)) command->setAddToParentPrefab(true);
     if (!runCommand(history, command)) {
         const std::string why = problemsSince(since);
@@ -973,10 +982,6 @@ void instantiatePrefabTool(const CallPtr& call) {
     }
     const Entity root = command->getRootEntity();
     const size_t members = command->getImportedEntities().size();
-    if (!name.empty() && root != NULL_ENTITY) {
-        runCommand(history, new EntityNameCmd(project, sceneId, root, name));
-        history->groupSince(mark);
-    }
     if (root != NULL_ENTITY) project->setSelectedEntity(sceneId, root);
 
     Json data = {
@@ -2080,6 +2085,7 @@ void registerPrefabTools(McpRegistry& registry) {
             {"scene", sceneRef()},
             {"parent", entityRef()},
             {"position", vec3("Local position.")},
+            {"rotation", quat()},
             {"name", string("")},
             {"nest_in_parent_prefab", withDefault(boolean(""), false)}
         }, {"prefab"});
