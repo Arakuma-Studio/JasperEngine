@@ -1393,7 +1393,13 @@ void Mesh::clearInstances(){
 }
 
 void Mesh::setEnabled(bool enabled){
+    // a model's meshes are its parts': its own mesh draws nothing
     getComponent<MeshComponent>().enabled = enabled;
+    markChanged<MeshComponent>();
+    for (const MeshTarget& target : getTargetMeshes()){
+        target.mesh->enabled = enabled;
+        scene->markChanged<MeshComponent>(target.entity);
+    }
 }
 
 bool Mesh::isEnabled() const{

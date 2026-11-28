@@ -81,6 +81,20 @@ TEST(ModelParts, MeshLevelSettersReachEveryPart) {
     EXPECT_EQ(m.model.getLodBias(), 3.0f);  // the first part
 }
 
+TEST(ModelParts, EnabledReachesEveryPart) {
+    // #101: Mesh.enabled on an imported model hid nothing, its meshes being the parts'
+    PartsModel m;
+    m.model.setEnabled(false);
+    EXPECT_FALSE(m.mesh(m.model.getEntity()).enabled);
+    EXPECT_FALSE(m.mesh(m.body).enabled);
+    EXPECT_FALSE(m.mesh(m.eyes).enabled);
+    EXPECT_FALSE(m.model.isEnabled());
+    m.model.setEnabled(true);
+    EXPECT_TRUE(m.mesh(m.body).enabled);
+    EXPECT_TRUE(m.mesh(m.eyes).enabled);
+    EXPECT_TRUE(m.model.isEnabled());
+}
+
 TEST(ModelParts, UnindexedSubmeshCallsActOnEachPartsFirstSubmesh) {
     PartsModel m;
     const Vector4 before = m.mesh(m.body).submeshes[1].material.baseColorFactor;
