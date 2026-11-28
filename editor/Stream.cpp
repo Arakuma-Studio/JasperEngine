@@ -6549,6 +6549,9 @@ YAML::Node editor::Stream::encodeMaterial(const Material& material, bool embedTe
     if (material.stochasticBlendSharpness != defaults.stochasticBlendSharpness) node["stochasticBlendSharpness"] = YamlNumbers::text(finiteOr(material.stochasticBlendSharpness));
     if (material.stochasticContrast != defaults.stochasticContrast) node["stochasticContrast"] = YamlNumbers::text(finiteOr(material.stochasticContrast));
     if (material.stochasticRotation != defaults.stochasticRotation) node["stochasticRotation"] = YamlNumbers::text(finiteOr(material.stochasticRotation));
+    // Tiling and Offset, the same way
+    if (material.uvScale != defaults.uvScale) node["uvScale"] = encodeVector2(material.uvScale);
+    if (material.uvOffset != defaults.uvOffset) node["uvOffset"] = encodeVector2(material.uvOffset);
 
     // Phase 2, the same way: stencil, colour write and the extra pass when set
     encodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
@@ -6720,6 +6723,8 @@ Material editor::Stream::decodeMaterial(const YAML::Node& node, const Material* 
     material.stochasticBlendSharpness = decodeFinite(node["stochasticBlendSharpness"], defaults.stochasticBlendSharpness);
     material.stochasticContrast = decodeFinite(node["stochasticContrast"], defaults.stochasticContrast);
     material.stochasticRotation = decodeFinite(node["stochasticRotation"], defaults.stochasticRotation);
+    material.uvScale = node["uvScale"] ? decodeVector2(node["uvScale"]) : defaults.uvScale;
+    material.uvOffset = node["uvOffset"] ? decodeVector2(node["uvOffset"]) : defaults.uvOffset;
     decodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
     material.extraPass = decodeMaterialPass(node["extraPass"]);
     material.emissiveStrength = std::max(decodeFinite(node["emissiveStrength"], 1.0f), 0.0f);

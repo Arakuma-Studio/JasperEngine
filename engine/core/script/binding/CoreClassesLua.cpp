@@ -4027,6 +4027,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("emissiveFactor", &Material::emissiveFactor, &Material::emissiveFactor)
         // Stochastic Tiling of the built-in Lit's maps (no repetition); the four values shape it
         .addProperty("stochasticTiling", &Material::stochasticTiling, &Material::stochasticTiling)
+        // Tiling and Offset of the maps (copy-then-set, as the others)
+        .addProperty("uvScale", &Material::uvScale, &Material::uvScale)
+        .addProperty("uvOffset", &Material::uvOffset, &Material::uvOffset)
         .addProperty("stochasticCellSize", &Material::stochasticCellSize, &Material::stochasticCellSize)
         .addProperty("stochasticBlendSharpness", &Material::stochasticBlendSharpness, &Material::stochasticBlendSharpness)
         .addProperty("stochasticContrast", &Material::stochasticContrast, &Material::stochasticContrast)

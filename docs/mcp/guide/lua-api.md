@@ -2369,7 +2369,8 @@ template works). A walk of the scene's meshes: load once, not every frame.
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture` (a `Texture` assigned is copied:
 `m.emissiveTexture = m.baseColorTexture`), `lighting`
 (`MaterialLighting.*`: the stages evaluating the object's lights; set it on the copy
-`getMaterial(i)` returns, then `setMaterial(i, m)`), `stochasticTiling` (Stochastic Tiling of
+`getMaterial(i)` returns, then `setMaterial(i, m)`), `uvScale` and `uvOffset` (`Vector2`:
+Tiling and Offset of the maps; a tiled mesh does not batch), `stochasticTiling` (Stochastic Tiling of
 the built-in Lit's maps) with `stochasticCellSize`, `stochasticBlendSharpness`, `stochasticContrast`
 and `stochasticRotation` (see the shaders guide). Shader library (same copy-then-set rule):
 `shader` (`""` built-in Lit, `"library:<name>"`, or a fork), `blendMode`

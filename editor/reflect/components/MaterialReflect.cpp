@@ -244,6 +244,10 @@ namespace {
         JE_FIELD(Material, stochasticBlendSharpness),
         JE_FIELD(Material, stochasticContrast),
         JE_FIELD(Material, stochasticRotation),
+        // Tiling and Offset: away from the defaults the submesh draws through its texture rect
+        // (MeshSystem::usesTextureRect turns it on)
+        JE_FIELD(Material, uvScale, .label = "Tiling"),
+        JE_FIELD(Material, uvOffset, .label = "Offset"),
         JE_FIELD(Material, lighting, .enumDesc = &enums::kMaterialLighting, .updateFlags = kMeshReload),
         // the UV set of each texture: written by the model import
         JE_FIELD(Material, baseColorTexCoord, .flags = NotListed | Hidden),

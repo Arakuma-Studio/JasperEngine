@@ -74,6 +74,8 @@ bool editor::addMaterialChangeCommands(MultiPropertyCmd& multi, Project* project
     field("stochasticBlendSharpness", from.stochasticBlendSharpness, to.stochasticBlendSharpness);
     field("stochasticContrast", from.stochasticContrast, to.stochasticContrast);
     field("stochasticRotation", from.stochasticRotation, to.stochasticRotation);
+    field("uvScale", from.uvScale, to.uvScale);
+    field("uvOffset", from.uvOffset, to.uvOffset);
     field("baseColorTexture", from.baseColorTexture, to.baseColorTexture);
     field("emissiveTexture", from.emissiveTexture, to.emissiveTexture);
     field("metallicRoughnessTexture", from.metallicRoughnessTexture, to.metallicRoughnessTexture);

@@ -88,6 +88,8 @@ namespace jasperengine{
         SubmeshOverride_ShaderPalettes           = 1ull << 34,
         // the submesh's Property Overrides (S94 F7): a model file never sets them
         SubmeshOverride_PropertyOverrides        = 1ull << 35,
+        // material.uvScale and uvOffset (Tiling and Offset, #592)
+        SubmeshOverride_UvTransform              = 1ull << 36,
 
         SubmeshOverride_ShaderLibrary = SubmeshOverride_Shader | SubmeshOverride_ShaderParams |
                                         SubmeshOverride_ShaderTextures | SubmeshOverride_ShaderFeatures |
