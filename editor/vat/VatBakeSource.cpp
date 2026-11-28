@@ -970,10 +970,8 @@ bool VatPoser::begin(VatBakeTarget& bakeTarget, const std::vector<std::string>& 
                 if (binding.mesh == entity) joints = binding.joints;
             }
         }
-        std::vector<Matrix4> restSkin;
-        cpuskin::computeSkinMatrices(scene, entity, restSkin, nullptr);
+        cpuskin::computeSkinMatrices(scene, entity, renderer.restSkin, nullptr);
         rendererJoints.push_back(joints);
-        restSkins.push_back(restSkin);
         renderers.push_back(std::move(renderer));
         rendererEntities.push_back(entity);
     }
@@ -1151,7 +1149,7 @@ int VatPoser::estimatedBones(const std::set<Entity>& animated) const{
         const Matrix4 toRest = renderer.restToRoot.inverse();
         for (int joint : joints){
             const std::vector<Entity>& entities = rendererJoints[index];
-            const std::vector<Matrix4>& skins = restSkins[index];
+            const std::vector<Matrix4>& skins = renderer.restSkin;
             if (joint < 0 || (size_t)joint >= entities.size() || (size_t)joint >= skins.size() || entities[(size_t)joint] == NULL_ENTITY){
                 total++;
                 continue;

@@ -157,7 +157,10 @@ but at rest (see [Troubleshooting](#troubleshooting)).
   exact, and sockets come for free. It works for skinned characters and rigid hierarchies, where
   each moving part becomes a bone with its vertices at weight 1. Bones-mode bones live in the
   texture, not the 128-bone skinning array, so a destruction with hundreds of pieces fits (up to
-  65,535).
+  65,535). The rest mesh is the character as it stands, even when its bind space is scaled (a
+  Mixamo FBX through Blender: a centimetre mesh under a 0.01 armature), and each bone stores its
+  motion from there, so the GPU's blend between two frames follows the motion. An older bake of such
+  a source kept the scaled bind space and can come apart between frames: rebake it.
 - **Auto** (default) bakes Bones when skinning and rigid parts explain every vertex within the
   tolerance, and Vertices otherwise. The report says why ("morph targets move vertices up to 4.1
   mm beyond what the bones explain"). Non-uniform scale or shear on a bone also picks Vertices
