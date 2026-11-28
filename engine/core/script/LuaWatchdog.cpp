@@ -15,6 +15,7 @@ using namespace jasperengine;
 namespace {
 
     std::atomic<uint64_t> interruptStalledMs{0};
+    std::atomic<uint64_t> interruptCall{0};
     std::atomic<bool> interruptRaised{false};
 
     // "player.lua:12 update"
@@ -34,6 +35,9 @@ namespace {
 
     void interruptHook(lua_State* L, lua_Debug*) {
         lua_sethook(L, nullptr, 0, 0);
+        // armed for a Lua call that returned before its next instruction (it was in C): the
+        // call running now is another script's, which did not run past the limit
+        if (diag::watchdog::luaCallNumber() != interruptCall.load(std::memory_order_acquire)) return;
         char where[128];
         describe(L, where, sizeof(where));
         interruptRaised.store(true, std::memory_order_release);
@@ -58,10 +62,11 @@ void LuaWatchdog::attach() {
         lua_State* L = LuaBinding::getLuaState();
         if (L && canHook(L)) lua_sethook(L, locateHook, LUA_MASKCOUNT, 1);
     };
-    hooks.interrupt = [](uint64_t stalledMs) {
+    hooks.interrupt = [](uint64_t ranMs, uint64_t call) {
         lua_State* L = LuaBinding::getLuaState();
         if (!L || !canHook(L)) return;
-        interruptStalledMs.store(stalledMs);
+        interruptStalledMs.store(ranMs);
+        interruptCall.store(call, std::memory_order_release);
         lua_sethook(L, interruptHook, LUA_MASKCOUNT, 1);
     };
     diag::watchdog::setLuaHooks(std::move(hooks));
