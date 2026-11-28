@@ -147,6 +147,32 @@ async def test_shader_fork_error_reported(ed: Editor):
     ed.check(not [p for p in repaired.get("problems", []) if p.get("path") == rel], "the compiler error clears after repair")
 
 
+async def test_shader_fork_property_removed_in_one_write(ed: Editor):
+    """#533: an edit dropping a @property row and its member together is checked against the
+    manifest of the edited file, not the one cached from the previous version."""
+    entity = (await ed.call("create_entity", name="ManifestPickup", type="cube"))["entity_id"]
+    await ed.call("set_properties", entity=entity, values={"mesh": {"submeshes[0].material.shader": "library:unlit"}})
+    fork = await ed.call("fork_shader", entity=entity, source="library:unlit", name="ManifestFork")
+    rel = fork["frag_path"]
+    path = ed.project / rel
+    original = path.read_text()
+    row = '// @property baseColor color (1, 1, 1, 1) "Base colour"\n'
+    member = "    vec4 baseColor;\n"
+    ed.check(row in original and member in original, "fixture has the baseColor row and member")
+    added = original.replace(row, row + '// @property pickupK float 1 "K"\n', 1).replace(member, member + "    float pickupK;\n", 1)
+    touch_write(path, added)
+    report = external(await status_call(ed))
+    ed.check(report is not None and rel in report["changed"], "the added property is picked up")
+    ed.check(not [p for p in report.get("problems", []) if p.get("path") == rel], f"adding a property reloads: {report!r}")
+    touch_write(path, original)
+    report = external(await status_call(ed))
+    ed.check(report is not None and rel in report["changed"], "the removal is picked up")
+    problems = [p for p in report.get("problems", []) if p.get("path") == rel]
+    ed.check(not problems, f"the row and member removed in one write reload: {problems!r}")
+    uniforms = await ed.call("get_shader_uniforms", entity=entity)
+    ed.check("pickupK" not in str(uniforms), f"the removed property is gone from the material: {uniforms!r}")
+
+
 async def test_added_removed_and_ignored_files(ed: Editor):
     extra = ed.project / "scripts/new-folder/Added.lua"
     touch_write(extra, "return {}\n")
