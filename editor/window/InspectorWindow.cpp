@@ -9651,7 +9651,11 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     propertyRow(RowPropertyType::Float, cpType, "textureScaleFactor", "Texture Scale", sceneProject, entities, settingsTexScale);
     // S94 F29: mirrored about the pivot
     propertyRow(RowPropertyType::Bool, cpType, "flipX", "Flip X", sceneProject, entities, RowSettings());
-    propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "flipY", "Flip Y", "automaticFlipY", "Automatic Flip Y", sceneProject, entities);
+    // #371: Unity's Flip Y, against the camera's orientation (the row below, set from the camera)
+    RowSettings settingsFlipY;
+    settingsFlipY.help = "Draws the image upside down. Follows Texture Flip Y's camera orientation while it is Automatic.";
+    propertyRow(RowPropertyType::Bool, cpType, "mirrorY", "Flip Y", sceneProject, entities, settingsFlipY);
+    propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "flipY", "Texture Flip Y", "automaticFlipY", "Automatic Flip Y", sceneProject, entities);
     propertyRow(RowPropertyType::FloatPositive, cpType, "pixelsPerUnit", "Pixels Per Unit", sceneProject, entities, settingsPpu);
     propertyRow(RowPropertyType::Enum, cpType, "pixelRotation", "Pixel Rotation", sceneProject, entities, settingsPixelRotation);
     // S52: the point Custom Axis sorting measures (Sorting Layer and Order in Layer are the Mesh

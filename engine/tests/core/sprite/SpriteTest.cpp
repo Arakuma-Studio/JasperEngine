@@ -210,4 +210,84 @@ TEST(SpriteTest, FlipXMirrorsAboutThePivot){
     EXPECT_NEAR(columns[1] - columns[0], 0.25f, 1e-5f);
 }
 
+// #414: an inline-frame Sprite's frame and frameName read the frame it draws (they read the sheet
+// fields, always 0 and "" for it)
+TEST(SpriteTest, InlineFrameReadsBackTheFrameShown){
+    SpriteScene s;
+    s.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    s.sprite->addFrame("left", 0.0f, 0.0f, 8.0f, 8.0f);
+    s.sprite->addFrame("right", 8.0f, 0.0f, 8.0f, 4.0f);
+    s.sprite->setFrame(1);
+    EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+    EXPECT_EQ(s.sprite->getFrameName(), "right");
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+    s.sprite->setFrame("left");
+    EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    EXPECT_EQ(s.sprite->getFrameName(), "left");
+    // a rect that is none of its frames
+    s.sprite->setTextureRect(Rect(0.0f, 0.0f, 1.0f, 1.0f));
+    EXPECT_EQ(s.sprite->getFrameIndex(), -1);
+    EXPECT_EQ(s.sprite->getFrameName(), "");
+}
+
+// #549: an inline-frame Sprite at 0 x 0 is the size of the frame it shows and follows each frame
+// (it took the whole texture's size and kept it); a size set by hand stays
+TEST(SpriteTest, InlineSpriteAtZeroSizeFollowsItsFrame){
+    SpriteScene s;
+    s.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    s.sprite->addFrame("square", 0.0f, 0.0f, 8.0f, 8.0f);
+    s.sprite->addFrame("strip", 8.0f, 0.0f, 8.0f, 2.0f);
+    s.sprite->setFrame(0);
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 8.0f, 8.0f);
+    EXPECT_EQ(s.sprite->getWidth(), 8u);
+    EXPECT_EQ(s.sprite->getHeight(), 8u);
+    s.sprite->setFrame(1);
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 8.0f, 2.0f);
+    EXPECT_EQ(s.sprite->getHeight(), 2u);
+    EXPECT_TRUE(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).isAutoSized());
+
+    // set by hand: kept across frames
+    s.sprite->setSize(4, 4);
+    s.sprite->setFrame(0);
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 4.0f, 4.0f);
+    EXPECT_FALSE(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).isAutoSized());
+    // back to 0 x 0: the frame's size again
+    s.sprite->setSize(0, 0);
+    s.sprite->setFrame(1);
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 8.0f, 2.0f);
+
+    // without frames, 0 x 0 is still the whole texture
+    SpriteScene whole;
+    whole.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    expectBounds(whole.build().aabb, 0.0f, 0.0f, 16.0f, 8.0f);
+}
+
+// #371: Sprite.flipY is Unity's Flip Y: the image upside down on a world camera too (it set the
+// orientation flag, already true there, so true showed nothing)
+TEST(SpriteTest, FlipYDrawsTheImageUpsideDown){
+    SpriteScene s;
+    s.legacy(PivotPreset::BOTTOM_LEFT);
+    const std::vector<float> ys = s.column(AttributeType::POSITION, 1);
+    const std::vector<float> vs = s.column(AttributeType::TEXCOORD1, 1);
+    EXPECT_FALSE(s.sprite->isFlipY());
+
+    s.sprite->setFlipY(true);
+    EXPECT_TRUE(s.sprite->isFlipY());
+    const std::vector<float> flippedY = s.column(AttributeType::POSITION, 1);
+    const std::vector<float> flippedV = s.column(AttributeType::TEXCOORD1, 1);
+    ASSERT_EQ(flippedV.size(), vs.size());
+    ASSERT_FALSE(vs.empty());
+    for (size_t i = 0; i < vs.size(); i++){
+        // the quad stays, each vertex takes the texels of the other edge
+        EXPECT_FLOAT_EQ(flippedY[i], ys[i]);
+        EXPECT_FLOAT_EQ(flippedV[i], 1.0f - vs[i]);
+    }
+    // the orientation keeps following the camera
+    EXPECT_TRUE(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).automaticFlipY);
+
+    s.sprite->setFlipY(false);
+    EXPECT_EQ(s.column(AttributeType::TEXCOORD1, 1), vs);
+}
+
 }  // namespace SpriteTest_cpp
