@@ -378,16 +378,17 @@ def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch"
                 command: list[str] | None = None, display: str | None = None,
                 headless: bool = True, extra_args: list[str] | None = None,
                 inherit_display: bool = False, extra_env: dict[str, str] | None = None,
-                ui_probe: bool = False) -> tuple[list[str], dict[str, str], Path]:
+                ui_probe: bool = False, open_last: bool = False) -> tuple[list[str], dict[str, str], Path]:
     """argv, environment and cwd of `<editor> mcp ...` for this scratch dir.
 
+    open_last: no --project, the editor opens settings.yaml's last project as a normal start does.
     Also used by tests that need a raw subprocess (e.g. the stdout purity test).
     """
     cmd = list(command or editor_command())
     args = ["mcp"]
     if create:
         args += ["--create", str(scratch.project), "--name", name]
-    else:
+    elif not open_last:
         args += ["--project", str(scratch.project)]
     if headless:
         args.append("--headless")
@@ -670,6 +671,7 @@ class Editor:
     keep      keep the scratch dir even on success
     ui_probe  the editor writes the rectangles of the widgets it names (editor/util/UIProbe.h), read
               by ui_items() / ui_rect(): UI tests click widgets wherever the layout puts them
+    open_last start without --project: the editor opens the copy as settings.yaml's last project
     """
 
     def __init__(self, project: str | Path | None = None, *, create: bool = False, name: str = "Scratch",
@@ -678,7 +680,7 @@ class Editor:
                  extra_args: list[str] | None = None, env: dict[str, str] | None = None,
                  settings: dict[str, Any] | None = None, startup_timeout: float = 180.0,
                  call_timeout: float = 300.0, keep: bool | None = None, label: str = "",
-                 scratch_prefix: str | None = None, ui_probe: bool = False):
+                 scratch_prefix: str | None = None, ui_probe: bool = False, open_last: bool = False):
         if url is None and project is None and not create and os.environ.get("JASPER_MCP_URL"):
             url = os.environ["JASPER_MCP_URL"]
         if fake is None:
@@ -701,6 +703,7 @@ class Editor:
         self.label = label
         self.scratch_prefix = scratch_prefix
         self.ui_probe = ui_probe
+        self.open_last = open_last
 
         self.scratch: Scratch | None = None
         self.session: ClientSession | None = None
@@ -758,7 +761,7 @@ class Editor:
             argv, env, cwd = launch_spec(
                 self.scratch, create=self.create, name=self.name, command=self.command,
                 display=display, extra_args=self.extra_args, inherit_display=inherit, extra_env=self.extra_env,
-                ui_probe=self.ui_probe)
+                ui_probe=self.ui_probe, open_last=self.open_last)
             self.argv = argv
             self._stderr_file = open(self.scratch.stderr_log, "w", buffering=1)
             params = StdioServerParameters(command=argv[0], args=argv[1:], env=env, cwd=str(cwd))

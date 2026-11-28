@@ -774,6 +774,48 @@ CALL_LOG_FIELDS = ["ts", "tool", "group", "ms", "ok", "error_kind", "result_byte
 CALL_LOG_CAP = 2048
 
 
+async def test_http_only_without_stdio():
+    """--no-stdio: an HTTP editor started with stdin closed (/dev/null) keeps serving instead of
+    quitting as the stdin client's editor does (#594); --no-stdio without --http-port exits 2"""
+    if _env_flag("JASPER_FAKE"):
+        skip("the fake server has no --no-stdio")
+    import subprocess
+    import harness
+    scratch = Scratch.make(create=True)
+    port = free_port()
+    argv, env, cwd = launch_spec(scratch, create=True, name="No Stdio", extra_args=["--http-port", str(port), "--no-stdio"])
+    proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=open(scratch.stderr_log, "w"))
+    try:
+        await harness.wait_for_port(port, 180)
+        http = harness.HttpSession(port, token=HTTP_TOKEN)
+        await asyncio.to_thread(http.initialize)
+        # frames after its stdin closed at the start: the stdio editor quits within the first ones
+        waited = await asyncio.to_thread(http.request, "tools/call", {"name": "wait", "arguments": {"frames": 30}})
+        status = await asyncio.to_thread(http.request, "tools/call", {"name": "editor_status", "arguments": {}})
+        stderr = scratch.stderr_log.read_text(errors="replace")
+        if not waited.response or "result" not in waited.response or not status.response or "result" not in status.response:
+            raise TestFailure(f"the HTTP editor answers: {waited.body[:300]} {status.body[:300]}\n{stderr[-2000:]}")
+        if proc.poll() is not None or "stdin closed" in stderr:
+            raise TestFailure(f"--no-stdio: stdin closing quit the editor (exit {proc.poll()}):\n{stderr[-2000:]}")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    alone = Scratch.make(create=True)
+    try:
+        argv, env, cwd = launch_spec(alone, create=True, extra_args=["--no-stdio"])
+        run = subprocess.run(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        if run.returncode != 2 or "--no-stdio needs --http-port" not in run.stderr:
+            raise TestFailure(f"--no-stdio alone: exit 2 naming --http-port, got {run.returncode}: {run.stderr[-800:]}")
+    finally:
+        alone.remove()
+        scratch.remove()
+
+
 def call_log_lines(path) -> list[dict]:
     """The calls in <path>.1 then <path>: each a complete JSON line."""
     rows = []

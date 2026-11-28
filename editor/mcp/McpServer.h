@@ -48,6 +48,7 @@ namespace jasperengine::editor::mcp {
         bool toolGroupsSet = false;       // --tool-groups given (else settings mcp.tool_groups)
         std::vector<std::string> toolGroups;
         bool ignoreLock = false;          // --ignore-lock: open a project another editor holds
+        bool serveStdio = true;           // false: --no-stdio, only HTTP (stdin closing does not quit)
     };
 
     McpLaunchOptions& mcpLaunchOptions();

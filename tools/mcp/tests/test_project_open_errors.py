@@ -1,4 +1,6 @@
-"""A project whose project.yaml does not parse is a clean error for every opener.
+"""A project whose project.yaml does not parse is a clean error for every opener; an `mcp --project`
+or `--create` that cannot be honoured exits with 2 (project_unavailable) instead of working on a
+temporary project.
 
 Project::loadProject's error path refreshes the Project window, whose thumbnail cleanup walked the
 project directory with a throwing iterator. For the first project of a run there is no project path
@@ -17,7 +19,6 @@ import time
 from pathlib import Path
 
 import harness
-from harness import Editor
 from scene_history import SCENE_INPUTS
 
 TIMEOUT = 600
@@ -85,17 +86,67 @@ async def test_gui_start_with_a_broken_last_project():
         scratch.remove()
 
 
+def mcp_start(scratch: harness.Scratch, create: bool) -> subprocess.CompletedProcess:
+    """`<editor> mcp --project|--create <scratch.project> --headless`, stdin held open: it must exit on its own"""
+    argv, env, cwd = harness.launch_spec(scratch, create=create)
+    proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        out, err = proc.communicate(timeout=180)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+        raise AssertionError(f"{' '.join(argv)} kept running on a project it could not open; stderr:\n{err[-3000:]}")
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 async def test_mcp_project_that_does_not_parse():
-    """`mcp --project` on a project.yaml that does not parse: the session starts (on a temporary
-    project) and the editor's message is the parse error"""
+    """`mcp --project` on a project.yaml that does not parse exits with 2 and the parse error as
+    project_unavailable (#58: it opened an empty temporary project and kept running, exit 0), and so
+    does a one-shot `call --project` on it"""
     root = Path(tempfile.mkdtemp(prefix="jasper-open-"))
     try:
-        async with Editor(project=broken_copy(root)) as ed:
-            status = await ed.call("editor_status")
-            log = ed.scratch.stderr_log.read_text(errors="replace")
-            lines = [line for line in log.splitlines() if line.startswith("[mcp] could not open the project at")]
-            print(f"[open] mcp: {lines}")
-            check(len(lines) == 1 and PARSE_ERROR in lines[0] and "filesystem" not in lines[0], f"the open error: {lines}")
-            check(Path(status["project"]["path"]) != ed.project, f"a temporary project instead: {status['project']}")
+        project = broken_copy(root)
+        (root / "home").mkdir()
+        scratch = harness.Scratch(root=root, project=project, home=root / "home", stderr_log=root / "editor.stderr.log")
+        run = mcp_start(scratch, create=False)
+        lines = [line for line in run.stderr.splitlines() if line.startswith("[mcp] project_unavailable: could not open the project at")]
+        print(f"[open] mcp: exit {run.returncode} {lines}")
+        check(run.returncode == 2, f"exit 2, got {run.returncode}:\n{run.stderr[-2000:]}")
+        check(len(lines) == 1 and PARSE_ERROR in lines[0] and "filesystem" not in lines[0], f"the open error: {lines}")
+        check(not run.stdout.strip(), f"nothing on the protocol stream: {run.stdout[:500]}")
+        check("Opened project" not in run.stderr, "no project opened:\n" + run.stderr[-2000:])
+
+        cwd = root / "cli"
+        cwd.mkdir()
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "JASPER_MCP_URL")}
+        env["HOME"] = str(root / "home")
+        call = subprocess.run(harness.editor_command() + ["call", "--project", str(project), "editor_status"], cwd=str(cwd),
+                              env=env, capture_output=True, text=True, timeout=300)
+        print(f"[open] call: exit {call.returncode} {call.stderr[-400:]}")
+        check(call.returncode == 2 and "project_unavailable" in call.stderr and PARSE_ERROR in call.stderr,
+              f"call --project: exit 2 naming the parse error, got {call.returncode}: {call.stdout[-800:]} {call.stderr[-1500:]}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+async def test_mcp_create_that_cannot_be_made():
+    """`mcp --create` under a regular file (no folder can be made there, whatever the user) exits with 2
+    and project_unavailable, and makes no temporary project (#58)"""
+    root = Path(tempfile.mkdtemp(prefix="jasper-create-"))
+    try:
+        (root / "home").mkdir()
+        (root / "tmp").mkdir()
+        (root / "file.txt").write_text("not a folder\n")
+        scratch = harness.Scratch(root=root, project=root / "file.txt" / "proj", home=root / "home",
+                                  stderr_log=root / "editor.stderr.log")
+        argv, env, cwd = harness.launch_spec(scratch, create=True, extra_env={"TMPDIR": str(root / "tmp")})
+        proc = subprocess.run(argv, cwd=str(cwd), env=env, input="", capture_output=True, text=True, timeout=180)
+        lines = [line for line in proc.stderr.splitlines() if line.startswith("[mcp] project_unavailable: could not create the project at")]
+        print(f"[open] create: exit {proc.returncode} {lines}")
+        check(proc.returncode == 2, f"exit 2, got {proc.returncode}:\n{proc.stderr[-2000:]}")
+        check(len(lines) == 1 and "file.txt" in lines[0], f"the create error: {lines}")
+        made = list((root / "tmp").glob("MyJasperEngineProject*"))
+        check(not made, f"no temporary project: {made}")
     finally:
         shutil.rmtree(root, ignore_errors=True)

@@ -432,6 +432,12 @@ void spawn(Session& session, const std::string& project, const char* executableN
         throw Failure{Connection, tail.substr(locked, end == std::string::npos ? std::string::npos : end - locked) +
                                   " (attach to that editor with --port, or close it)"};
     }
+    // the project did not load (its project.yaml, a missing folder): the caller's to fix
+    const size_t unavailable = tail.find("project_unavailable: could not");
+    if (unavailable != std::string::npos) {
+        const size_t end = tail.find('\n', unavailable);
+        throw Failure{Usage, tail.substr(unavailable, end == std::string::npos ? std::string::npos : end - unavailable)};
+    }
     lastSpawnFailed = true;
     throw Failure{error.exitCode, std::string(error.what())};
 }
@@ -957,14 +963,14 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
             std::cout << "Usage: " << commandName(executableName) << " batch [options] [--continue] [--atomic] < calls.ndjson\n\n"
                       << "One {\"tool\": name, \"arguments\": {...}} per line (blank and # lines skipped), run in order over one\n"
                       << "session; one JSON envelope line per call. Stops at the first failure unless --continue.\n"
+                      << "A line that fails the schema check stops the batch before any call; with --continue it\n"
+                      << "prints its usage envelope and the valid lines run.\n"
                       << "--atomic sends the lines as one batch call with undo_group (one undo step; at most 200 lines).\n"
                       << "The exit code is the highest of the calls'. Options as for call (call --help).\n";
             return Ok;
         }
         if (i < args.size()) throw UsageError("unexpected argument " + args[i] + ": batch reads its calls from stdin");
 
-                      << "A line that fails the schema check stops the batch before any call; with --continue it\n"
-                      << "prints its usage envelope and the valid lines run.\n"
         // every line is checked before anything runs
         std::vector<BatchLine> lines;
         std::string text;
