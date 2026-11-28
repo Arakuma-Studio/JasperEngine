@@ -16,7 +16,9 @@
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
 //     (F12, AC12);
 //   ShaderVariantGpu.MeshColourReachesTheShadersMainColour: Mesh.color writes a shader's main
-//     colour @property (#358).
+//     colour @property (#358); LibraryShaderMainTextureTakesTheBaseColourTexture: an unset main
+//     @texture draws the material's base colour texture (#47); ToonAlphaClipAndNormalMap:
+//     library:toon's ALPHA_CLIP and NORMAL_MAP (#98).
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -554,6 +556,67 @@ TEST_F(ShaderVariantGpu, LibraryShaderMainTextureTakesTheBaseColourTexture){
     pixel = at(Vector3(0.0f, 0.0f, 0.0f));
     EXPECT_GT(pixel.g, 200);
     EXPECT_LT(pixel.b, 40) << "the shader's own texture wins";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // a 2 x 2 texture of one RGBA colour (kept alive for the GPU upload)
+    Texture rgbaTexture(const std::string& id, uint8_t r, uint8_t g, uint8_t b, uint8_t a){
+        static std::map<std::string, std::vector<uint8_t>> kept;
+        std::vector<uint8_t>& pixels = kept[id];
+        pixels.clear();
+        for (int i = 0; i < 4; i++){
+            pixels.insert(pixels.end(), {r, g, b, a});
+        }
+        Texture texture;
+        texture.setData(id, TextureData(2, 2, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        return texture;
+    }
+
+}
+
+// #98: library:toon's ALPHA_CLIP cuts out what its base map's alpha leaves under the cutoff, and
+// its NORMAL_MAP turns the normal the lights read (a map leaning the surface away from the sun
+// darkens it)
+TEST_F(ShaderVariantGpu, ToonAlphaClipAndNormalMap){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.0f, -1.0f, 0.0f);
+    sun.setIntensity(3.0f);
+    Primitive cut(&scene);
+    cut.createPlane(1.5f, 1.5f);
+    cut.setPosition(-2.0f, 0.0f, 0.0f);
+    Material material = cut.getMaterial();
+    material.shader = "library:toon";
+    material.shaderFeatures = {"ALPHA_CLIP"};
+    material.shaderTextures.push_back({"u_baseTexture", rgbaTexture("p98-clear", 255, 255, 255, 0)});
+    cut.setMaterial(material);
+    Primitive flat(&scene);
+    flat.createPlane(1.5f, 1.5f);
+    flat.setPosition(0.0f, 0.0f, 0.0f);
+    material = flat.getMaterial();
+    material.shader = "library:toon";
+    flat.setMaterial(material);
+    Primitive bumped(&scene);
+    bumped.createPlane(1.5f, 1.5f);
+    bumped.setPosition(2.0f, 0.0f, 0.0f);
+    material = bumped.getMaterial();
+    material.shader = "library:toon";
+    material.shaderFeatures = {"NORMAL_MAP"};
+    // tangent-space (1, 0, 0): the surface turned side-on to the sun
+    material.shaderTextures.push_back({"u_normalTexture", rgbaTexture("p98-lean", 255, 128, 128, 255)});
+    bumped.setMaterial(material);
+    camera.setPosition(0.0f, 8.0f, 0.01f);
+    ASSERT_TRUE(settle());
+
+    const DrawPixel clipped = at(Vector3(-2.0f, 0.0f, 0.0f));
+    EXPECT_LT(clipped.r + clipped.g + clipped.b, 30) << "the clear base map is not cut out";
+    const DrawPixel lit = at(Vector3(0.0f, 0.0f, 0.0f));
+    const DrawPixel leaning = at(Vector3(2.0f, 0.0f, 0.0f));
+    EXPECT_GT(lit.r, 150);
+    EXPECT_LT(leaning.r + 60, lit.r) << "the normal map does not turn the normal: lit " << lit.r << " leaning " << leaning.r;
     EXPECT_NO_ENGINE_ERRORS();
 }
 
