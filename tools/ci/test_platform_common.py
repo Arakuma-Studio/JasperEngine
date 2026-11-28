@@ -6,8 +6,10 @@ with Unix or Windows line ends, and not a line that is only a prefix of one.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +40,23 @@ class CacheHas(unittest.TestCase):
             self.assertEqual(self.cache_has(text, "JASPERENGINE_TESTS:BOOL=OFF"), 0, repr(end))
             self.assertNotEqual(self.cache_has(text, "JASPERENGINE_TESTS:BOOL=ON"), 0, repr(end))
             self.assertNotEqual(self.cache_has(text, "JASPERENGINE_TESTS:BOOL=OF"), 0, repr(end))
+
+
+class JobsArgs(unittest.TestCase):
+    """The platform scripts' build parallelism: JOBS, else tools/ci/build_jobs.py's (the memory's), as
+    tools/build.sh; before, Ninja's default (cores + 2) whatever the memory."""
+
+    def jobs_args(self, **env) -> str:
+        env = {**{k: v for k, v in os.environ.items() if k not in ("JOBS", "UNITY", "SANITIZE", "KEEP_GOING")}, **env}
+        return subprocess.run(["bash", "-c", 'set -euo pipefail; . "$1"; echo "${JOBS_ARGS[*]}"', "_", str(COMMON)],
+                              capture_output=True, text=True, timeout=60, env=env, check=True).stdout.strip()
+
+    def test_jobs_else_the_memory(self):
+        self.assertEqual(self.jobs_args(JOBS="5"), "-j 5")
+        rule = subprocess.run([sys.executable, "-I", str(HERE / "build_jobs.py")], capture_output=True, text=True,
+                              check=True, timeout=60).stdout.strip()
+        self.assertEqual(self.jobs_args(), f"-j {rule}")
+        self.assertEqual(self.jobs_args(KEEP_GOING="1"), f"-j {rule} -- -k 0")
 
 
 if __name__ == "__main__":
