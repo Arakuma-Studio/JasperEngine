@@ -6837,6 +6837,9 @@ namespace {
         if (update && desc.type == ComponentType::MeshComponent) flags |= editor::UpdateFlags_Mesh_Reload | editor::UpdateFlags_Mesh_Texture;
         if (isTransform) {
             registry->addEntityChild(parent, entity, false);
+            // a new parent moves the branch inside the dense Transform array (a GameObject Play or
+            // an undone step re-parented): the old slot may now be another GameObject's
+            existing = desc.find(registry, entity);
         }
         desc.body.ops->move(existing, value.get());
         registry->markChanged(desc.componentId(registry), entity);
