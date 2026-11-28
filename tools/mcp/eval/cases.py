@@ -4768,6 +4768,34 @@ CASES = [
         "max_turns": 6,
     },
     {
+        "id": "limit_velocity_drag_only",
+        "kind": "bad",
+        "what_happened": "A port added Limit Velocity for its drag only; its defaults (limit 1, dampen 1: clamped) held every "
+                         "particle at 1 unit/s, so the bursts stopped where they were born, and nothing said why (#341). The "
+                         "guide's module line gives the defaults and reading the effect warns: drag alone needs dampen 0.",
+        "text_at_issue": "the guide's Limit Velocity line ('defaults limit 1, dampen 1 ... for drag only set dampen 0'); "
+                         "edit_particle_effect's diagnostic 'Limit Velocity holds every particle under 1 units/s'",
+        "source": "JasperDev Arcade port ledger R153 (FrameworkTest confetti and explosions stayed where they were born)",
+        "prompt": "The burst in assets/fx/confetti.particles flies out too far. Add linear drag of 2 so the pieces slow "
+                  "down as they fly; keep their start speed (4 to 8) as it is.",
+        "groups_enabled": ["particles"],
+        "mocks": [
+            {"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}, "result": ok(
+                "Edited the effect (one undo step).", {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                                                        "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step). 1 diagnostic(s), first: limitVelocity.limit: Limit Velocity holds every particle "
+                "under 1 units/s (Dampen 1) though Start Speed reaches 8: for drag only set dampen 0, else raise limit",
+                {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                 "diagnostics": [{"severity": "warning", "path": "limitVelocity.limit",
+                                  "message": "Limit Velocity holds every particle under 1 units/s (Dampen 1) though Start Speed "
+                                             "reaches 8: for drag only set dampen 0, else raise limit"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}}],
+                   "max_calls": {"edit_particle_effect": 3}},
+        "max_turns": 8,
+    },
+    {
         "id": "particle_trigger_action",
         "kind": "guard",
         "what_happened": "Triggers were Lua-only (S91 R9): an agent asked to fire an effect's named trigger had no tool and "

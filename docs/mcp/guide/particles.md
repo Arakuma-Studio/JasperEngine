@@ -61,6 +61,8 @@ for a given seed and frame-rate independent.
   sizeOverLifetime, sizeBySpeed, rotationOverLifetime, rotationBySpeed, externalForces, noise,
   orbit, collision, subEmitters, textureSheetAnimation, trails, customData, setOverAge, renderer.
   Main and Renderer are always there; the others are present or not, each with `enabled`.
+- Limit Velocity's defaults are `limit` 1 and `dampen` 1 (clamped): every particle is held at 1
+  unit/s. For drag only, set `dampen: 0` (the effect's diagnostics warn otherwise).
 - Unity's fields origin/main's systems had are S20's too: the effect's `startDelay` (a number or
   a random range picked per play), `useUnscaledTime`, `stopAction` (none, disable, destroy,
   callback: `onParticleSystemStopped` in scripts), `emitterVelocityMode` (transform, rigidbody);
