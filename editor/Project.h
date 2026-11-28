@@ -1382,6 +1382,8 @@ namespace jasperengine::editor{
         // The GameObjects a click and the box select from in a scene the Scene view draws:
         // the authored ones, and while it runs what the game made in it
         std::vector<Entity> getPickableEntities(const SceneProject* sceneProject) const;
+        // The game's main camera, before the scene's scripts init (they read scene.camera)
+        void setRuntimeCamera(const PlayRuntimeScene& entry);
         void prepareRuntimeScene(PlayRuntimeScene& entry);
         // the Scene view's picking (editor/picking) reads the pickable GameObjects and their bounds
         friend class ScenePicker;

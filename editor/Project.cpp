@@ -5214,14 +5214,13 @@ Scene* editor::Project::runtimeSceneOf(const PlayRuntimeScene& entry) {
     return runtime ? runtime->scene : nullptr;
 }
 
-void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
+void editor::Project::setRuntimeCamera(const PlayRuntimeScene& entry) {
     SceneProject* runtime = runtimeOf(entry);
     if (!runtime || !runtime->scene) return;
 
-    runtime->scene->getSystem<MeshSystem>()->setFoliagePreviewEntity(NULL_ENTITY);
-
-    // a 3D scene without a camera draws through the engine's default one, in the export too
-    // (Unity's "No cameras rendering"): said once, not set to nothing
+    // an export resolves it as it loads the scene; until now the edit-time scene held the Scene
+    // view's camera. A 3D scene without one draws through the engine's default camera, in the
+    // export too (Unity's "No cameras rendering"): said once, not set to nothing
     Entity camera = getSceneCamera(runtime);
     if (camera != NULL_ENTITY) {
         runtime->scene->setCamera(camera);
@@ -5229,6 +5228,13 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
         Out::warning("Scene \"%s\" has no camera: add a Camera or set its main camera (the game draws it through the default camera)",
                      runtime->name.c_str());
     }
+}
+
+void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
+    SceneProject* runtime = runtimeOf(entry);
+    if (!runtime || !runtime->scene) return;
+
+    runtime->scene->getSystem<MeshSystem>()->setFoliagePreviewEntity(NULL_ENTITY);
 
     // play reuses the edit-time Scene without a reload, so re-arm reflection
     // probes: "On Load" (and static capture-once) probes should capture the
@@ -11421,6 +11427,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     // the edit-time scene plays in place: its Particle Systems start as loaded
                     // ones (the Scene view's preview stopped or played some), before any script
                     scene->getSystem<ParticleSubsystem>()->resetForPlay();
+                    setRuntimeCamera(entry);
                     if (hasCppScripts) {
                         conector.init(scene);
                     } else {
@@ -11510,6 +11517,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
         entry.scriptsRan = true;
 
         Scene* scene = runtimeSceneOf(entry);
+        setRuntimeCamera(entry);
         if (conector.isLibraryConnected()) {
             conector.init(scene);
         }else{
@@ -12459,6 +12467,7 @@ Scene* editor::Project::createPersistentRuntimeScene() {
     entry.scriptsRan = true;
     assignPlayRuntimeId(entry.copy);
     // the camera, the game's flags (initialized, PLAYING), running systems
+    setRuntimeCamera(entry);
     prepareRuntimeScene(entry);
     if (mainSceneProject->playState == ScenePlayState::PAUSED) {
         pauseEngineScene(entry.copy->scene, true);
