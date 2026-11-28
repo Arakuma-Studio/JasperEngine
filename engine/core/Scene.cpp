@@ -898,6 +898,16 @@ float Scene::getPhysics2DContactPushSpeed() const{
     return getPhysics2DWorldSettings().contactPushSpeed;
 }
 
+void Scene::setPhysics2DContactOffset(float value){
+    ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
+    settings.contactOffset = value;
+    setPhysics2DWorldSettings(settings);
+}
+
+float Scene::getPhysics2DContactOffset() const{
+    return getPhysics2DWorldSettings().contactOffset;
+}
+
 void Scene::setPhysics2DJointHertz(float value){
     ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
     settings.jointHertz = value;

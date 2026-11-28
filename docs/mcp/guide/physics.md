@@ -261,6 +261,7 @@ applies before the next step.
 | Points Per Meter (2D) | `physics_2d_points_per_meter` / `physics2DPointsPerMeter` | 64 | canvas points in a metre: sizes and speeds of 2D bodies are points, masses, forces and the settings below metres. Changed with bodies made, each is made again where it is, as fast in points, its mass from its colliders in the new metres (an explicit mass kept); contacts start again (`OnCollisionExit2D` / `Enter2D`). Set it in the scene, not every frame |
 | Max Rotation Per Step (2D) | `physics_2d_max_rotation` / `physics2DMaxRotation` | 45 (degrees) | a 2D body turns at most this much a fixed step (45 at 50 Hz is 39 rad/s); Unity's Max Rotation Speed is 360. A Rigidbody 2D with `allowFastRotation` is not capped |
 | World > Contact Hertz, Contact Damping Ratio, Contact Push Speed (2D) | `physics_2d_contact_hertz` (30), `..._contact_damping_ratio` (10), `..._contact_push_speed` (3 m/s) | | contact stiffness, bounciness, how fast overlaps separate |
+| World > Contact Offset (2D) | `physics_2d_contact_offset` / `physics2DContactOffset` | 0 (metres, up to 0.04) | the gap kept between touching 2D colliders; Unity's Default Contact Offset is 0.01. At 0 a body rests on the surface, a little in it under soft contacts. Ray casts see the colliders as they are |
 | World > Joint Hertz, Joint Damping Ratio (2D) | `physics_2d_joint_hertz` (60), `physics_2d_joint_damping_ratio` (2) | | joint stiffness |
 | World > Bounce Threshold (2D) | `physics_2d_bounce_threshold` / `physics2DBounceThreshold` | 1 m/s | slower collisions do not bounce (Unity Velocity Threshold) |
 | World > Max Linear Speed, Warm Starting, Continuous, Sleeping (2D) | `physics_2d_max_linear_speed` (400 m/s), `physics_2d_warm_starting`, `physics_2d_continuous`, `physics_2d_sleep` (true) | | |
@@ -285,7 +286,7 @@ the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSt
 | `linearDamping`, `angularDamping` | 0, 0 | Unity Linear / Angular Drag |
 | `fixedRotation` | false | never turns (Unity Freeze Rotation) |
 | `allowFastRotation` | false | not capped by the scene's Max Rotation Per Step (wheels; "World settings") |
-| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, never tunnels through thin or fast bodies |
+| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, swept against every body, other `continuous` ones too (a `discrete` dynamic body is swept against static ones only); a body entering a one-sided chain from behind is not swept |
 | `sleepingMode` | `start_awake` | `never_sleep`, `start_asleep` |
 | `useAutoMass`, `mass` | true, 1 | false: `mass` kg instead of area x density (setting Lua `body.mass` turns it off) |
 | `autoCenterOfMass`, `centerOfMass` | true, (0,0) | body-local, in collider units (points) |

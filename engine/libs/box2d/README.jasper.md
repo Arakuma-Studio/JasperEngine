@@ -39,3 +39,47 @@ REQ-32, REQ-33):
 With the default the solver computes exactly what unpatched 3.1 does (the same float). When updating
 Box2D, carry the hunks over unless upstream has a world setting and a body setter for the same (check
 the velocity integration in `solver.c`).
+
+## Local patch: contact offset
+
+Every hunk is marked `// JASPER PATCH: contact offset`. Box2D 3.1 solves contacts to a separation of
+zero, so a resting body sits on (with soft contacts slightly in) what holds it; Box2D v2, and Unity's
+Default Contact Offset on it, kept a skin between them. The scene setting `physics2DContactOffset`
+needs a per-world gap (issues #441, #445):
+
+- `types.h` / `types.c`: `float contactOffset` in `b2WorldDef`, default 0.
+- `world.h` / `world.c`: the world's `contactOffset` (clamped to 0 .. 2 * `B2_SPECULATIVE_DISTANCE`,
+  the reach the broad-phase margins of static and moving shapes guarantee), `b2World_SetContactOffset`,
+  `b2World_GetContactOffset`.
+- `box2d.h`: the two functions.
+- `contact.c`: with a gap, each contact's manifold is computed with one of its shapes (the first that
+  has a radius: circle, capsule or polygon) that much larger, as a rounded polygon is: the solver
+  keeps the gap and the speculative reach grows by it. Queries, casts, sensors and continuous
+  collision see the shapes as they are.
+
+With the default (0) the contact update runs the unpatched code. When updating Box2D, carry the hunks
+over unless upstream has a world setting for the same.
+
+## Local patch: chain continuous
+
+The hunk is marked `// JASPER PATCH: chain continuous` (`solver.c`, `b2ContinuousQueryCallback`).
+Box2D 3.1 skips the time of impact against a chain segment whenever the fast shape's centroid
+finishes in front of the segment's line, so a capsule landing fast on a chain (a tile outline) sinks
+up to half its height into it for a step and is pushed out over the next ones (issue #445). The patch
+skips it only when the centroid finishes more than a quarter of the body's smallest extent in front
+and came closer by less than that (sliding along the chain, where a time of impact would pause it at
+junctions); a centroid that started behind is still skipped (one-sided chains). Segments shorter than
+`B2_LINEAR_SLOP` keep the upstream test. When updating Box2D, drop the hunk if upstream's test already
+sweeps a shape that enters the segment.
+
+## Local patch: bullets against bullets
+
+The hunk is marked `// JASPER PATCH: bullets against bullets` (`solver.c`,
+`b2ContinuousQueryCallback`). Box2D 3.1 never sweeps a bullet against another bullet, because with
+worker threads the other's sweep is written at the same time; the engine's Continuous collision
+detection maps to bullets, and Box2D v2 (Unity) swept bullets against each other, so two Continuous
+bodies sank into each other for a step (issue #444). A world with one worker (the engine's) solves
+its bullets in order: another bullet is then on its whole sweep or already where its own sweep
+stopped, both fixed during this sweep, so it is swept against. With more workers bullets are skipped
+as upstream does. When updating Box2D, carry the hunk over unless upstream sweeps bullets against
+bullets.
