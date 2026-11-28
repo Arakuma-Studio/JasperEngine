@@ -610,9 +610,12 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
             render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLESLOT), &particleSlotBuffer, 1, AttributeDataType::FLOAT, sizeof(float), 0, false, true);
             return;
         }
+        // the pixel record is per instance only where a stream replaces the placeholder (Render
+        // Mode Pixel); a billboard of the Pixel Art module reads the placeholder's zeros per corner,
+        // inside its 64 bytes however many particles it draws
         if (rp.pixel.active && perInstance)
             render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLEPIXEL), &particlePixelPlaceholder, 4, AttributeDataType::UNSIGNED_BYTE,
-                                sizeof(particles::ParticlePixelInstance), 0, true, true);
+                                sizeof(particles::ParticlePixelInstance), 0, true, rp.pixel.needsStream());
         const unsigned int stride = sizeof(particles::ParticleInstance);
         BufferRender* source = &particleInstancePlaceholder;
         render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLEPOSITION), source, 3, AttributeDataType::FLOAT, stride, 0, false, perInstance);

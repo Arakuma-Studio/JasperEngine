@@ -1004,6 +1004,29 @@ TEST_F(ParticlesGpu, AMissingTextureIsReadOnce){
     EXPECT_GT(state->drawnViews, 0u) << "a texture that cannot be read draws as no texture";
 }
 
+// the port's R458: the Pixel Art module on a billboard declared its pixel record per instance on a
+// 64-byte placeholder no stream replaces (only Render Mode Pixel streams one): more than 16
+// particles read past it. It is read per corner then; per instance where the stream is
+TEST_F(ParticlesGpu, ThePixelRecordIsPerInstanceOnlyWithItsStream){
+    JASPER_REQUIRE_GPU();
+    ParticleSystem& module = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard")",
+        R"(, {"type": "pixelArt", "snap": false, "pixelSizes": false, "integerSize": false, "fade": "alpha"})", 40));
+    ParticleSystem& pixel = system(Vector3(1.5f, 1.0f, 0.0f), burst(R"("renderMode": "pixel")", "", 40));
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    auto perInstance = [this](const ParticleSystem& ps){
+        const particles::ParticleSystemState* state = scene.getSystem<ParticleSubsystem>()->getState(ps.getEntity());
+        EXPECT_TRUE(state && state->render.loaded && state->render.shader);
+        if (!state || !state->render.shader) return -1;
+        const int location = state->render.shader->shaderData.getAttrIndex(AttributeType::PARTICLEPIXEL);
+        EXPECT_GE(location, 0) << "the pixel variant reads the record";
+        return state->render.quads.isInputPerInstance(location) ? 1 : 0;
+    };
+    EXPECT_EQ(module.getParticleCount(), 40u);
+    EXPECT_EQ(perInstance(module), 0) << "the Pixel Art module's billboards read the placeholder per instance";
+    EXPECT_EQ(perInstance(pixel), 1) << "Render Mode Pixel streams a record per particle";
+}
+
 // the port's R231: point-filtered textures drew bilinear unless the Pixel Art module was on; the
 // Renderer's Filter Mode samples them as asked, Default as the project's default
 TEST_F(ParticlesGpu, TheRenderersFilterModeSamplesTheTexture){
