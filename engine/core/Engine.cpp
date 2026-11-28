@@ -2836,9 +2836,10 @@ void Engine::runFrame(bool draw){
             scenes[i]->advanceSceneTime(frameDelta);
         // the scheduler's game clocks: stopped by the editor's Pause too (gameTime is not)
         const bool gameClocks = advanceGameClocks(scheduler, frameTime);
-        // the Game Time UI Documents' clock (S93 R35): the scaled delta, while the game clocks run
+        // the Game Time UI Documents' clock (S93 R35): the scaled delta, while the game clocks run;
+        // the Unscaled Time (Pausable) ones' (#254): the real frame time while the game is not paused
         if (gameClocks)
-            HtmlUIClock::advanceGame(frameDelta);
+            HtmlUIClock::advanceGame(frameDelta, timeScale > 0.0 ? frameTime : 0.0);
 
         unscaledTime += unscaledDeltatime;
         smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);

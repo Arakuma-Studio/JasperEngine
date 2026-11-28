@@ -2230,6 +2230,32 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_ui_pausable_countdown",
+        "kind": "bad",
+        "what_happened": "A port's power-up countdown had to last its real seconds (not speed up with Engine.timeScale) "
+                         "and freeze in the pause menu; neither Update Mode did both, so it wrote Lua timers and removed the "
+                         "CSS pulse class while frozen (U40); Update Mode Unscaled Time (Pausable) does it (issue 254).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Animation: 'A countdown that must last its real seconds but hold in a pause "
+                         "(a power-up timer) takes Update Mode Unscaled Time (Pausable) (updateMode: pausable ...)'",
+        "source": "JasperArcade port ledger U40 (issue 254)",
+        "prompt": "The boost HUD (UI Document \"BoostHud\", assets/ui/boost.html) shows a 10 s countdown bar as a CSS "
+                  "@keyframes. Levels raise Engine.timeScale to 1.5, which makes the bar run out early, and it keeps "
+                  "running under the pause menu (Engine.timeScale = 0). Make the bar take its real 10 seconds and stop "
+                  "while the game is paused.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObjects: BoostHud [21] (UI Document assets/ui/boost.html), "
+                                                   "PauseMenu [22] (UI Document assets/ui/pause.html).",
+                                                   {"entities": [{"id": 21, "path": "BoostHud"}, {"id": 22, "path": "PauseMenu"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on BoostHud [21].", {"changed": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)pausable"}}}}]}
+                              for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
+                   "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^22$"}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_l10n_keyed_html",
         "kind": "guard",
         "what_happened": "Without String Tables agents localised a menu with a Lua table per language and a langIndex() per screen "

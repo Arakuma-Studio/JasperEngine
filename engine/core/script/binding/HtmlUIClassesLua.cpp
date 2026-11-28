@@ -1663,6 +1663,7 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .beginNamespace("UIDocumentUpdateMode")
         .addVariable("UNSCALED_TIME", UIDocumentUpdateMode::UNSCALED_TIME)
         .addVariable("GAME_TIME", UIDocumentUpdateMode::GAME_TIME)
+        .addVariable("UNSCALED_PAUSABLE", UIDocumentUpdateMode::UNSCALED_PAUSABLE)
         .endNamespace();
 
     // the component of a UIDocument (UIDocument:getUIDocumentComponent())

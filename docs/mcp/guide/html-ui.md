@@ -57,7 +57,7 @@ lists, forms or animation. Edit mode runs no Lua: a document's script logic runs
 | `enabled` | bool | Shown and receiving input (the Inspector's checkbox; Lua `doc.visible`, `show()`, `hide()`). |
 | `interactive` | bool | Receives pointer, keyboard and text input (default true). Off: every event goes to the game. |
 | `renderMode` | enum | `screen` (default), `texture` or `world` (Inspector "World Space"). |
-| `updateMode` | enum | `unscaled` (default, "Unscaled Time") or `game` ("Game Time"): the clock of its animations (Animation, below). |
+| `updateMode` | enum | `unscaled` (default, "Unscaled Time"), `game` ("Game Time") or `pausable` ("Unscaled Time (Pausable)"): the clock of its animations (Animation, below). |
 | `textureWidth`, `textureHeight` | int | `texture` and `world` modes: texture size, 1..8192 (default 1024 x 1024). |
 | `pixelsPerUnit` | float | `world` mode: texture pixels per world unit (default 100). |
 | `billboard` | bool | `world` mode: the quad turns to the camera (default false). |
@@ -635,7 +635,7 @@ The index runs on across elements (`Hello <b>World</b>` waves as one text) and l
 shadows (`font-effect`, `text-shadow`) follow each glyph. `text-effect-iteration: infinite |
 <integer>` repeats the one-shot functions (typewriter, fade-in, grow, unfold), then `texteffectend`
 (bubbles) fires at the element that declares the effect; `text-effect-time: auto` (default: the
-document's Update Mode), `ui` (unscaled: runs at `Engine.timeScale = 0`) or `game`. `doc:setReducedMotion(true)` holds the motion functions
+document's Update Mode), `ui` (unscaled: runs at `Engine.timeScale = 0`), `game` or `pausable`. `doc:setReducedMotion(true)` holds the motion functions
 still (wave, bounce, shake, pulse, grow, unfold; an effect of only those still ends). Lua:
 `el.style.textEffect = "bounce()"` (set, changed or `none` at runtime; new content types again, a
 new line wrap does not), `el:restartTextEffect()` (on any element of the effect: all of it). An animating text regenerates its glyphs each frame (never its layout):
@@ -1181,6 +1181,11 @@ menu animates while the game is frozen; deterministic with `play {fixed_fps}`; s
   text effects follow `Engine.timeScale`, and stop while the game is paused and in the editor
   outside Play. Input timing (double click, long press, scroll inertia) stays unscaled. A change
   keeps running animations where they are.
+- A countdown that must last its real seconds but hold in a pause (a power-up timer) takes
+  **Update Mode Unscaled Time (Pausable)** (`updateMode: pausable`;
+  `UIDocumentUpdateMode.UNSCALED_PAUSABLE`): real time that `Engine.timeScale` does not speed up,
+  held at `Engine.timeScale = 0`, in the editor's Pause and outside Play. One animation:
+  `clock = "pausable"` (anime), `text-effect-time: pausable`.
 
 - **CSS** transitions and `@keyframes` for state changes and loops declared in the stylesheet
   (hover, `.open`, a pulsing badge). They start on any change, including a class set from Lua.
@@ -1217,7 +1222,8 @@ anime.animate(stats, { hp = 0, duration = 2000, modifier = anime.utils.round(0),
 - **Parameters**: `duration` (ms, default 1000), `delay`, `loop` (count or `true`), `loopDelay`,
   `alternate`, `reversed`, `autoplay` (default true), `playbackRate`, `frameRate`, `ease`
   (default `"out(2)"`), `composition` (`"replace"`, `"none"`, `"blend"`), `modifier`, `id`,
-  `root`, `clock = "game"` (scaled game time: freezes with the game) or `"ui"`; without it, the
+  `root`, `clock = "game"` (scaled game time: freezes with the game), `"pausable"` (real time,
+  held while the game is paused) or `"ui"`; without it, the
   clock of the targets' document (a timeline: of its first animated targets).
 - **Callbacks** (they get the animation): `onBegin`, `onBeforeUpdate`, `onUpdate`, `onRender`,
   `onLoop`, `onPause`, `onComplete`; `anim:andThen(fn)` is Anime's `then()`.
