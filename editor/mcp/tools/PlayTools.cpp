@@ -1346,8 +1346,19 @@ int luaEvalGetScene(lua_State* L) {
 
 thread_local Clock::time_point evalDeadline;
 thread_local double evalTimeoutSeconds = 5.0;
+// while an eval runs, and the hook it replaced on the state
+thread_local bool evalRunning = false;
+thread_local lua_Hook evalReplacedHook = nullptr;
+thread_local int evalReplacedMask = 0;
+thread_local int evalReplacedCount = 0;
 
 void evalTimeoutHook(lua_State* L, lua_Debug*) {
+    if (!evalRunning) {
+        // a coroutine the eval made copied this hook (lua_newthread does) and runs on after the
+        // eval returned: it gets the hook it would have had without the eval (#513)
+        lua_sethook(L, evalReplacedHook, evalReplacedMask, evalReplacedCount);
+        return;
+    }
     if (Clock::now() > evalDeadline) {
         char message[192];
         snprintf(message, sizeof(message),
@@ -1428,9 +1439,14 @@ LuaEvalResult runLua(Project* project, SceneProject* scene, const std::string& c
     const int oldCount = lua_gethookcount(L);
     evalTimeoutSeconds = timeoutSeconds;
     evalDeadline = Clock::now() + std::chrono::milliseconds(static_cast<long long>(timeoutSeconds * 1000.0));
+    evalReplacedHook = oldHook;
+    evalReplacedMask = oldMask;
+    evalReplacedCount = oldCount;
     lua_sethook(L, evalTimeoutHook, LUA_MASKCOUNT, 10000);
 
+    evalRunning = true;
     status = LuaBinding::pcallWithTraceback(L, 0, LUA_MULTRET);
+    evalRunning = false;
 
     lua_sethook(L, oldHook, oldMask, oldCount);
     *contextBox = nullptr;
