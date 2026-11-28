@@ -1341,6 +1341,9 @@ namespace jasperengine::editor{
 
         mutable std::mutex playSessionMutex;
         std::shared_ptr<PlaySession> activePlaySession;
+        int busyFrames = 0;
+        std::string busyFramesLabel;
+        static constexpr int kBusyFramesAfterLoad = 5;
         double lastStopCpuMs = 0.0;
         size_t closedSceneScriptReads = 0;
 
@@ -2609,6 +2612,12 @@ namespace jasperengine::editor{
         bool isAutosaveDue() const;
         // The autosave interval in effect for a scene (it doubles when encoding it is slow)
         float getAutosaveInterval(uint32_t sceneId) const;
+
+        // The editor frames after a scene opened or the game started: their first draws load its
+        // documents and make its pipelines, known long work the editor loop tells the hang
+        // watchdog of (a busy scope per frame). takeBusyFrame: this frame's label, or empty
+        void holdBusyFrames(int frames, const std::string& label);
+        std::string takeBusyFrame();
 
         // What the next scene load does with a usable crash backup, instead of asking the host
         // (MCP open_scene recovery=...); cleared by that load

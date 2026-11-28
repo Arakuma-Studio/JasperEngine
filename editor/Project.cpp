@@ -5323,7 +5323,20 @@ void editor::Project::cleanupPlaySession(const std::shared_ptr<PlaySession>& ses
     }
 }
 
+void editor::Project::holdBusyFrames(int frames, const std::string& label) {
+    busyFrames = std::max(busyFrames, frames);
+    busyFramesLabel = label;
+}
+
+std::string editor::Project::takeBusyFrame() {
+    if (busyFrames <= 0) return {};
+    busyFrames--;
+    return busyFramesLabel;
+}
+
 bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene, bool loadSceneData, bool allowOutside){
+    // a heavy scene takes seconds to read, decode and set up: known work, not a hang
+    const diag::BusyScope busy("Loading scene " + filepath.filename().string(), 120'000);
     // Both outside the try so a failure can undo exactly what was built. The file is
     // parsed before anything is appended, so only this call's own entry may be popped.
     SceneProject* targetScene = nullptr;
@@ -5498,6 +5511,10 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         // with the new one
         targetScene->isModified = loadSceneData && (targetScene->prefabRefsChanged || restoring);
         targetScene->opened = opened;
+        if (opened) {
+            // its first draws load its documents and make its pipelines
+            holdBusyFrames(kBusyFramesAfterLoad, "Drawing the opened scene " + targetScene->name);
+        }
 
         if (opened) {
             addTab(TabType::SCENE, targetScene->filepath.string());
@@ -11257,6 +11274,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
         auto prepared = std::make_shared<std::promise<PlayStartupPrepared>>();
         std::future<PlayStartupPrepared> preparedFuture = prepared->get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, session, sceneId, prepared]() {
+            const diag::BusyScope busy("Preparing Play", 120'000);
             PlayStartupPrepared result;
             try {
                 result = preparePlayStartup(session, sceneId);
@@ -11335,6 +11353,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
         editor::getEditorHost().enqueueMainThreadTask(
             [this, session, sceneId, hasCppScripts, playSnapshot = std::move(playSnapshot), playEntities = std::move(playEntities),
              playPrefabState = std::move(playPrefabState)]() mutable {
+                // the scripts' init and the scenes' setup of a heavy game take seconds
+                const diag::BusyScope busy("Starting the game's scenes", 120'000);
                 if (session->cancelled.load(std::memory_order_acquire)) {
                     session->startupThreadDone.store(true, std::memory_order_release);
                     return;
@@ -11447,6 +11467,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 SceneManager::endStartingScenes();
 
                 finalizeStart(sceneProject, session->runtimeScenes);
+                // the game's first frames: its scripts' start, its documents and pipelines
+                holdBusyFrames(kBusyFramesAfterLoad, "The game's first frames");
                 session->startupSucceeded.store(true, std::memory_order_release);
                 session->startupThreadDone.store(true, std::memory_order_release);
             });

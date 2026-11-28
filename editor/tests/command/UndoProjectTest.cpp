@@ -24,6 +24,7 @@
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "Stream.h"
+#include "diag/HangWatchdog.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "support/EditorTestSupport.h"
@@ -33,10 +34,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace UndoProjectTest_cpp {
 
@@ -207,6 +213,46 @@ TEST_F(UndoProjectTest, StopRestoresReparentedGameObjects) {
     }
     // what the next save checks (it warned "the Transform order splits the branch")
     EXPECT_EQ(ProjectUtils::findSplitBranch(world), NULL_ENTITY);
+}
+
+// A heavy scene's load is known long work (#81): a stall while it reads names its busy scope,
+// whose budget keeps the watchdog quiet. A clock running 10^6 times fast makes any load a stall
+TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
+    std::mutex mutex;
+    std::vector<std::vector<std::string>> scopes;
+    diag::WatchdogConfig config;
+    config.thresholdMs = 1'000'000;
+    config.pollMs = 1;
+    config.product = "UndoProjectTest";
+    config.clock = []() {
+        return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count() * 1'000'000u;
+    };
+    config.onReport = [&](const diag::HangReport& report) {
+        if (report.recovered) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        scopes.push_back(report.busyScopes);
+    };
+    // the scene goes, as reloadSceneFromDisk drops it before it loads the file again
+    const fs::path file = dir.path() / "Main Scene.scene";
+    project->deleteSceneProject(scene);
+    CommandHandle::remove(sceneId);
+    diag::watchdog::start(config);
+    diag::heartbeat();
+    const bool loaded = project->loadScene(file, false, false, true);
+    diag::heartbeat();
+    diag::watchdog::stop();
+    scene = project->getScene(sceneId);
+    ASSERT_TRUE(loaded);
+    ASSERT_NE(scene, nullptr);
+
+    std::lock_guard<std::mutex> lock(mutex);
+    ASSERT_FALSE(scopes.empty()) << "the load outlasted the poll";
+    for (const std::vector<std::string>& active : scopes) {
+        const bool loading = std::any_of(active.begin(), active.end(),
+            [](const std::string& label) { return label.rfind("Loading scene Main Scene.scene", 0) == 0; });
+        EXPECT_TRUE(loading) << "a stall outside the load's scope";
+    }
 }
 
 TEST_F(UndoProjectTest, NoOpDropped) {
