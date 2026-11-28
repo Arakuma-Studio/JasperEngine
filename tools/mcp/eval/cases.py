@@ -1281,7 +1281,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
                          "claims a session so the others' stop / pause / start are refused.",
-        "text_at_issue": "play owner: 'start: claims the session; its other changes then need this owner (or force).'",
+        "text_at_issue": "play owner: 'start: claim the session; other callers then need it (or force).'",
         "source": "IT HEARS THE WATER SPLASH ledger WS43",
         "files": GAME_FILES,
         "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "

@@ -3805,8 +3805,8 @@ void registerPlayTools(McpRegistry& registry) {
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
             {"data", string("start: project, clean or a Tests/Data snapshot.")},
-            {"owner", string("start: claims the session; its other changes then need this owner (or force).")},
-            {"force", withDefault(boolean("Act on a session another owner holds."), false)}
+            {"owner", string("start: claim the session; other callers then need it (or force).")},
+            {"force", boolean("Override another owner.")}
         }, {"action"});
         tool.handler = playTool;
         registry.addTool(std::move(tool));
