@@ -654,8 +654,12 @@ when the bake, import or write fails (`too_large`, `no_animation`, `output_exist
 recipe source is gone...), and 2 for a usage error: a bad option or value, a missing `--project` or
 `--source`, a source that is not something to bake (not a model, `.anim`, `.poseanim`, GameObject
 or export: the routing refusals, `invalid_source`), an unknown
-scene or GameObject, or a project that doesn't load. See `jasperengine-editor bake-vat --help` for
-every option.
+scene or GameObject, or a project that doesn't load. It is 3 (`project_locked`) when another editor
+has the project open: close it, or bake there (`bake_vertex_animation`); a `--dry-run` writes
+nothing, so it reads an open project. A model outside the assets folder bakes from where it is:
+`--source tools/crowd/cat.glb` writes `assets/tools/crowd/cat.vat` (an FBX imports only under the
+assets folder, so it must be moved there or exported as `.glb`). See
+`jasperengine-editor bake-vat --help` for every option.
 
 ## Troubleshooting
 

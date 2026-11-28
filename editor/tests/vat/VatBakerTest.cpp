@@ -2346,6 +2346,43 @@ TEST_F(VatBaker_, ASourceOutsideAssetsBakesUnderAssets) {
     fs::remove_all(vatBakerRoot() / "anim");
 }
 
+// #537: a model outside the assets folder bakes its own clips (read where it is, not as
+// "../src/..." under the assets) to the same folder under assets; an FBX there, which imports
+// only under the assets, is refused saying so
+TEST_F(VatBaker_, AModelOutsideAssetsBakesItsClips) {
+    const fs::path outside = vatBakerRoot() / "src";
+    fs::create_directories(outside);
+    fs::copy_file(vatBakerRepoFile(fs::path("tools") / "fixtures" / "vertex-animation" / "assets" / "models" / "rigid_arm.gltf"),
+                  outside / "rigid_arm.gltf", fs::copy_options::overwrite_existing);
+    VatBakeSpec spec;
+    spec.source.kind = VatSourceKind::Model;
+    spec.source.path = "src/rigid_arm.gltf";
+    spec.clips = {"Swing"};
+    {
+        std::unique_ptr<VatBakeSession> session = bake(spec);
+        ASSERT_TRUE(session->result());
+        ASSERT_EQ(session->result()->data.clips.size(), 1u);
+        EXPECT_EQ(session->result()->data.clips[0].name, "Swing");
+        EXPECT_GT(session->result()->data.clips[0].frames, 1);
+        std::string planned, error;
+        bool rewrite = true;
+        ASSERT_TRUE(session->plannedOutput(planned, rewrite, error)) << error;
+        EXPECT_EQ(planned, "assets/src/rigid_arm.vat");
+    }
+    std::ofstream(outside / "cat.fbx") << "not imported";
+    spec.source.path = "src/cat.fbx";
+    spec.clips.clear();
+    auto session = std::make_unique<VatBakeSession>(vatBakerProject());
+    session->setSpec(spec);
+    EXPECT_FALSE(session->run());
+    bool error = false;
+    EXPECT_TRUE(vatBakerHasKind(session->failureIssues(), "invalid_source", &error)) << vatBakerKinds(session->failureIssues());
+    EXPECT_TRUE(error);
+    EXPECT_NE(vatBakerKinds(session->failureIssues()).find("outside the assets folder"), std::string::npos)
+        << vatBakerKinds(session->failureIssues());
+    fs::remove_all(outside);
+}
+
 // review 11: the rest pose is captured after previews of the source stop, and a scene edited
 // between check() and start() is checked again
 TEST_F(VatBaker_, TheRestIsCapturedWithoutPreviewsAndAfterEdits) {
