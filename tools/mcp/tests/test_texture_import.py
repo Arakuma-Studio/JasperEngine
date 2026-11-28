@@ -134,6 +134,12 @@ async def test_invalid_values(ed: Editor):
     await ed.check_error("set_texture_import_settings", paths=[NORMAL], settings={"format": "rgba8"}, platform="desktop",
                          contains="RG8")
     ed.check("platforms" not in stored_settings(ed, NORMAL), f"nothing written: {stored_settings(ed, NORMAL)}")
+    await ed.call("set_texture_import_settings", paths=[NORMAL], settings={"format": "rg8"}, platform="desktop")
+    ed.check_eq(stored_settings(ed, NORMAL)["platforms"]["desktop"].get("format", "").upper(), "RG8")
+    # null removes the format (never the string "null")
+    await ed.call("set_texture_import_settings", paths=[NORMAL], settings={"format": None}, platform="desktop")
+    desktop = (stored_settings(ed, NORMAL).get("platforms") or {}).get("desktop") or {}
+    ed.check("format" not in desktop, f"the format is removed: {desktop}")
 
 
 async def test_reimport_and_report(ed: Editor):
