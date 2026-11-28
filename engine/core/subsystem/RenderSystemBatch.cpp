@@ -464,7 +464,7 @@ bool RenderSystem::bakeMeshRecord(BatchRecord& record, MeshComponent& mesh){
     record.source = buffer.getData();
     record.sourceSize = buffer.getSize();
     record.hasRect = submesh.hasTextureRect;
-    record.rect = submesh.textureRect;
+    record.rect = getDrawnTextureRect(submesh);
     record.color = drawnBaseColorFactor(mesh, submesh);
     // a variant reading vertex colour multiplies them by the colour factor (pbr.glsl getBaseColor)
     record.bakesColor = (properties & shaderPropertyBit(10)) && record.colorOffset >= 0;
@@ -925,7 +925,7 @@ bool RenderSystem::submitMesh(Entity entity, MeshComponent& mesh, Transform& tra
         updateMeshBuffers(entity, mesh);
     Submesh& submesh = mesh.submeshes[0];
     const bool bakesNormals = (submesh.shaderProperties & shaderPropertyBit(6)) != 0;
-    Rect currentRect = submesh.textureRect;
+    Rect currentRect = getDrawnTextureRect(submesh);
     // (a write another pass uploaded first: the buffers' write counts)
     if (!record->localValid || record->ui || record->source != mesh.buffer.getData() || record->sourceSize != mesh.buffer.getSize() ||
             record->sourceWrites != mesh.buffer.getWriteCount() || record->indexWrites != mesh.indices.getWriteCount() ||
@@ -1031,7 +1031,7 @@ bool RenderSystem::submitMeshDepth(Entity entity, MeshComponent& mesh, Transform
     if (mesh.needUpdateBuffer)
         updateMeshBuffers(entity, mesh);
     const bool bakesNormals = (submesh.shaderProperties & shaderPropertyBit(6)) != 0;
-    Rect currentRect = submesh.textureRect;
+    Rect currentRect = getDrawnTextureRect(submesh);
     // (a write another pass uploaded first: the buffers' write counts)
     if (!record->localValid || record->ui || record->source != mesh.buffer.getData() || record->sourceSize != mesh.buffer.getSize() ||
             record->sourceWrites != mesh.buffer.getWriteCount() || record->indexWrites != mesh.indices.getWriteCount() ||

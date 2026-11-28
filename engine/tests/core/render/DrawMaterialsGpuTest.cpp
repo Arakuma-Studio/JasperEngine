@@ -18,7 +18,8 @@
 //   ShaderVariantGpu.MeshColourReachesTheShadersMainColour: Mesh.color writes a shader's main
 //     colour @property (#358); LibraryShaderMainTextureTakesTheBaseColourTexture: an unset main
 //     @texture draws the material's base colour texture (#47); ToonAlphaClipAndNormalMap:
-//     library:toon's ALPHA_CLIP and NORMAL_MAP (#98).
+//     library:toon's ALPHA_CLIP and NORMAL_MAP (#98); LitTilingAndOffset: the built-in Lit's
+//     Tiling and Offset (#592).
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -617,6 +618,66 @@ TEST_F(ShaderVariantGpu, ToonAlphaClipAndNormalMap){
     const DrawPixel leaning = at(Vector3(2.0f, 0.0f, 0.0f));
     EXPECT_GT(lit.r, 150);
     EXPECT_LT(leaning.r + 60, lit.r) << "the normal map does not turn the normal: lit " << lit.r << " leaning " << leaning.r;
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // 2 x 1: red on the left half of u, green on the right, sampled nearest
+    Texture halvesTexture(){
+        static std::vector<uint8_t> pixels = {255, 0, 0, 255, 0, 255, 0, 255};
+        Texture texture;
+        texture.setData("p592-halves", TextureData(2, 1, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        texture.setMinFilter(TextureFilter::NEAREST);
+        texture.setMagFilter(TextureFilter::NEAREST);
+        return texture;
+    }
+
+}
+
+// #592: the built-in Lit's Tiling and Offset (Material::uvScale, uvOffset) move the maps; the
+// defaults draw as before, and with Stochastic Tiling on the variant still takes it
+TEST_F(ShaderVariantGpu, LitTilingAndOffset){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    plane.createPlane(6.0f, 6.0f);
+    plane.setReceiveLights(false);
+    Material material = plane.getMaterial();
+    material.baseColorTexture = halvesTexture();
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    // the plane's u runs along x: x = -1.5 is u = 0.25 (red), x = 1.5 is u = 0.75 (green)
+    DrawPixel left = at(Vector3(-1.5f, 0.0f, 0.0f));
+    EXPECT_GT(left.r, 200);
+    EXPECT_LT(left.g, 40);
+
+    material = plane.getMaterial();
+    material.uvOffset = Vector2(0.5f, 0.0f);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    left = at(Vector3(-1.5f, 0.0f, 0.0f));
+    EXPECT_GT(left.g, 200) << "the offset did not move the map";
+    EXPECT_LT(left.r, 40);
+    EXPECT_TRUE(plane.getComponent<MeshComponent>().submeshes[0].hasTextureRect);
+
+    // tiled twice: u 0.125 reads 0.25 (red), u 0.375 reads 0.75 (green)
+    material = plane.getMaterial();
+    material.uvOffset = Vector2(0.0f, 0.0f);
+    material.uvScale = Vector2(2.0f, 1.0f);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel first = at(Vector3(-2.25f, 0.0f, 0.0f));
+    const DrawPixel second = at(Vector3(-0.75f, 0.0f, 0.0f));
+    EXPECT_GT(first.r, 200);
+    EXPECT_GT(second.g, 200) << "the map is not tiled twice";
+    EXPECT_LT(second.r, 40);
+
+    material = plane.getMaterial();
+    material.stochasticTiling = true;
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    EXPECT_NE(plane.getComponent<MeshComponent>().submeshes[0].shaderProperties & shaderPropertyBit(5), 0u)
+        << "Stochastic Tiling left off by the material's Tiling";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

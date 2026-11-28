@@ -3817,6 +3817,16 @@ namespace {
 
 }
 
+Rect RenderSystem::getDrawnTextureRect(const Submesh& submesh){
+    const Vector2& scale = submesh.material.uvScale;
+    const Vector2& offset = submesh.material.uvOffset;
+    const Rect& rect = submesh.textureRect;
+    if (scale == Vector2(1.0f, 1.0f) && offset == Vector2(0.0f, 0.0f))
+        return rect;
+    // (uv * rect.zw + rect.xy) * scale + offset
+    return Rect(rect[0] * scale.x + offset.x, rect[1] * scale.y + offset.y, rect[2] * scale.x, rect[3] * scale.y);
+}
+
 std::string RenderSystem::getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh){
     const ShaderManifest* manifest = submesh.manifest.get();
     if (!manifest || !manifest->present || !submesh.shader)
@@ -4409,6 +4419,10 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
     inputs.vertexColor3 = submesh.hasVertexColor3;
     inputs.vertexColor4 = submesh.hasVertexColor4;
     inputs.textureRect = submesh.hasTextureRect;
+    {
+        Rect frame = submesh.textureRect; // Rect compares non-const
+        inputs.textureRectFrame = submesh.hasTextureRect && frame != Rect(0.0f, 0.0f, 1.0f, 1.0f);
+    }
     inputs.skinning = submesh.hasSkinning;
     inputs.morphTarget = submesh.hasMorphTarget;
     inputs.morphNormal = submesh.hasMorphNormal;
@@ -4745,12 +4759,13 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // define LIT_STOCHASTIC_PARAMS; a shader with a manifest has its own STOCHASTIC feature) when the variant samples one of the
     // material's textures by its UVs: the base colour, lit the other PBR maps, the normal map on
     // the 2D light path too. Not on a terrain (its layers have their own, the base material's
-    // maps are the base tile) nor through a texture rect (a sprite's atlas frame, a tilemap's
-    // tiles), whose offset taps would read the neighbouring frames.
+    // maps are the base tile) nor through a texture rect that is a frame (a sprite's atlas
+    // frame, a tilemap's tiles), whose offset taps would read the neighbouring frames; a rect
+    // holding only the material's Tiling and Offset keeps it.
     // A fork of Lit made before Stochastic Tiling samples plainly (it does not define
     // LIT_STOCHASTIC_PARAMS): none of the submesh's passes take it then, so the shadows' and
     // pre-passes' alpha clip and the SSR G-buffer match the colour it draws.
-    const bool stochasticAllowed = inputs.stochasticTiling && inputs.stochasticShader && !manifest && !inputs.terrain && !inputs.textureRect;
+    const bool stochasticAllowed = inputs.stochasticTiling && inputs.stochasticShader && !manifest && !inputs.terrain && !inputs.textureRectFrame;
     const bool p_stochastic = stochasticAllowed && p_hasTexture1 &&
         (inputs.baseColorTexture ||
          (!p_unlit && (inputs.metallicRoughnessTexture || inputs.occlusionTexture || inputs.emissiveTexture)) ||
@@ -10021,7 +10036,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
         render.applyUniformBlock(extra.slotFSLighting2D, sizeof(fs_lighting2d_t), &fs_lighting2d);
     }
     if (extra.slotVSSprite != -1){
-        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &submesh.textureRect);
+        const Rect drawnRect = getDrawnTextureRect(submesh);
+        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
         applySkinningUniform(render, extra.slotVSSkinning, mesh, submesh);
@@ -10237,7 +10253,8 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
 #endif
     }
     if (extra.slotVSSprite != -1){
-        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &submesh.textureRect);
+        const Rect drawnRect = getDrawnTextureRect(submesh);
+        render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
         applySkinningUniform(render, extra.slotVSSkinning, mesh, submesh);
@@ -11623,8 +11640,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             if (mesh.submeshes[i].hasTextureRect){
                 // (a batch's UVs have the rect in them; a Sprite Batch's instances carry theirs)
                 static const Rect fullRect(0.0f, 0.0f, 1.0f, 1.0f);
+                const Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
                 render.applyUniformBlock(mesh.submeshes[i].slotVSSprite, sizeof(float) * 4,
-                                         (void*)((batch || spriteInstances) ? &fullRect : &mesh.submeshes[i].textureRect));
+                                         (void*)((batch || spriteInstances) ? &fullRect : &drawnRect));
             }
 
             if (mesh.submeshes[i].hasSkinning){
@@ -11932,8 +11950,9 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             if (mesh.submeshes[i].slotVSDepthSprite != -1){
                 // (a batch's UVs have the rect in them)
                 static const Rect fullRect(0.0f, 0.0f, 1.0f, 1.0f);
+                const Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
                 depthRender.applyUniformBlock(mesh.submeshes[i].slotVSDepthSprite, sizeof(float) * 4,
-                                              (void*)((batch || spriteInstances) ? &fullRect : &mesh.submeshes[i].textureRect));
+                                              (void*)((batch || spriteInstances) ? &fullRect : &drawnRect));
             }
 
             if (mesh.submeshes[i].slotFSDepthMaterial != -1){
