@@ -16,7 +16,7 @@
 #   ci_check_flavours "<flavours>"      whether that is a list of release and development
 #
 # Environment: JASPERENGINE_VERSION (the version stamped into editors and players; default git describe,
-# as CMakeLists.txt asks), JOBS (build parallelism), WERROR=1 (warnings of our targets are errors),
+# as CMakeLists.txt asks), JOBS (build parallelism; default tools/ci/build_jobs.py's), WERROR=1 (warnings of our targets are errors),
 # ccache on PATH (the compiler launcher, CCACHE_DIR as .github/actions/ccache-restore sets it).
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -50,8 +50,11 @@ if command -v ccache >/dev/null 2>&1; then
     LAUNCHERS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
+# JOBS, else as many compiles as the memory holds, as tools/build.sh (tools/ci/build_jobs.py)
 JOBS_ARGS=()
-[[ -n "${JOBS:-}" ]] && JOBS_ARGS=(-j "$JOBS")
+_jobs="${JOBS:-$("$PY" -I tools/ci/build_jobs.py || true)}"
+[[ -n "$_jobs" ]] && JOBS_ARGS=(-j "$_jobs")
+unset _jobs
 # KEEP_GOING=1, as tools/build.sh: Ninja builds on past a failure, so one run shows every error
 [[ "${KEEP_GOING:-0}" == 1 ]] && JOBS_ARGS+=(-- -k 0)
 

@@ -1752,7 +1752,9 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   `smoke`, `web`, `android`, every Windows leg), 4x8 for each MCP shard, `lint` and `changes`, and 8x14
   for `macos` and `ios`. The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
   whichever is more: 96 GB at 8x16), and `free-disk` does nothing there, so each Linux shape holds its
-  job's measured use (Job setup). Namespace queues a job past the concurrency limit, so a larger shape
+  job's measured use (Job setup). A build without `JOBS` runs as many compiles as the memory holds, 4 GB
+  a unity or sanitizer unit and 2 another (`tools/ci/build_jobs.py`, read by `tools/build.sh` and
+  `tools/ci/platform-common.sh`): Ninja's default, cores + 2, ran an 8x16 unity build out of memory. Namespace queues a job past the concurrency limit, so a larger shape
   costs parallelism, not failures. A fork's pull request stays on GitHub's runners. `Check`, `report`
   and the housekeeping jobs always do, so a Namespace outage cannot hold the required status. An
   overflow runner takes no job that is on Namespace, and the dispatcher counts none of them as GitHub's.
