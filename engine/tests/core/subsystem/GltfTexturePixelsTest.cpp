@@ -12,12 +12,15 @@
 #include "pool/TextureDataPool.h"
 #include "subsystem/MeshSystem.h"
 
+#include "TempDir.h"
+
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace GltfTexturePixelsTest_cpp {
 
@@ -167,6 +170,65 @@ TEST(GltfTexturePixels, APreviewOfTheModelDoesNotReplaceTheScenesImage){
     ASSERT_TRUE(again.hasData());
     EXPECT_NE(again.getData().getData(), nullptr);
     EXPECT_EQ(again.getData().getWidth(), (int)width) << "the scene's image is the preview's";
+}
+
+// A glTF sampler may leave out its filters (the FBX import's samplers carry only the wrap modes):
+// the texture then samples with the default filter, as one without a sampler does, not NEAREST
+// (#606). A filter the sampler names is kept.
+namespace {
+    const char* const FILTERLESS_SAMPLER_GLTF = R"({
+        "asset": {"version": "2.0"},
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [
+            {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0},
+            {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 1}]}],
+        "materials": [
+            {"name": "Unset", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+            {"name": "Nearest", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}}],
+        "textures": [{"source": 0, "sampler": 0}, {"source": 0, "sampler": 1}],
+        "samplers": [{"wrapS": 33071, "wrapT": 33071}, {"magFilter": 9728, "minFilter": 9728}],
+        "images": [{"uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4kWL0HwAFtAJeHzr7ywAAAABJRU5ErkJggg=="}],
+        "buffers": [{"byteLength": 60, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}]
+    })";
+
+    // the base colour textures of the scene's submeshes, in primitive order
+    std::vector<Texture> baseColorsOfSubmeshes(Scene& scene){
+        std::vector<Texture> textures;
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++)
+                textures.push_back(mesh.submeshes[s].material.baseColorTexture);
+        }
+        return textures;
+    }
+}
+
+TEST(GltfTexturePixels, ASamplerWithoutFiltersKeepsTheDefaultFilter){
+    test::TempDir dir;
+    const std::string path = dir.write("filterless.gltf", FILTERLESS_SAMPLER_GLTF).string();
+    for (const TextureFilter defaultFilter : {TextureFilter::LINEAR, TextureFilter::NEAREST}){
+        Engine::setDefaultTextureFilter(defaultFilter);
+        Scene scene;
+        Model model(&scene);
+        std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();
+        ASSERT_TRUE(meshSystem->loadGLTF(model.getEntity(), path, false, false, false));
+        const std::vector<Texture> textures = baseColorsOfSubmeshes(scene);
+        ASSERT_EQ(textures.size(), 2u);
+        const Texture& unset = textures[0];
+        const Texture& nearest = textures[1];
+        ASSERT_FALSE(unset.getId().empty());
+        EXPECT_EQ(unset.getMinFilter(), defaultFilter);
+        EXPECT_EQ(unset.getMagFilter(), defaultFilter);
+        EXPECT_EQ(unset.getWrapU(), TextureWrap::CLAMP_TO_EDGE) << "the wrap modes it names are kept";
+        EXPECT_EQ(nearest.getMinFilter(), TextureFilter::NEAREST);
+        EXPECT_EQ(nearest.getMagFilter(), TextureFilter::NEAREST);
+    }
+    Engine::setDefaultTextureFilter(TextureFilter::LINEAR);
 }
 
 }  // namespace GltfTexturePixelsTest_cpp

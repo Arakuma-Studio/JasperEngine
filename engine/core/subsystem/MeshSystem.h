@@ -173,7 +173,7 @@ namespace jasperengine{
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
-        TextureFilter convertFilter(int filter);
+        TextureFilter convertFilter(int filter, TextureFilter unset);
         TextureWrap convertWrap(int wrap);
 
         // Terrain
