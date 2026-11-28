@@ -17,10 +17,15 @@ using namespace jasperengine;
 
 namespace{
 
-    // one warning per unknown name (or unreadable file) in the process
-    void warnOnce(const std::string& key, const std::string& message){
+    // the warnings given since the start (or the last resetWarnings: the editor's Play start)
+    std::set<std::string>& warnedKeys(){
         static std::set<std::string>* warned = new std::set<std::string>();
-        if (warned->insert(key).second){
+        return *warned;
+    }
+
+    // one warning per unknown name (or unreadable file, or missing shaker) per Play
+    void warnOnce(const std::string& key, const std::string& message){
+        if (warnedKeys().insert(key).second){
             Log::warn("%s", message.c_str());
         }
     }
@@ -66,6 +71,10 @@ namespace{
         return handle;
     }
 
+}
+
+void CameraShake::resetWarnings(){
+    warnedKeys().clear();
 }
 
 // ---------------------------------------------------------------- ShakeInstanceHandle
