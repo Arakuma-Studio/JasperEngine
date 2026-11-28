@@ -140,3 +140,17 @@ through a view still reach the object. Lua 5.4 (`lua_setiuservalue`; a full user
 `lua_newuserdata` has one user value, unused by LuaBridge).
 
 - Test: `LuaBridgePatches.MemberViewKeepsItsObjectAlive`.
+
+## 9. A class may refuse the object of a member call (#417, #599)
+
+The application declares `bool luabridgeRefuseSelf(lua_State*, const C*)` beside a class `C`. It is
+found by argument-dependent lookup for `C` and every class derived from it; for any other class the
+default overload in `detail` is chosen and `has_self_check_v` is false, so nothing is checked.
+`Userdata::getSelf` (member functions, const ones, C-function members, property getters and setters)
+and `check_proxy_self` (functions and functors bound as members, a pointer or a reference object)
+call it with the object before any argument is decoded: when it pushes a message and returns true,
+that message is raised as a Lua error (`raise_pushed_error`). The engine refuses a GameObject handle
+whose scene was deleted or whose GameObject was destroyed (`engine/core/object/EntityHandle.h`).
+
+- Test: `LuaBridgePatches.RefusedObjectRaisesBeforeTheCall`; the engine's use:
+  `EntityHandle.*` (`engine/tests/core/object/EntityHandleTest.cpp`).

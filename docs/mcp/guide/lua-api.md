@@ -2208,12 +2208,19 @@ collector takes it, the entity is destroyed. Keep it (e.g. in `self`) as long as
 should exist, or set `entityOwned = false` to leave the entity to the scene. A wrapper collected
 after its scene ended (play stop, scene change) does nothing: the scene destroyed the entity.
 
+A wrapper kept after its GameObject was destroyed, or after its scene was unloaded (a module
+table across a scene load), raises a Lua error on any call ("GameObject 12 no longer exists: it
+was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
+`exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
+answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+
 ### 4.1 EntityHandle (base of everything)
 
 | Member | Kind |
 |---|---|
 | `scene` | ro, Scene |
 | `entity` | ro, integer |
+| `exists` | ro: false once the GameObject was destroyed or its scene unloaded |
 | `name` | rw |
 | `tag` | rw (tag must exist in Project Settings) |
 | `layer` | rw integer |

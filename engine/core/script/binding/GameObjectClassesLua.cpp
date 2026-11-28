@@ -145,6 +145,61 @@ namespace{
         return out;
     }
 
+    // The registry table of the EntityHandle members a handle answers after its GameObject or
+    // its scene is gone (the getters of exists, entity, scene, entityOwned), keyed by function
+    const char entityHandleProbesKey = 0;
+
+    // after the EntityHandle class is bound: its probes' getter functions go into that table
+    void registerEntityHandleProbes(lua_State* L){
+        lua_newtable(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, luabridge::detail::getClassRegistryKey<EntityHandle>());
+        lua_rawgetp(L, -1, luabridge::detail::getPropgetKey());
+        for (const char* probe : {"exists", "entity", "scene", "entityOwned"}){
+            lua_getfield(L, -1, probe);
+            if (!lua_isfunction(L, -1)){
+                lua_pop(L, 1);
+                continue;
+            }
+            lua_pushboolean(L, 1);
+            lua_rawset(L, -5);
+        }
+        lua_pop(L, 2);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+    }
+
+    // the function the running member call is (level 0) is one of the probes
+    bool runningEntityHandleProbe(lua_State* L){
+        lua_Debug ar;
+        if (!lua_getstack(L, 0, &ar) || !lua_getinfo(L, "f", &ar))
+            return false;
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+        bool probe = false;
+        if (lua_istable(L, -1)){
+            lua_pushvalue(L, -2);
+            lua_rawget(L, -2);
+            probe = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+        return probe;
+    }
+
+}
+
+// A handle kept by Lua past its scene's deletion holds a dangling scene pointer, and one past its
+// GameObject's destruction makes each call log an engine error (or throw after logging): both are
+// refused here, before the call, with an error a pcall catches and nothing logged
+bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
+    if (handle->exists() || runningEntityHandleProbe(L))
+        return false;
+    const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
+    if (!handle->hasLiveScene())
+        lua_pushfstring(L, "GameObject %I no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first", entity);
+    else if (handle->getEntity() == NULL_ENTITY)
+        lua_pushliteral(L, "empty GameObject handle (entity 0); test go.exists first");
+    else
+        lua_pushfstring(L, "GameObject %I no longer exists: it was destroyed; test go.exists first", entity);
+    return true;
 }
 
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
@@ -1540,6 +1595,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
         .addProperty("scene", &EntityHandle::getScene)
         .addProperty("entity", &EntityHandle::getEntity)
+        .addProperty("exists", &EntityHandle::exists)
         .addProperty("name", &EntityHandle::getName, &EntityHandle::setName)
         .addProperty("entityOwned", &EntityHandle::isEntityOwned, &EntityHandle::setEntityOwned)
         .addFunction("setActive", &EntityHandle::setActive)
@@ -1557,6 +1613,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getScriptsInChildren", &LuaBinding::luaGetScriptsInChildren)
         .addFunction("getScriptInParent", &LuaBinding::luaGetScriptInParent)
         .endClass();
+    registerEntityHandleProbes(L);
 
     luabridge::getGlobalNamespace(L)
         .deriveClass<Fog, EntityHandle>("Fog")

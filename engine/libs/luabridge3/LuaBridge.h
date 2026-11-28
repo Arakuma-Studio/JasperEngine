@@ -3004,6 +3004,35 @@ inline ArgumentDecodeState& argument_decode_state() noexcept
     return state;
 }
 
+// JasperEngine (#417, #599): a class may refuse an object that is no longer usable as the object of a member
+// call (a GameObject handle whose scene was deleted holds a dangling scene pointer). The application
+// declares `bool luabridgeRefuseSelf(lua_State*, const C*)` beside the class, found by
+// argument-dependent lookup for C and every class derived from it: it pushes a message and returns
+// true to refuse. Every other class keeps this overload, which costs nothing.
+struct SelfAlwaysUsable
+{
+};
+
+inline SelfAlwaysUsable luabridgeRefuseSelf(lua_State*, const void*)
+{
+    return {};
+}
+
+template <class T>
+inline constexpr bool has_self_check_v =
+    ! std::is_same_v<decltype(luabridgeRefuseSelf(std::declval<lua_State*>(), std::declval<const T*>())), SelfAlwaysUsable>;
+
+// Called before any argument is decoded, so no C++ object is alive when the error leaves
+template <class T>
+inline void check_usable_self([[maybe_unused]] lua_State* L, [[maybe_unused]] const T* self)
+{
+    if constexpr (has_self_check_v<T>)
+    {
+        if (self != nullptr && luabridgeRefuseSelf(L, self))
+            raise_pushed_error(L);
+    }
+}
+
 class Userdata
 {
 private:
@@ -3203,14 +3232,17 @@ public:
     }
 
     // JasperEngine (S92, S95 REQ-2): a member call's object, argument 1. Unlike get, nil is not
-    // a null object: it raises the bad-self error any other value that is not a T raises
+    // a null object: it raises the bad-self error any other value that is not a T raises. (#417,
+    // #599) Nor is an object T refuses (check_usable_self)
     template <class T>
     static T* getSelf(lua_State* L, bool canBeConst)
     {
         auto* clazz = getClass(L, 1, detail::getConstRegistryKey<T>(), detail::getClassRegistryKey<T>(), canBeConst);
         LUABRIDGE_ASSERT(clazz != nullptr);
 
-        return static_cast<T*>(clazz->getPointer());
+        T* self = static_cast<T*>(clazz->getPointer());
+        check_usable_self(L, self);
+        return self;
     }
 
     template <class T>
@@ -7180,6 +7212,14 @@ inline void check_proxy_self([[maybe_unused]] lua_State* L)
     {
         if (lua_isnil(L, 1))
             Userdata::getSelf<std::remove_cv_t<std::remove_pointer_t<Self>>>(L, true);
+    }
+
+    // JasperEngine (#417, #599): and an object its class refuses, as a member function's object
+    using C = std::remove_cv_t<std::remove_pointer_t<std::remove_reference_t<Self>>>;
+    if constexpr (std::is_class_v<C> && has_self_check_v<C>)
+    {
+        if (Userdata::isInstance<C>(L, 1))
+            check_usable_self(L, Userdata::get<C>(L, 1, true));
     }
 }
 
