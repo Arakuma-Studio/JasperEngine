@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <functional>
 
 using namespace jasperengine;
 
@@ -183,6 +184,47 @@ namespace {
         submesh.needUpdateTexture = true;
     }
 
+    // the same with a framebuffer or generated data (runtime only: never saved), set on the
+    // entry's texture so its sampler settings stay
+    void writeShaderTexture(MeshComponent& mesh, Submesh& submesh, const std::string& name, const std::function<void(Texture&)>& set){
+        Texture texture;
+        auto& textures = submesh.material.shaderTextures;
+        auto entry = std::find_if(textures.begin(), textures.end(), [&name](const auto& t) { return t.first == name; });
+        if (entry != textures.end())
+            texture = entry->second;
+        set(texture);
+        if (entry != textures.end() && entry->second == texture)
+            return;
+        if (texture.empty()){
+            if (entry == textures.end())
+                return;
+            textures.erase(entry);
+            mesh.needReload = true;
+        }else if (entry != textures.end()){
+            entry->second = texture;
+        }else{
+            textures.push_back({name, texture});
+            mesh.needReload = true;
+        }
+        submesh.needUpdateTexture = true;
+    }
+
+    // submesh 0 of each target: its shader's main @texture, else the Lit's base colour (R53)
+    template<typename Targets>
+    void writeMainTexture(Scene* scene, const Targets& targets, const std::function<void(Texture&)>& set){
+        for (const auto& target : targets){
+            Submesh& submesh = submeshAt(*target.mesh, 0);
+            const std::string main = mainTextureOf(scene, *target.mesh, submesh);
+            if (!main.empty()){
+                writeShaderTexture(*target.mesh, submesh, main, set);
+            }else{
+                set(submesh.material.baseColorTexture);
+                submesh.needUpdateTexture = true;
+            }
+            scene->markChanged<MeshComponent>(target.entity);
+        }
+    }
+
 }
 
 void Mesh::setTexture(const std::string& path){
@@ -220,6 +262,21 @@ void Mesh::setShaderTexture(const std::string& name, const std::string& path, un
     if (!target.mesh)
         return;
     writeShaderTexture(*target.mesh, submeshAt(*target.mesh, submesh), name, path);
+    scene->markChanged<MeshComponent>(target.entity);
+}
+
+void Mesh::setShaderTexture(const std::string& name, Framebuffer* framebuffer){
+    for (const MeshTarget& target : getTargetMeshes()){
+        writeShaderTexture(*target.mesh, submeshAt(*target.mesh, 0), name, [framebuffer](Texture& texture) { texture.setFramebuffer(framebuffer); });
+        scene->markChanged<MeshComponent>(target.entity);
+    }
+}
+
+void Mesh::setShaderTexture(const std::string& name, Framebuffer* framebuffer, unsigned int submesh){
+    const MeshTarget target = findSubmesh(submesh, "setShaderTexture");
+    if (!target.mesh)
+        return;
+    writeShaderTexture(*target.mesh, submeshAt(*target.mesh, submesh), name, [framebuffer](Texture& texture) { texture.setFramebuffer(framebuffer); });
     scene->markChanged<MeshComponent>(target.entity);
 }
 
@@ -286,21 +343,11 @@ ShaderPropertyOverrides Mesh::getPropertyBlock(unsigned int submesh) const{
 }
 
 void Mesh::setTexture(const std::string& id, TextureData data){
-    for (const MeshTarget& target : getTargetMeshes()){
-        Submesh& submesh = submeshAt(*target.mesh, 0);
-        submesh.material.baseColorTexture.setData(id, data);
-        submesh.needUpdateTexture = true;
-        scene->markChanged<MeshComponent>(target.entity);
-    }
+    writeMainTexture(scene, getTargetMeshes(), [&id, &data](Texture& texture) { texture.setData(id, data); });
 }
 
 void Mesh::setTexture(Framebuffer* framebuffer){
-    for (const MeshTarget& target : getTargetMeshes()){
-        Submesh& submesh = submeshAt(*target.mesh, 0);
-        submesh.material.baseColorTexture.setFramebuffer(framebuffer);
-        submesh.needUpdateTexture = true;
-        scene->markChanged<MeshComponent>(target.entity);
-    }
+    writeMainTexture(scene, getTargetMeshes(), [framebuffer](Texture& texture) { texture.setFramebuffer(framebuffer); });
 }
 
 namespace {

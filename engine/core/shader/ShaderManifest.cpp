@@ -2017,6 +2017,25 @@ bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>
     return true;
 }
 
+bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture){
+    for (size_t t = 0; t < textures.size(); t++){
+        if (textures[t].first != uniform)
+            continue;
+        if (texture.empty()){
+            textures.erase(textures.begin() + t);
+            return true;
+        }
+        if (textures[t].second == texture)
+            return false;
+        textures[t].second = texture;
+        return true;
+    }
+    if (texture.empty())
+        return false;
+    textures.push_back({uniform, texture});
+    return true;
+}
+
 bool ShaderLibraryValues::setCubeTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const std::string& path){
     if (path.empty())
         return setTexture(textures, uniform, path);

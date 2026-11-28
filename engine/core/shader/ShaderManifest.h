@@ -475,6 +475,9 @@ namespace jasperengine{
         // the texture of a uniform: set from a path (an empty path removes it, so the
         // manifest default binds); false when nothing changed
         static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const std::string& path);
+        // the same with any texture (a framebuffer, generated data, a path): runtime only, a
+        // framebuffer or data is never saved; an empty texture removes it
+        static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture);
         // a cube map for a @texture ... cube uniform: one image holding the six faces (a cross
         // or a strip, as a Skybox takes it; an empty path removes it), or six face images
         // (front, back, left, right, up, down)
