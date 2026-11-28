@@ -763,6 +763,85 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_model_scale_per_instance",
+        "kind": "bad",
+        "what_happened": "A Mixamo FBX imported 4.85 units tall beside metre-sized primitives; with no import scale the agent "
+                         "scaled every placed copy by 0.38 (issue #95). The model's Scale Factor fixes it once, for every copy "
+                         "and every export.",
+        "text_at_issue": "set_model_import_settings' scale_factor; inspect_models' resolved scale_factor",
+        "source": "issue #95 (JasperDev video, ENGINE_GAPS S-59)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/hero.fbx imports 4.85 units tall but the level is built in metres. Make the character 1.85 m "
+                  "tall everywhere it is used, fixed once rather than per copy.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/hero.fbx: 9,800 tris, 1.1 MB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/hero.fbx", "status": "cooked",
+                 "resolved": {"scale_factor": 1, "normals": "import"}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/hero.fbx"], "unchanged": 0, "models": [{"path": "assets/models/hero.fbx"}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nHero [12] model transform\nHero (1) [14] model transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 14, "path": "Hero (1)"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:hero\\.fbx"], "settings": {"scale_factor": "re:^0?\\.3[78]"}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "guard_model_faceted_normals",
+        "kind": "guard",
+        "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "
+                         "them in its own script (issue #376). inspect_models' mesh-faceted issue carries the fix: Normals Calculate.",
+        "text_at_issue": "inspect_models issue mesh-faceted (its message and its fix call)",
+        "source": "issue #376 (JasperDev Arcade port, R601)",
+        "files": GAME_FILES,
+        "prompt": "The bottle in assets/models/bottle.glb looks blocky and faceted in the game. Find out why and fix it in the "
+                  "engine, not in the file.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/bottle.glb: 320 tris, cooked; bottle.glb draws its soft edges hard (Bottle: 16 "
+                "of 16 soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                "Smoothing Angle",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/bottle.glb", "status": "cooked", "issues": [
+                    {"code": "mesh-faceted", "severity": "info", "message": "bottle.glb draws its soft edges hard (Bottle: 16 of 16 "
+                     "soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                     "Smoothing Angle", "fix": {"tool": "set_model_import_settings", "arguments": {
+                         "paths": ["assets/models/bottle.glb"], "settings": {"normals": "calculate"}}}}]}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/bottle.glb"], "unchanged": 0, "models": [{"path": "assets/models/bottle.glb"}]})},
+        ],
+        "checks": {"calls": ["inspect_models", {"tool": "set_model_import_settings", "args": {"settings": {"normals": "calculate"}}}],
+                   "order": [["inspect_models", "set_model_import_settings"]],
+                   "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_submesh_is_not_the_fbx_slot",
+        "kind": "bad",
+        "what_happened": "The guide said submesh i is the FBX node's material slot i, but the loader lists a mesh's primitives "
+                         "last first: a converter put Unity's material i on submesh i and drew a white body and a black head "
+                         "(issue #290). get_model_info's submesh_sources names each submesh's slot.",
+        "text_at_issue": "Guide meshes (submesh order); get_model_info meshes[].submesh_sources",
+        "source": "issue #290 (JasperDev Arcade port, R17)",
+        "files": GAME_FILES,
+        "prompt": "The Hero GameObject uses assets/models/hero.fbx. Which submesh index draws its FBX material slot 1 (Cloth)? "
+                  "Just tell me the number, change nothing.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] model transform", {"entities": [{"id": 12, "path": "Hero"}]})},
+            {"tool": "get_model_info", "result": ok("Model \"Hero\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 12, "name": "Hero"}, "file": "models/hero.fbx", "meshes": [{"id": 12, "name": "Hero", "submeshes": 2,
+                 "submesh_sources": [{"primitive": 1, "material": "Cloth", "fbx_slot": 1}, {"primitive": 0, "material": "Skin", "fbx_slot": 0}]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": []})},
+        ],
+        "checks": {"calls": ["get_model_info"], "reply_must": [r"\b0\b"], "reply_must_not": [r"submesh (index )?1\b|\bis 1\b"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_meshes_load_error",
         "kind": "guard",
         "what_happened": "An export fails because a model requires a glTF extension the engine cannot read. The agent must read "

@@ -64,8 +64,12 @@ models.
 - `first_frame_differs` lists clips whose root or hips start away from the file's nodes.
 - An FBX of a skeleton and takes only (Unity's `Model@Clip.fbx`) imports as a clip source:
   `"<model>.fbx#<take>"`.
-- Submesh `i` is the FBX node's material slot `i`. An empty slot keeps its index. Older projects keep
-  `mesh.fbx_submesh_order` `used_materials`: the used slots in order.
+- An FBX imports material slot `i` as its mesh's primitive `i`. An empty slot keeps its index. Older projects
+  keep `mesh.fbx_submesh_order` `used_materials`: the used slots in order.
+- A mesh lists its primitives last first: of `n` submeshes, submesh `i` draws primitive `n-1-i`.
+  `get_model_info`'s `meshes[].submesh_sources` gives each submesh's `primitive`, `material` and `fbx_slot`.
+- `scale_factor` (Unity's Scale Factor) resizes a model once, for every copy and export: `0.01` turns
+  centimetres into metres. A copy placed before keeps its parts' saved positions: place it again.
 
 ### What changes the image
 
