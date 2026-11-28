@@ -343,6 +343,9 @@ namespace jasperengine::editor{
         std::string crowdResult;
         bool crowdResultOk = false;
         bool crowdOnSurface = false;
+        // a crowd placed short of its count, waiting for Keep or Undo: its scene and history step
+        uint32_t crowdShortScene = 0;
+        size_t crowdShortStep = 0;
 
         void forgetProject(const fs::path& path){
             if (project == path) return;
@@ -1266,6 +1269,7 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
                 state.crowd.center = transform.worldPosition;
             }
             state.crowdResult.clear();
+            state.crowdShortScene = 0;
             ImGui::OpenPopup(popup);
         }
     }
@@ -1372,6 +1376,32 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
     if (EditorModal::inputInt("Seed##crowd_seed", "seed", &seed)) crowd.seed = (uint32_t)std::max(seed, 0);
     UIProbe::item("crowd.seed");
 
+    if (state.crowdShortScene != 0){
+        // fewer than Count fit: the dialog stays open on it, so the shortfall is seen before it is kept
+        EditorModal::message(state.crowdResult);
+        ImGui::Separator();
+        warningText(state.crowdResult);
+        if (EditorModal::button(ICON_FA_CHECK " Keep##crowd_keep", "keep", ImVec2(140, 0))){
+            state.crowdShortScene = 0;
+            project->clearInspectedAsset();
+            ImGui::CloseCurrentPopup();
+        }
+        UIProbe::item("crowd.keep");
+        ImGui::SetItemTooltip("Keep the crowd with the instances that fit");
+        ImGui::SameLine();
+        if (EditorModal::button(ICON_FA_ROTATE_LEFT " Undo##crowd_undo", "undo", ImVec2(140, 0))){
+            CommandHistory* history = CommandHandle::get(state.crowdShortScene);
+            // the crowd's step only: nothing else is undone (edits are refused while the dialog is open)
+            if (history && history->position() == state.crowdShortStep) history->undo();
+            state.crowdShortScene = 0;
+            state.crowdResult.clear();
+        }
+        UIProbe::item("crowd.undo");
+        ImGui::SetItemTooltip("Remove the crowd and change the settings");
+        ImGui::EndPopup();
+        return;
+    }
+
     const bool canCreate = sceneProject && sceneProject->scene && sceneProject->sceneType == SceneType::SCENE_3D &&
                            sceneProject->playState == ScenePlayState::STOPPED;
     EditorModal::error(!state.crowdResult.empty() && !state.crowdResultOk ? state.crowdResult :
@@ -1391,7 +1421,11 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
         const ev::CrowdResult result = ev::createCrowd(project, sceneProject->id, crowd);
         state.crowdResult = result.message;
         state.crowdResultOk = result.ok;
-        if (result.ok){
+        if (result.ok && result.placed < result.requested){
+            Out::warning("Create Crowd: %s", result.message.c_str());
+            state.crowdShortScene = sceneProject->id;
+            state.crowdShortStep = CommandHandle::get(sceneProject->id)->position();
+        }else if (result.ok){
             Out::info("Create Crowd: %s", result.message.c_str());
             // the new GameObject is shown (the asset view gives way to the selection)
             project->clearInspectedAsset();

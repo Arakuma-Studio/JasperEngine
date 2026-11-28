@@ -96,7 +96,9 @@ namespace jasperengine::editor::vat{
         Entity entity = NULL_ENTITY;
         int requested = 0;
         int placed = 0;
-        std::string message;        // "Placed 480 of 500 (minimum spacing 0.5 m left no room for 20)"; the error when !ok
+        // "Placed 480 of 500: the minimum spacing 0.5 m left no room for 20; enlarge the area or lower the
+        // spacing"; the error when !ok
+        std::string message;
     };
 
     // Validates, lays the crowd out and creates the GameObject as one scene undo step (selected)

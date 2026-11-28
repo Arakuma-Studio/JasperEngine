@@ -190,7 +190,9 @@ settings:
   (**On** *Name*: a ray down onto its mesh, or its heights for a terrain; where the ray misses,
   the plane).
 - **Min Spacing**: the smallest distance between instances. When the area is too small, fewer
-  are placed, and the message says how many.
+  are placed: the dialog stays open and says how many ("Placed 443 of 500: ..."). **Keep** keeps
+  that crowd; **Undo** removes it, so you can enlarge the area or lower the spacing and create it
+  again.
 - **Random Yaw**, and a **Scale** range.
 - **Clips (weights)**: which clip each instance starts with, for example 70 Walk and 30 Idle
   (only the ratios count). With no weights, every instance plays the default clip. The picks are

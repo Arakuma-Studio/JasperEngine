@@ -8,7 +8,8 @@ harness's Xvfb on a new project holding the quad bake of editor/tests/fixtures/v
   scrubber, the clip dropdown, a mesh_mismatch with its one-click fix (undoable);
 - the .vat asset view after a Project window click: the header, an Interpolate click and a clip rename write the
   file through the project history, the events list adds an event, Rebake / Open in Baker open the Vertex
-  Animation Baker on the recipe (a Rebake whose source is missing writes nothing), Create Crowd makes one GameObject with its instances in one scene step;
+  Animation Baker on the recipe (a Rebake whose source is missing writes nothing), Create Crowd makes one GameObject with its instances in one scene step
+  (a crowd short of its Count keeps the dialog open with Keep / Undo);
 - the pair through move_asset / delete_asset (the mesh field follows), and an outside edit of a .vat reported in
   external_changes.problems.
 
@@ -422,6 +423,49 @@ async def test_create_crowd(ed: Editor):
     await ed.call("undo")
     found = await ed.call("find_entities", name="quad Crowd")
     ed.check("quad Crowd" not in json.dumps(found.get("entities", found)), "one undo removes the crowd")
+
+
+async def test_create_crowd_short_of_its_count_stays_open(ed: Editor):
+    """#107: when fewer than Count fit, the dialog stays open and says how many; Undo removes that crowd and
+    keeps the dialog, Keep keeps it and closes"""
+    ui = Ui(ed)
+    rect = await ui.project_file("quad.vat")
+    await ui.click(*center(rect))
+    rect = await ui.reveal("vatAsset.createCrowd")
+    await ui.click(*center(rect))
+    ed.check(await ed.ui_rect("crowd.create"), f"the Create Crowd dialog: {sorted(ed.ui_items())}")
+    short = "of 500: the minimum spacing 1.3 m left no room for"
+    try:
+        await ed.call("respond_dialog", values={"count": 500, "width": 36, "depth": 36, "min_spacing": 1.3})
+        r = await ed.call("respond_dialog", choice="ok")
+        dialog = r.get("dialog") or {}
+        ed.check(dialog.get("title") == "Create Crowd" and short in dialog.get("message", ""),
+                 f"the dialog stays open on the shortfall: {json.dumps(r)[:800]}")
+        ed.check_in("enlarge the area or lower the spacing", dialog.get("message", ""))
+        ed.check(set(dialog.get("choices", [])) >= {"keep", "undo"}, f"Keep and Undo: {dialog}")
+        await shot(ed, "09b-crowd-short")
+        placed = int(dialog["message"].split("Placed ", 1)[1].split(" ", 1)[0])
+        ed.check(0 < placed < 500, f"the instances that fit: {dialog['message']}")
+        found = await ed.call("find_entities", name="quad Crowd")
+        ed.check("quad Crowd" in json.dumps(found.get("entities", found)), f"the crowd exists while it waits: {found}")
+
+        r = await ed.call("respond_dialog", choice="undo")
+        dialog = r.get("dialog") or {}
+        ed.check(dialog.get("title") == "Create Crowd" and "ok" in dialog.get("choices", []),
+                 f"Undo goes back to the settings: {json.dumps(r)[:800]}")
+        found = await ed.call("find_entities", name="quad Crowd")
+        ed.check("quad Crowd" not in json.dumps(found.get("entities", found)), f"Undo removed the crowd: {found}")
+
+        r = await ed.call("respond_dialog", choice="ok")
+        ed.check(short in (r.get("dialog") or {}).get("message", ""), f"short again: {json.dumps(r)[:800]}")
+        r = await ed.call("respond_dialog", choice="keep")
+        ed.check(not r.get("dialog"), f"Keep closes the dialog: {json.dumps(r)[:800]}")
+        kept = (await lua(ed, 'return object("quad Crowd", "Mesh"):getNumInstances()'))[0]
+        ed.check_eq(kept, placed, "Keep keeps the crowd")
+    finally:
+        if (await ed.call("editor_status")).get("dialog"):
+            await ed.call("respond_dialog", choice="cancel")
+    await ed.call("undo")
 
 
 async def test_move_and_delete_keep_the_pair(ed: Editor):

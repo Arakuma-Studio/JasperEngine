@@ -288,8 +288,8 @@ ev::CrowdResult ev::createCrowd(Project* project, uint32_t sceneId, const CrowdS
     result.entity = command->getEntity();
     result.message = "Placed " + std::to_string(layout.placed) + " of " + std::to_string(layout.requested);
     if (layout.placed < layout.requested){
-        result.message += " (minimum spacing " + number(settings.minSpacing) + " m left no room for " +
-                          std::to_string(layout.requested - layout.placed) + ")";
+        result.message += ": the minimum spacing " + number(settings.minSpacing) + " m left no room for " +
+                          std::to_string(layout.requested - layout.placed) + "; enlarge the area or lower the spacing";
     }
     return result;
 }

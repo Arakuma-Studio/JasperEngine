@@ -1257,7 +1257,8 @@ TEST_F(VatEditor, CreateCrowdIsOneGameObjectInOneStep) {
     const ev::CrowdResult tight = ev::createCrowd(p, sceneProject->id, settings);
     ASSERT_TRUE(tight.ok) << tight.message;
     EXPECT_LT(tight.placed, 200);
-    EXPECT_NE(tight.message.find("of 200 (minimum spacing 0.5 m left no room for"), std::string::npos) << tight.message;
+    EXPECT_EQ(tight.message, "Placed " + std::to_string(tight.placed) + " of 200: the minimum spacing 0.5 m left no room for " +
+                                 std::to_string(200 - tight.placed) + "; enlarge the area or lower the spacing");
     const size_t now = sceneHistory->position();
     settings.clipWeights = {{"Fly", 1.0f}};
     const ev::CrowdResult refused = ev::createCrowd(p, sceneProject->id, settings);
