@@ -1501,7 +1501,8 @@ namespace jasperengine::editor{
         void collectPrefabMemberIds(uint32_t sceneId, const Prefab::Instance& instance, PrefabMemberIds& ids, size_t depth = 0) const;
         // A listed standalone prefab not loaded yet (its file came back)
         void loadStandalonePrefab(const std::filesystem::path& filepath);
-        // The registry of a prefab file, read and upgraded (Prefab::loadRegistry)
+        // The registry of a prefab file, read and upgraded (Prefab::loadRegistry), its scripts'
+        // properties as the scripts declare them now
         bool readPrefabFile(const std::filesystem::path& filepath, Prefab& prefab);
         // updateScriptProperties' merge of one GameObject's scripts; owner names the scene or prefab in the log
         bool refreshScriptEntries(const std::string& owner, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
@@ -3025,6 +3026,11 @@ namespace jasperengine::editor{
         // pass when one is given, else at once)
         bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
                                     const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr);
+        // Every script of a registry (a prefab asset's) refreshed the same way; owner names it in the log
+        bool updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache);
+        // updateScriptProperties of the prefab assets loaded (their instances are made from them),
+        // not an edit of the prefabs: true when one changed
+        bool updatePrefabAssetScriptProperties(ScriptPropertyCache* cache);
         // Where a script entry's properties come from (absolute, normalised): the Lua file, or the
         // C++ header; empty when it names none
         std::filesystem::path scriptPropertyFile(const ScriptEntry& entry) const;

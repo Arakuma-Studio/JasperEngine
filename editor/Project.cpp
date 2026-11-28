@@ -10809,6 +10809,24 @@ bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity 
     return hasChanges;
 }
 
+bool editor::Project::updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache) {
+    if (!registry) return false;
+    bool hasChanges = false;
+    auto components = registry->getComponentArray<ScriptComponent>();
+    for (size_t i = 0; i < components->size(); i++) {
+        hasChanges |= refreshScriptEntries(owner, components->getComponentFromIndex(i).scripts, "", "", cache);
+    }
+    return hasChanges;
+}
+
+bool editor::Project::updatePrefabAssetScriptProperties(ScriptPropertyCache* cache) {
+    bool hasChanges = false;
+    for (auto& [filepath, prefab] : prefabAssets) {
+        hasChanges |= updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", cache);
+    }
+    return hasChanges;
+}
+
 bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
                                            const std::string& inMemoryPath, ScriptPropertyCache* cache) {
     bool hasChanges = false;
