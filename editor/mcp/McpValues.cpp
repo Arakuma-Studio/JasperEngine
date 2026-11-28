@@ -1953,12 +1953,56 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
                 "{\"cube\": [front, back, left, right, up, down] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
+    // a texture node copied from a .material or scene file: its camelCase keys are the tool's
+    // snake_case ones, and its bookkeeping (the 2D type, the source kind, the GUID the path is
+    // resolved to again, releaseDataAfterLoad) needs no translation by the caller (#509)
+    static const std::map<std::string, std::string> fileKeys = {
+        {"minFilter", "min_filter"}, {"magFilter", "mag_filter"}, {"wrapU", "wrap_u"}, {"wrapV", "wrap_v"},
+        {"alphaBorder", "alpha_border"}, {"svgScale", "svg_scale"}};
+    if (value.contains("textureType") || value.contains("source") || value.contains("guid") || value.contains("releaseDataAfterLoad") ||
+        std::any_of(fileKeys.begin(), fileKeys.end(), [&value](const auto& key) { return value.contains(key.first); })) {
+        Json converted = Json::object();
+        int releaseData = -1;   // as the path gives it, unless the node says
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            const std::string& key = it.key();
+            if (key == "textureType") {
+                if (!it.value().is_string() || (it.value().get<std::string>() != "2D" && it.value().get<std::string>() != "2d")) {
+                    error = "textureType " + it.value().dump() + ": only a 2D texture node is taken here (a cube map: {\"cube\": ...}).";
+                    return false;
+                }
+            } else if (key == "source") {
+                if (!it.value().is_string() || it.value().get<std::string>() != "path") {
+                    error = "source " + it.value().dump() + ": only a texture node with source: path is taken here (give its image path).";
+                    return false;
+                }
+            } else if (key == "guid") {
+                // the GUID of path: the editor finds it again when it stores the path
+            } else if (key == "releaseDataAfterLoad") {
+                if (!it.value().is_boolean()) {
+                    error = "releaseDataAfterLoad must be true or false.";
+                    return false;
+                }
+                releaseData = it.value().get<bool>() ? 1 : 0;
+            } else {
+                const auto alias = fileKeys.find(key);
+                const std::string name = alias != fileKeys.end() ? alias->second : key;
+                if (converted.contains(name)) {
+                    error = "the texture gives " + name + " twice (" + key + " is its file name).";
+                    return false;
+                }
+                converted[name] = it.value();
+            }
+        }
+        if (!textureFromJson(project, scene, converted, out, camera, error)) return false;
+        if (releaseData >= 0) out.setReleaseDataAfterLoad(releaseData == 1);
+        return true;
+    }
     static const std::set<std::string> keys = {"path", "cube", "camera", "fluid", "video", "id", "min_filter", "mag_filter", "wrap_u",
                                                "wrap_v", "alpha_border", "svg_scale"};
     for (auto it = value.begin(); it != value.end(); ++it) {
         if (!keys.count(it.key())) {
             error = "unknown texture key \"" + it.key() + "\"; valid: path, cube, camera, fluid, video, min_filter, mag_filter, "
-                    "wrap_u, wrap_v, alpha_border, svg_scale.";
+                    "wrap_u, wrap_v, alpha_border, svg_scale (or a .material file's minFilter, magFilter, wrapU, wrapV, alphaBorder, svgScale).";
             return false;
         }
     }
