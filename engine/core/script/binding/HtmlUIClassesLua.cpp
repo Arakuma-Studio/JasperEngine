@@ -163,9 +163,10 @@ namespace {
     struct ListenerOptions {
         bool capture = false;
         bool once = false;
+        bool passive = false;
     };
 
-    // reads argument 4 (boolean or {capture=, once=}); false when it is neither
+    // reads argument 4 (boolean or {capture=, once=, passive=}); false when it is neither
     bool readListenerOptions(lua_State* L, int index, ListenerOptions& options){
         if (lua_isnoneornil(L, index))
             return true;
@@ -179,6 +180,9 @@ namespace {
             lua_pop(L, 1);
             lua_getfield(L, index, "once");
             options.once = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, index, "passive");
+            options.passive = lua_toboolean(L, -1);
             lua_pop(L, 1);
             return true;
         }
@@ -208,7 +212,7 @@ namespace {
             return;
         HtmlUIEventListener::Callback callback;
         callback.lua = HtmlUILuaRef(L, 3);
-        HtmlUIEventListener::attach(element, type, rmlType, options.capture, options.once, std::move(callback));
+        HtmlUIEventListener::attach(element, type, rmlType, options.capture, options.once, std::move(callback), options.passive);
     }
 
     void removeLuaListener(lua_State* L, Rml::Element* element, const std::string& type, const ListenerOptions& options){
@@ -222,7 +226,7 @@ namespace {
         luaL_checktype(L, 3, LUA_TFUNCTION);
         ListenerOptions options;
         if (!readListenerOptions(L, 4, options))
-            return luaL_argerror(L, 4, "boolean or {capture = boolean, once = boolean} expected");
+            return luaL_argerror(L, 4, "boolean or {capture = boolean, once = boolean, passive = boolean} expected");
         if (!element)
             return luaL_error(L, "%s", kHtmlUIDeadElementMessage);
         if (add){

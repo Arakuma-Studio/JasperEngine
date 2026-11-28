@@ -697,7 +697,7 @@ is the global `document`.
 | Forms | `value`, `checked`, `disabled` (read the new value in `input`/`change` listeners from `event.target.value`) |
 | Focus and actions | `focus()`, `blur()`, `click()`; `<dialog>`: `show()`, `showModal()`, `close([value])`; `<lottie>`: `play()`, `pause()`, `stop()`, `seek(s)`, ... |
 | Geometry and scroll | `getBoundingClientRect()` (`x y width height top left right bottom`, document px = canvas px for screen documents, through transforms), `offsetLeft/Top/Width/Height`, `clientWidth/Height`, `scrollTop`, `scrollLeft`, `scrollWidth`, `scrollHeight` (all 0 for an element with `display: none` on it or an ancestor, a `data-if` that is false, or one not in the document, as in a browser), `scrollIntoView([alignToTop])`, `scrollTo(x, y[, smooth])`, `scrollBy(dx, dy[, smooth])`, `scrollVelocity` (Vector2 px/s, settable), `stopScrolling()` (drag scrolling, Input and focus) |
-| Events | `addEventListener(type, fn[, capture or {capture=, once=}])`, `removeEventListener(type, fn[, capture])`, `dispatchEvent(type[, detail[, bubbles]])` (false when a listener prevented it) |
+| Events | `addEventListener(type, fn[, capture or {capture=, once=, passive=}])`, `removeEventListener(type, fn[, capture])`, `dispatchEvent(type[, detail[, bubbles]])` (false when a listener prevented it) |
 
 Queries that find nothing return `nil`. The engine's own attributes (`data-htmlui-*`) and
 classes (`htmlui-*`) are invisible to scripts. Show and hide parts of a page with a class or
@@ -1780,7 +1780,8 @@ page or the document.**
   `data-event-*`) on the document or `doc.body`. The Console and `doc:getDiagnostics()` then
   note `HTMLUI-INPUT-0001` once. It is decided per document and follows the listeners:
   removing the last one gives the empty parts back. `body` is only as tall as its content, so
-  listen on the document to catch every empty part.
+  listen on the document to catch every empty part. A listener added with `{passive = true}`
+  only observes: it hears every press on the document's elements and takes nothing.
 - Move, up, over, out, enter and leave listeners on the page take nothing (a drag tracker on
   `body` does not block the game's joystick); a `wheel` listener takes only the wheel.
 

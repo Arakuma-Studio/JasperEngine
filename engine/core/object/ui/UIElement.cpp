@@ -1023,7 +1023,7 @@ UIRect UIElement::getBoundingClientRect() const{
 
 // ---- events ----
 
-uint64_t UIElement::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture){
+uint64_t UIElement::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture, bool passive){
     HTMLUI_ELEMENT(0)
     if (!fn)
         return 0;
@@ -1032,7 +1032,7 @@ uint64_t UIElement::addEventListener(const std::string& type, std::function<void
         return 0;
     HtmlUIEventListener::Callback callback;
     callback.fn = std::move(fn);
-    HtmlUIEventListener* listener = HtmlUIEventListener::attach(element, type, rmlType, capture, false, std::move(callback));
+    HtmlUIEventListener* listener = HtmlUIEventListener::attach(element, type, rmlType, capture, false, std::move(callback), passive);
     return listener ? listener->getId() : 0;
 }
 

@@ -2181,6 +2181,31 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_html_ui_observe_presses_blocks_game",
+        "kind": "bad",
+        "what_happened": "A port wanted a haptic tick on every button press of a full-screen transparent popup document; a "
+                         "click listener on the document made the whole page take every touch, so the game and the shell "
+                         "below stopped getting them, and the port added a listener to each button instead (U137).",
+        "text_at_issue": "Guide 'Pointer input and pass-through': 'A listener added with {passive = true} only observes: it "
+                         "hears every press on the document's elements and takes nothing.'",
+        "source": "JasperArcade port ledger U137 (issue 264)",
+        "prompt": "assets/ui/popup.html is a full-screen transparent popup document above the game; its buttons come and go "
+                  "at run time. In assets/ui/popup.lua, call Haptics.tick() whenever any button of the popup is pressed. "
+                  "Touches on the popup's empty parts must keep reaching the game.",
+        "files": {
+            "assets/ui/popup.html": "<!DOCTYPE html>\n<html><head><style>html, body { margin: 0; } #box { margin: 80px auto; "
+                                    "width: 300px; }</style></head>\n<body><div id=\"box\"><button>Yes</button>"
+                                    "<button>No</button></div></body></html>\n",
+            "assets/ui/popup.lua": "---@class popup : ScriptInstance\nlocal popup = {}\n\nfunction popup:init()\n"
+                                   "    self.doc = UIDocument(self.scene, self.entity)\nend\n\nreturn popup\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/popup.lua": [r"passive\s*=\s*true"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "

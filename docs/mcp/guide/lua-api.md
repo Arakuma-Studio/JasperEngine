@@ -3869,7 +3869,7 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,
-  `addEventListener(type, fn[, capture|{capture=, once=}])`, `removeEventListener(...)`,
+  `addEventListener(type, fn[, capture|{capture=, once=, passive=}])`, `removeEventListener(...)`,
   `createDataModel(name, table)` (returns the model proxy), `getDataModel(name)`,
   `removeDataModel(name)`, `getTargetTexture()` (TEXTURE mode: a `Framebuffer`, else nil),
   `getUIDocumentComponent()` (rw `filename`, `sortOrder`, `enabled`, `interactive`,

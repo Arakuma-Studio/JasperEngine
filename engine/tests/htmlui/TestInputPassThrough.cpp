@@ -495,6 +495,40 @@ TEST_F(PassThrough, MoveListenerOnBodyDoesNotTakePresses){
     }
 }
 
+// #264: a passive press listener on the page only observes: the empty parts still pass the pointer on, presses on the
+// page's elements reach it, its preventDefault does nothing, and the page is not reported as taking presses
+TEST_F(PassThrough, PassiveListenerOnThePageObservesPresses){
+    UIDocument hud = add("hud", std::string(kButtonCss) + "body { min-height: 100vh; }\n#ok { left: 100px; top: 100px; }\n",
+                         "<button id=\"ok\">OK</button>", 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    int observed = 0;
+    bool prevented = true;
+    const uint64_t onDocument = hud.addEventListener("click", [&](UIEvent& event){
+        observed++;
+        event.preventDefault();
+        prevented = event.isDefaultPrevented();
+    }, false, true);
+    ASSERT_NE(onDocument, 0u);
+    const uint64_t onBody = hud.getBody().addEventListener("pointerdown", [](UIEvent&){}, true, true);
+    ASSERT_NE(onBody, 0u);
+
+    click(900, 600);
+    EXPECT_EQ(gameDowns, 1) << "the empty page passes the press on";
+    EXPECT_EQ(observed, 0);
+    Engine::systemTouchStart(1, 900, 600);
+    Engine::systemTouchEnd(1, 900, 600);
+    EXPECT_EQ(gameTouches, 1);
+
+    click(150, 120);
+    EXPECT_EQ(observed, 1) << "a press on the page's button reaches the passive listener";
+    EXPECT_FALSE(prevented) << "preventDefault does nothing in a passive listener";
+    EXPECT_EQ(gameDowns, 1);
+    EXPECT_TRUE(pressListenerNotes(hud).empty()) << "a page that takes no press is not reported";
+
+    hud.removeEventListener(onDocument);
+    hud.getBody().removeEventListener(onBody);
+}
+
 // #544: a press on one child of a button and its release over another (the finger slid within it, or the :active press
 // squash moved the child away) click their nearest common ancestor, the button (DOM), with the mouse and with a touch.
 // The release had to be over the press's own element, so a tile made of child elements often missed its first tap.

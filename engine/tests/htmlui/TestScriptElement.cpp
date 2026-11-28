@@ -538,3 +538,24 @@ TEST_F(ScriptElementHtmlTest, GeometryReadAfterUnhidingLaysOut){
     EXPECT_LUA("local el = doc:getElementById('b'); el.style.paddingLeft = '4px'; result = el.offsetWidth");
     EXPECT_EQ(std::stof(luaString("result")), width);
 }
+
+// #264: addEventListener's {passive = true} makes a passive listener (HtmlUIContext's pass-through skips it)
+TEST_F(ScriptElementTest, PassiveListenerOption){
+    EXPECT_LUA("doc:getElementById('btn'):addEventListener('click', function() end, {passive = true})");
+    EXPECT_LUA("doc:getElementById('btn'):addEventListener('mousedown', function() end, {capture = true})");
+    Rml::ElementDocument* rml = scene().getSystem<UIDocumentSystem>()->getDocument(document->getEntity());
+    ASSERT_NE(rml, nullptr);
+    Rml::Element* btn = rml->GetElementById("btn");
+    ASSERT_NE(btn, nullptr);
+    int seen = 0;
+    for (HtmlUIEventListener* listener : HtmlUIEventListener::listenersOf(btn)){
+        if (listener->getDomType() == "click"){
+            EXPECT_TRUE(listener->isPassive());
+            seen++;
+        }else if (listener->getDomType() == "mousedown"){
+            EXPECT_FALSE(listener->isPassive());
+            seen++;
+        }
+    }
+    EXPECT_EQ(seen, 2);
+}

@@ -112,8 +112,8 @@ namespace jasperengine{
         UIElement createElement(const std::string& tag) const;
         UIElement createTextNode(const std::string& text) const;
         std::string getTitle() const; void setTitle(const std::string& title);
-        // on the document element; returns an id for removeEventListener (0 if not added)
-        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false);
+        // on the document element; returns an id for removeEventListener (0 if not added); passive as UIElement's
+        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false, bool passive = false);
         void removeEventListener(uint64_t listenerId);
         // initial is an object whose top-level keys are fixed; a loaded document that uses the
         // model (data-model="name") reloads; create data models first in init
