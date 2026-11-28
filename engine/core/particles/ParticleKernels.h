@@ -1669,6 +1669,16 @@ namespace jasperengine { namespace particles {
             return h | 1u;
         }
 
+        // World 2D follows Physics2D's start-in-collider rule (queriesStartInColliders off, as
+        // Unity's particle collision): a particle that already overlapped the surface where it was
+        // last tick (born in it) ignores it until it has left it. A particle resting on it sits at
+        // its radius: the tolerance keeps that one colliding
+        static u4 startedInside2D(f4 qx, f4 qy, f4 qz, f4 nx, f4 ny, f4 nz, f4 d, f4 radius){
+            const f4 d0 = B::sub(B::add(dot3(nx, ny, nz, qx, qy, qz), d), radius);
+            const f4 tolerance = B::add(B::mul(radius, k(kStartInsideTolerance)), k(1.0e-4f));
+            return B::cmplt(B::add(d0, tolerance), B::zero());
+        }
+
         // World collision (D8, R8): the queried particles write ray requests for the collision
         // stage; every particle with a contact plane (its own, or its grid cell's) tests it here
         static void worldCollision(const KernelContext& ctx, const CollisionParams& p, Lane& L, uint32_t i, u4 alive,
@@ -1733,7 +1743,9 @@ namespace jasperengine { namespace particles {
             if (B::movemask(hasPlane) == 0)
                 return;
             const f4 d1 = B::sub(B::add(dot3(nx, ny, nz, px, py, pz), d), radius);
-            const u4 hit = B::iand(hasPlane, B::cmplt(d1, B::zero()));
+            u4 hit = B::iand(hasPlane, B::cmplt(d1, B::zero()));
+            if (p.kind == CollisionKind::World2D)
+                hit = B::iandnot(startedInside2D(qx, qy, qz, nx, ny, nz, d, radius), hit);
             const f4 cx = B::sub(px, B::mul(nx, B::add(d1, radius)));
             const f4 cy = B::sub(py, B::mul(ny, B::add(d1, radius)));
             const f4 cz = B::sub(pz, B::mul(nz, B::add(d1, radius)));

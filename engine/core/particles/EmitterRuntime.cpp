@@ -1117,6 +1117,12 @@ void EmitterRuntime::worldCollisionStage(const EmitterInput& input){
         const float d1 = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + dPlane - radius;
         if (d1 >= 0.0f || age[i] * invLife[i] >= 1.0f)
             continue;
+        // World 2D: a particle that started the tick inside the surface ignores it (the kernel's rule)
+        if (cp->kind == CollisionKind::World2D){
+            const float d0 = n[0] * r.from[0] + n[1] * r.from[1] + n[2] * r.from[2] + dPlane - radius;
+            if (d0 + radius * kStartInsideTolerance + 1.0e-4f < 0.0f)
+                continue;
+        }
         d.age = age[i];
         d.normAge = age[i] * invLife[i];
         d.spawn = spawn[i];
