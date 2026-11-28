@@ -348,3 +348,44 @@ TEST(CompatAnimationNative, ChildrenFollowWhenATransformAnimationEnds){
     }
     HtmlUI::release();
 }
+
+// #274 (#278): a translation in % inside @keyframes is a percentage of the element's box at each sample. It was resolved
+// once, when the animation started: in the update that creates it the element is not laid out yet (0 px wide), so a
+// title's slide and a shine's sweep never moved (computed 'translateX(0px)'). With a skew after it (the shine) too.
+TEST(CompatAnimationNative, KeyframePercentTranslationsFollowTheBox){
+    ASSERT_TRUE(HtmlUI::acquire());
+    {
+        ForkAnimationScope scope("animation-native-percent-translate");
+        ASSERT_NE(scope.context, nullptr);
+        ASSERT_TRUE(scope.load(
+            "<rml><head><style>"
+            "body { display: block; width: 400px; height: 300px; margin: 0; }"
+            "div { display: block; position: absolute; left: 0; height: 50px; }"
+            "#slide { top: 0; width: 200px; animation: slide 1s linear; }"
+            "#shine { top: 100px; width: 50px; animation: sweep 1s linear; }"
+            "@keyframes slide { from { transform: translateX(0%); } to { transform: translateX(100%); } }"
+            "@keyframes sweep { from { transform: translateX(0%) skewX(-20deg); } to { transform: translateX(440%) skewX(-20deg); } }"
+            "</style></head><body><div id='slide'/><div id='shine'/></body></rml>"));
+        Rml::Element* slide = scope.byId("slide");
+        Rml::Element* shine = scope.byId("shine");
+        ASSERT_TRUE(slide && shine);
+
+        scope.frame(0.0);
+        scope.frame(0.5);
+        // half of 100% of 200 px; the box at rest is x 0..200
+        EXPECT_EQ(scope.hit(250.f, 25.f), slide) << "the slide moved 100 px";
+        EXPECT_NE(scope.hit(50.f, 25.f), slide);
+        // half of 440% of 50 px: the skew turns about the centre (25, 125), which moves 110 px
+        EXPECT_EQ(scope.hit(135.f, 125.f), shine) << "the shine swept 110 px";
+        EXPECT_NE(scope.hit(25.f, 125.f), shine);
+
+        // a box that changes size changes what the percentages are (from the frame after its layout: an update samples
+        // the animations before it lays the document out)
+        slide->SetProperty("width", "100px");
+        scope.frame(0.75);
+        scope.frame(0.75);
+        EXPECT_EQ(scope.hit(160.f, 25.f), slide) << "75% of the new 100 px: x 75..175";
+        EXPECT_NE(scope.hit(185.f, 25.f), slide);
+    }
+    HtmlUI::release();
+}
