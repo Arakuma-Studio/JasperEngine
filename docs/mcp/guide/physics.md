@@ -307,6 +307,28 @@ collides outside). A `chain` of 4 or more points is a Box2D chain (an open chain
 on its first and last edges); of 2 or 3 points (not a loop of 4+) it is two-sided segments, Unity's
 EdgeCollider2D.
 
+**One-way surfaces.** A one-sided chain decides the side per segment from the other shape's centre
+(Box2D), so a body whose centre is in front of a segment's line is held by it even when it comes
+from behind (under a loop's lower arc). For a surface that holds only what comes into it (Unity's
+PlatformEffector2D), turn on the collider's pre-solve events (`body:setColliderPreSolveEvents(i,
+true)`) and drop the contact in `preSolve2D` when the other body moves out of the surface or
+through it: the manifold's normal points from `bodyA` to `bodyB`. A Tilemap Collider 2D has One Way
+tiles of its own. To switch a collider off and on without moving its body, set its category to 0
+(`body:setCategoryBitsFilter(i, 0)`, back to 1 after) or make it a sensor.
+
+```lua
+local physics = self.scene:getPhysicsSystem()
+physics.preSolve2D = function(bodyA, shapeA, bodyB, shapeB, manifold)
+    local mine = bodyA.entity == self.entity
+    if not mine and bodyB.entity ~= self.entity then return true end
+    local normal = manifold:getNormal()                         -- from bodyA to bodyB
+    local relative = bodyB.linearVelocity - bodyA.linearVelocity
+    local speed = normal:dotProduct(relative)                   -- > 0: B moves away from A
+    if not mine then speed = -speed end
+    return speed < 1.0                                          -- points a second
+end
+```
+
 **Editing from Lua at run time** rebuilds that collider only (the body keeps its velocity,
 joints and the contacts of its other colliders): `body:setColliderPoints(i, points)`,
 `setColliderRadius`, `setColliderCenter`, `setColliderSegment`, `setColliderLoop`,
