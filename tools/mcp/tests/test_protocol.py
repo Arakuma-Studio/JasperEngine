@@ -145,7 +145,7 @@ async def errors_suggest_names_and_advise_faults(calls_log):
                 text = str(error)
             # inside batch an unknown tool is a step's error result, with the same text
             if tool == "create_entty" or tool == "zzqx_wvut":
-                step = (await ed.call("batch", calls=[{"tool": tool, "arguments": args}]))["results"][0]
+                step = (await ed.batch([{"tool": tool, "arguments": args}]))["results"][0]
                 if step["ok"] or text.split(": ", 2)[-1] not in step["text"]:
                     problems.append(f"{what} in batch: {step['text']!r} lacks {text!r}")
             suggested = re.findall(r"did you mean '([^']*)'", text)
@@ -218,10 +218,14 @@ async def test_batch(ed: Editor):
 async def test_batch_stop_on_error(ed: Editor):
     ed.require_tools("batch", "create_entity", "find_entities")
     name = "NeverMade_" + uuid.uuid4().hex
-    out = await ed.call("batch", calls=[
+    r = await ed.call_raw("batch", {"calls": [
         {"tool": "no_such_tool_xyz", "arguments": {}},
         {"tool": "create_entity", "arguments": {"name": name, "type": "box"}},
-    ], stop_on_error=True)
+    ], "stop_on_error": True})
+    # a failed call makes the batch an error result that keeps its results (#578)
+    ed.check(r.is_error, f"a batch with a failed call is an error result: {r.text[:300]}")
+    out = r.structured or {}
+    ed.check(out.get("failed") == 1 and out.get("stopped_early") is True, f"failed and stopped_early: {out!r}")
     results = out["results"]
     ed.check(isinstance(results, list) and len(results) == 1,
              f"stop_on_error should stop after the failing call: {out!r}")

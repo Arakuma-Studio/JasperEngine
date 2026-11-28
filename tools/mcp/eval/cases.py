@@ -1225,9 +1225,9 @@ CASES = [
             {"tool": "batch", "args": {"calls": [{"arguments": "*"}]}, "result": ok(
                 "batch: 2 ok, 0 failed.\n0. get_entity: GameObject 12 \"Player\" ...\n1. get_entity: GameObject 14 \"Enemy\" ...",
                 {"results": [{"ok": True}, {"ok": True}], "succeeded": 2, "failed": 0})},
-            {"tool": "batch", "result": ok("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
-                                           "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
-                                           "{\"id\"|\"name\"|\"path\"}.", {"succeeded": 0, "failed": 1})},
+            {"tool": "batch", "result": err("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
+                                            "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
+                                            "{\"id\"|\"name\"|\"path\"}.")},
             {"tool": "get_entity", "result": ok("GameObject 12 \"Player\": transform, sprite, script.", {"id": 12})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "batch", "args": {"calls": [{"arguments": "*"}]}}]},

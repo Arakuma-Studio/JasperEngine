@@ -927,9 +927,14 @@ class Editor:
 
     async def batch(self, calls: list[tuple[str, dict]] | list[dict], *, undo_group: bool = False,
                     stop_on_error: bool = True) -> Any:
-        """The `batch` tool: calls as [(tool, args)] or [{"tool":..., "arguments":...}]."""
+        """The `batch` tool: calls as [(tool, args)] or [{"tool":..., "arguments":...}]. Returns its
+        structuredContent (results, succeeded, failed) also when a call failed, which makes the batch
+        an error result: check `failed`."""
         norm = [c if isinstance(c, dict) else {"tool": c[0], "arguments": c[1]} for c in calls]
-        return await self.call("batch", calls=norm, undo_group=undo_group, stop_on_error=stop_on_error)
+        r = await self.call_raw("batch", {"calls": norm, "undo_group": undo_group, "stop_on_error": stop_on_error})
+        if r.is_error and not (isinstance(r.structured, dict) and "results" in r.structured):
+            raise ToolError("batch", r.text, r)
+        return r.value
 
     async def screenshot(self, view: str = "game", path: str | Path | None = None, **args: Any) -> bytes:
         """Call the screenshot tool and save its first image to `path` (default scratch/<view>.png).
