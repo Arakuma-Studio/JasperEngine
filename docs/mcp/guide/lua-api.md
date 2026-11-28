@@ -93,7 +93,7 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). |
 | Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
@@ -4354,7 +4354,9 @@ Rigidbody wrappers by index.
     (`FixedUpdate` -> `onFixedUpdate`, `LateUpdate` -> `onPostUpdate`). `check_script` warns.
 29. **Singletons: module tables are per instance.** A Unity `static Instance` has no direct
     equivalent (each attached script runs its file again): use `GameObject.persistSingleton(self)`
-    for a persistent manager, or keep shared state in a `require`d module table.
+    for a persistent manager, or keep shared state in a `require`d module table that no
+    GameObject has attached: `require` of an attached script's file returns a copy of its own,
+    not the attached instance.
 30. **After `DontDestroyOnLoad`**, wrappers of the object kept outside the script's own fields
     name the old scene once it moved: use `self.gameObject` or wrap again (2.8.1).
 31. **Event handlers cannot wait.** `onUpdate`, input events, `init`, `onEnable`, `onDisable`
