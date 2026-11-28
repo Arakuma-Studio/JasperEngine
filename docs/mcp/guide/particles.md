@@ -168,7 +168,8 @@ size of the frame playing the sheet through Texture Sheet Animation) as one undo
 ```lua
 local ps = self.fire           -- a script property of type ParticleSystem, or ParticleSystem(scene, entity)
 ps:play()
-ps:emit(20, {position = Vector3(0, 1, 0), color = Vector4(1, 0.5, 0.2, 1)})  -- born at the next tick
+ps:emit(20, {position = Vector3(0, 1, 0), color = Vector4(1, 0.5, 0.2, 1)})  -- born at the next tick, on that point
+ps:emit(20, {position = Vector3(0, 1, 0), applyShapeToPosition = true})     -- spread over the Shape around it
 ps:seek(1.5)
 ps:stop(true)                  -- true also clears the particles
 ps:setFloat("Intensity", 3)    -- an exposed parameter of the effect

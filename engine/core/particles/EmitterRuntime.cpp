@@ -1393,14 +1393,17 @@ void EmitterRuntime::spawnBatch(const EmitterInput& input, uint32_t n, const flo
     }
     for (uint32_t k = n; k < ((n + 3) & ~3u); k++) staging.fraction[k] = 1.0f;
     ctx.spawnFraction = staging.fraction;
-    if (request){
-        // at the parent particle: the child's shape around it, the child emitter's rotation
+    // the shape sampled around another point: a parent particle (the child's shape around it), or
+    // emit()'s position with applyShapeToPosition; the emitter's rotation either way
+    const bool shapeAtPosition = overrides && overrides->hasPosition && overrides->applyShapeToPosition;
+    const float* shapeOrigin = request ? request->position : (shapeAtPosition ? overrides->position : nullptr);
+    if (shapeOrigin){
         float origin[3];
-        worldToSimPoint(request->position, origin);
+        worldToSimPoint(shapeOrigin, origin);
         if (prog->space == SimulationSpace::World){
             float m[16];
             std::memcpy(m, tickTransform, sizeof(m));
-            m[12] = request->position[0]; m[13] = request->position[1]; m[14] = request->position[2];
+            m[12] = shapeOrigin[0]; m[13] = shapeOrigin[1]; m[14] = shapeOrigin[2];
             to3x4(m, ctx.emitterToSim);
         }else{
             ctx.emitterToSim[9] = origin[0]; ctx.emitterToSim[10] = origin[1]; ctx.emitterToSim[11] = origin[2];
@@ -1433,7 +1436,7 @@ void EmitterRuntime::spawnBatch(const EmitterInput& input, uint32_t n, const flo
                               (float)(startColor[k] >> 24) / 255.0f};
             bool colorChanged = false;
             if (overrides){
-                if (overrides->hasPosition){
+                if (overrides->hasPosition && !overrides->applyShapeToPosition){
                     float p[3];
                     worldToSimPoint(overrides->position, p);
                     ctx.ch[ChPosX][k] = ctx.ch[ChPrevX][k] = p[0];
