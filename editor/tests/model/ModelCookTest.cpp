@@ -692,6 +692,75 @@ TEST(ModelCook, SmoothingGroupsFromFbx){
         [](const std::string& w){ return w.find("no smoothing groups") != std::string::npos; }), gltfCooked.record.warnings.end());
 }
 
+// ---------------------------------------------------------------- Model Audit surface checks (#585, #376)
+
+namespace {
+
+    // a 16-sided tube's side (no caps): its two rims are open; `flat` gives each side face its own
+    // normal (faceted), else every corner the radial one (smooth)
+    fs::path writeTube(const ScratchDir& scratch, bool flat, const std::string& name){
+        GltfBuild build;
+        std::vector<float> positions, normals;
+        std::vector<uint32_t> indices;
+        constexpr int sides = 16;
+        for (int i = 0; i < sides; i++){
+            // (the last side ends on the first side's corners, bit for bit)
+            const float a0 = 6.2831853f * (float)i / sides, a1 = 6.2831853f * (float)((i + 1) % sides) / sides;
+            const float mid = 6.2831853f * ((float)i + 0.5f) / sides;
+            const uint32_t base = (uint32_t)(positions.size() / 3);
+            const std::pair<float, float> corners[4] = {{a0, 0.0f}, {a1, 0.0f}, {a1, 1.0f}, {a0, 1.0f}};
+            for (const auto& [angle, y] : corners){
+                positions.insert(positions.end(), {std::cos(angle), y, std::sin(angle)});
+                const float n = flat ? mid : angle;
+                normals.insert(normals.end(), {std::cos(n), 0.0f, std::sin(n)});
+            }
+            indices.insert(indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+        }
+        GJson primitive = {{"attributes", {{"POSITION", build.addFloats(positions, 3, gltf::ARRAY_BUFFER, true)},
+                                           {"NORMAL", build.addFloats(normals, 3, gltf::ARRAY_BUFFER)}}},
+                           {"indices", build.addIndices(indices, gltf::UNSIGNED_SHORT)}};
+        build.json["meshes"].push_back({{"name", "Tube"}, {"primitives", {primitive}}});
+        build.json["nodes"] = GJson::array({{{"mesh", 0}}});
+        return writeSource(scratch, build.glb(), name);
+    }
+
+}
+
+TEST(ModelCook, RecordsOpenEdgesAndFacetedNormals){
+    ScratchDir scratch("model-cook-surface");
+    ResolvedModelSettings settings = modelCookSettingsOf(OptimizeMesh::Everything, MeshCompression::Lossless);
+    settings.smoothingAngle = 60.0f;
+    Cooked cooked;
+
+    // a closed cube of 24 corners (hard 90 degree edges: none soft): nothing to report
+    ASSERT_TRUE(cookModel(writeLitCube(scratch), settings, cooked));
+    EXPECT_TRUE(cooked.record.openMeshes.empty());
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+
+    // a flat shaded tube: two open rims of 16 edges, its 16 soft edges all drawn hard
+    const fs::path flat = writeTube(scratch, true, "flat_tube.glb");
+    ASSERT_TRUE(cookModel(flat, settings, cooked));
+    EXPECT_EQ(cooked.record.openMeshes, std::vector<std::string>{"Tube: 32 open edges"});
+    EXPECT_EQ(cooked.record.facetedMeshes, std::vector<std::string>{"Tube: 16 of 16 soft edges drawn hard"});
+    // the record keeps them
+    ModelCookRecord read;
+    cooked.record.key = "k";
+    ASSERT_TRUE(ModelCookRecord::fromJson(cooked.record.toJson(), read));
+    EXPECT_EQ(read.openMeshes, cooked.record.openMeshes);
+    EXPECT_EQ(read.facetedMeshes, cooked.record.facetedMeshes);
+
+    // Normals Calculate makes its own: nothing faceted to tell
+    ResolvedModelSettings calculate = settings;
+    calculate.normals = ModelNormals::Calculate;
+    ASSERT_TRUE(cookModel(flat, calculate, cooked));
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+    EXPECT_EQ(cooked.record.openMeshes.size(), 1u);
+
+    // the smooth tube's soft edges share their normals
+    ASSERT_TRUE(cookModel(writeTube(scratch, false, "smooth_tube.glb"), settings, cooked));
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+}
+
 TEST(ModelCook, TangentsCalculateMikkt){
     // a quad facing +Z, u along +X and the glTF v (down the image) along -Y
     ScratchDir scratch("model-cook-tangents");
