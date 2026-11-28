@@ -45,6 +45,7 @@
 #include "component/TerrainComponent.h"
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
+#include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -4199,6 +4200,65 @@ static std::vector<McpValues::Change> withCameraClipWrites(Scene* scene, Entity 
     return out;
 }
 
+// A camera given a target looks at it: useTarget goes on with it unless the same call sets it, as
+// Lua's Camera:setTarget does (a new camera has it off, so the target was silently ignored)
+static std::vector<McpValues::Change> withCameraTargetWrites(Scene* scene, Entity entity, const std::vector<McpValues::Change>& changes) {
+    const CameraComponent* camera = scene->findComponent<CameraComponent>(entity);
+    if (!camera || camera->useTarget) return changes;
+    bool target = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component != ComponentType::CameraComponent) continue;
+        if (change.property == "useTarget") return changes;
+        target = target || (change.op == "set" && change.property == "target");
+    }
+    if (!target) return changes;
+    std::vector<McpValues::Change> out = changes;
+    out.push_back({ComponentType::CameraComponent, "useTarget", "set", Json(true), -1});
+    return out;
+}
+
+namespace {
+
+    bool isAnchorField(const std::string& property) {
+        return property.rfind("anchorPoint", 0) == 0 || property.rfind("anchorOffset", 0) == 0;
+    }
+
+    bool isNoAnchorPreset(const Json& value) {
+        if (value.is_number_integer()) return value.get<long long>() == static_cast<long long>(AnchorPreset::NONE);
+        if (!value.is_string()) return false;
+        std::string name = value.get<std::string>();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name == "none" || name == "anchorpreset::none";
+    }
+
+}
+
+// A RectTransform's anchor points and offsets are the preset's while it has one (UISystem applies
+// it every layout, as the Inspector greys them out): written alone, the preset goes to none in the
+// same command so they hold; written with a preset other than none, the call is refused
+static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
+    const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(entity);
+    if (!rect) return true;
+    const McpValues::Change* firstAnchor = nullptr;
+    const McpValues::Change* preset = nullptr;
+    for (const McpValues::Change& change : changes) {
+        if (change.component != ComponentType::RectTransformComponent || change.op != "set") continue;
+        if (!firstAnchor && isAnchorField(change.property)) firstAnchor = &change;
+        if (change.property == "anchorPreset") preset = &change;
+    }
+    if (!firstAnchor) return true;
+    if (preset) {
+        if (isNoAnchorPreset(preset->value)) return true;
+        error = "recttransform." + firstAnchor->property + " is overwritten by anchorPreset " + preset->value.dump() +
+                " set in the same call (a preset places the anchors itself): set anchorPreset \"none\" with the anchor fields, "
+                "or use set_rect_layout.";
+        return false;
+    }
+    if (rect->anchorPreset == AnchorPreset::NONE) return true;
+    changes.insert(changes.begin(), McpValues::Change{ComponentType::RectTransformComponent, "anchorPreset", "set", Json("none"), -1});
+    return true;
+}
+
 namespace {
 
     // The numbers of a value outside [min, max] (a number, or the lanes of a vector or colour)
@@ -4298,7 +4358,12 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
     }
     for (Entity entity : entities) {
         const std::string label = "GameObject " + std::to_string(entity) + " \"" + scene->scene->getEntityName(entity) + "\"";
-        const std::vector<Change> changes = withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges));
+        std::vector<Change> changes = withCameraTargetWrites(scene->scene, entity,
+            withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges)));
+        if (!withAnchorWrites(scene->scene, entity, changes, error)) {
+            error += " (" + label + ")";
+            return false;
+        }
         // an entry's layer is one of the player's layers after this edit (anim layers spec 10)
         if (const AnimationPlayerComponent* player = scene->scene->findComponent<AnimationPlayerComponent>(entity)) {
             int layers = (int)anim::playerLayers(*player).size();
