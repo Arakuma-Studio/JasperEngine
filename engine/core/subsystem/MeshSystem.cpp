@@ -752,6 +752,50 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
     submesh.needUpdateTexture = true;
 }
 
+uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material& to) {
+    uint64_t fields = 0;
+    auto flag = [&fields](bool changed, uint64_t bit) {
+        if (changed) fields |= bit;
+    };
+    // the groups applySubmeshOverride restores under one bit
+    flag(from.baseColorFactor != to.baseColorFactor, SubmeshOverride_BaseColorFactor);
+    flag(from.metallicFactor != to.metallicFactor, SubmeshOverride_MetallicFactor);
+    flag(from.roughnessFactor != to.roughnessFactor, SubmeshOverride_RoughnessFactor);
+    flag(from.alphaCutoff != to.alphaCutoff, SubmeshOverride_AlphaCutoff);
+    flag(from.foliageTransmission != to.foliageTransmission, SubmeshOverride_FoliageTransmission);
+    flag(from.emissiveFactor != to.emissiveFactor, SubmeshOverride_EmissiveFactor);
+    flag(from.alphaMode != to.alphaMode, SubmeshOverride_AlphaMode);
+    flag(!(from.name == to.name), SubmeshOverride_MaterialName);
+    flag(!(from.baseColorTexture == to.baseColorTexture) || from.baseColorTexCoord != to.baseColorTexCoord, SubmeshOverride_BaseColorTexture);
+    flag(!(from.emissiveTexture == to.emissiveTexture) || from.emissiveTexCoord != to.emissiveTexCoord, SubmeshOverride_EmissiveTexture);
+    flag(!(from.metallicRoughnessTexture == to.metallicRoughnessTexture) || from.metallicRoughnessTexCoord != to.metallicRoughnessTexCoord,
+         SubmeshOverride_MetallicRoughnessTexture);
+    flag(!(from.occlusionTexture == to.occlusionTexture) || from.occlusionTexCoord != to.occlusionTexCoord, SubmeshOverride_OcclusionTexture);
+    flag(!(from.normalTexture == to.normalTexture) || from.normalTexCoord != to.normalTexCoord, SubmeshOverride_NormalTexture);
+    flag(!(from.shader == to.shader), SubmeshOverride_Shader);
+    flag(!(from.shaderParams == to.shaderParams), SubmeshOverride_ShaderParams);
+    flag(!(from.shaderTextures == to.shaderTextures), SubmeshOverride_ShaderTextures);
+    flag(from.shaderFeatures != to.shaderFeatures, SubmeshOverride_ShaderFeatures);
+    flag(!(from.shaderGlobalBindings == to.shaderGlobalBindings), SubmeshOverride_ShaderGlobalBindings);
+    flag(!(from.shaderPalettes == to.shaderPalettes), SubmeshOverride_ShaderPalettes);
+    flag(from.blendMode != to.blendMode || from.getBlendFactors() != to.getBlendFactors(), SubmeshOverride_BlendMode);
+    flag(from.cullMode != to.cullMode, SubmeshOverride_CullMode);
+    flag(from.depthWrite != to.depthWrite, SubmeshOverride_DepthWrite);
+    flag(from.depthTest != to.depthTest, SubmeshOverride_DepthTest);
+    flag(from.depthOffsetFactor != to.depthOffsetFactor || from.depthOffsetUnits != to.depthOffsetUnits, SubmeshOverride_DepthOffset);
+    flag(from.sortPriority != to.sortPriority, SubmeshOverride_SortPriority);
+    flag(from.lighting != to.lighting, SubmeshOverride_Lighting);
+    flag(from.stencil != to.stencil, SubmeshOverride_Stencil);
+    flag(from.colorWrite != to.colorWrite, SubmeshOverride_ColorWrite);
+    flag(!(from.extraPass == to.extraPass), SubmeshOverride_ExtraPass);
+    flag(from.stochasticTiling != to.stochasticTiling || from.stochasticCellSize != to.stochasticCellSize ||
+         from.stochasticBlendSharpness != to.stochasticBlendSharpness || from.stochasticContrast != to.stochasticContrast ||
+         from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
+    flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
+    flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
+    return fields;
+}
+
 void MeshSystem::restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded) {
     MaterialPbrExtensions result = saved;
     const MaterialPbrExtensions& fresh = loaded.get();

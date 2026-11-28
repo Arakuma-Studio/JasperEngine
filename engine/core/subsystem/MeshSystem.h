@@ -236,6 +236,9 @@ namespace jasperengine{
         static bool usesTextureRect(const Submesh& submesh);
         // Puts the fields a model load must keep (Submesh::overrideFields) on a loaded submesh
         static void applySubmeshOverride(const Submesh& saved, Submesh& submesh);
+        // The SubmeshOverrideFlags of the material fields that differ between the two: what a
+        // runtime material write (Mesh::setMaterial) must flag for a model load to keep it
+        static uint64_t changedMaterialFields(const Material& from, const Material& to);
         // The edited lobes over the ones a load made: all of them (one override bit), but a map
         // that is still the file's keeps the loaded texture, which knows how to make its pixels
         // (a map packed from two of the file's images, TexturePack)
