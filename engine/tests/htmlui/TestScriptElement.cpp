@@ -515,6 +515,18 @@ TEST_F(ScriptElementHtmlTest, AddStyleSheetTargetsPseudoElements){
     lua("sheet, extra, bad = nil, nil, nil");
 }
 
+// #255: "" or a CSS-wide keyword on translate / rotate / scale concerns that property alone (the fork has them,
+// FORK.md P3-A4). They were written as 'transform', so a script that wrote transform and then rotate = "" lost its scale.
+TEST_F(ScriptElementHtmlTest, EmptyIndividualTransformKeepsTheInlineTransform){
+    UIElement button = document->getElementById("b");
+    ASSERT_TRUE(button.isValid());
+    EXPECT_LUA("local el = doc:getElementById('b'); el.style.transform = 'scale(2)'; el.style.translate = '10px 0px'; "
+               "el.style.rotate = ''; el.style.translate = ''; el.style.scale = 'initial'; result = el.style.transform");
+    const std::string inLua = luaString("result");
+    EXPECT_NE(inLua.find("scale(2"), std::string::npos) << inLua;
+    update();
+    EXPECT_NE(button.getStyle("transform").find("scale(2"), std::string::npos) << button.getStyle("transform");
+}
 
 // #275: a geometry read lays the document out first when a change since its last update can move a box, as a browser
 // does. In the call that un-hid it, an element read 0 (its subtree still computed display: none) until the next frame.
