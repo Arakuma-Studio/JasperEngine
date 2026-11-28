@@ -852,7 +852,7 @@ Log.print(Json.encode(state, {pretty = true}))
 | table with keys exactly `1..n` (n >= 1) | array |
 | empty table | `[]` (`{}` with `Json.object(t)` or `{emptyTable = "object"}`) |
 | any other table | object (integer keys as `"1"`; other key types are an error) |
-| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error) |
+| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error; its keys other than `1..n` are not written) |
 | integer / float | integer / number with a decimal point (`1` / `1.0`); NaN and infinities are an error |
 | string | string (must be UTF-8; `invalidUtf8 = "replace"` or `"ignore"`) |
 | `Json.null` (`Json.isNull(v)`) | `null` |
@@ -861,7 +861,8 @@ Log.print(Json.encode(state, {pretty = true}))
 | function, thread, other userdata, a cycle, nesting deeper than 512 | error with the path |
 
 Decoding: objects and arrays are tables (empty ones marked, so `Json.encode(Json.decode(s))`
-keeps `[]` and `{}`), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
+keeps `[]` and `{}`; a decoded `[]` stays an array only while it is empty: once it has keys,
+they decide, as for an unmarked table), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
 floats), `null` is `Json.null` (`{null = "nil"}`: omitted from objects, holes in arrays).
 Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0..64),
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
