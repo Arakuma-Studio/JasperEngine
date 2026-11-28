@@ -295,6 +295,9 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     // S49: pixel boxes, shapes and dither ('Pxl'); each particle from its slot ('Ana')
     flags.pixel = rp.pixel.active != 0;
     flags.analytic = effect.program.analytic;
+    // every particle blend is a blend: written to depth, the clear corners of a quad would hide
+    // what draws after it behind them
+    flags.alphaClip = r.depthWrite;
     set.quadProperties = ShaderPool::getParticlesProperties(flags);
     ParticlesShaderFlags meshFlags = flags;
     meshFlags.mesh = true;

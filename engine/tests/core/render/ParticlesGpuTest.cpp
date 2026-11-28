@@ -946,4 +946,36 @@ TEST_F(ParticlesGpu, AMovedWorldSpaceEmitterComesBackIntoView){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// the port's R176: a soft particle that writes depth cut a square out of what was drawn after it
+// (its clear corners went to the depth buffer); they are dropped now (PARTICLE_ALPHA_CLIP)
+TEST_F(ParticlesGpu, ADepthWritingBlendHidesNothingWithItsClearCorners){
+    JASPER_REQUIRE_GPU();
+    // near: a red soft disc writing depth; far: a green square behind it, drawn after it (Sort Priority)
+    system(Vector3(0.0f, 1.0f, 3.0f), R"({"version": 1, "duration": 5, "looping": false, "seed": 3, "maxParticles": 4, "modules": [
+        {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 2, "startColor": [1, 0, 0, 1], "gravityModifier": 0},
+        {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
+        {"type": "shape", "enabled": false},
+        {"type": "renderer", "renderMode": "billboard", "untexturedShape": "disc", "depthWrite": true}]})");
+    system(Vector3(0.0f, 1.0f, -2.0f), R"({"version": 1, "duration": 5, "looping": false, "seed": 3, "maxParticles": 4, "modules": [
+        {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 8, "startColor": [0, 1, 0, 1], "gravityModifier": 0},
+        {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
+        {"type": "shape", "enabled": false},
+        {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square", "sortPriority": 10}]})");
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    const particles::ParticleSystemState* near = scene.getSystem<ParticleSubsystem>()->getState(systems[0]->getEntity());
+    ASSERT_NE(near, nullptr);
+    EXPECT_NE(near->render.properties & shaderPropertyBit(14), 0u) << "the depth-writing system draws with its alpha clip";
+    Framebuffer& target = GpuEnvironment::target();
+    std::vector<uint8_t> rgba;
+    ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
+    const CameraComponent& view = scene.getComponent<CameraComponent>(scene.getCamera());
+    int centre[3], corner[3];
+    ASSERT_TRUE(probeColor(rgba, view, Vector3(0.0f, 1.0f, 3.0f), centre));
+    // inside the near quad, outside its disc (radius 1): nothing of it shows there
+    ASSERT_TRUE(probeColor(rgba, view, Vector3(0.88f, 1.88f, 3.0f), corner));
+    EXPECT_GT(centre[0], 150) << "the near disc is in front: " << centre[0] << "," << centre[1];
+    EXPECT_GT(corner[1], 150) << "the green behind the near quad's corner is cut out: " << corner[0] << "," << corner[1] << "," << corner[2];
+}
+
 }  // namespace particles_height_fog_test
