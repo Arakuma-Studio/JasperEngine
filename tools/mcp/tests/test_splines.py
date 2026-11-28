@@ -15,6 +15,7 @@ import difflib
 import re
 import importlib.util
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -295,6 +296,17 @@ async def test_2d(ed: Editor):
     edge = await ed.call("edit_spline", create={"name": "Edge", "dimension": "2d"}, space="local",
                          set_knots=[[-200, -100, 0], [0, -110, 0], [200, -100, 0]])
     await ed.call("build_spline", entity=edge["entity"]["id"], preset="edge2d")
+    # #356: one side of the chain collides; Left is above a line drawn left to right
+    await ed.call("set_properties", entity=edge["entity"]["id"], values={"splineextrude": {"chainSide": "left"}})
+    side = await ed.call("get_entity", entity=edge["entity"]["id"], components=["splineextrude"], properties=["chainSide"])
+    ed.check_eq(side["components"]["splineextrude"]["chainSide"], "left", f"Chain Side set: {side}")
+    evidence = os.environ.get("JASPER_EVIDENCE_DIR")
+    if evidence:
+        await ed.call("select_entities", entities=[edge["entity"]["id"]])
+        await ed.call("focus_window", window="inspector")
+        await ed.call("wait", frames=10)
+        Path(evidence).mkdir(parents=True, exist_ok=True)
+        await ed.screenshot("editor", path=str(Path(evidence) / "spline-chain-side.png"), max_width=1600)
     ball = await ed.call("create_entity", name="Ball", type="sprite", position=[0, 50, 0])
     await ed.call("edit_colliders", entity=ball["entity_id"], body_type="dynamic", add=[{"shape": "circle", "radius": 10, "center": [0, 0]}])
     await ed.call("play", action="start", scene=scene)
