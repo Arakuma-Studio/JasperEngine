@@ -1503,6 +1503,9 @@ namespace jasperengine::editor{
         void loadStandalonePrefab(const std::filesystem::path& filepath);
         // The registry of a prefab file, read and upgraded (Prefab::loadRegistry)
         bool readPrefabFile(const std::filesystem::path& filepath, Prefab& prefab);
+        // updateScriptProperties' merge of one GameObject's scripts; owner names the scene or prefab in the log
+        bool refreshScriptEntries(const std::string& owner, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
+                                  const std::string& inMemoryPath, ScriptPropertyCache* cache);
         // Outer layers of the instance nested at registryRoot of `prefab`: its asset-level data
         // there, converted first when read from a file written before the real-root model
         PrefabInstanceData* nestedAssetLayer(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryRoot, Entity localRoot,
@@ -3018,6 +3021,8 @@ namespace jasperengine::editor{
         void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr);
         // Returns true when a script property definition changed. inMemoryContent: the code being
         // edited of the file at inMemoryPath. cache: shared by the calls of one pass
+        // A value that held its property's old default takes the new one (logged: by the cache's
+        // pass when one is given, else at once)
         bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
                                     const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr);
         // Where a script entry's properties come from (absolute, normalised): the Lua file, or the

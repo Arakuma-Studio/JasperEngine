@@ -5,7 +5,8 @@
 // - script properties: a saved script without a `properties` table has none (Doriax 3d7a91e4e),
 //   code being edited keeps them until saved, errors keep the last ones; the code editor's live
 //   refresh finds Lua entries under that Lua directory; a scene opened after its scripts changed
-//   shows their current fields; one refresh pass runs each file once;
+//   shows their current fields; one refresh pass runs each file once; a value that follows its
+//   property's changed default says so in the Console (#580);
 // - ScriptAttach, the one attach path of the Inspector, the Hierarchy and MCP attach_script;
 // - ModelLoadCmd carrying the mesh settings of a model's parts across a rebuild.
 
@@ -28,6 +29,9 @@
 #include "util/ScriptAttach.h"
 #include "util/ScriptPropertyCache.h"
 #include "window/CodeEditor.h"
+#include "log/Logger.h"
+
+#include "LogCapture.h"
 
 #include "support/PosixCompat.h"
 
@@ -294,6 +298,41 @@ TEST_F(ScriptingEditor, CacheRunsEachFileOnce) {
     for (Entity entity : entities) {
         EXPECT_EQ(scriptingNames(scene->scene->getComponent<ScriptComponent>(entity).scripts[0].properties), std::vector<std::string>{"speed"});
     }
+}
+
+TEST_F(ScriptingEditor, FollowedDefaultsAreLogged) {
+    const auto tuned = [](const char* accel) {
+        return std::string("return { properties = { { name = 'accel', type = 'float', default = ") + accel + " } } }\n";
+    };
+    scriptingWriteFile(lua("tuned.lua"), tuned("5"));
+    std::vector<Entity> entities;
+    SceneProject* scene = scriptingNewScene("Tuned", entities, 3);
+    for (Entity entity : entities) {
+        ScriptComponent component;
+        component.scripts = {luaEntry("tuned.lua")};
+        scene->scene->addComponent<ScriptComponent>(entity, component);
+    }
+    scriptingProject()->updateAllScriptsProperties(scene->id);
+    auto accel = [&](size_t i) -> ScriptProperty& { return scene->scene->getComponent<ScriptComponent>(entities[i]).scripts[0].properties[0]; };
+    accel(2).value = 7.0f;
+
+    // one pass (a scene opened, Play): one line for the values that held the old default
+    scriptingWriteFile(lua("tuned.lua"), tuned("8"));
+    jasperengine::test::LogCapture log;
+    scriptingProject()->updateAllScriptsProperties(scene->id);
+    Logger::flush();
+    EXPECT_EQ(std::get<float>(accel(0).value), 8.0f);
+    EXPECT_EQ(std::get<float>(accel(1).value), 8.0f);
+    EXPECT_EQ(std::get<float>(accel(2).value), 7.0f) << "a value of its own stays";
+    const std::string pass = "Scene \"Tuned\": property 'accel' of tuned.lua changed its default from 5.0 to 8.0; 2 GameObjects";
+    EXPECT_TRUE(log.contains(pass)) << "no line: " << pass;
+
+    // a refresh outside a pass (the Inspector, the code editor) logs at once
+    scriptingWriteFile(lua("tuned.lua"), tuned("9"));
+    jasperengine::test::LogCapture single;
+    scriptingProject()->updateScriptProperties(scene, entities[0], scene->scene->getComponent<ScriptComponent>(entities[0]).scripts);
+    Logger::flush();
+    EXPECT_TRUE(single.contains("from 8.0 to 9.0; 1 GameObject holding the old default now holds the new one"));
 }
 
 TEST_F(ScriptingEditor, ScriptAttachMakesEntries) {
