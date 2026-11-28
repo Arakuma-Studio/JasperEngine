@@ -5,6 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "Catalog.h"
 #include "component/TerrainComponent.h"
 #include "shader/ShaderManifest.h"
@@ -112,9 +116,9 @@ TEST(TextureTypeInference, TilesetSourcesAreSprites){
 
 TEST(TextureTypeInference, ShaderManifestTextures){
     TextureTypeInference::EdgeContext context;
-    context.shaderTextureKind = [](const DepEdge&, const std::string& uniform, bool& cube){
-        cube = uniform == "u_env";
-        return uniform == "u_detailNormal" ? TextureSlot::Normal : TextureSlot::Color;
+    context.shaderTextureKind = [](const DepEdge&, const std::string& uniform){
+        if (uniform == "u_env") return std::vector<TextureSlot>{TextureSlot::Color, TextureSlot::Cube};
+        return std::vector<TextureSlot>{uniform == "u_detailNormal" ? TextureSlot::Normal : TextureSlot::Color};
     };
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:1/MeshComponent.submeshes[0].material.shaderTextures{u_detailNormal}", context), TextureSlot::Normal));
     const std::vector<TextureSlot> env = inferenceSlots("entity:1/SkyboxComponent.shaderTextures{u_env}", context);
@@ -122,19 +126,50 @@ TEST(TextureTypeInference, ShaderManifestTextures){
 }
 
 // what a manifest's @texture line says: a normal default a normal map, a ramp default a sprite
-// strip, `linear` data (sRGB off, #91), anything else colour
+// strip, `linear` data (sRGB off, #91), anything else colour; `cube` and `lookup` (a palette read
+// texel by texel, #340) add theirs
 TEST(TextureTypeInference, ManifestTextureSlots){
+    using Slots = std::vector<TextureSlot>;
     ShaderManifestTexture texture;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Color);
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::Color});
     texture.linear = true;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::LinearData);
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::LinearData});
+    texture.lookup = true;
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::LinearData, TextureSlot::Lookup}));
+    texture.cube = true;
+    texture.lookup = false;
     texture.defaultTexture = ShaderTextureDefault::NORMAL;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Normal);
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::Normal, TextureSlot::Cube}));
+    texture.cube = false;
     texture.defaultTexture = ShaderTextureDefault::RAMP_GREY;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Sprite);
-    const TextureInference data = TextureTypeInference::fromUses({{TextureSlot::LinearData, "MeshComponent.submeshes[0].material.shaderTextures{u_timeTexture}"}}, "timing.png");
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::Sprite});
+
+    const std::string where = "MeshComponent.submeshes[0].material.shaderTextures{u_timeTexture}";
+    const TextureInference data = TextureTypeInference::fromUses({{TextureSlot::LinearData, where}}, "timing.png");
     EXPECT_EQ(data.type, TextureImportType::Default);
     EXPECT_TRUE(data.linear) << data.reason;
+    EXPECT_EQ(TextureTypeInference::inferredSettings(data).srgb, std::optional<bool>(false));
+}
+
+// a palette or lookup table a shader reads texel by texel imports lossless, unmipmapped and not
+// streamed (#340): a block format blends neighbouring entries, a mip averages them
+TEST(TextureTypeInference, LookupTexturesCookLossless){
+    const std::string where = "MeshComponent.submeshes[0].material.shaderTextures{u_paletteTexture}";
+    const TextureInference palette = TextureTypeInference::fromUses({{TextureSlot::Color, where}, {TextureSlot::Lookup, where}}, "palette.png");
+    EXPECT_TRUE(palette.lookup);
+    EXPECT_EQ(palette.type, TextureImportType::Default);
+    const TextureImportSettings settings = TextureTypeInference::inferredSettings(palette);
+    EXPECT_EQ(settings.quality, std::optional<TextureCookQuality>(TextureCookQuality::None));
+    EXPECT_EQ(settings.mipmaps, std::optional<bool>(false));
+    EXPECT_EQ(settings.streamable, std::optional<bool>(false));
+    const ResolvedTextureSettings resolved = settings.resolve(TextureFamily::Mobile, TextureProjectSettings());
+    EXPECT_EQ(resolved.quality, TextureCookQuality::None);
+    EXPECT_FALSE(resolved.mipmaps);
+    EXPECT_NE(settings.inferredFrom.find("lookup"), std::string::npos) << settings.inferredFrom;
+    // a colour texture keeps the defaults
+    const TextureImportSettings colour = TextureTypeInference::inferredSettings(TextureTypeInference::fromUses({{TextureSlot::Color, where}}, "albedo.png"));
+    EXPECT_FALSE(colour.quality);
+    EXPECT_FALSE(colour.mipmaps);
 }
 
 TEST(TextureTypeInference, TypeFromUses){

@@ -75,18 +75,6 @@ namespace {
         return extension;
     }
 
-    // what a cook of a texture without settings stores: the inferred type and its reason (R2)
-    TextureImportSettings cookInferredSettings(const TextureInference& inference){
-        TextureImportSettings settings;
-        settings.type = inference.type;
-        settings.inferredFrom = inference.reason;
-        if (inference.linear && TextureImportSettings::defaultSrgb(inference.type))
-            settings.srgb = false;
-        if (inference.shape == TextureShape::Cube)
-            settings.shape = TextureShape::Cube;
-        return settings;
-    }
-
     std::vector<std::string> cookWarnings(const TextureImportSettings& settings, const TextureInference& inference,
                                           const TextureCookResult& result){
         std::vector<std::string> warnings = TextureTypeInference::conflicts(settings.resolvedType(), inference);
@@ -172,7 +160,7 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
         return false;
     out.inference = TextureTypeInference::infer(project, out.projectRelative);
     if (!out.hasSettings)
-        out.settings = cookInferredSettings(out.inference);
+        out.settings = TextureTypeInference::inferredSettings(out.inference);
     return true;
 }
 
@@ -825,7 +813,7 @@ void TextureCookQueue::startJobs(){
                 inputs.inference.cpuReason = "read on the CPU";
             }
             if (!inputs.hasSettings){
-                inputs.settings = cookInferredSettings(inputs.inference);
+                inputs.settings = TextureTypeInference::inferredSettings(inputs.inference);
                 job->inferred = true;
             }
             if (inputs.inference.sourceOnly){

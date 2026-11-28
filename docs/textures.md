@@ -83,7 +83,7 @@ embedded in a `.glb` or a data URI stay in the model.
 
 | field | values | notes |
 |---|---|---|
-| `type` | default, normal, sprite, ui, lightmap, single_channel, hdr | inferred: normal slots, sprites/tilemaps/particles, UI images, occlusion slots, .hdr/.exr |
+| `type` | default, normal, sprite, ui, lightmap, single_channel, hdr | inferred: normal slots, sprites/tilemaps/particles, UI images, occlusion slots, .hdr/.exr; a shader's `@texture ... linear` slot infers `srgb: false`, a `@texture ... lookup` slot `quality: none`, `mipmaps: false`, `streamable: false` |
 | `shape` | 2d, cube | cube: one file holding a 4:3 or 3:4 cross |
 | `srgb` | bool | colour vs data; normal, single_channel, lightmap and hdr default to data |
 | `alphaSource` | input, from_gray, none | |

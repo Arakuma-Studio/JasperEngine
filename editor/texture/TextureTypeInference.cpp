@@ -145,6 +145,7 @@ const char* TextureTypeInference::slotName(TextureSlot slot){
         case TextureSlot::CpuReadable: return "CPU-read";
         case TextureSlot::Cube: return "cubemap";
         case TextureSlot::SourceFile: return "source file";
+        case TextureSlot::Lookup: return "lookup";
         case TextureSlot::Color: default: return "colour";
     }
 }
@@ -182,11 +183,10 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
     static const std::regex shaderTexture(R"(shaderTextures\{([^}]+)\}$)");
     std::smatch match;
     if (std::regex_search(field, match, shaderTexture)){
-        bool cube = false;
-        const TextureSlot slot = context.shaderTextureKind ? context.shaderTextureKind(edge, match[1].str(), cube) : TextureSlot::Color;
-        slots.push_back(slot);
-        if (cube)
-            slots.push_back(TextureSlot::Cube);
+        if (context.shaderTextureKind)
+            slots = context.shaderTextureKind(edge, match[1].str());
+        if (slots.empty())
+            slots.push_back(TextureSlot::Color);
         return slots;
     }
 
@@ -234,16 +234,23 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
     return slots;
 }
 
-TextureSlot TextureTypeInference::manifestTextureSlot(const ShaderManifestTexture& texture){
+std::vector<TextureSlot> TextureTypeInference::manifestTextureSlots(const ShaderManifestTexture& texture){
+    std::vector<TextureSlot> slots;
     if (texture.defaultTexture == ShaderTextureDefault::NORMAL)
-        return TextureSlot::Normal;
+        slots.push_back(TextureSlot::Normal);
     // a Pixel FX ramp strip (S48 R9): exact texels, as a sprite's (Nearest, no mips, never compressed)
-    if (texture.defaultTexture == ShaderTextureDefault::RAMP_GREY)
-        return TextureSlot::Sprite;
+    else if (texture.defaultTexture == ShaderTextureDefault::RAMP_GREY)
+        slots.push_back(TextureSlot::Sprite);
     // `linear`: data the shader reads as numbers (sRGB off)
-    if (texture.linear)
-        return TextureSlot::LinearData;
-    return TextureSlot::Color;
+    else if (texture.linear)
+        slots.push_back(TextureSlot::LinearData);
+    else
+        slots.push_back(TextureSlot::Color);
+    if (texture.cube)
+        slots.push_back(TextureSlot::Cube);
+    if (texture.lookup)
+        slots.push_back(TextureSlot::Lookup);
+    return slots;
 }
 
 TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferenceUse>& uses, const std::string& fileName){
@@ -255,6 +262,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
     const TextureReferenceUse* ui = nullptr;
     const TextureReferenceUse* occlusion = nullptr;
     const TextureReferenceUse* linear = nullptr;
+    const TextureReferenceUse* lookup = nullptr;
     std::set<std::string> sourceReaders;
     for (const TextureReferenceUse& use : uses){
         switch (use.slot){
@@ -264,6 +272,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
             case TextureSlot::Occlusion: if (!occlusion) occlusion = &use; break;
             case TextureSlot::LinearData: if (!linear) linear = &use; break;
             case TextureSlot::Cube: out.shape = TextureShape::Cube; break;
+            case TextureSlot::Lookup: if (!lookup) lookup = &use; break;
             case TextureSlot::SourceFile: sourceReaders.insert(use.where); break;
             case TextureSlot::CpuReadable:
                 if (!out.cpuReadable){
@@ -306,7 +315,28 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
             out.reason = "linear data slot: " + linear->where;
         }
     }
+    // a shader reads the texels exactly: whatever the type, nothing may blend or drop them
+    if (lookup){
+        out.lookup = true;
+        out.reason += " (lookup: " + lookup->where + ")";
+    }
     return out;
+}
+
+TextureImportSettings TextureTypeInference::inferredSettings(const TextureInference& inference){
+    TextureImportSettings settings;
+    settings.type = inference.type;
+    settings.inferredFrom = inference.reason;
+    if (inference.linear && TextureImportSettings::defaultSrgb(inference.type))
+        settings.srgb = false;
+    if (inference.shape == TextureShape::Cube)
+        settings.shape = TextureShape::Cube;
+    if (inference.lookup){
+        settings.quality = TextureCookQuality::None;
+        settings.mipmaps = false;
+        settings.streamable = false;
+    }
+    return settings;
 }
 
 std::vector<DepEdge> TextureTypeInference::referenceEdges(Project& project, const std::string& projectRelative){
@@ -333,8 +363,7 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
         auto found = it->second.find(entity);
         return found == it->second.end() ? std::set<std::string>() : found->second;
     };
-    context.shaderTextureKind = [&](const DepEdge& edge, const std::string& uniform, bool& cube) -> TextureSlot {
-        cube = false;
+    context.shaderTextureKind = [&](const DepEdge& edge, const std::string& uniform) -> std::vector<TextureSlot> {
         // the shader of the same material or component: its edge shares the field's prefix
         const std::string prefix = edge.field.substr(0, edge.field.find("shaderTextures{"));
         for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer)){
@@ -348,11 +377,10 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             for (const ShaderManifestTexture& texture : manifest->textures){
                 if (texture.uniform != uniform)
                     continue;
-                cube = texture.cube;
-                return manifestTextureSlot(texture);
+                return manifestTextureSlots(texture);
             }
         }
-        return TextureSlot::Color;
+        return {TextureSlot::Color};
     };
     context.referrerPath = [&](const Guid& referrer){ return index.referrerPath(referrer); };
     context.modelSlots = [&](const DepEdge& edge) -> std::vector<TextureSlot> {

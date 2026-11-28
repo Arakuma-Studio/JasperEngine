@@ -127,18 +127,26 @@ TEST(ShaderManifest, Textures){
     EXPECT_TRUE(env->cube);
 }
 
-// `linear` marks a texture the shader reads as data (#91): the import infers sRGB off from it
-TEST(ShaderManifest, LinearTextures){
+// `linear` marks a texture the shader reads as data (#91), `lookup` one it reads texel by texel
+// (#340): the import infers sRGB off, and a lossless unmipmapped cook, from them
+TEST(ShaderManifest, LinearAndLookupTextures){
     const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n"
                                                        "// @texture u_timeTexture white \"Timing map\" linear\n"
+                                                       "// @texture u_paletteTexture white \"Palette\" lookup\n"
                                                        "// @texture u_baseTexture white \"Base\"\n");
     EXPECT_FALSE(manifest.hasErrors());
     const ShaderManifestTexture* timing = manifest.findTexture("u_timeTexture");
     ASSERT_NE(timing, nullptr);
     EXPECT_TRUE(timing->linear);
+    EXPECT_FALSE(timing->lookup);
     EXPECT_EQ(timing->label, "Timing map");
+    const ShaderManifestTexture* palette = manifest.findTexture("u_paletteTexture");
+    ASSERT_NE(palette, nullptr);
+    EXPECT_TRUE(palette->lookup);
+    EXPECT_FALSE(palette->linear);
     ASSERT_NE(manifest.findTexture("u_baseTexture"), nullptr);
     EXPECT_FALSE(manifest.findTexture("u_baseTexture")->linear);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->lookup);
 }
 
 TEST(ShaderManifest, FeaturesAndKeywords){
