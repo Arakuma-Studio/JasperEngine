@@ -7296,7 +7296,7 @@ int invoke_proxy_destructor(lua_State* L)
 // package.loaded in pushglobalfuncname, about 100 microseconds per miss) and the dispatcher can skip it without
 // running it. A true says nothing: the overload still runs under lua_pcall as it always did. This is deliberately
 // NOT Stack<T>::isInstance for every type: get is what decides a call, and it is laxer than isInstance for bool
-// (anything converts), std::string (numbers convert), pointers (nil) and enums (EnumWrapper takes anything). A type
+// (anything converts), std::string (numbers convert), pointers (nil) and enums (EnumWrapper takes nil). A type
 // not listed here answers true, the old behaviour. Never raises, leaves the stack balanced.
 using overload_check_t = bool (*)(lua_State*);
 

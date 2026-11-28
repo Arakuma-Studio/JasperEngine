@@ -4114,6 +4114,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 
 ## 5. Enums (exact Lua spelling; values are integers)
 
+A misspelled member is nil: given for an enum, nil reads as the enum's first value (0) and logs a
+warning naming the script line (once per line); a string, a boolean or a table raises an error.
+
 | Namespace | Values |
 |---|---|
 | `BodyType` | `STATIC`, `KINEMATIC`, `DYNAMIC` |
