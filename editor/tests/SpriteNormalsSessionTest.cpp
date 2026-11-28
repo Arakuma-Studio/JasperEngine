@@ -685,6 +685,25 @@ TEST(SpriteNormalsSession, ALinkPlantedAfterTheCheckIsNotFollowed) {
     fs::remove_all(outside);
 }
 
+// A write the history refuses (Play starting: CommandHistory::beforeMutation) wrote nothing: its
+// error says busy and why, not the filesystem guess an agent then chases (#607, a procmat bake)
+TEST(ProjectFileWrites, ABusyRefusalIsNotReportedAsAFileError) {
+    const std::string dir = spriteNormalsSessionFolder("busywrite");
+    const fs::path abs = spriteNormalsSessionRoot() / fs::u8path(dir);
+    CommandHistory::beforeMutation = [](std::string& why) { why = "Play mode is starting"; return false; };
+    std::string error;
+    const bool written = ProjectFileWrites::writeUndoable(spriteNormalsSessionProject(), {{abs / "x.png", "bytes"}}, error);
+    CommandHistory::beforeMutation = nullptr;
+    EXPECT_FALSE(written);
+    EXPECT_FALSE(fs::exists(abs / "x.png"));
+    EXPECT_NE(error.find("Busy: Play mode is starting"), std::string::npos) << error;
+    EXPECT_EQ(error.find("read-only disk"), std::string::npos) << error;
+    // the history accepts again: the next write is no busy refusal
+    EXPECT_TRUE(ProjectFileWrites::writeUndoable(spriteNormalsSessionProject(), {{abs / "y.png", "bytes"}}, error)) << error;
+    EXPECT_EQ(ProjectFileWrites::writeFailureText(""), "Writing the file(s) failed: permissions, a read-only disk, or a parent path that is a file.");
+    fs::remove_all(abs);
+}
+
 TEST(SpriteNormalsSession, TheSheetReplacesALinkInsteadOfWritingThroughIt) {
     SKIP_WITHOUT_SYMLINKS();
     const std::string dir = spriteNormalsSessionFolder("sheetlink");

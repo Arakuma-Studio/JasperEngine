@@ -303,9 +303,16 @@ bool editor::ProjectFileWrites::writeUndoable(Project* project, std::vector<Writ
     else if (ownFolders && cmd->writeRoot().empty()) cmd->writeBeneathOwnFolders();
     // addCommand runs execute() and deletes the command when it fails (execute then changed nothing)
     if (!project->getProjectCommandHistory()->addCommand(cmd)) {
-        error = "Writing the file(s) failed: " +
-                (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ".";
+        error = writeFailureText(*failure);
         return false;
     }
     return true;
+}
+
+std::string editor::ProjectFileWrites::writeFailureText(const std::string& failure, const std::string& what) {
+    if (!failure.empty()) return "Writing " + what + " failed: " + failure + ".";
+    // beforeMutating clears it on every attempt: set, it is this one's (a Play lock read as a disk error)
+    const std::string& busy = CommandHistory::lastBusyRefusal();
+    if (!busy.empty()) return "Busy: " + busy + "; nothing was written to " + what + ". Retry when it is done (editor_status).";
+    return "Writing " + what + " failed: permissions, a read-only disk, or a parent path that is a file.";
 }

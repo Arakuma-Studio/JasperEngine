@@ -297,8 +297,7 @@ bool editor::PaletteWindow::writeFiles(Project* project, std::vector<WriteFilesC
     if (inside) cmd->writeBeneath(root);
     else if (cmd->writeRoot().empty()) cmd->writeBeneathOwnFolders();
     if (!project->getProjectCommandHistory()->addCommand(cmd)) {
-        error = "Writing the file failed: " +
-                (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ".";
+        error = ProjectFileWrites::writeFailureText(*failure, "the file");
         return false;
     }
     return true;
