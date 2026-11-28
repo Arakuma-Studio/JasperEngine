@@ -11913,9 +11913,9 @@ void editor::Project::pause(uint32_t sceneId) {
     }
 
     if (session && session->mainSceneId == sceneId) {
+        // the editor's pause is not the application's: Engine.onPause, onApplicationPause and
+        // the rest of the lifecycle stay for the OS (send_input's app events simulate it)
         if (sceneProject->playState == ScenePlayState::PLAYING) {
-            Engine::onPause.call();
-
             std::vector<PlayRuntimeScene> runtimeScenesCopy;
             {
                 std::scoped_lock lock(playSessionMutex);
@@ -11930,10 +11930,7 @@ void editor::Project::pause(uint32_t sceneId) {
             sceneProject->playState = ScenePlayState::PAUSED;
             journalPlay("pause");
         }
-        return;
     }
-
-    Engine::onPause.call();
 }
 
 void editor::Project::resume(uint32_t sceneId) {
@@ -11951,8 +11948,6 @@ void editor::Project::resume(uint32_t sceneId) {
 
     if (session && session->mainSceneId == sceneId) {
         if (sceneProject->playState == ScenePlayState::PAUSED) {
-            Engine::onResume.call();
-
             std::vector<PlayRuntimeScene> runtimeScenesCopy;
             {
                 std::scoped_lock lock(playSessionMutex);
@@ -11968,10 +11963,7 @@ void editor::Project::resume(uint32_t sceneId) {
             journalPlay("resume");
             editor::getEditorHost().requestScenePlayFocus(sceneId);
         }
-        return;
     }
-
-    Engine::onResume.call();
 }
 
 void editor::Project::stop(uint32_t sceneId) {
