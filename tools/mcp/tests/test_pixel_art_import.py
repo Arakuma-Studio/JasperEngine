@@ -1,9 +1,10 @@
 """S42 AC5 (docs/specs/S42-pixel-art-mode.md R4, R7): a texture's import Filter Mode and Pixels Per Unit
 are what an assignment copies. create_entity of a sprite with a pixelArt texture gives its reference
 nearest/nearest and the import's Pixels Per Unit (32 in a PPU-16 project), and one undo removes the
-sprite; a texture whose Filter Mode is bilinear gives LINEAR; a value that names filters keeps them;
-get_texture_import_settings reports the resolved Pixel Art fields, and set_texture_import_settings
-takes pixel_art, filter_mode, pixels_per_unit and alpha_clip (snake_case, free-form).
+sprite; a texture whose Filter Mode is bilinear gives LINEAR; a value that names filters keeps them; a
+shader texture slot (shaderTextures) assigns the same way; get_texture_import_settings reports the
+resolved Pixel Art fields, and set_texture_import_settings takes pixel_art, filter_mode,
+pixels_per_unit and alpha_clip (snake_case, free-form).
 """
 
 from __future__ import annotations
@@ -71,3 +72,18 @@ async def test_assignment_copies_import_defaults(ed: Editor):
     got = await texture_of(ed, scene, soft)
     ed.check(got["texture"].get("min_filter") == "nearest" and got["sprite"].get("pixelsPerUnit") == 32,
              f"set_properties copies them too: {got}")
+
+    # a shader's texture slot assigns the same way (#80): u_baseTexture of library:unlit
+    quad = (await ed.call("create_entity", scene=scene, type="cube", name="Shaded",
+                          values={"mesh": {M + "shader": "library:unlit"}}))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=quad, values={"mesh": {M + "shaderTextures": {"u_baseTexture": "sprites/hero.png"}}})
+    got = await ed.call("get_entity", scene=scene, entity=quad, components=["mesh"], properties=[M + "shaderTextures"])
+    slot = got["components"]["mesh"][M + "shaderTextures"]["u_baseTexture"]
+    ed.check(isinstance(slot, dict) and slot.get("min_filter") == "nearest" and slot.get("mag_filter") == "nearest",
+             f"a shader texture slot starts nearest/nearest: {slot}")
+    await ed.call("set_properties", scene=scene, entity=quad, values={"mesh": {M + "shaderTextures": {"u_baseTexture": "sprites/soft.png"}}})
+    got = await ed.call("get_entity", scene=scene, entity=quad, components=["mesh"], properties=[M + "shaderTextures"])
+    slot = got["components"]["mesh"][M + "shaderTextures"]["u_baseTexture"]
+    ed.check(slot == "sprites/soft.png" or (isinstance(slot, dict) and slot.get("min_filter") == "linear"),
+             f"a bilinear import gives LINEAR there too: {slot}")
+

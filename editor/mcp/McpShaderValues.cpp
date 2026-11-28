@@ -11,6 +11,7 @@
 
 #include "McpRefs.h"
 #include "Project.h"
+#include "pixelart/PixelArtAssign.h"
 #include "subsystem/RenderSystem.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "util/CameraTextureLink.h"
@@ -485,7 +486,7 @@ mcp::Json mcp::McpValues::shaderTexturesToJson(Project* project, SceneProject* s
 
 bool mcp::McpValues::shaderTexturesFromJson(Project* project, SceneProject* scene, const ShaderManifest* manifest, bool library,
                                        const mcp::Json& value, std::vector<std::pair<std::string, Texture>>& out, std::string& error,
-                                       const std::set<std::string>* checkedKeys) {
+                                       const std::set<std::string>* checkedKeys, const std::vector<std::pair<std::string, Texture>>* current) {
     out.clear();
     if (value.is_null()) return true;
     if (!value.is_object()) {
@@ -524,6 +525,14 @@ bool mcp::McpValues::shaderTexturesFromJson(Project* project, SceneProject* scen
                                               : " is a 2D texture: an image path, not a cube map.");
             return false;
         }
+        // S42 R7: an image newly assigned to the slot starts with its import's Filter Mode (a
+        // pixel-art image samples nearest), unless the value names filters
+        const mcp::Json& given = it.value();
+        const bool explicitFilters = given.is_object() && (given.contains("min_filter") || given.contains("mag_filter"));
+        const bool held = current && std::any_of(current->begin(), current->end(), [&](const auto& entry) {
+            return entry.first == uniform && entry.second.getPath() == texture.getPath();
+        });
+        if (project && !explicitFilters && !held) pixelart::applyAssignmentFilters(*project, texture);
         out.push_back({uniform, texture});
     }
     return true;
@@ -780,7 +789,8 @@ bool shaderStateFromJson(Project* project, SceneProject* scene, const mcp::Json&
             for (auto it = textures.begin(); it != textures.end(); ++it) {
                 std::vector<std::pair<std::string, Texture>> one;
                 std::string why;
-                if (!mcp::McpValues::shaderTexturesFromJson(project, scene, manifest.get(), library, mcp::Json{{it.key(), it.value()}}, one, why)) {
+                if (!mcp::McpValues::shaderTexturesFromJson(project, scene, manifest.get(), library, mcp::Json{{it.key(), it.value()}}, one, why,
+                                                            nullptr, &out.shaderTextures)) {
                     error = where + "shaderTextures: " + why;
                     return false;
                 }
