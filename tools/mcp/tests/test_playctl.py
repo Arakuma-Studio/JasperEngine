@@ -5,7 +5,9 @@ import shutil
 import stat
 from pathlib import Path
 
-from harness import Editor, make_native_player, project_player_name, record_built_player, skip
+import harness
+from harness import (Editor, HttpSession, free_port, make_native_player, project_player_name, record_built_player, skip,
+                     wait_for_port)
 
 EDITOR = {"create": True, "name": "Play Clock"}
 CI = True
@@ -42,6 +44,45 @@ async def test_auto_pause_freezes_between_calls(ed: Editor):
                  "MCP clock settings survive Stop and apply to the next session")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, time_scale=1)
+
+
+async def test_play_owner_across_clients():
+    """#598: play start's owner holds the session against another client's Play changes (refused, naming the
+    owner and the fix); the owner and force go through; no owner is the shared session it always was."""
+    port = free_port()
+    async with Editor(create=True, name="Play Owner", extra_args=["--http-port", str(port)]) as ed:
+        await wait_for_port(port)
+        other = HttpSession(port, token=harness.HTTP_TOKEN)
+        await asyncio.to_thread(other.initialize)
+
+        async def by_other(tool: str, args: dict) -> tuple[bool, str]:
+            answer = await asyncio.to_thread(other.request, "tools/call", {"name": tool, "arguments": args})
+            result = answer.response["result"]
+            return bool(result.get("isError")), " ".join(c.get("text", "") for c in result.get("content", []))
+
+        started = await ed.call("play", action="start", owner="agent-a")
+        ed.check_eq(started.get("owner"), "agent-a", f"the start's result names the owner: {started}")
+        status = await ed.call("editor_status")
+        ed.check_eq(status.get("play_owner"), "agent-a", "editor_status shows the session is taken")
+        for tool, args in (("play", {"action": "stop"}), ("play", {"action": "pause"}), ("play", {"action": "step"}),
+                           ("play", {"action": "stop", "owner": "agent-b"}), ("play", {"action": "start"}),
+                           ("play", {"action": "restart"}), ("record_game", {"frames": 1})):
+            failed, text = await by_other(tool, args)
+            ed.check(failed and 'held by owner "agent-a"' in text and "Pass owner" in text, f"{tool} {args}: {text}")
+        ed.check_eq((await ed.call("get_play_state"))["state"], "playing", "the owned session ran on")
+
+        # the owner drives it; another client takes it over only with force
+        await ed.call("play", action="pause", owner="agent-a")
+        await ed.call("play", action="resume", owner="agent-a")
+        failed, text = await by_other("play", {"action": "stop", "force": True})
+        ed.check(not failed, f"force stops another owner's session: {text}")
+        ed.check_eq((await ed.call("get_play_state"))["state"], "stopped")
+
+        # no owner: anyone stops it, as before
+        await ed.call("play", action="start")
+        ed.check("play_owner" not in await ed.call("editor_status"), "no owner, none reported")
+        failed, text = await by_other("play", {"action": "stop"})
+        ed.check(not failed, f"an unowned session is shared: {text}")
 
 
 async def test_wait_advances_exact_frames(ed: Editor):

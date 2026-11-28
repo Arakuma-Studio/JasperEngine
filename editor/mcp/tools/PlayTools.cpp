@@ -174,6 +174,8 @@ struct SessionRecord {
     size_t errors = 0;
     size_t warnings = 0;
     std::string crash;              // "Script crash in scene ..." message
+    // play start's owner: while it is set, other callers' Play changes are refused (refuseForeignPlay)
+    std::string owner;
     // when ended
     std::string endReason;          // stopped | crashed | failed_to_start | cancelled | stopped_outside_mcp
     double durationSeconds = 0.0;
@@ -647,6 +649,21 @@ SceneProject* gameViewScene(Project* project) {
     return project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()));
 }
 
+std::string playOwner(McpContext& ctx) {
+    observeSession(ctx);
+    return state().current.active ? state().current.owner : std::string();
+}
+
+bool refuseForeignPlay(const CallPtr& call, const std::string& what, bool hasForce) {
+    const std::string owner = playOwner(call->ctx());
+    const Json& args = call->args();
+    if (owner.empty() || args.value("owner", std::string()) == owner || (hasForce && args.value("force", false))) return false;
+    call->fail("Play is held by owner \"" + owner + "\" (its play start named it): " + what + " is refused. Pass owner: \"" + owner +
+               "\" if you are that client, or " + (hasForce ? "force: true to take it over." : "end it with play {action: \"stop\", force: true}."),
+               playStateJson(call->ctx()));
+    return true;
+}
+
 void setPlayClockOwnedByTests(bool owned) {
     state().clockOwnedByTests = owned;
 }
@@ -735,6 +752,7 @@ Json playStateJson(McpContext& ctx) {
         SceneProject* replacing = project->getReplacingMainScene(playId);
         out["scene_view_scene_id"] = replacing ? replacing->id : playId;
         if (s.current.active) out["session"] = sessionJson(s.current);
+        if (s.current.active && !s.current.owner.empty()) out["owner"] = s.current.owner;
     } else if (SceneProject* sp = defaultPlayScene(project)) {
         out["play_would_start"] = {{"id", sp->id}, {"name", sp->name}};
     }
@@ -1846,6 +1864,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
         return;
     }
     observeSession(ctx);
+    state().current.owner = args.value("owner", std::string());
 
     JobPtr job = ctx.jobs().create("play", "Play \"" + sp->name + "\"");
     job->setProgress(-1.0, "Starting");
@@ -1946,6 +1965,7 @@ void playTool(const CallPtr& call) {
     observeSession(ctx);
     const std::string action = lowerCopy(args.value("action", ""));
     const Json sceneRef = args.contains("scene") ? args["scene"] : Json();
+    if (w3::refuseForeignPlay(call, "play " + action, true)) return;
     {
         std::string error;
         if (!applyTimeArgs(ctx, args, error)) {
@@ -3784,7 +3804,9 @@ void registerPlayTools(McpRegistry& registry) {
             {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
-            {"data", string("start: project, clean or a Tests/Data snapshot.")}
+            {"data", string("start: project, clean or a Tests/Data snapshot.")},
+            {"owner", string("start: claims the session; its other changes then need this owner (or force).")},
+            {"force", withDefault(boolean("Act on a session another owner holds."), false)}
         }, {"action"});
         tool.handler = playTool;
         registry.addTool(std::move(tool));
