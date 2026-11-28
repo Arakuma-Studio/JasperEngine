@@ -310,6 +310,21 @@ namespace {
                     if (lua_isnumber(L, -1)) values[i] = static_cast<float>(lua_tonumber(L, -1));
                     lua_pop(L, 1);
                 }
+            } else if (has && luabridge::isInstance<Vector2>(L, index)) {
+                const Vector2 v = luabridge::get<Vector2>(L, index).value();
+                values[0] = v.x;
+                values[1] = v.y;
+            } else if (has && luabridge::isInstance<Vector3>(L, index)) {
+                const Vector3 v = luabridge::get<Vector3>(L, index).value();
+                values[0] = v.x;
+                values[1] = v.y;
+                values[2] = v.z;
+            } else if (has && luabridge::isInstance<Vector4>(L, index)) {
+                const Vector4 v = luabridge::get<Vector4>(L, index).value();
+                values[0] = v.x;
+                values[1] = v.y;
+                values[2] = v.z;
+                values[3] = v.w;
             }
             pushDataVector(L, size, values);
             return;

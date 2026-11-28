@@ -4,7 +4,7 @@
 // Data Assets (docs/specs/S95-lua-runtime-gaps.md REQ-20 to REQ-23, AC-21): data classes and their
 // schemas (the property parser's `list` type and data class names), the .dataasset document, and the
 // Lua DataAsset module on the scripts' runtime (shared tables, references by GUID, defaults, nothing
-// written back).
+// written back). Vector2/3/4 constructors give vector defaults (#50).
 
 #include "../ScriptTestHarness.h"
 
@@ -16,6 +16,7 @@
 #include "util/ProjectUtils.h"
 
 #include <fstream>
+#include <map>
 #include <iterator>
 
 namespace DataAssetTest_cpp {
@@ -207,6 +208,39 @@ TEST_F(DataAssetTest, ListPropertiesOfScriptsReachLuaAndRoundTrip) {
     LuaBinding::initializeLuaScripts(scene);
     frame();
     EXPECT_EQ(log(), "1:2.0:Sword:12");
+}
+
+TEST_F(DataAssetTest, VectorDefaultsMadeWithConstructors) {
+    const std::string code =
+        "local M = { properties = {\n"
+        "  { name = 'p0', type = 'vector3', default = Vector3(5.5, 2.25, 4) },\n"
+        "  { name = 'p1', type = 'vector2', default = Vector2(1, 2) },\n"
+        "  { name = 'p2', type = 'vector4', default = Vector4(Vector3(1, 2, 3), 0.5) },\n"
+        "  { name = 'p3', type = 'vector3', default = Vector3.UNIT_Y * 2 },\n"
+        "  { name = 'p4', type = 'color3', default = Vector3(0.25, 0.5, 1) },\n"
+        "  { name = 'p5', type = 'list', of = 'vector3', default = { Vector3(1, 2, 3) } },\n"
+        "} }\n"
+        "return M\n";
+    // the editor's parser (the Inspector, the scene file)
+    ScriptEntry parsed;
+    const auto result = ProjectUtils::readLuaScriptProperties(parsed, code, "Vectors.lua");
+    ASSERT_EQ(result.status, ProjectUtils::LuaPropertiesResult::Ok) << result.message;
+    ASSERT_EQ(parsed.properties.size(), 6u);
+    std::map<std::string, ScriptPropertyValue> defaults;
+    for (const ScriptProperty& property : parsed.properties) defaults[property.name] = property.defaultValue;
+    EXPECT_EQ(std::get<Vector3>(defaults["p0"]), Vector3(5.5f, 2.25f, 4.0f));
+    EXPECT_EQ(std::get<Vector2>(defaults["p1"]), Vector2(1, 2));
+    EXPECT_EQ(std::get<Vector4>(defaults["p2"]), Vector4(1, 2, 3, 0.5f));
+    EXPECT_EQ(std::get<Vector3>(defaults["p3"]), Vector3(0, 2, 0));
+    EXPECT_EQ(std::get<Vector3>(defaults["p4"]), Vector3(0.25f, 0.5f, 1));
+    const ScriptPropertyList& list = std::get<ScriptPropertyList>(defaults["p5"]);
+    ASSERT_EQ(list.items.size(), 1u);
+    EXPECT_EQ(std::get<Vector3>(list.items[0]), Vector3(1, 2, 3));
+
+    // the runtime's reading (a data class's defaults; a script's properties its entry lacks)
+    writeScript("Spot", "---@dataasset\n" + code);
+    EXPECT_EQ(lua("local t = DataAsset.create('Spot'); return t.p0.x .. ' ' .. t.p0.z .. ' ' .. t.p1.y .. ' ' .. t.p2.w .. ' ' .. t.p5[1].z"),
+              "5.5 4.0 2.0 0.5 3.0");
 }
 
 TEST_F(DataAssetTest, DocumentKeepsUnknownValues) {
