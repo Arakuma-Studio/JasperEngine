@@ -6161,6 +6161,8 @@ void createParticlesTool(const CallPtr& call) {
         }
         created = true;
         particles::ParticleEffectDocument document = particles::LegacyParticleConverter::convert(legacy, legacyTarget);
+        // the texture samples as its import Filter Mode says (ParticleEffectEdit gives it to the other edits)
+        document.renderer.textureFilter = ParticleEffectEdit::textureFilterOf(*target.project, document.renderer.texture);
         // a new effect draws Unity's soft particle without a texture (the converter keeps the old squares)
         document.renderer.untexturedShape = particles::UntexturedShape::Disc;
         if (inUI) document.simulationSpace = particles::SimulationSpace::Local;

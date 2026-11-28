@@ -978,4 +978,47 @@ TEST_F(ParticlesGpu, ADepthWritingBlendHidesNothingWithItsClearCorners){
     EXPECT_GT(corner[1], 150) << "the green behind the near quad's corner is cut out: " << corner[0] << "," << corner[1] << "," << corner[2];
 }
 
+// the port's R410: a texture that cannot be read was read again at every load attempt of the system:
+// its two references (the particle and the trail texture) took turns reading it, so it never loaded
+TEST_F(ParticlesGpu, AMissingTextureIsReadOnce){
+    JASPER_REQUIRE_GPU();
+    struct RestoreAsyncLoading {
+        bool was = Engine::isAsyncLoading();
+        ~RestoreAsyncLoading(){ Engine::setAsyncLoading(was); }
+    } restoreAsync;
+    // (a load that reads in the background, as the editor and a player's do)
+    Engine::setAsyncLoading(true);
+    const LogCapture log;
+    ParticleSystem& ps = system(Vector3(0.0f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/r410-missing.png")"));
+    ps.play();
+    Scene* current = &scene;
+    const particles::ParticleSystemState* state = nullptr;
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){
+        state = current->getSystem<ParticleSubsystem>()->getState(ps.getEntity());
+        return state && state->render.loaded;
+    }, 120)) << "the system never loaded: its texture is read again and again";
+    int frames = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 30; }));
+    EXPECT_LE(log.count(D_LOG_ERROR, "r410-missing.png"), 4u) << log.describeErrors();
+    ASSERT_NE(state, nullptr);
+    EXPECT_GT(state->drawnViews, 0u) << "a texture that cannot be read draws as no texture";
+}
+
+// the port's R231: point-filtered textures drew bilinear unless the Pixel Art module was on; the
+// Renderer's Filter Mode samples them as asked, Default as the project's default
+TEST_F(ParticlesGpu, TheRenderersFilterModeSamplesTheTexture){
+    JASPER_REQUIRE_GPU();
+    ParticleSystem& point = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/spark.png", "textureFilter": "point")"));
+    ParticleSystem& plain = system(Vector3(1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard", "texture": "particles/textures/spark.png")"));
+    ASSERT_TRUE(render(0.5));
+    EXPECT_NO_ENGINE_ERRORS();
+    const particles::ParticleSystemState* a = scene.getSystem<ParticleSubsystem>()->getState(point.getEntity());
+    const particles::ParticleSystemState* b = scene.getSystem<ParticleSubsystem>()->getState(plain.getEntity());
+    ASSERT_TRUE(a && b);
+    EXPECT_EQ(a->render.texture.getMinFilter(), TextureFilter::NEAREST);
+    EXPECT_EQ(a->render.texture.getMagFilter(), TextureFilter::NEAREST);
+    EXPECT_EQ(b->render.texture.getMinFilter(), Engine::getDefaultTextureFilter());
+    EXPECT_EQ(b->render.texture.getMagFilter(), Engine::getDefaultTextureFilter());
+}
+
 }  // namespace particles_height_fog_test

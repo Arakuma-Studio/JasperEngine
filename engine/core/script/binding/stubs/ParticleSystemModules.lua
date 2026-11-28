@@ -413,6 +413,7 @@
 ---@field texture string
 ---@field textureGuid string
 ---@field textureTiling Vector4
+---@field textureFilter string
 ---@field untexturedShape string
 ---@field trailTexture string
 ---@field trailTextureGuid string
