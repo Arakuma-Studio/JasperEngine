@@ -292,7 +292,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 |---|---|---|
 | `onUpdate` | none | every frame (variable step; use `Engine.deltatime`) |
 | `onFixedUpdate` | none | every fixed step (`Engine.updateTime`, default 1/60 s), 0..n times per frame, before physics steps |
-| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame |
+| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame. It comes after the animation: a bone a clip keys can be set here (a procedural tail, a look-at) and its skin is drawn with it; on an Animator's skin when the Animator writes that bone (`writeBones` all, or the bone exposed) |
 | `onDraw` | none | every frame before drawing |
 | `onViewLoaded` | none | view ready |
 | `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`). A change between a script's `init` and its `start`, while its events wait, reaches it once right after its `start` |
