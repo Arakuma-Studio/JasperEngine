@@ -202,6 +202,12 @@ async def test_lua_api_in_play(ed: Editor):
     st = await ed.call("get_play_state")
     if st["state"] != "stopped":
         await ed.call("play", action="stop")
+
+    async def walker_position() -> list:
+        got = await ed.call("get_entity", scene=s["scene"], entity=s["walker"], components=["transform"])
+        return got["components"]["transform"]["position"]
+
+    edit = await walker_position()
     started = await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
     ed.check_eq(started["state"], "playing", f"{started}")
     try:
@@ -228,6 +234,10 @@ async def test_lua_api_in_play(ed: Editor):
         ed.check_eq(info["status"], "complete", f"query in play: {info}")
     finally:
         await ed.call("play", action="stop")
+    # Stop puts the walker back, and edit mode does not walk it to where Play left it (#102)
+    await asyncio.sleep(1.0)
+    after = await walker_position()
+    ed.check(all(abs(a - b) < 1e-3 for a, b in zip(after, edit)), f"the edit position {edit} after Stop: {after}")
 
 
 async def test_overlay_golden(ed: Editor):

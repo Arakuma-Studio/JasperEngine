@@ -150,6 +150,7 @@
 #include "subsystem/VideoPlayerSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
+#include "subsystem/NavigationSystem.h"
 #include "subsystem/CameraControlSystem.h"
 #include "pose/ModelRig.h"
 #include "pose/PoseAnimatorRuntime.h"
@@ -7161,6 +7162,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     scene->getSystem<CameraControlSystem>()->setPaused(pause);
     // the wakes hold with the game (a hull dragged in edit mode leaves none)
     if (auto water = scene->findSystem<WaterInteractionSystem>()) water->setPaused(pause);
+    // NavMesh Agents walk in Play only; edit-mode bakes, grids and area volumes are the
+    // NavigationEditor's, and queries load the navmesh themselves
+    if (auto navigation = scene->findSystem<NavigationSystem>()) navigation->setPaused(pause);
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
@@ -7576,6 +7580,9 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         sceneProject->scene->getSystem<CameraControlSystem>()->resetAll();
         // and the Video Players: their sources close, playOnAwake runs again at the next Play
         if (auto videos = sceneProject->scene->findSystem<VideoPlayerSystem>()) videos->resetPlayers();
+        // and the NavMesh Agents: their crowd poses and destinations would walk the restored
+        // Transforms back to where Play left them
+        if (auto navigation = sceneProject->scene->findSystem<NavigationSystem>()) navigation->resetAgents();
 
         // The copy goes with Stop, so its id does too: after the prefab instances the game
         // made in it went (their destroyer finds the copy by that id), before the copy is
