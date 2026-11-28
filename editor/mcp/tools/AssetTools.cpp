@@ -5250,6 +5250,26 @@ void setTextureImportSettingsTool(const CallPtr& call) {
                 call->fail(projectPaths[i] + ": " + error);
                 return;
             }
+            // an uncompressed format override must hold the type's channels (a normal map is RG8):
+            // checked for the family set here, and for every family when the type changes
+            const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
+            const std::string extension = lowerCase(fs::path(assetPaths[i]).extension().string());
+            const bool floatSource = extension == ".hdr" || extension == ".exr";
+            for (size_t f = 0; f < kTextureFamilyCount; f++) {
+                const TexturePlatformSettings& platform = parsed.platforms[f];
+                if ((perPlatform && (size_t)family != f) || (!perPlatform && !typeEdited) || !platform.override || !platform.format) continue;
+                GpuTextureFormat format;
+                if (!gpuFormatFromName(*platform.format, format) || gpuFormatInfo(format).compressed) continue;
+                const TextureImportType type = parsed.resolvedType();
+                if (TextureFormatSelector::canStoreUncompressed(type, floatSource, format)) continue;
+                std::string allowed;
+                for (GpuTextureFormat candidate : TextureFormatSelector::uncompressedFormats(type, floatSource))
+                    allowed += (allowed.empty() ? "" : ", ") + std::string(gpuFormatName(candidate));
+                call->fail(projectPaths[i] + ": " + gpuFormatName(format) + " cannot hold a " + textureImportTypeName(type) + " texture's levels (" +
+                           textureFamilyName((TextureFamily)f) + " override). Use " + allowed + " (uncompressed) or a block format, or "
+                           "settings {format: null} with platform " + textureFamilyName((TextureFamily)f) + " to remove the override.");
+                return;
+            }
             // the canonical form (flow style platform blocks, known order)
             writes.push_back({i, parsed.serialize()});
         }

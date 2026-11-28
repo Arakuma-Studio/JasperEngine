@@ -247,6 +247,18 @@ TEST(TextureCook, RawPathAndUncompressedCookAgree){
     }
 }
 
+// An explicit uncompressed format the type's levels do not fit (RGBA8 on a normal map, whose levels
+// are RG): the cook stores the type's own format and reports it, never fails every cook (#92)
+TEST(TextureCook, AnUncompressedFormatTheTypeCannotHoldCooksTheTypesOwn){
+    CookBench bench("cook-normal-rgba8");
+    const fs::path file = bench.source("normal", 64);
+    const TextureCookResult result = bench.cook(file, cookSettings(TextureImportType::Normal, TextureCookQuality::Normal, "RGBA8"), TextureFamily::Desktop);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.record.format, "RG8");
+    ASSERT_FALSE(result.record.warnings.empty());
+    EXPECT_NE(result.record.warnings[0].find("RGBA8 cannot hold"), std::string::npos) << result.record.warnings[0];
+}
+
 // S42 AC3 (R4): a 256 x 128 sprite with pixelArt: true cooks to one RGBA8 level on every family
 // (uncompressed, zstd: lossless), and each decodes to the source's bytes exactly
 TEST(TextureCook, PixelArtLossless){
