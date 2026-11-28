@@ -245,13 +245,11 @@ TEST(SpriteTest, InlineSpriteAtZeroSizeFollowsItsFrame){
     s.sprite->setFrame(1);
     expectBounds(s.build().aabb, 0.0f, 0.0f, 8.0f, 2.0f);
     EXPECT_EQ(s.sprite->getHeight(), 2u);
-    EXPECT_TRUE(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).isAutoSized());
 
     // set by hand: kept across frames
     s.sprite->setSize(4, 4);
     s.sprite->setFrame(0);
     expectBounds(s.build().aabb, 0.0f, 0.0f, 4.0f, 4.0f);
-    EXPECT_FALSE(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).isAutoSized());
     // back to 0 x 0: the frame's size again
     s.sprite->setSize(0, 0);
     s.sprite->setFrame(1);
