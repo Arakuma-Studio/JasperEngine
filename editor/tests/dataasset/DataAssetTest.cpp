@@ -4,7 +4,8 @@
 // Data Assets (docs/specs/S95-lua-runtime-gaps.md REQ-20 to REQ-23, AC-21): data classes and their
 // schemas (the property parser's `list` type and data class names), the .dataasset document, and the
 // Lua DataAsset module on the scripts' runtime (shared tables, references by GUID, defaults, nothing
-// written back). Vector2/3/4 constructors give vector defaults (#50).
+// written back). The same defaults reach a script's properties its entry lacks (#581), and
+// Vector2/3/4 constructors give vector defaults (#50).
 
 #include "../ScriptTestHarness.h"
 
@@ -241,6 +242,44 @@ TEST_F(DataAssetTest, VectorDefaultsMadeWithConstructors) {
     writeScript("Spot", "---@dataasset\n" + code);
     EXPECT_EQ(lua("local t = DataAsset.create('Spot'); return t.p0.x .. ' ' .. t.p0.z .. ' ' .. t.p1.y .. ' ' .. t.p2.w .. ' ' .. t.p5[1].z"),
               "5.5 4.0 2.0 0.5 3.0");
+}
+
+TEST_F(DataAssetTest, ScriptPropertiesTheEntryLacksGetTheirDefaults) {
+    writeAsset("items/sword.dataasset", R"({"version": 1, "class": "ItemData", "values": {"displayName": "Sword", "damage": 12}})");
+    writeScript("Mover",
+        "local M = { properties = {\n"
+        "  { name = 'speed', type = 'float', default = 5 },\n"
+        "  { name = 'moveAccel', type = 'float', default = 8.5 },\n"
+        "  { name = 'lives', type = 'int', default = 3 },\n"
+        "  { name = 'armed', type = 'bool', default = true },\n"
+        "  { name = 'label', type = 'string', default = 'x' },\n"
+        "  { name = 'up', type = 'vector3', default = {0, 1, 0} },\n"
+        "  { name = 'tags', type = 'list', of = 'string', default = {'a', 'b'} },\n"
+        "  { name = 'item', type = 'ItemData', default = 'items/sword.dataasset' },\n"
+        "  { name = 'target', type = 'GameObject' },\n"
+        "  { name = 'targets', type = 'list', of = 'entity' },\n"
+        "  { name = 'untyped' },\n"
+        "} }\n"
+        "function M:init()\n"
+        "  log[#log + 1] = table.concat({tostring(self.speed), tostring(self.moveAccel), tostring(self.lives), tostring(self.armed),\n"
+        "    tostring(self.label), tostring(self.up.y), tostring(#self.tags), tostring(self.item and self.item.displayName),\n"
+        "    tostring(self.target), type(self.targets), tostring(self.untyped)}, ' ')\n"
+        "end\n"
+        "return M\n");
+
+    // a scene saved when the script declared only speed (loaded at runtime: no editor refresh)
+    Scene* scene = newScene();
+    Engine::setScene(scene);
+    const Entity mover = entity(scene, "Mover");
+    addScript(scene, mover, "Mover");
+    ScriptProperty speed;
+    speed.name = "speed";
+    speed.type = ScriptPropertyType::Float;
+    speed.value = 2.0f;
+    speed.defaultValue = 5.0f;
+    scene->getComponent<ScriptComponent>(mover).scripts[0].properties = {speed};
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(log(), "2.0 8.5 3 true x 1.0 2 Sword nil table 0.0") << "the stored value wins, the others are the declared defaults";
 }
 
 TEST_F(DataAssetTest, DocumentKeepsUnknownValues) {
