@@ -701,6 +701,11 @@ constexpr bool is_floating_point_representable_by(T value)
     if constexpr (sizeof(T) == sizeof(U))
         return true;
 
+    // JasperEngine (#54): NaN and the infinities are values of every floating point type. The range
+    // test below is false for them, so a non-finite float could not be pushed (nor read back)
+    if (value != value || value == std::numeric_limits<T>::infinity() || value == -std::numeric_limits<T>::infinity())
+        return true;
+
     if constexpr (sizeof(T) < sizeof(U))
         return static_cast<U>(value) >= -(std::numeric_limits<U>::max)()
             && static_cast<U>(value) <= (std::numeric_limits<U>::max)();

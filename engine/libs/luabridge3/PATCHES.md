@@ -115,3 +115,16 @@ Two values were read as an object and crashed the process (found by S95 WP-1):
 - Test: `LuaBridgeSelf.*` (`engine/tests/core/script/LuaBridgeSelfTest.cpp`; each test crashed the
   process on the header before this change), `LuaOverloadDispatch.CallsMatchStockLuaBridge`.
 
+
+## 7. Non-finite floats cross (#54)
+
+`is_floating_point_representable_by` range-tested every value, and NaN and the infinities fail a
+range test: a `float` holding one could not be pushed ("The native floating point can't fit inside a
+lua number") nor read back from Lua. They are values of every floating point type, so they pass now;
+a finite value outside the target type (a `1e300` for a `float`) still fails.
+
+- Deliberate change of the dispatch fixture (`engine/tests/core/fixtures/luabridge/overload-dispatch.txt`):
+  its 30 calls given `inf` or `nan` now reach the `float` overload (or decode as a float) where stock
+  raised.
+- Test: `LuaBridgePatches.NonFiniteFloatsCrossBothWays` (`engine/tests/core/script/LuaBridgePatchesTest.cpp`),
+  `LuaOverloadDispatch.CallsMatchStockLuaBridge`.

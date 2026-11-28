@@ -6,8 +6,8 @@ pickA(float1.5) => true | float 1.500000
 pickA(big) => true | float 1099511627776.000000
 pickA(huge) => true | string 1e+300
 pickA(neg) => true | int -3
-pickA(inf) => true | string inf
-pickA(nan) => true | string -nan
+pickA(inf) => true | float inf
+pickA(nan) => true | float -nan
 pickA(str) => true | string abc
 pickA(numstr) => true | string 12
 pickA(empty) => true | string 
@@ -126,8 +126,8 @@ pickD(float1.5) => true | float 1.500000
 pickD(big) => true | float 1099511627776.000000
 pickD(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native floating point can't fit inside a lua number\n2: Error decoding argument #1: The lua object can't be cast to desired type
 pickD(neg) => true | float -3.000000
-pickD(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native floating point can't fit inside a lua number\n2: Error decoding argument #1: The lua object can't be cast to desired type
-pickD(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native floating point can't fit inside a lua number\n2: Error decoding argument #1: The lua object can't be cast to desired type
+pickD(inf) => true | float inf
+pickD(nan) => true | float -nan
 pickD(str) => true | cstr abc
 pickD(numstr) => true | cstr 12
 pickD(empty) => true | cstr 
@@ -326,8 +326,8 @@ pickI(float1.5) => true | float 1.500000
 pickI(big) => true | float 1099511627776.000000
 pickI(huge) => true | ref number
 pickI(neg) => true | float -3.000000
-pickI(inf) => true | ref number
-pickI(nan) => true | ref number
+pickI(inf) => true | float inf
+pickI(nan) => true | float -nan
 pickI(str) => true | ref string
 pickI(numstr) => true | ref string
 pickI(empty) => true | ref string
@@ -526,8 +526,8 @@ pickO(float1.5) => true | float 1.500000
 pickO(big) => true | float 1099511627776.000000
 pickO(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
 pickO(neg) => true | float -3.000000
-pickO(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
-pickO(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
+pickO(inf) => true | float inf
+pickO(nan) => true | float -nan
 pickO(str) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 pickO(numstr) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 pickO(empty) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
@@ -566,8 +566,8 @@ thrower(float1.5) => true | float ran after the throw
 thrower(big) => true | float ran after the throw
 thrower(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
 thrower(neg) => true | float ran after the throw
-thrower(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
-thrower(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
+thrower(inf) => true | float ran after the throw
+thrower(nan) => true | float ran after the throw
 thrower(str) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 thrower(numstr) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 thrower(empty) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
@@ -606,8 +606,8 @@ allThrow(float1.5) => false | All 2 overloads of (null) returned an error:\n1: E
 allThrow(big) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: second threw
 allThrow(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
 allThrow(neg) => false | All 2 overloads of (null) returned an error:\n1: first threw\n2: second threw
-allThrow(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
-allThrow(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
+allThrow(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: second threw
+allThrow(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: second threw
 allThrow(str) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 allThrow(numstr) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
 allThrow(empty) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #1: The lua object can't be cast to desired type\n2: Error decoding argument #1: The lua object can't be cast to desired type
@@ -766,8 +766,8 @@ raising(float1.5) => true | 42
 raising(big) => true | 42
 raising(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
 raising(neg) => true | 42
-raising(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
-raising(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
+raising(inf) => true | 42
+raising(nan) => true | 42
 raising(str) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
 raising(numstr) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
 raising(empty) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
@@ -806,8 +806,8 @@ raisingAll(float1.5) => false | All 2 overloads of (null) returned an error:\n1:
 raisingAll(big) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: lua_error two
 raisingAll(huge) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
 raisingAll(neg) => false | All 2 overloads of (null) returned an error:\n1: lua_error one\n2: lua_error two
-raisingAll(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
-raisingAll(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: Error decoding argument #2: The native floating point can't fit inside a lua number
+raisingAll(inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: lua_error two
+raisingAll(nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: lua_error two
 raisingAll(str) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
 raisingAll(numstr) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
 raisingAll(empty) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The lua object can't be cast to desired type\n2: Error decoding argument #2: The lua object can't be cast to desired type
@@ -917,14 +917,14 @@ setU(neg,v4) => true
  applied: vec4 -3 1.000000
 setU(neg,1.5) => true
  applied: float -3 1.500000
-setU(name,inf) => false | All 4 overloads of (null) returned an error:\n1: bad argument #3 to '?' (Vec4 expected, got number)\n2: bad argument #3 to '?' (Vec3 expected, got number)\n3: bad argument #3 to '?' (Vec2 expected, got number)\n4: Error decoding argument #2: The native floating point can't fit inside a lua number
- applied: float -3 1.500000
+setU(name,inf) => true
+ applied: float u inf
 setU(inf,v4) => true
  applied: vec4 inf 1.000000
 setU(inf,1.5) => true
  applied: float inf 1.500000
-setU(name,nan) => false | All 4 overloads of (null) returned an error:\n1: bad argument #3 to '?' (Vec4 expected, got number)\n2: bad argument #3 to '?' (Vec3 expected, got number)\n3: bad argument #3 to '?' (Vec2 expected, got number)\n4: Error decoding argument #2: The native floating point can't fit inside a lua number
- applied: float inf 1.500000
+setU(name,nan) => true
+ applied: float u -nan
 setU(nan,v4) => true
  applied: vec4 -nan 1.000000
 setU(nan,1.5) => true
@@ -2517,15 +2517,15 @@ ns.f(neg,1) => true | free float,float -2.000000
 ns.g(neg) => true | free cfunction nargs=1
 ns.h(neg) => true | free int -3
 stat(inf) => true | free cfunction nargs=1
-stat(inf,1.5) => true | free cfunction nargs=2
+stat(inf,1.5) => true | free float,float inf
 ns.f(inf) => false | All 3 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: bad argument #1 to '?' (Vec3 expected, got number)\n3: Skipped overload #2 with unmatched arity of 2 instead of 1
-ns.f(inf,1) => false | All 3 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 1 instead of 2\n2: Skipped overload #1 with unmatched arity of 1 instead of 2\n3: Error decoding argument #1: The native floating point can't fit inside a lua number
+ns.f(inf,1) => true | free float,float inf
 ns.g(inf) => true | free cfunction nargs=1
 ns.h(inf) => true | free cfunction nargs=1
 stat(nan) => true | free cfunction nargs=1
-stat(nan,1.5) => true | free cfunction nargs=2
+stat(nan,1.5) => true | free float,float -nan
 ns.f(nan) => false | All 3 overloads of (null) returned an error:\n1: Error decoding argument #1: The native integer can't fit inside a lua integer\n2: bad argument #1 to '?' (Vec3 expected, got number)\n3: Skipped overload #2 with unmatched arity of 2 instead of 1
-ns.f(nan,1) => false | All 3 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 1 instead of 2\n2: Skipped overload #1 with unmatched arity of 1 instead of 2\n3: Error decoding argument #1: The native floating point can't fit inside a lua number
+ns.f(nan,1) => true | free float,float -nan
 ns.g(nan) => true | free cfunction nargs=1
 ns.h(nan) => true | free cfunction nargs=1
 stat(str) => true | free cfunction nargs=1
@@ -2709,13 +2709,13 @@ Vec3(neg,2,3) => true | userdata
 Vec4(inf) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 1\n2: Skipped overload #1 with unmatched arity of 4 instead of 1\n3: Skipped overload #2 with unmatched arity of 3 instead of 1\n4: Skipped overload #3 with unmatched arity of 2 instead of 1\n5: bad argument #2 to '?' (Vec4 expected, got number)
 Vec4(inf,1) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 2\n2: Skipped overload #1 with unmatched arity of 4 instead of 2\n3: Skipped overload #2 with unmatched arity of 3 instead of 2\n4: bad argument #2 to '?' (Vec3 expected, got number)\n5: Skipped overload #4 with unmatched arity of 1 instead of 2
 Vec4(inf,1,2) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 3\n2: Skipped overload #1 with unmatched arity of 4 instead of 3\n3: bad argument #2 to '?' (Vec2 expected, got number)\n4: Skipped overload #3 with unmatched arity of 2 instead of 3\n5: Skipped overload #4 with unmatched arity of 1 instead of 3
-Vec4(inf,1,2,3) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 4\n2: Error decoding argument #1: The native floating point can't fit inside a lua number\n3: Skipped overload #2 with unmatched arity of 3 instead of 4\n4: Skipped overload #3 with unmatched arity of 2 instead of 4\n5: Skipped overload #4 with unmatched arity of 1 instead of 4
-Vec3(inf,2,3) => false | All 2 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 3\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
+Vec4(inf,1,2,3) => ok inf
+Vec3(inf,2,3) => true | userdata
 Vec4(nan) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 1\n2: Skipped overload #1 with unmatched arity of 4 instead of 1\n3: Skipped overload #2 with unmatched arity of 3 instead of 1\n4: Skipped overload #3 with unmatched arity of 2 instead of 1\n5: bad argument #2 to '?' (Vec4 expected, got number)
 Vec4(nan,1) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 2\n2: Skipped overload #1 with unmatched arity of 4 instead of 2\n3: Skipped overload #2 with unmatched arity of 3 instead of 2\n4: bad argument #2 to '?' (Vec3 expected, got number)\n5: Skipped overload #4 with unmatched arity of 1 instead of 2
 Vec4(nan,1,2) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 3\n2: Skipped overload #1 with unmatched arity of 4 instead of 3\n3: bad argument #2 to '?' (Vec2 expected, got number)\n4: Skipped overload #3 with unmatched arity of 2 instead of 3\n5: Skipped overload #4 with unmatched arity of 1 instead of 3
-Vec4(nan,1,2,3) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 4\n2: Error decoding argument #1: The native floating point can't fit inside a lua number\n3: Skipped overload #2 with unmatched arity of 3 instead of 4\n4: Skipped overload #3 with unmatched arity of 2 instead of 4\n5: Skipped overload #4 with unmatched arity of 1 instead of 4
-Vec3(nan,2,3) => false | All 2 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 3\n2: Error decoding argument #1: The native floating point can't fit inside a lua number
+Vec4(nan,1,2,3) => ok -nan
+Vec3(nan,2,3) => true | userdata
 Vec4(str) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 1\n2: Skipped overload #1 with unmatched arity of 4 instead of 1\n3: Skipped overload #2 with unmatched arity of 3 instead of 1\n4: Skipped overload #3 with unmatched arity of 2 instead of 1\n5: bad argument #2 to '?' (const Vec4 expected, got string)
 Vec4(str,1) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 2\n2: Skipped overload #1 with unmatched arity of 4 instead of 2\n3: Skipped overload #2 with unmatched arity of 3 instead of 2\n4: bad argument #2 to '?' (const Vec3 expected, got string)\n5: Skipped overload #4 with unmatched arity of 1 instead of 2
 Vec4(str,1,2) => All 5 overloads of (null) returned an error:\n1: Skipped overload #0 with unmatched arity of 0 instead of 3\n2: Skipped overload #1 with unmatched arity of 4 instead of 3\n3: bad argument #2 to '?' (const Vec2 expected, got string)\n4: Skipped overload #3 with unmatched arity of 2 instead of 3\n5: Skipped overload #4 with unmatched arity of 1 instead of 3
@@ -2890,7 +2890,7 @@ ptrConst(neg,long) => false | bad argument #2 to '?' (Vec3 expected, got number)
 single(inf,v3) => true | single inf1.000000
 single(long,inf) => false | bad argument #3 to '?' (Vec3 expected, got number)
 singleRev(inf,long) => false | bad argument #2 to '?' (Vec3 expected, got number)
-singleNum(long,inf) => false | [string "dispatch"]:11: Error decoding argument #2: The native floating point can't fit inside a lua number
+singleNum(long,inf) => true | singleNum uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuinf
 throws(inf) => false | [string "dispatch"]:11: threw with inf
 throwsSet(long,inf) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: bad argument #3 to '?' (Vec3 expected, got number)
 vecs({v3,inf},long) => false | bad argument #-1 to '?' (Vec3 expected, got number)
@@ -2898,7 +2898,7 @@ ptrConst(inf,long) => false | bad argument #2 to '?' (Vec3 expected, got number)
 single(nan,v3) => true | single -nan1.000000
 single(long,nan) => false | bad argument #3 to '?' (Vec3 expected, got number)
 singleRev(nan,long) => false | bad argument #2 to '?' (Vec3 expected, got number)
-singleNum(long,nan) => false | [string "dispatch"]:11: Error decoding argument #2: The native floating point can't fit inside a lua number
+singleNum(long,nan) => true | singleNum uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu-nan
 throws(nan) => false | [string "dispatch"]:11: threw with -nan
 throwsSet(long,nan) => false | All 2 overloads of (null) returned an error:\n1: Error decoding argument #2: The native integer can't fit inside a lua integer\n2: bad argument #3 to '?' (Vec3 expected, got number)
 vecs({v3,nan},long) => false | bad argument #-1 to '?' (Vec3 expected, got number)
