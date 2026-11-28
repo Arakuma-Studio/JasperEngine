@@ -121,6 +121,13 @@ swaps in place. A source change on disk or a settings edit cancels the texture's
 queues them again. The status bar shows `Cooking textures 12/40` with Cancel; the Project
 window badges queued, cooking and failed textures.
 
+Preferences > General > Textures > Uncompressed Desktop Previews (`settings.yaml`
+`textures.uncompressed_previews`, MCP `preferences.textures.uncompressed_previews`) makes those
+desktop cooks uncompressed (RGBA8 + Zstd, a key of their own): a software renderer (llvmpipe on a
+CI machine or a harness) decodes BC7 / BC1 per texel fetch, 15-20x the cost of RGBA8 in a shader
+that samples a texture several times per fragment. The cook report then shows those cooks; builds
+cook BC as always.
+
 ## The runtime
 
 - **Loads** read the KTX2's metadata and its mip tail (the levels of at most 64 px, at the start

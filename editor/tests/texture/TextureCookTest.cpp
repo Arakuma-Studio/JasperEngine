@@ -278,6 +278,29 @@ TEST(TextureCook, AClampByTheDefaultMaxSizeIsAWarning){
     EXPECT_EQ(plan.choice.warnings[0].find("the default"), std::string::npos) << plan.choice.warnings[0];
 }
 
+// Preferences > Uncompressed Desktop Previews (#339): the editor's own desktop cook of a colour
+// texture is RGBA8 under its own key, so a software renderer samples no BC7 / BC1, while the
+// texture's settings (what a build cooks) still give BC
+TEST(TextureCook, UncompressedPreviewsCookRgba8UnderTheirOwnKey){
+    CookBench bench("cook-uncompressed-preview");
+    TextureCookRequest request;
+    request.source = bench.source("photo", 64);
+    request.assetPath = "photo.png";
+    request.settings = cookSettings(TextureImportType::Default, TextureCookQuality::High, "BC7");
+    TextureCookPlan build, preview;
+    std::string error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, build, error)) << error;
+    EXPECT_EQ(build.choice.format, GpuTextureFormat::BC7);
+    request.uncompressedPreview = true;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, preview, error)) << error;
+    EXPECT_TRUE(preview.choice.uncompressed);
+    EXPECT_EQ(preview.choice.format, GpuTextureFormat::RGBA8);
+    EXPECT_NE(preview.key, build.key);
+    const TextureCookResult cooked = TextureCooker::cook(bench.cache, request, nullptr);
+    ASSERT_TRUE(cooked.ok) << cooked.error;
+    EXPECT_EQ(cooked.record.format, "RGBA8");
+}
+
 // S42 AC3 (R4): a 256 x 128 sprite with pixelArt: true cooks to one RGBA8 level on every family
 // (uncompressed, zstd: lossless), and each decodes to the source's bytes exactly
 TEST(TextureCook, PixelArtLossless){

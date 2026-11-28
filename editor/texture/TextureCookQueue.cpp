@@ -251,6 +251,7 @@ struct TextureCookQueue::Job {
     bool sourceOnly = false;
     bool inferred = false;              // settings were inferred: written by the main thread
     bool cpuRead = false;               // read on the CPU (isReadOnCpu, requireCpuReadable)
+    bool uncompressedPreview = false;   // Preferences > Uncompressed Desktop Previews (desktop jobs)
     // the Pixel Art Cleanup run its plan and cook share with the texture's other families in
     // flight (S46 R33); dropped when the job is done (main thread)
     std::shared_ptr<TextureCookStep::Memo> stepMemo;
@@ -369,6 +370,17 @@ void TextureCookQueue::setViewFamily(TextureFamily family){
 
 TextureFamily TextureCookQueue::getViewFamily() const{
     return (TextureFamily)viewFamily.load();
+}
+
+void TextureCookQueue::setUncompressedDesktopPreviews(bool uncompressed){
+    if (uncompressedDesktopPreviews.exchange(uncompressed) == uncompressed || !project)
+        return;
+    // a key of every desktop cook: what renders reloads with the new cooks
+    invalidateAll();
+}
+
+bool TextureCookQueue::getUncompressedDesktopPreviews() const{
+    return uncompressedDesktopPreviews.load();
 }
 
 void TextureCookQueue::setMemoryBudget(uint64_t bytes){
@@ -776,6 +788,7 @@ void TextureCookQueue::startJobs(){
         {
             std::lock_guard<std::mutex> lock(mutex);
             job->project = projectSettings;
+            job->uncompressedPreview = uncompressedDesktopPreviews.load() && job->family == TextureFamily::Desktop;
             auto it = entries.find(key);
             if (it == entries.end() || !it->second.queued || it->second.job)
                 continue;
@@ -823,6 +836,7 @@ void TextureCookQueue::startJobs(){
             }
             TextureCookRequest request = makeTextureCookRequest(inputs, job->project, job->family);
             request.step.memo = job->stepMemo;
+            request.uncompressedPreview = job->uncompressedPreview;
             if (!TextureCooker::plan(*cookCache, request, job->result.plan, job->result.error))
                 return;
             if (cookCache->has(job->result.plan.key) && cookCache->load(job->result.plan.key, job->result.record)){
@@ -856,6 +870,7 @@ void TextureCookQueue::startJobs(){
         job->task = jobs::submit([job, cookCache](){
             TextureCookRequest request = makeTextureCookRequest(job->inputs, job->project, job->family);
             request.step.memo = job->stepMemo;
+            request.uncompressedPreview = job->uncompressedPreview;
             job->result = TextureCooker::cook(*cookCache, request, [job](){ return job->cancel.load(); });
         }, options);
     }

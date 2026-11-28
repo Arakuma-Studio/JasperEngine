@@ -242,6 +242,11 @@ uint64_t TextureCooker::workingBytes(const TextureSourceAnalysis& analysis, cons
 bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& request, TextureCookPlan& out, std::string& error){
     out = TextureCookPlan();
     out.resolved = request.settings.resolve(request.family, request.project);
+    if (request.uncompressedPreview){
+        out.resolved.quality = TextureCookQuality::None;
+        out.resolved.format.clear();
+        out.resolved.rdo = -1.0f;
+    }
     out.resolved.cpuReadable = request.cpuReadable || out.resolved.readable;
     out.resolved.cpuReason = request.cpuReadable ? request.cpuReason : (out.resolved.readable ? "Read/Write" : "");
     const bool cube = out.resolved.shape == TextureShape::Cube;
