@@ -6052,11 +6052,21 @@ void createParticlesTool(const CallPtr& call) {
     };
     const bool is2D = target.scene->sceneType != SceneType::SCENE_3D;
 
-    // the effect's texture (the Renderer's), by path and GUID
+    // the effect's texture (the Renderer's), by path and GUID: project-relative (assets/fx/spark.png),
+    // a GUID, or the stored assets-relative form (fx/spark.png), as other tools take one; a file
+    // that is not there is refused (stored, it was read again and again in Play)
     std::string texture;
     if (has(args, "texture")) {
-        texture = stringOr(args, "texture", "");
-        if (!texture.empty() && target.project->isInsideAssetsPath(texture)) texture = target.project->normalizeToAssetsRelative(texture).generic_string();
+        const std::string requested = stringOr(args, "texture", "");
+        if (!McpValues::storedAssetPathFromJson(target.project, requested, texture, error)) {
+            call->fail("texture: " + error);
+            return;
+        }
+        std::error_code ec;
+        if (!texture.empty() && !fs::is_regular_file(target.project->resolveAssetPath(texture), ec)) {
+            call->fail("texture: \"" + requested + "\" does not exist: pass a project-relative image path (assets/fx/spark.png).");
+            return;
+        }
     }
 
     Entity system = NULL_ENTITY;
