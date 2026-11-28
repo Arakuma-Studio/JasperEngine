@@ -128,3 +128,15 @@ a finite value outside the target type (a `1e300` for a `float`) still fails.
   raised.
 - Test: `LuaBridgePatches.NonFiniteFloatsCrossBothWays` (`engine/tests/core/script/LuaBridgePatchesTest.cpp`),
   `LuaOverloadDispatch.CallsMatchStockLuaBridge`.
+
+## 8. A member view holds its object (#419)
+
+A class-typed member read through a reference (a data member through `property_getter`, a member
+function returning `T&` through `invoke_member_function` / `invoke_const_member_function`) is pushed
+as a view (a `UserdataPtr`) into the object, not a copy. Nothing kept the object alive: once it was
+collected (`local p = hit.point; hit = nil`), the view read freed memory. `anchor_member_view` sets
+the object (argument 1) as the view's user value, so the object lives as long as its views. Writes
+through a view still reach the object. Lua 5.4 (`lua_setiuservalue`; a full userdata of
+`lua_newuserdata` has one user value, unused by LuaBridge).
+
+- Test: `LuaBridgePatches.MemberViewKeepsItsObjectAlive`.

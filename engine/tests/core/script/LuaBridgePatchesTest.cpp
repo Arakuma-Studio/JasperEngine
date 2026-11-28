@@ -1,8 +1,10 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// LuaBridge's local change 7 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
-// a NaN or infinite float crosses into Lua and back (it raised "can't fit inside a lua number").
+// LuaBridge's local changes 7 and 8 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
+// a NaN or infinite float crosses into Lua and back (it raised "can't fit inside a lua number"); a
+// class-typed member read from Lua (a data member, a member function returning a reference) holds
+// its object, so a kept `hit.point` no longer reads freed memory once the hit is collected.
 
 #include "script/LuaBinding.h"
 
@@ -25,6 +27,27 @@ namespace patchtypes {
         float z = 0;
     };
 
+    // counts the Hits alive, Lua's included
+    struct Hit {
+        static int live;
+        Vec point;
+        Vec normal;
+        Hit() { ++live; }
+        Hit(const Hit& other) : point(other.point), normal(other.normal) { ++live; }
+        Hit& operator=(const Hit&) = default;
+        ~Hit() { --live; }
+        Vec& pointRef() { return point; }
+        const Vec& normalRef() const { return normal; }
+    };
+    int Hit::live = 0;
+
+    Hit makeHit() {
+        Hit hit;
+        hit.point = {1, 2, 3};
+        hit.normal = {0, 1, 0};
+        return hit;
+    }
+
     float echo(float value) { return value; }
 
     void bind(lua_State* L) {
@@ -35,7 +58,14 @@ namespace patchtypes {
                 .addProperty("y", &Vec::y, &Vec::y)
                 .addProperty("z", &Vec::z, &Vec::z)
             .endClass()
-            .addFunction("echo", &echo);
+            .beginClass<Hit>("Hit")
+                .addProperty("point", &Hit::point, &Hit::point)
+                .addProperty("normal", &Hit::normalRef)
+                .addFunction("pointRef", &Hit::pointRef)
+            .endClass()
+            .addFunction("makeHit", &makeHit)
+            .addFunction("echo", &echo)
+            .addFunction("liveHits", +[]() { return Hit::live; });
     }
 
     struct LuaState {
@@ -79,6 +109,36 @@ TEST(LuaBridgePatches, NonFiniteFloatsCrossBothWays) {
     EXPECT_EQ(values.x, 1.5f);
     EXPECT_TRUE(std::isnan(values.y));
     EXPECT_TRUE(std::isinf(values.z) && values.z > 0);
+}
+
+TEST(LuaBridgePatches, MemberViewKeepsItsObjectAlive) {
+    LuaState state;
+    EXPECT_EQ(state.run(R"LUA(
+        local hit = makeHit()
+        local point, normal, ref = hit.point, hit.normal, hit:pointRef()
+        hit = nil
+        collectgarbage()
+        collectgarbage()
+        assert(liveHits() == 1, "the views hold the hit: " .. liveHits())
+        assert(point.x == 1 and point.y == 2 and point.z == 3, "point")
+        assert(normal.y == 1 and ref.z == 3, "member function results")
+        point, normal = nil, nil
+        collectgarbage()
+        assert(liveHits() == 1, "one view still holds it")
+        ref = nil
+        collectgarbage()
+        collectgarbage()
+        assert(liveHits() == 0, "collected with its last view: " .. liveHits())
+
+        -- a view still writes through
+        hit = makeHit()
+        hit.point.x = 5
+        assert(hit.point.x == 5 and hit:pointRef().x == 5, "write through")
+        hit = nil
+        collectgarbage()
+        collectgarbage()
+    )LUA"), "");
+    EXPECT_EQ(Hit::live, 0);
 }
 
 }  // namespace LuaBridgePatchesTest_cpp

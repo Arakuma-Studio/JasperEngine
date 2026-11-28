@@ -6768,6 +6768,24 @@ int gc_metamethod(lua_State* L)
     return 0;
 }
 
+// JasperEngine (#419): a class-typed member read through a reference (a data member, a member function
+// returning T&) is pushed as a view into its object, not a copy. The view now holds the object (its
+// user value), so the garbage collector cannot free the object while the view is alive: a kept
+// `hit.point` read freed memory once the hit was collected. Writes through the view still reach the
+// object. The object is argument 1, as a member thunk is called
+template <class R>
+inline void anchor_member_view([[maybe_unused]] lua_State* L)
+{
+    if constexpr (std::is_lvalue_reference_v<R> && IsUserdata<std::remove_cv_t<std::remove_reference_t<R>>>::value)
+    {
+        if (lua_type(L, -1) == LUA_TUSERDATA && lua_type(L, 1) == LUA_TUSERDATA && ! lua_rawequal(L, -1, 1))
+        {
+            lua_pushvalue(L, 1);
+            lua_setiuservalue(L, -2, 1);
+        }
+    }
+}
+
 template <class T, class C = void>
 struct property_getter;
 
@@ -6820,6 +6838,8 @@ struct property_getter
 
         if (! result)
             raise_error_code(L, result.error());
+
+        anchor_member_view<T&>(L);
 
         return 1;
     }
@@ -7037,7 +7057,9 @@ int invoke_member_function(lua_State* L)
     const F& func = *static_cast<const F*>(lua_touserdata(L, lua_upvalueindex(1)));
     LUABRIDGE_ASSERT(func != nullptr);
 
-    return function<typename FnTraits::result_type, typename FnTraits::argument_types, 2>::call(L, ptr, func);
+    const int results = function<typename FnTraits::result_type, typename FnTraits::argument_types, 2>::call(L, ptr, func);
+    anchor_member_view<typename FnTraits::result_type>(L);
+    return results;
 }
 
 template <class F, class T>
@@ -7052,7 +7074,9 @@ int invoke_const_member_function(lua_State* L)
     const F& func = *static_cast<const F*>(lua_touserdata(L, lua_upvalueindex(1)));
     LUABRIDGE_ASSERT(func != nullptr);
 
-    return function<typename FnTraits::result_type, typename FnTraits::argument_types, 2>::call(L, ptr, func);
+    const int results = function<typename FnTraits::result_type, typename FnTraits::argument_types, 2>::call(L, ptr, func);
+    anchor_member_view<typename FnTraits::result_type>(L);
+    return results;
 }
 
 template <class T>
