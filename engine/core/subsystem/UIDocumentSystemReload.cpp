@@ -463,6 +463,16 @@ void UIDocumentSystem::reloadDocument(Entity entity, bool preserveState){
     reloadDocument(entity, preserveState, getReloadMode());
 }
 
+void UIDocumentSystem::reloadDocumentsForPlay(){
+    // (by entity first: a reload changes the document map)
+    std::vector<Entity> loaded;
+    loaded.reserve(documents.size());
+    for (const auto& entry : documents)
+        loaded.push_back(entry.first);
+    for (Entity entity : loaded)
+        reloadDocument(entity, false, UIReloadMode::REBUILD);
+}
+
 void UIDocumentSystem::reloadDocument(Entity entity, bool preserveState, UIReloadMode mode){
     UIDocumentComponent* component = scene->findComponent<UIDocumentComponent>(entity);
     if (!component)

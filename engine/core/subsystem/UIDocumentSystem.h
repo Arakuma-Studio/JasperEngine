@@ -250,6 +250,9 @@ namespace jasperengine{
         // place (R27-R31), falling back to the rebuild when it cannot; the 2-argument form uses
         // the system's mode (setReloadMode: the editor preference, PATCH by default)
         void reloadDocument(Entity entity, bool preserveState, UIReloadMode mode);
+        // Play's start in the editor, before the scripts' init (#65): the documents loaded in edit mode load again, so
+        // their one-shot CSS animations start with the game, as on an exported game's first load
+        void reloadDocumentsForPlay();
         // this system's mode (tests, tools); the editor preference is the process-wide default
         void setReloadMode(UIReloadMode mode);
         UIReloadMode getReloadMode() const;
