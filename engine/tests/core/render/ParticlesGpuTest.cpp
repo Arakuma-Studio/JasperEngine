@@ -4,7 +4,10 @@
 // Particle systems on the headless device (docs/specs/S20-particles.md AC6, AC8): one golden per
 // render mode family: the billboard alignments, stretched billboards, mesh particles, frame
 // blending, six-way lighting, soft particles with the near fade, and trails and ribbons, and
-// particles in a ground mist taking the meshes' height fog (docs/specs/S101-vapor.md AC8). Each
+// particles in a ground mist taking the meshes' height fog (docs/specs/S101-vapor.md AC8); the port's
+// render rows: a culled world-space system comes back when its emitter does (R138), a depth-writing
+// blend drops its clear corners (R176), a missing texture is read once (R410), the Pixel Art
+// module's per-corner placeholder (R458), the Renderer's Filter Mode (R231). Each
 // system is seeked to a fixed time with a fixed seed and paused, so every frame draws the same
 // particles. Goldens in engine/tests/core/golden/particles_*.png, made on glcore
 // (JASPER_TEST_UPDATE_GOLDEN=1) and matched on the other backends within the cross-backend bound.
@@ -22,7 +25,10 @@
 #include "object/environment/Fog.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "render/ShaderRender.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/ParticleSubsystem.h"
+#include "subsystem/ParticleSystemState.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
 
@@ -895,6 +901,48 @@ TEST_F(ParticlesGpu, HeightFogMatchesTheMeshFog){
         for (int c = 0; c < 3; c++)
             EXPECT_NEAR(particle[c], mesh[c], 3) << (probe.white ? "white" : "black") << " probe at " << distance << " m, channel " << c;
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+}  // namespace particles_height_fog_test
+
+namespace particles_height_fog_test {
+
+// the port's R138: a looping world-space system (Culling Mode Automatic: paused when no camera
+// drew it) whose particles were left off screen came back neither when its emitter moved into view
+TEST_F(ParticlesGpu, AMovedWorldSpaceEmitterComesBackIntoView){
+    JASPER_REQUIRE_GPU();
+    ParticleClockRestore restore;
+    Engine::setFixedDeltatime(1.0 / 60.0);
+    systems.push_back(std::make_unique<ParticleSystem>(&scene));
+    ParticleSystem& ps = *systems.back();
+    ps.setPosition(Vector3(-200.0f, 1.0f, 0.0f));
+    ASSERT_TRUE(ps.setInlineEffect(R"({"version": 1, "duration": 1, "looping": true, "seed": 3, "maxParticles": 500, "simulationSpace": "world",
+        "modules": [
+            {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 0.5, "gravityModifier": 0},
+            {"type": "emission", "rateOverTime": 30},
+            {"type": "shape", "enabled": false},
+            {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square"}]})"));
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    ParticleSubsystem* subsystem = scene.getSystem<ParticleSubsystem>().get();
+    const Entity entity = ps.getEntity();
+    auto culled = [subsystem, entity](){
+        const particles::ParticleSystemState* state = subsystem->getState(entity);
+        return state && state->culled;
+    };
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return culled() && ps.getParticleCount() > 0; })) << "off screen it is not culled";
+    const uint32_t frozen = ps.getParticleCount();
+    int frames = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&frames](){ return ++frames >= 10; }));
+    ASSERT_EQ(ps.getParticleCount(), frozen) << "a culled looping system pauses";
+
+    ps.setPosition(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return !culled() && ps.getParticleCount() > frozen + 5; }, 120))
+        << "the emitter is in view and the system stays paused: " << ps.getParticleCount() << " particles, culled " << culled();
+    const particles::ParticleSystemState* state = subsystem->getState(entity);
+    ASSERT_NE(state, nullptr);
+    EXPECT_GT(state->drawnViews, 0u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
