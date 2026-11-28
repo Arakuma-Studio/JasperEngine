@@ -1115,6 +1115,7 @@ VertexColorRenderer& RenderSystem::getVertexColors(){
 void RenderSystem::load(){
     ssrProbeOverflowWarned = false;
     hasLights = false;
+    lightsWithoutLight = false;
     hasShadows = false;
     hasFog = false;
     heightFogActive = false;
@@ -1610,6 +1611,7 @@ int RenderSystem::checkLightsAndShadow(){
     }else if (scene->getLightState() == LightState::ON){
         hasLights = true;
     }
+    lightsWithoutLight = hasLights && numLights == 0;
     
     for (int i = 0; i < numLights; i++){
         LightComponent& light = lights->getComponentFromIndex(i);
@@ -3737,6 +3739,7 @@ bool RenderSystem::checkPBRTextures(const MeshShaderEnvironment& environment, co
 MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     MeshShaderEnvironment environment;
     environment.lights = hasLights;
+    environment.lightsWithoutLight = lightsWithoutLight;
     environment.lightCapacity = getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
     environment.directionalLightsOnly = directionalLightsOnly;
     environment.areaLights = areaLightSeen;
@@ -4545,9 +4548,10 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     if (manifest){
         // a shader with a manifest (a library shader, a fork declaring one): its lighting
         // mode alone decides. A lit mode evaluates the object's lights (includes/lights.glsl)
-        // and, without scene lights, draws unlit as Lit does; IBL, SSAO and the material's
-        // PBR maps are Lit's, never a manifest shader's (normals: see @require below).
-        if (lighting != MaterialLighting::NONE && environment.lights && inputs.receiveLights){
+        // and, without scene lights (Light State On with no Light too: it would draw the
+        // ambient alone), draws unlit; IBL, SSAO and the material's PBR maps are Lit's, never a
+        // manifest shader's (normals: see @require below).
+        if (lighting != MaterialLighting::NONE && environment.lights && !environment.lightsWithoutLight && inputs.receiveLights){
             p_punctual = lighting != MaterialLighting::VERTEX;
             p_vertexLights = lighting == MaterialLighting::VERTEX || lighting == MaterialLighting::MIXED;
             p_receiveShadows = environment.shadows && inputs.receiveShadows && p_punctual;

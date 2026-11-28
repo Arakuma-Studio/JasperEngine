@@ -491,6 +491,10 @@ namespace jasperengine{
 	// a build has to ship.
 	struct MeshShaderEnvironment {
 		bool lights = false;            // punctual lights (Light components, or lighting forced on)
+		// lighting forced on (Light State On) with no Light component: a lit mode of a shader with
+		// a manifest draws its unlit colour, as without lights (docs/shaders/library.md); the
+		// built-in Lit keeps its ambient and IBL
+		bool lightsWithoutLight = false;
 		int lightCapacity = 8;          // per-object lights tier (RenderSystem::getLightCapacity)
 		bool shadows = false;           // a light casts shadows
 		bool shadowsHQ = false;         // the shadow tier filters with the High filters ('Shq' variants)
@@ -1098,6 +1102,8 @@ namespace jasperengine{
 		// (false until load() or the first light check: updateTransform reads hasLights, also
 		// for a scene whose systems never loaded, as the physics tests resolve their transforms)
 		bool hasLights = false;
+		// hasLights from Light State On with no Light component (MeshShaderEnvironment::lightsWithoutLight)
+		bool lightsWithoutLight = false;
 		bool hasShadows = false;
 		bool hasFog = false;
 		bool hasIBL = false;
