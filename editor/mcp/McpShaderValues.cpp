@@ -532,7 +532,7 @@ bool mcp::McpValues::shaderTexturesFromJson(Project* project, SceneProject* scen
         const bool held = current && std::any_of(current->begin(), current->end(), [&](const auto& entry) {
             return entry.first == uniform && entry.second.getPath() == texture.getPath();
         });
-        if (project && !explicitFilters && !held) pixelart::applyAssignmentFilters(*project, texture);
+        if (project && !explicitFilters && !held) jasperengine::editor::pixelart::applyAssignmentFilters(*project, texture);
         out.push_back({uniform, texture});
     }
     return true;
