@@ -295,7 +295,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame |
 | `onDraw` | none | every frame before drawing |
 | `onViewLoaded` | none | view ready |
-| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`) |
+| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`). A change between a script's `init` and its `start`, while its events wait, reaches it once right after its `start` |
 | `onViewDestroyed` | none | view destroyed: the GPU context went (Android in the background, a lost WebGL context). Scenes, scripts and HTML UI documents stay; their GPU objects are made again after `onViewLoaded` |
 | `onPause`, `onResume`, `onShutdown` | none | application lifecycle (pause = to the background; idempotent). The first frame after a resume or a view restore gets a delta of at most `Engine.updateTime`: no clock jumps by the time away |
 | `onFocus` | `hasFocus` | the app gained or lost focus (a dialog, the notification shade, another window); `onFocus(false)` comes before `onPause`, `onFocus(true)` after `onResume` |
