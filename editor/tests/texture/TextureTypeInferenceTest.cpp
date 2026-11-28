@@ -7,6 +7,7 @@
 
 #include "Catalog.h"
 #include "component/TerrainComponent.h"
+#include "shader/ShaderManifest.h"
 #include "texture/TextureTypeInference.h"
 
 namespace TextureTypeInferenceTest_cpp {
@@ -118,6 +119,22 @@ TEST(TextureTypeInference, ShaderManifestTextures){
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:1/MeshComponent.submeshes[0].material.shaderTextures{u_detailNormal}", context), TextureSlot::Normal));
     const std::vector<TextureSlot> env = inferenceSlots("entity:1/SkyboxComponent.shaderTextures{u_env}", context);
     EXPECT_TRUE(inferenceHas(env, TextureSlot::Cube));
+}
+
+// what a manifest's @texture line says: a normal default a normal map, a ramp default a sprite
+// strip, `linear` data (sRGB off, #91), anything else colour
+TEST(TextureTypeInference, ManifestTextureSlots){
+    ShaderManifestTexture texture;
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Color);
+    texture.linear = true;
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::LinearData);
+    texture.defaultTexture = ShaderTextureDefault::NORMAL;
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Normal);
+    texture.defaultTexture = ShaderTextureDefault::RAMP_GREY;
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlot(texture), TextureSlot::Sprite);
+    const TextureInference data = TextureTypeInference::fromUses({{TextureSlot::LinearData, "MeshComponent.submeshes[0].material.shaderTextures{u_timeTexture}"}}, "timing.png");
+    EXPECT_EQ(data.type, TextureImportType::Default);
+    EXPECT_TRUE(data.linear) << data.reason;
 }
 
 TEST(TextureTypeInference, TypeFromUses){

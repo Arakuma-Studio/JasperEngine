@@ -530,6 +530,8 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   `blendDstAlpha`, `blendOp`, `blendOpAlpha`.
 - `// @texture <uniform> <default> main`: the texture `Mesh:setTexture` writes (else the first
   `@texture`).
+- `// @texture <uniform> <default> linear`: the shader reads the image as data (a mask, a flow or
+  timing map), so an image bound to it imports with sRGB off.
 - `// @depth` with `<name>_depth.vert` / `<name>_depth.frag` beside a fork: its own depth
   program, which shadows, the depth pre-pass and SSAO draw with (a missing one is the library's
   generic `surface_depth`); a mesh's `customDepthShader` wins. Forking a library shader with

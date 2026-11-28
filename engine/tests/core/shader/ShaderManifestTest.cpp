@@ -127,6 +127,20 @@ TEST(ShaderManifest, Textures){
     EXPECT_TRUE(env->cube);
 }
 
+// `linear` marks a texture the shader reads as data (#91): the import infers sRGB off from it
+TEST(ShaderManifest, LinearTextures){
+    const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n"
+                                                       "// @texture u_timeTexture white \"Timing map\" linear\n"
+                                                       "// @texture u_baseTexture white \"Base\"\n");
+    EXPECT_FALSE(manifest.hasErrors());
+    const ShaderManifestTexture* timing = manifest.findTexture("u_timeTexture");
+    ASSERT_NE(timing, nullptr);
+    EXPECT_TRUE(timing->linear);
+    EXPECT_EQ(timing->label, "Timing map");
+    ASSERT_NE(manifest.findTexture("u_baseTexture"), nullptr);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->linear);
+}
+
 TEST(ShaderManifest, FeaturesAndKeywords){
     const ShaderManifest manifest = shaderManifestParse(decalSource);
     ASSERT_NE(manifest.findFeature("VERTEX_COLOR"), nullptr);

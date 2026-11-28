@@ -234,6 +234,18 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
     return slots;
 }
 
+TextureSlot TextureTypeInference::manifestTextureSlot(const ShaderManifestTexture& texture){
+    if (texture.defaultTexture == ShaderTextureDefault::NORMAL)
+        return TextureSlot::Normal;
+    // a Pixel FX ramp strip (S48 R9): exact texels, as a sprite's (Nearest, no mips, never compressed)
+    if (texture.defaultTexture == ShaderTextureDefault::RAMP_GREY)
+        return TextureSlot::Sprite;
+    // `linear`: data the shader reads as numbers (sRGB off)
+    if (texture.linear)
+        return TextureSlot::LinearData;
+    return TextureSlot::Color;
+}
+
 TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferenceUse>& uses, const std::string& fileName){
     TextureInference out;
     out.uses = uses;
@@ -337,12 +349,7 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
                 if (texture.uniform != uniform)
                     continue;
                 cube = texture.cube;
-                if (texture.defaultTexture == ShaderTextureDefault::NORMAL)
-                    return TextureSlot::Normal;
-                // a Pixel FX ramp strip (S48 R9): exact texels, as a sprite's (Nearest, no mips, never compressed)
-                if (texture.defaultTexture == ShaderTextureDefault::RAMP_GREY)
-                    return TextureSlot::Sprite;
-                return TextureSlot::Color;
+                return manifestTextureSlot(texture);
             }
         }
         return TextureSlot::Color;

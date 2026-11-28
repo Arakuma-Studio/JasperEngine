@@ -259,6 +259,25 @@ TEST(TextureCook, AnUncompressedFormatTheTypeCannotHoldCooksTheTypesOwn){
     EXPECT_NE(result.record.warnings[0].find("RGBA8 cannot hold"), std::string::npos) << result.record.warnings[0];
 }
 
+// A texture over the family's default Max Size is clamped, and the cook says so as it does for an
+// explicit Max Size (#91: a 3072 px timing map was cooked down to 2048 without a word)
+TEST(TextureCook, AClampByTheDefaultMaxSizeIsAWarning){
+    CookBench bench("cook-default-clamp");
+    TextureCookRequest request;
+    request.source = bench.source("photo", 64);
+    request.assetPath = "photo.png";
+    request.project.defaultMaxSize[(size_t)TextureFamily::Desktop] = 32;
+    TextureCookPlan plan;
+    std::string error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_EQ(plan.choice.warnings.size(), 1u);
+    EXPECT_NE(plan.choice.warnings[0].find("64x64 is clamped to 32x32 by Max Size 32 (the default"), std::string::npos) << plan.choice.warnings[0];
+    request.settings.maxSize = 32;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_EQ(plan.choice.warnings.size(), 1u);
+    EXPECT_EQ(plan.choice.warnings[0].find("the default"), std::string::npos) << plan.choice.warnings[0];
+}
+
 // S42 AC3 (R4): a 256 x 128 sprite with pixelArt: true cooks to one RGBA8 level on every family
 // (uncompressed, zstd: lossless), and each decodes to the source's bytes exactly
 TEST(TextureCook, PixelArtLossless){

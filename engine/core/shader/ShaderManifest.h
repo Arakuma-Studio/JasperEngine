@@ -155,6 +155,9 @@ namespace jasperengine{
         // `main`: the texture Mesh:setTexture writes (Unity's [MainTexture]); without one, the
         // first @texture is the main one (ShaderManifest::getMainTexture)
         bool main = false;
+        // `linear`: the shader reads data, not colour (a mask, a flow or timing map): an image
+        // bound to it imports with sRGB off
+        bool linear = false;
         int line = 0;
 
         // the default an unset slot binds with these defines on (ShaderReference::getEnabledFeatures)

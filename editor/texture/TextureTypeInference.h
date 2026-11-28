@@ -20,6 +20,10 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine {
+    struct ShaderManifestTexture;
+}
+
 namespace jasperengine::editor {
 
     class Project;
@@ -76,6 +80,8 @@ namespace jasperengine::editor {
             std::function<std::string(const Guid& referrer)> referrerPath;          // project-relative
         };
         static std::vector<TextureSlot> classify(const DepEdge& edge, const EdgeContext& context);
+        // what a shader manifest's `@texture` line says of the image bound to it
+        static TextureSlot manifestTextureSlot(const ShaderManifestTexture& texture);
 
         // R2's warning: a reference that does not fit the stored type ("a colour slot binds this
         // normal map: ...")
