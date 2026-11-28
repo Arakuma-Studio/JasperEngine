@@ -2226,7 +2226,7 @@ std::vector<Setting> mcpSettingsTable() {
                 const std::string family = modelFamilyName((ModelFamily)f);
                 // each R8 setting's default for models that do not set it ("" = the built-in default)
                 for (const std::string& metaKey : modelSettingKeys()) {
-                    // the FBX conversion's keys are each model's own
+                    // the model-only keys (the FBX conversion's, Scale Factor) are each model's own
                     if (isModelOnlySettingKey(metaKey)) continue;
                     const std::vector<std::string>& choices = modelEnumValues(metaKey);
                     const bool isBool = metaKey == "weldVertices" || metaKey == "shipSource";

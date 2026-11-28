@@ -376,6 +376,10 @@ namespace {
             bool hasNormals = true;
         };
         std::map<size_t, SurfaceSoup> surfaces;
+        // Scale Factor: the accessors outside the vertex streams that hold positions (inverse
+        // binds: their translations; translation keys: every value)
+        std::map<size_t, bool> scaledAccessors;     // accessor -> a MAT4 (only its translation scales)
+        bool scaleSkipNoted = false;
 
         bool isCancelled() const { return cancelled && cancelled(); }
         bool collect(std::string& error);
@@ -383,6 +387,9 @@ namespace {
         bool readGroup(Group& group, std::string& error);
         bool processGroup(Group& group, std::string& error);
         void collectSurface(const Group& group, const std::vector<std::vector<uint32_t>>& lists);
+        void scaleNodes();
+        void scaleStream(Stream& stream) const;
+        void scaleOther(size_t accessor, std::vector<uint8_t>& data, const GltfAccessorLayout& layout);
         void measureSurfaces();
         void applyRemap(Group& group, std::vector<std::vector<uint32_t>*>& lists, const std::vector<uint32_t>& remap, size_t count);
         bool finishIndices(std::string& error);
@@ -631,6 +638,8 @@ namespace {
             }
             if (stream.target < 0 && stream.semantic == "POSITION")
                 group.vertexCount = stream.layout.count;
+            if (stream.semantic == "POSITION")
+                scaleStream(stream);
         }
         if (group.vertexCount == 0 && !group.streams.empty())
             group.vertexCount = group.streams[0].layout.count;
@@ -743,6 +752,87 @@ namespace {
         const size_t unique = meshopt_generateVertexRemapMulti(remap.data(), identity.data(), identity.size(), group.vertexCount,
                                                                streams.data(), streams.size());
         applyRemap(group, listRefs, remap, unique);
+    }
+
+    // Scale Factor scales the model about its origin, as Unity's does: positions (and their morph
+    // deltas), node translations, the inverse binds' translations and translation keys. Rotations
+    // and the nodes' own scales stay, so a skin binds as before: each joint's matrix and its
+    // inverse bind are the same matrices seen at another size.
+    void Cook::scaleNodes(){
+        if (settings.scaleFactor == 1.0f)
+            return;
+        const double factor = settings.scaleFactor;
+        Json& root = doc.json();
+        if (root.contains("nodes") && root["nodes"].is_array()){
+            for (Json& node : root["nodes"]){
+                if (node.contains("translation") && node["translation"].is_array())
+                    for (Json& value : node["translation"])
+                        if (value.is_number()) value = value.get<double>() * factor;
+                if (node.contains("matrix") && node["matrix"].is_array() && node["matrix"].size() == 16)
+                    for (size_t c = 12; c < 15; c++)
+                        if (node["matrix"][c].is_number()) node["matrix"][c] = node["matrix"][c].get<double>() * factor;
+            }
+        }
+        if (const Json* skins = GltfDocument::arrayOf(root, "skins")){
+            for (const Json& skin : *skins){
+                size_t accessor = 0;
+                if (GltfDocument::getIndex(skin, "inverseBindMatrices", accessor))
+                    scaledAccessors[accessor] = true;
+            }
+        }
+        if (const Json* animations = GltfDocument::arrayOf(root, "animations")){
+            for (const Json& animation : *animations){
+                const Json channels = animation.value("channels", Json::array());
+                const Json samplers = animation.value("samplers", Json::array());
+                for (const Json& channel : channels){
+                    size_t sampler = 0, output = 0;
+                    if (channel.value("target", Json::object()).value("path", std::string()) == "translation" &&
+                            GltfDocument::getIndex(channel, "sampler", sampler) && sampler < samplers.size() &&
+                            GltfDocument::getIndex(samplers[sampler], "output", output))
+                        scaledAccessors.emplace(output, false);
+                }
+            }
+        }
+    }
+
+    void Cook::scaleStream(Stream& stream) const{
+        if (settings.scaleFactor == 1.0f)
+            return;
+        // a quantized source's positions become floats: its integers cannot hold every size
+        std::vector<float> values = floatsOf(stream.data, stream.layout);
+        for (float& value : values)
+            value *= settings.scaleFactor;
+        stream.layout.componentType = gltf::FLOAT;
+        stream.layout.normalized = false;
+        stream.layout.elementSize = (size_t)stream.layout.components * sizeof(float);
+        stream.data.resize(values.size() * sizeof(float));
+        std::memcpy(stream.data.data(), values.data(), stream.data.size());
+    }
+
+    void Cook::scaleOther(size_t accessor, std::vector<uint8_t>& data, const GltfAccessorLayout& layout){
+        const auto scaled = scaledAccessors.find(accessor);
+        if (scaled == scaledAccessors.end())
+            return;
+        if (layout.componentType != gltf::FLOAT || layout.normalized){
+            if (!scaleSkipNoted){
+                scaleSkipNoted = true;
+                record.warnings.push_back(request.assetPath + ": Scale Factor left accessor " + std::to_string(accessor) +
+                                          " as it is: its values are not floats");
+            }
+            return;
+        }
+        const size_t components = (size_t)layout.components;
+        for (size_t e = 0; e < layout.count; e++){
+            for (size_t c = 0; c < components; c++){
+                // a matrix scales its translation (column-major: elements 12-14)
+                if (scaled->second && (c < 12 || c > 14))
+                    continue;
+                float value;
+                std::memcpy(&value, data.data() + (e * components + c) * sizeof(float), sizeof(float));
+                value *= settings.scaleFactor;
+                std::memcpy(data.data() + (e * components + c) * sizeof(float), &value, sizeof(float));
+            }
+        }
     }
 
     void Cook::collectSurface(const Group& group, const std::vector<std::vector<uint32_t>>& lists){
@@ -1633,6 +1723,7 @@ namespace {
                 continue;
             if (!doc.readAccessorRaw(a, data[a], layouts[a], error))
                 return false;
+            scaleOther(a, data[a], layouts[a]);
         }
 
         // the views: a group's streams one each (interleaved when a mesh would need more
@@ -2024,11 +2115,14 @@ namespace {
             record.diskBytes = glb.size();
             record.requiredExtensions = record.sourceExtensions;
             record.warnings.push_back("Shipped as it is: " + foreign.substr(1) + " refers to a bufferView from an extension the cook does not know");
+            if (settings.scaleFactor != 1.0f)
+                record.warnings.push_back("Scale Factor is not applied: the file ships as it is");
             return true;
         }
 
         if (!collect(error))
             return false;
+        scaleNodes();
         record.primitives = (int)primitives.size();
         buildGroups();
         record.before = sourceStats(error);
