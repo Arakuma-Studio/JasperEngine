@@ -959,6 +959,10 @@ namespace jasperengine{
 #endif
 
 		void load() override;
+		// load() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
+		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
+		// model still parses on a worker has that model loaded now.
+		void loadForScripts();
 		void draw() override;
 		void destroy() override;
 		void update(double dt) override;
