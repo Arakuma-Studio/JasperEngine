@@ -547,14 +547,14 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltatime` | ro | seconds since last frame (clamped, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
+| `deltatime` | ro | seconds since last frame (capped at `maxDeltatime`, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
 | `unscaledDeltatime`, `unscaledTime` | ro | the frame delta before `timeScale` (0 while paused or held) and its sum: `Time.unscaledDeltaTime` / `Time.unscaledTime` |
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
 | `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
-| `gameTime` | ro | scaled seconds the update loop has run since start (not while paused or held) |
-| `frameCount` | ro | frames the update loop has run since start (not while paused or held) |
+| `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
+| `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
 | `framerate` | ro | fps (measured) |
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
@@ -1833,16 +1833,16 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop |
+| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a frame that stalls (a scene load, shaders being made) still moves motion driven by `deltaTime` by up to that much at once. Motion that must be seen frame by frame needs a lower cap (Project Settings > Time > Maximum Allowed Timestep) |
 | `unscaledDeltaTime` | ro | the frame delta before `timeScale` (runs at time scale 0: pause menus); inside a fixed step `fixedUnscaledDeltaTime`; 0 while the app or the editor's Play is paused |
 | `fixedDeltaTime` | rw | game seconds per fixed step (physics, `onFixedUpdate`): starts at Project Settings > Time > Fixed Timestep (`time.fixed_timestep`, default 1/60); a scene's Fixed Timestep (`scene.fixedTimestep`) applies when a load makes it the main scene; a value set here survives loads into scenes without one |
 | `fixedUnscaledDeltaTime` | ro | `fixedDeltaTime / timeScale` (0 at time scale 0) |
-| `time` | ro | game seconds since start (inside a fixed step, `fixedTime`) |
-| `fixedTime` | ro | sum of the fixed steps run (inside a step: the time at its start) |
-| `unscaledTime` | ro | sum of `unscaledDeltaTime` |
+| `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
+| `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
+| `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
 | `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
-| `frameCount` | ro | frames the update loop has run |
+| `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
 | `maximumDeltaTime` | rw | cap of a frame's delta: starts at Project Settings > Time > Maximum Allowed Timestep (`time.maximum_delta_time`, default 0.25); values <= 0 are ignored with a warning |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
