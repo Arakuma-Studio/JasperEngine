@@ -1,7 +1,7 @@
 # S102 — Prebuilt engine library for C++-script games
 
-**Status.** Proposal for review (draft PR #628). Nothing here is implemented. The user decided four of the five open
-questions on 2026-11-29, and the last one later the same day; D8 records every decision. No question is open.
+**Status.** Proposal for review (draft PR #628). Nothing here is implemented. The user answered every open question on
+2026-11-29 (D8), and then the review findings of that revision (D9). No question is open.
 **Companion.** S103 (`docs/specs/S103-android-compile-in-editor.md`): Android builds with native code, made in the editor
 without Android Studio or Gradle, on this spec's Android archive.
 **Supersedes.** S33 D6 ("A shared compile tree, not a relocatable package") and S33 Deviations (g). S33 R8-R11
@@ -21,7 +21,8 @@ That compile happens again for every new kit, every module set and every editor 
 The library links safely because the toolchain is pinned or bounded per platform:
 - Android, the web and Linux pin an exact toolchain, which the editor installs: the NDK, the emsdk, and for Linux a Clang
   toolchain plus a glibc 2.35 sysroot of our own, as Unity does.
-- Windows and Apple use the vendor's documented binary compatibility from a floor toolset: VS 2022 17.14 and Xcode 26.0.
+- Windows and Apple use the vendor's documented binary compatibility from a floor toolset: VS 2022 17.14 and Xcode 26.1.1.
+  A Windows user below the floor is asked to update Visual Studio, with one click, instead of compiling the engine.
 
 When no prebuilt library fits, the build uses today's shared compile tree (S33 R8), unchanged.
 
@@ -155,6 +156,12 @@ the library is static and links with the game's units into one binary, with no C
     S30 R5(d)'s rule that a superset is allowed applies;
   - (e) the toolchain passes its platform's rule (R8);
   - (f) the fingerprint matches (R7).
+
+  **Toolchain reasons do not fall back on their own** (D9). When (e) fails in Auto, the build stops and offers the fix: install
+  the pinned NDK, emsdk or Linux toolchain (R11), or update Visual Studio (R21). It does not spend minutes compiling the engine
+  instead. Compiling locally remains an explicit opt-in: the Engine Library override "Compile Locally",
+  `build.engineLibrary: local`, or `--engine-library local`. The other reasons ((a)-(d), (f)) still fall back automatically,
+  with the reason shown, because the user cannot fix them by installing anything.
 - **R6. Per-game units.** The archive's engine library leaves out `ShaderPool.cpp`, `ShaderVariantCompiler.cpp`, the platform
   `main` and launcher sources, and every source that reads the per-project definitions of S33 R5. The game compiles those with
   its scripts and generated scenes. `engine/CMakeLists.txt` names this list in one place, and both the archive build and the
@@ -175,9 +182,9 @@ the library is static and links with the game's units into one binary, with no C
   |---|---|---|---|
   | Android | NDK r28c (28.2.13676358), as today | exactly that NDK | installs `ndk;28.2.13676358` with the SDK's `sdkmanager` (S30 already requires the SDK) |
   | Web | emsdk 6.0.10, as today | exactly that emsdk version | installs it in `<user-data>/jasperengine/toolchains/emsdk-6.0.10` (`emsdk install/activate 6.0.10`). A user's own emsdk is used for the shared tree only |
-  | Windows | MSVC toolset 14.44 (VS 2022 17.14), today's CI toolset (D8), no `/GL` | any MSVC v14x whose `link.exe` is 14.44 or newer (VS 2022 17.14+, VS 2026), `/MT` | checks `cl`/`link` versions; older falls back with "install Visual Studio 2022 17.14 or newer" |
-  | macOS | Xcode 26.0 (D8, R19), deployment target 12.0 | Xcode 26.0 or newer | checks `xcodebuild -version` |
-  | iOS | Xcode 26.0, deployment target 15.0 | Xcode 26.0 or newer, in the exported Xcode project | as macOS |
+  | Windows | MSVC toolset 14.44 (VS 2022 17.14), today's CI toolset (D8), no `/GL` | any MSVC v14x whose `link.exe` is 14.44 or newer (VS 2022 17.14+, VS 2026), `/MT` | checks `cl`/`link` versions; older blocks the build and offers **Update Visual Studio** (R21) |
+  | macOS | Xcode 26.1.1 (D9, R19), deployment target 12.0 | Xcode 26.1.1 or newer, or the Command Line Tools for Xcode 26.1.1 or newer | checks `xcodebuild -version`, or `pkgutil --pkg-info=com.apple.pkg.CLTools_Executables` for the Command Line Tools |
+  | iOS | Xcode 26.1.1, deployment target 15.0 | Xcode 26.1.1 or newer, in the exported Xcode project | checks `xcodebuild -version` |
   | Linux | the pinned toolchain (R18): one Clang/lld release with a glibc 2.35 sysroot carrying GCC 11's libstdc++, ThinLTO | exactly that toolchain | installs it in `<user-data>/jasperengine/toolchains/linux-x64-clang-<llvm>-r<N>/`, verified by sha256 (R18) |
 - **R9. Android and iOS.** An Android build with native code is made in the editor on this spec's Android archive (S103,
   decided by the user, D8). The exported Android Studio and Xcode projects still link the archive when the NDK and Xcode rules
@@ -192,7 +199,10 @@ the library is static and links with the game's units into one binary, with no C
 - **R11.** Build Settings shows an **Engine Library** row. It reads "Prebuilt (downloaded)", "Prebuilt (download NN MB)" or
   "Compiled locally: <reason>", with an override (Auto / Prebuilt / Compile Locally). Preferences > External Tools lists
   installed engine libraries (size, Remove, Install from file…) and the pinned toolchains with Install: Android NDK r28c,
-  emsdk 6.0.10, and the Linux toolchain on Linux hosts. Settings rows go through the existing settings commands, so they have undo. There is no scene edit.
+  emsdk 6.0.10, and the Linux toolchain on Linux hosts. On macOS without Xcode, the Command Line Tools are enough for a macOS
+  C++ game. **Install Command Line Tools** runs `xcode-select --install`, which needs no Apple ID and installs the newest
+  release for that macOS ([Installing the command-line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)).
+  iOS still needs Xcode. Settings rows go through the existing settings commands, so they have undo. There is no scene edit.
 
 ### Agent UX (MCP, CLI, Lua)
 
@@ -263,15 +273,33 @@ the library is static and links with the game's units into one binary, with no C
     file). It downloads, verifies and installs atomically, as S30 R9 does. The CI images verify the same sha256 values.
   - **Revisions:** a new LLVM, a changed package list or a rebuilt sysroot is a new `r<N>`. That changes R7's fingerprint
     and the build images, and with them every Linux archive, player and ccache key (§10).
-- **R19. Xcode 26.0 on CI** (decided, D8). The Apple archives, the Apple players and AC3's macOS and iOS jobs build with Xcode
-  26.0. They select it per step with `DEVELOPER_DIR`, never globally: the editor and the other Apple jobs keep the image's
-  default. If the image lacks `/Applications/Xcode_26.0*.app`, CI installs it as §10 describes. The job fails, rather than
-  using another Xcode, when 26.0 cannot be selected.
+- **R19. Xcode 26.1.1 on CI** (decided, D9). The Apple archives, the Apple players and AC3's macOS and iOS jobs build with
+  `/Applications/Xcode_26.1.1.app`, the Xcode that Namespace's macOS images ship today (§10). Nothing is installed and no
+  Apple ID is used. Each job selects it per step with `DEVELOPER_DIR`, checks that `xcodebuild -version` reads 26.1.1, and
+  fails, rather than using another Xcode, when the image no longer has it. Each archive records the Xcode that built it in
+  `enginelib-info.json`, and the editor checks the user's Xcode against that record. So if Namespace drops 26.1.1, the floor
+  rises with the next editor release, in a PR that says so, and an installed editor keeps its own floor.
 - **R20. Linux players and release builds use the pinned toolchain.** Every Linux player, the Linux archives, AC3 and AC6,
   and the release's Linux game builds compile with R18's toolchain. On a user's machine, the Linux shared tree (the
-  fallback) also uses R18's toolchain when it is installed, and the user's compiler as today when it is not; the R10 parity
-  holds only in the first case, and the build says which. The Linux editor release keeps GCC 11: the editor is not linked
-  with games. The CI lanes are covered in §10.
+  fallback) uses R18's toolchain too: a Linux C++ build installs it on demand (R5's toolchain rule). The user's own compiler
+  is used only when chosen in Preferences > External Tools, and the build then reports that R10's parity does not hold (D9,
+  finding 5). The Linux editor release keeps GCC 11: the editor is not linked
+  with games.
+- **R21. Update Visual Studio** (decided, D9). When the newest Visual Studio the editor finds (`vswhere -products *
+  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64`) has a toolset older than 14.44, a Windows C++ build stops. The
+  message reads "This C++ build needs Visual Studio 2022 17.14 or newer (found <version> at <path>)", with two buttons:
+  - **Update Visual Studio** runs `"C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" update
+    --installPath "<installationPath>" --passive --norestart`, elevated (UAC), from a working directory outside the
+    Installer folder, as Microsoft's documentation requires
+    ([command-line parameters](https://learn.microsoft.com/en-us/visualstudio/install/use-command-line-parameters-to-install-visual-studio)).
+    The editor maps the documented exit codes to messages: 0 updated; 3010 updated, restart needed; 740 elevation refused;
+    1001 and 1618 another install is running; 1003 Visual Studio is in use, so close it first. After an update, the editor
+    checks the version again.
+  - **Compile Locally** is the explicit opt-in of R5.
+
+  With no Visual Studio at all, the first button reads **Install Visual Studio**. It opens the Community bootstrapper with
+  the C++ desktop workload (`vs_community.exe --add Microsoft.VisualStudio.Workload.NativeDesktop --passive`). The CLI and
+  MCP report the same block, with the command in `next`. The CI lanes are covered in §10.
 
 ## 6. Design constraints & decisions
 
@@ -295,8 +323,8 @@ the library is static and links with the game's units into one binary, with no C
       [MSVC's STL completes /std:c++20](https://devblogs.microsoft.com/cppblog/msvcs-stl-completes-stdc20/)).
     - A CRT mismatch (`/MT` against `/MD`, debug against release) or an `_ITERATOR_DEBUG_LEVEL` mismatch fails the link with
       LNK2038 rather than running (inferred: MSVC's `detect_mismatch` records). R7 makes it unreachable anyway.
-    - The floor is toolset 14.44 (VS 2022 17.14), today's CI toolset (D8). The editor refuses anything older for a prebuilt
-      link, and those users get the shared tree.
+    - The floor is toolset 14.44 (VS 2022 17.14), today's CI toolset (D8). An older one blocks the build with R21's update
+      action, and compiling locally is an explicit opt-in (D9).
   - **macOS and iOS.** libc++'s ABI version 1 is "the stable default"
     ([libc++ ABI versioning](https://libcxx.llvm.org/DesignDocs/ABIVersioning.html)). Features behind `-fexperimental-library`
     "are neither API nor ABI stable" ([libc++ user documentation](https://libcxx.llvm.org/UserDocumentation.html)), so the
@@ -304,8 +332,8 @@ the library is static and links with the game's units into one binary, with no C
     ([libc++ availability markup](https://www.llvm.org/releases/9.0.1/projects/libcxx/docs/DesignDocs/AvailabilityMarkup.html)).
     The archive is built with the oldest supported Xcode, so a newer linker reads its objects. Apple requires Xcode 26 for App
     Store uploads since 2026-04-28
-    ([SDK minimum requirements](https://developer.apple.com/news/upcoming-requirements/)). Xcode 26.0 is therefore the floor
-    for both macOS and iOS (D8). Today's precedent: S30's iOS player is a static library that the user's Xcode links.
+    ([SDK minimum requirements](https://developer.apple.com/news/upcoming-requirements/)). The floor is Xcode 26.1.1 for
+    both macOS and iOS (D9): it is what CI's images have, and the App Store accepts it. Today's precedent: S30's iOS player is a static library that the user's Xcode links.
   - **Android.** The NDK: "While we attempt to maintain ABI compatibility across NDK releases, this is not always possible ...
     you should use ... the same version of the NDK whenever possible"
     ([NDK C++ library support](https://developer.android.com/ndk/guides/cpp-support)). Our player objects are ThinLTO bitcode,
@@ -360,14 +388,42 @@ the library is static and links with the game's units into one binary, with no C
      plus the full Development flavour, for every platform × backend (R2; storage in §9 and §10).
   4. **Android in the editor:** in scope. "We need it right from the editor, we need the users to stop relying on android
      studio." Written as the companion spec S103.
-  5. **Apple floor:** Xcode 26.0 for macOS and iOS. CI must have it and installs it when missing (R19, §10).
+  5. **Apple floor:** at first Xcode 26.0 for macOS and iOS. D9 replaces this with 26.1.1.
   6. **The path-filtered PR lane** `prebuilt-enginelib-linux`: yes (R16).
   7. **The editor-only PR override:** yes, after the nightly path is proven (R17, with its gate).
+- **D9. The user's answers to the review findings of D8's revision** (2026-11-29):
+  1. **Xcode 26.1.1 is the floor for macOS and iOS,** the user's choice (R8, R19).
+     - Why not 26.0: an older Xcode or Command Line Tools release is downloadable only from Apple's More Downloads page,
+       which needs a sign-in
+       ([Installing the command-line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)).
+     - Namespace's images already have 26.1.1, and the App Store accepts any Xcode 26.
+     - Nothing is installed on CI, no Apple ID is used, and no unofficial mirror is used.
+     - The Command Line Tools matter only to users building macOS games without Xcode (R11).
+  2. **Android:** Maven dependencies, Kotlin and manifest merging are covered, with Export as project kept. S103 D1 chose a
+     Gradle-free fast route plus a pinned Gradle that the editor runs headless.
+  3. **Licences approved.** The sysroot uses Ubuntu's GPL and LGPL packages, with the source offer R18 describes.
+  4. **An older Visual Studio is blocked with a one-click update** (R21), instead of a silent local compile. Compiling locally
+     stays as an explicit opt-in (R5), for three reasons:
+     - the engine still compiles from source with any VS 2022 (the README's contributor floor);
+     - a dev editor without a tag has no archive at all;
+     - a machine whose Visual Studio cannot be updated (no administrator rights, a pinned corporate image) still needs a
+       way to build.
+
+     The same rule now applies to every toolchain reason (R5): offer the fix, and fall back only when asked.
+  5. **Finding 4 accepted:** Clang changes the Linux link (S34's GCC LTO becomes ThinLTO). Follow-ups:
+     - AC7 re-measures the Linux players against S34 M8/M9;
+     - the PR that moves the players records the result in S34's Deviations;
+     - a size regression over 5 % is reported there, with S34 R15 still met.
+  6. **Finding 5 accepted:** parity holds only with the pinned toolchain. Follow-ups:
+     - a Linux C++ build installs the toolchain on demand, so parity is the default (R20);
+     - the user's own compiler is a Preferences choice that the build reports;
+     - AC6 runs with the toolchain.
 
 ## 7. Acceptance criteria
 
 - **AC1. Selection and fallback, unit level.** `EngineLibrary.*` editor tests, on synthetic archives and fake toolchain probes.
-  Each R5 condition alone makes the choice `local` with its own reason:
+  Each R5 condition alone gives its own reason. A toolchain rule broken blocks the build and offers its install or update
+  (AC11). Every other condition makes the choice `local`. The conditions:
   - no tag;
   - `ProjectBuild.cmake`;
   - Debug;
@@ -378,7 +434,7 @@ the library is static and links with the game's units into one binary, with no C
     - NDK r28b;
     - emsdk 6.0.9;
     - `link.exe` 14.43;
-    - Xcode 16.4;
+    - Xcode 26.0 (below the 26.1.1 floor);
     - a Linux toolchain of another revision, or the system GCC;
   - a fingerprint mismatch.
 
@@ -407,8 +463,10 @@ the library is static and links with the game's units into one binary, with no C
 - **AC5. Windows and Apple floors.**
   - The archive is built with toolset 14.44. The newest MSVC on the Windows runner links it and passes AC3. A link with
     14.43 is refused with R8's message.
-  - The Apple archives are built with Xcode 26.0. The image's default Xcode (26.1.1 today) links them and passes AC3.
-  - The job checks `xcodebuild -version` under its `DEVELOPER_DIR` and fails if that is not 26.0 (R19).
+  - The Apple archives are built with Xcode 26.1.1. A newer Xcode links them and passes AC3, on the self-hosted Mac (Xcode
+    26.6) or on an image that has one.
+  - A macOS game links them with only the Command Line Tools installed (no Xcode in `/Applications`).
+  - The job checks `xcodebuild -version` under its `DEVELOPER_DIR` and fails if that is not 26.1.1 (R19).
 - **AC6. Unchanged behaviour.** For each platform, the AC3 build and a shared-tree build of the same commit (`--engine-library
   local`) are compared:
   - the same frames (AC3's bar);
@@ -429,6 +487,15 @@ the library is static and links with the game's units into one binary, with no C
 - **AC10. Override gate.** `tools/ci/test_plan_inputs.py` shows R17's flag is set only for a PR without `engine/` or
   toolchain changes, and only when the gate file (the count of clean nightlies, written by the nightly report) reads 10
   or more. A release editor started with the flag set ignores it (`EngineLibrary.*`).
+- **AC11. Toolchain blocks and opt-in.**
+  - `EngineLibrary.*` tests with fake `vswhere` output: toolset 14.43 blocks the build with R21's message and buttons, and
+    the update command is built exactly as R21 states (path quoting, `--passive --norestart`, working directory).
+  - Each documented exit code maps to its message.
+  - With no Visual Studio, the result is Install Visual Studio.
+  - The same block, with an install action, applies to a missing NDK, emsdk and Linux toolchain.
+  - `--engine-library local` builds in each case.
+  - On the Windows runner, the update command runs in dry form (`setup.exe update --installPath <runner's path> --passive`
+    against an up-to-date install) and exits 0.
 
 ## 8. Dependencies & conflicts
 
@@ -449,9 +516,9 @@ the library is static and links with the game's units into one binary, with no C
   - a new `r<N>` only with an engine release, or for a fix that needs one;
   - the sysroot holds headers and link-time libraries only. A game runs against the end player's own system libraries, so
     no sysroot library ships inside a game.
-- **GPL and LGPL sources in the sysroot** (glibc, libstdc++). Default: the toolchain release carries the exact Ubuntu source
-  packages as assets beside the binaries (R18). Before the first publication, a licence review confirms that this meets the
-  source offer of every package.
+- **GPL and LGPL sources in the sysroot** (glibc, libstdc++). The user approved this (D9). The toolchain release carries the
+  exact Ubuntu source packages as assets beside the binaries (R18). A CI check fails the toolchain release when a binary
+  package has no matching source asset.
 - **The Linux players change code generation** (GCC LTO to Clang ThinLTO, R20). Defaults:
   - AC7 re-measures the sizes against S34 M8/M9;
   - S30's goldens and the player CLI test must hold, as for any player change;
@@ -472,10 +539,14 @@ the library is static and links with the game's units into one binary, with no C
   it.
 - **Pinned toolchains the user must download.** The estimates: NDK r28c about 0.7 GB, emsdk 6.0.10 about 0.4 GB, the Linux
   toolchain and sysroot about 0.3-0.6 GB. Default: on demand, the first time the platform builds C++, with the size shown.
-- **A user with another emsdk, NDK or system compiler.** It keeps working, but only through the shared tree, and the
-  fallback reason names the pinned toolchain.
-- **Xcode 26.0 is unavailable on CI** (R19, §10). Default: CI installs it. If that cannot be done, the floor becomes the
-  oldest Xcode CI can select, with D8's decision revisited. It never silently builds with another one.
+- **A user with another emsdk, NDK, compiler or an older Visual Studio.** Defaults:
+  - the build offers the pinned install or R21's update;
+  - their own tool is used only when chosen in Preferences, or with the explicit Compile Locally opt-in, and then through
+    the shared tree (R5, D9).
+- **Namespace drops Xcode 26.1.1 from its images** (R19). Defaults:
+  - the Apple jobs fail loudly rather than build with another Xcode;
+  - the floor moves to the oldest Xcode the image has, in the next editor release, in a PR that says so;
+  - installed editors keep their own recorded floor.
 - **The fingerprint is too strict** (a harmless definition order change in CMake). Default: definitions are sorted before
   hashing. A mismatch only costs today's build time, never correctness.
 - **The archive and the editor disagree after an editor update.** The version lock (S30 R10) applies: an archive of another
@@ -511,7 +582,8 @@ with measurements.
   - AC5: one Windows and one macOS job with the newest toolchain.
   - AC6, the largest addition: the shared-tree comparison build compiles the engine once per platform. It reuses the
     nightly's own cache volumes (`jasperengine-nightly-<id>`, PR #625), so it runs mostly warm.
-  - S103's AC1-AC3: an in-editor Android build in two package formats, plus the emulator run.
+  - S103's AC1-AC4: the in-editor Android fast route in each package format, the Gradle route in a container with no
+    preinstalled JDK, Gradle or SDK, and the emulator runs.
 - **Savings (M4, AC8).** Five of the eight MCP files that compile cold link the run's archives instead. That saves an
   estimated 100-300 min of compile per nightly, more than the jobs above add, so the nightly gets shorter overall.
 - **Ordering.** The MCP shards and AC3-AC6 need the run's archives, so they wait for the player jobs. The player jobs run
@@ -566,27 +638,21 @@ with measurements.
 2. **macOS runner capacity.** The Namespace macOS quota is 48 vCPU, six 8x14 jobs at once. The nightly already runs four
    macOS jobs: two players, the macOS editor and iOS. AC3 (macOS, iOS simulator) and AC5 add more. Default: they run after
    the release's Apple jobs, so the nightly queues behind itself instead of starving the merge queue's macOS lane.
-3. **Xcode 26.0 on the runners (R19).**
-   - **What was found.** The nightly of 2026-11-29 shows only `/Applications/Xcode_26.1.1.app` on its Namespace macOS
-     runners (8x14, arm64). The players-apple and ios job logs of run 46205781375 reference no other Xcode, and the Xcode
-     cache key reads `xcode-cas-Xcode26.1.1-`. The Homebrew cache lists `xcodes` 1.6.2.
+3. **Xcode 26.1.1 on the runners (R19, D9).**
+   - **What was found.** The nightly of 2026-11-29 shows only `/Applications/Xcode_26.1.1.app` on its Namespace macOS runners
+     (8x14, arm64). The players-apple and ios job logs of run 46205781375 reference no other Xcode, and the Xcode cache key
+     reads `xcode-cas-Xcode26.1.1-`.
    - **What the docs say.** Namespace's macOS documentation says image selectors (`macos.version=26.x`,
-     `image.with=xcode-26`) "do not select a specific installed patch version", that an image may hold several
-     `/Applications/Xcode_*.app`, and that the runner images page lists them
-     ([Namespace macOS runners](https://namespace.so/docs/architecture/compute/macos)). That page needs the workspace login,
-     and was not checked.
-   - **The install, in order:**
-     1. If `/Applications/Xcode_26.0*.app` exists, select it per step with `DEVELOPER_DIR`.
-     2. Else, a Namespace cache volume, `xcode-26.0`, holds an `Xcode_26.0.app` that a maintainer installed once with
-        `xcodes install 26.0` and an Apple ID. Apple's downloads need a signed-in account, so no credential is stored in CI.
-        The job mounts the volume, checks `xcodebuild -version` reads 26.0, and records its build number in the log.
-     3. Else, the job fails with the instruction to fill the volume.
-
-     Storing an Apple ID session in CI secrets, so that `xcodes` installs on demand, is the alternative. It is not the
-     default, because Apple's two-factor sessions expire.
+     `image.with=xcode-26`) "do not select a specific installed patch version", and that an image may hold several
+     `/Applications/Xcode_*.app` ([Namespace macOS runners](https://namespace.so/docs/architecture/compute/macos)). The
+     runner images page that lists them needs the workspace login, and was not checked.
+   - **What CI does.** Every Apple job that builds an archive or a player sets
+     `DEVELOPER_DIR=/Applications/Xcode_26.1.1.app/Contents/Developer` and checks `xcodebuild -version`. Nothing is
+     installed: no Apple ID, no `xcodes`, no mirror.
+   - **When it is gone,** the job fails, and the floor moves as §9 says.
 4. **Windows floor.** 14.44 is today's runner toolset (VS 2022 17.14; the comment at `engine/CMakeLists.txt:982`
    names MSVC 14.44). Nothing is installed. If Namespace's image moves to a newer toolset, CI pins 14.44 with
-   `vcvars_ver=14.44` and installs that component when it is missing.
+   `vcvars_ver=14.44` and installs that component when it is missing. AC11's update-command check runs on that runner.
 5. **Coverage gap.** Until R16's lane lands, the prebuilt path is covered only by the nightly.
 
 ## M. Measurements and estimates
