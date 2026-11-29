@@ -96,6 +96,28 @@ class WriteHashesTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("player-info.json", out)
 
+    def test_engine_libraries_are_their_own_entries(self):
+        # S102 R3: "enginelib-<id>" beside the player of the same id; a library's symbols are not installed
+        archive(self.dir, "linux-x64-glcore-release-ui", "v1.2.3")
+        library = self.dir / "jasperengine-enginelib-linux-x64-glcore-release-ui-v1.2.3.zip"
+        with zipfile.ZipFile(library, "w") as zipped:
+            zipped.writestr("enginelib-info.json", json.dumps({"schemaVersion": 1, "id": "linux-x64-glcore-release-ui", "engineVersion": "v1.2.3"}))
+            zipped.writestr("lib/libjasperengine.a", "objects")
+        (self.dir / "jasperengine-enginelib-linux-x64-glcore-release-ui-v1.2.3-symbols.zip").write_bytes(b"symbols")
+        code, out = run(str(self.dir), "--out", str(self.header), "--version", "v1.2.3")
+        self.assertEqual(code, 0, out)
+        entries = self.entries()
+        self.assertEqual(sorted(entries), ["enginelib-linux-x64-glcore-release-ui", "linux-x64-glcore-release-ui"])
+        self.assertEqual(entries["enginelib-linux-x64-glcore-release-ui"], write_hashes.hashlib.sha256(library.read_bytes()).hexdigest())
+
+    def test_an_engine_library_named_for_another_id_stops_the_table(self):
+        library = self.dir / "jasperengine-enginelib-linux-x64-glcore-release-v1.2.3.zip"
+        with zipfile.ZipFile(library, "w") as zipped:
+            zipped.writestr("enginelib-info.json", json.dumps({"schemaVersion": 1, "id": "linux-x64-glcore-release-ui", "engineVersion": "v1.2.3"}))
+        code, out = run(str(self.dir), "--out", str(self.header))
+        self.assertEqual(code, 1, out)
+        self.assertIn("enginelib-info.json", out)
+
     def test_no_archives_is_the_development_table(self):
         code, out = run(str(self.dir / "none"), "--out", str(self.header))
         self.assertEqual(code, 0, out)

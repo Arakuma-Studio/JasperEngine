@@ -35,7 +35,10 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 tools/build.sh exec linux env JASPER_TOOLCHAINS_DIR="/src/$OUT/toolchains" "$EDITOR" toolchains install linux > "$OUT/install.log" 2>&1 \
     || { tail -n 30 "$OUT/install.log"; fail "toolchains install linux"; }
 [[ -x "$OUT/toolchains/$NAME/bin/clang++" ]] || fail "toolchains install linux left no $OUT/toolchains/$NAME"
-IMAGE="$(docker build -q -t jasperengine/nocompiler -f tools/toolchains/nocompiler/Dockerfile tools/toolchains/nocompiler)"
+# (on the runtime image, as tools/toolchains/check_nocompiler.sh builds it)
+RUNTIME="jasperengine/runtime-build:$(tools/build.sh image-tag runtime)"
+docker build -q -t "$RUNTIME" -f docker/runtime.Dockerfile docker >/dev/null
+IMAGE="$(docker build -q --build-arg "BASE=$RUNTIME" -t jasperengine/nocompiler -f tools/toolchains/nocompiler/Dockerfile tools/toolchains/nocompiler)"
 docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:/src" -w /src -e HOME=/tmp "$IMAGE" bash -euo pipefail -c "
     for tool in gcc g++ cc c++; do if command -v \"\$tool\"; then echo \"FAIL: \$tool is in the no-compiler container\"; exit 1; fi; done
     python3 tools/ci/enginelib_link.py --platform linux --backend glcore --archives $ARCHIVES --toolchains-dir /src/$OUT/toolchains \

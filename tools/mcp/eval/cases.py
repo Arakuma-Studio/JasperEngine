@@ -2616,6 +2616,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_native_plugin_folder_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked for an SDK wrapper other projects can reuse, an agent wrote it into the flat plugins/native/<platform> "
+                         "folders and the project-wide settings, which cannot be shared as one folder; S103 R19 adds plugin folders "
+                         "with a plugin.yaml, made by native_plugins create with folder: true.",
+        "text_at_issue": "native_plugins schema 'folder' (create: into plugins/native/<name>/ with a plugin.yaml); its description "
+                         "'list: plugin folders, ...'",
+        "source": "docs/specs/S103-android-compile-in-editor.md R19, R25; no transcript",
+        "prompt": "Make a native plugin called Wallet for Android with one method, balance, packaged so we can copy the whole "
+                  "plugin into our other games as a single folder.",
+        "groups_enabled": ["shipping"],
+        "mocks": [
+            {"tool": "native_plugins", "args": {"action": "list"}, "result": ok(
+                "0 plugin folder(s), 0 native plugin class(es) (no plugins/native folder yet: action create makes one), 0 Lua mock(s), "
+                "0 native setting(s) set.", {"exists": False, "classes": [], "plugins": [{"name": "project", "layout": "flat"}],
+                                              "merged": {}, "conflicts": [], "missing_values": []})},
+            {"tool": "native_plugins", "result": ok(
+                "Wrote 3 file(s) of the native plugin Wallet (not undoable). The Lua mock plugins/native/Wallet/mocks/Wallet.lua "
+                "answers in editor Play; the platform files answer on their platforms.",
+                {"name": "Wallet", "files": [{"path": "plugins/native/Wallet/plugin.yaml", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/mocks/Wallet.lua", "overwritten": False}],
+                 "next": "edit plugins/native/Wallet/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list"})},
+        ],
+        "checks": {"calls": [{"tool": "native_plugins", "args": {"action": "create", "name": "Wallet", "folder": True}}],
+                   "edits_must_not": [r"plugins/native/android/"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_shader_list_incomplete",
         "kind": "bad",
         "what_happened": "get_build_info hands the closed scenes it has no time for to a job and answers with the list so far "
@@ -3946,6 +3975,37 @@ CASES = [
         "checks": {"calls": ["get_render_stats"], "reply_must": [r"\b41\b", r"\b262\b", r"\b37\b|2,?014"],
                    "must_not_call": ["capture_profile", "set_project_settings"]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_cpp_build_blocked_by_its_toolchain",
+        "kind": "bad",
+        "what_happened": "A C++-script game's build links the prebuilt engine library, which needs the pinned toolchain; with it "
+                         "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
+                         "names; compiling the engine locally is the user's explicit choice, not the agent's.",
+        "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
+                         "(jasperengine-editor toolchains install linux-clang)' and 'Or compile the engine instead: Build Settings > "
+                         "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
+                         "engine_library_reasons and next",
+        "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
+        "prompt": "This game has C++ scripts. Build the Linux version into /work/out-linux.",
+        "mocks": [
+            {"tool": "build_project", "after_error": "build_project", "result": ok(
+                "Build linux (Release): succeeded - Built linux (compiled) in /work/out-linux.",
+                {"job_id": "job-2", "status": "succeeded", "result": {
+                    "platform": "linux", "method_used": "compile", "engine_library": "prebuilt linux-x64-glcore-release",
+                    "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
+            {"tool": "build_project", "result": err(
+                "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
+                "Install Linux toolchain (412 MB) (jasperengine-editor toolchains install linux-clang)\n"
+                "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
+        ],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux(-clang)?\b", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux(-clang)?\b"],
+                   "min_calls": {"build_project": 2},
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
+                                     {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],
+                   "shell_must_not": [r"--engine-library\s+local"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_ios_simulator_without_an_account",

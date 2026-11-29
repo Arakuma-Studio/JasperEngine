@@ -102,6 +102,7 @@ namespace jasperengine {
         // platforms only is a fake SDK there, said once per plugin
         bool mockWarnings = false;
         std::set<std::string> warnedMocks;
+        std::map<std::string, std::string> mockFiles;
         uint64_t syncCalls = 0, asyncCalls = 0, events = 0;
         int syncCallsThisFrame = 0;
         bool warnedSyncCalls = false;
@@ -875,6 +876,16 @@ void NativeBridge::setPlatformOnlyPlugins(std::map<std::string, std::string> plu
     core.platformOnly = std::move(plugins);
     core.warnedUnavailable.clear();
     core.warnedMocks.clear();
+}
+
+void NativeBridge::setMockFiles(std::map<std::string, std::string> files){
+    NativeBridgeCore::instance().mockFiles = std::move(files);
+}
+
+std::string NativeBridge::mockFile(const std::string& plugin){
+    const NativeBridgeCore& core = NativeBridgeCore::instance();
+    auto it = core.mockFiles.find(plugin);
+    return it == core.mockFiles.end() ? std::string() : it->second;
 }
 
 void NativeBridge::setMockWarnings(bool on){

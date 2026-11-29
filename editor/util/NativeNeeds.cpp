@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "players/PlayerRuntimes.h"
 #include "util/ApplePrivacy.h"
+#include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
 
 #include <algorithm>
@@ -49,11 +50,12 @@ namespace {
     // project-relative paths of a plugin folder's files
     std::vector<std::string> needsInFolder(const NativePlugins::Scan& scan, const std::string& folder,
                                       const std::function<bool(const std::string&)>& keep) {
+        // the flat folder's and each drop-in plugin folder's (S103 R22), named below plugins/native
         std::vector<std::string> out;
-        auto files = scan.files.find(folder);
-        if (files == scan.files.end()) return out;
-        for (const std::string& file : files->second) {
-            if (keep(file)) out.push_back("plugins/native/" + folder + "/" + file);
+        for (const std::string& path : scan.allFiles(folder)) {
+            const std::string plugin = NativePlugins::pluginOf(path);
+            const std::string file = path.substr((plugin.empty() ? 0 : plugin.size() + 1) + folder.size() + 1);
+            if (keep(file)) out.push_back("plugins/native/" + path);
         }
         return out;
     }
@@ -80,6 +82,8 @@ std::string jasperengine::editor::nativeRunningName(BuildPlatform platform) {
 NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPlatform platform, const PlayerInfo* player) {
     NativeNeeds needs;
     const NativePlugins::Scan scan = NativePlugins::scan(project.getProjectPath());
+    // the settings a build reads: the project's merged with the drop-in plugin folders' (R22)
+    const NativePluginMerge::Effective effective = NativePluginMerge::compute(project);
 
     // C++ plugins compile everywhere (the players hold no project code)
     const std::vector<std::string> cpp = needsInFolder(scan, "cpp", [](const std::string& file) {
@@ -90,7 +94,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
 
     switch (platform) {
         case BuildPlatform::Android: {
-            const AndroidProjectSettings& android = project.getAndroidProjectSettings();
+            const AndroidProjectSettings& android = effective.android;
             const std::vector<std::string> sources = needsInFolder(scan, "android", [](const std::string& file) {
                 const std::string ext = needsExtension(file);
                 return ext == ".java" || ext == ".kt";
@@ -113,6 +117,8 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
             if (!dependencies.empty()) needs.compileReasons.push_back(needsNamed("Gradle dependencies (android.gradle_dependencies)", dependencies));
             if (!repositories.empty()) needs.compileReasons.push_back(needsNamed("Maven repositories (android.gradle_repositories)", repositories));
             if (!properties.empty()) needs.compileReasons.push_back(needsNamed("Gradle properties (android.gradle_properties)", properties));
+            const std::vector<std::string> gradlePlugins = needsNonEmpty(android.gradlePlugins);
+            if (!gradlePlugins.empty()) needs.compileReasons.push_back(needsNamed("Gradle plugins (android.gradle_plugins)", gradlePlugins));
             // tools: attributes are merge rules for Gradle's manifest merger, which only Gradle runs
             const std::pair<std::string, const std::string*> fragments[] = {{"android.manifest_xml", &android.manifestXml},
                                                                             {"android.manifest_application_xml", &android.manifestApplicationXml}};
@@ -126,7 +132,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
             break;
         }
         case BuildPlatform::IOS: {
-            const IOSProjectSettings& ios = project.getIOSProjectSettings();
+            const IOSProjectSettings& ios = effective.ios;
             std::vector<std::string> code = needsInFolder(scan, "apple", [](const std::string& file) { return !needsIsPrivacyManifest(file); });
             const std::vector<std::string> iosCode = needsInFolder(scan, "ios", [](const std::string& file) { return !needsIsPrivacyManifest(file); });
             code.insert(code.end(), iosCode.begin(), iosCode.end());
@@ -156,7 +162,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
             break;
         }
         case BuildPlatform::MacOS: {
-            const MacOSProjectSettings& mac = project.getMacOSProjectSettings();
+            const MacOSProjectSettings& mac = effective.macos;
             std::vector<std::string> code = needsInFolder(scan, "apple", [](const std::string& file) { return !needsIsPrivacyManifest(file); });
             const std::vector<std::string> macCode = needsInFolder(scan, "macos", [](const std::string& file) { return !needsIsPrivacyManifest(file); });
             code.insert(code.end(), macCode.begin(), macCode.end());
@@ -169,7 +175,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
         case BuildPlatform::Web: {
             const std::vector<std::string> scripts = needsInFolder(scan, "web", [](const std::string& file) { return needsExtension(file) == ".js"; });
             if (!scripts.empty()) needs.carried.push_back(needsNamed("Web plugins", scripts));
-            const std::vector<std::string> urls = needsNonEmpty(project.getWebProjectSettings().scriptUrls);
+            const std::vector<std::string> urls = needsNonEmpty(effective.web.scriptUrls);
             if (!urls.empty()) needs.carried.push_back(needsNamed("SDK scripts (web.script_urls)", urls));
             break;
         }
@@ -184,7 +190,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
         std::vector<std::string> manifests = needsInFolder(scan, "apple", needsIsPrivacyManifest);
         const std::vector<std::string> own = needsInFolder(scan, folder, needsIsPrivacyManifest);
         manifests.insert(manifests.end(), own.begin(), own.end());
-        if (!project.getApplePrivacy().empty() || !manifests.empty()) {
+        if (!effective.privacy.empty() || !manifests.empty()) {
             needs.carried.push_back("privacy manifest additions (apple.privacy_*" + std::string(manifests.empty() ? "" : ", plugin manifests") + ")");
         }
     }

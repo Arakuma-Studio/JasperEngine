@@ -23,7 +23,7 @@ The cache cannot hide a bug:
   NOTICE.md, LICENSE, the Linux image's docker/linux.Dockerfile and this file; the exact CMake
   arguments; the compiler, linker, CMake and Ninja versions; the compiler environment (CC, CXX,
   CFLAGS, ...); and the editor version the runtime is locked to.
-- The runtimes are a test's, not a shipped one's: no GCC link-time optimisation
+- The runtimes are a test's, not a shipped one's: no link-time optimisation (Clang ThinLTO since S102 R20)
   (-DJASPERENGINE_RELEASE_LTO=OFF; the rest of the release link, sections, hidden visibility and
   split symbols, as shipped). LTO costs a release runtime's link most of its build time and
   changes nothing a test of the game checks; the suite's compiled release game
@@ -81,11 +81,11 @@ FLAVOURS = ("release", "development")
 # engine, its vendored libraries and engine/notices.json; the rest is the build and packaging,
 # and the recipe of the Linux image it is built in (its compiler, its system headers)
 SOURCE_ROOTS = ("engine", "tools/players", "tools/performance", "tools/ci/check-notices.py", "NOTICE.md", "LICENSE",
-                "docker/linux.Dockerfile", "tools/mcp/build_cache.py")
+                "docker/linux.Dockerfile", "tools/toolchains/linux-clang.json", "tools/mcp/build_cache.py")
 SKIP_DIRS = {".git", "__pycache__"}
 BUILD_SCRIPT = REPO / "tools" / "players" / "build_linux_player.sh"
 # the build options of the runtimes: those of `tools/build.sh players` without a sanitizer, unity
-# build or warnings-as-errors (none of which a shipped runtime has), and without GCC's link-time
+# build or warnings-as-errors (none of which a shipped runtime has), and without link-time
 # optimisation (a test's runtime; the module docstring says which tests keep it)
 CMAKE_ARGS = ("-DJASPERENGINE_SANITIZE=", "-DJASPERENGINE_UNITY_BUILD=OFF", "-DJASPERENGINE_RELEASE_LTO=OFF")
 COMPILER_ENV = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
