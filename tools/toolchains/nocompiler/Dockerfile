@@ -1,19 +1,23 @@
-# The container of docs/specs/S102-prebuilt-engine-library.md AC4: CMake, Ninja and Python, and no compiler,
-# assembler or linker at all, so a build that succeeds in it used only the pinned Linux toolchain mounted at
-# run time (tools/toolchains/check_nocompiler.sh). CMake is docker/linux.Dockerfile's pinned Kitware release.
-FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+# The container of docs/specs/S102-prebuilt-engine-library.md AC4: docker/runtime.Dockerfile's no-compiler image
+# (what a user's computer has: the editor's and the players' runtime libraries, Xvfb, Mesa) plus the CMake and
+# Ninja a C++ game build runs, and still no compiler, assembler or linker at all. A build that succeeds in it used
+# only the pinned Linux toolchain mounted at run time (tools/toolchains/check_nocompiler.sh).
+# BASE: the runtime image (jasperengine/runtime-build:<tools/build.sh image-tag runtime>).
+ARG BASE
+FROM ${BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ninja-build python3 git ca-certificates wget gpg zstd file \
-    && wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused -qO- https://apt.kitware.com/keys/kitware-archive-latest.asc \
-        | gpg --dearmor -o /usr/share/keyrings/kitware-archive-keyring.gpg \
-    && echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ jammy main' \
-        > /etc/apt/sources.list.d/kitware.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
-        cmake=4.4.5-0kitware1ubuntu22.04.1 cmake-data=4.4.5-0kitware1ubuntu22.04.1 \
+# CMake: the release docker/linux.Dockerfile pins, as Kitware's binary archive
+ARG CMAKE_VERSION=4.4.5
+ARG CMAKE_SHA256=ed85135c5a5135b45e50423cb406dea04ca3338da0b8ef3c9ede963559680be0
+RUN apt-get update && apt-get install -y --no-install-recommends ninja-build zstd \
     && rm -rf /var/lib/apt/lists/* \
-    && git config --system --add safe.directory '*' \
+    && wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q -O /tmp/cmake.tar.gz \
+        "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" \
+    && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/cmake && tar -xzf /tmp/cmake.tar.gz -C /opt/cmake --strip-components=1 && rm /tmp/cmake.tar.gz \
+    && ln -s /opt/cmake/bin/cmake /opt/cmake/bin/ctest /usr/local/bin/ \
+    && cmake --version | head -1 && ninja --version \
     && for tool in gcc g++ cc c++ cpp clang clang++ as ld ld.bfd ld.gold ld.lld; do \
            if command -v "$tool"; then echo "nocompiler: $tool is installed" >&2; exit 1; fi; \
        done
