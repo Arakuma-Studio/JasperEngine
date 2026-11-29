@@ -14,6 +14,10 @@
 #               runtime is locked to; default: git describe, as the editor's CMake asks),
 #               --variant V (a release variant of engine/player/variants.json; default full)
 #   cmake args  added to the configure (tools/build.sh: its option, warning and ccache flags)
+#
+# It compiles with the pinned Linux toolchain (engine/cmake/JasperLinuxClang.cmake; docs/specs/
+# S102-prebuilt-engine-library.md R20), which the linux build image has: Clang ThinLTO, never the system
+# compiler. JASPER_LINUX_TOOLCHAIN_DIR points it at another install of the same toolchain.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,7 +36,7 @@ while [[ $# -gt 0 ]]; do
         *) break ;;
     esac
 done
-[[ $# -ge 4 ]] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[[ $# -ge 4 ]] || { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 backend="$1" flavour="$2" tree="$3" out="$4"
 shift 4
 [[ "${1:-}" == -- ]] && shift
@@ -45,6 +49,7 @@ cd "$ROOT"
 # Release code with debug information, split off by the link (JASPERENGINE_SPLIT_SYMBOLS, R23):
 # the player ships stripped with a debug link, symbols/ is the runtime's own archive
 cmake --preset engine-linux-release -S engine -B "$tree" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$ROOT/engine/cmake/JasperLinuxClang.cmake" \
     -DJASPERENGINE_PLAYER=ON -DGRAPHIC_BACKEND="$backend" -DJASPERENGINE_DEVELOPMENT_BUILD="$dev" \
     -DJASPERENGINE_PLAYER_VARIANT="$VARIANT" "$@"
 cmake --build "$tree" --target jasperengine-player ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"} ${KEEP_GOING[@]+"${KEEP_GOING[@]}"}

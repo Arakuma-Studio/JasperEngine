@@ -1071,8 +1071,8 @@ include_directories(SYSTEM libs/bcdec)
 #   - every function and datum in its own section, and the linker drops what nothing reaches;
 #   - hidden visibility: no symbol leaves the binary but what the platform looks up (Android:
 #     platform/android/exports.map, the JNI and GameActivity entry points);
-#   - Clang with lld (Android): ThinLTO, and identical code folding of the functions whose
-#     address is not taken (--icf=safe).
+#   - Clang with lld (Android, and Linux's pinned toolchain, cmake/JasperLinuxClang.cmake): ThinLTO,
+#     and identical code folding of the functions whose address is not taken (--icf=safe).
 # Static registrations survive: an initializer is reached from .init_array, a GC and LTO root.
 # Not for the editor, the tests, sanitizer or Development builds (their backtraces name every
 # function), nor the web: wasm-ld already drops unreferenced code and exports only
@@ -1089,7 +1089,8 @@ if(jasperengineShippedGame AND NOT JASPERENGINE_DEVELOPMENT_BUILD)
 endif()
 option(JASPERENGINE_RELEASE_LINK "A release game's size-optimised link (sections, hidden visibility, ThinLTO and ICF with lld)"
     ${JASPERENGINE_RELEASE_LINK_DEFAULT})
-# GCC's link-time optimisation in that link (Linux release games; Android's Clang has ThinLTO).
+# Link-time optimisation in that link of a Linux release game: ThinLTO with the pinned Clang toolchain
+# (docs/specs/S102-prebuilt-engine-library.md R20), GCC's LTO with GCC; Android's always has ThinLTO.
 # A first configure takes its default from the environment when JASPERENGINE_RELEASE_LTO is set there
 # (OFF: a game built for a test, e.g. the MCP suite's compiled games but the one that checks LTO,
 # docs/testing.md; the link then takes a minute instead of a quarter of an hour)
@@ -1097,7 +1098,7 @@ set(jasperengineReleaseLtoDefault ON)
 if(DEFINED ENV{JASPERENGINE_RELEASE_LTO})
     set(jasperengineReleaseLtoDefault "$ENV{JASPERENGINE_RELEASE_LTO}")
 endif()
-option(JASPERENGINE_RELEASE_LTO "The release link of a GCC Linux game with link-time optimisation" ${jasperengineReleaseLtoDefault})
+option(JASPERENGINE_RELEASE_LTO "The release link of a Linux game with link-time optimisation (Clang ThinLTO or GCC LTO)" ${jasperengineReleaseLtoDefault})
 # A shipped game (a prebuilt player or a Compile build, release or Development) ships stripped:
 # it is built with debug information, which the link's post-build step moves into the build
 # tree's symbols/ (desktop: <exe>.debug with a debug link, <exe>.dSYM, the PDB). Publish prepare
@@ -1135,11 +1136,13 @@ if(JASPERENGINE_RELEASE_LINK)
             # what the Java side and GameActivity look up in libjasperengine-android.so
             add_link_options("LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/platform/android/exports.map")
         endif()
-        if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            # the NDK links with lld: ThinLTO (its llvm-ar archives the bitcode objects), its cache
-            # for the relinks, and safe identical code folding (Clang emits the address-
-            # significance tables it needs by default). Set directly: CMake's check_ipo_supported
-            # probes with a project that falls back to ld.gold, which cannot load LLVM's plugin.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang"
+           AND (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND JASPERENGINE_LINUX_TOOLCHAIN AND JASPERENGINE_RELEASE_LTO)))
+            # the NDK and the pinned Linux toolchain link with lld: ThinLTO (their llvm-ar archives
+            # the bitcode objects), its cache for the relinks, and safe identical code folding (Clang
+            # emits the address-significance tables it needs by default). Set directly: CMake's
+            # check_ipo_supported probes with a project that falls back to ld.gold, which cannot
+            # load LLVM's plugin. Another Clang on Linux may have no lld: it links without LTO.
             add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-flto=thin>)
             add_link_options(-flto=thin "LINKER:--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache" LINKER:--icf=safe)
             set(jasperengineLto "ThinLTO, --icf=safe")

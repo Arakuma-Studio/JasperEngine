@@ -52,6 +52,10 @@ DROPPED = (re.compile(r"^usr/share/(man|info|locale|lintian|bug|menu|bash-comple
            re.compile(r"^usr/share/doc/[^/]+/(?!copyright$)"))
 
 
+# Python 3.12+ (and the 3.10.12+ backport) take an extraction filter
+EXTRACT_FILTER = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}
+
+
 class ToolchainError(Exception):
     pass
 
@@ -592,9 +596,29 @@ def command_resolve(args) -> int:
 
 # ------------------------------------------------------------------------------------------------ install
 
-def command_install(args) -> int:
-    description = load_description()
-    parent = Path(args.parent)
+def unpack(archive: Path, target: Path) -> None:
+    """A .tar.zst (through the zstd executable) or a .tar into target."""
+    if archive.name.endswith(".zst"):
+        process = subprocess.Popen(["zstd", "-d", "-c", "-q", str(archive)], stdout=subprocess.PIPE)
+        stream = process.stdout
+    else:
+        process, stream = None, archive.open("rb")
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as tar:
+            for member in tar:
+                if member.name.startswith("/") or ".." in PurePosixPath(member.name).parts:
+                    raise ToolchainError(f"{archive.name}: unsafe member {member.name}")
+                # (the checks above are ours; "tar" only keeps newer Pythons' default filter from refusing links)
+                tar.extract(member, target, set_attrs=not member.issym(), **EXTRACT_FILTER)
+    finally:
+        stream.close()
+        if process and process.wait() != 0:
+            raise ToolchainError(f"{archive.name}: zstd could not read it")
+
+
+def install(description: dict, parent: Path, source: str) -> Path:
+    """The toolchain and sysroot archives of source (a directory or a release URL) into parent/<name>,
+    each checked against the description file's sha256 first; complete or not at all."""
     final = parent / description["name"]
     if final.exists():
         raise ToolchainError(f"{final} exists: remove it first")
@@ -603,15 +627,15 @@ def command_install(args) -> int:
     try:
         for kind in ("toolchain", "sysroot"):
             asset = description["assets"][kind]
-            source = args.source.rstrip("/") + "/" + asset["name"]
-            if re.match(r"^https?://", source):
-                path = download(source, temporary / ".download" / asset["name"])
+            location = source.rstrip("/") + "/" + asset["name"]
+            if re.match(r"^https?://", location):
+                path = download(location, temporary / ".download" / asset["name"])
             else:
-                path = Path(source)
+                path = Path(location)
             actual = sha256_file(path)
             if actual != asset["sha256"]:
                 raise ToolchainError(f"{asset['name']}: sha256 {actual}, expected {asset['sha256']}: refused")
-            subprocess.run(["tar", "--zstd", "-x", "-f", str(path), "-C", str(temporary)], check=True)
+            unpack(path, temporary)
         shutil.rmtree(temporary / ".download", ignore_errors=True)
         for name in (TOOLCHAIN_STAMP, SYSROOT_STAMP):
             data = json.loads((temporary / name).read_text())
@@ -622,7 +646,11 @@ def command_install(args) -> int:
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
-    log(f"installed {final}")
+    return final
+
+
+def command_install(args) -> int:
+    log(f"installed {install(load_description(), Path(args.parent), args.source)}")
     return 0
 
 
