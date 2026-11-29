@@ -806,7 +806,8 @@ void LuaBinding::registerMathClasses(lua_State *L){
         .beginClass<Quaternion>("Quaternion")
         // four numbers are always (w, x, y, z): a RotationOrder is a number in Lua, so the
         // (x, y, z, order) form after it is kept for old scripts but never chosen (Quaternion.euler
-        // takes the order); no form reads Vector3s from a pointer (S95 REQ-1, REQ-2)
+        // takes the order; check --lua and check_script warn on Quaternion(x, y, z, RotationOrder.*));
+        // no form reads Vector3s from a pointer (S95 REQ-1, REQ-2)
         .addConstructor<
             void(), 
             void(const float, const float, const float, const float), 

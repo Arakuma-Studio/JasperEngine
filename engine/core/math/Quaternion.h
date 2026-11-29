@@ -21,6 +21,9 @@ namespace jasperengine {
         ZYX
     };
 
+    // A rotation. Four numbers are always (w, x, y, z), three are Euler angles in the default angle
+    // unit (order ZYX); for another order use Quaternion.euler(x, y, z, order): in Lua
+    // Quaternion(x, y, z, RotationOrder.YXZ) is (w, x, y, z), the order being a number (check --lua warns)
     class JASPERENGINE_API Quaternion {
     public:
 
