@@ -519,6 +519,41 @@ sample, not this scene on E's Mesa 23.
   scenes/0.jscn` (S30). The manifest now names the scene `game.json` starts with. The variants
   check of `tools/ci/test_player_cli.py` builds `tools/fixtures/physics-placement`, which has none.
 
+- **(l) The Linux players link with Clang ThinLTO, not GCC LTO** (S102 R18, R20, D9 finding 5). Since S102 the Linux
+  players compile with the pinned Clang 23.1.6 toolchain and its glibc 2.35 sysroot (`engine/cmake/JasperLinuxClang.cmake`),
+  so a C++ game and a prebuilt player are the same code. R10/D7's GCC LTO becomes Clang ThinLTO with `--icf=safe`. The
+  stripped players are 9-10 % larger (measured on Namespace 8x16 instances, `tools/players/player_sizes.py`). The GCC
+  column is the nightly-20261129 players, and a GCC LTO build of the full glcore player at this commit gave 57,278,096
+  bytes, within 0.01 % of it:
+
+  | Linux glcore, stripped (bytes) | full | ui | core | lite3d | lite2d |
+  |---|---|---|---|---|---|
+  | GCC 11 LTO | 57,274,032 | 54,283,608 | 43,289,272 | 32,358,200 | 30,846,744 |
+  | Clang 23 ThinLTO | 62,556,816 | 59,708,328 | 47,184,888 | 35,236,904 | 33,809,640 |
+  | change | +9.2 % | +10.0 % | +9.0 % | +8.9 % | +9.6 % |
+
+  The vulkan and gles3 full players are 62,579,112 and 62,558,312 bytes, against GCC's 57,286,352 and 57,269,904
+  (+9.2 % each). The whole difference is
+  `.text`: 48,756,873 bytes against GCC's 43,302,770 (+12.6 %). `.eh_frame` and its header are 0.47 MB smaller with
+  Clang, and `.rodata` is unchanged. So Clang's -O3 code generation is larger than GCC's. Link settings alone were
+  measured on the full glcore player (same commit, same instance):
+
+  | release link | bytes | against GCC LTO | build and link, ccache warm |
+  |---|---|---|---|
+  | ThinLTO, `--icf=safe` (kept) | 62,556,816 | +9.2 % | 123 s |
+  | ThinLTO, `--icf=all` | 62,068,080 | +8.4 % | 124 s |
+  | full LTO, `--icf=safe` | 61,103,712 | +6.7 % | (recompiled) |
+  | full LTO, `--icf=all` | 60,579,120 | +5.8 % | 395 s |
+
+  No link setting brings the player within 5 %. Full LTO saves at most 3.2 %, and it gives up what S102 needs from
+  ThinLTO: R13's cached relink of a C++ game under 30 s, and R10's parity between the players and a game linked from the
+  engine library archive. `--icf=all` folds functions whose addresses are compared (not audited for the engine and its
+  libraries) for 0.8 %. `-ffunction-sections`, `-fdata-sections` and `--gc-sections` were already on, and both builds are
+  stripped the same way (no `.symtab`). The optimisation level is not a link setting, and S33 keeps it for shipped
+  binaries. So the players keep ThinLTO with `--icf=safe`. R15's "every target's player smaller" than S30's (Linux
+  glcore 41.75 MiB) already did not hold before this change: today's GCC full player is 54.62 MiB, after the modules
+  added since S30. With Clang it is 59.66 MiB.
+
 ## Progress
 
 - 2026-11-01: measurements (M1-M7) on oe-port f92d8a732 and the spec (3cd8a4906); the modules,
