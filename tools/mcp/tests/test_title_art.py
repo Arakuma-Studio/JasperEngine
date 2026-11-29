@@ -539,7 +539,7 @@ async def test_bake_pixel_grid(ed: Editor):
     ed.check_eq(f["size"], [fw // 6, fh // 6], "one pixel per cell")
     ed.check(abs(f["scale"] - 1 / 6) < 1e-6, f"the recipe's scale is 1 / cell: {f['scale']}")
     cells = pngdiff.load(str(ed.project / f["path"]))
-    saved = await ed.call("render_title", path=path, save_path="renders/pixel_grid_full.png", image="none")
+    saved = await ed.call("render_title", path=path, save_path="renders/pixel_grid_full.png", max_width=1920, image="none")
     full = pngdiff.load(str(ed.project / saved["saved_to"]))
     ed.check_eq((full[0], full[1]), (1920, 1080), "render_title draws the canvas at scale 1")
     wrong, opaque = 0, 0
