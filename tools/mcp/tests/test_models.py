@@ -320,3 +320,4 @@ async def test_obj_submeshes_name_their_materials(ed: Editor):
     for index, name in enumerate(names):
         material = await submesh_material(ed, model, index)
         ed.check(close(material["baseColorFactor"][:3], PARTS_MTL[name]), f"submesh {index} is {name}: {material!r}")
+
