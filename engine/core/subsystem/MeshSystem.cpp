@@ -4497,12 +4497,20 @@ static float primitiveLightmapSpan(float t){
     return kPrimitiveLightmapMargin + t * kPrimitiveLightmapSide;
 }
 
+// a buffer keeps its attributes across clear(): a set left from a lit build goes with all of them
+static void primitiveLightmapClear(MeshComponent& mesh){
+    if (!mesh.contributeBakedLighting && mesh.buffer.getAttribute(AttributeType::TEXCOORD2))
+        mesh.buffer.clearAll();
+    else
+        mesh.buffer.clear();
+}
+
 void MeshSystem::createPlane(MeshComponent& mesh, float width, float depth, unsigned int tiles){
     dropMeshAssetLink(mesh);
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -4574,7 +4582,7 @@ void MeshSystem::createGrid(MeshComponent& mesh, float width, float depth, unsig
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -4633,7 +4641,7 @@ void MeshSystem::createWall(MeshComponent& mesh, float width, float height, unsi
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -4701,7 +4709,7 @@ void MeshSystem::createBox(MeshComponent& mesh, float width, float height, float
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -4891,7 +4899,7 @@ void MeshSystem::createSphere(MeshComponent& mesh, float radius, unsigned int sl
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -4995,7 +5003,7 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -5152,7 +5160,7 @@ void MeshSystem::createCapsule(MeshComponent& mesh, float baseRadius, float topR
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
@@ -5270,7 +5278,7 @@ void MeshSystem::createTorus(MeshComponent& mesh, float radius, float ringRadius
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);

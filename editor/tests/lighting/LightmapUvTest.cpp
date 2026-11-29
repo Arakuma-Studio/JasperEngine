@@ -316,7 +316,8 @@ TEST(LightmapUvTest, PrimitiveLayoutUnchangedWhenOff){
     Scene scene;
     MeshSystem& system = *scene.getSystem<MeshSystem>();
     const std::map<std::string, uint64_t> pinned = {
-        {"plane", 0ull}, {"grid", 0ull}, {"wall", 0ull}, {"box", 0ull}};
+        {"plane", 0x51f00fd9d881cd81ull}, {"grid", 0x089f9c4fc62cda4dull}, {"wall", 0x138b3f789f039701ull},
+        {"box", 0xb70836cea9534533ull}};
     for (const Shape& shape : shapes()){
         SCOPED_TRACE(shape.name);
         MeshComponent off, on;
@@ -449,7 +450,10 @@ TEST(LightmapUvTest, GenerateLightmapUvsIsValid){
         grid.quads = 6;
         LJson primitive = addGridPrimitive(build, grid);
         primitive["attributes"]["TEXCOORD_1"] = primitive["attributes"]["TEXCOORD_0"];
-        LJson twice = primitive;
+        // a second grid beside it whose second set covers the same square
+        grid.offset = 1.5f;
+        LJson twice = addGridPrimitive(build, grid);
+        twice["attributes"]["TEXCOORD_1"] = twice["attributes"]["TEXCOORD_0"];
         build.json["meshes"].push_back({{"name", "Twice"}, {"primitives", LJson::array({primitive, twice})}});
         build.json["nodes"] = LJson::array({{{"mesh", 0}}});
         const fs::path own = writeFile(scratch, build.glb(), "own.glb");
