@@ -16,6 +16,7 @@
 #include "Platform.h"
 
 #include "window/EditorModal.h"
+#include "util/UiLayoutAudit.h"
 
 #include "imgui.h"
 #include "profiler/FrameTimes.h"
@@ -224,6 +225,7 @@ bool EditorFrame::run(EditorFrameState& state){
         // the editor's own rendering: CPU time only (its renderer is not sokol's)
         JE_PROFILE_SCOPE("Editor Render");
         ImGui::Render();
+        UiLayoutAudit::flush();
         if (frameReady){
             frameSubmitted = renderer->endFrame(ImGui::GetDrawData(), state.width, state.height);
         }
