@@ -569,6 +569,10 @@ async def test_plugin_folders(ed: Editor):
     import shutil
     native = ed.project / "plugins" / "native"
     shutil.rmtree(ed.project / "plugins", ignore_errors=True)
+    # the earlier tests' project-wide settings would be sources of the merged entries too
+    await ed.call("set_project_settings", values={"android.extra_permissions": [], "android.manifest_xml": "", "android.manifest_application_xml": "",
+                                                  "android.gradle_dependencies": [], "android.gradle_repositories": [], "android.gradle_properties": [],
+                                                  "ios.plist_entries": {}, "ios.plist_xml": "", "ios.cocoapods": [], "web.script_urls": []})
     project_yaml = ed.project / "project.yaml"
     before = project_yaml.read_text()
     shutil.copytree(REPO / "tools" / "fixtures" / "native-plugin-folders" / "TestAds", native / "TestAds")
