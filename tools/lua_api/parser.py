@@ -3049,6 +3049,22 @@ for _phys, _vec in (('Physics', 'Vector3'), ('Physics2D', 'Vector2')):
                           ([('scene', 'Scene'), ('origin', _vec), ('direction', _vec), ('maxDistance', 'number'),
                             ('layerMask?', 'integer'), ('options?', _opts)], _ret)]}
 
+# #434, #447: the rays with numbers in and the hit written into a kept table (CoreClassesLua.cpp)
+OVERRIDES[('Physics', 'raycastXYZ')] = {
+    'doc': ['Physics.raycast with numbers: the closest hit written into `result` (hit, distance, pointX..Z,',
+            'normalX..Z, body, colliderIndex; zeros on a miss). Returns hit. No garbage once `result` has its fields:',
+            'keep the table and pass it again.'],
+    'overloads': [([('scene', 'Scene'), ('originX', 'number'), ('originY', 'number'), ('originZ', 'number'),
+                    ('directionX', 'number'), ('directionY', 'number'), ('directionZ', 'number'), ('maxDistance', 'number'),
+                    ('result', 'PhysicsRaycastResult'), ('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')], 'boolean')]}
+OVERRIDES[('Physics2D', 'raycastXY')] = {
+    'doc': ['Physics2D.raycast with numbers: the closest hit written into `result` (hit, distance, pointX, pointY,',
+            'normalX, normalY, body, colliderIndex; zeros on a miss). Returns hit. No garbage once `result` has its',
+            'fields: keep the table and pass it again.'],
+    'overloads': [([('scene', 'Scene'), ('originX', 'number'), ('originY', 'number'), ('directionX', 'number'),
+                    ('directionY', 'number'), ('distance', 'number'), ('result', 'PhysicsRaycastResult2D'),
+                    ('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions2D')], 'boolean')]}
+
 # #415, #436: the numeric getters (GameObjectClassesLua.cpp): numbers, no Vector per read
 for _cls, _name, _what, _ret in (
         ('GameObject', 'getPositionXYZ', 'The local position', 'number, number, number'),

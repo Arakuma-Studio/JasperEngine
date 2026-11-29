@@ -1037,6 +1037,68 @@ namespace{
         }
         return 1;
     }
+
+    void luaSetResultNumber(lua_State* L, int table, const char* field, lua_Number value){
+        lua_pushnumber(L, value);
+        lua_setfield(L, table, field);
+    }
+
+    // Physics.raycastXYZ(scene, ox, oy, oz, dx, dy, dz, maxDistance, result [, layerMask [, options]])
+    // and Physics2D.raycastXY(scene, ox, oy, dx, dy, distance, result [, layerMask [, options]]):
+    // Physics.raycast with numbers in and the hit written into the caller's table as numbers, so a
+    // cast per step leaves no garbage once the table has its fields (#434, #447). A miss writes
+    // zeros too: every field stays in the table, and a field set to nil and back would grow it again.
+    template<bool is2D>
+    int luaRaycastNumbers(lua_State* L){
+        const char* function = is2D ? "Physics2D.raycastXY" : "Physics.raycastXYZ";
+        constexpr int axes = is2D ? 2 : 3;
+        Scene* scene = luaSceneArg(L, function);
+        float values[7] = {};
+        const char* names[] = {"originX", "originY", "originZ", "directionX", "directionY", "directionZ"};
+        for (int i = 0; i < 2 * axes + 1; i++){
+            if (lua_type(L, i + 2) != LUA_TNUMBER){
+                const char* name = i == 2 * axes ? (is2D ? "distance" : "maxDistance")
+                                                 : names[(i / axes) * 3 + (i % axes)];
+                return luaL_error(L, "%s: argument %d (%s) must be a number", function, i + 2, name);
+            }
+            values[i] = (float)lua_tonumber(L, i + 2);
+        }
+        const int resultIndex = 2 * axes + 3;
+        if (!lua_istable(L, resultIndex)){
+            return luaL_error(L, "%s: argument %d (result) must be a table, kept and passed again each call", function, resultIndex);
+        }
+        QueryOptions options;
+        std::vector<Entity> ignore;
+        options.layerMask = luaOptLayerMask(L, resultIndex + 1, Physics::DEFAULT_RAYCAST_LAYERS);
+        luaphysics::readQueryOptions(L, resultIndex + 2, function, is2D, options, ignore);
+
+        RayReturn hit = Ray::NO_HIT;
+        if constexpr (is2D){
+#ifdef JASPERENGINE_PHYSICS_2D
+            hit = Physics2D::raycast(scene, Vector2(values[0], values[1]), Vector2(values[2], values[3]), values[4], options);
+#endif
+        }else{
+#ifdef JASPERENGINE_PHYSICS_3D
+            hit = Physics::raycast(scene, Vector3(values[0], values[1], values[2]), Vector3(values[3], values[4], values[5]), values[6], options);
+#endif
+        }
+        lua_pushboolean(L, hit.hit ? 1 : 0);
+        lua_setfield(L, resultIndex, "hit");
+        luaSetResultNumber(L, resultIndex, "distance", hit.hit ? hit.distance : 0.0f);
+        luaSetResultNumber(L, resultIndex, "pointX", hit.hit ? hit.point.x : 0.0f);
+        luaSetResultNumber(L, resultIndex, "pointY", hit.hit ? hit.point.y : 0.0f);
+        if (!is2D) luaSetResultNumber(L, resultIndex, "pointZ", hit.hit ? hit.point.z : 0.0f);
+        luaSetResultNumber(L, resultIndex, "normalX", hit.hit ? hit.normal.x : 0.0f);
+        luaSetResultNumber(L, resultIndex, "normalY", hit.hit ? hit.normal.y : 0.0f);
+        if (!is2D) luaSetResultNumber(L, resultIndex, "normalZ", hit.hit ? hit.normal.z : 0.0f);
+        lua_pushinteger(L, hit.hit ? (lua_Integer)hit.body : (lua_Integer)NULL_ENTITY);
+        lua_setfield(L, resultIndex, "body");
+        lua_pushinteger(L, hit.hit ? (lua_Integer)hit.colliderIndex : 0);
+        lua_setfield(L, resultIndex, "colliderIndex");
+
+        lua_pushboolean(L, hit.hit ? 1 : 0);
+        return 1;
+    }
 #endif
 
 
@@ -2743,6 +2805,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
 #ifdef JASPERENGINE_PHYSICS_3D
         .addStaticFunction("raycast", &luaRaycast<Vector3, false, false>)
         .addStaticFunction("raycastAll", &luaRaycast<Vector3, true, false>)
+        .addStaticFunction("raycastXYZ", &luaRaycastNumbers<false>)
 #endif
         .endClass();
 
@@ -2761,6 +2824,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
 #ifdef JASPERENGINE_PHYSICS_2D
         .addStaticFunction("raycast", &luaRaycast<Vector2, false, true>)
         .addStaticFunction("raycastAll", &luaRaycast<Vector2, true, true>)
+        .addStaticFunction("raycastXY", &luaRaycastNumbers<true>)
 #endif
         .endClass();
 

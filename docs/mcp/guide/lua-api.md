@@ -1459,6 +1459,7 @@ time (default: the mixer's update mode, scaled). `AudioMixerGroup`: `name`, `id`
 | `Physics2D.raycast(scene, ray [, mask [, options]])` | `Ray` (Vector3) form |
 | `Physics2D.raycastAll(...)` | same args -> table of `RayReturn` |
 | `Physics.raycast(scene, origin, direction, maxDistance [, mask [, options]])`, `Physics.raycastAll(...)` | 3D, Vector3 origin/dir; a collider around the origin is no hit unless `options.hitFromInside` |
+| `Physics2D.raycastXY(scene, ox, oy, dx, dy, distance, result [, mask [, options]])`, `Physics.raycastXYZ(scene, ox, oy, oz, dx, dy, dz, maxDistance, result [, mask [, options]])` | numbers in, -> bool hit; the hit is written into the table `result` (`hit`, `distance`, `pointX`, `pointY` [, `pointZ`], `normalX`, `normalY` [, `normalZ`], `body`, `colliderIndex`; zeros on a miss). Keep `result` and pass it again: no garbage, where `raycast` makes a `RayReturn` per call, even on a miss |
 | shape casts, overlaps, checks, `closestPoint`, `rigidbody:sweepTest`, `rigidbody2d:cast` | 2.10.3 |
 | `ignoreLayerCollision(l1, l2 [, ignore=true])`, `getIgnoreLayerCollision(l1, l2)`, `getLayerCollisionMask(l)`, `setLayerCollisionMask(l, mask)`, `resetLayerCollisionMatrix()` | on both `Physics` and `Physics2D` |
 | `ignoreCollision(a, b [, ignore=true])`, `getIgnoreCollision(a, b)` | on both: two GameObjects / bodies (3D: Rigidbody, 2D: Rigidbody 2D) of one scene never collide; runtime only. Error if one has no body of that dimension |
