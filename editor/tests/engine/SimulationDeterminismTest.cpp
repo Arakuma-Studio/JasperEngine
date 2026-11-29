@@ -9,8 +9,10 @@
 // fall in frames. Each run hashes every body's pose and velocity after every frame.
 // - the same run twice in fresh scenes;
 // - one step per frame against several (a frame delta of N steps): equal after the same steps;
-// - a scene whose world already ran a level before (its bodies destroyed, the level made again)
-//   against a fresh world.
+// - a scene whose worlds already ran a level (its GameObjects destroyed, the worlds restarted as
+//   the editor's Play does, the level made again) against fresh worlds: Box2D and Jolt repeat a run
+//   only from the same history, so without PhysicsSystem::restartWorlds the level leaves the
+//   fresh run at its first frame (#44, #463).
 
 #include "ScriptTestHarness.h"
 
@@ -18,6 +20,7 @@
 #include "component/RigidbodyComponent.h"
 #include "object/physics/Rigidbody.h"
 #include "object/physics/Rigidbody2D.h"
+#include "subsystem/PhysicsSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -259,10 +262,10 @@ namespace {
             return trace;
         }
 
-        // the same level in a scene whose world ran it once already: its bodies destroyed, the
-        // level made again
+        // the same level in a scene whose worlds ran it once already: its GameObjects destroyed
+        // (with their scripts), the worlds restarted, the level made again
         template <typename Level>
-        Trace runAfterHistory(Level level, int steps) {
+        Trace runAfterRestart(Level level, int steps) {
             Engine::removeAllScenes();
             bodies.clear();
             stepsRun = 0;
@@ -272,9 +275,12 @@ namespace {
             Engine::setScene(scene);
             Trace before;
             runFrames(scene, before, 1, steps / 2);
-            for (Entity e : bodies) scene->destroyEntity(e);
+            setScene("historyScene", scene);
+            for (Entity e : bodies) lua("GameObject.destroy(GameObject(historyScene, " + std::to_string(e) + "))");
+            lua("historyScene = nil");
             bodies.clear();
             frame();
+            scene->getSystem<PhysicsSystem>()->restartWorlds();
             level(scene);
             LuaBinding::initializeLuaScripts(scene);
             stepsRun = 0;
@@ -342,19 +348,19 @@ TEST_F(SimulationDeterminism, Same2DRunWithManyStepsPerFrameIsBitIdentical) {
     }
 }
 
-TEST_F(SimulationDeterminism, A3DWorldsHistoryDoesNotChangeALevel) {
+TEST_F(SimulationDeterminism, ARestarted3DWorldRunsALevelAsAFreshOne) {
     auto level = [this](Scene* scene) { level3D(scene); };
     const Trace fresh = run(level, 1, STEPS);
-    const Trace reused = runAfterHistory(level, STEPS);
-    EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in a world that ran before left the fresh one at frame "
+    const Trace reused = runAfterRestart(level, STEPS);
+    EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in restarted worlds left the fresh run at frame "
                                                           << firstDifference(fresh, reused);
 }
 
-TEST_F(SimulationDeterminism, A2DWorldsHistoryDoesNotChangeALevel) {
+TEST_F(SimulationDeterminism, ARestarted2DWorldRunsALevelAsAFreshOne) {
     auto level = [this](Scene* scene) { level2D(scene); };
     const Trace fresh = run(level, 1, STEPS);
-    const Trace reused = runAfterHistory(level, STEPS);
-    EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in a world that ran before left the fresh one at frame "
+    const Trace reused = runAfterRestart(level, STEPS);
+    EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in restarted worlds left the fresh run at frame "
                                                           << firstDifference(fresh, reused);
 }
 

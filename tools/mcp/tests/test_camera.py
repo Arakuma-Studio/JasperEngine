@@ -2,8 +2,11 @@
 part): a set_properties write of an orthographic camera's bound turns Auto Resize off in the same
 undo step, so the bound survives Play and a canvas resize (R46: the canvas overwrote it); one undo
 gives both back. Unity's Orthographic Size centres the bounds on the canvas's aspect and follows a
-resize; a bound written by hand turns it off; Lua's Camera.orthographicSize drives it in Play."""
+resize; a bound written by hand turns it off; Lua's Camera.orthographicSize drives it in Play.
 
+#52: a perspective camera's yfov set in a script's init draws from the first recorded frame."""
+
+import pngdiff
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Camera Bounds"}
@@ -111,3 +114,49 @@ async def test_orthographic_size_follows_aspect(ed: Editor):
     undone = await camera_values(ed, s)
     ed.check_eq(undone["orthographicSize"], 5, f"one undo gives Size back: {undone}")
     await ed.call("set_properties", scene=s["scene"], entity="Cam", values={"camera": {"orthographicSize": 0}})
+
+
+FOV_SCRIPT = """---@class FovInit : ScriptInstance
+local FovInit = { properties = {} }
+
+function FovInit:init()
+    Camera(self.scene, self.entity).yfov = 20
+    GameObject(self.scene, self.entity).position = Vector3(0, 0, 6)
+end
+
+return FovInit
+"""
+
+
+def lit_pixels(png: bytes) -> int:
+    """Pixels of the frame that differ from its corner (the background) by more than 40 in a channel."""
+    width, height, rgba = pngdiff.decode(png)
+    corner = rgba[0:3]
+    count = 0
+    for i in range(0, width * height * 4, 4):
+        if max(abs(rgba[i + c] - corner[c]) for c in range(3)) > 40:
+            count += 1
+    return count
+
+
+async def test_yfov_set_in_init_draws_on_the_first_frame(ed: Editor):
+    made = await ed.call("create_scene", name="FovInit", type="3D", path="scenes/FovInit")
+    sid = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="FovCam", position=[0, 0, 8],
+                  values={"camera": {"type": "perspective"}})
+    await ed.call("set_main_camera", scene=sid, entity="FovCam")
+    await ed.call("create_entity", scene=sid, type="cube", name="Target", position=[0, 0, 0])
+    await ed.call("create_script", kind="lua", name="FovInit", content=FOV_SCRIPT, scene=sid, entity="FovCam")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("tool_groups", enable=["editor_tools"])
+    out = ed.scratch.root / "fov-init"
+    await ed.call("record_game", frames=2, fps=30, format="png", width=160, height=90, output=str(out),
+                  timeout_seconds=900)
+    if (await ed.call("get_play_state")).get("state") not in (None, "stopped"):
+        await ed.call("play", action="stop")
+    files = sorted(out.rglob("*.png"))
+    ed.check_eq(len(files), 2, f"two frames: {files}")
+    first, second = (lit_pixels(f.read_bytes()) for f in files)
+    ed.check(second > 0, "the cube shows")
+    ed.check(abs(first - second) <= max(4, second // 50),
+             f"frame 0 draws with the yfov init set, as frame 1 does: the cube covers {first} px, then {second} px")

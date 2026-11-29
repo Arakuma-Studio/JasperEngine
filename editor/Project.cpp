@@ -11399,10 +11399,17 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 applyDebugSettingsForPlay();
                 // the game's clocks start with Play, as an exported game's start with its process:
                 // Time.time, Time.frameCount and the rest carry nothing of edit time into it, and
-                // neither do the played scenes' clocks (the water's, which edit time may run)
+                // neither do the played scenes' clocks (the water's, which edit time may run) nor
+                // their physics worlds (the played scene plays in place: its worlds ran the last
+                // Play), whose bodies are made again in new worlds before the scripts start
                 Engine::restartGameClocks();
                 for (const auto& entry : runtimeScenesToInitialize) {
-                    if (Scene* scene = runtimeSceneOf(entry)) scene->setSceneTime(0.0);
+                    Scene* scene = runtimeSceneOf(entry);
+                    if (!scene) continue;
+                    scene->setSceneTime(0.0);
+                    PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+                    physics->restartWorlds();
+                    physics->load();
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
