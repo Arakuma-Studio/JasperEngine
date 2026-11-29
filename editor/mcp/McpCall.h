@@ -136,6 +136,9 @@ namespace jasperengine::editor::mcp {
         // How long the call waited for a scene save the editor started (McpServer::execute)
         void addSaveWait(double ms) { saveWaitMs += ms; }
         double saveWait() const { return saveWaitMs; }
+        // What resolving the handler's GameObject references noticed (McpRefs::NoteScope): a
+        // name that picked the first of several same-named siblings. The result ends with them.
+        std::vector<std::string>& resolveNotes() { return refNotes; }
 
     private:
         McpServer& owner;
@@ -161,6 +164,7 @@ namespace jasperengine::editor::mcp {
         std::string clientName;
         std::string callRequestId;
         double saveWaitMs = 0.0;
+        std::vector<std::string> refNotes;
     };
 
     using CallPtr = std::shared_ptr<McpCall>;

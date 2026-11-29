@@ -1150,8 +1150,8 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `htmlui` | `JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests` |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
-| `web` | `tools/build.sh web && tools/build.sh web-gate` |
-| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR) |
+| `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates |
+| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs) |
 | `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`, `windows-compile`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`) and the call CLI; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`), the D3D11 and Vulkan legs on a PR and in the queue only for their inputs (below); then a Compile build of a fixture with the editor job's install. Each job keeps its own ccache entry |
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
 | `report` | writes the PR comment (below) |
@@ -1339,7 +1339,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   the queue ran (`MAIN_STAGE` in `ci.yml`). ASan builds both binaries for their entries, the Windows
   engine legs build without their tests and `windows (compile)` and macOS make their Compile builds,
   for theirs, and `smoke` runs when a game-building path changed, for its
-  entry.
+  entry. `android` builds every ABI and `web` the queue's two extra gate projects, as the queue does: a
+  push that built only what a PR builds left the queue cold there (0-25 % and 33 % hits, 18-24 and 13-15
+  min, main's runs of 2026-11-28).
 - **One push run at a time.** Merge-queue groups land one push each, some minutes apart (2026-11-15
   to 20: 21 pushes, gaps of 62 s, 3 and 4 min among 20). Push runs share one concurrency group without
   cancel-in-progress: one runs, the newest waits, and GitHub drops an older waiting run before it takes
@@ -1395,12 +1397,12 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Windows D3D11, Vulkan | 0.35 each (337 MiB; Release, no debug information), 0.31 recompressed; same run | | 0.4G each | yes |
   | Windows Compile | 0.45 (425 MiB), 0.38 recompressed; same run | | 0.5G | yes |
   | iOS and macOS Xcode (`xcode-cas`, Xcode's compilation cache, no debug symbols) | 1.14-1.23 raw, 0.35-0.38 compressed (both SDKs, five builds of two commits 36 apart, on the Mac); saved by the nightly's `ios` job on `main` (a push would take a macOS runner for a lane the queue mostly leaves out), and it only grows, so a nightly that restores over 2 GB starts it afresh (`COMPILATION_CACHE_LIMIT_SIZE=1600M` held it at 1.78 GB with 92 % hits on a commit seen before, against 100 % without) | iOS alone 0.89 compressed | 2 GB raw (`fresh-over`) | yes |
-  | Android | 0.27 | 0.63 | 0.3G | yes |
-  | web | 0.24 | 0.48 | 0.3G | yes |
+  | Android | 0.27 (arm64-v8a); 0.88 every ABI (2026-11-28, below) | 0.63 | 1.0G | yes |
+  | web | 0.24; 0.62 with the queue's two gate projects | 0.48 | 0.7G | yes |
   | smoke | 1.93 (the player runtime and two Compile builds, which share nothing: each its own directory) | 3.5 | 0.5G | yes, the last-used part: the second Compile build |
   | Gradle, Vulkan SDK, MCP timings, uv | 0.73, 0.21, under 0.01 each | | | yes |
 
-  The caps add up to 12.5 GB in ccache's sizes; a saved entry is recompressed to about 0.86 of its
+  The caps add up to 13.6 GB in ccache's sizes; a saved entry is recompressed to about 0.86 of its
   working set (the Windows legs: 0.85-0.89), and GitHub counts the saved archives, about 0.96 of that
   again (asan-editor: 1,526 MB for its 1.59 GB). At these working sets the ccache entries come to
   about 8.6 GB and the rest (Gradle, the Vulkan SDK, `xcode-cas`, MCP timings, uv) to 1.3 GB: main's
@@ -1438,8 +1440,8 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | asan-editor | 4,166 | 1.83 (cold) | 2.2G | 2.8G | |
   | htmlui | 2,305 | 0.87 (cut) | 1.0G | 1.4G | 83 %, 100 % |
   | smoke | 6,351 | 2.25 (cut) | 0.5G | 3.5G | 17-20 %, 99.8 % |
-  | web | 1,976 | 0.27 (cold) | 0.3G | 0.45G | 99.9 % |
-  | Android | 2,102 | 0.22 | 0.3G | 0.4G | 99.9 % |
+  | web | 1,976; 5,914 the queue's | 0.27 (cold); 0.62 (cold, queue) | 0.7G | 0.95G | 99.9 % |
+  | Android | 2,102; 8,407 every ABI | 0.22; 0.88 (cold, queue) | 1.0G | 1.35G | 99.9 % |
   | macOS | 7,815 | 0.88 (never cut) | 0.9G | 1.4G | 99.4-99.6 % |
   | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
   | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
@@ -1457,7 +1459,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   volume's cache fits the lane's `max-size`, which smoke's does not; the Namespace Macs' Xcode 26.1.1
   had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
   `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.
-  Every lane's entry (and Gradle, the Vulkan SDK, `xcode-cas`) comes to about 10.5 GB of the
+  Every lane's entry (and Gradle, the Vulkan SDK, `xcode-cas`) comes to about 11.5 GB of the
   repository's 20.
 - **ccache in the nightly** (`nightly.yml`): its `env` sets ci.yml's `JASPERENGINE_PCH=OFF`,
   `JASPERENGINE_DEBUG_INFO=lines` and `KEEP_GOING=1`, which go into ccache's key or keep a failed build's
