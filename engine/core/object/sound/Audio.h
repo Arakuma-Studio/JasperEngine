@@ -105,6 +105,14 @@ namespace jasperengine {
         // a clip or event on the next "now", "beat" or "bar" of the music, owned by the music: a
         // scene load does not cut it. Without music or tempo it plays now, warned once.
         static SoundHandle playStinger(const std::string& eventOrClip, const std::string& sync = "beat");
+        // The music's own volume (linear) and pitch (relative speed, which moves its beats with it), on
+        // the playing track and every one after it, reached linearly over `seconds` of unscaled time.
+        // 1 and 1 at each Play's start. A negative or non-finite value is refused with one warning.
+        static void setMusicVolume(float volume, float seconds = 0.0f);
+        static void setMusicPitch(float pitch, float seconds = 0.0f);
+        // where they are now (on their way during a ramp)
+        static float getMusicVolume();
+        static float getMusicPitch();
         // the track playing (the incoming one during a crossfade), "" without music
         static std::string getMusic();
         // seconds of the track played so far, all sections

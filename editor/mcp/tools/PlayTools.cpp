@@ -610,7 +610,8 @@ Json playAudioJson() {
     const MusicPlayer::Status music = MusicPlayer::status();
     if (music.playing) {
         out["music"] = {{"track", music.track}, {"section", music.section}, {"time_s", std::round(music.timeSeconds * 1000.0) / 1000.0},
-                        {"bar", music.bar}, {"beat", music.beat}, {"bpm", music.bpm}};
+                        {"bar", music.bar}, {"beat", music.beat}, {"bpm", music.bpm},
+                        {"volume", std::round(music.volume * 1000.0f) / 1000.0f}, {"pitch", std::round(music.pitch * 1000.0f) / 1000.0f}};
     }
     // the clips in memory (S97 REQ-15): what the cache holds, and the biggest five
     {

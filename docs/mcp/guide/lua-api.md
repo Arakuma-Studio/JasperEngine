@@ -1401,7 +1401,10 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.onMusicBeat` (bar, beat) and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+`Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
+later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
+`getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
 `Audio.onMusicSection` (section, clip) are called in the frame whose mix holds them: frame-accurate; a stinger or a
 synced switch is the sample-exact way. A time that is negative or not a number, or an unknown `sync`, is refused
 with one warning.
@@ -1410,6 +1413,9 @@ with one warning.
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
 assert(Audio.advanceMusic() == false)
+Audio.setMusicPitch(0.82)
+assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
+Audio.setMusicPitch(1)
 Audio.onMusicBeat:add("doc", function(bar, beat) end)
 Audio.onMusicBeat:remove("doc")
 ```

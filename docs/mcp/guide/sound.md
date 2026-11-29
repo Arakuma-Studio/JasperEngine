@@ -215,6 +215,8 @@ Never write a music manager: use the music system. It plays one track that survi
 - **Switch:** `Audio.playMusic(x, {crossfade, sync, snapshot, group, volume})`: `sync` `now`, `beat`, `bar` or
   `section_end` starts it on that boundary of the playing track, sample-exact; `snapshot` reaches that mixer
   snapshot at the same moment. `Audio.stopMusic(fade, {sync})`.
+- **Live volume and pitch:** `Audio.setMusicVolume(v, seconds)`, `Audio.setMusicPitch(p, seconds)` (a duck, a slow
+  motion) apply to the playing track and the ones after it; `get_play_state` `audio.music` shows `volume` and `pitch`.
 - **Stingers:** `Audio.playStinger(x, "beat"|"bar"|"now")` lands on the music's next beat or bar.
 - **Callbacks:** `Audio.onMusicBeat:add(tag, function(bar, beat) end)`, `Audio.onMusicSection`; per frame, not
   sample-exact. `Audio.getMusic()`, `getMusicTime()`, `getMusicPosition()`.

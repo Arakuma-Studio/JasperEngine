@@ -95,6 +95,40 @@ SoundHandle Audio::playStinger(const std::string& eventOrClip, const std::string
     return MusicPlayer::stinger(eventOrClip, sync);
 }
 
+void Audio::setMusicVolume(float volume, float seconds) {
+    if (!validTime("setMusicVolume", "seconds", seconds)) return;
+    if (!(std::isfinite(volume) && volume >= 0.0f)) {
+        refuse("setMusicVolume:volume", "Audio.setMusicVolume: volume must be a number from 0; nothing happens");
+        return;
+    }
+    if (AudioSystem::isDeferringCalls()) {
+        AudioSystem::deferToAudioUpdate([volume, seconds]() { MusicPlayer::setMusicVolume(volume, seconds); });
+        return;
+    }
+    MusicPlayer::setMusicVolume(volume, seconds);
+}
+
+void Audio::setMusicPitch(float pitch, float seconds) {
+    if (!validTime("setMusicPitch", "seconds", seconds)) return;
+    if (!(std::isfinite(pitch) && pitch > 0.0f)) {
+        refuse("setMusicPitch:pitch", "Audio.setMusicPitch: pitch must be a number above 0; nothing happens");
+        return;
+    }
+    if (AudioSystem::isDeferringCalls()) {
+        AudioSystem::deferToAudioUpdate([pitch, seconds]() { MusicPlayer::setMusicPitch(pitch, seconds); });
+        return;
+    }
+    MusicPlayer::setMusicPitch(pitch, seconds);
+}
+
+float Audio::getMusicVolume() {
+    return MusicPlayer::getMusicVolume();
+}
+
+float Audio::getMusicPitch() {
+    return MusicPlayer::getMusicPitch();
+}
+
 std::string Audio::getMusic() {
     return MusicPlayer::current();
 }
