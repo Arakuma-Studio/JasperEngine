@@ -35,7 +35,8 @@
 # src/core/soloud_core_setters.cpp): stock SoLoud read that state outside the mutex, so those setters and
 # AudioSystem's output stage (mFlags, set under the mutex) raced the mixer thread (TSan,
 # PersistenceTest.PlayingSoundKeepsItsVoice). fadeGlobalVolume and getGlobalVolume still take no lock: the
-# engine calls neither.
+# engine calls neither. The NoSound backend's running flag is atomic (src/backend/nosound/soloud_nosound.cpp): its
+# mixing thread read it while deinit cleared it.
 # soloud.h declares OutputDebugStringA, which SOLOUD_ASSERT calls on MSVC, instead of including
 # <windows.h> (include/soloud.h): the engine's public headers include soloud.h, and windows.h's macros
 # (near, far, min, max, ERROR, TRANSPARENT...) broke the engine sources that include them.
