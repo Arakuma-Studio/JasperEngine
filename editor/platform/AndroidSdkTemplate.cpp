@@ -287,6 +287,7 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     inputs.settings = effective.android;
     inputs.pluginInputs = NativePluginMerge::androidFingerprintInputs(effective, inputs.projectPath);
     inputs.pluginModules = effective.androidModules();
+    inputs.configFiles = effective.androidConfigFiles;
     // the package's id as AndroidPackager names it: a package the debug key signs takes the Debug Package Suffix
     const std::string appName = project.getName().empty() ? "jasperengine-project" : toIdentifier(project.getName());
     inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
@@ -704,18 +705,13 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     const fs::path pluginsSource = inputs.projectPath / NativePlugins::relativeRoot();
     const fs::path pluginsTarget = root / "project" / NativePlugins::relativeRoot();
     if (fs::is_directory(pluginsSource / "android", ec) && !templateCopyTree(pluginsSource / "android", pluginsTarget / "android", error)) return false;
-    for (const std::string& module : inputs.pluginModules) {
-        const std::string name = module.rfind("np-", 0) == 0 ? module.substr(3) : module;
-        for (const char* part : {"android", "plugin.yaml"}) {
-            const fs::path from = pluginsSource / FileUtils::pathFromUtf8(name) / part;
-            if (fs::is_directory(from, ec)) {
-                if (!templateCopyTree(from, pluginsTarget / FileUtils::pathFromUtf8(name) / part, error)) return false;
-            } else if (fs::is_regular_file(from, ec)) {
-                fs::create_directories(pluginsTarget / FileUtils::pathFromUtf8(name), ec);
-                fs::copy_file(from, pluginsTarget / FileUtils::pathFromUtf8(name) / part, ec);
-            }
-        }
+    // and every plugin folder's (its Gradle module, or only a Gradle plugin config file)
+    for (const auto& entry : fs::directory_iterator(pluginsSource, ec)) {
+        const fs::path android = entry.path() / "android";
+        if (entry.path().filename() == "android" || !fs::is_directory(android, ec)) continue;
+        if (!templateCopyTree(android, pluginsTarget / entry.path().filename() / "android", error)) return false;
     }
+    ec.clear();
 
     std::string gradle;
     if (!templateReadText(app / "build.gradle", gradle)) {
@@ -743,57 +739,10 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
         return false;
     }
     NativeExportAndroid::Result nativeExport;
-    if (!NativeExportAndroid::write(workspace, root / "project", s, gradle, nativeExport, error)) return false;
-    // android.gradle_plugins: resolved in the root project, applied to the app (their config files beside it)
-    std::vector<std::string> plugins = templateNonEmpty(s.gradlePlugins);
-    if (!plugins.empty()) {
-        std::string rootGradle, settingsGradle;
-        if (!templateReadText(workspace / "build.gradle", rootGradle) || !templateReadText(workspace / "settings.gradle", settingsGradle)) {
-            error = "Incompatible Android Gradle template: no build.gradle or settings.gradle";
-            return false;
-        }
-        std::string block = "\n// android.gradle_plugins (Project Settings > Native Plugins)\nplugins {\n";
-        for (const std::string& plugin : plugins) {
-            const size_t colon = plugin.rfind(':');
-            if (colon == std::string::npos || colon == 0 || colon + 1 == plugin.size() || plugin.find_first_of(" \t\"'$\\") != std::string::npos) {
-                error = "android.gradle_plugins: \"" + plugin + "\" is not plugin.id:version (com.google.gms.google-services:4.4.2)";
-                return false;
-            }
-            block += "    id '" + plugin.substr(0, colon) + "' version '" + plugin.substr(colon + 1) + "' apply false\n";
-            gradle += "apply plugin: '" + plugin.substr(0, colon) + "'\n";
-        }
-        block += "}\n";
-        const size_t buildscriptEnd = [&] {
-            std::string copy = rootGradle;
-            const size_t start = copy.find("buildscript {");
-            if (start == std::string::npos) return std::string::npos;
-            int depth = 0;
-            for (size_t at = copy.find('{', start); at < copy.size(); at++) {
-                if (copy[at] == '{') depth++;
-                else if (copy[at] == '}' && --depth == 0) return at + 1;
-            }
-            return std::string::npos;
-        }();
-        if (buildscriptEnd == std::string::npos) {
-            error = "Incompatible Android Gradle template: build.gradle has no buildscript block";
-            return false;
-        }
-        rootGradle.insert(buildscriptEnd, "\n" + block);
-        // Google's plugins are on Google's Maven repository
-        templateReplaceAll(settingsGradle, "    repositories {\n        gradlePluginPortal()\n",
-                           "    repositories {\n        gradlePluginPortal()\n        google()\n");
-        if (!templateWrite(workspace / "build.gradle", rootGradle, error) || !templateWrite(workspace / "settings.gradle", settingsGradle, error))
-            return false;
-    }
-    for (const std::string& file : templateFilesBelow(pluginsSource / "android")) {
-        if (file.find('/') != std::string::npos || templateLower(file).size() < 5 || templateLower(file).substr(templateLower(file).size() - 5) != ".json")
-            continue;
-        fs::copy_file(pluginsSource / "android" / FileUtils::pathFromUtf8(file), app / FileUtils::pathFromUtf8(file), ec);
-        if (ec) {
-            error = "cannot copy plugins/native/android/" + file + " into the Android template build: " + ec.message();
-            return false;
-        }
-    }
+    NativeExportAndroid::PluginFolders folders;
+    folders.modules = inputs.pluginModules;
+    folders.configFiles = inputs.configFiles;
+    if (!NativeExportAndroid::write(workspace, root / "project", s, gradle, nativeExport, error, folders)) return false;
     {
         std::string script;
         if (!templateReadText(build.engineDir / "platform" / "android" / "template" / "jasper-template.gradle", script)) {

@@ -288,6 +288,7 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     GradleBuild build;
     build.inputs = sdkInputs(project);
     build.inputs.settings.minSdk = 24;
+    build.inputs.configFiles = {{"google-services.json", "android"}};
     build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
     build.workDir = dir / "work";
     build.libsDir = dir / "libs";

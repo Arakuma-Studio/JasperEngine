@@ -85,8 +85,11 @@ namespace jasperengine::editor::platform::androidtemplate {
         // the merged Android result of the plugin folders (NativePluginMerge::androidFingerprintInputs, R23): their
         // entries, plugin.yaml and Android files' sha256 values and substituted values
         std::vector<std::pair<std::string, std::string>> pluginInputs;
-        // the Gradle modules of the plugin folders (NativePluginMerge::Effective::androidModules)
+        // the plugin folders with a Gradle module of their own (NativePluginMerge::Effective::androidModules)
         std::vector<std::string> pluginModules;
+        // the Gradle plugin config files (NativePluginMerge::Effective::androidConfigFiles): file name -> its android
+        // folder below plugins/native
+        std::map<std::string, std::string> configFiles;
         // the package's application id, as the build names it (the debug package suffix included)
         std::string applicationId;
         // the <uses-permission> names the template's manifest declares (the ticked ones and the extra ones)

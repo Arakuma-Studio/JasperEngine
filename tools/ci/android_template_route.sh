@@ -4,6 +4,8 @@
 # plugin class, a local AAR (a class, a resource, a jni/arm64-v8a library, a manifest entry), one Maven dependency and
 # a tools:replace manifest rule. Then:
 #   1. the first build makes the template with Gradle (android_template: built <fingerprint>);
+#   0. the editor installs its tools (toolchains install android-template) into an empty folder, and its builds run with no
+#      system JDK, Gradle or SDK (AC4);
 #   2. after a Lua and a C++ edit, and a version code and label change, the build reuses it without Gradle: the
 #      wrapper jar Gradle would run is a stand-in that fails and logs, and `gradle`/`gradlew` stand-ins are on PATH;
 #   3. an applicationId change, then a minSdk change, each build a new template;
@@ -11,7 +13,7 @@
 #      (JASPER_TEST_ANDROID_GRADLE_REFERENCE, tools/ci/android_template_parity.py).
 #
 #   tools/build.sh linux                     # the editor install
-#   tools/ci/android_template_route.sh       # ABI: TEMPLATE_ABI (default arm64-v8a)
+#   [TEMPLATE_ABI=arm64-v8a|x86_64] [TOOLCHAINS_DIR=<installed tools>] [CACHE_DIR=<editor cache>] tools/ci/android_template_route.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -100,8 +102,12 @@ public class GradleStandIn {
 }
 JAVA
 
+TOOLCHAINS="${TOOLCHAINS_DIR:-$OUT/toolchains}"
 tools/build.sh exec android bash -euo pipefail -c "
     OUT=$OUT; P=$P; ABI=$ABI
+    # the editor's tools from android.json into an empty folder, its caches (the compile tree, Gradle's home, bundletool)
+    # in the job's (the job accepts the SDK licences, as the image does)
+    export JASPER_TOOLCHAINS_DIR=/src/$TOOLCHAINS XDG_CACHE_HOME=/src/${CACHE_DIR:-$OUT/cache}
     NDK=\$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin
     javac --release 11 -d \$OUT/aar/classes \$OUT/aar/src/com/jasperengine/localsdk/LocalSdk.java
     jar cf \$OUT/aar/pkg/classes.jar -C \$OUT/aar/classes .
@@ -113,13 +119,19 @@ tools/build.sh exec android bash -euo pipefail -c "
     jar cfm \$OUT/stubs/gradle-wrapper.jar \$OUT/stubs/jar/manifest.txt -C \$OUT/stubs/jar/classes .
 
     E=build/linux/editor-install/bin/jasperengine-editor
+    yes | dbus-run-session -- \$E toolchains install android-template > \$OUT/toolchains.log 2>&1 \
+        || { tail -n 30 \$OUT/toolchains.log; echo 'FAIL: toolchains install android-template'; exit 1; }
+    # AC4: the editor's builds see no JDK, Gradle or SDK of the system's
+    BARE=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    ! env PATH=\$BARE bash -c 'command -v java || command -v gradle || command -v sdkmanager' || { echo 'FAIL: a system JDK, Gradle or SDK on the bare PATH'; exit 1; }
     WRAPPER=\$(dirname \$E)/engine/workspaces/androidstudio/gradle/wrapper/gradle-wrapper.jar
     [[ -f \$WRAPPER ]] || { echo \"FAIL: no gradle-wrapper.jar in the editor install\"; exit 1; }
     cp \$WRAPPER \$OUT/wrapper-real.jar
     build() {  # name, format, extra arguments...
         local name=\$1 format=\$2; shift 2
         local started=\$(date +%s)
-        dbus-run-session -- \$E build --project \$P --platform android --android-format \$format --out \$OUT/\$name \"\$@\" > \$OUT/\$name.log 2>&1 \
+        env -u JAVA_HOME -u ANDROID_HOME -u ANDROID_SDK_ROOT -u GRADLE_USER_HOME PATH=\${BUILD_PATH:-\$BARE} \
+            dbus-run-session -- \$E build --project \$P --platform android --android-format \$format --out \$OUT/\$name \"\$@\" > \$OUT/\$name.log 2>&1 \
             || { tail -n 60 \$OUT/\$name.log; echo \"FAIL: the \$name build\"; exit 1; }
         echo \"\$name: \$(( \$(date +%s) - started )) s, \$(grep -E '^android_template:' \$OUT/\$name.log)\"
         grep -oE 'Android template [0-9a-f]+ built in [0-9.]+ s|fingerprint and check: [0-9.]+ s|Android template repack: [0-9.]+ s' \$OUT/\$name.log | sed 's/^/  /' || true
@@ -140,7 +152,7 @@ tools/build.sh exec android bash -euo pipefail -c "
     CPP=\$(ls \$P/cpp/*.cpp 2>/dev/null | head -n 1); [[ -n \$CPP ]] && echo '// template route edit' >> \$CPP
     sed -i 's/^  versionCode: 3/  versionCode: 4/; s/^  applicationName: Template Route/  applicationName: Template Route Edited/' \$P/project.yaml
     cp \$OUT/stubs/gradle-wrapper.jar \$WRAPPER
-    PATH=/src/\$OUT/stubs:\$PATH build second apk || { cp \$OUT/wrapper-real.jar \$WRAPPER; exit 1; }
+    BUILD_PATH=/src/\$OUT/stubs:\$BARE build second apk || { cp \$OUT/wrapper-real.jar \$WRAPPER; exit 1; }
     cp \$OUT/wrapper-real.jar \$WRAPPER
     expect second cached
     [[ \$(fingerprint first) == \$(fingerprint second) ]] || { echo 'FAIL: the fingerprint changed'; exit 1; }
