@@ -300,3 +300,39 @@ async def test_custom_device_and_none(ed: Editor):
         ed.check_eq((await ed.call("get_play_state"))["safe_area"]["device"], None)
     finally:
         await ed.call("play", action="stop")
+
+
+DEVICE_HTML = """<!DOCTYPE html>
+<html><head><link rel="stylesheet" href="device.css"></head>
+<body><div id="bar"></div></body></html>
+"""
+DEVICE_CSS = """html, body { margin: 0; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background-color: #ff0000; }
+"""
+
+
+async def test_edit_mode_document_lays_out_at_the_game_view_canvas(ed: Editor):
+    """#610 (WS55): outside Play a UI Document lays out at the canvas a Play on the Game view's resolution
+    has (Fit Width: 390 x 866 on 1080 x 2400), as the Game view shows it: a bar at bottom: 0 is in the
+    edit-mode screenshot, not cut off below a 390 x 844 project canvas."""
+    s = await setup(ed)
+    (ed.project / "assets" / "ui").mkdir(parents=True, exist_ok=True)
+    (ed.project / "assets" / "ui" / "device.html").write_text(DEVICE_HTML, encoding="utf-8")
+    (ed.project / "assets" / "ui" / "device.css").write_text(DEVICE_CSS, encoding="utf-8")
+    ent = await ed.call("create_entity", scene=s["scene"], type="ui_document", name="Device")
+    await ed.call("set_properties", scene=s["scene"], entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/device.html"}})
+    try:
+        view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
+        ed.check_eq(view["render_size"], [1080, 2400])
+        r = await ed.call("inspect_ui", scene=s["scene"], entity="Device", selector="#bar", depth=0)
+        ed.check_eq(r["document"]["viewport"], [390, 866], f"the edit-mode layout is the Play canvas: {r['document']}")
+        ed.check_eq([round(v) for v in r["elements"][0]["box"]], [0, 826, 390, 40], f"the bar sits at its bottom: {r['elements'][0]}")
+        shot = await ed.call_raw("screenshot", {"view": "game", "scene": s["scene"], "max_width": 270})
+        ed.check(not shot.is_error and shot.images, shot.text[:300])
+        (ed.scratch.root / "edit-mode-1080x2400.png").write_bytes(shot.images[0][0])
+        width, height, ch, rows = decode_png(shot.images[0][0])
+        bottom = rows[height - 3][(width // 2) * ch:(width // 2) * ch + 3]
+        ed.check(bottom[0] > 200 and bottom[1] < 60 and bottom[2] < 60, f"the red bar is at the image's bottom edge: {list(bottom)}")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("delete_entities", scene=s["scene"], entities=[ent["entity_id"]])
