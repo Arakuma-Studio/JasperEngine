@@ -1079,6 +1079,7 @@ subfolder). Use it for shared helper modules.
 | `Device.tier` | ro | `DeviceTier.Low`, `Medium`, `High`, `Ultra`: the tier in effect (set, simulated or detected) |
 | `Device.gpuName`, `Device.tierReason` | ro | the renderer name, and why it got its tier |
 | `Device.tierApplied` | ro | false in the editor until the Game view simulates a tier or a script sets one |
+| `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (desktops and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |

@@ -3091,6 +3091,20 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
     }
 
+    // a game that ships one tier: its players skip what detection picks (#603)
+    if (settingsui::beginRow((std::string("quality.forced_tier.") + DeviceNames::group(group)).c_str())) {
+        if (projectBeginSettingsRow("Forced Tier", d.forcedTier[g] != defaults.forcedTier[g])) d.forcedTier[g] = defaults.forcedTier[g];
+        static const char* const forcedLabels[] = {"Detect", "Low", "Medium", "High", "Ultra"};
+        int forcedIndex = d.forcedTier[g] ? (int)*d.forcedTier[g] + 1 : 0;
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        if (ImGui::Combo("##ForcedTier", &forcedIndex, forcedLabels, DEVICE_TIER_COUNT + 1)) {
+            if (forcedIndex == 0) d.forcedTier[g].reset();
+            else d.forcedTier[g] = (DeviceTier)(forcedIndex - 1);
+        }
+        endSettingsRow("Every player of this platform uses this tier whatever its GPU (detection still runs and is logged). "
+                       "Device.setTier and --device-tier still choose another; the Game view's Device menu simulates a tier in Play.");
+    }
+
     // a header of the tiers, then one row per setting
     auto tierTable = [](const char* id) {
         return ImGui::BeginTable(id, DEVICE_TIER_COUNT, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX);

@@ -247,7 +247,7 @@ DeviceSettings::DeviceSettings(){
 
 bool DeviceSettings::operator==(const DeviceSettings& other) const{
     return tiers == other.tiers && lodBias == other.lodBias && shadowLodBias == other.shadowLodBias &&
-           thermalResponse == other.thermalResponse && uploadBudgetMB == other.uploadBudgetMB;
+           thermalResponse == other.thermalResponse && uploadBudgetMB == other.uploadBudgetMB && forcedTier == other.forcedTier;
 }
 
 std::string DeviceSettings::toJson() const{
@@ -281,6 +281,8 @@ std::string DeviceSettings::toJson() const{
             out["thermal_response"][kDeviceGroupNames[g]] = thermalResponse[g];
         if (uploadBudgetMB[g] != defaults.uploadBudgetMB[g])
             out["upload_budget_mb"][kDeviceGroupNames[g]] = uploadBudgetMB[g];
+        if (forcedTier[g])
+            out["forced_tier"][kDeviceGroupNames[g]] = kDeviceTierNames[(size_t)*forcedTier[g]];
     }
     return out.dump();
 }
@@ -367,6 +369,17 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
                 return false;
             }
             out.uploadBudgetMB[g] = value.get<int>();
+        }
+        if (auto it = parsed.find("forced_tier"); it != parsed.end() && it->is_object() && it->contains(kDeviceGroupNames[g])){
+            const json& value = (*it)[kDeviceGroupNames[g]];
+            DeviceTier tier;
+            if (value.is_null())
+                continue;
+            if (!value.is_string() || !DeviceNames::tierFromName(value.get<std::string>().c_str(), tier)){
+                error = std::string("forced_tier.") + kDeviceGroupNames[g] + " must be low, medium, high or ultra";
+                return false;
+            }
+            out.forcedTier[g] = tier;
         }
     }
     return true;

@@ -355,7 +355,7 @@ is built or shipped.
 `Device` is the device the game runs on (`docs/device-tiers.md`):
 
 - the Device Tier it gets: `Device.tier` (a `DeviceTier`), `Device.gpuName`, `Device.tierReason`,
-  and `Device.tierApplied`;
+  `Device.tierApplied` and `Device.tierForced` (the project's Forced Tier);
 - a graphics menu's choice: `Device.setTier(DeviceTier.Low)`, then `Device.resetTier()` to go back;
 - the platform's thermal state: `Device.thermalState` (a `ThermalState`) and the event
   `Device.onThermalStateChanged(state)`;
