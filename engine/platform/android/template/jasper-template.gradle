@@ -59,10 +59,16 @@ android {
             }
         }
     }
-    // unsigned: the editor signs a template's repack and a full build alike
     buildTypes {
+        // unsigned: the editor signs a template's repack and a full build alike
         debug {
             signingConfig = null
+        }
+        // no version control record: a template outlives the commit it was built at
+        release {
+            vcsInfo {
+                include = false
+            }
         }
     }
 }
