@@ -648,8 +648,8 @@ bool writeTemplateManifest(const AndroidPackage& package, const std::string& mer
     return true;
 }
 
-bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::path& templateDir, CommandRunner& runner, const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings,
-                                     std::string& error) {
+bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::path& templateDir, CommandRunner& runner,
+                                     const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings, std::string& error) {
     const bool bundle = package.format == AndroidFormat::Aab;
     const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
     if (!tools.ok()) {
