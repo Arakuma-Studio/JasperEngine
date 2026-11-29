@@ -204,6 +204,24 @@ bool editor::CreateEntityCmd::execute(){
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         scene->getSystem<MeshSystem>()->createCapsule(mesh, shapeDefs.capsuleBaseRadius, shapeDefs.capsuleTopRadius, shapeDefs.capsuleHeight, shapeDefs.capsuleSlices, shapeDefs.capsuleStacks);
 
+    }else if (type == EntityCreationType::CONE){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<MeshComponent>(entity, {});
+
+        PrimitiveParameters shapeDefs;
+        MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+        scene->getSystem<MeshSystem>()->createCylinder(mesh, shapeDefs.coneRadius, 0.0f, shapeDefs.coneHeight, shapeDefs.cylinderSlices, shapeDefs.cylinderStacks);
+
+    }else if (type == EntityCreationType::QUAD){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<MeshComponent>(entity, {});
+
+        PrimitiveParameters shapeDefs;
+        MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+        scene->getSystem<MeshSystem>()->createWall(mesh, shapeDefs.quadWidth, shapeDefs.quadHeight);
+
     }else if (type == EntityCreationType::TORUS){
 
         scene->addComponent<Transform>(entity, {});
@@ -349,6 +367,9 @@ bool editor::CreateEntityCmd::execute(){
             childLayout.height = size;
             childLayout.anchorPreset = AnchorPreset::CENTER;
             childLayout.usingAnchors = true;
+            // an Image clips its children to its rect: the knob at full tilt pokes out of the base,
+            // and a floating base out of the area it may start in
+            childLayout.ignoreScissor = true;
             if (!texture.empty())
                 scene->getComponent<UIComponent>(child).texture.setPath(texture);
             scene->setEntityName(child, name);
