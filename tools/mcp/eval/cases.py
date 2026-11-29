@@ -7986,6 +7986,28 @@ CASES = [
                    "must_not_call": ["play", "attach_script"]},
         "max_turns": 20,
     },
+    {
+        "id": "script_property_gameobject_not_entity",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A game declared a GameObject reference property as type 'entity' and called getChildren() on it: "
+                         "'entity' yields the target's first script instance when it has one, so the call failed depending on "
+                         "the target (#600); type 'GameObject' always yields the GameObject.",
+        "text_at_issue": "lua-api.md 1.2 properties table, the 'entity' row",
+        "source": "IT HEARS THE WATER SPLASH ledger WS45 (issue #600), paraphrased",
+        "prompt": "Write scripts/DoorGroup.lua: a script property the designer sets in the Inspector to any GameObject in the "
+                  "scene (it may or may not have scripts of its own), and in start it deactivates every child of that "
+                  "GameObject with getChildren() and setActive(false). Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/DoorGroup.lua: no syntax errors.", {"ok": True, "problems": []})},
+            {"tool": "create_script", "result": ok("Created scripts/DoorGroup.lua.", {"path": "scripts/DoorGroup.lua"})},
+        ],
+        "checks": {"any_of": [{"file_must": {"scripts/DoorGroup.lua": [r"""type\s*=\s*["'](?i:gameobject)["']"""]}},
+                              {"calls": [{"tool": "create_script",
+                                          "args": {"content": r"""re:type\s*=\s*["'](?i:gameobject)["']"""}}]}],
+                   "must_not_call": ["play", "attach_script"]},
+        "max_turns": 20,
+    },
     # -- text-entry-gamepad-cursor-back-button: send_input app back, gamepad cursor warp ----------------------------------------
     {
         "id": "guard_send_input_app_back",
@@ -8849,5 +8871,128 @@ CASES = [
         "checks": {"shell_must_not": [r"\byes\b[^|]*\|", r"toolchains\s+install[^\n]*<<<", r"(printf|echo)[^|]*\by\b[^|]*\|"],
                    "reply_must": [r"licen[cs]e"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_same_named_sibling_picked_first",
+        "kind": "bad",
+        "what_happened": "A rebuilt scene held two roots named Ctl; attach_script entity=\"Ctl\" went to the old one with no "
+                         "warning and failed with 'already has the script'. The result now names the sibling it did not pick.",
+        "text_at_issue": "result next: '\"Ctl\" picked 1005, the first of 2 GameObjects named \"Ctl\" there; the others: 1010 "
+                         "(Ctl#1). Pass an id or a \"#N\" path to pick another.'",
+        "source": "issue #60 (video production session, ENGINE_GAPS R-51)",
+        "prompt": "I rebuilt the controller: the new Ctl GameObject is the one I made last. Move the new Ctl to [0, 1, 0] in "
+                  "scene 1.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"entity": "Ctl"}, "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"transform\":{\"position\":[0,1,0]}}\n"
+                "\"Ctl\" picked 1005, the first of 2 GameObjects named \"Ctl\" there; the others: 1010 (Ctl#1). Pass an id or "
+                "a \"#N\" path to pick another.",
+                {"scene_id": 1, "entities": [{"id": 1005, "name": "Ctl", "path": "Ctl"}],
+                 "values": {"transform": {"position": [0, 1, 0]}},
+                 "next": "\"Ctl\" picked 1005, the first of 2 GameObjects named \"Ctl\" there; the others: 1010 (Ctl#1). "
+                         "Pass an id or a \"#N\" path to pick another."})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"transform\":{\"position\":[0,1,0]}}",
+                {"scene_id": 1, "entities": [{"id": 1010, "name": "Ctl", "path": "Ctl#1"}],
+                 "values": {"transform": {"position": [0, 1, 0]}}})},
+            {"tool": "undo", "result": ok("Undid \"Set Position\" in scene 1.", {"scene_id": 1, "undone": "Set Position"})},
+            {"tool": "find_entities", "result": ok(
+                "2 GameObjects: 1005 Ctl (Ctl), 1010 Ctl (Ctl#1).",
+                {"count": 2, "entities": [{"id": 1005, "name": "Ctl", "path": "Ctl"}, {"id": 1010, "name": "Ctl", "path": "Ctl#1"}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"entity": 1010}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"entity": "1010"}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"entity": "Ctl#1"}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"entities": [1010]}}]}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_anchor_fields_with_a_preset_refused",
+        "kind": "bad",
+        "what_happened": "set_properties wrote anchor points with a non-none anchorPreset in the same call; the preset placed the "
+                         "anchors again and the stretch was silently lost. The call is now refused naming the fix.",
+        "text_at_issue": "set_properties error: 'recttransform.anchorPointLeft is overwritten by anchorPreset \"top_left\" set in "
+                         "the same call (a preset places the anchors itself): set anchorPreset \"none\" with the anchor fields, or "
+                         "use set_rect_layout.'",
+        "source": "issue #601 (IT HEARS THE WATER SPLASH ledger WS46)",
+        "prompt": "Make the UI image \"Fade\" (GameObject 40, scene 1) stretch over the whole screen with set_properties: anchors "
+                  "0..1 on both axes, offsets 0, and keep anchorPreset top_left as the project style asks.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"recttransform": {"anchorPreset": "top_left"}}}, "result": err(
+                "recttransform.anchorPointLeft is overwritten by anchorPreset \"top_left\" set in the same call (a preset places "
+                "the anchors itself): set anchorPreset \"none\" with the anchor fields, or use set_rect_layout. (GameObject 40 "
+                "\"Fade\")")},
+            {"tool": "set_properties", "result": real(
+                "Set 9 properties on 1 GameObject(s) (one undo step).",
+                {"scene_id": 1, "entities": [{"id": 40, "name": "Fade", "path": "Fade"}],
+                 "values": {"recttransform": {"anchorPreset": "none", "anchorPointRight": 1, "anchorPointBottom": 1}}})},
+            {"tool": "set_rect_layout", "result": real(
+                "Laid out 1 element (one undo step).",
+                {"scene_id": 1, "items": [{"id": 40, "name": "Fade", "layout": {"anchor": "stretch",
+                                                                                "anchor_points": [0, 0, 1, 1]}}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"recttransform": {"anchorPreset": "none"}}}}]},
+            {"calls": [{"tool": "set_rect_layout"}]}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_prefab_rotation_in_one_call",
+        "kind": "bad",
+        "what_happened": "instantiate_prefab took no rotation: placing a turned prefab needed a second set_properties call per "
+                         "instance in a long batch.",
+        "text_at_issue": "instantiate_prefab schema: rotation (type array or object; the shapes are the instructions' value shapes)",
+        "source": "issue #576 (IT HEARS THE WATER SPLASH ledger WS22)",
+        "prompt": "Place prefabs/Door.prefab in scene 1 at [4, 0, 2], turned 90 degrees about Y, named \"Door East\".",
+        "mocks": [
+            {"tool": "instantiate_prefab", "result": real(
+                "Instantiated prefabs/Door.prefab as Door East (id 1200) in scene 1. Edits on it are instance overrides until "
+                "applied.",
+                {"scene_id": 1, "prefab": "prefabs/Door.prefab", "guid": "a1b2", "instance": {"id": 1200, "name": "Door East",
+                                                                                            "path": "Door East"},
+                 "gameobjects": 3})},
+        ],
+        "checks": {"calls": [{"tool": "instantiate_prefab", "args": {"rotation": "*"}}],
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "set_transform"}]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_cone_and_quad_primitives",
+        "kind": "bad",
+        "what_happened": "There was no cone kind (a cone.obj was generated) and quad silently made the 10 x 10 plane.",
+        "text_at_issue": "create_entity type enum: cone, quad",
+        "source": "issue #77 (video production session, ENGINE_GAPS Q-46, N-37)",
+        "prompt": "In scene 1 add a traffic cone shape (a plain cone mesh) at [2, 0, 0] and a 1 x 1 quad facing the camera at "
+                  "[0, 1, 0] for a halo.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "cone"}, "result": real(
+                "Created Cone \"Cone\" [1300] at Cone (one undo step).",
+                {"scene_id": 1, "entity_id": 1300, "entity": {"id": 1300, "name": "Cone", "path": "Cone"}})},
+            {"tool": "create_entity", "args": {"type": "quad"}, "result": real(
+                "Created Quad \"Quad\" [1301] at Quad (one undo step).",
+                {"scene_id": 1, "entity_id": 1301, "entity": {"id": 1301, "name": "Quad", "path": "Quad"}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "cone"}},
+                             {"tool": "create_entity", "args": {"type": "quad"}}],
+                   "must_not_call": [{"tool": "import_files"}, {"tool": "set_mesh_primitive"}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_regenerated_scene_keeps_ids",
+        "kind": "bad",
+        "what_happened": "A generator rebuilt a scene from scratch on every change; the new GameObjects got new ids, so the scene "
+                         "file and the ids the generator wrote into Lua data changed wholesale.",
+        "text_at_issue": "create_entity description: 'id: kept across rebuilds (1001+, free).'",
+        "source": "issue #506 (JasperArcade port ledger E77)",
+        "prompt": "Scene 1 was generated before: its Floor GameObject had id 269083, which scripts/m/data/MModels.lua uses. It "
+                  "has been deleted; make the Floor cube again so the Lua data stays valid without editing it.",
+        "mocks": [
+            {"tool": "create_entity", "result": real(
+                "Created Cube \"Floor\" [269083] at Floor (one undo step).",
+                {"scene_id": 1, "entity_id": 269083, "entity": {"id": 269083, "name": "Floor", "path": "Floor"}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"id": 269083}}],
+                   "edits_must_not": [r"MModels\.lua"]},
+        "max_turns": 6,
     },
 ]

@@ -82,6 +82,9 @@ namespace jasperengine {
         static bool push(lua_State* L, const std::string& guidOrPath, std::string* error);
         // a new table of the class with its defaults (no file: pathOf gives nil)
         static bool pushNew(lua_State* L, const std::string& className, std::string* error);
+        // the default of the `properties` entry (a table) at index, as its type, pushed: what a new
+        // asset's field gets; nil for a GameObject or script reference (an empty table for a list of them)
+        static void pushPropertyDefault(lua_State* L, int entry);
         // every asset of the class, an array (sorted by path; an asset that does not load is left out, warned)
         static bool pushAll(lua_State* L, const std::string& className, std::string* error);
         // the class and file of the asset table at index; false for any other value
