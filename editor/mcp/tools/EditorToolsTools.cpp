@@ -279,6 +279,14 @@ void recordGameTool(const CallPtr& call) {
                 data["next"] = requested + " existed, so this take is " + output + ": record with overwrite true to replace it.";
                 message += " " + requested + " existed and was left as it was.";
             }
+            // a script error that did not end Play (one in init): the frames may not show what was meant
+            if (!result.consoleErrors.empty()) {
+                const std::string errors = std::to_string(result.consoleErrors.size()) + " error(s) were logged during the take, the last: " +
+                                           result.consoleErrors.back();
+                message += " " + errors;
+                const std::string next = errors + ". Check the frames, read_console for the rest.";
+                data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+            }
             job->succeed(message, data);
             return;
         }

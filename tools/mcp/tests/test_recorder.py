@@ -20,7 +20,8 @@ points per game second. record_game:
 - Play started with auto_pause, running or paused: every frame asked for, named from frame_0000;
   a paused Play warns (#86);
 - get_job's progress counts the frames, and MCP calls during a take change no frame (#87);
-- a take Play ends early (a script error, at init or later) fails naming the error (#88);
+- a take Play ends early (a script error) fails naming the error; an error that leaves Play running is named in
+  the text and `next` (#88);
 - shadows_debug_view shadow_factor records a grey shadow mask and leaves the scene's own view (#79).
 """
 
@@ -531,10 +532,15 @@ async def test_play_ending_early_fails(ed: Editor):
             out = ed.scratch.root / f"rec-{name}"
             r = await ed.call_raw("record_game", {"frames": 90, "fps": 30, "format": "png", "width": 64, "height": 64, "output": str(out),
                                                   "timeout_seconds": 600}, timeout=900)
-            ed.check(r.is_error, f"{name}: a take Play ended early is not a success: {r.text[:600]}")
             ed.check(message in r.text, f"{name}: the error is in the text: {r.text[:600]}")
             data = r.structured or {}
             frames = data.get("frames", -1)
+            if at < 0:
+                # an error in init leaves Play running: the take is whole, the error said in the text and next
+                ed.check(not r.is_error and frames == 90 and message in data.get("next", ""), f"{name}: {r.text[:600]}")
+                await back_to(ed, s["scene"])
+                continue
+            ed.check(r.is_error, f"{name}: a take Play ended early is not a success: {r.text[:600]}")
             ed.check(0 <= frames < 90, f"{name}: {frames} frames")
             if frames > 0:
                 ed.check("of 90 frames" in r.text and data.get("play_ended") is True, f"{name}: {r.text[:600]}")
