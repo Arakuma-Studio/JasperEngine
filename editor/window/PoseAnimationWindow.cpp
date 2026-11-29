@@ -2167,7 +2167,8 @@ void editor::PoseAnimationWindow::drawPoseTab(){
                           "- drag a hand or foot sphere: the limb bends (IK); feet snap to the floor\n"
                           "- drag the hips cube: grounded poses keep their feet planted\n"
                           "- click a joint dot: rings to rotate it (red L, green U, blue F, white: about the view)\n"
-                          "- Shift: hands and feet stay on the horizontal plane\n"
+                          "- feet slide on the floor's plane; Shift lifts a foot (camera plane)\n"
+                          "- Shift: a hand or the hips stays on the horizontal plane\n"
                           "- Ctrl/Cmd: rings turn in 5 degree steps\n"
                           "- E: Global Edit, Escape: cancel it\n"
                           "- click empty space or another object: stop posing");

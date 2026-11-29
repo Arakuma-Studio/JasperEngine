@@ -235,7 +235,12 @@ TEST(PoseUiLogic, DeleteMirrorPasteMove){
     edit = poseui::mirrorPoses(data, {1}, 1);
     EXPECT_TRUE(edit.changed);
     EXPECT_EQ(edit.data.poses[1].body.angles, mirrorBodyPose(data.poses[1].body).angles);
-    EXPECT_EQ(edit.data.poses[1].name, "P1");   // in place: the name stays
+    EXPECT_EQ(edit.data.poses[1].name, "P1");   // no side in the name: it stays
+    // a side in the name swaps with the mirror image (#118), as Duplicate Mirrored does
+    PoseAnimationData sided = animationOf(2);
+    sided.poses[1].name = "Contact R";
+    edit = poseui::mirrorPoses(sided, {1}, 1);
+    EXPECT_EQ(edit.data.poses[1].name, "Contact L");
     // a neutral pose mirrors to itself: nothing to write
     EXPECT_FALSE(poseui::mirrorPoses(animationOf(1), {0}, 0).changed);
 

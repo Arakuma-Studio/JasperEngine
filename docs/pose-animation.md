@@ -30,8 +30,9 @@ and `render_pose_animation` (see [docs/mcp/guide/pose-animation.md](mcp/guide/po
 3. **Pose with the handles.** While the window has a pose selected, the Scene view shows handles
    on the character: drag a **hand** or a **foot** sphere and the arm or leg bends to follow (IK),
    drag the yellow **hips** cube to lower or shift the body while the feet stay planted, click a
-   joint dot to get **rotation rings** for it. Hold Shift to keep a hand or foot on a horizontal
-   plane, Ctrl/Cmd to rotate rings in 5 degree steps. The character stays on the floor by itself
+   joint dot to get **rotation rings** for it. A foot slides on the floor's plane (it keeps its
+   height); hold Shift to lift it (it then moves in the view's plane). Hold Shift to keep a hand or
+   the hips on a horizontal plane, Ctrl/Cmd to rotate rings in 5 degree steps. The character stays on the floor by itself
    while a pose is **Grounded**. Every drag is one undo step.
    You can also type angles: the Pose tab's **Joint angles** section has every joint in degrees,
    with its limits.
@@ -104,7 +105,8 @@ rebinds them, and Help > Keyboard Shortcuts lists them ([docs/editor/keyboard-sh
 | E | Global Edit | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Y | undo, redo |
 
 Undo and redo follow the order of your pose edits while the window or a posing Scene view has
-focus. The strip's right-click menu has the rest: Duplicate at End, Mirror (L <-> R), Copy and
+focus. Mirror (`M`) also swaps L and R in the pose's name, like Duplicate Mirrored. The strip's
+right-click menu has the rest: Duplicate at End, Mirror (L <-> R), Copy and
 Paste Pose (paste keeps the target's name, hold and transition), Reset to Neutral, Rename.
 
 ## Templates
@@ -144,6 +146,11 @@ The built-in templates:
 
 The locomotion templates walk and run in place: move the GameObject in your script (or bake and
 use root motion of your own) to travel.
+
+`jasperengine-editor check --project <dir> --pose-templates` checks the templates without a rig
+or the unit tests: the built-ins of that editor and the project's `pose-templates/` files. A file
+that does not parse or has no template object is an error; parse warnings, joint limits off,
+angles outside the joint limits and a grounded pose with a leftover lift are warnings.
 
 ## How poses are stored: joint angles
 

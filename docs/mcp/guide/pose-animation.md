@@ -108,7 +108,7 @@ last pose back to the first. `length` = all holds + all transitions; a one-pose 
 | `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
 | `delete_pose` | `index` (the last pose cannot be deleted) |
 | `move_pose` | `index`, `to` |
-| `mirror_pose` | `index`, `as_new` (true: a mirrored copy inserted after it), `name`. Exact: mirroring twice gives the pose back |
+| `mirror_pose` | `index`, `as_new` (true: a mirrored copy inserted after it), `name` (default: L and R swapped, `Contact R` -> `Contact L`). Exact: mirroring twice gives the pose back |
 | `set_settings` | any of `loop`, `frame_rate` (12..120), `transition`, `step_rate`, `overlap`, `looseness`, `weights {spine, head, arms, legs}`, `humanize {...}` (partial objects), `clear_custom` (true: every pose uses the animation's transition again) |
 | `apply_preset` | `name`: one of the feel presets below; `clear_custom` as in `set_settings` |
 | `auto_timing` | holds and transition durations from how far each pose moves (bigger moves get longer snaps); the total length stays |
@@ -189,7 +189,8 @@ foot under the body or lean the torso over it; `offset` moves the feet too), not
 
 People pose in the Scene view while the Pose Animation window poses a character: hand and foot
 spheres drag the limb (IK, feet snap to the floor), the hips cube moves the body with the feet
-planted, joint dots show rotation rings that stop at the joint limits (Shift: horizontal drag,
+planted, joint dots show rotation rings that stop at the joint limits (feet slide on the floor's plane,
+Shift lifts them; Shift keeps a hand horizontal,
 Ctrl/Cmd: 5 degree ring steps, E: Global Edit). The floor disc shows contact rings and the centre
 of mass; ghosts show the previous/next pose. Each drag is one project undo step, like your edits.
 

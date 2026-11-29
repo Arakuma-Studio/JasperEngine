@@ -33,6 +33,7 @@
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
 #include "pose/PoseTemplates.h"
+#include "pose/PoseUiLogic.h"
 #include "pose/PoseSampler.h"
 #include "pose/PoseTween.h"
 #include "pose/PoseAnimationIO.h"
@@ -1021,13 +1022,15 @@ bool mirrorPose(EditState& state, const Json& op, const std::string& path, std::
             error = path + ": an animation has at most " + std::to_string(MAX_POSES) + " poses";
             return false;
         }
-        key.name = op.contains("name") ? op["name"].get<std::string>() : key.name + " (mirrored)";
+        const std::string swapped = poseui::mirrorPoseName(key.name);
+        key.name = op.contains("name") ? op["name"].get<std::string>() : (swapped != key.name ? swapped : key.name + " (mirrored)");
         at = static_cast<size_t>(index + 1);
         poses.insert(poses.begin() + at, key);
         state.touched.insert(state.touched.begin() + at, PoseMark(TOUCHED | ANGLES_SET));
         state.changes.push_back("mirror_pose " + std::to_string(index) + ": mirrored copy \"" + key.name + "\" at " + std::to_string(at));
     } else {
-        if (op.contains("name")) key.name = op["name"].get<std::string>();
+        // the mirror image's name swaps L and R ("Contact R" -> "Contact L"), as in the Pose window
+        key.name = op.contains("name") ? op["name"].get<std::string>() : poseui::mirrorPoseName(key.name);
         poses[at] = key;
         state.touched[at] |= TOUCHED | ANGLES_SET;
         state.changes.push_back("mirror_pose " + std::to_string(index) + " \"" + key.name + "\": mirrored in place");
