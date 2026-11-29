@@ -189,5 +189,104 @@ class Branch(unittest.TestCase):
                         sys.stderr = saved
 
 
+
+class EngineLibsOverride(unittest.TestCase):
+    """docs/specs/S102-prebuilt-engine-library.md R17, AC10: the flag that makes a pull request's MCP compile tests
+    link the last nightly's engine library archives is set only for a change outside engine/ and the toolchain
+    files, and only once the gate file the nightly writes reads GATE_NIGHTLIES clean nightlies in a row."""
+
+    def gate(self, clean):
+        return {"clean": clean, "history": []}
+
+    def test_only_a_change_outside_the_engine_and_the_toolchain(self):
+        ten = self.gate(pi.GATE_NIGHTLIES)
+        for event in ("pull_request", "merge_group"):
+            on, why = pi.engine_libs_override(event, ["editor/window/Inspector.cpp", "tools/mcp/tests/test_hub.py"], ten)
+            self.assertTrue(on, why)
+            for f in ("engine/core/Scene.cpp", "engine/cmake/JasperLinuxClang.cmake", "tools/toolchains/linux-clang.json",
+                      "docker/linux.Dockerfile"):
+                on, why = pi.engine_libs_override(event, ["editor/App.cpp", f], ten)
+                self.assertFalse(on, f)
+                self.assertIn(f, why)
+            self.assertFalse(pi.engine_libs_override(event, None, ten)[0])
+        # never a push, an advisory, full or nightly run (the nightly links its own release's)
+        for event in ("push", "advisory", "full", "nightly", "workflow_dispatch"):
+            self.assertFalse(pi.engine_libs_override(event, ["editor/App.cpp"], ten)[0], event)
+
+    def test_only_after_ten_clean_nightlies(self):
+        for clean, on in ((0, False), (9, False), (10, True), (11, True)):
+            got, why = pi.engine_libs_override("pull_request", ["editor/App.cpp"], self.gate(clean))
+            self.assertEqual(got, on, (clean, why))
+        # no gate file, or a garbled one: a count of 0
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "gate.json"
+            for text in ("", "[]", '{"clean": "10"}', '{"clean": -3}', '{"clean": true}'):
+                bad.write_text(text)
+                self.assertEqual(pi.read_gate(bad)["clean"], 0, text)
+            self.assertEqual(pi.read_gate(Path(d) / "missing.json")["clean"], 0)
+            self.assertEqual(pi.read_gate(None)["clean"], 0)
+
+    def test_the_plan_carries_it_to_the_mcp_lane(self):
+        import plan_lanes as pl
+        with tempfile.TemporaryDirectory() as d:
+            gate = Path(d) / "gate.json"
+            gate.write_text(json.dumps({"clean": 12, "history": []}))
+            runs = {"lanes": {"mcp": {"run": True, "why": "x"}}}
+            self.assertTrue(pl.engine_libs_override("pull_request", {"files": ["editor/App.cpp"]}, runs, gate)["on"])
+            self.assertFalse(pl.engine_libs_override("pull_request", {"files": ["engine/a.cpp"]}, runs, gate)["on"])
+            self.assertFalse(pl.engine_libs_override("pull_request", {"files": ["editor/App.cpp"]}, runs, None)["on"])
+            idle = {"lanes": {"mcp": {"run": False, "why": "x"}}}
+            self.assertFalse(pl.engine_libs_override("pull_request", {"files": ["editor/App.cpp"]}, idle, gate)["on"])
+
+    def test_the_nightly_counts_clean_nightlies_and_a_failure_starts_again(self):
+        jobs = ["prebuilt-enginelib-linux", "prebuilt-enginelib-windows"]
+        files = ["test_hub.py", "test_lifecycle_export.py"]
+        ok = {"prebuilt-enginelib-linux": {"result": "success"}, "prebuilt-enginelib-windows": "success", "mcp": "failure"}
+        mcp_reports = {"mcp-3": {"failures": [{"title": "test_voxels.py::test_x failed"}]}}
+        verdict, why = pi.gate_verdict(ok, mcp_reports, jobs, "mcp", files)
+        self.assertTrue(verdict, why)
+        gate = pi.next_gate(self.gate(9), verdict, why, "1", "a" * 40)
+        self.assertEqual((gate["clean"], gate["history"][-1]["verdict"]), (10, "clean"))
+        # an archive-path job red, cancelled or missing, or a file linking the archives failing: back to 0
+        for needs, reports in (({**ok, "prebuilt-enginelib-windows": "failure"}, {}),
+                               ({**ok, "prebuilt-enginelib-linux": "cancelled"}, {}),
+                               ({"prebuilt-enginelib-linux": "success", "mcp": "success"}, {}),
+                               ({**ok, "mcp": "cancelled"}, {}),
+                               (ok, {"mcp-1": {"failures": [{"title": "test_lifecycle_export.py::test_play failed"}]}})):
+            verdict, why = pi.gate_verdict(needs, reports, jobs, "mcp", files)
+            self.assertIs(verdict, False, (needs, reports))
+            self.assertEqual(pi.next_gate(gate, verdict, why, "2", "b" * 40)["clean"], 0)
+        # no release that night: nothing built, the count stands
+        verdict, why = pi.gate_verdict({j: "skipped" for j in jobs} | {"mcp": "success"}, {}, jobs, "mcp", files)
+        self.assertIsNone(verdict)
+        self.assertEqual(pi.next_gate(gate, verdict, why, "3", "c" * 40)["clean"], 10)
+        # the history keeps the newest GATE_HISTORY nights
+        for i in range(pi.GATE_HISTORY + 5):
+            gate = pi.next_gate(gate, True, "x", str(i), "d" * 40)
+        self.assertEqual(len(gate["history"]), pi.GATE_HISTORY)
+
+    def test_the_files_linking_the_archives_are_ac8_s(self):
+        # every compile test but the three that check the compile path itself (harness.compile_env(..., local=True))
+        files = pi.archive_mcp_files(HERE.parent / "mcp" / "tests")
+        self.assertEqual(files, ["test_audio_module_compile.py", "test_html_ui_effects_export.py", "test_hub.py",
+                                 "test_lifecycle_export.py", "test_localization_export.py"])
+
+    def test_the_command_writes_the_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            needs = d / "needs.json"
+            needs.write_text(json.dumps({"prebuilt-enginelib-linux": {"result": "success"}, "mcp": {"result": "success"}}))
+            previous = d / "previous.json"
+            previous.write_text(json.dumps({"clean": 4, "history": []}))
+            out = d / "gate.json"
+            with redirect_stdout(io.StringIO()) as printed:
+                code = pi.main(["enginelib-gate", "--previous", str(previous), "--needs", str(needs), "--reports", str(d / "none"),
+                                "--jobs", "prebuilt-enginelib-linux", "--run", "9", "--commit", "e" * 40, "--out", str(out)])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out.read_text())["clean"], 5)
+            self.assertIn("5 clean nightlies in a row", printed.getvalue())
+            # and publish stores it as a plan input that fetch gives back
+            self.assertIn("enginelib-gate", pi.SETS)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
