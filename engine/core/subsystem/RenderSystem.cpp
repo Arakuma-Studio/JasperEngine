@@ -19053,9 +19053,10 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     CameraComponent& mainCamera = scene->getComponent<CameraComponent>(mainCameraEntity);
     Transform& mainCameraTransform = scene->getComponent<Transform>(mainCameraEntity);
     const bool batchSort = sortsByDistance(mainCamera);
+    // (the frame's batched draws are placed on cells around it; every frame: its world position
+    // may follow the frame its view changed in)
+    updateBatchCellAnchor(mainCameraTransform.worldPosition);
     if (viewMoved){
-        // (the frame's batched draws are placed on cells around it)
-        updateBatchCellAnchor(mainCameraTransform.worldPosition);
         fadeEyePosition = mainCameraTransform.worldPosition;
         if (!pixelPerfectDrives.empty())
             refreshPixelPerfectCameras();

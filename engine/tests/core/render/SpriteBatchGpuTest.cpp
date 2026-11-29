@@ -501,6 +501,7 @@ TEST_F(SpriteBatchGpu, APerspectiveCameraAlongZReordersInOnePlane){
     camera.setType(CameraType::CAMERA_PERSPECTIVE);
     camera.setPosition(128.0f, 128.0f, 300.0f);
     camera.setTarget(128.0f, 128.0f, 0.0f);
+    camera.setFarClip(1000.0f);
     camera.setDepthTest(false);
     camera.setTransparentSort(false);
     camera.activate();
@@ -528,11 +529,12 @@ TEST_F(SpriteBatchGpu, APerspectiveCameraAlongZReordersInOnePlane){
 
 namespace {
 
-    // the pixels of a frame that are near white (a Text's faces over a dark view)
+    // the pixels of a frame a Text's white faces cover: green, which neither the dark view nor the
+    // red outline has (an antialiased edge keeps its green over either)
     size_t batchWhitePixels(const std::vector<uint8_t>& rgba){
         size_t count = 0;
         for (size_t i = 0; i + 3 < rgba.size(); i += 4){
-            if (rgba[i] > 220 && rgba[i + 1] > 220 && rgba[i + 2] > 220)
+            if (rgba[i + 1] > 128)
                 count++;
         }
         return count;

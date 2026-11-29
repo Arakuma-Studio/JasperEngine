@@ -615,7 +615,7 @@ TEST_F(RenderQueueGpu, RenderOnTopKeepsSelfOcclusion){
     EXPECT_GT(centre.g, 200) << "its farther quad covers its nearer one: no self-occlusion";
     const DrawPixel rim = at(Vector3(0.6f, 0.0f, 0.0f));
     EXPECT_GT(rim.b, 200) << "its farther quad, outside the nearer one";
-    EXPECT_GT(at(Vector3(3.0f, 2.0f, 0.0f)).r, 200) << "the wall elsewhere";
+    EXPECT_GT(at(Vector3(0.7f, 2.0f, 0.0f)).r, 200) << "the wall past the item";
 
     // the clip-space remap: in order, inside the front share of the depth range
     const Matrix4 mvp = scene.getComponent<CameraComponent>(scene.getCamera()).viewProjectionMatrix;
