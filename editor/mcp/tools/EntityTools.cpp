@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -179,10 +180,12 @@ const std::vector<EntityKind>& entityKinds() {
         {"bare", EntityCreationType::EMPTY, "GameObject"},
         {"cube", EntityCreationType::BOX, "Cube"},
         {"plane", EntityCreationType::PLANE, "Plane"},
+        {"quad", EntityCreationType::QUAD, "Quad"},
         {"wall", EntityCreationType::WALL, "Wall"},
         {"mirror", EntityCreationType::MIRROR, "Mirror"},
         {"sphere", EntityCreationType::SPHERE, "Sphere"},
         {"cylinder", EntityCreationType::CYLINDER, "Cylinder"},
+        {"cone", EntityCreationType::CONE, "Cone"},
         {"capsule", EntityCreationType::CAPSULE, "Capsule"},
         {"torus", EntityCreationType::TORUS, "Torus"},
         {"model", EntityCreationType::MODEL, "Model"},
@@ -261,7 +264,7 @@ const EntityKind* findKind(const std::string& given) {
         {"light2d", "light_2d"}, {"point_light_2d", "light_2d"}, {"rigidbody_2d", "rigidbody2d"},
         {"rigidbody3d", "rigidbody"}, {"joint", "joint3d"}, {"joint_2d", "joint2d"}, {"progress_bar", "progressbar"},
         {"sun", "directional_light"}, {"audio", "audio_source"}, {"ui_image", "image"}, {"ui_text", "text"},
-        {"label", "text"}, {"quad", "plane"}, {"uidocument", "ui_document"}, {"html", "ui_document"},
+        {"label", "text"}, {"uidocument", "ui_document"}, {"html", "ui_document"},
         {"fluid", "fluid_simulation"}, {"line", "line_renderer"}, {"trail", "trail_renderer"}, {"video", "video_player"},
         {"videoplayer", "video_player"}, {"video_camera_background", "video_background"}
     };
@@ -549,6 +552,31 @@ void createEntityRun(const CallPtr& call, bool waited) {
             return;
         }
     }
+    // a generator that rebuilds a scene gives each GameObject the id it had: the file and the ids
+    // it wrote elsewhere stay the same
+    Entity fixedId = NULL_ENTITY;
+    if (args.contains("id") && !args["id"].is_null()) {
+        const Json& id = args["id"];
+        const long long first = static_cast<long long>(EntityManager::firstUserEntity());
+        const long long last = static_cast<long long>(std::numeric_limits<Entity>::max());
+        if (!id.is_number_integer() || id.get<long long>() < first || id.get<long long>() > last) {
+            call->fail("id must be an integer from " + std::to_string(first) + " to " + std::to_string(last) +
+                       " (lower ids are the engine's).");
+            return;
+        }
+        if (kind->type == EntityCreationType::LATTICE) {
+            call->fail("id is not for type lattice (the editor fits and binds it as several steps): create it without id.");
+            return;
+        }
+        fixedId = static_cast<Entity>(id.get<long long>());
+        if (scene->scene->isEntityCreated(fixedId)) {
+            const bool tracked = std::find(scene->entities.begin(), scene->entities.end(), fixedId) != scene->entities.end();
+            call->fail("id " + std::to_string(fixedId) + " is taken in this scene" +
+                       (tracked ? " by " + McpRefs::entityPath(scene, fixedId) : std::string(" (by the editor)")) +
+                       ": delete that GameObject first (delete_entities), or pass another id.");
+            return;
+        }
+    }
     std::string modelStored;
     if (args.contains("model") && args["model"].is_string() && !args["model"].get<std::string>().empty()) {
         if (kind->type != EntityCreationType::MODEL) {
@@ -669,10 +697,11 @@ void createEntityRun(const CallPtr& call, bool waited) {
         }
     } else {
         stepCount++;
-        steps->addStep([project, sceneId, name, kind, parent, created, select](std::string& why) -> Command* {
+        steps->addStep([project, sceneId, name, kind, parent, created, select, fixedId](std::string& why) -> Command* {
             auto* cmd = parent != NULL_ENTITY ? new CreateEntityCmd(project, sceneId, name, kind->type, parent)
                                               : new CreateEntityCmd(project, sceneId, name, kind->type);
             cmd->setQuiet(!select);
+            if (fixedId != NULL_ENTITY) cmd->setEntity(fixedId);
             // the id is known once it ran: the next steps read it through `created`
             struct Capture : public Command {
                 CreateEntityCmd* inner;
@@ -859,7 +888,8 @@ void duplicateEntitiesTool(const CallPtr& call) {
     }
     SceneProject* current = project->getScene(sceneId);
     Json created = Json::array();
-    for (Entity entity : cmd->getCreatedEntities()) created.push_back(McpRefs::entityJson(current, entity));
+    // the copies, not their children: a copy's descendants are its own (as paste_entities answers)
+    for (Entity entity : cmd->getCreatedRoots()) created.push_back(McpRefs::entityJson(current, entity));
     std::string text = "Duplicated " + std::to_string(entities.size()) + " GameObject(s) (one undo step); the copies are selected.";
     Json data = {{"scene_id", sceneId}, {"created", created}};
     // copies of a plain GameObject are independent: an object placed several times is a Prefab
@@ -1290,11 +1320,9 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name (default: Unity name), local transform, "
-            "components, values ({component: "
-            "{property: value}} or set_properties changes). empty: Transform only; bare: "
-            "no components (root only); model: a project .gltf/.glb/.obj/.fbx; lattice: fitted, bound to "
-            "targets; *_tween/*_tracks: animation actions.";
+            "GameObject > Create: parent, name (default: Unity's), local transform, components, values ({component: "
+            "{property: value}} or set_properties changes). empty: Transform only; bare: no components; model: a "
+            "model file; lattice: bound to targets. id: kept across rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},
@@ -1308,7 +1336,8 @@ void registerEntityTools(McpRegistry& registry) {
             {"components", {{"type", {"string", "array"}}, {"items", {{"type", "string"}}}}},
             {"values", anyObject("")},
             {"changes", array(anyObject(""), "")},
-            {"select", withDefault(boolean(""), true)}
+            {"select", withDefault(boolean(""), true)},
+            {"id", integer("")}
         });
         tool.handler = createEntityTool;
         registry.addTool(std::move(tool));

@@ -158,6 +158,7 @@ bool editor::DuplicateEntityCmd::execute(){
             selection.push_back(duplicated);
     }
     project->replaceSelectedEntities(sceneId, selection);
+    createdRoots = selection;
 
     // Each duplicate right after its source in the tracked list (dropped when the source
     // is not in it), in one pass

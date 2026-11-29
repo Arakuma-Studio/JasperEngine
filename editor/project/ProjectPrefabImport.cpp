@@ -16,6 +16,7 @@
 #include "command/type/DeleteEntityCmd.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
+#include "util/ScriptPropertyCache.h"
 #include "util/YamlNumbers.h"
 #include "component/MeshComponent.h"
 #include "Catalog.h"
@@ -766,6 +767,12 @@ bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Pref
         prefab.loadReport = std::move(loadReport);
         logLoadReport(prefab.loadReport);
         resolveRegistryPrefabRefs(prefab.registry.get());
+        // the fields its scripts declare now, as a scene opened (its instances are made from it):
+        // not an edit of the prefab, written with its next save
+        {
+            ScriptPropertyCache scriptCache;
+            updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", &scriptCache);
+        }
         // its linked .material files as they are now, not the copies the file embeds (S98 REQ-29),
         // unless the file is older than that and keeps its copies
         if (prefab.followMaterialFiles) {

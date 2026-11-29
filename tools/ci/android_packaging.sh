@@ -57,7 +57,6 @@ make_project() {
         echo '  architectures:'
         echo '    armeabi-v7a: false'
         echo '    arm64-v8a: false'
-        echo '    x86: false'
         echo '    x86_64: true'
         printf '%s\n' "$@"
     } >> "$OUT/$name/project.yaml"
