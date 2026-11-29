@@ -841,8 +841,8 @@ android)
         PROJECT_ENV="JASPERENGINE_PROJECT_ROOT=/src/tools/test-projects/$ANDROID_PROJECT"
     fi
     if [[ -n "${ANDROID_ABIS:-}" ]]; then
-        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86|x86_64)(,(arm64-v8a|armeabi-v7a|x86|x86_64))*$ ]] \
-            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
+        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86_64)(,(arm64-v8a|armeabi-v7a|x86_64))*$ ]] \
+            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
         # app/build.gradle builds only these
         PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_ABIS=$ANDROID_ABIS"
     fi

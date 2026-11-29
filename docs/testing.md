@@ -417,7 +417,7 @@ tools/android-emulator-test.sh build/android-render-gate/app-debug.apk \
     --scene lit3d --scene ui2d --scene htmlui --scene htmlui-u27 --scene titleart --golden tools/test-projects/render-gate/golden
 ```
 
-`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a quarter of the build).
+`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a third of the build).
 
 #### The emulator's GPU
 
