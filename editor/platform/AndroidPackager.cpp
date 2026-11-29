@@ -290,6 +290,12 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
         replaceAll(manifest, "android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"true\"");
     // a Development Build's package lets `adb shell run-as` into its files (Patch And Run)
     replaceAll(manifest, "{{DEBUGGABLE}}", package.debug ? "\n        android:debuggable=\"true\"" : "");
+    // a game: Android 16 (target API 36) ignores the orientation lock and resizability of other
+    // apps on large screens (sw600dp), and Android 17 drops their opt-out. Written here, not in the
+    // template, so a runtime of an older editor gets it too
+    const size_t application = manifest.find("<application");
+    if (application != std::string::npos && manifest.find("android:appCategory") == std::string::npos)
+        manifest.insert(application + std::string("<application").size(), "\n        android:appCategory=\"game\"");
     return true;
 }
 

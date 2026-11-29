@@ -158,6 +158,23 @@ TEST(AndroidTemplate, PinsTheImagesNdkAndCMake) {
     EXPECT_NE(docker.find("\"ndk;${ANDROID_NDK}\" \"cmake;${ANDROID_CMAKE}\""), std::string::npos) << docker;
 }
 
+// a source export's manifest declares a game, so Android 16 keeps its orientation lock on large
+// screens (red before: no appCategory); the template's own manifest says the same
+TEST(AndroidTemplate, ManifestDeclaresAGame) {
+    TestTempDir dir("android-template-category");
+    auto project = androidTemplateProjectIn(dir / "game");
+    std::string error;
+    ASSERT_FALSE(exportGradle(*project, dir / "export", error).empty()) << error;
+    const std::string manifest = TestTempDir::read(dir / "export" / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+    const size_t application = manifest.find("<application");
+    const size_t category = manifest.find("android:appCategory=\"game\"");
+    ASSERT_NE(category, std::string::npos) << manifest;
+    EXPECT_GT(category, application);
+    EXPECT_LT(category, manifest.find('>', application)) << manifest;
+    const std::string base = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(base.find("android:appCategory=\"game\""), std::string::npos) << base;
+}
+
 // F2 (brought into scope): an App Bundle's content is the install-time asset pack game_content
 TEST(AndroidTemplate, BundlesCarryTheInstallTimeAssetPack) {
     const std::string settings = TestTempDir::read(workspace / "settings.gradle");
