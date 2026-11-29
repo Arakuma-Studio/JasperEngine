@@ -1007,13 +1007,18 @@ GCC 11's TSan (the Linux image) does not intercept `pthread_cond_clockwait` or
 (`std::condition_variable::wait_for`, `wait_until` on `steady_clock`, `std::timed_mutex::try_lock_for`):
 it misses the unlock inside the wait, reports double locks there, and, since a `std::mutex` never
 tells TSan it is gone, breaks the next mutex at its address (reports of races under a mutex both sides
-hold). So a GCC TSan build on Linux links `engine/cmake/TsanClockWaits.c` into every executable and
-shared library (`JasperSanitizers.cmake` compiles it at configure time and adds it to the link
-options): its definitions of both come before libc's and call the intercepted
-`pthread_cond_timedwait` and `pthread_mutex_timedlock` with the deadline on the realtime clock.
-`TsanClockWaits.*` fails under TSan without it. Engine and editor code waits as it would anywhere;
-`jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the `try_lock` loops of `Logger.cpp`
-(`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`) predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
+hold). Nor does it intercept `__longjmp_chk`, which `longjmp`, `_longjmp` and `siglongjmp` compile to
+under `_FORTIFY_SOURCE` (Ubuntu's GCC defines it from `-O1`): it never unwinds its shadow stack on a
+jump, so every Lua error and coroutine yield grew the stacks it records (`CoroutineTest`'s 10,000
+suspended coroutines held 15 GB) until the shadow stack ran past its end (a SEGV inside TSan), and a
+handler left by `siglongjmp` (`CrashGuard`) stayed "inside a signal". So a GCC TSan build on Linux links
+`engine/cmake/TsanInterceptors.c` into every executable and shared library (`JasperSanitizers.cmake`
+compiles it at configure time and adds it to the link options): its definitions come before libc's and
+call the intercepted `pthread_cond_timedwait`, `pthread_mutex_timedlock` (the deadline on the realtime
+clock) and `longjmp`. `TsanInterceptors.*` fails under TSan without it. Engine and editor code waits
+and jumps as it would anywhere; `jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the
+`try_lock` loops of `Logger.cpp` (`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`)
+predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
 with `halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
 in wall clock is printed under a sanitizer, never enforced there: `perfSlack()`, or the build's
 `JASPERENGINE_SANITIZE_*` where a test's own limit is unconditional.
