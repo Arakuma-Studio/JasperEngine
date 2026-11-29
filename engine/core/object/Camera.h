@@ -38,6 +38,7 @@ namespace jasperengine{
         void activate();
 
         void setOrtho(float left, float right, float bottom, float top, float nearValue, float farValue);
+        // yfov: the vertical field of view in the default angle unit (degrees unless changed)
         void setPerspective(float yfov, float aspect, float nearValue, float farValue);
 
         void setAutoResize(bool autoResize);
@@ -69,6 +70,8 @@ namespace jasperengine{
         void setAspect(float aspect);
         float getAspect() const;
 
+        // the vertical field of view in the default angle unit (degrees unless changed); the
+        // component, the Inspector and MCP's camera.yfov hold radians
         void setYFov(float yfov);
         float getYFov() const;
 
