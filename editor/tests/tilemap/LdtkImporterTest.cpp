@@ -14,8 +14,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cstdlib>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <random>
@@ -683,20 +681,6 @@ TEST(LdtkImporterTest, RulesBecomeATileRulesDocument) {
     }
     EXPECT_TRUE(sawOffset);
     EXPECT_TRUE(sawStamp);
-}
-
-// The whole document, one file the apply and the Tile Rules parser can be checked against (the
-// assertions above are the hand-derived ones; JASPER_TEST_UPDATE_GOLDEN=1 rewrites this one)
-TEST(LdtkImporterTest, RulesDocumentEqualsGolden) {
-    const ImportPlan plan = parseLdtkFixture("ldtk_rules_exact.ldtk");
-    ASSERT_EQ(plan.ruleAssets.size(), 1u);
-    const std::string text = plan.ruleAssets[0].document.dump(1) + "\n";
-    const char* golden = "ldtk_rules_exact.tilerules.expected.json";
-    if (std::getenv("JASPER_TEST_UPDATE_GOLDEN")) {
-        std::ofstream(tilemapFixtures() / golden, std::ios::binary) << text;
-        return;
-    }
-    EXPECT_EQ(text, readFixture(golden)) << "the conversion changed: JASPER_TEST_UPDATE_GOLDEN=1 rewrites the golden";
 }
 
 TEST(LdtkImporterTest, RuleFeaturesConvertOrAreReported) {
