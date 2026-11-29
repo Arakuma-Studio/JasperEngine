@@ -29,6 +29,9 @@ public:
 	/// @note Modifying the ink overflow rectangle affects the rendering of all filters active on the current element.
 	/// @note Only affects the 'filter' property, not 'backdrop-filter'.
 	virtual void ExtendInkOverflow(Element* element, Rectanglef& overflow) const;
+
+	/// Fork (#268): a filter that only multiplies the colour channels by a factor (brightness()) returns true and the factor.
+	virtual bool GetColourScale(float& scale) const;
 };
 
 /**

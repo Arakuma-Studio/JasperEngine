@@ -45,6 +45,16 @@ public:
 		return !background_dirty && !border_dirty;
 	}
 	const char* GetPaintReason() const { return paint_reason; }
+	// Fork (#268): whether the background images are drawn without layers of their own (ElementBackgroundLayers::
+	// PaintsWithoutLayers): true without any.
+	bool ImagesPaintWithoutLayers(Element* element);
+
+	// Fork (S16-F1): why the element's boxes cannot be primitives (nullptr: they can).
+	static const char* GetPrimitiveObstacle(Element* element, const Array<ColourbPremultiplied, 4>& border_colors, float opacity,
+		bool has_box_shadow);
+	// Fork (#273): whether the element paints a background colour and a border, drawn as one primitive box per box of the
+	// element, which takes a group opacity of its own (BoxPrimitive::opacity): no box shadow, decorator or background image.
+	static bool IsGroupBox(Element* element);
 
 private:
 	// BoxShadowInset (fork, S93 R24): the inset shadows of an element with background images or decorators, drawn
@@ -71,9 +81,6 @@ private:
 	static ClipShape ComputeClipShape(Element* element, BoxArea clip_area);
 	// Renders the background's geometry, or its primitives.
 	static void RenderBackground(RenderManager& render_manager, const Background& background, Vector2f offset);
-	// Fork (S16-F1): why the element's boxes cannot be primitives (nullptr: they can).
-	const char* GetPrimitiveObstacle(Element* element, const Array<ColourbPremultiplied, 4>& border_colors, float opacity, bool has_box_shadow);
-
 	Background* GetBackground(BackgroundType type);
 	Background& GetOrCreateBackground(BackgroundType type);
 	void EraseBackground(BackgroundType type);

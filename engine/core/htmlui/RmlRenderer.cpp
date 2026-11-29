@@ -57,7 +57,7 @@ namespace {
     // empty pages and dedicated buffers kept for reuse; beyond it a free one is destroyed
     const size_t maximumFreeBytes = 16 * 1024 * 1024;
 
-    static_assert(sizeof(float) * (28 + 32) == 240, "u_fs_htmluiClip is 240 bytes");
+    static_assert(sizeof(float) * (28 + 32 + 8 + 4) == 288, "u_fs_htmluiClip is 288 bytes");
 
     // u_fs_htmluiGradient
     struct GradientParams {
@@ -3219,8 +3219,9 @@ void RmlRenderer::renderShaderNow(Rml::CompiledShaderHandle shaderHandle, Rml::C
     gradient.pv[2] = shader.v.x;
     gradient.pv[3] = shader.v.y;
     for (int i = 0; i < stops; i++){
+        // (#268) the colour scale on the premultiplied stops scales what they blend into
         for (int c = 0; c < 4; c++)
-            gradient.stopColors[i][c] = shader.stopColors[i][c];
+            gradient.stopColors[i][c] = shader.stopColors[i][c] * (c < 3 ? colourScale : 1.0f);
         gradient.stopPositions[i / 4][i % 4] = shader.stopPositions[i];
     }
 
@@ -3628,6 +3629,8 @@ void RmlRenderer::replayCommands(){
     maskVersion = 0;
     sharedMaskVersion = 0;
     activeClipScope = -1;
+    replayTransform = -1;
+    colourScale = 1.0f;
 
     // glyphs the recorded frame added to atlas pages, before anything draws
     updateAtlasTextures();
@@ -3677,6 +3680,10 @@ void RmlRenderer::replayCommand(const Command& c){
         break;
     case CommandType::TRANSFORM:
         transform = c.flag ? (projection * commandMatrices[(size_t)c.i[0]]) : projection;
+        replayTransform = c.flag ? c.i[0] : -1;
+        break;
+    case CommandType::COLOUR_SCALE:
+        colourScale = c.x;
         break;
     case CommandType::PUSH_LAYER: {
         // flag: a region layer (P7-F2), its frame in the rectangle pool
@@ -3763,6 +3770,7 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     sharedDsDiscarded = false;
     discardedRegionDs.clear();
     transformSet = false;
+    colourScale = 1.0f;
     frameNumber = SystemRender::getFrameCount();
     // the effects' per-frame state (phase 5; once per sokol frame) and what their draws read once
     htmlui::EffectRuntime::get().beginFrame();

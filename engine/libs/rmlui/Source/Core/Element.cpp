@@ -1009,7 +1009,8 @@ float Element::GetDrawOpacity() const
 }
 
 // An element with an opacity below 1 is drawn into a layer composited with its opacity (ElementEffects), unless it draws
-// one thing only: then its opacity is multiplied into that geometry, which gives the same pixels without a layer.
+// one thing only: then its opacity is multiplied into that geometry (or a primitive box's own opacity, fork #273), which
+// gives the same pixels without a layer.
 void Element::UpdateOpacityLeaf()
 {
 	const ComputedValues& computed = meta->computed_values;
@@ -1032,13 +1033,16 @@ void Element::UpdateOpacityLeaf()
 			const auto visible_border = [&computed](float width, Colourb color) { return width > 0.f && color.alpha > 0; };
 			Vector2f dimensions;
 			float ratio = 0.f;
-			const int painted = int(computed.background_color().alpha > 0) +
-				int(visible_border(computed.border_top_width(), computed.border_top_color()) ||
-					visible_border(computed.border_right_width(), computed.border_right_color()) ||
-					visible_border(computed.border_bottom_width(), computed.border_bottom_color()) ||
-					visible_border(computed.border_left_width(), computed.border_left_color())) +
-				int(computed.has_box_shadow()) + int(computed.has_decorator()) + int(computed.outline_style() != Style::BorderStyle::None) +
-				int(has_text) + int(GetIntrinsicDimensions(dimensions, ratio));
+			const bool has_background = computed.background_color().alpha > 0;
+			const bool has_border = visible_border(computed.border_top_width(), computed.border_top_color()) ||
+				visible_border(computed.border_right_width(), computed.border_right_color()) ||
+				visible_border(computed.border_bottom_width(), computed.border_bottom_color()) ||
+				visible_border(computed.border_left_width(), computed.border_left_color());
+			// Fork (#273): a background colour and border drawn as one primitive box take the opacity over both
+			// (ElementBackgroundBorder::IsGroupBox): one thing
+			const bool one_box = has_background && has_border && ElementBackgroundBorder::IsGroupBox(this);
+			const int painted = int(has_background) + int(has_border && !one_box) + int(computed.has_box_shadow()) + int(computed.has_decorator()) +
+				int(computed.outline_style() != Style::BorderStyle::None) + int(has_text) + int(GetIntrinsicDimensions(dimensions, ratio));
 			leaf = (painted <= 1);
 		}
 	}

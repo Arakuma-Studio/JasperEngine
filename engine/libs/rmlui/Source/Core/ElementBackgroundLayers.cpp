@@ -646,6 +646,7 @@ void ElementBackgroundLayers::Generate(Element* element, const Rectanglef* canva
 				draw.clip_mask = MakeClipMask(*render_manager, clip_box, ElementBackgroundBorder::GetFeatherUnit(element));
 				draw.clip_rect = Rectanglef::FromPositionSize(clip_box.GetBorderOffset() + clip_box.GetFillOffset(), clip_box.GetFillSize());
 				draw.clip_box_index = box_index;
+				draw.clip_area = clip_area;
 			}
 			draws.push_back(std::move(draw));
 		}
@@ -845,7 +846,52 @@ bool ElementBackgroundLayers::GetClipShapes(Element* element, ClipMaskGeometryLi
 	return true;
 }
 
-void ElementBackgroundLayers::Render(Element* element, const Rectanglef* canvas, Element* area_element)
+bool ElementBackgroundLayers::ClipsToBox(Element* element, RenderManager& render_manager, const Draw& draw)
+{
+	return draw.clip_mask && draw.fade.empty() && !draw.decorator && !draw.shader && render_manager.SupportsPrimitives() && draw.clip_box_index == 0 &&
+		element->GetNumBoxes() == 1 && (draw.clip_area == BoxArea::Border || draw.clip_area == BoxArea::Padding || draw.clip_area == BoxArea::Content);
+}
+
+bool ElementBackgroundLayers::PaintsWithoutLayers(Element* element)
+{
+	Update(element, nullptr, nullptr);
+	RenderManager* render_manager = element->GetRenderManager();
+	for (const Draw& draw : draws)
+	{
+		if (draw.decorator || !draw.fade.empty() || (draw.clip_mask && (!render_manager || !ClipsToBox(element, *render_manager, draw))))
+			return false;
+	}
+	return true;
+}
+
+bool ElementBackgroundLayers::RenderClippedToBox(Element* element, RenderManager& render_manager, Draw& draw, Vector2f offset)
+{
+	if (!ClipsToBox(element, render_manager, draw))
+		return false;
+	ElementBackgroundBorder* background_border = element->GetElementBackgroundBorder();
+	Geometry* geometry = background_border->GetClipGeometry(element, draw.clip_area);
+	if (!geometry || !*geometry)
+		return false;
+	// the clip box after the clips the element is drawn in, as GetClipShapes places it
+	const ClipMaskGeometryList previous = render_manager.GetState().clip_mask_list;
+	ClipMaskGeometryList masks = previous;
+	ClipMaskGeometry box{previous.empty() ? ClipMaskOperation::Set : ClipMaskOperation::Intersect, geometry,
+		element->GetAbsoluteOffset(BoxArea::Border).Round(), nullptr};
+	const TransformState* transform_state = element->GetTransformState();
+	box.transform = (transform_state ? transform_state->GetTransform() : nullptr);
+	box.has_shape = true;
+	box.shape = background_border->GetClipShape(element, draw.clip_area);
+	masks.push_back(box);
+	render_manager.SetClipMask(std::move(masks));
+	draw.geometry.Render(offset, draw.texture);
+	if (previous.empty())
+		render_manager.DisableClipMask();
+	else
+		render_manager.SetClipMask(previous);
+	return true;
+}
+
+void ElementBackgroundLayers::Update(Element* element, const Rectanglef* canvas, Element* area_element)
 {
 	if (!dirty && depends_on_offset)
 	{
@@ -859,6 +905,11 @@ void ElementBackgroundLayers::Render(Element* element, const Rectanglef* canvas,
 		Generate(element, canvas, area_element);
 		dirty = false;
 	}
+}
+
+void ElementBackgroundLayers::Render(Element* element, const Rectanglef* canvas, Element* area_element)
+{
+	Update(element, canvas, area_element);
 	if (draws.empty())
 		return;
 
@@ -894,8 +945,12 @@ void ElementBackgroundLayers::Render(Element* element, const Rectanglef* canvas,
 			render_manager->RenderPrimitives(draw.primitives, offset);
 			continue;
 		}
-		const bool masked = bool(draw.clip_mask);
 		const bool fade = !draw.fade.empty();
+		// Fork (#265): an image under its rounded clip box is clipped by the box's shape, as an overflow clip is, where the
+		// render interface clips such shapes in its shaders (it draws primitives): no masked layer
+		if (RenderClippedToBox(element, *render_manager, draw, offset))
+			continue;
+		const bool masked = bool(draw.clip_mask);
 		const Rectanglei mask_window = masked ? MaskWindow(draw) : Rectanglei::MakeInvalid();
 		if (masked)
 			render_manager->PushLayer(mask_window);

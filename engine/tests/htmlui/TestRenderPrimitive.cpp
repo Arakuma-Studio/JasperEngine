@@ -472,3 +472,106 @@ TEST(RenderPrimitive, GradientInstanceLayout){
     EXPECT_FLOAT_EQ(instance.e[0], 5.0f);
     EXPECT_EQ(instance.border[1][1], 0);
 }
+
+namespace {
+
+    int largestChannelDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b){
+        int largest = 0;
+        for (size_t i = 0; i < a.size() && i < b.size(); i++)
+            largest = std::max(largest, std::abs((int)a[i] - (int)b[i]));
+        return a.size() == b.size() ? largest : 255;
+    }
+
+}
+
+// #273: opacity on a leaf that paints a background colour and a border (round or square, the border
+// opaque or not) is the box's own opacity, no group layer: the layer's pixels (the same leaves given
+// an empty child, which makes them groups)
+TEST(RenderPrimitive, OpacityOnABorderedLeafNeedsNoLayer){
+    JASPER_REQUIRE_GPU();
+    FrameReuseMode replayed(false);
+    LayerCacheOff cacheOff;
+    const std::string css = ".dot { position: absolute; top: 30px; width: 18px; height: 18px; border-radius: 12px; background-color: #ffc93c;"
+                            " border: 3px solid #1e0e25; opacity: 0.6; }"
+                            ".sq { position: absolute; left: 120px; top: 20px; width: 90px; height: 60px; background-color: #3060c0;"
+                            " border: 6px solid #f0f0f080; border-radius: 12px; opacity: 0.5; }"
+                            ".flat { position: absolute; left: 240px; top: 20px; width: 90px; height: 60px; background-color: #40c060;"
+                            " border-width: 2px 5px 8px 3px; border-style: solid; border-color: #f04040; opacity: 0.35; }"
+                            ".empty { width: 0px; height: 0px; }";
+    auto body = [](const char* inner){
+        const std::string child = inner;
+        return "<div class=\"dot\" style=\"left: 20px;\">" + child + "</div><div class=\"dot\" style=\"left: 60px;\">" + child +
+               "</div><div class=\"sq\">" + child + "</div><div class=\"flat\">" + child + "</div>";
+    };
+    for (int samples : {4, 1}){
+        const std::string label = std::to_string(samples) + " samples";
+        Frame leaves, groups;
+        ASSERT_TRUE(drawDocument(documentOf(css, body("")), samples, true, leaves)) << label;
+        ASSERT_TRUE(drawDocument(documentOf(css, body("<div class=\"empty\"/>")), samples, true, groups)) << label;
+        EXPECT_EQ(leaves.stats.layersPushed, 0u) << label;
+        EXPECT_EQ(leaves.stats.filtersApplied, 0u) << label;
+        EXPECT_EQ(leaves.stats.passes, 1u) << label;
+        EXPECT_GE(groups.stats.layersPushed, 4u) << label;
+        EXPECT_LE(largestChannelDifference(leaves.screen, groups.screen), 2) << label;
+    }
+}
+
+// #268: brightness() darkening an element without children (the default widgets' press tint on a
+// bordered, rounded box with gradients and a box shadow; a plain box; an image) scales the colour of
+// its draws, no filter layer: the layer's pixels (the same filter with a filter after it that
+// changes nothing but keeps the layer). A brightening one keeps the layer.
+TEST(RenderPrimitive, BrightnessPressTintNeedsNoLayer){
+    JASPER_REQUIRE_GPU();
+    FrameReuseMode replayed(false);
+    LayerCacheOff cacheOff;
+    const std::string boxes = ".btn { left: 20px; top: 20px; width: 160px; height: 60px; border-radius: 18px; border: 4px solid #000000;"
+                              " background-image: linear-gradient(to top, #1bb91e 8px, #1ec921 8px, #1ec921 9px, rgba(0, 0, 0, 0) 9px),"
+                              " linear-gradient(to bottom, #6af641 4px, #51f437 5px, #39ef2e 30px, #26eb26 60px);"
+                              " box-shadow: 0px 8px 0px 0px rgba(0, 0, 0, 0.2); }"
+                              ".plain { left: 240px; top: 20px; background-color: #e08040; }"
+                              ".pic { left: 20px; top: 130px; width: 96px; height: 64px; background-color: transparent;"
+                              " background-image: url(../common/checker.png); }";
+    auto document = [&](const char* filter){
+        return documentOf(boxes + " .box { filter: " + filter + "; }",
+                          "<div class=\"box btn\"/><div class=\"box plain\"/><div class=\"box pic\"/>");
+    };
+    for (int samples : {4, 1}){
+        const std::string label = std::to_string(samples) + " samples";
+        Frame folded, layered, brighter;
+        ASSERT_TRUE(drawDocument(document("brightness(0.784)"), samples, true, folded)) << label;
+        ASSERT_TRUE(drawDocument(document("brightness(0.784) contrast(1)"), samples, true, layered)) << label;
+        ASSERT_TRUE(drawDocument(document("brightness(1.3)"), samples, true, brighter)) << label;
+        EXPECT_EQ(folded.stats.layersPushed, 0u) << label;
+        EXPECT_EQ(folded.stats.filtersApplied, 0u) << label;
+        EXPECT_EQ(folded.stats.passes, 1u) << label;
+        EXPECT_GE(layered.stats.layersPushed, 3u) << label;
+        EXPECT_GE(brighter.stats.layersPushed, 3u) << label;
+        EXPECT_LE(largestChannelDifference(folded.screen, layered.screen), 2) << label;
+    }
+}
+
+// #265: an image background on a rounded box is clipped by the box's shape (an analytic clip), not a
+// masked layer: the mask layer's image but at the curves' edge pixels
+TEST(RenderPrimitive, RoundedImageNeedsNoMaskLayer){
+    JASPER_REQUIRE_GPU();
+    FrameReuseMode replayed(false);
+    LayerCacheOff cacheOff;
+    const std::string rml = documentOf(".pic { left: 20px; top: 20px; width: 120px; height: 90px; border-radius: 24px;"
+                                       " background-image: url(../common/checker.png); }"
+                                       ".framed { left: 200px; top: 20px; width: 120px; height: 90px; border-radius: 30px 8px;"
+                                       " border: 5px solid #f0f0f0; background-color: #203040; background-image: url(../common/checker.png);"
+                                       " background-repeat: no-repeat; background-size: 100% 100%; background-clip: padding-box; }",
+                                       "<div class=\"box pic\"/><div class=\"box framed\"/>");
+    for (int samples : {4, 1}){
+        const std::string label = std::to_string(samples) + " samples";
+        Frame clipped, masked;
+        ASSERT_TRUE(drawDocument(rml, samples, true, clipped)) << label;
+        ASSERT_TRUE(drawDocument(rml, samples, false, masked)) << label;
+        EXPECT_EQ(clipped.stats.layersPushed, 0u) << label;
+        EXPECT_EQ(clipped.stats.stencilDraws, 0u) << label;
+        EXPECT_GE(clipped.stats.analyticClips + clipped.stats.stencilClipsElided, 2u) << label;
+        EXPECT_EQ(clipped.stats.passes, 1u) << label;
+        EXPECT_GT(masked.stats.layersPushed, 0u) << label;
+        EXPECT_TRUE(similar(clipped.screen, masked.screen, label));
+    }
+}
