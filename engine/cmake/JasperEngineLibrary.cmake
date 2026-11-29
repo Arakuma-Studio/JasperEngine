@@ -591,7 +591,7 @@ function(jasperengine_enginelib_write_manifest)
     list(SORT variables)
     foreach(variable IN LISTS variables)
         get_property(type CACHE "${variable}" PROPERTY TYPE)
-        if(variable MATCHES "^(JASPERENGINE_|EMSCRIPTEN_THREAD_SUPPORT$|GRAPHIC_BACKEND$|CMAKE_BUILD_TYPE$|ANDROID_)" AND type MATCHES "^(BOOL|STRING)$"
+        if(variable MATCHES "^(JASPERENGINE_|EMSCRIPTEN_THREAD_SUPPORT$|GRAPHIC_BACKEND$|CMAKE_BUILD_TYPE$|ANDROID_)" AND type MATCHES "^(BOOL|STRING|UNINITIALIZED)$"
            AND NOT variable MATCHES "^JASPERENGINE_(PARALLEL_BUILD_JOBS|PREBUILT_ENGINE|EDITOR_VERSION)$")
             string(REPLACE "\\" "\\\\" value "$CACHE{${variable}}")
             string(REPLACE "\"" "\\\"" value "${value}")
