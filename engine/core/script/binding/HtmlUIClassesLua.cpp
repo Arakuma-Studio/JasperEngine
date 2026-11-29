@@ -158,6 +158,41 @@ namespace {
         guardMetatable(L, luabridge::detail::getConstRegistryKey<T>());
     }
 
+    // the same object at every read of the element: a read each frame makes no garbage
+    template<typename Proxy>
+    int pushElementProxy(lua_State* L){
+        // #252: a userdata per read was ~88 bytes of garbage. One per element, in a weak-valued
+        // registry table keyed by the RmlUi element; an entry whose element died is replaced (the
+        // address may come back for another element)
+        static char cacheKey;
+        const UIElement* element = luabridge::detail::Userdata::isInstance<UIElement>(L, 1)
+            ? luabridge::detail::Userdata::get<UIElement>(L, 1, true) : nullptr;
+        Rml::Element* rml = element ? UIElementAccess::get(*element) : nullptr;
+        if (!rml)
+            return luaL_error(L, "%s", kHtmlUIDeadElementMessage);
+        if (lua_rawgetp(L, LUA_REGISTRYINDEX, &cacheKey) != LUA_TTABLE){
+            lua_pop(L, 1);
+            lua_createtable(L, 0, 0);
+            lua_createtable(L, 0, 1);
+            lua_pushliteral(L, "v");
+            lua_setfield(L, -2, "__mode");
+            lua_setmetatable(L, -2);
+            lua_pushvalue(L, -1);
+            lua_rawsetp(L, LUA_REGISTRYINDEX, &cacheKey);
+        }
+        if (lua_rawgetp(L, -1, rml) == LUA_TUSERDATA && luabridge::detail::Userdata::isInstance<Proxy>(L, -1)){
+            const Proxy* cached = luabridge::detail::Userdata::get<Proxy>(L, -1, true);
+            if (cached && cached->element == *element)
+                return 1;
+        }
+        lua_pop(L, 1);
+        if (!luabridge::push(L, Proxy{*element}))
+            return luaL_error(L, "UIElement: cannot make its proxy");
+        lua_pushvalue(L, -1);
+        lua_rawsetp(L, -3, rml);
+        return 1;
+    }
+
     // ---- listeners ----
 
     struct ListenerOptions {
@@ -1430,9 +1465,9 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .addProperty("offsetHeight", &UIElement::getOffsetHeight)
         .addProperty("offsetLeft", &UIElement::getOffsetLeft)
         .addProperty("offsetTop", &UIElement::getOffsetTop)
-        .addProperty("classList", [](const UIElement* self) -> UIClassList { return UIClassList{*self}; })
-        .addProperty("style", [](const UIElement* self) -> UIStyle { return UIStyle{*self}; })
-        .addProperty("dataset", [](const UIElement* self) -> UIDataset { return UIDataset{*self}; })
+        .addProperty("classList", &pushElementProxy<UIClassList>)
+        .addProperty("style", &pushElementProxy<UIStyle>)
+        .addProperty("dataset", &pushElementProxy<UIDataset>)
         // nil when the attribute is absent
         .addFunction("getAttribute", [](const UIElement* self, const std::string& name) -> std::optional<std::string> {
             return self->hasAttribute(name) ? std::optional<std::string>(self->getAttribute(name)) : std::nullopt;

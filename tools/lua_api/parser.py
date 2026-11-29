@@ -2957,6 +2957,10 @@ PROPERTY_OVERRIDES = {
     # the GameObject a Camera Follow follows (its scene or the persistent one), nil without one
     ('CameraFollow', 'target'): ('GameObject?', False),
     ('HttpRequest', 'response'): ('HttpResponse|nil', False),
+    # #252: one proxy per element (HtmlUIClassesLua.cpp pushElementProxy), views of the element
+    ('UIElement', 'style'): ('UIStyle', False),
+    ('UIElement', 'classList'): ('UIClassList', False),
+    ('UIElement', 'dataset'): ('UIDataset', False),
     ('NativeCall', 'result'): ('JsonValue', False),
     ('NativeCall', 'errorCode'): ('NativeErrorCode|nil', False),
     # S96 RaycastHit fields: resolved through the hit's scene, nil without a physics body
@@ -4280,12 +4284,13 @@ class Builder:
             m.cpp_visible = True
         if sig.problem:
             self.unresolve(c, m, 'getter: ' + sig.problem)
-        if sig.cfunc:
+        # a lua_CFunction getter says nothing of its type: PROPERTY_OVERRIDES has to
+        if sig.cfunc and (c.name, m.name) not in PROPERTY_OVERRIDES:
             self.unresolve(c, m, 'lua_CFunction property getter')
             m.lua_type = 'any'
             m.doc = list(m.call.doc)
             return
-        cpp_type = sig.ret
+        cpp_type = None if sig.cfunc else sig.ret
         m.cpp_type = cpp_type
         if kind in ('member', 'free'):
             n_self = 1 if (kind == 'free' and not static) else 0

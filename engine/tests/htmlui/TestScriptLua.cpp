@@ -201,6 +201,44 @@ TEST_F(ScriptLuaTest, ClassListStyleDataset){
     )");
 }
 
+// #252: el.style, el.classList and el.dataset are one object per element: a read each frame
+// makes no garbage (it made ~88 bytes a read), two reads are the same object, another element
+// has its own, a handle of the same element (a second getElementById) gets the same one
+TEST_F(ScriptLuaTest, StyleClassListDatasetMakeNoGarbage){
+    EXPECT_LUA(R"(
+        local btn = doc:getElementById("btn")
+        local outer = doc:getElementById("outer")
+        assert(rawequal(btn.style, btn.style) and rawequal(btn.classList, btn.classList) and rawequal(btn.dataset, btn.dataset))
+        assert(rawequal(doc:getElementById("btn").style, btn.style), "every handle of the element")
+        assert(not rawequal(outer.style, btn.style), "another element, another style")
+        local function garbage(f)
+            f()
+            collectgarbage("collect")
+            collectgarbage("stop")
+            local before = collectgarbage("count")
+            for i = 1, 1000 do f() end
+            local after = collectgarbage("count")
+            collectgarbage("restart")
+            return (after - before) * 1024
+        end
+        assert(garbage(function() local s = btn.style end) == 0, "el.style")
+        assert(garbage(function() local c = btn.classList end) == 0, "el.classList")
+        assert(garbage(function() local d = outer.dataset end) == 0, "el.dataset")
+        assert(garbage(function() btn.style.width = "120px" end) == 0, "el.style.width = text")
+        assert(btn.style.width == "120px")
+    )");
+    // the cache holds no element: a dropped element's proxy goes with the garbage
+    EXPECT_LUA(R"(
+        local made = doc:createElement("div")
+        local style = made.style
+        made, style = nil, nil
+    )");
+    update();
+    EXPECT_LUA("collectgarbage(); collectgarbage()");
+    update();
+    EXPECT_EQ(HtmlUIElementRegistry::poolSize(), 0u);
+}
+
 TEST_F(ScriptLuaTest, DocumentApi){
     EXPECT_LUA(R"(
         local component = doc:getUIDocumentComponent()

@@ -3947,7 +3947,11 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
 - `classList:add(...)`, `remove(...)`, `toggle(name[, force])`, `contains(name)`;
   `style.fontSize` / `style["font-size"]` (computed value; assign the inline style, `""`/nil
   removes; standard CSS values in an `.html` document), `style.cssText`;
-  `dataset.userName` (`data-user-name`).
+  `dataset.userName` (`data-user-name`). `el.style`, `el.classList` and `el.dataset` give the
+  same object at every read of an element, so `el.style.opacity = v` each frame makes no
+  garbage. `el:setStyleProperty(name, value)` (-> false when refused) and
+  `el:removeStyleProperty(name)` take RCSS property names and values as they are: no camelCase
+  and none of the CSS rewrites `style` applies.
 - A document's own `<script type="text/lua">` (inline or `src`) runs while playing after every
   load and reload of the document, with `document` (its `UIDocument`) and `anime` bound and its
   own environment (set globals through `_G`).
