@@ -24,6 +24,16 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 77, 0, 0, 1]
+  AudioListenerComponent:
+    position: [112, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 112, 0, 0, 1]
+  AudioReverbZoneComponent:
+    position: [113, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 113, 0, 0, 1]
   AudioSnapshotComponent:
     position: [91, 0, 0]
     rotation: [1, 0, 0, 0]

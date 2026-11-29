@@ -7,6 +7,8 @@
 #include "animation/CanvasGroupTracks.h"
 #include "sprite/SpriteSheet.h"
 #include "component/AudioSourceComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -705,6 +707,9 @@ namespace {
         rows.push_back(fieldRow<AudioSourceComponent, float, &AudioSourceComponent::speed, &audioDirty>("audiosource", "speed", "Speed", "m_Pitch", F));
         rows.push_back(fieldRow<AudioSourceComponent, float, &AudioSourceComponent::pan, &audioDirty>("audiosource", "pan", "Pan", "m_StereoPan", F));
         rows.push_back(enabledRow<AudioSourceComponent>("audiosource"));
+        // S104: the Audio Listener's and Audio Reverb Zone's checkboxes
+        rows.push_back(enabledRow<AudioListenerComponent>("audiolistener"));
+        rows.push_back(enabledRow<AudioReverbZoneComponent>("audioreverbzone"));
 
         rows.push_back(fogRow<FogField::Color>("color", "Color", "m_FogColor", C3, SRGB));
         rows.push_back(fogRow<FogField::Density>("density", "Density", "m_FogDensity", F));

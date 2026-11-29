@@ -3365,3 +3365,40 @@ entities:
         blendDistance: 7.2
         priority: 4
         weight: 0.6
+  - type: Entity
+    entity: 1113
+    name: AudioListenerComponent
+    components:
+      transform:
+        position: [112, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      audiolistener:
+        enabled: false
+  - type: Entity
+    entity: 1114
+    name: AudioReverbZoneComponent
+    components:
+      transform:
+        position: [113, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      audioreverbzone:
+        enabled: false
+        minDistance: 7.1
+        maxDistance: 5.6
+        outputGroup: "text: [1, 2]"
+        wet: 2.7
+        roomSize: 3.1
+        damp: 3.9
+        width: 1

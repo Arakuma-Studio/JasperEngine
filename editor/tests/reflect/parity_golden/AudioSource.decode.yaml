@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest babfb6035bbadd76
+digest a76826a1d763b6fe
 --- 0
 enabled: true
 state: playing
@@ -73,6 +73,8 @@ effects:
     bypass: true
     wet: 3e+38
 spatialBlend: -0.20990406
+occlusionVolume: -0.645163
+occlusionCutoff: -0.7370127
 --- 2
 enabled: true
 state: playing
@@ -103,6 +105,8 @@ fullVolumeImpactSpeed: 121
 volumeRandomDb: 5894.787
 spatialBlend: -67.42857
 slot: 4
+occlusion: true
+occlusionVolume: -0.6904903
 --- 3
 enabled: false
 state: playing
@@ -136,6 +140,8 @@ effects:
   - type: a
     wet: -85.57143
 slot: 1
+occlusion: true
+occlusionVolume: -0.017529637
 --- 4
 enabled: false
 state: playing
@@ -168,6 +174,9 @@ effects:
     wet: 82.14286
 spatialBlend: -77
 slot: 3
+occlusion: true
+occlusionVolume: 0.096554734
+occlusionCutoff: 1e-45
 --- 5
 enabled: false
 state: stopped
@@ -196,6 +205,7 @@ effects:
   - type: "~"
 spatialBlend: -100.57143
 slot: 10
+occlusionCutoff: 35.42857
 --- 6
 enabled: true
 state: stopped
@@ -233,6 +243,8 @@ effects:
     wet: -95.28571
 spatialBlend: -0.5950478
 slot: -3
+occlusion: true
+occlusionVolume: -53.714287
 --- 7
 enabled: false
 state: paused
@@ -268,3 +280,6 @@ effects:
   - type: a
     bypass: true
     wet: -0.24953018
+occlusion: true
+occlusionVolume: 0.7226385
+occlusionCutoff: 142.14285
