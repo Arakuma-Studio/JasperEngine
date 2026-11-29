@@ -4,8 +4,8 @@
 // Values layers and Rule layers in a scene (docs/specs/S104-level-design.md AC1: R1-R5, R8, R134;
 // and R9, R26, R36, R37, R40, R42, R88 at the runtime's layer): values written and read through the
 // terrain plane with a Tile Rules table; two Rule layers reading one Values layer, a reader under
-// another Grid refused; tile and terrain writes refused on a Values layer; bounds that clip and
-// count writes, and values left outside a shrunken rectangle stored but read by no rule, collider or
+// another Grid refused; tile and terrain writes refused on a Values layer; bounds (a real Level's,
+// and an injected rectangle's) that clip and count writes, and values left outside a shrunken rectangle stored but read by no rule, collider or
 // NavGrid until it grows back; a Values layer without a tileset reporting its chunks to its
 // collider; tileRules refused on a layer with terrain; the R9 warning and R88's one solve per frame;
 // generated and baked entries drawn in order with their offsets and alpha, hidden by a painted cell.
@@ -16,6 +16,7 @@
 #include "LogCapture.h"
 #include "Scene.h"
 #include "component/GridComponent.h"
+#include "component/LevelComponent.h"
 #include "component/NavGridComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/TilemapCollider2DComponent.h"
@@ -351,6 +352,67 @@ TEST_F(TileValues, BoundsClipAndCountAndOutsideValuesAreStoredButNotRead) {
     g_valuesBounds = TileLayerBounds();
     frame(2);
     ASSERT_TRUE(navGrid.rebuild());
+    EXPECT_EQ(tileAt(*walls, 7, 0), 0);
+    EXPECT_DOUBLE_EQ(colliderRight(), 10.0 * VALUES_CELL);
+    EXPECT_EQ(navGrid.getCellArea(nav::GridCell{7, 0}), nav::AREA_NOT_WALKABLE);
+}
+
+// R4, R59 with a real Level: the Values layer under a Level reads and writes only the cells whose
+// centre lies inside its rectangle; shrinking the Level keeps the values outside stored but no rule,
+// collider or NavGrid reads them; growing it back reads them again
+TEST_F(TileValues, ALevelBoundsTheValuesAndFollowsAResize) {
+    const Entity level = test::makeTransformEntity(*scene);
+    LevelComponent rect;
+    rect.size = Vector2(10.0f * VALUES_CELL, 2.0f * VALUES_CELL);
+    scene->addComponent<LevelComponent>(level, rect);
+    scene->addEntityChild(level, grid, false);
+    tilemaps->setEditMode(true);
+    addCollider();
+    std::unique_ptr<TilemapLayer> walls = ruleLayer("Walls", grid);
+    const Entity navEntity = test::makeTransformEntity(*scene);
+    NavGridComponent nav;
+    nav.width = 12;
+    nav.height = 2;
+    nav.cellSize = (float)VALUES_CELL;
+    nav.plane = nav::NavPlane::XY;
+    nav.source = NavGridSource::TILEMAP;
+    nav.sourceEntity = values->getEntity();
+    nav.autoRebuild = false;
+    scene->addComponent<NavGridComponent>(navEntity, nav);
+    frame();
+
+    std::string error;
+    TileValueWrite written;
+    ASSERT_TRUE(values->fillValue(0, 0, 11, 1, 1, error, &written)) << error;
+    EXPECT_EQ(written.written, 20u);
+    EXPECT_EQ(written.clipped, 4u) << "clipped_cells: columns 10 and 11 lie outside the Level";
+    EXPECT_EQ(values->readCells().getTerrainValue(CellCoord{10, 0}), 0) << "dropped";
+    frame(2);
+    NavGrid navGrid(scene.get(), navEntity);
+    ASSERT_TRUE(navGrid.rebuild());
+    EXPECT_EQ(tileAt(*walls, 9, 0), 0);
+    EXPECT_DOUBLE_EQ(colliderRight(), 10.0 * VALUES_CELL);
+    EXPECT_EQ(navGrid.getCellArea(nav::GridCell{7, 0}), nav::AREA_NOT_WALKABLE);
+
+    // shrunk to five columns: stored, not read
+    scene->getComponent<LevelComponent>(level).size = Vector2(5.0f * VALUES_CELL, 2.0f * VALUES_CELL);
+    frame(2);
+    ASSERT_TRUE(navGrid.rebuild());
+    EXPECT_EQ(values->readCells().getTerrainValue(CellCoord{7, 0}), 1) << "R59: kept";
+    EXPECT_EQ(values->getValue(7, 0), 0);
+    EXPECT_EQ(tileAt(*walls, 7, 0), NO_TILE) << "no rule reads it";
+    EXPECT_EQ(tileAt(*walls, 4, 0), 0);
+    EXPECT_DOUBLE_EQ(colliderRight(), 5.0 * VALUES_CELL) << "no collider reads it";
+    EXPECT_EQ(navGrid.getCellArea(nav::GridCell{7, 0}), nav::AREA_WALKABLE) << "no NavGrid reads it";
+    ASSERT_TRUE(values->setValue(8, 0, 2, error, &written));
+    EXPECT_EQ(written.clipped, 1u);
+    EXPECT_EQ(values->readCells().getTerrainValue(CellCoord{8, 0}), 1) << "a write outside changes nothing stored";
+
+    // grown back
+    scene->getComponent<LevelComponent>(level).size = Vector2(10.0f * VALUES_CELL, 2.0f * VALUES_CELL);
+    frame(2);
+    ASSERT_TRUE(navGrid.rebuild());
+    EXPECT_EQ(values->getValue(7, 0), 1);
     EXPECT_EQ(tileAt(*walls, 7, 0), 0);
     EXPECT_DOUBLE_EQ(colliderRight(), 10.0 * VALUES_CELL);
     EXPECT_EQ(navGrid.getCellArea(nav::GridCell{7, 0}), nav::AREA_NOT_WALKABLE);

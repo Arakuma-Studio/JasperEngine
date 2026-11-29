@@ -64,9 +64,10 @@ namespace jasperengine{
 
         // R4: the bounds of a layer's values. Every read and write R4 bounds goes through here:
         // writeValues, readValue, the Tile Rules solver's context, the Values collider and the
-        // NavGrid's Values source. A layer under a Level is bounded to the cells whose centre lies
-        // inside the Level's rectangle; without one it is unbounded. (The Level lookup lands with
-        // LevelComponent: it goes in this function's body, TilemapValues.cpp.)
+        // NavGrid's Values source. A layer under a Level (levels::levelOf) is bounded to the cells
+        // of its Grid whose centre lies inside the Level's rectangle (levels::cellRect; on a
+        // non-rectangle Grid the rectangle around those cells); without one it is unbounded. Read
+        // each time, so it follows a moved or resized Level.
         JASPERENGINE_API TileLayerBounds layerBounds(Scene* scene, Entity layer);
         // tests: answers layerBounds in place of the Level lookup (null: back to it)
         JASPERENGINE_API void setBoundsProvider(TileLayerBoundsProvider provider);

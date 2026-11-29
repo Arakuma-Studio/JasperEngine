@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "Scene.h"
 #include "component/TilemapLayerComponent.h"
+#include "level/LevelQueries.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/TileRulesPool.h"
 
@@ -65,12 +66,19 @@ bool tilemapvalues::isRuleLayer(const TilemapLayerComponent& layer){
 TileLayerBounds tilemapvalues::layerBounds(Scene* scene, Entity layer){
     if (tileBoundsProvider())
         return tileBoundsProvider()(scene, layer);
-    // The Level lookup (R4, R55) goes here: the nearest LevelComponent on the layer's GameObject
-    // or above gives the cells of the layer's Grid whose centre lies inside the Level's rectangle.
-    // Until Levels exist every layer is unbounded, as S50 R4 made them.
-    (void)scene;
-    (void)layer;
-    return TileLayerBounds();
+    // R4, R55, R66: under a Level, the cells of the layer's Grid whose centre lies inside the
+    // Level's rectangle (read now: a moved or resized Level moves them, R59); without a Level,
+    // or a layer without a Grid, unbounded as S50 R4 made every layer
+    if (!scene)
+        return TileLayerBounds();
+    const Entity level = levels::levelOf(scene, layer);
+    if (level == NULL_ENTITY)
+        return TileLayerBounds();
+    std::shared_ptr<TilemapSystem> system = scene->findSystem<TilemapSystem>();
+    const Entity grid = system ? system->findGrid(layer) : NULL_ENTITY;
+    if (grid == NULL_ENTITY)
+        return TileLayerBounds();
+    return TileLayerBounds{true, levels::cellRect(scene, level, grid)};
 }
 
 void tilemapvalues::setBoundsProvider(TileLayerBoundsProvider provider){
