@@ -478,7 +478,22 @@ namespace jasperengine {
         int epoch = 1;
         float rasterScale = 1.0f;
         bool renderText = true;
-        bool warnedOverflow = false;
+        // #543: the (face, size) of the glyphs dropped for want of room, each logged once, and how many were dropped
+        std::set<std::string> warnedOverflow;
+        uint64_t droppedGlyphs = 0;
+        // #543: a distance glyph found no room while every page was drawn: at the next frame's start the least recently used
+        // page is cleared, its glyphs kept aside (distanceStash) so the text still drawing them places them again at once,
+        // without remaking them; what is no longer drawn is not asked for again and frees its room
+        struct StashedDistance {
+            DistanceEntry entry;
+            std::vector<unsigned char> rgba;
+            uint64_t frame = 0;
+        };
+        std::unordered_map<DistanceKey, StashedDistance, DistanceKeyHash> distanceStash;
+        bool compactDistancePending = false;
+        uint64_t compactedFrame = 0;
+        static constexpr uint64_t compactionIntervalFrames = 30;
+        void compactDistancePage();
         // a glyph that found no room because every page of the budget was drawn in this frame or
         // the last: not kept, its handle bumped at the next frame (its text made again, when the
         // least recently used page can go), and that frame asked for

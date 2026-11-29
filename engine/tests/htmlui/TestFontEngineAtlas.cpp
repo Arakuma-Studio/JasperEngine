@@ -11,6 +11,8 @@
 
 #include "HtmlUITexture.h"
 #include "RmlFontEngine.h"
+#include "util/FontFace.h"
+#include "util/FontRegistry.h"
 
 #include <RmlUi/Core/ElementDocument.h>
 
@@ -196,6 +198,110 @@ TEST(TestFontEngine, GlyphsDrawTheSameWhereverTheyArePacked){
     }
     fonts.ReleaseFontResources();
     EXPECT_LE(largestDifference(first, second), 1);
+}
+
+namespace {
+
+    // the glyphs of the built-in Roboto in Latin, Greek and Cyrillic ranges, no spaces: some hundred distance glyphs
+    std::string distanceGlyphSet(){
+        const std::shared_ptr<FontFace> roboto = FontRegistry::getBuiltInLatin();
+        std::string text;
+        for (const std::pair<uint32_t, uint32_t>& range : std::vector<std::pair<uint32_t, uint32_t>>{
+                 {0x21, 0x7E}, {0xA1, 0x24F}, {0x391, 0x3C9}, {0x410, 0x44F}}){
+            for (uint32_t c = range.first; c <= range.second; c++){
+                if (c == 0xA0 || c == 0xAD || !roboto->hasCodepoint(c))
+                    continue;
+                if (c < 0x80){
+                    text += (char)c;
+                }else if (c < 0x800){
+                    text += (char)(0xC0 | (c >> 6));
+                    text += (char)(0x80 | (c & 0x3F));
+                }else{
+                    text += (char)(0xE0 | (c >> 12));
+                    text += (char)(0x80 | ((c >> 6) & 0x3F));
+                    text += (char)(0x80 | (c & 0x3F));
+                }
+            }
+        }
+        return text;
+    }
+
+}
+
+// #543: text drawn in every frame (a HUD) holds glyphs on every distance page, beside the glyphs of
+// a scene that is gone. A new scene's glyphs that find no room are not dropped for good: the next
+// frame clears the least recently used page, the HUD's glyphs go back from what was kept aside
+// (not made again), and the new text's glyphs take the room the old scene's left
+TEST(TestFontEngine, AtlasDistancePagesMakeRoomBesideTextDrawnEveryFrame){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    RmlFontEngine& fonts = HtmlUI::getFontEngine();
+    // (the harness makes distance glyphs at once: S16Switch)
+    RenderTestContext test(width, height);
+    ASSERT_TRUE(test.isValid());
+    Rml::RenderManager& renderManager = test.context->GetRenderManager();
+    const Rml::String language;
+    const std::string scene = distanceGlyphSet();
+    const std::string hud = "\xd9\x85";   // U+0645 of the built-in Noto Sans Arabic: a face of its own
+    auto handleOf = [&](Rml::Style::FontWeight weight){
+        return fonts.GetFontFaceHandle("sans-serif", Rml::Style::FontStyle::Normal, weight, 140);
+    };
+    // one frame drawing the texts from distance glyphs: the quads of each
+    auto frame = [&](const std::vector<std::pair<Rml::FontFaceHandle, std::string>>& texts){
+        fonts.beginContextFrame(renderManager);
+        std::vector<size_t> quads;
+        for (const auto& text : texts){
+            Rml::TextShapingContext shaping{language};
+            shaping.distance_field = true;
+            Rml::TexturedMeshList meshes;
+            fonts.GenerateString(renderManager, text.first, 0, text.second, Rml::Vector2f(0.0f, 200.0f), Rml::ColourbPremultiplied(255, 255, 255, 255),
+                                 1.0f, shaping, meshes);
+            size_t count = 0;
+            for (const Rml::TexturedMesh& mesh : meshes)
+                count += mesh.mesh.indices.size() / 6;
+            quads.push_back(count);
+        }
+        fonts.takeContextFrame(renderManager);
+        SystemRender::commit();
+        return quads;
+    };
+
+    // each scene's glyph count with room for everything
+    size_t sceneQuads = 0, boldQuads = 0;
+    {
+        AtlasBudget roomy(8, 64);
+        fonts.ReleaseFontResources();
+        const std::vector<size_t> quads = frame({{handleOf(Rml::Style::FontWeight::Normal), scene}, {handleOf(Rml::Style::FontWeight::Bold), scene}});
+        sceneQuads = quads[0];
+        boldQuads = quads[1];
+    }
+    ASSERT_GT(sceneQuads, 400u);
+    ASSERT_GT(boldQuads, 400u);
+
+    // one distance page (4 MiB): the first scene with the HUD
+    AtlasBudget onePage(8, 4);
+    fonts.ReleaseFontResources();
+    TestSystem::get().clearLogs();
+    const Rml::FontFaceHandle regular = handleOf(Rml::Style::FontWeight::Normal);
+    const Rml::FontFaceHandle bold = handleOf(Rml::Style::FontWeight::Bold);   // synthetic bold: glyphs of their own
+    std::vector<size_t> quads;
+    for (int i = 0; i < 3; i++)
+        quads = frame({{regular, scene}, {regular, hud}});
+    ASSERT_EQ(quads[0], sceneQuads) << "the first scene fits the page";
+    ASSERT_EQ(quads[1], 1u);
+    ASSERT_EQ(fonts.getDistancePageCount(), 1u);
+    const uint64_t evictionsBefore = fonts.getEvictionCount();
+
+    // the next scene (synthetic bold: as many glyphs again, which do not fit beside the first's) with the same HUD
+    for (int i = 0; i < 10; i++)
+        quads = frame({{bold, scene}, {regular, hud}});
+    EXPECT_EQ(quads[0], boldQuads) << "every glyph of the new scene is drawn";
+    EXPECT_EQ(quads[1], 1u) << "and the HUD's";
+    EXPECT_GT(fonts.getEvictionCount(), evictionsBefore) << "the page was cleared to make room";
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "does not fit in the font atlas"), 0u);
+    EXPECT_LE(fonts.getAtlasBytes(), RmlFontEngine::getBaseBudgetBytes() + RmlFontEngine::getDistanceBudgetBytes());
+
+    fonts.ReleaseFontResources();
 }
 
 TEST(FontEngineAtlas, EffectBitmapSharedAcrossColourAndOffset){
