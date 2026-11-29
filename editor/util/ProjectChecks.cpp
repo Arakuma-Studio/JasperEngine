@@ -343,9 +343,9 @@ int projectModuleSearcher(lua_State* L) {
 }
 
 // Run in the isolated state before any script: the sandbox (arguments: the engine global
-// names as a set, the module searcher)
+// names as a set, the module searcher, whether Vector2/3/4 keep their numbers)
 const char* const kSandboxSetup = R"lua(
-local engineNames, searcher = ...
+local engineNames, searcher, vectorValues = ...
 local stub
 local function same() return stub end
 stub = setmetatable({}, {
@@ -362,6 +362,74 @@ stub = setmetatable({}, {
     __close = function() end,
 })
 setmetatable(_G, { __index = function(_, key) if engineNames[key] then return stub end end })
+-- Vector2/3/4 keep their numbers, as arrays: a `properties` default may be Vector3(1, 2, 3)
+-- (ProjectUtils::luaValueToScriptPropertyValue reads the array form)
+local vectorMeta = {}
+local vectorFields = { x = 1, y = 2, z = 3, w = 4 }
+local function isVector(v) return getmetatable(v) == vectorMeta end
+local function newVector(size, values)
+    local v = setmetatable({}, vectorMeta)
+    for i = 1, size do rawset(v, i, values[i] or 0) end
+    return v
+end
+local function vectorArith(op)
+    return function(a, b)
+        local sized = isVector(a) and a or b
+        if not isVector(sized) or not (isVector(a) or type(a) == "number") or not (isVector(b) or type(b) == "number") then return stub end
+        local out = {}
+        for i = 1, rawlen(sized) do
+            out[i] = op(isVector(a) and (rawget(a, i) or 0) or a, isVector(b) and (rawget(b, i) or 0) or b)
+        end
+        return newVector(rawlen(sized), out)
+    end
+end
+vectorMeta.__index = function(v, key)
+    local i = vectorFields[key]
+    if i then return rawget(v, i) end
+    return stub
+end
+vectorMeta.__newindex = function(v, key, value)
+    local i = vectorFields[key]
+    if i and i <= rawlen(v) and type(value) == "number" then rawset(v, i, value) end
+end
+vectorMeta.__add = vectorArith(function(a, b) return a + b end)
+vectorMeta.__sub = vectorArith(function(a, b) return a - b end)
+vectorMeta.__mul = vectorArith(function(a, b) return a * b end)
+vectorMeta.__div = vectorArith(function(a, b) return a / b end)
+vectorMeta.__unm = function(v) return vectorArith(function(a, b) return a * b end)(v, -1) end
+vectorMeta.__call = same
+vectorMeta.__concat = function() return "" end
+vectorMeta.__lt = function() return false end
+vectorMeta.__le = function() return false end
+vectorMeta.__tostring = function() return "engine value" end
+local function vectorClass(name, size, constants)
+    if not vectorValues or not engineNames[name] then return end
+    local class = setmetatable({}, {
+        -- the engine's constructors: numbers, or vectors spread into their components
+        __call = function(_, ...)
+            local values = {}
+            for i = 1, select("#", ...) do
+                local arg = select(i, ...)
+                if type(arg) == "number" then values[#values + 1] = arg
+                elseif isVector(arg) then for j = 1, rawlen(arg) do values[#values + 1] = rawget(arg, j) end
+                end
+            end
+            return newVector(size, values)
+        end,
+        __index = function(_, key)
+            local values = constants[key]
+            if values then return newVector(size, values) end
+            return stub
+        end,
+        __newindex = function() end,
+    })
+    rawset(_G, name, class)
+end
+vectorClass("Vector2", 2, { ZERO = {0, 0}, UNIT_X = {1, 0}, UNIT_Y = {0, 1}, NEGATIVE_UNIT_X = {-1, 0}, NEGATIVE_UNIT_Y = {0, -1},
+                            UNIT_SCALE = {1, 1} })
+vectorClass("Vector3", 3, { ZERO = {0, 0, 0}, UNIT_X = {1, 0, 0}, UNIT_Y = {0, 1, 0}, UNIT_Z = {0, 0, 1}, UNIT_SCALE = {1, 1, 1} })
+vectorClass("Vector4", 4, { ZERO = {0, 0, 0, 0}, UNIT_X = {1, 0, 0, 0}, UNIT_Y = {0, 1, 0, 0}, UNIT_Z = {0, 0, 1, 0}, UNIT_W = {0, 0, 0, 1},
+                            UNIT_SCALE = {1, 1, 1, 1} })
 print = function() end
 dofile = nil
 loadfile = nil
@@ -377,7 +445,7 @@ package.searchers = { searcher }
 
 } // namespace
 
-lua_State* editor::ProjectChecks::newIsolatedLuaState(const fs::path& luaRoot, const std::vector<std::string>& engineGlobals) {
+lua_State* editor::ProjectChecks::newIsolatedLuaState(const fs::path& luaRoot, const std::vector<std::string>& engineGlobals, bool vectorValues) {
     IsolatedLimits* limits = new IsolatedLimits();
     lua_State* L = lua_newstate(limitedAlloc, limits);
     if (!L) {
@@ -405,7 +473,8 @@ lua_State* editor::ProjectChecks::newIsolatedLuaState(const fs::path& luaRoot, c
         lua_setfield(L, -2, name.c_str());
     }
     lua_pushcfunction(L, projectModuleSearcher);
-    if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+    lua_pushboolean(L, vectorValues);
+    if (lua_pcall(L, 3, 0, 0) != LUA_OK) {
         closeIsolatedLuaState(L);
         return nullptr;
     }

@@ -282,6 +282,8 @@ output variable.
    compiler strips that fragment input and cross-compilation fails with a vertex/fragment
    interface mismatch ("vertex shader output X does not exist in fragment shader inputs").
    Compute the original color, then layer your effect on it (posterize, tint, override).
+   `v_uv1.y` is 0 at the image's top row (the top of a cube face or quad, the far edge of a
+   plane: jasper://docs/meshes, Primitives): "up" on a face is `1.0 - v_uv1.y`.
 5. Change the shading math, usually near the end of `main()`. Never rewrite a shader from
    scratch, drop `#version`/`#include`, or invent sampler, texture, output or engine uniform
    names.
