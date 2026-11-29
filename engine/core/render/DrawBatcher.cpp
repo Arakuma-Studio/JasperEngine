@@ -4,6 +4,7 @@
 #include "DrawBatcher.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace jasperengine;
 
@@ -149,12 +150,20 @@ void DrawBatcher::logBreak(BatchBreak reason, BatchPass pass, Entity entity, Ent
         breakLog.push_back({reason, pass, entity, previous});
 }
 
+bool DrawBatcher::inPlane(float z, float plane){
+    // (the placement's float rounding of one plane's vertices)
+    return std::fabs(z - plane) <= 1e-4f * std::max(1.0f, std::fabs(plane));
+}
+
 bool DrawBatcher::overlapsAfter(size_t runIndex, const BatchItem& item, size_t& tested) const{
     const BatchRun& run = *runs[runIndex];
-    for (const std::array<float, 4>& rect : run.rects){
+    for (const std::array<float, 6>& rect : run.rects){
         if (++tested > MAX_OVERLAP_RECTS)
             return true;
         if (item.minX <= rect[2] && item.maxX >= rect[0] && item.minY <= rect[3] && item.maxY >= rect[1])
+            return true;
+        // under a perspective view an object out of the item's plane may cover it on screen
+        if (mode == BatchMode::REORDER_PLANE && !(inPlane(rect[4], item.minZ) && inPlane(rect[5], item.minZ)))
             return true;
     }
     return false;
@@ -164,8 +173,8 @@ BatchRun& DrawBatcher::place(const BatchKey& key, const BatchHead& head, const B
     auto join = [&](BatchRun& run) -> BatchRun& {
         run.items++;
         run.lastEntity = item.entity;
-        if (mode == BatchMode::REORDER)
-            run.rects.push_back({item.minX, item.minY, item.maxX, item.maxY});
+        if (reorders())
+            run.rects.push_back({item.minX, item.minY, item.maxX, item.maxY, item.minZ, item.maxZ});
         lastEntity = item.entity;
         foreignSinceLastRun = false;
         return run;
@@ -192,7 +201,7 @@ BatchRun& DrawBatcher::place(const BatchKey& key, const BatchHead& head, const B
                 if (run.key.compare(key) == BatchBreak::NONE && fits(run))
                     return join(run);
             }
-        }else if (mode == BatchMode::REORDER){
+        }else if (mode == BatchMode::REORDER || (mode == BatchMode::REORDER_PLANE && inPlane(item.maxZ, item.minZ))){
             // back over the runs after the candidate: each must hold only this object's bucket and
             // nothing its bounds touch
             size_t tested = 0;
@@ -243,8 +252,8 @@ BatchRun& DrawBatcher::openRun(const BatchKey& key, const BatchHead& head, const
     run.items = 1;
     run.lastEntity = item.entity;
     run.openedBy = openedBy;
-    if (mode == BatchMode::REORDER)
-        run.rects.push_back({item.minX, item.minY, item.maxX, item.maxY});
+    if (reorders())
+        run.rects.push_back({item.minX, item.minY, item.maxX, item.maxY, item.minZ, item.maxZ});
     lastEntity = item.entity;
     foreignSinceLastRun = false;
     return run;

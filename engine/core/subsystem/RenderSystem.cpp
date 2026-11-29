@@ -19018,6 +19018,8 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     Transform& mainCameraTransform = scene->getComponent<Transform>(mainCameraEntity);
     const bool batchSort = sortsByDistance(mainCamera);
     if (viewMoved){
+        // (the frame's batched draws are placed on cells around it)
+        updateBatchCellAnchor(mainCameraTransform.worldPosition);
         fadeEyePosition = mainCameraTransform.worldPosition;
         if (!pixelPerfectDrives.empty())
             refreshPixelPerfectCameras();
@@ -21270,14 +21272,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     };
 
     // Dynamic Batching: the meshes and UI elements below are held and drawn in runs (any other
-    // draw of the pass draws the runs first). An orthographic camera looking along Z lets a draw
-    // join an earlier run past draws its bounds do not touch (disjoint on screen)
+    // draw of the pass draws the runs first). A camera looking along Z lets a draw join an earlier
+    // run past draws its bounds do not touch (disjoint on screen): any draw under an orthographic
+    // one, under a perspective one a draw in one Z plane past draws in that plane (the 2D scene a
+    // perspective camera shows)
     {
         const float viewAxis = camera.viewMatrix[2][2];
-        const bool alongZ = camera.type != CameraType::CAMERA_PERSPECTIVE && std::fabs(viewAxis) > 1.0f - 1e-6f &&
-            camera.viewMatrix[0][2] == 0.0f && camera.viewMatrix[1][2] == 0.0f;
-        beginBatchPass(BatchPass::COLOR, alongZ ? BatchMode::REORDER : BatchMode::STRICT, &camera, &cameraTransform, colorPip, renderVP,
-                       camera.farClip, camera.frustumPlanes);
+        const bool alongZ = std::fabs(viewAxis) > 1.0f - 1e-6f && camera.viewMatrix[0][2] == 0.0f && camera.viewMatrix[1][2] == 0.0f;
+        const BatchMode mode = !alongZ ? BatchMode::STRICT :
+            (camera.type == CameraType::CAMERA_PERSPECTIVE ? BatchMode::REORDER_PLANE : BatchMode::REORDER);
+        beginBatchPass(BatchPass::COLOR, mode, &camera, &cameraTransform, colorPip, renderVP, camera.farClip, camera.frustumPlanes);
     }
     // (the transparent queue below holds the TRANSPARENT-order extra passes queued above)
     passQueuesExtraPasses = distanceSort;

@@ -586,16 +586,38 @@ bool RenderSystem::bakeUIRecord(BatchRecord& record, UIComponent& ui, const Vect
     return true;
 }
 
+void RenderSystem::updateBatchCellAnchor(const Vector3& eye){
+    const double step = BATCH_CELL_SIZE * 0.25;
+    const double position[3] = {eye.x, eye.y, eye.z};
+    bool moved = false;
+    for (int a = 0; a < 3; a++)
+        moved = moved || std::fabs(position[a] - batchCellAnchor[a]) > step || !std::isfinite(position[a]);
+    if (!moved)
+        return;
+    for (int a = 0; a < 3; a++)
+        batchCellAnchor[a] = std::isfinite(position[a]) ? std::clamp(std::round(position[a] / step) * step, -1.0e12, 1.0e12) : 0.0;
+    // every record is placed again on the new lattice
+    batchCellAnchorSerial++;
+}
+
+Vector3 RenderSystem::batchCellOrigin(const int32_t cell[3]) const{
+    return Vector3((float)(batchCellAnchor[0] + (double)cell[0] * BATCH_CELL_SIZE),
+                   (float)(batchCellAnchor[1] + (double)cell[1] * BATCH_CELL_SIZE),
+                   (float)(batchCellAnchor[2] + (double)cell[2] * BATCH_CELL_SIZE));
+}
+
 void RenderSystem::placeBatchRecord(BatchRecord& record, const Matrix4& model, const Matrix4* normalMatrix){
     // the origin cell of its translation: positions are relative to it, so a draw far from the
-    // world origin keeps the precision of its own model matrix. Cells are centred on multiples of
-    // the size, the world origin a cell's centre: a scene around it is one cell, not eight
+    // world origin keeps the precision of its own model matrix. Cells are centred on the lattice
+    // around the main camera (batchCellAnchor): what a view shows is one cell, not two
     for (int a = 0; a < 3; a++){
-        const double cell = std::floor((double)model[3][a] / BATCH_CELL_SIZE + 0.5);
+        const double cell = std::floor(((double)model[3][a] - batchCellAnchor[a]) / BATCH_CELL_SIZE + 0.5);
         record.cell[a] = (int32_t)std::clamp(cell, -2.0e9, 2.0e9);
     }
-    const double cellOrigin[3] = {(double)record.cell[0] * BATCH_CELL_SIZE, (double)record.cell[1] * BATCH_CELL_SIZE,
-                                  (double)record.cell[2] * BATCH_CELL_SIZE};
+    const double cellOrigin[3] = {batchCellAnchor[0] + (double)record.cell[0] * BATCH_CELL_SIZE,
+                                  batchCellAnchor[1] + (double)record.cell[1] * BATCH_CELL_SIZE,
+                                  batchCellAnchor[2] + (double)record.cell[2] * BATCH_CELL_SIZE};
+    record.placedAnchorSerial = batchCellAnchorSerial;
 
     // the tangent frame as the shader mirrors it (includes/tangent_frame.glsl): a negative
     // determinant turns the bitangent, a mirrored texture rect turns u (tangent) or v; the batch
@@ -665,8 +687,7 @@ void RenderSystem::placeBatchRecord(BatchRecord& record, const Matrix4& model, c
 const Matrix4& RenderSystem::batchCellMVP(const int32_t cell[3]){
     if (std::memcmp(cell, batchPass.mvpCell, sizeof(batchPass.mvpCell)) != 0){
         std::memcpy(batchPass.mvpCell, cell, sizeof(batchPass.mvpCell));
-        const Matrix4 translation = Matrix4::translateMatrix(Vector3((float)((double)cell[0] * BATCH_CELL_SIZE),
-            (float)((double)cell[1] * BATCH_CELL_SIZE), (float)((double)cell[2] * BATCH_CELL_SIZE)));
+        const Matrix4 translation = Matrix4::translateMatrix(batchCellOrigin(cell));
         batchPass.cellMVP = batchPass.viewProjection * translation;
     }
     return batchPass.cellMVP;
@@ -869,7 +890,7 @@ void RenderSystem::beginBatchPass(BatchPass pass, BatchMode mode, CameraComponen
         (pass == BatchPass::COLOR || pass == BatchPass::DEPTH_PREPASS ? batchCull : batchDepthCull).set(frustumPlanes, farClip);
     batchPass.culls = frustumPlanes != nullptr;
     batcher.setCallbacks(&RenderSystem::drawBatchRunCallback, &SokolSystem::flushDeferred, this);
-    batcher.beginPass(mode, mode == BatchMode::STRICT ? 1 : (mode == BatchMode::REORDER ? 8 : 16));
+    batcher.beginPass(mode, mode == BatchMode::STRICT ? 1 : ((mode == BatchMode::REORDER || mode == BatchMode::REORDER_PLANE) ? 8 : 16));
     SokolSystem::setDeferredFlush(&RenderSystem::flushBatches, this);
     batchPassActive = true;
 }
@@ -946,7 +967,7 @@ bool RenderSystem::submitMesh(Entity entity, MeshComponent& mesh, Transform& tra
     // (S41's Steps90 rounds a pixel-art draw's model as its draw alone does)
     const Matrix4 model = batchModel(entity, block[0]);
     const bool rounded = std::memcmp(&model, &block[0], sizeof(Matrix4)) != 0;
-    if (!record->placedValid || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
+    if (!record->placedValid || record->placedAnchorSerial != batchCellAnchorSerial || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
         Matrix4 normal;
         if (record->bakesNormals)
             normal = (hasLights && !rounded) ? block[1] : model.inverse().transpose();
@@ -975,6 +996,8 @@ bool RenderSystem::submitMesh(Entity entity, MeshComponent& mesh, Transform& tra
     item.minY = record->lo[1];
     item.maxX = record->hi[0];
     item.maxY = record->hi[1];
+    item.minZ = record->lo[2];
+    item.maxZ = record->hi[2];
     item.vertexCount = record->vertexCount;
     item.indexCount = record->indexCount;
     BatchHead head;
@@ -1050,7 +1073,7 @@ bool RenderSystem::submitMeshDepth(Entity entity, MeshComponent& mesh, Transform
     // (S41's Steps90 rounds a pixel-art draw's model as its draw alone does)
     const Matrix4 model = batchModel(entity, block[0]);
     const bool rounded = std::memcmp(&model, &block[0], sizeof(Matrix4)) != 0;
-    if (!record->placedValid || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
+    if (!record->placedValid || record->placedAnchorSerial != batchCellAnchorSerial || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
         Matrix4 normal;
         if (record->bakesNormals)
             normal = (hasLights && !rounded) ? block[1] : model.inverse().transpose();
@@ -1130,7 +1153,7 @@ bool RenderSystem::submitUI(Entity entity, UIComponent& ui, Transform& transform
         batcher.getStats().rebaked++;
     }
     const Matrix4& model = objectModel(transform);
-    if (!record->placedValid || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
+    if (!record->placedValid || record->placedAnchorSerial != batchCellAnchorSerial || std::memcmp(&record->placedWith, &model, sizeof(Matrix4)) != 0){
         placeBatchRecord(*record, model, nullptr);
         batcher.getStats().replaced++;
     }else{
@@ -1164,6 +1187,8 @@ bool RenderSystem::submitUI(Entity entity, UIComponent& ui, Transform& transform
     item.minY = record->lo[1];
     item.maxX = record->hi[0];
     item.maxY = record->hi[1];
+    item.minZ = record->lo[2];
+    item.maxZ = record->hi[2];
     item.vertexCount = record->vertexCount;
     item.indexCount = record->indexCount;
     BatchHead head;
@@ -1207,8 +1232,7 @@ void RenderSystem::drawBatchRun(BatchRun& run){
 
     geometry.mirrored = run.key.mirrored;
     const Matrix4& mvp = batchCellMVP(run.key.cell);
-    geometry.objectBlock[0] = Matrix4::translateMatrix(Vector3((float)((double)run.key.cell[0] * BATCH_CELL_SIZE),
-        (float)((double)run.key.cell[1] * BATCH_CELL_SIZE), (float)((double)run.key.cell[2] * BATCH_CELL_SIZE)));
+    geometry.objectBlock[0] = Matrix4::translateMatrix(batchCellOrigin(run.key.cell));
     geometry.objectBlock[1] = Matrix4();
     geometry.objectBlock[2] = mvp;
 

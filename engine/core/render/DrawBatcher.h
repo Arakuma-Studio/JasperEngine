@@ -12,7 +12,10 @@
 // - Modes: STRICT joins only the newest run (the pass's order is its draw order); REORDER also lets
 //   an object join an older run when its world XY bounds overlap nothing drawn after that run
 //   opened and every object jumped over is in its sort bucket (orthographic cameras along Z, where
-//   disjoint XY bounds are disjoint on screen); GROUP joins any open run with the same key
+//   disjoint XY bounds are disjoint on screen); REORDER_PLANE the same for perspective cameras along
+//   Z, only for an object lying in one Z plane past objects in that same plane (a plane facing the
+//   camera projects without parallax: disjoint XY bounds are disjoint on screen there, the flat 2D
+//   scene a perspective camera draws); GROUP joins any open run with the same key
 //   (depth-only passes, whose result does not depend on order).
 // - Sort buckets (BatchItem::sortKey): the caller submits objects in its draw order; an object never
 //   moves past one of another bucket and a run holds one bucket (a change is a SORT_BUCKET break).
@@ -108,6 +111,7 @@ namespace jasperengine{
     enum class BatchMode : uint8_t {
         STRICT,
         REORDER,
+        REORDER_PLANE,
         GROUP
     };
 
@@ -152,8 +156,9 @@ namespace jasperengine{
     struct BatchItem{
         Entity entity = NULL_ENTITY;
         uint64_t sortKey = 0;
-        // world XY bounds (REORDER mode)
+        // world XY bounds (REORDER modes), and Z (REORDER_PLANE)
         float minX = 0.0f, minY = 0.0f, maxX = 0.0f, maxY = 0.0f;
+        float minZ = 0.0f, maxZ = 0.0f;
         uint32_t vertexCount = 0;
         uint32_t indexCount = 0;
     };
@@ -173,8 +178,8 @@ namespace jasperengine{
         bool allQuads = true;
         std::vector<unsigned char> vertices;
         std::vector<uint16_t> indices;
-        // the XY bounds of its objects (REORDER mode)
-        std::vector<std::array<float, 4>> rects;
+        // the bounds of its objects (REORDER modes): minX, minY, maxX, maxY, minZ, maxZ
+        std::vector<std::array<float, 6>> rects;
 
         void reset();
         // the vertices of the next object, `count` of `stride` bytes, to fill
@@ -204,7 +209,7 @@ namespace jasperengine{
         uint32_t replaced = 0;         // objects placed again (they moved)
         uint32_t culled = 0;
         uint32_t cullCacheHits = 0;
-        uint32_t reordered = 0;        // objects that joined an older run (REORDER)
+        uint32_t reordered = 0;        // objects that joined an older run (REORDER modes)
         uint32_t runsSkipped = 0;      // runs not drawn (an upload refused by the Vulkan stream budget)
         uint32_t streamChunks = 0;
         uint64_t uploadBytes = 0;
@@ -217,7 +222,7 @@ namespace jasperengine{
     public:
         static constexpr uint32_t MAX_RUN_VERTICES = 65536;   // 16-bit indices
         static constexpr size_t MAX_BREAK_LOG = 100;
-        static constexpr size_t MAX_OVERLAP_RECTS = 256;      // REORDER: rects one object is tested against
+        static constexpr size_t MAX_OVERLAP_RECTS = 256;      // REORDER modes: rects one object is tested against
 
         // draws a run (the renderer); the run is reset after
         typedef void (*DrawRun)(void* owner, BatchRun& run);
@@ -255,6 +260,9 @@ namespace jasperengine{
         void logBreak(BatchBreak reason, BatchPass pass, Entity entity, Entity previous);
         BatchRun& openRun(const BatchKey& key, const BatchHead& head, const BatchItem& item, unsigned int stride, BatchBreak openedBy);
         bool overlapsAfter(size_t runIndex, const BatchItem& item, size_t& tested) const;
+        bool reorders() const { return mode == BatchMode::REORDER || mode == BatchMode::REORDER_PLANE; }
+        // z lies in the plane at `plane` (REORDER_PLANE)
+        static bool inPlane(float z, float plane);
 
         DrawRun drawRunCallback = nullptr;
         RequestFlush requestFlushCallback = nullptr;
