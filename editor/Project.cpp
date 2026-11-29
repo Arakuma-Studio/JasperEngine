@@ -138,6 +138,7 @@
 #include "vertexcolor/VertexColorProject.h"
 #include "voxel/VoxelGeneration.h"
 #include "fluid/FluidSimulator.h"
+#include "subsystem/AnimatorSystem.h"
 #include "subsystem/PoseAnimatorSystem.h"
 #include "subsystem/VertexAnimatorSystem.h"
 #include "pool/SoundPool.h"
@@ -7562,6 +7563,9 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         sceneProject->scene->getSystem<AudioSystem>()->stopSceneSounds();
         // what the animators played (and the bone poses they remember) goes with Play
         sceneProject->scene->getSystem<PoseAnimatorSystem>()->resetAnimators();
+        // and the Animators' runtimes: parameters, layer weights and states start from the
+        // controller's at the next Play (the snapshot below decodes over the live components)
+        sceneProject->scene->getSystem<AnimatorSystem>()->resetAnimators();
         // and the Animation Players (animation clips spec 3.3)
         sceneProject->scene->getSystem<ActionSystem>()->resetPlayers();
         // and the Vertex Animators (vertex animation spec 3.4)
