@@ -1765,6 +1765,8 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
+    // a scene being edited holds its light effects at time 0 (S104 R4) until Play
+    scene->setLightEffectsEditMode(true);
 
     SceneRender* sceneRender = nullptr;
     switch (type) {
@@ -5267,6 +5269,8 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
     // the scene clock (the water's waves) starts at 0, as in an exported game: the edit-mode
     // clock ran on while the scene was stopped
     runtime->scene->setSceneTime(0.0);
+    // and its light effects run on that clock (S104 R4)
+    runtime->scene->setLightEffectsEditMode(false);
 
     runtime->scene->getSystem<ActionSystem>()->resetRunningActions();
     // no animator reset here: the scripts' init already ran (onFinish, play, setAnimation...);
@@ -7621,6 +7625,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         FogScene::resetRuntime(sceneProject->scene);
 
         sceneProject->playState = ScenePlayState::STOPPED;
+        // edited again: its light effects back at time 0 (S104 R4)
+        sceneProject->scene->setLightEffectsEditMode(true);
         if (!entry.ownedRuntime) {
             // the edit-time scene itself played (runtime copies have no history)
             CommandHandle::get(sceneProject->id)->endPlaySession(restoredFromSnapshot);
