@@ -344,8 +344,9 @@ TEST(LightmapUvTest, PrimitiveLayoutUnchangedWhenOff){
             const unsigned int elements = type == AttributeType::POSITION || type == AttributeType::NORMAL ? 3 : type == AttributeType::COLOR ? 4 : 2;
             EXPECT_EQ(floatsOf(off, type, elements), floatsOf(on, type, elements));
         }
-        if (std::string(shape.name) != "capsule")
+        if (std::string(shape.name) != "capsule"){
             EXPECT_EQ(indicesOf(off), indicesOf(on));
+        }
     }
 }
 
@@ -507,10 +508,11 @@ TEST(LightmapUvTest, IdenticalInEveryFamily){
         for (size_t m = 0; m < 2; m++){
             const std::vector<std::array<uint16_t, 6>> triangles = lightmapTriangles(doc, m);
             EXPECT_FALSE(triangles.empty());
-            if (family == ModelFamily::Desktop)
+            if (family == ModelFamily::Desktop){
                 desktop.push_back(triangles);
-            else
+            }else{
                 EXPECT_TRUE(triangles == desktop[m]) << "mesh " << m << " differs from desktop's";
+            }
         }
     }
     // a platform block cannot set it: one value for every family
@@ -537,10 +539,11 @@ TEST(LightmapUvTest, SixteenBitsAtEveryCompressionLevel){
         EXPECT_EQ(ModelCooker::secondUvLevels(record.secondUvLevels[0], compression), 65535u);
         for (size_t m = 0; m < 2; m++){
             const std::vector<std::array<uint16_t, 6>> triangles = lightmapTriangles(doc, m);
-            if (compression == MeshCompression::Off)
+            if (compression == MeshCompression::Off){
                 first.push_back(triangles);
-            else
+            }else{
                 EXPECT_TRUE(triangles == first[m]) << "mesh " << m;
+            }
         }
     }
 
