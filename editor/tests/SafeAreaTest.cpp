@@ -27,9 +27,12 @@
 #include "util/ProjectUtils.h"
 #include "window/DeviceProfiles.h"
 
+#include "TestSystem.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <string>
@@ -39,6 +42,7 @@ namespace jasperengine {
     // TEST-ONLY seam (System.h befriends it): detach / restore the instance
     struct SafeAreaTestAccess {
         static System* swap(System* system) {
+            std::lock_guard<std::mutex> lock(test::TestSystem::instanceMutex());
             System* previous = System::systemInstance;
             System::systemInstance = system;
             return previous;

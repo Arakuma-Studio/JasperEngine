@@ -314,6 +314,7 @@ jobs:
         with:
           lane: linux
           max-size: 0.95G
+          volume-max-size: 1.6G
           toolchain: ${{ steps.image.outputs.tag }}
 
       - name: Build the editor and the engine sample project
@@ -377,7 +378,8 @@ jobs:
   # its build is most of its time (runs 43737549764 and 43773511699: 110 and 137 of 123 and 141 min).
   # Each part compiles half the objects and uploads them as ccache files, takes the other part's
   # (tools/ci/unit_split.py wait: it compiles them itself when that part has not started, failed or is
-  # slower), links, and runs half the suites. The first part (the lead) saves the cache on push.
+  # slower), links, and runs half the suites. The first part (the lead) saves the cache. A push runs no
+  # test and builds each binary in one job (tools/ci/plan_lanes.py UNIT_PARTS), which saves the cache.
   unit:
     name: unit (${{ matrix.job }})
     needs: changes
@@ -413,7 +415,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: unit-${{ matrix.suite }}
-          max-size: ${{ matrix.suite == 'core' && '0.4G' || '0.85G' }}
+          max-size: ${{ matrix.suite == 'core' && '0.5G' || '1.0G' }}
+          volume-max-size: ${{ matrix.suite == 'core' && '0.7G' || '1.4G' }}
           toolchain: ${{ steps.image.outputs.tag }}
 
       - name: CMake presets and option errors
@@ -454,7 +457,7 @@ jobs:
           if-no-files-found: error
       - name: Wait for part ${{ matrix.other }}'s objects
         id: other
-        if: ${{ !cancelled() && matrix.part != '' && (github.event_name != 'push' || env.UNIT_LEAD == 'true') }}
+        if: ${{ !cancelled() && matrix.part != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -485,12 +488,11 @@ jobs:
           fi
 
       # the planned suites with their filter ('' = all), a part's shard of them; a push builds the tree
-      # for the cache and the deps dumps (its second part only compiles its objects for the first)
+      # for the cache and the deps dumps
       - name: jasperengine-${{ matrix.suite }}-tests
         # under the job's limit: a step past its own timeout fails (advisory), where the job's timeout
         # cancels it, and Check counts a cancelled lane red even while it is advisory
         timeout-minutes: 240
-        if: github.event_name != 'push' || env.UNIT_LEAD == 'true'
         env:
           SUITE: ${{ matrix.suite }}
           SHARD: ${{ matrix.part }}
@@ -509,10 +511,10 @@ jobs:
 
       # plan inputs for PRs (tools/ci/plan_lanes.py --deps-from): the plan-inputs job publishes them
       - name: Ninja deps dumps
-        if: github.event_name == 'push' && env.UNIT_LEAD == 'true'
+        if: github.event_name == 'push'
         run: tools/ci/logged.sh deps-dump 'tools/ci/dump_deps.sh build/ci-deps'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && env.UNIT_LEAD == 'true'
+        if: github.event_name == 'push'
         with:
           name: deps-unit-${{ matrix.suite }}
           path: build/ci-deps/
@@ -590,7 +592,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: asan-${{ matrix.suite }}
-          max-size: ${{ matrix.suite == 'core' && '0.8G' || '2.2G' }}
+          max-size: ${{ matrix.suite == 'core' && '1.0G' || '2.2G' }}
+          volume-max-size: ${{ matrix.suite == 'core' && '1.3G' || '2.8G' }}
           toolchain: ${{ steps.image.outputs.tag }}
       # GPU suites included: they run under Xvfb on Mesa (tools/sanitizers/lsan.supp); the unit lane's filters,
       # or none when the lane's own settings changed (tools/ci/plan_lanes.py asan_filter)
@@ -652,11 +655,12 @@ jobs:
         id: image
         with:
           target: linux
-      # a Release tree of 2,176 compiles: 0.78 GB of ccache with line tables only, 28-36 min cold
+      # a Release tree of 2,305 compiles: 0.87 GB of ccache with line tables only, 28-36 min cold
       - uses: ./.github/actions/ccache-restore
         with:
           lane: htmlui
-          max-size: 0.85G
+          max-size: 1.0G
+          volume-max-size: 1.4G
           toolchain: ${{ steps.image.outputs.tag }}
       # the performance tests' targets on a shared 4-vCPU runner (compat/PerfFixtures.h)
       - name: jasperengine-htmlui-tests (OpenGL)
@@ -792,12 +796,14 @@ jobs:
         id: image
         with:
           target: linux
-      # the player runtime and the two Compile builds (tools/smoke-test.sh mounts the same directory): 1.9 GB,
-      # of which what is left of the budget keeps the last-used part, the second Compile build (docs/testing.md "CI")
+      # the player runtime and the two Compile builds (tools/smoke-test.sh mounts the same directory): 2.25 GB,
+      # of which the entry keeps the last-used part, the second Compile build, and its volume all of it; too
+      # large for a seed of the volume (docs/testing.md "CI")
       - uses: ./.github/actions/ccache-restore
         with:
           lane: smoke
           max-size: 0.5G
+          volume-max-size: 3.5G
           toolchain: ${{ steps.image.outputs.tag }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -887,6 +893,7 @@ jobs:
         with:
           lane: web
           max-size: 0.3G
+          volume-max-size: 0.45G
           toolchain: ${{ steps.image.outputs.tag }}
 
       - name: Web presets and option errors
@@ -963,6 +970,7 @@ jobs:
         with:
           lane: android
           max-size: 0.3G
+          volume-max-size: 0.4G
           toolchain: ${{ steps.image.outputs.tag }}
       # Gradle's distribution and dependencies (tools/build.sh sets GRADLE_USER_HOME=build/.cache/gradle):
       # on the lane's Namespace cache volume when it has one (ccache-restore), else the Actions cache
@@ -1064,13 +1072,15 @@ jobs:
         with:
           arch: x64
       # each leg its own ccache entry (the backend is a definition of every engine unit: the legs share
-      # no object), capped at its working set (docs/testing.md "CI"). The lane ends with its slowest
+      # no object), capped at its working set, on its Namespace volume at that and half again
+      # (docs/testing.md "CI"). The lane ends with its slowest
       # leg: cold, each engine leg took 54-109 min (median 74-90, PRs and the queue, 2026-11-20..23)
       - uses: ./.github/actions/ccache-restore
         if: env.COMPILES == 'true'
         with:
           lane: windows-${{ matrix.part }}
           max-size: ${{ fromJSON('{"editor":"0.95G","engine-glcore":"1.6G","engine-d3d11":"0.4G","engine-vulkan":"0.4G"}')[matrix.part] }}
+          volume-max-size: ${{ fromJSON('{"editor":"1.4G","engine-glcore":"2.3G","engine-d3d11":"0.55G","engine-vulkan":"0.55G"}')[matrix.part] }}
 
       # the merge queue builds no editor-tests binary (lanes.json unbuilt): their run is advisory there, and
       # the binary was a quarter of the step's 110 min (run 45291112468); the advisory run on main builds it
@@ -1224,6 +1234,7 @@ jobs:
         with:
           lane: macos
           max-size: 0.9G
+          volume-max-size: 1.4G
 
       - name: Editor (arm64)
         run: tools/ci/macos.sh editor
