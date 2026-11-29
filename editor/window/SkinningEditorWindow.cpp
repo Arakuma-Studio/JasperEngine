@@ -4,6 +4,7 @@
 #include "SkinningEditorWindow.h"
 
 #include "Backend.h"
+#include "widget/CanvasNavigation.h"
 #include "Out.h"
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -406,6 +407,7 @@ void SkinningEditorWindow::drawCanvas() {
     const float w = std::max(1.0f, frame.sourceSize.x), h = std::max(1.0f, frame.sourceSize.y);
     if (fitRequested) {
         zoom = std::max(1.0f, std::floor(std::min(size.x / w, size.y / h) * 0.9f));
+        pan = ImVec2(0.0f, 0.0f);
         fitRequested = false;
     }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
@@ -415,8 +417,19 @@ void SkinningEditorWindow::drawCanvas() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), true);
     draw->AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y), IM_COL32(40, 40, 46, 255));
-    if (hovered && ImGui::GetIO().MouseWheel != 0.0f) zoom = std::clamp(zoom * (ImGui::GetIO().MouseWheel > 0 ? 1.25f : 0.8f), 0.25f, 64.0f);
-    const ImVec2 origin(std::floor(corner.x + (size.x - w * zoom) / 2.0f), std::floor(corner.y + (size.y - h * zoom) / 2.0f));
+    // zoom steps of 1.25x (a wheel notch, a pinch's notch); a two-finger or middle drag pans, a double tap fits
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered, navOptions);
+    if (nav.zoomNotches() != 0.0f) zoom = std::clamp(zoom * (nav.zoomNotches() > 0 ? 1.25f : 0.8f), 0.25f, 64.0f);
+    pan.x += nav.panX;
+    pan.y += nav.panY;
+    if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+        pan.x += ImGui::GetIO().MouseDelta.x;
+        pan.y += ImGui::GetIO().MouseDelta.y;
+    }
+    if (nav.frame) fitRequested = true;
+    const ImVec2 origin(std::floor(corner.x + pan.x + (size.x - w * zoom) / 2.0f), std::floor(corner.y + pan.y + (size.y - h * zoom) / 2.0f));
     auto toScreen = [&](Vector2 p) { return ImVec2(origin.x + p.x * zoom, origin.y + p.y * zoom); };
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const Vector2 mousePixel((mouse.x - origin.x) / zoom, (mouse.y - origin.y) / zoom);

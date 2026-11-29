@@ -20,6 +20,8 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/widget/GradientField.cpp
     # document rows (docs/specs/S82-title-designer.md R20-R23)
     ${EDITOR_DIR}/widget/DocRow.cpp
+    # trackpad and wheel navigation of the pannable views
+    ${EDITOR_DIR}/widget/CanvasNavigation.cpp
 )
 
 # the eyedropper's screen reads (editor/platform/ScreenColor.h)

@@ -1517,7 +1517,8 @@ void editor::ProjectWindow::renderHeader() {
     ImGui::SameLine(0.0f, Theme::dpi(4.0f));
     ImGui::SetCursorScreenPos(ImVec2(barMin.x + barW - padX - gearW - Theme::dpi(4.0f) - searchW, barMin.y + padY));
     const bool searchEdited = UIUtils::searchInput("##ProjectSearch", "Search  (t:Texture2D l:Label ext: path: re:)", searchBuffer,
-                                                   IM_ARRAYSIZE(searchBuffer), false, nullptr, searchW);
+                                                   IM_ARRAYSIZE(searchBuffer), focusSearchRequested, nullptr, searchW);
+    focusSearchRequested = false;
     uiBuilding.searchBox = lastItemRect();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Words match names (typos forgiven); \"a phrase\" exactly; t:type l:label ext:png path:part re:regex "

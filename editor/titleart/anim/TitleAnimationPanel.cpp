@@ -8,6 +8,7 @@
 #include "TitleAnimChecks.h"
 #include "TitleAnimCost.h"
 #include "TitleAnimOps.h"
+#include "widget/CanvasNavigation.h"
 #include "TitleAnimPresets.h"
 #include "TitleAnimRender.h"
 #include "TitleAnimTimelineOps.h"
@@ -661,11 +662,15 @@ namespace {
             p.dragStart = mouse;
         }
         if (rulerHovered && std::fabs(mouse.x - endX) < 6.0f * scale) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        if (rulerHovered && ImGui::GetIO().MouseWheel != 0.0f && ImGui::GetIO().KeyCtrl){
+        // Ctrl+wheel or a pinch zooms the time about the pointer, a sideways two-finger drag scrolls it
+        const CanvasNav rulerNav = canvasNavigation(ImGui::GetItemID(), rulerHovered);
+        const float rulerZoom = (ImGui::GetIO().KeyCtrl ? rulerNav.wheelY : 0.0f) + rulerNav.zoom;
+        if (rulerZoom != 0.0f){
             const double at = timeAt(p, mouse.x, timelineX);
-            p.secondsPerPixel = std::clamp(p.secondsPerPixel * std::pow(0.9, ImGui::GetIO().MouseWheel), 1e-4, 1.0);
+            p.secondsPerPixel = std::clamp(p.secondsPerPixel * std::pow(0.9, (double)rulerZoom), 1e-4, 1.0);
             p.viewStart = std::max(0.0, at - (mouse.x - timelineX) * p.secondsPerPixel);
         }
+        if (rulerNav.panX != 0.0f) p.viewStart = std::max(0.0, p.viewStart - rulerNav.panX * p.secondsPerPixel);
         // the rows
         ImGui::SetCursorScreenPos(ImVec2(origin.x, rowsTop));
         ImGui::BeginChild("##titleanimrows", ImVec2(size.x, std::max(rowH, size.y - rulerH - markersH)), false, ImGuiWindowFlags_NoScrollbar);

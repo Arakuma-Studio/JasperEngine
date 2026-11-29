@@ -4,6 +4,7 @@
 #include "AnimationWindow.h"
 #include "util/TextFit.h"
 #include "AnimationWindowClip.h"
+#include "widget/CanvasNavigation.h"
 
 #include "imgui_internal.h"
 #include "external/IconsFontAwesome6.h"
@@ -3488,10 +3489,13 @@ void editor::AnimationWindow::show() {
 
     // Handle mouse wheel zoom before measuring horizontal overflow.
     preventScroll = mouseAboveTracks;
-    if (mouseAboveTracks && ImGui::GetIO().MouseWheel != 0) {
-        float zoomFactor = 1.0f + ImGui::GetIO().MouseWheel * 0.1f;
+    // a wheel or a pinch zooms the ruler, a two-finger drag scrolls the time along it
+    const CanvasNav rulerNav = canvasNavigation(ImGui::GetID("##ActionRulerNavigation"), mouseAboveTracks);
+    if (rulerNav.zoomNotches() != 0.0f) {
+        float zoomFactor = std::max(0.05f, 1.0f + rulerNav.zoomNotches() * 0.1f);
         pixelsPerSecond = std::clamp(pixelsPerSecond * zoomFactor, minPixelsPerSecond, maxPixelsPerSecond);
     }
+    if (rulerNav.panX != 0.0f) ImGui::SetScrollX(ImGui::GetScrollX() - rulerNav.panX);
 
     uint32_t maxDisplayTrack = 0;
     float blockContentWidth = 0.0f;

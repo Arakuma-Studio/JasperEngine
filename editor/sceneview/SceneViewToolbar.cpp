@@ -20,6 +20,7 @@
 #include "object/Camera.h"
 #include "render/SceneRender.h"
 #include "sceneview/SceneViewVisibility.h"
+#include "widget/CanvasNavigation.h"
 #include "window/Widgets.h"
 
 #include "imgui_internal.h"
@@ -737,8 +738,10 @@ bool SceneViewController::handleInput(SceneProject& sceneProject, float x, float
     }
 
     // Ctrl/Cmd+wheel: step through what overlaps under the pointer (the zoom ignores it)
-    if (hovered && (io.KeyCtrl || io.KeySuper) && io.MouseWheel != 0.0f && !ImGui::IsMouseDown(ImGuiMouseButton_Right)){
-        cycleCandidates(sceneProject.id, x, y, io.MouseWheel < 0.0f ? 1 : -1);
+    // (a trackpad's Ctrl/Cmd + two-finger drag zooms instead: widget/CanvasNavigation.h)
+    const float wheel = canvasMouseWheel();
+    if (hovered && (io.KeyCtrl || io.KeySuper) && wheel != 0.0f && !ImGui::IsMouseDown(ImGuiMouseButton_Right)){
+        cycleCandidates(sceneProject.id, x, y, wheel < 0.0f ? 1 : -1);
         io.MouseWheel = 0.0f;
         used = true;
     }

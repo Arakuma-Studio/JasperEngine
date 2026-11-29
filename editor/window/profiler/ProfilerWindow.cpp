@@ -10,6 +10,7 @@
 #include "App.h"
 #include "Backend.h"
 #include "Theme.h"
+#include "widget/CanvasNavigation.h"
 #include "external/IconsFontAwesome6.h"
 #include "profiler/FrameTimes.h"
 #include "render/SystemRender.h"
@@ -844,14 +845,20 @@ void ProfilerWindow::drawCpuTimeline(const profiler::Frame& frame){
     auto xOf = [&](uint64_t ns){
         return origin.x + ((float)((double)(ns - frame.startNs) / frameNs) * width - timelinePan) * timelineZoom;
     };
-    if (hovered && io.MouseWheel != 0.0f){
+    // a wheel notch or a pinch's notch zooms 1.25x about the pointer; a drag or a sideways two-finger
+    // drag pans (the lanes scroll with the vertical part)
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered, navOptions);
+    if (nav.zoomNotches() != 0.0f){
         // around the pointer
         const float before = (io.MousePos.x - origin.x) / timelineZoom + timelinePan;
-        timelineZoom = std::clamp(timelineZoom * (io.MouseWheel > 0.0f ? 1.25f : 0.8f), 1.0f, 1000.0f);
+        timelineZoom = std::clamp(timelineZoom * (nav.zoomNotches() > 0.0f ? 1.25f : 0.8f), 1.0f, 1000.0f);
         timelinePan = before - (io.MousePos.x - origin.x) / timelineZoom;
     }
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
         timelinePan -= io.MouseDelta.x / timelineZoom;
+    timelinePan -= nav.panX / timelineZoom;
     timelinePan = std::clamp(timelinePan, 0.0f, std::max(0.0f, width - width / timelineZoom));
 
     ImDrawList* draw = ImGui::GetWindowDrawList();

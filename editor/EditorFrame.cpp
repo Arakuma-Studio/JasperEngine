@@ -12,6 +12,7 @@
 #include "Backend.h"
 #include "Engine.h"
 #include "window/PlayInput.h"
+#include "util/PointerGestures.h"
 #include "Log.h"
 #include "Platform.h"
 
@@ -108,7 +109,7 @@ bool EditorFrame::detectActivity(bool& redrawRequested){
 
     const bool activity =
         io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f ||
-        io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
+        io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || PointerGestures::frame().any() ||
         ImGui::IsAnyMouseDown() || typing ||
         activeWidget || app->didRenderScene() ||
         app->hasPendingMainThreadTasks() || redrawRequested || appRedraw;
@@ -193,6 +194,7 @@ bool EditorFrame::run(EditorFrameState& state){
     platformNewFrame();
     // the system's CJK and emoji fonts join the editor's fonts between frames, once found
     app->applySystemFonts();
+    PointerGestures::beginFrame();
     ImGui::NewFrame();
 
     if (frameReady){
