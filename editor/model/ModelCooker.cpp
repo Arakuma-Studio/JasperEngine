@@ -846,17 +846,20 @@ namespace {
                 refused.emplace(primitive.mesh, "its positions are not three floats");
         }
         // a group's vertices split for every mesh that draws them: one refused mesh refuses the others
-        for (bool changed = true; changed;){
-            changed = false;
-            for (const Group& group : groups){
-                bool any = false;
-                for (size_t p : group.primitives) any = any || refused.count(primitives[p].mesh);
-                if (!any)
-                    continue;
-                for (size_t p : group.primitives)
-                    changed = refused.emplace(primitives[p].mesh, "its vertices are shared with a mesh that cannot be unwrapped").second || changed;
+        auto spread = [&](){
+            for (bool changed = true; changed;){
+                changed = false;
+                for (const Group& group : groups){
+                    bool any = false;
+                    for (size_t p : group.primitives) any = any || refused.count(primitives[p].mesh) > 0;
+                    if (!any)
+                        continue;
+                    for (size_t p : group.primitives)
+                        changed = refused.emplace(primitives[p].mesh, "its vertices are shared with a mesh that cannot be unwrapped").second || changed;
+                }
             }
-        }
+        };
+        spread();
         for (const auto& [mesh, members] : byMesh){
             if (refused.count(mesh))
                 continue;
@@ -931,6 +934,10 @@ namespace {
                 }
             }
         }
+        // a mesh xatlas refused takes the meshes sharing its vertices with it
+        spread();
+        for (auto it = lightmaps.begin(); it != lightmaps.end();)
+            it = refused.count(primitives[it->first].mesh) ? lightmaps.erase(it) : std::next(it);
         for (const auto& [mesh, why] : refused){
             std::string name;
             if (const Json* meshes = GltfDocument::arrayOf(root, "meshes"); meshes && mesh < meshes->size())
