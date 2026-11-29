@@ -21,6 +21,7 @@
 #include "lua.hpp"
 #include "LuaBridge.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Property.h>
 
