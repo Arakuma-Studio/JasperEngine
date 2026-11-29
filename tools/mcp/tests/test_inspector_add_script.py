@@ -146,6 +146,12 @@ async def test_inspector_draws_property_attributes(ed: Editor):
     await ed.call("set_script_properties", entity="Watch", values={"speed": 8})
     # the range shrinks under the stored 8: kept, and marked as an error like the unset required door
     await ed.call("write_file", path=made["path"], content=FIELDS.replace("max = 10", "max = 5"))
+    for _ in range(50):
+        listed = await scripts_of(ed, "Watch")
+        if next(p for p in listed[0]["properties"] if p["name"] == "speed").get("max") == 5:
+            break
+        await ui.frames(2)
+    ed.check_eq(next(p for p in listed[0]["properties"] if p["name"] == "speed").get("max"), 5, "the new range is read")
     await ed.call("select_entities", entities=["Watch"])
     await ed.call("focus_window", window="inspector")
     await ui.frames(6)

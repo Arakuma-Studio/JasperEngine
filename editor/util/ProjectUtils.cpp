@@ -1737,7 +1737,7 @@ static bool resolveLuaPropertyEnum(const std::string& written, std::string& modu
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (extension == ".lua") {
         std::string code;
-        if (!ProjectChecks::readFile(luaDir / std::filesystem::path(written), code)) {
+        if (!editor::ProjectChecks::readFile(luaDir / std::filesystem::path(written), code)) {
             error = "no file '" + written + "' in the Lua folder";
             return false;
         }
