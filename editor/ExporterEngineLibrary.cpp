@@ -32,8 +32,9 @@ std::vector<std::string> editor::Exporter::linuxToolchainArgs() const {
     if (!fs::is_regular_file(file, ec)) return {};
     const toolchains::LinuxToolchain clang = toolchains::linuxToolchain({});
     if (clang.system || clang.problem || clang.root.empty()) return {};
+    // (the game's engine copy has no tools/toolchains/linux-clang.json to read the expected name from)
     return {"-DCMAKE_TOOLCHAIN_FILE=" + FileUtils::pathToGenericUtf8(file), "-DJASPER_LINUX_TOOLCHAIN_DIR=" + FileUtils::pathToGenericUtf8(clang.root),
-            "-DJASPER_LINUX_SYSROOT=" + FileUtils::pathToGenericUtf8(clang.sysroot)};
+            "-DJASPER_LINUX_TOOLCHAIN_EXPECT=linux-x64-clang-" + clang.llvmVersion + "-" + clang.revision};
 }
 
 void editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {

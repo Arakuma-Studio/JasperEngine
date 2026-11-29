@@ -371,18 +371,54 @@ EngineLibrarySelection EngineLibrary::select(const EngineLibraryRequest& request
     return selection;
 }
 
+const std::vector<std::string>& EngineLibrary::refusalMarkers() {
+    static const std::vector<std::string> markers = {"Engine library fingerprint (R7)", "JASPERENGINE_PREBUILT_ENGINE=",
+                                                     "The engine library archive has no"};
+    return markers;
+}
+
+bool EngineLibrary::isRefusal(const std::string& configureLine) {
+    for (const std::string& marker : refusalMarkers())
+        if (configureLine.find(marker) != std::string::npos) return true;
+    return false;
+}
+
 std::string EngineLibrary::fingerprintMismatch(const std::vector<std::string>& configureLines) {
-    const std::string marker = FINGERPRINT_MARKER;
-    for (const std::string& line : configureLines) {
-        const size_t at = line.find(marker);
+    for (size_t i = 0; i < configureLines.size(); i++) {
+        size_t at = std::string::npos;
+        for (const std::string& marker : refusalMarkers())
+            if ((at = configureLines[i].find(marker)) != std::string::npos) break;
         if (at == std::string::npos) continue;
-        std::string input = line.substr(at + marker.size());
-        const size_t first = input.find_first_not_of(" \t");
-        const size_t last = input.find_last_not_of(" \t\r\n");
-        input = first == std::string::npos ? std::string() : input.substr(first, last - first + 1);
-        return "fingerprint mismatch: " + (input.empty() ? std::string("the engine tree differs from the archive's") : input);
+        // CMake wraps a message's paragraph over indented lines
+        std::string text = configureLines[i].substr(at);
+        for (size_t j = i + 1; j < configureLines.size(); j++) {
+            const std::string& line = configureLines[j];
+            const size_t first = line.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos || first == 0) break;
+            text += " " + line.substr(first);
+        }
+        std::string collapsed;
+        for (char c : text) {
+            const bool space = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+            if (space && (collapsed.empty() || collapsed.back() == ' ')) continue;
+            collapsed += space ? ' ' : c;
+        }
+        while (!collapsed.empty() && collapsed.back() == ' ') collapsed.pop_back();
+        // where the inputs are written is for people reading the log
+        const size_t where = collapsed.find(". This configure's");
+        if (where != std::string::npos) collapsed.erase(where);
+        static const std::string mismatch = "Engine library fingerprint (R7) mismatch: ";
+        if (collapsed.compare(0, mismatch.size(), mismatch) == 0) return "fingerprint mismatch: " + collapsed.substr(mismatch.size());
+        return "the engine library does not fit this build: " + collapsed;
     }
     return "";
+}
+
+std::string EngineLibrary::androidArch(const std::string& abi) {
+    if (abi == "arm64-v8a") return "arm64";
+    if (abi == "armeabi-v7a") return "armv7";
+    if (abi == "x86_64") return "x64";
+    return abi;
 }
 
 // ---------------------------------------------------------------- install and download (R3, R4)

@@ -1994,7 +1994,8 @@ bool editor::Exporter::configureBuild() {
         if (line.find("TypeError: 'type' object is not subscriptable") != std::string::npos) {
             incompatiblePython = true;
         }
-        if (prebuiltEngine && line.find(EngineLibrary::FINGERPRINT_MARKER) != std::string::npos) prebuiltRefusal.push_back(line);
+        // (a refusal's wrapped lines follow it)
+        if (prebuiltEngine && (EngineLibrary::isRefusal(line) || !prebuiltRefusal.empty())) prebuiltRefusal.push_back(line);
         Out::build("%s", line.c_str());
         buildErrors.add(line);
         setDetail(line);

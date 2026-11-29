@@ -246,9 +246,18 @@ TEST(EngineLibrary, EachConditionAloneGivesItsOwnReason) {
     expectOneReason(EngineLibrary::select(linuxRequest(), systemGcc), "is your own (Preferences > External Tools)");
 
     // (f) the fingerprint, from configure's output
-    EXPECT_EQ(EngineLibrary::fingerprintMismatch({"-- Configuring", "CMake Error at engine/CMakeLists.txt:12 (message):",
-                                                  "  JASPERENGINE_PREBUILT_ENGINE: fingerprint mismatch: compile definitions (JASPERENGINE_VOXEL)"}),
-              "fingerprint mismatch: compile definitions (JASPERENGINE_VOXEL)");
+    // (as CMake prints a FATAL_ERROR of engine/cmake/JasperEngineLibrary.cmake: wrapped, indented)
+    EXPECT_EQ(EngineLibrary::fingerprintMismatch({"-- Configuring", "CMake Error at engine/cmake/JasperEngineLibrary.cmake:737 (message):",
+                                                  "  Engine library fingerprint (R7) mismatch: compile definitions of jasperengine",
+                                                  "  (JASPERENGINE_VOXEL).  This configure's inputs are in",
+                                                  "  /tmp/build/enginelib/fingerprint.txt, the archive's in /x/lib/fingerprint.txt.", "",
+                                                  "-- Configuring incomplete, errors occurred!"}),
+              "fingerprint mismatch: compile definitions of jasperengine (JASPERENGINE_VOXEL)");
+    EXPECT_EQ(EngineLibrary::fingerprintMismatch({"CMake Error at x.cmake:1 (message):",
+                                                  "  JASPERENGINE_PREBUILT_ENGINE=/libs/a: no /libs/a/lib/fingerprint.txt (not an engine",
+                                                  "  library archive of this configuration)"}),
+              "the engine library does not fit this build: JASPERENGINE_PREBUILT_ENGINE=/libs/a: no /libs/a/lib/fingerprint.txt "
+              "(not an engine library archive of this configuration)");
     EXPECT_EQ(EngineLibrary::fingerprintMismatch({"-- Configuring done", "CMake Error: other"}), "");
 
     // Compile Locally: chosen, so the one reason
