@@ -322,6 +322,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   logged. The key is checked before any packaging: a wrong store password, a wrong key password
   and an unknown alias each fail at once and say which.
 
+  What Google Play refuses is a warning, from a release build and from a source export: a Target
+  SDK below the level Play requires for new apps and updates (36 since 31 August 2026,
+  `W-ANDROID-TARGET-SDK`), and armeabi-v7a without arm64-v8a or x86 without x86_64 under
+  Architectures (`W-ANDROID-64-BIT`). The build goes on, for stores and sites outside Play.
+
   A source export is an Android Studio project (`workspaces/androidstudio`, `./gradlew assembleDebug`,
   `./gradlew bundleRelease`):
   - Its `debug` build type compiles the native code optimised with symbols (`RelWithDebInfo`) as a

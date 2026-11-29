@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <set>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -315,6 +316,24 @@ std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& setti
     return abis;
 }
 
+std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& settings) {
+    std::vector<BuildWarning> warnings;
+    if (settings.targetSdk < kGooglePlayMinTargetSdk) {
+        warnings.push_back({"W-ANDROID-TARGET-SDK", "targets API level " + std::to_string(settings.targetSdk) +
+                                                        ": Google Play takes new apps and updates only when they target API level " +
+                                                        std::to_string(kGooglePlayMinTargetSdk) +
+                                                        " or later; raise Project Settings > Android > Target SDK"});
+    }
+    const std::pair<bool, const char*> pairs[] = {{settings.abiArmeabiV7a && !settings.abiArm64V8a, "armeabi-v7a without arm64-v8a"},
+                                                  {settings.abiX86 && !settings.abiX86_64, "x86 without x86_64"}};
+    for (const auto& [unpaired, what] : pairs) {
+        if (unpaired)
+            warnings.push_back({"W-ANDROID-64-BIT", std::string(what) + ": Google Play refuses a 32-bit ABI without its 64-bit one; select it "
+                                                                         "in Project Settings > Android > Architectures"});
+    }
+    return warnings;
+}
+
 std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const fs::path& runtimeAndroidDir,
                                                                             const std::vector<std::string>& abis) {
     std::vector<std::pair<std::string, uint64_t>> sizes;
@@ -334,6 +353,9 @@ std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const fs::path
 bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, const std::function<bool()>& cancelled,
                                    std::vector<BuildWarning>& warnings, std::string& error) {
     const bool bundle = package.format == AndroidFormat::Aab;
+    if (!package.debug) {
+        for (BuildWarning& warning : googlePlayWarnings(package.settings)) warnings.push_back(std::move(warning));
+    }
     const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
     if (!tools.ok()) {
         error = "the Android tools are missing (a prebuilt Android build needs no NDK, CMake or Gradle, but these):";
