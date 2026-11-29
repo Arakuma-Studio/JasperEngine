@@ -1560,7 +1560,7 @@ it; the next run's `changes` reads it.
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
-  labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 14
+  labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
 - **Nightly smoke**: every fixture's smoke on OpenGL, GLES3 and Vulkan (`tools/ci/nightly-smoke.sh`), each game built
   with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
