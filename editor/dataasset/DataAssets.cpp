@@ -51,6 +51,7 @@ namespace {
         fs::file_time_type time{};
         uintmax_t size = 0;
         bool dataClass = false;
+        bool enumModule = false;    // ---@enum (S104 R44)
     };
 
     struct ClassCache {
@@ -66,13 +67,58 @@ namespace {
     // the opening comment block decides: no more than this is read of a file
     constexpr size_t ANNOTATION_READ_BYTES = 4096;
 
-    bool fileHasAnnotation(const fs::path& file) {
+    void fileAnnotations(const fs::path& file, ClassFileEntry& entry) {
+        entry.dataClass = entry.enumModule = false;
         std::ifstream in(file, std::ios::binary);
-        if (!in) return false;
+        if (!in) return;
         std::string head(ANNOTATION_READ_BYTES, '\0');
         in.read(head.data(), static_cast<std::streamsize>(head.size()));
         head.resize(static_cast<size_t>(in.gcount()));
-        return DataAssets::hasAnnotation(head);
+        entry.dataClass = DataAssets::hasAnnotation(head);
+        entry.enumModule = DataAssets::hasAnnotation(head, SCRIPT_ENUM_ANNOTATION);
+    }
+
+    // the files below luaDir whose opening comments hold ---@dataasset, or ---@enum, by name (the first path wins)
+    std::vector<DataAssets::Class> listAnnotated(const fs::path& luaDir, bool enums) {
+        std::vector<DataAssets::Class> classes;
+        std::error_code ec;
+        if (luaDir.empty() || !fs::is_directory(luaDir, ec)) return classes;
+        std::vector<fs::path> files;
+        for (fs::recursive_directory_iterator it(luaDir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+            if (ec) break;
+            const std::string name = it->path().filename().string();
+            if (it->is_directory(ec)) {
+                if (AssetTypes::isSkippedDirectory(name)) it.disable_recursion_pending();
+                continue;
+            }
+            std::string extension = it->path().extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (extension == ".lua") files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+
+        ClassCache& cache = classCache();
+        std::scoped_lock lock(cache.mutex);
+        for (const fs::path& file : files) {
+            const std::string key = file.generic_string();
+            const fs::file_time_type time = fs::last_write_time(file, ec);
+            const uintmax_t size = fs::file_size(file, ec);
+            ClassFileEntry& entry = cache.files[key];
+            if (entry.time != time || entry.size != size) {
+                entry.time = time;
+                entry.size = size;
+                fileAnnotations(file, entry);
+            }
+            if (!(enums ? entry.enumModule : entry.dataClass)) continue;
+            DataAssets::Class dataClass;
+            dataClass.name = file.stem().string();
+            dataClass.luaPath = file.lexically_relative(luaDir).generic_string();
+            dataClass.file = file;
+            const bool taken = std::any_of(classes.begin(), classes.end(), [&](const DataAssets::Class& other) { return other.name == dataClass.name; });
+            if (!taken) classes.push_back(std::move(dataClass));
+        }
+        std::sort(classes.begin(), classes.end(), [](const DataAssets::Class& a, const DataAssets::Class& b) { return a.name < b.name; });
+        return classes;
     }
 
     // a float as the shortest decimal that reads back as it (0.1f is 0.1 in the file, not 0.100000001)
@@ -199,10 +245,11 @@ namespace {
 
 }
 
-bool DataAssets::hasAnnotation(const std::string& code) {
+bool DataAssets::hasAnnotation(const std::string& code, const char* annotation) {
     size_t start = 0;
     // a UTF-8 byte order mark opens some files
     if (code.compare(0, 3, "\xEF\xBB\xBF") == 0) start = 3;
+    const std::string wanted = annotation;
     while (start < code.size()) {
         size_t end = code.find('\n', start);
         if (end == std::string::npos) end = code.size();
@@ -210,55 +257,34 @@ bool DataAssets::hasAnnotation(const std::string& code) {
         start = end + 1;
         if (line.empty()) continue;
         if (line.compare(0, 2, "--") != 0) return false;
-        const std::string annotation = DataAsset::ANNOTATION;
-        if (line.compare(0, annotation.size(), annotation) == 0 &&
-            (line.size() == annotation.size() || std::isspace(static_cast<unsigned char>(line[annotation.size()])))) {
+        if (line.compare(0, wanted.size(), wanted) == 0 &&
+            (line.size() == wanted.size() || std::isspace(static_cast<unsigned char>(line[wanted.size()])))) {
             return true;
         }
     }
     return false;
 }
 
-std::vector<DataAssets::Class> DataAssets::listClasses(const fs::path& luaDir) {
-    std::vector<Class> classes;
-    std::error_code ec;
-    if (luaDir.empty() || !fs::is_directory(luaDir, ec)) return classes;
-    std::vector<fs::path> files;
-    for (fs::recursive_directory_iterator it(luaDir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
-        if (ec) break;
-        const std::string name = it->path().filename().string();
-        if (it->is_directory(ec)) {
-            if (AssetTypes::isSkippedDirectory(name)) it.disable_recursion_pending();
-            continue;
-        }
-        std::string extension = it->path().extension().string();
-        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (extension == ".lua") files.push_back(it->path());
-    }
-    std::sort(files.begin(), files.end());
+bool DataAssets::hasAnnotation(const std::string& code) {
+    return hasAnnotation(code, DataAsset::ANNOTATION);
+}
 
-    ClassCache& cache = classCache();
-    std::scoped_lock lock(cache.mutex);
-    for (const fs::path& file : files) {
-        const std::string key = file.generic_string();
-        const fs::file_time_type time = fs::last_write_time(file, ec);
-        const uintmax_t size = fs::file_size(file, ec);
-        ClassFileEntry& entry = cache.files[key];
-        if (entry.time != time || entry.size != size) {
-            entry.time = time;
-            entry.size = size;
-            entry.dataClass = fileHasAnnotation(file);
+std::vector<DataAssets::Class> DataAssets::listClasses(const fs::path& luaDir) {
+    return listAnnotated(luaDir, false);
+}
+
+std::vector<DataAssets::Class> DataAssets::listEnums(const fs::path& luaDir) {
+    return listAnnotated(luaDir, true);
+}
+
+bool DataAssets::findEnum(const fs::path& luaDir, const std::string& name, Class& out) {
+    for (Class& enumModule : listEnums(luaDir)) {
+        if (enumModule.name == name) {
+            out = std::move(enumModule);
+            return true;
         }
-        if (!entry.dataClass) continue;
-        Class dataClass;
-        dataClass.name = file.stem().string();
-        dataClass.luaPath = file.lexically_relative(luaDir).generic_string();
-        dataClass.file = file;
-        const bool taken = std::any_of(classes.begin(), classes.end(), [&](const Class& other) { return other.name == dataClass.name; });
-        if (!taken) classes.push_back(std::move(dataClass));
     }
-    std::sort(classes.begin(), classes.end(), [](const Class& a, const Class& b) { return a.name < b.name; });
-    return classes;
+    return false;
 }
 
 std::vector<std::string> DataAssets::classNamesThrottled(const fs::path& luaDir) {
@@ -440,6 +466,21 @@ bool DataAssets::fromJson(Project* project, const ScriptProperty& field, const J
             }
             out = value.get<std::string>();
             return true;
+        case ScriptPropertyType::Enum:
+            // by name (S104 R44). A name the list lacks reads as stored (kept and flagged); strict, it is refused
+            // (a field read without its script's attributes has no list to check against)
+            if (!value.is_string()) {
+                error = "expected an enum name (a string)";
+                return false;
+            }
+            if (strict && !field.attributes.enumOptions.empty() && field.attributes.enumIndex(value.get<std::string>()) < 0) {
+                std::string names;
+                for (const ScriptEnumOption& option : field.attributes.enumOptions) names += (names.empty() ? "" : ", ") + option.name;
+                error = "'" + value.get<std::string>() + "' is not one of " + names + " (set one of them)";
+                return false;
+            }
+            out = value.get<std::string>();
+            return true;
         case ScriptPropertyType::Vector2:
             if (!dataNumberArray(value, 2, numbers, error)) return false;
             out = Vector2(numbers[0], numbers[1]);
@@ -555,6 +596,7 @@ DataAsset::Index DataAssets::buildIndex(Project* project) {
     for (const Class& dataClass : listClasses(project->getLuaPath())) {
         index.classes[dataClass.name].module = dataClass.luaPath;
     }
+    for (const Class& enumModule : listEnums(project->getLuaPath())) index.enums[enumModule.name] = enumModule.luaPath;
     std::vector<std::string> files;
     project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
         if (info.type == AssetType::DataAsset) files.push_back(info.path);

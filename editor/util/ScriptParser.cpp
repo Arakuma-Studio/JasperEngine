@@ -586,7 +586,8 @@ std::vector<ScriptProperty> editor::ScriptParser::parseScriptPropertiesFromStrin
                 }
 
                 case ScriptPropertyType::List:
-                    // a Lua property type: a C++ type never maps to it
+                case ScriptPropertyType::Enum:
+                    // Lua property types: a C++ type never maps to them
                     break;
             }
         } catch (const std::exception& e) {
@@ -637,6 +638,7 @@ std::vector<ScriptProperty> editor::ScriptParser::parseScriptPropertiesFromStrin
                     prop.defaultValue = AssetRef();
                     break;
                 case ScriptPropertyType::List:
+                case ScriptPropertyType::Enum:
                     break;
             }
         }

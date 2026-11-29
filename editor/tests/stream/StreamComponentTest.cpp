@@ -652,4 +652,90 @@ TEST(StreamComponent, OldTerrainResavesIdentical){
     EXPECT_FALSE(node["surfaceLayers"][0]["cliffProjection"]);
 }
 
+// S104 R137: a Script component saved before property attributes and the enum type re-saves byte
+// for byte (the attributes are read from the script, never stored)
+TEST(StreamComponent, ScriptPropertiesSavedBeforeAttributesResaveIdentical){
+    const char* saved = R"(scripts:
+  - type: lua
+    path: Arena.lua
+    className: Arena
+    enabled: true
+    properties:
+      - name: duration
+        displayName: Duration (frames)
+        type: Int
+        value: 180
+        defaultValue: 180
+      - name: push
+        displayName: Push (m/s per step)
+        type: Float
+        value: 0.12
+        defaultValue: 0.12
+      - name: cloud
+        displayName: Cloud
+        type: EntityReference
+        ptrTypeName: Sprite
+        value: 1006
+        defaultValue: 0
+)";
+    const YAML::Node node = YAML::Load(saved);
+    ScriptComponent decoded = reflect::decodeValue<ScriptComponent>(ComponentType::ScriptComponent, node);
+    // what a refresh from a script that declares a range and a tooltip gives the record: nothing stored
+    ASSERT_EQ(decoded.scripts.size(), 1u);
+    ASSERT_EQ(decoded.scripts[0].properties.size(), 3u);
+    decoded.scripts[0].properties[0].attributes.hasMin = true;
+    decoded.scripts[0].properties[0].attributes.min = 1;
+    decoded.scripts[0].properties[0].attributes.tooltip = "Frames the round lasts";
+    decoded.scripts[0].properties[2].attributes.required = true;
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::ScriptComponent, &decoded)), YAML::Dump(node));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// S104 R44, R137: an enum property is stored as type Enum with its name as a string, a list of them
+// with elementType Enum
+TEST(StreamComponent, ScriptEnumPropertiesRoundTrip){
+    ScriptEntry entry;
+    entry.type = ScriptType::LUA;
+    entry.path = AssetRef("Enemy.lua");
+    entry.className = "Enemy";
+    entry.enabled = true;
+    ScriptProperty kind;
+    kind.name = "kind";
+    kind.displayName = "Kind";
+    kind.type = ScriptPropertyType::Enum;
+    kind.value = std::string("Wizard");
+    kind.defaultValue = std::string("Grunt");
+    kind.attributes.enumOptions = {ScriptEnumOption{"Grunt"}, ScriptEnumOption{"Archer"}};
+    kind.attributes.tooltip = "never stored";
+    ScriptProperty drops;
+    drops.name = "drops";
+    drops.displayName = "Drops";
+    drops.type = ScriptPropertyType::List;
+    drops.elementType = ScriptPropertyType::Enum;
+    drops.value = ScriptPropertyList{{std::string("Key"), std::string("Gem")}};
+    drops.defaultValue = ScriptPropertyList{};
+    entry.properties = {kind, drops};
+    ScriptComponent component;
+    component.scripts = {entry};
+
+    const YAML::Node node = reflect::encodeValue(ComponentType::ScriptComponent, &component);
+    const std::string text = YAML::Dump(node);
+    EXPECT_NE(text.find("type: Enum"), std::string::npos) << text;
+    EXPECT_NE(text.find("elementType: Enum"), std::string::npos) << text;
+    EXPECT_NE(text.find("value: Wizard"), std::string::npos) << "a name the list lacks is kept: " << text;
+    EXPECT_EQ(text.find("never stored"), std::string::npos) << text;
+    EXPECT_EQ(text.find("Archer"), std::string::npos) << "the names are the script's: " << text;
+
+    const ScriptComponent decoded = reflect::decodeValue<ScriptComponent>(ComponentType::ScriptComponent, YAML::Load(text));
+    ASSERT_EQ(decoded.scripts.size(), 1u);
+    ASSERT_EQ(decoded.scripts[0].properties.size(), 2u);
+    EXPECT_EQ(decoded.scripts[0].properties[0].type, ScriptPropertyType::Enum);
+    EXPECT_EQ(std::get<std::string>(decoded.scripts[0].properties[0].value), "Wizard");
+    EXPECT_EQ(std::get<std::string>(decoded.scripts[0].properties[0].defaultValue), "Grunt");
+    EXPECT_EQ(decoded.scripts[0].properties[1].elementType, ScriptPropertyType::Enum);
+    EXPECT_EQ(std::get<ScriptPropertyList>(decoded.scripts[0].properties[1].value), std::get<ScriptPropertyList>(drops.value));
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::ScriptComponent, &decoded)), text);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace StreamComponentTest_cpp

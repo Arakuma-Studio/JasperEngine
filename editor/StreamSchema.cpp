@@ -725,6 +725,7 @@ const EnumTable<ScriptPropertyType>& StreamSchema::scriptPropertyType() {
         {ScriptPropertyType::Prefab, "Prefab"},
         {ScriptPropertyType::Asset, "Asset"},
         {ScriptPropertyType::List, "List"},
+        {ScriptPropertyType::Enum, "Enum"},
     }, ScriptPropertyType::Bool);
     return table;
 }

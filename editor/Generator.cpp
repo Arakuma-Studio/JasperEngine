@@ -1577,7 +1577,8 @@ std::string luaPropertyType(const ScriptProperty& prop, const std::map<std::stri
         case ScriptPropertyType::Bool: return "boolean";
         case ScriptPropertyType::Int: return "integer";
         case ScriptPropertyType::Float: return "number";
-        case ScriptPropertyType::String: return "string";
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: return "string";
         case ScriptPropertyType::Vector2: return "Vector2";
         case ScriptPropertyType::Vector3:
         case ScriptPropertyType::Color3: return "Vector3";

@@ -49,6 +49,7 @@ std::string dataFieldTypeName(const ScriptProperty& field) {
         case ScriptPropertyType::Int: name = "int"; break;
         case ScriptPropertyType::Float: name = "float"; break;
         case ScriptPropertyType::String: name = "string"; break;
+        case ScriptPropertyType::Enum: name = "enum"; break;
         case ScriptPropertyType::Vector2: name = "vector2"; break;
         case ScriptPropertyType::Vector3: name = "vector3"; break;
         case ScriptPropertyType::Vector4: name = "vector4"; break;
@@ -110,7 +111,8 @@ bool applyDataValues(Project* project, const std::vector<ScriptProperty>& schema
             errors.push_back(it.key() + " (" + dataFieldTypeName(*field) + "): " + why);
             continue;
         }
-        document.values[field->name] = DataAssets::toJson(project, *field, value);
+        // an edit is clamped to the field's range (S104 R43)
+        document.values[field->name] = DataAssets::toJson(project, *field, scriptPropertyClamped(field->attributes, value));
     }
     return errors.empty();
 }

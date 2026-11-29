@@ -43,7 +43,77 @@ namespace jasperengine {
         EntityReference,
         Prefab,         // a PrefabAsset: a prefab dragged from the Project window
         Asset,          // an AssetRef of the type assetType names ("texture", "model", ...); "dataasset": a Data Asset
-        List            // a ScriptPropertyList of elementType values (S95 REQ-20); appended: the cooked files store the number
+        List,           // a ScriptPropertyList of elementType values (S95 REQ-20); appended: the cooked files store the number
+        Enum            // a std::string, one name of the property's enum options (S104 R44); appended, as List
+    };
+
+    // How the editor's Scene view draws a property (S104 R45, D9): read from the script, never stored
+    enum class ScriptPropertyGizmo {
+        None,
+        Radius,     // a number: a circle
+        Area,       // a vec2: a rectangle
+        Points,     // a list of vec2 or vec3, positions relative to the GameObject (R46)
+        Path,       // the same, joined
+        Loop,       // the same, joined and closed
+        Link,       // an entity reference or a list of them: an arrow to each target
+        Label,      // a scalar: its value as text
+        Tint        // a colour: the object's frame and gizmos take it
+    };
+
+    // The units of a radius or area hint: world units (default), or cells of the nearest Grid
+    enum class ScriptPropertyUnit {
+        World,
+        Cells
+    };
+
+    // One name of an enum property's list, with the colour the editor shows it in (sRGB as written)
+    struct ScriptEnumOption {
+        std::string name;
+        bool hasColor = false;
+        Vector4 color = Vector4(1, 1, 1, 1);
+
+        bool operator==(const ScriptEnumOption& other) const {
+            return name == other.name && hasColor == other.hasColor && (!hasColor || color == other.color);
+        }
+    };
+
+    // What a `properties` entry declares besides its type and default (S104 R43 to R45). Read from the
+    // script or the data class each time, never stored with a value (R137). ScriptPropertyAttributes.h
+    // reads them from Lua, validates values against them and clamps edits.
+    struct ScriptPropertyAttributes {
+        bool hasMin = false;
+        bool hasMax = false;
+        double min = 0.0;
+        double max = 0.0;
+        double step = 0.0;              // the Inspector's drag increment (0: its own)
+        std::string tooltip;
+        std::string header;             // a section title drawn above the property
+        bool multiline = false;         // strings
+        bool required = false;          // references, prefabs and assets: unset is an error
+        ScriptPropertyGizmo gizmo = ScriptPropertyGizmo::None;
+        ScriptPropertyUnit unit = ScriptPropertyUnit::World;
+        // enum properties (and lists of them): the names, in order; enumModule is the `enum` key as
+        // written ("" for inline `options`), enumError why that module gave no list ("" when it did)
+        std::vector<ScriptEnumOption> enumOptions;
+        std::string enumModule;
+        std::string enumError;
+
+        bool hasRange() const { return hasMin || hasMax; }
+        // the index of `name` in enumOptions, -1 when the list lacks it
+        int enumIndex(const std::string& name) const {
+            for (size_t i = 0; i < enumOptions.size(); i++) {
+                if (enumOptions[i].name == name) return static_cast<int>(i);
+            }
+            return -1;
+        }
+
+        bool operator==(const ScriptPropertyAttributes& other) const {
+            return hasMin == other.hasMin && hasMax == other.hasMax && min == other.min && max == other.max && step == other.step &&
+                   tooltip == other.tooltip && header == other.header && multiline == other.multiline && required == other.required &&
+                   gizmo == other.gizmo && unit == other.unit && enumOptions == other.enumOptions && enumModule == other.enumModule &&
+                   enumError == other.enumError;
+        }
+        bool operator!=(const ScriptPropertyAttributes& other) const { return !(*this == other); }
     };
 
     struct EntityReference {
@@ -120,6 +190,10 @@ namespace jasperengine {
 
         // List properties: the type of every element (assetType and ptrTypeName apply to them)
         ScriptPropertyType elementType = ScriptPropertyType::Float;
+
+        // What the script declares besides the type (S104 R43 to R45): filled where the script is read,
+        // never stored (R137). The editor finds a GameObject's through ScriptFieldInfo
+        ScriptPropertyAttributes attributes;
 
         // a Data Asset reference (an Asset property, or a list of them, of assetType "dataasset")
         bool isDataAssetReference() const;

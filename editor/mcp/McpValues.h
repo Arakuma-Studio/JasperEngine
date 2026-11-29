@@ -20,6 +20,10 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine {
+    class Scene;
+}
+
 namespace jasperengine::editor {
     class MultiPropertyCmd;
     class Project;
@@ -114,6 +118,12 @@ namespace jasperengine::editor::mcp {
                                              std::function<void()> onChanged = nullptr,
                                              const std::string* shaderReference = nullptr,
                                              const std::set<std::string>* editedKeys = nullptr);
+
+        // A value set on a script property "scripts[N].<name>" as its script declares it (S104 R43, R44):
+        // `out` is the value with numbers clamped to min/max; false (error names the fix) for an enum
+        // name its list lacks (fix: the fix alone). Any other property: true, out = value
+        static bool scriptFieldValue(Project* project, Scene* scene, Entity entity, const std::string& propertyName, const Json& value,
+                                     Json& out, std::string& error, std::string* fix = nullptr);
 
     private:
         static Command* buildPropertyCommandUnlinked(Project* project, uint32_t sceneId, Entity entity, ComponentType component,

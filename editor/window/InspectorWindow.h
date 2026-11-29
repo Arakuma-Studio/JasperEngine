@@ -645,9 +645,10 @@ namespace jasperengine::editor{
 
         void beginPrefabComponent(SceneProject* sceneProject, const std::vector<Entity>& entities, ComponentType type, bool readOnly);
         void endPrefabComponent();
-        // The overridden names matching a property row (exact, "*", or nested in it), per entity
-        std::vector<std::string> prefabOverridesOf(SceneProject* sceneProject, Entity entity, ComponentType type, const std::string& property) const;
     public:
+        // The overridden names matching a property row (exact, "*", or nested in it), per entity:
+        // as stored (a script property by class), for the row's name (by index)
+        std::vector<std::string> prefabOverridesOf(SceneProject* sceneProject, Entity entity, ComponentType type, const std::string& property) const;
         // The overridden property names a row's Apply/Revert covers: the row's property, the
         // ones inside it ("clips[0]" covers "clips[0].clip" and its "clips[0].guid") and the one it
         // is part of
@@ -1090,6 +1091,8 @@ namespace jasperengine::editor{
         Command* fogProfileEditCmd = nullptr;
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
+        // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S104 R115)
+        std::string propertyLabelTooltip;
         // the atmosphere's diagnostics about entity (docs/specs/S101-vapor.md R28), as help boxes;
         // volumeSetup adds the scene's and the Fog's reasons a Local Volumetric Fog does not show;
         // tableRow puts them in a row of their own under the open table's values
@@ -1163,6 +1166,7 @@ namespace jasperengine::editor{
         void drawPointsComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawInstancedMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawScriptComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawScriptPropertyAttributes(const ScriptProperty& prop);
         void drawRigidbody2DComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawRigidbodyComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawJoint2DComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);

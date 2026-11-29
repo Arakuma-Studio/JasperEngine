@@ -291,6 +291,46 @@ TEST(TilesetEdit, ContactSheetIsDeterministicAndLabelsIds) {
     EXPECT_EQ(first.at(1, 1 + 2 * kTile + 1), (PixelRgba{255, 255, 255, 255}));
 }
 
+// S104 R22, R140: a tile is opaque when it fills its cell exactly and every pixel has full alpha;
+// a page that does not load gives no answer (the tileset's list is used then)
+TEST(TilesetEdit, TileOpacityReadsThePagePixels) {
+    auto data = std::make_shared<TilesetData>();
+    data->tileWidth = kTile;
+    data->tileHeight = kTile;
+    for (int i = 0; i < 4; i++) data->addTile(0, i, 0);
+    PixelImage atlas = makeAtlas({"####"});
+    atlas.set(kTile + 2, 1, PixelRgba{255, 255, 255, 254});
+    TilesetRuntime runtime;
+    runtime.data = data;
+    runtime.pages = {"t.png"};
+    runtime.tiles.resize(4);
+    for (int i = 0; i < 4; i++) {
+        TileRenderInfo& info = runtime.tiles[(size_t)i];
+        info.valid = true;
+        info.width = kTile;
+        info.height = kTile;
+        info.x1 = (float)kTile;
+        info.y1 = (float)kTile;
+        info.u0 = (float)i * 0.25f;
+        info.u1 = info.u0 + 0.25f;
+        info.v1 = 1.0f;
+    }
+    runtime.tiles[2].offsetY = 3;        // drawn off its cell
+    runtime.tiles[3].x1 = kTile - 1.0f;  // a trimmed frame narrower than its source
+    TilesetPagePixels pages([&](const std::string&, std::string*) -> std::optional<PixelImage> { return atlas; });
+    std::vector<uint8_t> opaque;
+    ASSERT_TRUE(tileOpacity(runtime, pages, opaque));
+    EXPECT_EQ(opaque, (std::vector<uint8_t>{1, 0, 0, 0}));
+
+    TilesetPagePixels missing([](const std::string&, std::string* error) -> std::optional<PixelImage> {
+        if (error) *error = "gone";
+        return std::nullopt;
+    });
+    std::string error;
+    EXPECT_FALSE(tileOpacity(runtime, missing, opaque, &error));
+    EXPECT_NE(error.find("gone"), std::string::npos) << error;
+}
+
 TEST(TilesetEdit, CoverageImagesDrawMasks) {
     TilesetData data;
     TerrainSetDef set;

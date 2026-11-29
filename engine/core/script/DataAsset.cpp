@@ -125,10 +125,15 @@ namespace {
             if (type.empty()) type = "float";
             std::string error;
             if (field.name.empty() ||
-                !DataAsset::fieldType(type, dataClassStringField(L, entry, "of"), dataClassStringField(L, entry, "assetType"), isDataClass, field, &error)) {
+                !DataAsset::fieldType(type, dataClassStringField(L, entry, "of"), dataClassStringField(L, entry, "assetType"), isDataClass, field, &error) ||
+                !readScriptPropertyAttributes(L, entry, field.type, field.elementType, DataAsset::resolveEnum, field.attributes, error)) {
                 Log::warn("Data class '%s': property '%s' is left out: %s", className.c_str(), field.name.c_str(),
                           error.empty() ? "it has no name" : error.c_str());
             } else {
+                if (!field.attributes.enumError.empty()) {
+                    Log::warn("Data class '%s': property '%s': enum '%s' gives no names (%s): every value of it is flagged", className.c_str(),
+                              field.name.c_str(), field.attributes.enumModule.c_str(), field.attributes.enumError.c_str());
+                }
                 fields.push_back(std::move(field));
                 entries.push_back(static_cast<int>(i));
             }
@@ -238,6 +243,8 @@ namespace {
                 if (!value.is_number()) why = "expected a number";
                 return value.is_number();
             case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum:
+                // an enum name the list lacks is kept as stored (S104 R44); fillAsset warns about it
                 lua_pushstring(L, value.is_string() ? value.get<std::string>().c_str() : "");
                 if (!value.is_string()) why = "expected a string";
                 return value.is_string();
@@ -331,9 +338,21 @@ namespace {
         }
         switch (type) {
             case ScriptPropertyType::Bool: lua_pushboolean(L, has && lua_toboolean(L, index)); return;
-            case ScriptPropertyType::Int: lua_pushinteger(L, has && lua_isnumber(L, index) ? static_cast<lua_Integer>(lua_tonumber(L, index)) : 0); return;
-            case ScriptPropertyType::Float: lua_pushnumber(L, has && lua_isnumber(L, index) ? lua_tonumber(L, index) : 0.0); return;
+            // no default: 0, or the nearest value of the range (as the editor's parser gives it)
+            case ScriptPropertyType::Int:
+                if (has && lua_isnumber(L, index)) lua_pushinteger(L, static_cast<lua_Integer>(lua_tonumber(L, index)));
+                else lua_pushinteger(L, std::get<int>(scriptPropertyElementClamped(field.attributes, ScriptPropertyElement(std::in_place_type<int>, 0))));
+                return;
+            case ScriptPropertyType::Float:
+                if (has && lua_isnumber(L, index)) lua_pushnumber(L, lua_tonumber(L, index));
+                else lua_pushnumber(L, std::get<float>(scriptPropertyElementClamped(field.attributes, ScriptPropertyElement(std::in_place_type<float>, 0.0f))));
+                return;
             case ScriptPropertyType::String: lua_pushstring(L, has && lua_type(L, index) == LUA_TSTRING ? lua_tostring(L, index) : ""); return;
+            case ScriptPropertyType::Enum:
+                // no default: the list's first name, as the editor's parser gives it
+                if (has && lua_type(L, index) == LUA_TSTRING) lua_pushstring(L, lua_tostring(L, index));
+                else lua_pushstring(L, field.attributes.enumOptions.empty() ? "" : field.attributes.enumOptions.front().name.c_str());
+                return;
             case ScriptPropertyType::Asset: {
                 std::string why;
                 const std::string path = has && lua_type(L, index) == LUA_TSTRING ? lua_tostring(L, index) : std::string();
@@ -387,6 +406,51 @@ namespace {
         lua_setmetatable(L, -2);
     }
 
+    // a stored value as the property value the R45 check reads: numbers, enum names and whether a
+    // reference is set (anything else is monostate, which no check flags but an unset required)
+    ScriptPropertyElement dataCheckElement(ScriptPropertyType type, const Json& value) {
+        switch (type) {
+            case ScriptPropertyType::Int:
+                if (value.is_number()) return value.is_number_integer() ? value.get<int>() : static_cast<int>(value.get<double>());
+                break;
+            case ScriptPropertyType::Float:
+                if (value.is_number()) return value.get<float>();
+                break;
+            case ScriptPropertyType::Enum:
+                return value.is_string() ? value.get<std::string>() : std::string();
+            case ScriptPropertyType::EntityReference:
+                return EntityReference{};
+            case ScriptPropertyType::Prefab:
+            case ScriptPropertyType::Asset: {
+                std::string guid, path;
+                if (value.is_string()) path = value.get<std::string>();
+                else if (value.is_object()) {
+                    guid = value.value("guid", std::string());
+                    path = value.value("path", std::string());
+                }
+                if (type == ScriptPropertyType::Prefab) return PrefabAsset(guid, path);
+                return AssetRef(path, Guid::isValidText(guid) ? Guid::parse(guid) : Guid());
+            }
+            default:
+                break;
+        }
+        return scriptPropertyElementDefault(type);
+    }
+
+    std::vector<ScriptPropertyIssue> dataValueIssues(const DataAsset::Field& field, const Json& value) {
+        ScriptPropertyValue checked;
+        if (field.type == ScriptPropertyType::List) {
+            ScriptPropertyList list;
+            if (value.is_array()) {
+                for (const Json& item : value) list.items.push_back(dataCheckElement(field.elementType, item));
+            }
+            checked = std::move(list);
+        } else {
+            checked = scriptPropertyValueOf(dataCheckElement(field.type, value));
+        }
+        return scriptPropertyIssues(field.name, field.type, field.elementType, field.attributes, checked);
+    }
+
     // the fields of the table at `tableIndex` from `values` (an object, or null), the class at `classIndex`
     void fillAsset(lua_State* L, int tableIndex, int classIndex, const std::string& className, const std::string& path, const Json& values) {
         std::vector<int> entries;
@@ -400,6 +464,9 @@ namespace {
             if (values.is_object() && found != values.end()) {
                 if (!pushJsonValue(L, field, field.type, *found, false, why)) {
                     Log::warn("Data Asset '%s': %s: %s", path.c_str(), field.name.c_str(), why.c_str());
+                }
+                for (const ScriptPropertyIssue& issue : dataValueIssues(field, *found)) {
+                    Log::warn("Data Asset '%s': %s (the value is kept; %s)", path.c_str(), issue.message.c_str(), issue.fix.c_str());
                 }
             } else {
                 lua_rawgeti(L, properties, entries[i]);
@@ -454,7 +521,10 @@ std::string DataAsset::encodeIndex(const Index& index) {
     for (const auto& [name, info] : index.classes) {
         classes[name] = {{"module", info.module}, {"assets", info.assets}};
     }
-    return Json{{"version", VERSION}, {"classes", classes}}.dump(2) + "\n";
+    Json json = {{"version", VERSION}, {"classes", classes}};
+    // only when there are some: an index without enums reads as before
+    if (!index.enums.empty()) json["enums"] = index.enums;
+    return json.dump(2) + "\n";
 }
 
 bool DataAsset::decodeIndex(std::string_view text, Index& index, std::string* error) {
@@ -475,6 +545,12 @@ bool DataAsset::decodeIndex(std::string_view text, Index& index, std::string* er
             if (asset.is_string()) info.assets.push_back(asset.get<std::string>());
         }
         index.classes[it.key()] = std::move(info);
+    }
+    const Json enums = json.value("enums", Json::object());
+    if (enums.is_object()) {
+        for (auto it = enums.begin(); it != enums.end(); ++it) {
+            if (it.value().is_string()) index.enums[it.key()] = it.value().get<std::string>();
+        }
     }
     return true;
 }
@@ -543,6 +619,29 @@ bool DataAsset::fieldType(const std::string& typeName, const std::string& ofName
     field.elementType = element;
     if (element == ScriptPropertyType::Asset) field.assetType = normalizedAssetType(assetType);
     return true;
+}
+
+std::vector<DataAsset::Field> DataAsset::readSchema(lua_State* L, int classIndex, const std::string& className) {
+    std::vector<int> entries;
+    return readFields(L, lua_absindex(L, classIndex), className, entries);
+}
+
+bool DataAsset::resolveEnum(const std::string& written, std::string& moduleName, std::string& error) {
+    if (written.size() > 4 && dataAssetLowered(written.substr(written.size() - 4)) == ".lua") {
+        moduleName = DataAsset::moduleName(written);
+        return true;
+    }
+    const auto found = index().enums.find(written);
+    if (found == index().enums.end()) {
+        return dataAssetFailWith(&error, "no enum module '" + written + "' (a Lua file whose first line is " + SCRIPT_ENUM_ANNOTATION + ")");
+    }
+    moduleName = DataAsset::moduleName(found->second);
+    return true;
+}
+
+std::vector<ScriptPropertyIssue> DataAsset::valueIssues(const Field& field, std::string_view valueJson) {
+    const Json value = Json::parse(valueJson, nullptr, false);
+    return dataValueIssues(field, value.is_discarded() ? Json(nullptr) : value);
 }
 
 bool DataAsset::push(lua_State* L, const std::string& guidOrPath, std::string* error) {
@@ -621,6 +720,11 @@ void DataAsset::pushPropertyDefault(lua_State* L, int entry) {
         if (scriptPropertyTypeFromName(type, builtin) && builtin == ScriptPropertyType::List) lua_newtable(L);
         else lua_pushnil(L);
         return;
+    }
+    // an enum without a default takes its first name
+    std::string ignored;
+    if (field.type == ScriptPropertyType::Enum || field.elementType == ScriptPropertyType::Enum) {
+        readScriptPropertyAttributes(L, entry, field.type, field.elementType, resolveEnum, field.attributes, ignored);
     }
     lua_getfield(L, entry, "default");
     const int defaultIndex = lua_gettop(L);
