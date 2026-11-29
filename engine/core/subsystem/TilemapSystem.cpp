@@ -345,8 +345,10 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
         allDirty = true;
     }
 
-    // ---- the cells
-    if (layer.cells.isSet() && layer.chunkSize != layer.cells.read().getChunkSize() && TileCells::isValidChunkSize(layer.chunkSize))
+    // ---- the cells (S104: a layer drawing entries takes its chunk size even with no cell painted,
+    // as its entries share the cells' chunks)
+    const bool drawsEntries = tilemapvalues::isRuleLayer(layer) || layer.bakedTiles.isSet();
+    if ((layer.cells.isSet() || drawsEntries) && layer.chunkSize != layer.cells.read().getChunkSize() && TileCells::isValidChunkSize(layer.chunkSize))
         layer.cells.edit().setChunkSize(layer.chunkSize);
     const TileCells& cells = layer.cells.read();
     layer.cellCount = (uint32_t)cells.cellCount();

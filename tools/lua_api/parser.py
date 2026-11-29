@@ -2636,7 +2636,6 @@ OVERRIDES.update({
         'doc': ['The generated (a Rule layer) or baked tiles anchored at a cell, in rule order: the first is drawn on top.'],
         'overloads': [([('x', 'integer'), ('y', 'integer')], 'TilemapGeneratedTile[]')]},
 })
-PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
 # audio-mixer (ECSClassesLua.cpp, GameObjectClassesLua.cpp): option tables ({unscaled = true}),
 # `nil` results and table results; AudioTimeOptions / AudioFadeOutOptions are in
@@ -3036,6 +3035,8 @@ for _coll, _body, _contact in (('Collision', 'Rigidbody', 'ContactPoint'), ('Col
         'doc': ['Contact point `index` (0-based, an error out of range). Allocates nothing, unlike `contacts`.'],
         'overloads': [([('index', 'integer')], _contact)]}
 PROPERTY_OVERRIDES[('Collision2D', 'otherRigidbody')] = ('Rigidbody2D|nil', False)
+# S104 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
+PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
 for _phys, _what in (('Physics', 'Rigidbody'), ('Physics2D', 'Rigidbody 2D')):
     OVERRIDES[(_phys, 'ignoreCollision')] = {
