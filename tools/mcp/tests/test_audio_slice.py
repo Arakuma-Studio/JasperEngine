@@ -30,7 +30,7 @@ def take(freq: float, seconds: float = 0.25) -> list:
     return [0.7 * math.sin(2 * math.pi * freq * i / RATE) * math.exp(-25.0 * i / RATE) for i in range(int(seconds * RATE))]
 
 
-def source(ed: Editor, name: str = "takes", licence: bool = True) -> str:
+def source(ed: Editor, name: str = "takes", licence: bool = True, kind: str = "footstep") -> str:
     x = [0.0] * int(SECONDS * RATE)
     for n, at in enumerate(TIMES):
         burst = take(500.0 + 200.0 * n)
@@ -42,7 +42,7 @@ def source(ed: Editor, name: str = "takes", licence: bool = True) -> str:
     lines = ["  version: 1", "  licence: CC0-1.0", "  author: Test"] if licence else []
     if lines:
         ar.write_meta_section(path, "provenance", lines)
-    ar.write_meta_section(path, "import", ["  audioImporter:", "    version: 1", "    type: footstep"])
+    ar.write_meta_section(path, "import", ["  audioImporter:", "    version: 1", f"    type: {kind}"])
     return f"assets/slice/{name}.wav"
 
 
@@ -122,6 +122,29 @@ async def test_a_source_without_licence_is_a_problem(ed: Editor):
     r = await slice_call(ed, "unknown", source=rel)
     ed.check(not r.is_error, r.text)
     ed.check("source has no licence: the slices' licence is unknown" in r.value["problems"], r.value["problems"])
+
+
+async def test_slices_of_a_looped_type_are_untyped_unless_slice_type_says(ed: Editor):
+    # #597: takes cut out of an ambience file are one-shots: the ambience loudness target would misjudge them
+    rel = source(ed, "amb", kind="ambience")
+    await ed.call("sync_files")
+    r = await slice_call(ed, "drips", source=rel, pick=[1])
+    ed.check(not r.is_error, r.text)
+    m = yaml.safe_load((ed.project / "assets/slice/drips_01.wav.meta").read_text())
+    ed.check("type" not in m["import"]["audioImporter"], f"an ambience source's slice is untyped: {m['import']}")
+    event = json.loads((ed.project / "assets/slice/drips.soundevent").read_text())
+    ed.check("type" not in event, f"so is the event: {event}")
+    ed.check(any("slice.type" in p for p in r.value["problems"]), f"the reply says how to type them: {r.value['problems']}")
+
+    r = await slice_call(ed, "typed", source=rel, pick=[1], type="footstep")
+    ed.check(not r.is_error, r.text)
+    m = yaml.safe_load((ed.project / "assets/slice/typed_01.wav.meta").read_text())
+    ed.check_eq(m["import"]["audioImporter"]["type"], "footstep", "slice.type types the slices")
+    ed.check_eq(json.loads((ed.project / "assets/slice/typed.soundevent").read_text()).get("type"), "footstep", "and the event")
+    ed.check_eq(r.value["problems"], [], "no hint once the type is given")
+
+    err = await ed.call("edit_sound_event", path="assets/slice/bad.soundevent", create=True, slice={"source": rel, "type": "drip"}, expect_error=True)
+    ed.check("slice.type" in err, err)
 
 
 async def test_refusals_write_nothing(ed: Editor):

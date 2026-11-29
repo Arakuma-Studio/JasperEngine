@@ -106,6 +106,8 @@ and the differences in words. The distance says how alike the measurements are, 
 `edit_sound_event {path, create: true, slice: {source, ...}}` cuts a project audio file of several takes into
 `<event stem>_01.wav`, `_02.wav`... beside the new event, a shuffle event of them, in one undo step. A clip's `.meta`
 holds the source's type, labels and licence, `provenance.sliced_from` and a click-safe fade on an edge that would click.
+Slices of an `ambience` or `music` source are untyped, so `analyze_audio` judges them by their measured kind;
+`type` sets the slices' and the event's type (`""`: untyped).
 The source stays as it is, and a target that exists refuses the whole call.
 
 - `gate_db` (-40): an onset counts when the level reaches this re the file's peak within 50 ms.

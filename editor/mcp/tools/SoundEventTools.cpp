@@ -162,10 +162,14 @@ struct SliceJob {
     SoundSlicer::Options options;
     std::vector<int> pick;
     bool preview = false;
+    // slice.type when given ("" untyped), else SoundSlicer::defaultType of the source's
+    bool typeGiven = false;
+    std::string askedType;
     // the results
     std::string error;
     std::string kind;
     std::string type;
+    std::string sliceType;
     bool licensed = false;
     AudioAnalysis::Signal signal;
     std::vector<SoundSlicer::Slice> slices;
@@ -190,6 +194,7 @@ void runSlice(SliceJob& job) {
     std::string kindSource;
     AudioAnalysis::resolveKind(cached.value("measured_kind", std::string(SoundTypes::TRANSIENT)), labels, job.kind, kindSource);
     job.type = labels.type;
+    job.sliceType = job.typeGiven ? job.askedType : SoundSlicer::defaultType(labels.type);
     job.licensed = labels.licence.is_object() && labels.licence.value("id", std::string()) != AudioProvenance::LICENCE_UNKNOWN &&
                    !labels.licence.value("id", std::string()).empty();
     if (!SoundSlicer::detect(job.signal, job.options, job.kind, job.slices, job.error)) return;
@@ -204,14 +209,15 @@ void runSlice(SliceJob& job) {
     }
     Sha256 sha;
     sha.update(bytes);
-    SoundSlicer::plan(job.source, job.sourceRel, Sha256::toHex(sha.finish()), job.signal, job.slices, job.pick, job.eventFile, job.files, job.error);
+    SoundSlicer::plan(job.source, job.sourceRel, Sha256::toHex(sha.finish()), job.signal, job.slices, job.pick, job.sliceType, job.eventFile, job.files,
+                      job.error);
 }
 
 void sliceSoundEvent(const CallPtr& call, Project* project, const fs::path& file, const std::string& rel, const Json& slice, int audition) {
-    static const std::vector<std::string> keys = {"source", "gate_db", "min_gap_ms", "pre_ms", "max_ms", "pick", "variation", "preview"};
+    static const std::vector<std::string> keys = {"source", "gate_db", "min_gap_ms", "pre_ms", "max_ms", "pick", "variation", "preview", "type"};
     for (auto it = slice.begin(); it != slice.end(); ++it) {
         if (std::find(keys.begin(), keys.end(), it.key()) == keys.end()) {
-            call->fail("slice." + it.key() + " is unknown: source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview.");
+            call->fail("slice." + it.key() + " is unknown: source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview, type.");
             return;
         }
     }
@@ -249,6 +255,15 @@ void sliceSoundEvent(const CallPtr& call, Project* project, const fs::path& file
             job->pick.push_back(n.get<int>());
         }
     }
+    if (slice.contains("type")) {
+        const Json& type = slice["type"];
+        if (!type.is_string() || (!type.get<std::string>().empty() && !SoundTypes::find(type.get<std::string>()))) {
+            call->fail("slice.type is a sound type (search_sounds' `type` lists them), or \"\" for untyped slices.");
+            return;
+        }
+        job->typeGiven = true;
+        job->askedType = type.get<std::string>();
+    }
     job->preview = slice.value("preview", false);
     job->eventFile = file;
     const bool variation = slice.value("variation", false);
@@ -278,7 +293,7 @@ void sliceSoundEvent(const CallPtr& call, Project* project, const fs::path& file
         SoundEventDef def;
         def.mode = SoundEventMode::Shuffle;
         def.avoidRepeat = true;
-        def.type = job->type;
+        def.type = job->sliceType;
         if (variation) {
             def.pitchMin = -1.0f;
             def.pitchMax = 1.0f;
@@ -312,6 +327,9 @@ void sliceSoundEvent(const CallPtr& call, Project* project, const fs::path& file
         }
         std::vector<std::string> problems;
         if (!job->licensed) problems.push_back("source has no licence: the slices' licence is unknown");
+        if (!job->typeGiven && job->sliceType != job->type) {
+            problems.push_back("source is typed " + job->type + ", a looped type: the slices are untyped; give slice.type to type them");
+        }
         finishEdit(call, project, file, rel, true, def, true, audition, slices, problems);
     });
 }
@@ -343,7 +361,7 @@ void editSoundEventTool(const CallPtr& call) {
             return;
         }
         if (!args["slice"].is_object()) {
-            call->fail("slice is an object: {source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview}.");
+            call->fail("slice is an object: {source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview, type}.");
             return;
         }
         if (args.contains("values") || args.value("match_levels", false)) {
@@ -425,7 +443,7 @@ void registerSoundEventTools(McpRegistry& registry) {
                              "steal, cooldown_ms, priority, loop, spatial, type. null resets a key.")},
         {"match_levels", withDefault(boolean("After values: every clip's volume_db so all play equally loud, none past -1 dBTP. Not for layer."), false)},
         {"audition", withDefault(integer("Offline renditions of the next plays.", 0, SoundEventRender::MAX_COUNT), 0)},
-        {"slice", anyObject("With create: {source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview}.")}
+        {"slice", anyObject("With create: {source, gate_db, min_gap_ms, pre_ms, max_ms, pick, variation, preview, type}.")}
     }, {"path"});
     tool.annotations.idempotent = true;
     tool.activity = ToolActivity::Edit;
