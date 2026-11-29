@@ -365,6 +365,62 @@ the library is static and links with the game's units into one binary, with no C
    needs no Android Studio?
 5. **Apple floor.** Xcode 26.0 for both macOS and iOS, or an older floor for macOS only?
 
+## 10. CI impact
+
+Estimates from this spec and the CI of `main` at the time of writing (`ci.yml`, `nightly.yml`, `build-release.yml`, the
+Namespace runner limits); nothing here is measured yet. AC7 and the first nightlies replace them with measurements.
+
+**Nightly and release (`build-release.yml`, `nightly.yml`)**
+
+- **Archives (R1, AC2).** Android, iOS and macOS archives repack the player jobs' objects. Windows (no `/Z7`) and Linux (fat
+  LTO objects) need different objects (Deviation (c)). Default: change the player builds so that one compile yields both,
+  rather than compiling the engine twice:
+  - Windows players move from `/Z7` to `/Zi`, so the debug information goes to a PDB and the objects carry none; the
+    `-symbols.zip` is then built from the PDB;
+  - Linux players compile with `-ffat-lto-objects`, which the archive needs and the players' LTO link accepts.
+
+  Cost: packaging and uploading only, about 5-15 min per nightly.
+- **New jobs:**
+  - AC3: one `prebuilt-enginelib-<platform>` job per target. Each compiles about 15 units and links, so a few minutes each.
+    The Android emulator and iOS simulator runs are the longest.
+  - AC4: 3+ small Linux link jobs (GCC 13, Clang 18, the newest GCC).
+  - AC5: one Windows and one macOS job with the newest toolchain.
+  - AC6, the largest addition: the shared-tree comparison build compiles the engine once per platform. It reuses the
+    nightly's own cache volumes (`jasperengine-nightly-<id>`, PR #625), so it runs mostly warm.
+- **Savings (M4, AC8).** Five of the eight MCP files that compile cold link the run's archives instead, which saves an
+  estimated 100-300 min of compile per nightly. That is more than the jobs above add, so the nightly gets shorter overall.
+- **Ordering.** The MCP shards and AC3-AC6 need the run's archives, so they wait for the player jobs. The player jobs run
+  first in the nightly today, so this adds little wall time.
+
+**Pull requests and the merge queue**
+
+- **Unchanged by default.** A PR that touches the engine cannot use `main`'s archive (R7), so its compile tests keep the
+  shared tree. Only AC1's editor unit tests are added, and they are cheap.
+- **Gap and default.** The prebuilt path is then tested only nightly, so a PR that breaks it is found the next morning.
+  Default: add a path-filtered PR lane, `prebuilt-enginelib-linux`. It runs only when the R6 unit list, the R7 fingerprint or
+  the `JASPERENGINE_PREBUILT_ENGINE` path change in `engine/CMakeLists.txt`, the archive packaging, or the editor's selection
+  code. It builds the Linux archive on its own cache volume and runs AC3 on Linux.
+- **Possible saving (not a requirement).** Most PRs change only the editor. Their MCP compile tests could link the last
+  nightly's archive whenever R7's fingerprint matches, which needs a CI-only override of R5(a)'s version lock (for example
+  `JASPER_ENGINE_LIBS_DIR` plus a flag the harness sets). The fingerprint keeps that safe: a mismatch falls back to the
+  shared tree. This would cut the PR and queue MCP compile lanes considerably. Decide it after the nightly path is proven.
+
+**Costs and constraints**
+
+1. **Release storage.** About 5-8 GB more per release (§9). With 14 nightlies kept, that is 70-110 GB on GitHub Releases.
+   - A public repository has no total release storage limit, but every asset must stay under 2 GB. AC2 must check the
+     Windows archive against that limit.
+   - Publishing only the full variant on nightlies (open question 3) cuts the volume by about 80 %.
+2. **macOS runner capacity.** The Namespace macOS quota is 48 vCPU, six 8x14 jobs at once. The nightly already runs four
+   macOS jobs: two players, the macOS editor and iOS. AC3 (macOS, iOS simulator) and AC5 add more. Default: they run after
+   the release's Apple jobs, so the nightly queues behind itself instead of starving the merge queue's macOS lane.
+3. **Pinned toolchain floors on the runners.**
+   - **Windows:** a floor older than the runner's MSVC (open question 2) means installing that toolset on the Namespace
+     Windows image, and building warning-free with it.
+   - **Apple:** an Xcode floor (open question 5) must exist on the Namespace macOS images, which run Xcode 26.1.1 today.
+   - **Linux:** the archive builds in the `linux` image, Ubuntu 22.04 with GCC 11.4. That matches R8, so nothing changes.
+4. **Coverage gap.** Until the PR lane above lands, the prebuilt path is covered only by the nightly.
+
 ## M. Measurements and estimates
 
 - **M1. Today** (measured, S33 M11, server F, 8 jobs, ccache off): prefab-runtime's first Compile build takes 687 s
