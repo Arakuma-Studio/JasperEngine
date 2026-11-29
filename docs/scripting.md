@@ -55,6 +55,82 @@ Data Assets are Unity's ScriptableObjects:
 - **Builds.** Every `.dataasset` ships with its references at their current paths, with an index of
   the classes for `loadAll`; a class that is an editor script, or a missing class, is warned about.
 
+## Property attributes, enums and gizmo hints
+
+Besides `name`, `displayName`, `type`, `default`, `of` and `assetType`, an entry of a script's or a
+data class's `properties` takes these keys. Each is optional:
+
+| Key | Takes | Applies to | In the Inspector |
+|---|---|---|---|
+| `min`, `max` | numbers | `int`, `float` and lists of them | a slider when both are set, else a drag that stops at the bound |
+| `step` | a number above 0 | `int`, `float` | the drag's increment |
+| `tooltip` | a string | any | shown while the label is hovered |
+| `header` | a string | any | a bold section title above the property |
+| `multiline` | `true` | `string` | a box of several lines |
+| `required` | `true` | GameObject references, prefabs, assets, lists of them | an error mark while the value is None (or the list is empty) |
+| `options` / `enum` | a list / a module | `type = "enum"`, `of = "enum"` | a dropdown of the names |
+| `gizmo`, `unit` | a hint name, `"cells"` | see below | drawn in the Scene view |
+
+```lua run
+local Enemy = {
+    properties = {
+        {name = "speed", type = "float", default = 2, min = 0, max = 10, step = 0.5, tooltip = "Cells per second"},
+        {name = "kind", type = "enum", options = {"Grunt", "Archer"}, header = "Behaviour"},
+        {name = "drops", type = "list", of = "enum", options = {"Key", "Coin"}},
+        {name = "note", type = "string", multiline = true},
+        {name = "sight", type = "float", default = 4, gizmo = "radius", unit = "cells"},
+        {name = "patrol", type = "list", of = "vec2", gizmo = "path"},
+        {name = "door", type = "entity", required = true, gizmo = "link"},
+    }
+}
+
+function Enemy:init()
+    -- an enum value is its name, a string
+    if self.kind == "Archer" then
+        self.speed = self.speed / 2
+    end
+end
+
+return Enemy
+```
+
+- **Ranges.** An edit is clamped to `min` and `max` (the Inspector and MCP alike). A value stored outside
+  the range, written before the range was declared or by hand, is kept as it is and flagged until changed.
+  A number without a `default` starts at the nearest value of its range; a `default` outside it is an error
+  in the script.
+- **Enums.** `type = "enum"` stores the chosen name and gives it to Lua as that string. The names come
+  from `options = {...}` or from `enum = "<module>"`: an enum module is a Lua file in the Lua folder whose
+  first line is `---@enum` and which returns the list. `enum` names it by file name (`"EnemyKind"`, found
+  as data classes are) or by its path in the Lua folder (`"enums/EnemyKind.lua"`). Each name is a string or
+  a `{name = ..., color = ...}` table, the colour `"#RRGGBB"`, `"#RRGGBBAA"` or `{r, g, b[, a]}` from 0 to 1:
+
+  ```lua
+  ---@enum
+  return {
+      {name = "Key", color = "#FFCC00"},
+      {name = "Coin", color = "#E0A030"},
+      "Heart",
+  }
+  ```
+
+  Without a `default` an enum takes its first name. A stored name the list no longer has (renamed or
+  removed in the module) is kept, shown as invalid in the dropdown and flagged; choosing a name fixes it.
+- **Gizmo hints.** `gizmo` tells the Scene view how to draw the value: `radius` (an int or float: a circle,
+  in world units or, with `unit = "cells"`, cells of the nearest Grid), `area` (a vec2: a rectangle, `unit`
+  as for radius), `points`, `path` or `loop` (a list of vec2 or vec3), `link` (a GameObject reference or a
+  list of them: an arrow to each), `label` (a bool, number, string or enum: its value as text) and `tint` (a
+  colour: the object's frame and gizmos take it). No game code runs to draw them.
+- **Points are local.** The values of a `points`, `path` or `loop` property are positions relative to the
+  GameObject, so they move with it.
+- **Errors.** An unset `required` value, an enum name the list lacks and a number outside its range put a
+  red mark on the Inspector row (hover it for the fix); no setting hides it. MCP `list_scripts` and
+  `set_script_properties` report the same errors in each property's `issues`, and setting an enum to a name
+  it lacks fails with `invalid_enum` and the names it takes.
+- **Data Assets.** A data class's fields take the same keys. A game reads them too: a stored value that is
+  out of range or an enum name the list lacks is kept and warned about when the asset loads.
+- **Scenes.** None of these keys is stored in a scene: they are read from the script each time, so editing
+  them changes no scene file. An enum value is stored as its name.
+
 ## Lua hot reload during Play
 
 Save a `.lua` file while the game plays and its new code runs in the objects that are already
@@ -89,7 +165,8 @@ it), or with MCP `write_file`. Nothing restarts:
   return Spinner
   ```
 
-- `properties`: a property whose type did not change keeps its runtime value. An int that
+- `properties`: a property whose type did not change keeps its runtime value (an enum whose list
+  changed keeps its name, flagged in the Inspector when the list lost it). An int that
   became a float (and other simple conversions) is converted. A property whose type changed
   in another way goes back to its default. A new property gets its default, and a removed one
   is cleared.

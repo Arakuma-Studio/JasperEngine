@@ -588,7 +588,8 @@ namespace {
             case ScriptPropertyType::Bool: data.ref = &prop.valueRef<bool>(); data.def = &prop.defaultValueRef<bool>(); break;
             case ScriptPropertyType::Int: data.ref = &prop.valueRef<int>(); data.def = &prop.defaultValueRef<int>(); break;
             case ScriptPropertyType::Float: data.ref = &prop.valueRef<float>(); data.def = &prop.defaultValueRef<float>(); break;
-            case ScriptPropertyType::String: data.ref = &prop.valueRef<std::string>(); data.def = &prop.defaultValueRef<std::string>(); break;
+            case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum: data.ref = &prop.valueRef<std::string>(); data.def = &prop.defaultValueRef<std::string>(); break;
             case ScriptPropertyType::Vector2: data.ref = &prop.valueRef<Vector2>(); data.def = &prop.defaultValueRef<Vector2>(); break;
             case ScriptPropertyType::Vector3:
             case ScriptPropertyType::Color3: data.ref = &prop.valueRef<Vector3>(); data.def = &prop.defaultValueRef<Vector3>(); break;

@@ -1933,6 +1933,7 @@ set(JASPERENGINE_SRCS
     core/script/ScriptScheduler.cpp
     core/script/ScriptMessages.cpp
     core/script/ScriptProperty.cpp
+    core/script/ScriptPropertyAttributes.cpp
     core/script/DataAsset.cpp
     core/script/ToolchainFingerprint.cpp
     core/script/ScriptRuntime.cpp
