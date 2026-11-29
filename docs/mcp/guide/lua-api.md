@@ -1146,7 +1146,7 @@ count. A tag the project does not define logs "Tag: X is not defined." and finds
 
 | Name | Kind |
 |---|---|
-| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional) |
+| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional; the path from the project or from `assets/`, or the file name of a prefab no other shares) |
 | `PrefabAsset()` | empty constructor |
 | `id`, `valid`, `guid`, `path`, `name` | ro properties |
 | `isValid()` | method |

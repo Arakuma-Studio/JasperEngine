@@ -84,8 +84,9 @@ namespace jasperengine {
         }
 
         // The id of a prefab by GUID, by name ("enemies/EnemyShip"), by path with extension
-        // ("enemies/EnemyShip.prefab") or by file name ("EnemyShip") when only one prefab has
-        // it; 0 when there is none
+        // ("enemies/EnemyShip.prefab"), assets-relative or project-relative ("assets/enemies/...":
+        // either finds it) or by file name ("EnemyShip") when only one prefab has it; 0 when there
+        // is none
         static uint32_t findPrefab(const std::string& nameOrGuid);
         static uint32_t findPrefabByGuid(const std::string& guid);
 
