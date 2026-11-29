@@ -94,8 +94,9 @@ namespace jasperengine::levels {
     // Grid: no rule, every corner is (0, 0).
     JASPERENGINE_API std::vector<Vector2> linearPositions(std::span<const Vector2> sizes, LevelLayout layout, float spacing);
     // R56 "moving one reorders them": the sibling index boxes[moved] takes when it is moved so its
-    // corner is `corner`: past every other Level whose centre comes before its new centre along the
-    // axis (x for Horizontal, down for Vertical). Free and Grid keep `moved`.
+    // corner is `corner`: past every other Level whose centre comes before its leading edge along the
+    // axis (its left for Horizontal, its top going down for Vertical), so a Level resized where it stands
+    // keeps its place. Free and Grid keep `moved`.
     JASPERENGINE_API size_t linearIndexFor(std::span<const LevelBox> boxes, size_t moved, Vector2 corner, Vector2 size, LevelLayout layout);
     // every box placed by the layout rule, in sibling order (Grid snaps, the linear layouts lay the
     // Levels out; Free changes nothing)

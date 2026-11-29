@@ -252,6 +252,17 @@ STABLE(WheelColliderComponent, WheelColliderComponent, component.radius = 0.35f;
 STABLE(VehicleDrivetrainComponent, VehicleDrivetrainComponent, component.transmission = VehicleTransmissionMode::MANUAL;
     component.gearRatios = {3.0f, 2.0f}; component.differentials.push_back(VehicleDifferential{5, 6, 4.0f, 0.5f, 1.4f, 1.0f});
     component.antiRollBars.push_back(VehicleAntiRollBar{5, 6, 2000.0f}); component.maxTorque = 300.0f)
+// S104 AC28: the Level, Level World, Object Layer and Map Import components round-trip, with
+// the keys and tokens of the spec's scene data (§6.3)
+STABLE(LevelComponent, LevelComponent, component.size = Vector2(640, 352); component.depth = -2; component.color = Vector4(0.3f, 0.5f, 0.8f, 1.0f))
+STABLE(LevelWorldComponent, LevelWorldComponent,
+    component.layout = LevelLayout::Grid; component.cellSize = Vector2(320, 176); component.spacing = 4.0f;
+    component.streaming = LevelStreaming::Neighbours; component.neighbourSteps = 2; component.focus = {14, 15}; component.confineCamera = true)
+STABLE(ObjectLayerComponent, ObjectLayerComponent, component.snap = ObjectSnap::CellBottom)
+STABLE(MapImportComponent, MapImportComponent,
+    component.source = std::string("maps/world.ldtk"); component.linked = true; component.autoLayers = MapAutoLayers::Rules;
+    component.ids = {MapImportId{"a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3", 14}, MapImportId{"7", 15}})
+
 #undef STABLE
 
 // The fields added after the S08 base (S11's photometric light, terrain hex tiling, the 64-bit
@@ -655,17 +666,6 @@ TEST(StreamComponent, OldTerrainResavesIdentical){
     }
     EXPECT_FALSE(node["surfaceLayers"][0]["cliffProjection"]);
 }
-
-// S104 AC28: the Level, Level World, Object Layer and Map Import components round-trip, with
-// the keys and tokens of the spec's scene data (§6.3)
-STABLE(LevelComponent, LevelComponent, component.size = Vector2(640, 352); component.depth = -2; component.color = Vector4(0.3f, 0.5f, 0.8f, 1.0f))
-STABLE(LevelWorldComponent, LevelWorldComponent,
-    component.layout = LevelLayout::Grid; component.cellSize = Vector2(320, 176); component.spacing = 4.0f;
-    component.streaming = LevelStreaming::Neighbours; component.neighbourSteps = 2; component.focus = {14, 15}; component.confineCamera = true)
-STABLE(ObjectLayerComponent, ObjectLayerComponent, component.snap = ObjectSnap::CellBottom)
-STABLE(MapImportComponent, MapImportComponent,
-    component.source = std::string("maps/world.ldtk"); component.linked = true; component.autoLayers = MapAutoLayers::Rules;
-    component.ids = {MapImportId{"a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3", 14}, MapImportId{"7", 15}})
 
 TEST(StreamComponent, LevelComponentsReadTheSpecsSceneData){
     const LevelComponent level = reflect::decodeValue<LevelComponent>(ComponentType::LevelComponent,

@@ -35,6 +35,12 @@ namespace {
         return layout == LevelLayout::Horizontal ? x + width * 0.5f : -(y + height * 0.5f);
     }
 
+    // where a dropped Level's leading edge falls along the axis (its left, or its top): compared with
+    // the others' centres, a Level resized where it stands keeps its place
+    float levelLeadingKey(float x, float y, float height, LevelLayout layout) {
+        return layout == LevelLayout::Horizontal ? x : -(y + height);
+    }
+
     std::vector<Vector2> levelSizesOf(std::span<const LevelBox> boxes) {
         std::vector<Vector2> sizes;
         sizes.reserve(boxes.size());
@@ -273,7 +279,7 @@ size_t linearIndexFor(std::span<const LevelBox> boxes, size_t moved, Vector2 cor
     }
     // the others as the rule lays them out without it: a drop lands between two of them
     const std::vector<LevelBox> laidOut = levelLayLinear(others, layout, 0.0f);
-    return levelInsertionIndex(laidOut, levelAxisKey(corner.x, corner.y, size.x, size.y, layout), layout);
+    return levelInsertionIndex(laidOut, levelLeadingKey(corner.x, corner.y, size.y, layout), layout);
 }
 
 std::vector<LevelBox> applyLayout(std::span<const LevelBox> boxes, const LayoutSettings& settings) {
@@ -313,7 +319,7 @@ LevelPlacement placeAt(std::span<const LevelBox> boxes, Vector2 size, Vector2 co
     size_t index = boxes.size();
     if (levelLayoutIsLinear(settings.layout)) {
         const std::vector<LevelBox> laidOut = levelLayLinear(boxes, settings.layout, 0.0f);
-        index = levelInsertionIndex(laidOut, levelAxisKey(corner.x, corner.y, size.x, size.y, settings.layout), settings.layout);
+        index = levelInsertionIndex(laidOut, levelLeadingKey(corner.x, corner.y, size.y, settings.layout), settings.layout);
     }
     return levelFinishPlacement(boxes, box, index, settings);
 }
