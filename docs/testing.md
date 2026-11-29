@@ -1651,9 +1651,12 @@ it; the next run's `changes` reads it.
 - **Stable** (`release.yml`, dispatched with a `vX.Y.Z` version, an optional commit that defaults to
   the newest nightly's, and `dry_run`): tags the commit, checks the tag
   (`tools/ci/check-release-tag.sh`) and builds it.
-- Both build through `build-release.yml`: every player variant of `engine/player/variants.json`, then
-  the editors embedding their hashes, launch checks, `SHA256SUMS`, and a draft release that is
-  published once every asset is attached.
+- Both build through `build-release.yml`: every player variant of `engine/player/variants.json`, each with
+  its engine library archives (`ENGINELIB=1`, S102 R1, R2: Android one per ABI, Windows a second compile
+  without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
+  (`enginelib-archives-*`); `player-hashes` checks that every release player has its archive
+  (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
+  `SHA256SUMS`, and a draft release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
   with Developer ID and the hardened runtime, notarizes and staples the `.app` and the dmg, and
   checks both with `spctl`, when the repository secrets `MACOS_SIGN_P12_BASE64`,

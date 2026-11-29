@@ -221,5 +221,37 @@ class Formats(unittest.TestCase):
                          ["android-arm64-gles3-release-core", "android-x64-gles3-release-core", "web-wasm32-gles3-release"])
 
 
+class ReleaseWorkflow(unittest.TestCase):
+    """AC2 in build-release.yml: every players-* job packages its engine library archives (ENGINELIB=1), checks them
+    (tools/ci/enginelib_check.sh) and uploads them as enginelib-archives-<job>, apart from its player-archives-<job>;
+    player-hashes checks R2's coverage and hashes both; publish uploads both (so SHA256SUMS lists them)."""
+
+    text = (HERE.parents[1] / ".github/workflows/build-release.yml").read_text()
+
+    def job(self, name: str) -> str:
+        start = self.text.index(f"\n  {name}:\n")
+        end = self.text.find("\n  ", start + 1)
+        while end >= 0 and self.text[end + 3] == " ":
+            end = self.text.find("\n  ", end + 1)
+        return self.text[start:end if end >= 0 else len(self.text)]
+
+    def test_every_players_job_packages_checks_and_uploads_its_archives(self):
+        for name, artifact in (("players-linux", "linux-${{ matrix.backend }}"), ("players-web", "web"),
+                               ("players-android", "android-${{ matrix.variant }}"), ("players-windows", "windows-${{ matrix.backend }}"),
+                               ("players-apple", "apple-${{ matrix.target }}")):
+            block = self.job(name)
+            self.assertIn("      ENGINELIB: '1'\n", block, name)
+            self.assertIn("tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives", block, name)
+            self.assertIn(f"name: enginelib-archives-{artifact}\n", block, name)
+            self.assertIn("build/players/archives/jasperengine-enginelib-*.zip", block, name)
+            self.assertIn(f"name: player-archives-{artifact}\n          path: |\n            build/players/archives/*.zip\n"
+                          "            !build/players/archives/jasperengine-enginelib-*", block, name)
+
+    def test_the_table_and_the_release_hold_them(self):
+        for name in ("player-hashes", "publish"):
+            self.assertIn("pattern: enginelib-archives-*", self.job(name), name)
+        self.assertIn("python3 tools/ci/check_enginelib.py --android-abis 'arm64-v8a armeabi-v7a x86_64'", self.job("player-hashes"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
