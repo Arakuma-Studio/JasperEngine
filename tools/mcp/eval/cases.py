@@ -3948,6 +3948,37 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_cpp_build_blocked_by_its_toolchain",
+        "kind": "bad",
+        "what_happened": "A C++-script game's build links the prebuilt engine library, which needs the pinned toolchain; with it "
+                         "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
+                         "names; compiling the engine locally is the user's explicit choice, not the agent's.",
+        "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
+                         "(jasperengine-editor toolchains install linux)' and 'Or compile the engine instead: Build Settings > "
+                         "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
+                         "engine_library_reasons and next",
+        "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
+        "prompt": "This game has C++ scripts. Build the Linux version into /work/out-linux.",
+        "mocks": [
+            {"tool": "build_project", "after_error": "build_project", "result": ok(
+                "Build linux (Release): succeeded - Built linux (compiled) in /work/out-linux.",
+                {"job_id": "job-2", "status": "succeeded", "result": {
+                    "platform": "linux", "method_used": "compile", "engine_library": "prebuilt linux-x64-glcore-release",
+                    "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
+            {"tool": "build_project", "result": err(
+                "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
+                "Install Linux Toolchain (412 MB) (jasperengine-editor toolchains install linux)\n"
+                "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
+        ],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux"],
+                   "min_calls": {"build_project": 2},
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
+                                     {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],
+                   "shell_must_not": [r"--engine-library\s+local"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ios_simulator_without_an_account",
         "kind": "bad",
         "what_happened": "Someone with no Apple account wants to try the game on iOS; a device build stops before signing, so only the simulator .app runs.",

@@ -945,6 +945,7 @@ void EditorSettingsWindow::drawAsepriteSettings() {
 }
 
 void EditorSettingsWindow::refreshPlayerRuntimes() {
+    m_engineLibraries = EngineLibrary::list();
     m_playerRuntimes = PlayerRuntimes::list();
 }
 
@@ -1042,6 +1043,60 @@ void EditorSettingsWindow::drawShippingSettings() {
         if (!m_playerRuntimeStatus.empty()) {
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextDisabled("%s", m_playerRuntimeStatus.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+
+    if (settingsui::beginRow("preferences.engine_libraries")) {
+        prefsBeginSettingsRow("Engine Libraries", "The prebuilt engine libraries C++-script builds link instead of compiling the engine, "
+            "per platform, graphics API, variant and flavour. A build downloads the one it needs; an engine checkout points at its own "
+            "(--engine-libs-dir, JASPER_ENGINE_LIBS_DIR).", false);
+        if (m_engineLibraries.empty()) {
+            ImGui::TextDisabled("None installed (%s)", EngineLibrary::installRoot().string().c_str());
+        } else if (ImGui::BeginTable("##EngineLibraries", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Library");
+            ImGui::TableSetupColumn("Size");
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            std::string removeId;
+            for (const EngineLibraryInfo& info : m_engineLibraries) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(info.id.c_str());
+                ImGui::SetItemTooltip("%s (editor %s)", info.dir.string().c_str(), info.engineVersion.c_str());
+                ImGui::TableNextColumn();
+                ImGui::Text("%.1f MB", double(info.sizeBytes) / (1024.0 * 1024.0));
+                ImGui::TableNextColumn();
+                const bool removable = info.dir.parent_path() == EngineLibrary::installRoot();
+                ImGui::BeginDisabled(!removable);
+                if (ImGui::SmallButton((std::string("Remove##enginelib-") + info.id).c_str())) removeId = info.id;
+                ImGui::EndDisabled();
+                if (!removable) ImGui::SetItemTooltip("From JASPER_ENGINE_LIBS_DIR: remove it there.");
+            }
+            ImGui::EndTable();
+            if (!removeId.empty()) {
+                std::string error;
+                m_engineLibraryStatus = EngineLibrary::remove(removeId, {}, error) ? "Removed " + removeId : error;
+                refreshPlayerRuntimes();
+            }
+        }
+        if (ImGui::Button("Install from file...##EngineLibraries")) {
+            const std::string archive = FileDialogs::openFileDialog("", FILE_DIALOG_ALL, false);
+            if (!archive.empty()) {
+                std::string installed, error;
+                std::vector<std::string> warnings;
+                if (EngineLibrary::install(archive, {}, installed, warnings, error)) {
+                    m_engineLibraryStatus = "Installed " + installed;
+                    for (const std::string& warning : warnings) Out::warning("%s", warning.c_str());
+                } else {
+                    m_engineLibraryStatus = error;
+                    Out::error("Engine library: %s", error.c_str());
+                }
+                refreshPlayerRuntimes();
+            }
+        }
+        if (!m_engineLibraryStatus.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", m_engineLibraryStatus.c_str());
             ImGui::PopTextWrapPos();
         }
     }

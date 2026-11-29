@@ -46,24 +46,33 @@ void editor::Exporter::fallBackFromPrebuiltEngine(const std::string& reason) {
     if (config.engineLibrary == EngineLibraryMode::Auto) result.fallbacks.push_back({"engine_library", "prebuilt", "local", reason});
 }
 
+EngineLibraryRequest editor::Exporter::engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development) {
+    EngineLibraryRequest request;
+    request.platform = platform;
+    request.arch = platformArch(platform);
+    const std::string normalized = normalizeBackend(backend);
+    request.backend = normalized.empty() ? platformBackends(platform).front() : normalized;
+    request.development = development;
+    request.cxxStandard = project->getCxxStandard();
+    std::error_code ec;
+    request.projectBuildCmake = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
+    request.modules = settingsModules(*project, *project);
+    parseEngineLibraryMode(project->getEngineLibrary(), request.mode);
+    return request;
+}
+
 bool editor::Exporter::selectEngineLibrary() {
     prebuiltEngine = false;
     prebuiltEngineDir.clear();
     prebuiltModules.clear();
 
-    EngineLibraryRequest request;
-    request.platform = config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
-    request.arch = platformArch(request.platform);
-    const std::string backend = normalizeBackend(config.graphicBackend);
-    request.backend = backend.empty() ? platformBackends(request.platform).front() : backend;
-    request.development = config.developmentBuild;
+    EngineLibraryRequest request = engineLibraryRequestFor(project, config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform(),
+                                                           config.graphicBackend, config.developmentBuild);
     request.buildType = config.buildType;
-    request.cxxStandard = project->getCxxStandard();
     request.extraCMakeArgs = extraCMakeArgs;
-    std::error_code ec;
-    request.projectBuildCmake = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
     request.modules = compiledModules();
     request.mode = config.engineLibrary;
+    std::error_code ec;
     const EngineLibraryEnvironment environment = EngineLibraryEnvironment::current(config.engineLibsDir);
     setProgress("Choosing the engine library...", 0.2f);
     EngineLibrarySelection selection = EngineLibrary::select(request, environment);

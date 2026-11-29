@@ -1653,14 +1653,7 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     // a prebuilt engine library's variant (S102 R5(d), a superset is allowed): also after a fingerprint
     // fallback, whose tree was generated with them
     if (!prebuiltModules.empty()) return prebuiltModules;
-    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
-    // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
-    if (settings->isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
-    if (project->isPhysics3DEnabled()) modules.push_back("physics3d");
-    if (project->isPhysics2DEnabled()) modules.push_back("physics2d");
-    if (settings->getNavigationSettings().includeInBuilds) modules.push_back("navigation");
-    modules.push_back("noise");
+    std::vector<std::string> modules = settingsModules(*settings, *project);
     // of them, those the project reaches (a source export: all of them)
     // a Development Build keeps input scripts whatever the project uses: its test runner replays
     // them, and run_build {input_script} drives it (input-recorder-and-input-scripts.md Deviations)
@@ -1672,6 +1665,18 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     for (const std::string& module : player::allModules())
         if (std::find(modules.begin(), modules.end(), module) != modules.end()) ordered.push_back(module);
     return ordered;
+}
+
+std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
+    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
+    // switch of their own)
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
+    if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
+    if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
+    if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
+    if (settings.getNavigationSettings().includeInBuilds) modules.push_back("navigation");
+    modules.push_back("noise");
+    return modules;
 }
 
 fs::path editor::Exporter::getSharedBuildCacheDir() const {

@@ -62,6 +62,7 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct EngineLibraryRequest;
 
     struct ExportConfig {
         ExportMode mode = ExportMode::SourceCode;
@@ -343,6 +344,8 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
+        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
         // the staging directory the build is written to, and its content root inside it
         fs::path stagingDir;
@@ -745,6 +748,9 @@ namespace jasperengine::editor {
         static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
+        // S102: what a compiled build of `project` for that target would ask of the engine libraries,
+        // before its scenes are read (the modules Project Settings allow: a C++-script game's)
+        static EngineLibraryRequest engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development);
         bool exportProject(Project* project, const ExportConfig& config);
         bool generateShaders(const ExportConfig& config);
         void cancelExport();

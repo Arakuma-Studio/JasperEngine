@@ -43,6 +43,7 @@
 #include "reflect/Reflect.h"
 #include "input/InputActions.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
 #include "texture/TextureCookQueue.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureImportSettings.h"
@@ -5470,6 +5471,14 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             for (const PlayerInfo& info : PlayerRuntimes::list()) players.push_back(Json{{"id", info.id}, {"engine_version", info.engineVersion}});
             return players;
         }, "The installed prebuilt player runtimes: Remove, Install from file... (install_player_runtime installs one)."));
+    addOrAbort(registry, uiRow("preferences.engine_libraries", "External Tools", "Shipping", "Engine Libraries",
+        "prebuilt engine library c++ scripts download install remove",
+        [](SettingsContext&) {
+            Json libraries = Json::array();
+            for (const EngineLibraryInfo& info : EngineLibrary::list())
+                libraries.push_back(Json{{"id", EngineLibrary::qualifiedId(info.id)}, {"engine_version", info.engineVersion}});
+            return libraries;
+        }, "The installed prebuilt engine libraries: Remove, Install from file... (jasperengine-editor players download enginelib-<id>)."));
     const char* general = "General";
     addOrAbort(registry, uiRow("preferences.editor_vsync", general, "", "Editor VSync", "vertical sync refresh",
         [](SettingsContext&) { return Json(AppSettings::getEditorVSyncEnabled()); }));

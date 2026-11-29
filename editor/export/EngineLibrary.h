@@ -77,6 +77,7 @@ namespace jasperengine::editor {
         std::string fixCommand;            // the CLI's: "jasperengine-editor toolchains install android"
         toolchains::Action fix = toolchains::Action::None;
         std::vector<std::string> tools;    // the tools that are not Ready
+        std::filesystem::path fixPath;     // the first one's (Update Visual Studio: its installationPath)
         bool blocked() const { return !message.empty(); }
     };
 

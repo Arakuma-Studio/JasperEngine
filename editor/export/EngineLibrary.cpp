@@ -266,6 +266,8 @@ EngineToolchainBlock EngineLibrary::checkToolchain(BuildPlatform platform, const
     block.fixCommand = found->next;
     block.fix = found->fix;
     block.tools = found->tools;
+    for (const toolchains::Probe& p : considered)
+        if (!found->tools.empty() && p.tool == found->tools.front()) block.fixPath = p.path;
     return block;
 }
 
