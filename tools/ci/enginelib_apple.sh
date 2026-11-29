@@ -26,7 +26,7 @@ rm -rf "$where" && mkdir -p "$where"
 ditto -x -k "$zip" "$where"
 EDITOR="$where/JasperEngine.app/Contents/MacOS/JasperEngine"
 [[ -x "$EDITOR" ]] || fail "no editor binary at $EDITOR"
-python3 tools/ci/check_enginelib.py --no-coverage "$ARCHIVES"
+tools/ci/enginelib_check.sh --no-coverage "$ARCHIVES"
 
 if [[ "$MODE" != floors ]]; then
     python3 tools/ci/enginelib_link.py --platform "$MODE" --editor "$EDITOR" --archives "$ARCHIVES" "$@"

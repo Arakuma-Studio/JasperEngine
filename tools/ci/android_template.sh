@@ -36,21 +36,27 @@ cp -R "$FIXTURE" "$OUT/project"
 
 # in the no-compiler image, with the run's own user data
 in_image() { tools/build.sh exec runtime bash -euo pipefail -c "
-    export HOME=/src/$OUT/home XDG_DATA_HOME=/src/$OUT/home/data XDG_CACHE_HOME=/src/$OUT/home/cache JASPER_ENGINE_LIBS_DIR=/src/$OUT/engine-libs
+    export HOME=/src/$OUT/home XDG_DATA_HOME=/src/$OUT/home/data XDG_CACHE_HOME=/src/$OUT/home/cache JASPER_ENGINE_LIBS_DIR=/src/$OUT/engine-libs \
+        JASPER_TOOLCHAINS_DIR=/src/$OUT/toolchains
     unset ANDROID_HOME ANDROID_SDK_ROOT JAVA_HOME
     $1"; }
 in_image 'for c in java gradle sdkmanager; do if command -v "$c"; then echo "FAIL: $c is preinstalled"; exit 1; fi; done' \
     || fail "the image has a JDK, Gradle or the SDK: AC4 proves nothing there"
 python3 tools/ci/enginelib_fetch.py extract "$ARCHIVES"/jasperengine-enginelib-android-*.zip --out "$OUT/engine-libs" > /dev/null
-in_image "$EDITOR toolchains install android --accept-licenses" > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android"; }
+# R1's tools with Gradle (the "android-template" group); CI answers the SDK licences' prompt, as its Android image does
+in_image "printf 'y\\n%.0s' {1..20} | $EDITOR toolchains install android-template" > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android-template"; }
+TOOLS="$OUT/toolchains/android"
 gradles=()
-while IFS= read -r g; do gradles+=("$g"); done < <(find "$OUT/home/data" -path '*/bin/gradle' -type f)
-[[ ${#gradles[@]} -gt 0 ]] || fail "toolchains install android installed no Gradle (R1: 9.6.0)"
-gradle_off() { for g in "${gradles[@]}"; do [[ -f "$g.real" ]] || mv "$g" "$g.real"; printf '#!/bin/sh\necho "gradle ran: $*" >> /src/%s/stubs/ran.log\nexit 99\n' "$OUT" > "$g"; chmod +x "$g"; done; }
-gradle_on() { for g in "${gradles[@]}"; do [[ -f "$g.real" ]] && mv -f "$g.real" "$g"; done; true; }
+# (the wrapper unpacks Gradle's distribution under its home on the first template build: found then)
+find_gradles() { gradles=(); while IFS= read -r g; do gradles+=("$g"); done < <(find "$TOOLS/gradle-home" -path '*/bin/gradle' -type f 2>/dev/null); }
+gradle_off() {
+    find_gradles
+    [[ ${#gradles[@]} -gt 0 ]] || fail "no unpacked Gradle under $TOOLS/gradle-home to stand in for"
+    for g in "${gradles[@]}"; do [[ -f "$g.real" ]] || mv "$g" "$g.real"; printf '#!/bin/sh\necho "gradle ran: $*" >> /src/%s/stubs/ran.log\nexit 99\n' "$OUT" > "$g"; chmod +x "$g"; done; }
+gradle_on() { for g in "${gradles[@]+"${gradles[@]}"}"; do [[ -f "$g.real" ]] && mv -f "$g.real" "$g"; done; true; }
 ran_gradle() { [[ -s "$OUT/stubs/ran.log" ]]; }
-BT="$(find "$OUT/home/data" -maxdepth 6 -type d -path '*build-tools/*' | sort -V | tail -n 1)"
-KEYTOOL="$(find "$OUT/home/data" -maxdepth 7 -type f -path '*/bin/keytool' | head -n 1)"
+BT="$(find "$TOOLS/sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+KEYTOOL="$(find "$TOOLS" -maxdepth 4 -type f -path '*/jdk-*/bin/keytool' | head -n 1)"
 [[ -n "$BT" && -n "$KEYTOOL" ]] || fail "the installed tools have no build-tools or no keytool"
 # one key for both builds of AC7 (the installed JDK's keytool), where the fixture's android.keystore names it
 grep -q 'parity.keystore' "$OUT/project/project.yaml" || fail "the fixture's android.keystore does not name parity.keystore (alias parity)"
@@ -143,7 +149,7 @@ parity() {  # label, extra arguments
         a="$(ls "$OUT/parity-$label-$format"/*."$format" | head -n 1)"
         b="$(ls "$OUT/parity-$label-$format-gradle"/*."$format" | head -n 1)"
         in_image "python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
-            --bundletool \$(find /src/$OUT/home/data /src/build/linux/editor-install -name 'bundletool*.jar' | head -n 1) \
+            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install -name 'bundletool*.jar' | head -n 1) \
             --keystore /src/$OUT/project/parity.keystore --ks-pass parity1 --ks-alias parity" | tee "$OUT/parity-$label-$format.txt"
         [[ ${PIPESTATUS[0]} == 0 ]] || fail "AC7: $label $format: the repack is not the Gradle build"
     done

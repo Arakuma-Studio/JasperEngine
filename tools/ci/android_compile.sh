@@ -2,8 +2,8 @@
 # S103 AC1, AC2 (docs/specs/S103-android-compile-in-editor.md): an Android game with C++ scripts built in the editor
 # by the fast route, without Gradle, with the tools the editor installs from tools/toolchains/android.json into an
 # empty home. In the no-compiler image, as tools/ci/android_ac7.sh is for the prebuilt player:
-#   - `gradle` and `gradlew` on PATH, and any Gradle launcher the install put under the user data, are stand-ins
-#     that log and fail: none may run;
+#   - `gradle` and `gradlew` on PATH are stand-ins that log and fail, and Gradle's home under the toolchains
+#     (where its wrapper unpacks the distribution on a first run) must stay empty: Gradle never runs;
 #   - tools/fixtures/prefab-runtime (arm64-v8a and x86_64) is built with `--platform android --method compile` in
 #     each package format (the App Bundle, one APK per ABI, the universal APK), once with S102's Android archive
 #     (`--engine-library prebuilt`, whose Ninja logs show only the game's units: tools/ci/enginelib_link.py
@@ -24,7 +24,7 @@ OUT="$ROOT/build/android-compile"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -x "$EDITOR" ]] || fail "no editor at $EDITOR"
 rm -rf "$OUT" && mkdir -p "$OUT/stubs" "$OUT/home"
-export HOME="$OUT/home" XDG_DATA_HOME="$OUT/home/data" XDG_CACHE_HOME="$OUT/home/cache"
+export HOME="$OUT/home" XDG_DATA_HOME="$OUT/home/data" XDG_CACHE_HOME="$OUT/home/cache" JASPER_TOOLCHAINS_DIR="$OUT/toolchains"
 unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT JAVA_HOME GRADLE_USER_HOME
 stub() {
     printf '#!/bin/sh\necho "S103 AC1: %s was run: $*" >> "%s/stubs/ran.log"\nexit 99\n' "$(basename "$1")" "$OUT" > "$1"
@@ -33,13 +33,13 @@ stub() {
 for tool in gradle gradlew; do stub "$OUT/stubs/$tool"; done
 export PATH="$OUT/stubs:$PATH"
 
-# the tools, from android.json, into the empty home (CI accepts the SDK licences, as its Android image does)
-"$EDITOR" toolchains install android --accept-licenses > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android"; }
-while IFS= read -r launcher; do stub "$launcher"; done < <(find "$XDG_DATA_HOME" -path '*/bin/gradle' -type f)
-TOOLS="$(find "$XDG_DATA_HOME" -maxdepth 4 -type d -path '*toolchains/android' | head -n 1)"
-[[ -n "$TOOLS" ]] || fail "toolchains install android left no toolchains/android folder under $XDG_DATA_HOME"
-BT="$(find "$TOOLS" -maxdepth 3 -type d -path '*build-tools/*' | sort -V | tail -n 1)"
-JAVA="$(find "$TOOLS" -maxdepth 5 -type f -path '*/bin/java' | head -n 1)"
+# the fast route's tools, from android.json, into the empty toolchains folder (no Gradle: the "android" group; CI
+# answers the SDK licences' prompt, as its Android image does)
+printf 'y\n%.0s' {1..20} | "$EDITOR" toolchains install android > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android"; }
+TOOLS="$JASPER_TOOLCHAINS_DIR/android"
+[[ -d "$TOOLS/sdk" ]] || fail "toolchains install android left no $TOOLS/sdk"
+BT="$(find "$TOOLS/sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+JAVA="$(find "$TOOLS" -maxdepth 4 -type f -path '*/jdk-*/bin/java' | head -n 1)"
 [[ -x "$BT/apksigner" && -x "$JAVA" ]] || fail "the installed tools have no build-tools' apksigner or no JDK ($BT, $JAVA)"
 export JAVA_HOME="${JAVA%/bin/java}"
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -117,5 +117,9 @@ done
 if [[ -s "$OUT/stubs/ran.log" ]]; then
     cat "$OUT/stubs/ran.log"
     fail "Gradle ran in the fast route"
+fi
+if [[ -n "$(find "$TOOLS/gradle-home" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+    find "$TOOLS/gradle-home" -maxdepth 3
+    fail "Gradle's home is not empty: Gradle ran in the fast route"
 fi
 echo "PASS: S103 AC1, AC2 (no Gradle; prebuilt and local)"

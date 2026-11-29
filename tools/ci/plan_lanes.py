@@ -187,7 +187,8 @@ LINUX_CLANG_INPUTS = ("engine/*", "tools/toolchains/*", "docker/linux.Dockerfile
 ENGINELIB_PATHS = ("tools/players/package_player.py", "tools/players/package_enginelib.py", "tools/players/build_linux_player.sh",
                    "engine/cmake/JasperEngineLib*", "engine/cmake/JasperPrebuilt*", "engine/cmake/JasperLinuxClang*",
                    "editor/ExporterPrebuilt.cpp", "editor/*EngineLibrar*", "tools/toolchains/linux-clang.json",
-                   "tools/toolchains/build_linux_toolchain.sh", "tools/ci/check_enginelib.py", "tools/ci/enginelib_link.py")
+                   "tools/toolchains/build_linux_toolchain.sh", "tools/tests/enginelib-fingerprint/*", "tools/ci/check_enginelib.py",
+                   "tools/ci/enginelib_*")
 ENGINELIB_CMAKE = re.compile(r"PREBUILT_ENGINE|PER_GAME|per.game|ENGINELIB|FINGERPRINT", re.I)
 ENGINELIB_CMAKE_FILES = ("engine/CMakeLists.txt",)
 PATH_LANES = ("linux-clang", "prebuilt-enginelib-linux")

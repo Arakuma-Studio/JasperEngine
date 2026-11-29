@@ -1,11 +1,10 @@
 """Tests of tools/ci/check_enginelib.py (python3 -I tools/ci/test_check_enginelib.py; stdlib only, no build).
 
-Synthetic engine library archives (GNU, BSD and MSVC ar libraries, a Mach-O universal one, COFF objects with and
-without .debug$S, big-object ones too): a good archive passes; a broken R6 list fails it (a per-game unit in the
-library, or a list short of one: docs/specs/S102-prebuilt-engine-library.md AC2, AC9's red control); so do a
-Windows object with debug information, an archive over R14, an asset over 1.5 GB, a file that is not
-enginelib-info.json's, an entry outside the archive, a toolchain that is not R8's pin, and a release player
-with no engine library archive (R2).
+Synthetic engine library archives (GNU, BSD and MSVC ar libraries, a Mach-O universal one): a good archive passes;
+a broken R6 list fails it, though the list and the library agree (a pinned per-game unit left off the list and
+compiled into the library: docs/specs/S102-prebuilt-engine-library.md AC2, AC9's red control); so do an asset over
+1.5 GB, a toolchain that is not R8's pin, and a release player with no engine library archive (R2). What the
+packager checks itself (R14, Windows' .debug$S, the sha256 list) is tools/players/test_package_enginelib.py's.
 """
 
 from __future__ import annotations
@@ -73,50 +72,21 @@ def fat(*slices: bytes) -> bytes:
     return header + table + body
 
 
-def coff(sections: list[str], bigobj: bool = False) -> bytes:
-    """A COFF object with these sections (names over 8 characters through the string table)."""
-    strings = b""
-    headers = b""
-    for name in sections:
-        raw = name.encode()
-        if len(raw) > 8:
-            raw = f"/{4 + len(strings)}".encode()
-            strings += name.encode() + b"\0"
-        headers += raw.ljust(8, b"\0") + b"\0" * 32
-    table = struct.pack("<I", 4 + len(strings)) + strings
-    if bigobj:
-        head = struct.pack("<HHHHI", 0, 0xFFFF, 2, 0x8664, 0) + b"\0" * 16 + struct.pack("<IIIIIII", 0, 0, 0, 0, len(sections), 0, 0)
-        symtab = len(head) + len(headers)
-        head = head[:48] + struct.pack("<I", symtab) + head[52:]
-    else:
-        symtab = 20 + len(headers)
-        head = struct.pack("<HHIIIHH", 0x8664, len(sections), 0, symtab, 0, 0, 0)
-    return head + headers + table
 
-
-def archive(directory: Path, archive_id: str, libs: dict[str, bytes], per_game=PER_GAME, toolchain=None,
-            tamper: str = "", extra: dict[str, bytes] | None = None) -> Path:
+def archive(directory: Path, archive_id: str, libs: dict[str, bytes], per_game=PER_GAME, toolchain=None) -> Path:
     files = {f"lib/{n}": b for n, b in libs.items()}
     listed = {rel: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b)} for rel, b in files.items()}
-    if tamper == "hash":
-        listed[next(iter(listed))]["sha256"] = "0" * 64
-    if tamper == "unlisted":
-        files["lib/stray.a"] = gnu_ar({})
-    if tamper == "missing":
-        listed["lib/gone.a"] = {"sha256": "0" * 64, "size": 1}
     platform = archive_id.split("-")[0]
-    default = {"linux": {"kind": "clang", "version": "20.1.8", "glibcFloor": "2.35"},
-               "windows": {"kind": "msvc", "version": "14.44.35207"}, "macos": {"kind": "appleclang", "xcode": "26.1.1"},
-               "ios": {"kind": "appleclang", "xcode": "26.1.1"}, "android": {"kind": "ndk", "ndk": "28.2.13676358"},
-               "web": {"kind": "emscripten", "emsdk": "6.0.10"}}[platform]
+    default = {"linux": {"kind": "linux-clang", "toolchainRevision": "linux-x64-clang-23.1.6-r1", "glibcFloor": "2.35"},
+               "windows": {"kind": "msvc", "version": "19.44.35207", "linkerMin": "14.44"},
+               "macos": {"kind": "appleclang", "xcode": "26.1.1"}, "ios": {"kind": "appleclang", "xcode": "26.1.1"},
+               "android": {"kind": "ndk", "ndk": "28.2.13676358"}, "web": {"kind": "emsdk", "emsdk": "6.0.10"}}[platform]
     info = {"schemaVersion": 1, "id": archive_id, "engineVersion": VERSION, "toolchain": toolchain or default,
             "perGameUnits": per_game, "files": listed}
     path = directory / f"jasperengine-enginelib-{archive_id}-{VERSION}.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{archive_id}/enginelib-info.json", json.dumps(info))
+        z.writestr("enginelib-info.json", json.dumps(info))
         for rel, data in files.items():
-            z.writestr(f"{archive_id}/{rel}", data)
-        for rel, data in (extra or {}).items():
             z.writestr(rel, data)
     return path
 
@@ -129,6 +99,8 @@ def player(directory: Path, player_id: str, symbols: bool = False) -> Path:
 
 
 ENGINE = {"Scene.cpp.o": b"o", "Renderer.cpp.o": b"o", "LongEngineSourceFileName.cpp.o": b"o"}
+MAINS = {"linux": ["platform/linux/main.cpp"], "windows": ["platform/win/main.cpp"], "web": ["platform/emscripten/main.cpp"],
+         "android": ["platform/android/AndroidMain.cpp"]}
 
 
 class Check(unittest.TestCase):
@@ -138,6 +110,10 @@ class Check(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def clear(self):
+        for d in self.dir.glob("*.zip"):
+            d.unlink()
 
     def run_check(self, *extra: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -151,88 +127,58 @@ class Check(unittest.TestCase):
         player(self.dir, "linux-x64-glcore-release", symbols=True)
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("libjasperengine.a", out)
         self.assertIn("3 members", out)
         self.assertIn("per-game units: core/pool/ShaderPool.cpp", out)
+        # an iOS xcframework's merged library, a universal one
+        self.clear()
+        archive(self.dir, "ios-universal-metal-release", {"JasperEngine.xcframework/ios-arm64/libJasperEngine.a": fat(bsd_ar(ENGINE))},
+                per_game=PER_GAME[:2])
+        code, out = self.run_check("--no-coverage")
+        self.assertEqual(code, 0, out)
 
     def test_a_broken_r6_list_fails(self):
-        # AC9's red control: ShaderPool left off the list, so it was compiled into the library
+        # AC9's red control: ShaderPool left off the list, so it was compiled into the library; the list and the
+        # library agree, which is all the packager's own check sees
         archive(self.dir, "linux-x64-glcore-release", {"libjasperengine.a": gnu_ar({**ENGINE, "ShaderPool.cpp.o": b"o"})},
                 per_game=[u for u in PER_GAME if "ShaderPool" not in u])
         code, out = self.run_check("--no-coverage")
         self.assertEqual(code, 1, out)
         self.assertIn("perGameUnits lacks ShaderPool", out)
         self.assertIn("holds the per-game unit ShaderPool.cpp.o", out)
-        # a unit the list names, found in any library (an MSVC path, a long name)
-        for d in self.dir.glob("*.zip"):
-            d.unlink()
-        archive(self.dir, "linux-x64-glcore-release",
-                {"libjasperengine.a": gnu_ar({**ENGINE, r"engine\CMakeFiles\jasperengine.dir\platform\linux\main.cpp.obj": b"o"})})
+        # a platform main in the engine library (an MSVC member path)
+        self.clear()
+        archive(self.dir, "windows-x64-d3d11-release",
+                {"jasperengine.lib": gnu_ar({**ENGINE, r"engine\CMakeFiles\jasperengine.dir\platform\win\main.cpp.obj": b"o"})},
+                per_game=PER_GAME[:2] + MAINS["windows"])
         code, out = self.run_check("--no-coverage")
         self.assertEqual(code, 1, out)
         self.assertIn("main.cpp.obj (R6", out)
 
-    def test_windows_objects_without_debug_information(self):
-        clean = gnu_ar({"Scene.cpp.obj": coff([".text", ".data"]), "Big.cpp.obj": coff([".text$mn", ".rdata"], bigobj=True)})
-        archive(self.dir, "windows-x64-d3d11-release", {"jasperengine.lib": clean})
-        code, out = self.run_check("--no-coverage")
-        self.assertEqual(code, 0, out)
-        for big in (False, True):
-            for d in self.dir.glob("*.zip"):
-                d.unlink()
-            archive(self.dir, "windows-x64-d3d11-release",
-                    {"jasperengine.lib": gnu_ar({"Scene.cpp.obj": coff([".text", ".debug$S", ".debug$T"], bigobj=big)})})
-            code, out = self.run_check("--no-coverage")
-            self.assertEqual(code, 1, out)
-            self.assertIn("Scene.cpp.obj holds a .debug$S section", out)
-
-    def test_sizes(self):
+    def test_an_asset_over_the_limit(self):
         archive(self.dir, "linux-x64-glcore-release", {"libjasperengine.a": gnu_ar(ENGINE)})
-        saved = ce.ARCHIVE_LIMIT, ce.ASSET_LIMIT
+        saved = ce.ASSET_LIMIT
         try:
-            ce.ARCHIVE_LIMIT = 100
-            code, out = self.run_check("--no-coverage")
-            self.assertEqual(code, 1, out)
-            self.assertIn("over R14's 100", out)
-            ce.ARCHIVE_LIMIT = saved[0]
             ce.ASSET_LIMIT = 50
             player(self.dir, "linux-x64-glcore-release", symbols=True).write_bytes(b"x" * 60)
             code, out = self.run_check("--no-coverage")
+            self.assertEqual(code, 1, out)
             self.assertIn("-symbols.zip: 60 bytes, over the 50", out)
         finally:
-            ce.ARCHIVE_LIMIT, ce.ASSET_LIMIT = saved
-
-    def test_the_files_are_enginelib_info_json_s(self):
-        for tamper, text in (("hash", "sha256 or size is not"), ("unlisted", "stray.a is not in enginelib-info.json"),
-                             ("missing", "names lib/gone.a, which the archive lacks")):
-            for d in self.dir.glob("*.zip"):
-                d.unlink()
-            archive(self.dir, "linux-x64-glcore-release", {"libjasperengine.a": gnu_ar(ENGINE)}, tamper=tamper)
-            code, out = self.run_check("--no-coverage")
-            self.assertEqual(code, 1, (tamper, out))
-            self.assertIn(text, out)
-        for d in self.dir.glob("*.zip"):
-            d.unlink()
-        archive(self.dir, "linux-x64-glcore-release", {"libjasperengine.a": gnu_ar(ENGINE)}, extra={"../escape.txt": b"x"})
-        code, out = self.run_check("--no-coverage")
-        self.assertIn("leaves the archive's directory", out)
+            ce.ASSET_LIMIT = saved
 
     def test_the_toolchain_is_r8_s_pin(self):
-        for archive_id, toolchain, ok in (("windows-x64-glcore-release", {"version": "14.43.34808"}, False),
-                                          ("windows-x64-glcore-release", {"version": "14.44.35207"}, True),
+        for archive_id, toolchain, ok in (("windows-x64-glcore-release", {"linkerMin": "14.43"}, False),
+                                          ("windows-x64-glcore-release", {"linkerMin": "14.44"}, True),
                                           ("macos-universal-metal-release", {"xcode": "26.0"}, False),
                                           ("ios-universal-metal-release", {"xcode": "26.6"}, False),
-                                          ("android-arm64-v8a-gles3-release", {"ndk": "28.1.13356709"}, False),
+                                          ("android-arm64-gles3-release", {"ndk": "28.1.13356709"}, False),
                                           ("web-wasm32-gles3-release", {"emsdk": "6.0.9"}, False),
-                                          ("linux-x64-vulkan-release", {"kind": "gcc", "glibcFloor": "2.35"}, False)):
-            for d in self.dir.glob("*.zip"):
-                d.unlink()
+                                          ("linux-x64-vulkan-release", {"kind": "system", "glibcFloor": "2.35"}, False)):
+            self.clear()
             platform = archive_id.split("-")[0]
-            per_game = PER_GAME[:2] + {"linux": ["main.cpp"], "windows": ["main.cpp"], "web": ["main.cpp"],
-                                       "android": ["AndroidMain.cpp"]}.get(platform, [])
             lib = {"windows": "jasperengine.lib"}.get(platform, "libjasperengine.a")
             archive(self.dir, archive_id, {lib: bsd_ar(ENGINE) if platform in ("macos", "ios") else gnu_ar(ENGINE)},
-                    per_game=per_game, toolchain=toolchain)
+                    per_game=PER_GAME[:2] + MAINS.get(platform, []), toolchain=toolchain)
             code, out = self.run_check("--no-coverage")
             self.assertEqual(code == 0, ok, (archive_id, toolchain, out))
             if not ok:
@@ -242,14 +188,12 @@ class Check(unittest.TestCase):
         for pid in ("linux-x64-glcore-release", "linux-x64-glcore-release-lite3d", "android-universal-gles3-release"):
             player(self.dir, pid)
         archive(self.dir, "linux-x64-glcore-release", {"libjasperengine.a": gnu_ar(ENGINE)})
-        archive(self.dir, "android-arm64-v8a-gles3-release", {"libjasperengine.a": gnu_ar(ENGINE)},
-                per_game=PER_GAME[:2] + ["AndroidMain.cpp"], toolchain={"ndk": "28.2.13676358"})
+        archive(self.dir, "android-arm64-gles3-release", {"libjasperengine.a": gnu_ar(ENGINE)}, per_game=PER_GAME[:2] + MAINS["android"])
         code, out = self.run_check("--android-abis", "arm64-v8a x86_64")
         self.assertEqual(code, 1, out)
         self.assertIn("jasperengine-enginelib-linux-x64-glcore-release-lite3d: missing", out)
-        self.assertIn("jasperengine-enginelib-android-x86_64-gles3-release: missing", out)
-        self.assertNotIn("android-arm64-v8a-gles3-release: missing", out)
-        # and no engine library archive at all
+        self.assertIn("jasperengine-enginelib-android-x64-gles3-release: missing", out)
+        self.assertNotIn("android-arm64-gles3-release: missing", out)
         for d in self.dir.glob("jasperengine-enginelib-*"):
             d.unlink()
         code, out = self.run_check()
@@ -261,28 +205,20 @@ class Formats(unittest.TestCase):
         members = {"A.cpp.o": b"aa", "AVeryLongSourceFileNameIndeed.cpp.o": b"bbb"}
         self.assertEqual(ce.ar_members(gnu_ar(members)), list(members.items()))
         self.assertEqual(ce.ar_members(bsd_ar(members)), list(members.items()))
-        # an Apple universal library: each slice's members
         self.assertEqual([n for n, _ in ce.ar_members(fat(bsd_ar(members), bsd_ar({"C.o": b"c"})))],
                          ["A.cpp.o", "AVeryLongSourceFileNameIndeed.cpp.o", "C.o"])
         with self.assertRaises(ValueError):
             ce.ar_members(b"\x7fELF")
 
-    def test_coff_sections(self):
-        self.assertEqual(ce.coff_sections(coff([".text", ".debug$S"])), [".text", ".debug$S"])
-        self.assertEqual(ce.coff_sections(coff([".text", ".a_very_long_section"])), [".text", ".a_very_long_section"])
-        self.assertEqual(ce.coff_sections(coff([".text", ".debug$S"], bigobj=True)), [".text", ".debug$S"])
-        # an import object (version 0) has none
-        self.assertEqual(ce.coff_sections(struct.pack("<HHHH", 0, 0xFFFF, 0, 0x8664) + b"\0" * 40), [])
-
     def test_names(self):
         for name, archive_id, version in (
                 ("jasperengine-enginelib-linux-x64-glcore-release-nightly-20261129.zip", "linux-x64-glcore-release", "nightly-20261129"),
                 ("jasperengine-enginelib-linux-x64-glcore-release-lite3d-v0.7.1-3-gabc-dirty.zip", "linux-x64-glcore-release-lite3d", "v0.7.1-3-gabc-dirty"),
-                ("jasperengine-enginelib-android-armeabi-v7a-gles3-release-ui-v1.0.0.zip", "android-armeabi-v7a-gles3-release-ui", "v1.0.0")):
+                ("jasperengine-enginelib-android-armv7-gles3-release-ui-v1.0.0.zip", "android-armv7-gles3-release-ui", "v1.0.0")):
             m = ce.NAME.match(name)
             self.assertEqual((m.group("id"), m.group("version")), (archive_id, version), name)
         self.assertEqual(ce.expected_ids(["android-universal-gles3-release-core", "web-wasm32-gles3-release"], ["arm64-v8a", "x86_64"]),
-                         ["android-arm64-v8a-gles3-release-core", "android-x86_64-gles3-release-core", "web-wasm32-gles3-release"])
+                         ["android-arm64-gles3-release-core", "android-x64-gles3-release-core", "web-wasm32-gles3-release"])
 
 
 if __name__ == "__main__":

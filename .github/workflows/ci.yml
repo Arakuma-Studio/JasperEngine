@@ -1387,8 +1387,8 @@ jobs:
       actions: write  # ccache-save deletes the lane's older entry as soon as it saved the new one (push)
     env:
       JASPER_CI_REPRO: >-
-        PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players &&
-        python3 tools/ci/check_enginelib.py build/players/archives &&
+        ENGINELIB=1 PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players &&
+        tools/ci/enginelib_check.sh build/players/archives &&
         tools/build.sh exec linux python3 tools/ci/enginelib_link.py --platform linux --backend glcore --archives build/players/archives --compare-local
     steps:
       - name: Start
@@ -1417,10 +1417,11 @@ jobs:
         run: tools/ci/editor_install.sh unpack build/editor-install.tar.zst build/linux
       - name: The Linux full-variant engine library archive (pinned toolchain)
         run: >-
-          tools/ci/logged.sh enginelib-linux-build 'PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full
+          tools/ci/logged.sh enginelib-linux-build 'ENGINELIB=1 PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full
           PLAYER_ZIP=1 tools/build.sh players'
-      - name: The archive's checks (size, per-game units)
-        run: tools/ci/logged.sh enginelib-linux-check 'python3 tools/ci/check_enginelib.py build/players/archives'
+      # (build_linux_player.sh writes the Linux archive's zip beside the player's)
+      - name: The archive's checks (AC2)
+        run: tools/ci/logged.sh enginelib-linux-check 'tools/ci/enginelib_check.sh build/players/archives'
       - name: A game linked against it, and against the shared tree (AC3, AC6)
         run: >-
           tools/ci/logged.sh enginelib-linux-link 'tools/build.sh exec linux python3 tools/ci/enginelib_link.py

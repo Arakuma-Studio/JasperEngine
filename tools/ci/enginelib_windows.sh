@@ -23,7 +23,7 @@ tools="${VCToolsVersion:-}"
 IFS=. read -r major minor _ <<< "$tools"
 (( major > 14 || (major == 14 && minor >= 44) )) || fail "the runner's MSVC is $tools, below the 14.44 floor (R8)"
 echo "ok: MSVC $tools (the runner's newest), at or above the 14.44 floor"
-"$PY" tools/ci/check_enginelib.py --no-coverage "$ARCHIVES"
+tools/ci/enginelib_check.sh --no-coverage "$ARCHIVES"
 
 # 2. AC3, AC6
 editor="$(find "$EDITOR_DIR" -name jasperengine-editor-cmd.exe -type f | head -n 1)"

@@ -353,8 +353,8 @@ class Build:
 
     def env(self) -> dict:
         env = dict(os.environ)
-        env.update(XDG_CACHE_HOME=str(self.home / "cache"), XDG_DATA_HOME=str(self.ns.data_home or self.home / "data"),
-                   CMAKE_GENERATOR="Ninja", JASPER_ENGINE_LIBS_DIR=str(self.ns.libs))
+        env.update(XDG_CACHE_HOME=str(self.home / "cache"), XDG_DATA_HOME=str(self.home / "data"), CMAKE_GENERATOR="Ninja",
+                   JASPER_ENGINE_LIBS_DIR=str(self.ns.libs), JASPER_TOOLCHAINS_DIR=str(self.ns.toolchains))
         if self.ns.platform == "windows":
             env["LOCALAPPDATA"] = str(self.home / "localappdata")
         if shutil.which("ccache"):
@@ -395,6 +395,26 @@ class Build:
 
     def ninja_logs(self) -> list[Path]:
         return sorted(self.root.rglob(".ninja_log"), key=lambda p: p.stat().st_mtime)
+
+
+# the pinned toolchains a platform's build needs, which the editor installs (`toolchains install <group>`); Windows
+# and Apple use the vendor's, which it only checks (R8)
+TOOLCHAIN_GROUP = {"linux": "linux", "web": "web", "android": "android"}
+
+
+def ensure_toolchains(ns) -> None:
+    """Installs the platform's pinned toolchains into ns.toolchains (the SDK licences accepted, as CI's Android image
+    accepts them); a second call finds them ready."""
+    group = TOOLCHAIN_GROUP.get(ns.platform)
+    if not group:
+        return
+    env = dict(os.environ, JASPER_TOOLCHAINS_DIR=str(ns.toolchains))
+    result = subprocess.run([str(ns.editor), "toolchains", "install", group], input="y\n" * 20, env=env, capture_output=True,
+                            text=True, errors="replace", timeout=3600)
+    (ns.out / f"toolchains-{group}.log").write_text(result.stdout + result.stderr)
+    if result.returncode != 0:
+        raise Failure(f"toolchains install {group} exited {result.returncode}\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}")
+    print(f"ok: the pinned {group} toolchains in {ns.toolchains}")
 
 
 def check_units(build: Build, infos: list[dict]) -> None:
@@ -493,8 +513,8 @@ def main(argv: list[str]) -> int:
                     "invocation built, e.g. Android's emulator check outside the image that built it")
     ap.add_argument("--units-of", type=Path, help="only AC3's unit check, of the Ninja logs under this directory (a build "
                     "another script made, e.g. tools/ci/android_compile.sh's)")
-    ap.add_argument("--data-home", type=Path, help="the editor's user data (XDG_DATA_HOME) for every build: where the "
-                    "toolchains it installed are (default: each build's own, empty)")
+    ap.add_argument("--toolchains-dir", type=Path, help="the pinned toolchains every build uses (JASPER_TOOLCHAINS_DIR; default: "
+                    "the environment's, else <out>/toolchains); the platform's are installed there first")
     ap.add_argument("--out", type=Path, default=REPO / "build/enginelib-link")
     ns = ap.parse_args(argv)
     ns.backend = ns.backend or DEFAULT_BACKEND[ns.platform]
@@ -502,7 +522,7 @@ def main(argv: list[str]) -> int:
     ns.out = ns.out.resolve()
     ns.libs = ns.out / "engine-libs"
     ns.project = ns.project.resolve()
-    ns.data_home = ns.data_home.resolve() if ns.data_home else None
+    ns.toolchains = (ns.toolchains_dir or Path(os.environ.get("JASPER_TOOLCHAINS_DIR") or ns.out / "toolchains")).resolve()
     if ns.run_only and ns.no_run:
         print("enginelib_link: --run-only and --no-run exclude each other", file=sys.stderr)
         return 2
@@ -521,6 +541,8 @@ def main(argv: list[str]) -> int:
             other.root = ns.units_of.resolve()
             check_units(other, infos)
             return 0
+        ns.out.mkdir(parents=True, exist_ok=True)
+        ensure_toolchains(ns)
         prebuilt = Build(ns, "prebuilt")
         prebuilt.build()
         if ns.platform == "ios":
