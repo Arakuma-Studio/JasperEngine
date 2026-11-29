@@ -10036,7 +10036,7 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
         render.applyUniformBlock(extra.slotFSLighting2D, sizeof(fs_lighting2d_t), &fs_lighting2d);
     }
     if (extra.slotVSSprite != -1){
-        Rect drawnRect = getDrawnTextureRect(submesh);
+        const Rect drawnRect = getDrawnTextureRect(submesh);
         render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
@@ -10253,7 +10253,7 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
 #endif
     }
     if (extra.slotVSSprite != -1){
-        Rect drawnRect = getDrawnTextureRect(submesh);
+        const Rect drawnRect = getDrawnTextureRect(submesh);
         render.applyUniformBlock(extra.slotVSSprite, sizeof(float) * 4, &drawnRect);
     }
     if (submesh.hasSkinning){
