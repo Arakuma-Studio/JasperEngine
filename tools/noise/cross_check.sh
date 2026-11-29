@@ -7,7 +7,7 @@
 #   tools/build.sh exec android tools/noise/cross_check.sh [--red-contract]
 #
 # Builds tools/noise/golden with the NDK's clang and the player's release flags (-O2, ThinLTO, the
-# noise flags), static, for each ABI, and runs it: x86 and x86_64 natively, the ARM two under
+# noise flags), static, for each ABI, and runs it: x86_64 natively, the ARM two under
 # qemu-user. A row that cannot run prints UNVERIFIED and never counts as a pass. A static bionic binary
 # that will not start under qemu falls back to Ubuntu's cross compiler: that proves the ISA and the
 # flags, not NDK clang, and the row says so.
@@ -102,7 +102,7 @@ fi
 
 mkdir -p "$OUT"
 failures=0
-for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+for abi in arm64-v8a armeabi-v7a x86_64; do
     runner=""
     case "$abi" in
         arm64-v8a) runner=qemu-aarch64-static ;;

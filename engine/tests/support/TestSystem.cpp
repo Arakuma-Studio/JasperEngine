@@ -31,6 +31,12 @@ TestSystem& TestSystem::get(){
     return static_cast<TestSystem&>(System::instance());
 }
 
+std::mutex& TestSystem::instanceMutex(){
+    // never destroyed: the log thread may forward a line during exit
+    static std::mutex* mutex = new std::mutex();
+    return *mutex;
+}
+
 void TestSystem::setScreenSize(int width, int height){
     screenWidth = width;
     screenHeight = height;
@@ -168,16 +174,19 @@ void TestSystem::platformLog(const int type, const char* fmt, va_list args){
     // bound to this TestSystem. A swapped System deriving from TestSystem comes back here,
     // which the guard stops.
     static thread_local bool forwarding = false;
-    if (!forwarding && System::hasInstance()) {
-        System& current = System::instance();
-        if (&current != this) {
-            forwarding = true;
-            va_list forwarded;
-            va_copy(forwarded, args);
-            current.platformLog(type, fmt, forwarded);
-            va_end(forwarded);
-            forwarding = false;
-            return;
+    if (!forwarding) {
+        std::lock_guard<std::mutex> lock(instanceMutex());
+        if (System::hasInstance()) {
+            System& current = System::instance();
+            if (&current != this) {
+                forwarding = true;
+                va_list forwarded;
+                va_copy(forwarded, args);
+                current.platformLog(type, fmt, forwarded);
+                va_end(forwarded);
+                forwarding = false;
+                return;
+            }
         }
     }
 

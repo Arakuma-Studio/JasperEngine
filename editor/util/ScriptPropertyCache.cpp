@@ -61,6 +61,36 @@ std::optional<std::vector<ScriptProperty>> ScriptPropertyCache::cppProperties(co
     return found->second;
 }
 
+ScriptPropertyCache::~ScriptPropertyCache() {
+    logFollowedDefaults(followedDefaults);
+}
+
+void ScriptPropertyCache::addFollowedDefault(const FollowedDefault& followed) {
+    for (FollowedDefault& known : followedDefaults) {
+        if (known.owner == followed.owner && known.script == followed.script && known.property == followed.property &&
+                known.from == followed.from && known.to == followed.to) {
+            known.count += followed.count;
+            return;
+        }
+    }
+    followedDefaults.push_back(followed);
+}
+
+std::vector<FollowedDefault> ScriptPropertyCache::takeFollowedDefaults() {
+    std::vector<FollowedDefault> taken;
+    taken.swap(followedDefaults);
+    return taken;
+}
+
+void ScriptPropertyCache::logFollowedDefaults(const std::vector<FollowedDefault>& followed) {
+    for (const FollowedDefault& item : followed) {
+        Out::info("%s: property '%s' of %s changed its default from %s to %s; %d GameObject%s holding the old default now hold%s "
+                  "the new one (written with the next save; set one back to %s to keep it).",
+                  item.owner.c_str(), item.property.c_str(), item.script.c_str(), item.from.c_str(), item.to.c_str(), item.count,
+                  item.count == 1 ? "" : "s", item.count == 1 ? "s" : "", item.from.c_str());
+    }
+}
+
 int ScriptPropertyCache::runsForTest() {
     return luaRuns.load();
 }
