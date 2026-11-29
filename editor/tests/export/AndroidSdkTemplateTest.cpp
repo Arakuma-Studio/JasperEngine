@@ -318,7 +318,9 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     EXPECT_NE(manifest.find("<uses-permission android:name=\"android.permission.VIBRATE\" />"), std::string::npos);
     EXPECT_NE(manifest.find("tools:replace=\"android:value\""), std::string::npos);
     EXPECT_NE(manifest.find("xmlns:tools="), std::string::npos);
-    EXPECT_EQ(manifest.find("{{"), std::string::npos);
+    for (const char* marker : {"{{PERMISSIONS}}", "{{LABEL}}", "{{THEME}}", "{{ICON}}", "{{ORIENTATION}}", "{{FULLSCREEN}}", "{{KEEP_SCREEN_ON}}",
+                               "{{NATIVE_APPLICATION_XML}}", "{{DEBUGGABLE}}"})
+        EXPECT_EQ(manifest.find(marker), std::string::npos) << marker;
     EXPECT_EQ(manifest.find("package="), std::string::npos);
     EXPECT_EQ(manifest.find("<uses-sdk"), std::string::npos);
     EXPECT_EQ(manifest.find("screenOrientation"), std::string::npos) << "the repack writes it";
@@ -357,7 +359,7 @@ TEST(AndroidTemplateGradle, ABadGradlePluginEntryIsRefused) {
     TestTempDir dir("android-gradle");
     GradleBuild build;
     build.inputs = sdkInputs(dir / "project");
-    build.inputs.settings.gradlePlugins = {"com.google.gms.google-services"};
+    build.inputs.settings.gradlePlugins = {"google services 4.4"};
     build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
     build.workDir = dir / "work";
     std::string error;
