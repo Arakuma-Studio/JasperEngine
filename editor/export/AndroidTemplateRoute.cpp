@@ -14,99 +14,32 @@
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
 #include "platform/AndroidTools.h"
-#include "players/PlayerRuntimes.h"
 #include "publish/PayloadValidator.h"
-#include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
-#include "util/NativePluginMerge.h"
-#include "util/PlatformRules.h"
 
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
-#include <regex>
 #include <set>
 #include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
-namespace {
-
-    namespace fs = std::filesystem;
-
-    std::string templateRouteFile(const fs::path& path) {
-        std::ifstream in(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
-
-    // The pinned AGP and Gradle of the editor's Gradle project (an AGP or Gradle bump changes every fingerprint, R8)
-    void templateRouteGradleVersions(const fs::path& engineDir, std::string& agp, std::string& gradle) {
-        std::smatch m;
-        const std::string root = templateRouteFile(engineDir / "workspaces" / "androidstudio" / "build.gradle");
-        static const std::regex agpLine(R"(com\.android\.tools\.build:gradle:([0-9][^'"]*))");
-        if (std::regex_search(root, m, agpLine)) agp = m[1].str();
-        const std::string wrapper = templateRouteFile(engineDir / "workspaces" / "androidstudio" / "gradle" / "wrapper" / "gradle-wrapper.properties");
-        static const std::regex distribution(R"(gradle-([0-9][0-9.]*[0-9])-(all|bin)\.zip)");
-        if (std::regex_search(wrapper, m, distribution)) gradle = m[1].str();
-    }
-
-}
-
 bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     namespace at = platform::androidtemplate;
     setProgressRaw("Preparing the Android template...", 0.87f);
     const AndroidProjectSettings& own = settings->getAndroidProjectSettings();
-    const NativePluginMerge::Effective effective = NativePluginMerge::compute(*settings);
-    if (const std::string refusal = effective.errorFor("android"); !refusal.empty()) {
-        setError(refusal);
-        return false;
-    }
     const fs::path engineDir = FileUtils::getEngineDir();
-
-    // R7's inputs
-    at::Inputs inputs;
-    inputs.projectPath = project->getProjectPath();
-    inputs.settings = effective.android;
-    inputs.pluginInputs = NativePluginMerge::androidFingerprintInputs(effective, inputs.projectPath);
-    inputs.pluginModules = effective.androidModules();
-    // the package's id as AndroidPackager names it: a package the debug key signs takes the Debug Package Suffix
-    inputs.applicationId = applicationId() + (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
-    for (const std::string& permission : own.permissions) {
-        if (const char* name = androidPermissionName(permission)) inputs.permissions.push_back(std::string("android.permission.") + name);
-    }
-    for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
-    inputs.astc = !settings->getTextureSettings().androidEtc2Fallback;
-    inputs.development = config.buildType == "Debug" || config.developmentBuild;
-    inputs.playerVersion = PlayerRuntimes::editorVersion();
-    inputs.playerSourcesSha256 = at::playerSourcesSha256(engineDir);
-    if (inputs.playerSourcesSha256.empty()) {
-        setError("the editor's Android player sources are missing (" + (engineDir / "platform" / "android").string() + "): reinstall the editor");
-        return false;
-    }
-
-    // R1's tools (runAndroidCompile checked them, Gradle among them)
-    toolchains::ProbeContext context;
-    context.androidTargetSdk = inputs.settings.targetSdk;
-    const toolchains::AndroidToolset tools = toolchains::android(context, true);
-    if (!tools.ok()) {
-        const std::optional<toolchains::Block> block = toolchains::blockFor(tools.problems);
-        setError("the Android template build needs tools that are not installed:\n" + (block ? block->message : std::string()) +
-                 (block && !block->next.empty() ? "\nInstall them: " + block->next : std::string()));
-        return false;
-    }
-    inputs.tools.jdk = toolchains::probe(toolchains::JDK, context).foundVersion;
-    inputs.tools.buildTools = tools.buildTools.filename().string();
-    inputs.tools.platform = "android-" + std::to_string(inputs.settings.targetSdk);
-    inputs.tools.pinned = tools.pinned;
-    templateRouteGradleVersions(engineDir, inputs.tools.agp, inputs.tools.gradle);
-    if (inputs.tools.agp.empty() || inputs.tools.gradle.empty()) {
-        setError("the editor's Android Gradle project names no Android Gradle plugin or Gradle version (" +
-                 (engineDir / "workspaces" / "androidstudio").string() + "): reinstall the editor");
-        return false;
-    }
-
+    // R7's inputs, and R1's tools (runAndroidCompile checked them, Gradle among them)
     std::string error;
+    at::ToolVersions versions;
+    at::GradleTools tools;
+    at::Inputs inputs;
+    const bool development = config.buildType == "Debug" || config.developmentBuild;
+    if (!at::templateTools(engineDir, own.targetSdk, versions, &tools, error) || !at::projectInputs(*project, *settings, development, versions, inputs, error)) {
+        setError(error);
+        return false;
+    }
+
     at::EnsureRequest request;
     request.build.inputs = inputs;
     request.build.engineDir = engineDir;
@@ -123,7 +56,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         setError("the Android template build's libraries: " + (ec ? ec.message() : std::string("the native build made none")));
         return false;
     }
-    request.build.tools = {tools.sdk, tools.jdk, tools.gradleUserHome};
+    request.build.tools = tools;
     if (const char* extra = std::getenv("JASPER_TEST_GRADLE_ARGS")) {
         std::istringstream words(extra);
         for (std::string word; words >> word;) request.build.extraGradleArguments.push_back(word);
@@ -131,16 +64,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     request.root = at::cacheRoot(project->getProjectInternalPath());
     request.rebuild = config.rebuildAndroidTemplate;
     const PresentationSettings presentation = settings->getPresentationSettings();
-    std::string label = settings->getApplicationName(own.applicationName);
-    if (label.empty()) label = project->getName();
-    request.movedValue = [&](const std::string& setting) -> std::string {
-        if (setting == at::SETTING_LABEL) return label;
-        if (setting == at::SETTING_FULLSCREEN) return own.fullscreen ? "true" : "false";
-        if (setting == at::SETTING_KEEP_SCREEN_ON) return presentation.keepScreenOn ? "true" : "false";
-        bool unsupported = false;
-        return PlatformRules::androidManifestOrientation(
-            PlatformRules::androidRequestedOrientation(presentation.defaultOrientation, presentation.effectiveAllowedOrientations(), &unsupported));
-    };
+    const std::string label = at::movedSettingValue(*settings, at::SETTING_LABEL);
+    request.movedValue = [this](const std::string& setting) { return at::movedSettingValue(*settings, setting); };
     request.build.label = label;
     request.build.presentation = presentation;
     request.bundletool = platform::AndroidTools::bundletoolJar([this]() { return isCancelled(); }, error);
@@ -186,7 +111,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     package.bundleMetadata = androidDebugMetadata;
     package.projectPath = project->getProjectPath();
     package.format = config.androidFormat;
-    package.debug = inputs.development;
+    package.debug = development;
     package.keystore = own.keystorePath.empty() || own.keystorePath.is_absolute() ? own.keystorePath : project->getProjectPath() / own.keystorePath;
     package.keystoreAlias = own.keystoreAlias;
     package.keystorePassword = config.keystorePassword;
@@ -260,7 +185,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     target.arch = platformArch(config.platform);
     target.backend = config.graphicBackend;
     target.executable = fs::relative(outputs.front(), stagingDir, ec).generic_string();
-    target.flavour = inputs.development ? "development" : "release";
+    target.flavour = development ? "development" : "release";
     std::vector<std::string> findings;
     publish::validatePayload(stagingDir, target, findings);
     if (!findings.empty()) {

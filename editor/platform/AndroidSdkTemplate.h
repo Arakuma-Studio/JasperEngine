@@ -69,6 +69,13 @@ namespace jasperengine::editor::platform::androidtemplate {
         bool pinned = true;                            // false: a user's own tool (Preferences > External Tools)
     };
 
+    // Where the template build's tools are
+    struct GradleTools {
+        fs::path sdk;
+        fs::path jdk;
+        fs::path gradleUserHome;
+    };
+
     // R7's inputs
     struct Inputs {
         fs::path projectPath;
@@ -93,6 +100,31 @@ namespace jasperengine::editor::platform::androidtemplate {
         // values (they then act inside Gradle)
         std::map<std::string, std::string> moved;
     };
+
+    // ---- a project's inputs (the build and Build Settings read them alike)
+
+    // The tools a template is built with (S103 R1: the toolchains' probes; AGP and Gradle as the editor's Gradle project
+    // pins them). False with error when a tool is missing or the editor's Gradle project names no version.
+    bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersions& versions, GradleTools* where, std::string& error);
+
+    // R7's inputs of a build of `project` (`settings`: its Project Settings, a Build Profile's snapshot or the project):
+    // the effective native settings (NativePluginMerge), the package's id as the build names it, the permissions and
+    // features. False with the merge's refusal (a conflict, a missing plugin value) in error.
+    bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
+                       std::string& error);
+
+    // A repack-applied setting's value as the build writes it (R10: once a sentinel moved it into the fingerprint)
+    std::string movedSettingValue(const Project& settings, const std::string& setting);
+
+    // What Build Settings shows (S103 R14): the current fingerprint, and whether the newest cached template is it
+    struct TemplateState {
+        std::string fingerprint;
+        bool cached = false;                 // a template of this fingerprint is in the cache
+        bool hasTemplate = false;            // any template is
+        std::vector<std::string> changed;    // the inputs that differ from the newest template's
+        std::string error;                   // the inputs could not be read (the build would fail on it)
+    };
+    TemplateState templateState(const Project& project, bool development);
 
     // ---- R7: the dependency-set fingerprint
 
@@ -135,12 +167,6 @@ namespace jasperengine::editor::platform::androidtemplate {
     std::map<std::string, std::string> missingSentinels(const std::string& mergedManifest, const std::vector<std::string>& expected);
 
     // ---- R8: building a template (and the full Gradle build S103 AC7 compares a repack with)
-
-    struct GradleTools {
-        fs::path sdk;
-        fs::path jdk;
-        fs::path gradleUserHome;
-    };
 
     struct GradleBuild {
         Inputs inputs;

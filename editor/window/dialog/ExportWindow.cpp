@@ -1562,6 +1562,9 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
         }
         m_mode = ExportMode::Player;
         applyRunDevice(exportConfig, m_patchRun);
+        // S103 R12: Rebuild Android Template applies to this build
+        exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
+        m_rebuildAndroidTemplate = false;
         m_lastExportConfig = exportConfig;
         m_step = Step::Progress;
         m_exporter.startExport(m_project, exportConfig);
@@ -1660,6 +1663,9 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
     if (!saveCurrentSettingsToProject()) return;
     if (m_mode == ExportMode::Player) applyRunDevice(exportConfig, m_patchRun);
     else exportConfig.platform = m_mode == ExportMode::Web ? ShipPlatform::Web : hostBuildPlatform();
+    // S103 R12: Rebuild Android Template applies to this build
+    exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
+    m_rebuildAndroidTemplate = false;
     m_lastExportConfig = exportConfig;
     m_step = Step::Progress;
     m_exporter.startExport(m_project, exportConfig);

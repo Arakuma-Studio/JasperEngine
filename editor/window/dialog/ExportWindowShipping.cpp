@@ -125,6 +125,19 @@ void ExportWindow::refreshPlayerState() {
         context.androidTargetSdk = m_project->getAndroidProjectSettings().targetSdk;
         m_androidToolProbes = toolchains::probeAll({m_methodChoice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context);
     }
+    // S103 R14: the template route's Android SDKs, and whether the next build reuses the cached template
+    m_androidTemplateFingerprint.clear();
+    m_androidTemplateChanged.clear();
+    m_androidTemplateError.clear();
+    m_androidTemplateCached = m_androidTemplateAny = false;
+    if (config.platform == ShipPlatform::Android && m_methodChoice.androidRoute == AndroidRoute::Template) {
+        const platform::androidtemplate::TemplateState state = platform::androidtemplate::templateState(*m_project, m_project->isDevelopmentBuild());
+        m_androidTemplateFingerprint = state.fingerprint;
+        m_androidTemplateCached = state.cached;
+        m_androidTemplateAny = state.hasTemplate;
+        m_androidTemplateChanged = state.changed;
+        m_androidTemplateError = state.error;
+    }
 }
 
 bool ExportWindow::playerBuildBlocked(std::string& why) const {
@@ -343,6 +356,7 @@ void ExportWindow::drawPlayerRows() {
                 }
                 ImGui::PopID();
             }
+            if (m_methodChoice.androidRoute == AndroidRoute::Template) drawAndroidTemplateRow();
         } else if (m_methodChoice.method == BuildMethod::Prebuilt) {
             beginRow("Tools");
             if (m_androidMissing.empty()) {
@@ -867,6 +881,35 @@ void ExportWindow::drawPublishTab() {
 
     ImGui::Separator();
     drawPublishActions();
+}
+
+void ExportWindow::drawAndroidTemplateRow() {
+    // S103 R12, R14: what the project's Android template is built from, its state, and a rebuild on demand
+    beginRow("Android SDKs");
+    if (!m_androidTemplateError.empty()) {
+        ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s", m_androidTemplateError.c_str());
+    } else if (m_rebuildAndroidTemplate) {
+        ImGui::TextColored(warningColor, "Rebuilds on next build: Rebuild Android Template");
+    } else if (m_androidTemplateCached) {
+        ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " Up to date (%s)", m_androidTemplateFingerprint.substr(0, 12).c_str());
+    } else if (!m_androidTemplateAny) {
+        ImGui::TextUnformatted("Builds on next build (Gradle, once per set of Android SDKs)");
+    } else {
+        std::string changed;
+        for (size_t i = 0; i < m_androidTemplateChanged.size() && i < 3; i++) changed += (i ? ", " : "") + m_androidTemplateChanged[i];
+        if (m_androidTemplateChanged.size() > 3) changed += ", +" + std::to_string(m_androidTemplateChanged.size() - 3) + " more";
+        ImGui::TextColored(warningColor, "Rebuilds on next build: %s", changed.empty() ? "the Android SDKs changed" : changed.c_str());
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_rebuildAndroidTemplate);
+    if (ImGui::SmallButton("Rebuild Android Template")) m_rebuildAndroidTemplate = true;
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("The next build runs Gradle again for this project's Android template, even when the cached one is up to date.");
+    if (ImGui::TreeNode("Android SDK inputs")) {
+        for (const std::string& reason : m_methodChoice.androidTemplateReasons) ImGui::BulletText("%s", reason.c_str());
+        if (!m_androidTemplateFingerprint.empty()) ImGui::TextDisabled("Fingerprint %s", m_androidTemplateFingerprint.c_str());
+        ImGui::TreePop();
+    }
 }
 
 }

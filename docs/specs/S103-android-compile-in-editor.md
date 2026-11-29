@@ -635,3 +635,9 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
+- **(f) The template build's engine libraries are the build's own, not a stub from S102's archive** (R8). They only hold
+  the injection slots, which the repack fills; AGP packages them as they are (`keepDebugSymbols`), so any valid shared
+  library serves, and the archive needs no extra file.
+- **(g) A template keeps the APK's Java resources (`javares/`) and the bundle's `root/` apart** (R9): AGP puts its app
+  metadata at the APK's root and in the bundle's `BUNDLE-METADATA/`, so the two lists differ. Its compiled resources
+  are kept as the layers of AGP's link (`res/layers/<n>/`), in overlay order.

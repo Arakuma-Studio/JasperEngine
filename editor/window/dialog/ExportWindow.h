@@ -159,6 +159,14 @@ namespace jasperengine::editor {
         std::vector<std::string> m_androidMissing;    // the SDK tools a prebuilt Android build lacks
         // an Android Compile build's managed tools (S103 R14: the checklist, Installed or Install)
         std::vector<toolchains::Probe> m_androidToolProbes;
+        // the template route's Android SDKs (S103 R12, R14): the cached template's state, and Rebuild
+        // Android Template for the next build
+        std::string m_androidTemplateFingerprint;
+        bool m_androidTemplateCached = false;
+        bool m_androidTemplateAny = false;
+        std::vector<std::string> m_androidTemplateChanged;
+        std::string m_androidTemplateError;
+        bool m_rebuildAndroidTemplate = false;
         // Install in that checklist: Preferences > External Tools installs them (licences, progress)
         bool m_externalToolsRequested = false;
         std::string m_iosXcodeMissing;                // why this computer cannot build the Xcode project
@@ -183,6 +191,7 @@ namespace jasperengine::editor {
         std::unique_ptr<RuntimeDownload> m_download;
         void startRuntimeDownload(const std::string& id);
         void drawRuntimeDownload();
+        void drawAndroidTemplateRow();
         void finishBackgroundWork();
 
         // ---- Build And Run on a device (docs/specs/build-and-run-on-device.md R18) ----

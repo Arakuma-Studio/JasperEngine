@@ -3,7 +3,12 @@
 
 #include "AndroidSdkTemplate.h"
 
+#include "Exporter.h"
 #include "Out.h"
+#include "players/PlayerRuntimes.h"
+#include "toolchains/Toolchains.h"
+#include "util/CppIdentifier.h"
+#include "util/NativePluginMerge.h"
 #include "io/AtomicFile.h"
 #include "platform/AndroidIcons.h"
 #include "util/CommandRunner.h"
@@ -235,6 +240,110 @@ std::string playerSourcesSha256(const fs::path& engineDir) {
         }
     }
     return hash.finishHex();
+}
+
+// ---------------------------------------------------------------- a project's inputs
+
+bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersions& versions, GradleTools* where, std::string& error) {
+    toolchains::ProbeContext context;
+    context.androidTargetSdk = targetSdk;
+    const toolchains::AndroidToolset tools = toolchains::android(context, true);
+    if (!tools.ok()) {
+        const std::optional<toolchains::Block> block = toolchains::blockFor(tools.problems);
+        error = "the Android template build needs tools that are not installed:\n" + (block ? block->message : std::string()) +
+                (block && !block->next.empty() ? "\nInstall them: " + block->next : std::string());
+        return false;
+    }
+    versions = ToolVersions();
+    versions.jdk = toolchains::probe(toolchains::JDK, context).foundVersion;
+    versions.buildTools = tools.buildTools.filename().string();
+    versions.platform = "android-" + std::to_string(targetSdk);
+    versions.pinned = tools.pinned;
+    std::string root, wrapper;
+    templateReadText(engineDir / "workspaces" / "androidstudio" / "build.gradle", root);
+    templateReadText(engineDir / "workspaces" / "androidstudio" / "gradle" / "wrapper" / "gradle-wrapper.properties", wrapper);
+    std::smatch m;
+    static const std::regex agpLine(R"(com\.android\.tools\.build:gradle:([0-9][^'"]*))");
+    static const std::regex distribution(R"(gradle-([0-9][0-9.]*[0-9])-(all|bin)\.zip)");
+    if (std::regex_search(root, m, agpLine)) versions.agp = m[1].str();
+    if (std::regex_search(wrapper, m, distribution)) versions.gradle = m[1].str();
+    if (versions.agp.empty() || versions.gradle.empty()) {
+        error = "the editor's Android Gradle project names no Android Gradle plugin or Gradle version (" +
+                (engineDir / "workspaces" / "androidstudio").string() + "): reinstall the editor";
+        return false;
+    }
+    if (where) *where = {tools.sdk, tools.jdk, tools.gradleUserHome};
+    return true;
+}
+
+bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
+                   std::string& error) {
+    const AndroidProjectSettings& own = settings.getAndroidProjectSettings();
+    const NativePluginMerge::Effective effective = NativePluginMerge::compute(settings);
+    error = effective.errorFor("android");
+    if (!error.empty()) return false;
+    inputs = Inputs();
+    inputs.projectPath = project.getProjectPath();
+    inputs.settings = effective.android;
+    inputs.pluginInputs = NativePluginMerge::androidFingerprintInputs(effective, inputs.projectPath);
+    inputs.pluginModules = effective.androidModules();
+    // the package's id as AndroidPackager names it: a package the debug key signs takes the Debug Package Suffix
+    const std::string appName = project.getName().empty() ? "jasperengine-project" : toIdentifier(project.getName());
+    inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
+                           (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
+    for (const std::string& permission : own.permissions) {
+        if (const char* name = Exporter::androidPermissionName(permission)) inputs.permissions.push_back(std::string("android.permission.") + name);
+    }
+    for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
+    inputs.astc = !settings.getTextureSettings().androidEtc2Fallback;
+    inputs.development = development;
+    inputs.tools = tools;
+    inputs.playerVersion = PlayerRuntimes::editorVersion();
+    inputs.playerSourcesSha256 = playerSourcesSha256(FileUtils::getEngineDir());
+    if (inputs.playerSourcesSha256.empty()) {
+        error = "the editor's Android player sources are missing (" + (FileUtils::getEngineDir() / "platform" / "android").string() +
+                "): reinstall the editor";
+        return false;
+    }
+    return true;
+}
+
+std::string movedSettingValue(const Project& settings, const std::string& setting) {
+    const AndroidProjectSettings& android = settings.getAndroidProjectSettings();
+    const PresentationSettings& presentation = settings.getPresentationSettings();
+    if (setting == SETTING_LABEL) {
+        const std::string label = settings.getApplicationName(android.applicationName);
+        return label.empty() ? settings.getName() : label;
+    }
+    if (setting == SETTING_FULLSCREEN) return android.fullscreen ? "true" : "false";
+    if (setting == SETTING_KEEP_SCREEN_ON) return presentation.keepScreenOn ? "true" : "false";
+    bool unsupported = false;
+    return PlatformRules::androidManifestOrientation(
+        PlatformRules::androidRequestedOrientation(presentation.defaultOrientation, presentation.effectiveAllowedOrientations(), &unsupported));
+}
+
+TemplateState templateState(const Project& project, bool development) {
+    TemplateState state;
+    ToolVersions tools;
+    Inputs inputs;
+    nlohmann::json deps;
+    if (!templateTools(FileUtils::getEngineDir(), project.getAndroidProjectSettings().targetSdk, tools, nullptr, state.error) ||
+        !projectInputs(project, project, development, tools, inputs, state.error))
+        return state;
+    const fs::path root = cacheRoot(project.getProjectInternalPath());
+    if (!depsDocument(inputs, deps, state.error)) return state;
+    // the settings a sentinel moved act inside Gradle in this project, with the values the build gives them
+    for (const std::string& setting : movedSettings(root, fingerprintOf(deps))) inputs.moved[setting] = movedSettingValue(project, setting);
+    if (!inputs.moved.empty() && !depsDocument(inputs, deps, state.error)) return state;
+    const std::string base = fingerprintOf(deps);
+    state.fingerprint = base;
+    std::error_code ec;
+    state.cached = fs::is_directory(root / base, ec);
+    std::string newest;
+    const nlohmann::json newestDeps = newestTemplateDeps(root, &newest);
+    state.hasTemplate = !newestDeps.is_null();
+    if (state.hasTemplate && !state.cached) state.changed = changedInputs(newestDeps, deps);
+    return state;
 }
 
 // ---------------------------------------------------------------- R12
