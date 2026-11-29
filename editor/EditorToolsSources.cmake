@@ -57,6 +57,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/hub/TemplateCatalog.cpp
     ${EDITOR_DIR}/hub/ProjectImporter.cpp
     ${EDITOR_DIR}/hub/ProjectHubWindow.cpp
+    ${EDITOR_DIR}/hub/TemplateCardLayout.cpp
 )
 
 # The built-in project templates (editor/resources/templates/<id>/**) embedded in the editor

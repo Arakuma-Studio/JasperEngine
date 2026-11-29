@@ -1191,6 +1191,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/TerrainMapUtils.cpp
     ${EDITOR_DIR}/util/UIUtils.cpp
     ${EDITOR_DIR}/util/UiItemLocator.cpp
+    ${EDITOR_DIR}/util/UiLayoutAudit.cpp
+    ${EDITOR_DIR}/util/TextFit.cpp
     ${EDITOR_DIR}/util/CommandRunner.cpp
     ${EDITOR_DIR}/util/TextEncoding.cpp
     ${EDITOR_DIR}/util/SystemFonts.cpp
