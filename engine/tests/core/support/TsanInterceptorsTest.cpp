@@ -53,9 +53,13 @@ TEST(TsanInterceptors, TimedMutexTryLockForHoldsTheLock){
 namespace {
     std::jmp_buf jumpBack;
 
-    __attribute__((noinline)) void jumpFrom(int levels){
+    void jumpFrom(int levels);
+    // called through a volatile pointer: never inlined, so each level is a frame TSan tracks
+    void (*volatile jumpNext)(int) = jumpFrom;
+
+    void jumpFrom(int levels){
         if (levels == 0) std::longjmp(jumpBack, 1);
-        jumpFrom(levels - 1);
+        jumpNext(levels - 1);
     }
 }
 
