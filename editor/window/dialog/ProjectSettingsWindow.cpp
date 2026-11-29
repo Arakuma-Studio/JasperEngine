@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/TerrainQualityPanel.h"
+#include "util/TextFit.h"
 #include "export/SizeBudget.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
@@ -1528,7 +1529,7 @@ void ProjectSettingsWindow::drawRootsConfirmation() {
         if (!plan.textReferencesBroken.empty()) {
             ImGui::Text("%zu text reference(s) (require, HTML, CSS, #include) will still name the old paths.", plan.textReferencesBroken.size());
         }
-        ImGui::TextDisabled("This cannot be undone; changing the directories back moves the files back.");
+        textfit::wrappedDisabled("This cannot be undone; changing the directories back moves the files back.");
         EditorModal::message(std::to_string(files) + " referenced file(s) or folder(s) move into the new directories; " +
                              std::to_string(plan.rewritten.size()) + " file(s) are rewritten. This cannot be undone.");
     }
@@ -2291,7 +2292,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             }
             ImGui::TableSetColumnIndex(1);
             ImGui::Spacing();
-            ImGui::TextDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
+            textfit::wrappedDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
             drawCanvasScalerFields("##UIScale", m_uiScale);
             if (m_uiScale.mode != UIScaleMode::FollowGameCanvas && m_canvasWidth > 0 && m_canvasHeight > 0) {
                 float viewWidth = 0.0f, viewHeight = 0.0f, dpi = 0.0f;
@@ -7365,7 +7366,7 @@ void ProjectSettingsWindow::drawShaderGlobals() {
                     if (use.binding && (use.global == row.decl.name || use.global == row.originalName))
                         ImGui::BulletText("%s", ShaderGlobalsUsage::describe(use).c_str());
                 }
-                ImGui::TextDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
+                textfit::wrappedDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
                 if (ImGui::Button("Remove")) {
                     removeRow = m_shaderGlobalRemove;
                     ImGui::CloseCurrentPopup();
@@ -7419,7 +7420,7 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
     if (m_project && !m_project->isTerrainQualityWritten()) {
-        ImGui::TextDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
+        textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {
         if (projectBeginSettingsRow("Ship All Terrain Tiers", m_shipAllTerrainTiers)) {

@@ -4,6 +4,7 @@
 // The Title Designer's toolbar and status bar (docs/specs/S82-title-designer.md R4, R9, R71, R72)
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -365,7 +366,7 @@ void TitleDesignerWindow::drawStatusBar() {
     JE_PROFILE_SCOPE("TD drawStatusBar");
     ImGui::Separator();
     if (!doc.isOpen() || newerVersion()) {
-        ImGui::TextDisabled("Open a Title Art: double-click one in the Project window, or Assets > Create > Title Art");
+        textfit::wrappedDisabled("Open a Title Art: double-click one in the Project window, or Assets > Create > Title Art");
         return;
     }
     const ta::TitleArtDoc& shown = doc.shown();

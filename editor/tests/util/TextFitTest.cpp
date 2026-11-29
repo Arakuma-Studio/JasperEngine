@@ -80,4 +80,20 @@ TEST(TextFit, WrappedTextKeepsAtMostItsLines) {
     }
 }
 
+TEST(TextFit, AMessageInASelfSizingWindowWrapsAtAReadableWidth) {
+    FitContext ui;
+    // a popup or tooltip sizes itself to its content: wrapping "at its edge" would wrap at nothing
+    const std::string message = "A hint long enough to need several lines in a popup that sizes itself to what it holds, "
+                                "which must still read as lines of a sensible length.";
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::Begin("Popup", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    textfit::wrappedDisabled(message.c_str());
+    const ImVec2 size = ImGui::GetItemRectSize();
+    ImGui::End();
+    const float em = ImGui::GetFontSize();
+    EXPECT_GE(size.x, 20.0f * em) << "not wrapped at the window's empty width";
+    EXPECT_LE(size.x, 28.0f * em + 1.0f);
+    EXPECT_GT(size.y, ImGui::GetTextLineHeight() * 1.5f) << "wrapped over lines";
+}
+
 }

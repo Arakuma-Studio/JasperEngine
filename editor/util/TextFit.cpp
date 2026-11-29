@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -88,7 +89,15 @@ bool textfit::text(const char* text, float width) {
 
 void textfit::wrappedColored(const ImVec4& color, const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, color);
-    ImGui::PushTextWrapPos(0.0f);
+    // a window that sizes itself to its content (a tooltip, a popup, a menu) has no edge to wrap at
+    // yet: it wraps at the room it has or a readable measure, whichever is wider, and grows to it
+    const ImGuiWindow* window = ImGui::GetCurrentWindowRead();
+    const bool autoSized = window && (window->Flags & (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_Tooltip)) != 0;
+    if (autoSized) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 28.0f));
+    } else {
+        ImGui::PushTextWrapPos(0.0f);
+    }
     ImGui::TextUnformatted(text);
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();

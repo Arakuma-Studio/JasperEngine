@@ -9,6 +9,7 @@
 // layer and shows that language on the canvas.
 
 #include "Project.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/TitleFit.h"
@@ -128,7 +129,7 @@ namespace {
         const ta::TitleArtDoc& doc = state.committed();
         PanelState& p = panel();
         if (!ta::titleIsMultilingual(doc.root)) {
-            ImGui::TextDisabled("No languages yet: add one with the toolbar's Languages... button.");
+            textfit::wrappedDisabled("No languages yet: add one with the toolbar's Languages... button.");
             return;
         }
         const char* filters[] = {"All", "Missing", "Stale", "Overflow"};

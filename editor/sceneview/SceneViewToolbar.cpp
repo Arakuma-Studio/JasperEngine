@@ -8,6 +8,7 @@
 // License, NOTICE.md); the widgets are ours.
 
 #include "SceneViewController.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
 #include "Backend.h"
@@ -196,7 +197,7 @@ void SceneViewController::drawToolbar(SceneProject& sceneProject, float rightLim
             }else{
                 ImGui::TextDisabled("Default view");
             }
-            ImGui::TextDisabled("Click: go there. Ctrl+click: store the view here.");
+            textfit::wrappedDisabled("Click: go there. Ctrl+click: store the view here.");
             if (slot > 0){
                 const std::string number = std::to_string(slot);
                 const std::string recall = sceneViewShortcut(("sceneView.recallBookmark" + number).c_str());

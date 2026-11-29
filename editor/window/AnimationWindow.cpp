@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AnimationWindow.h"
+#include "util/TextFit.h"
 #include "AnimationWindowClip.h"
 
 #include "imgui_internal.h"
@@ -2894,12 +2895,12 @@ bool editor::AnimationWindow::drawTracks(ImVec2 canvasPos, ImVec2 canvasSize, fl
                 }
                 ImGui::EndDisabled();
                 if (!withinExplicitSpan) {
-                    ImGui::TextDisabled("The clicked time is outside this block's explicit duration");
+                    editor::textfit::wrappedDisabled("The clicked time is outside this block's explicit duration");
                 } else if (!canKey) {
                     ImGui::TextDisabled(channel == 3 ? "The track needs a target with a Lattice"
                                                      : "The track needs a target with a Transform");
                 } else if (channel == 3) {
-                    ImGui::TextDisabled("Keys the points selected in the Scene view,\nelse the moved points and the track's own");
+                    editor::textfit::wrappedDisabled("Keys the points selected in the Scene view,\nelse the moved points and the track's own");
                 }
             } else {
                 ImGui::TextDisabled("No keyable channel on this action");
@@ -3312,7 +3313,7 @@ void editor::AnimationWindow::show() {
         }
         selectedEntity = NULL_ENTITY;
         selectedSceneId = 0;
-        ImGui::TextDisabled("No Animation in this scene. Select a GameObject to create an Animation Clip for it, or add an Animation component.");
+        editor::textfit::wrappedDisabled("No Animation in this scene. Select a GameObject to create an Animation Clip for it, or add an Animation component.");
         ImGui::End();
         if (wasOpen && !windowOpen) {
             setOpen(false);

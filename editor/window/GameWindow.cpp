@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "GameWindow.h"
+#include "util/TextFit.h"
 #include "buildprofile/BuildProfile.h"
 #include "test/GameTests.h"
 #include "test/PlayData.h"
@@ -1078,7 +1079,7 @@ void editor::GameWindow::drawToolbar() {
         if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
         if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
         ImGui::Separator();
-        ImGui::TextDisabled("localhost is never affected; not saved into builds");
+        editor::textfit::wrappedDisabled("localhost is never affected; not saved into builds");
         ImGui::EndPopup();
     }
 

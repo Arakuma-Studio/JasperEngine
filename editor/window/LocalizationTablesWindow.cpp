@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "LocalizationTablesWindow.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -482,7 +483,7 @@ void LocalizationTablesWindow::drawMisses() {
     }
     const std::vector<Localization::Miss> misses = Localization::getMisses();
     if (misses.empty()) {
-        ImGui::TextDisabled("No misses this Play (untranslated, unknown or stale keys appear here while playing).");
+        textfit::wrappedDisabled("No misses this Play (untranslated, unknown or stale keys appear here while playing).");
         return;
     }
     if (ImGui::BeginTable("##misses", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {

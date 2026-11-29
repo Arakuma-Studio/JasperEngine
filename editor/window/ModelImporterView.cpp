@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ModelImporterView.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "EditorHost.h"
@@ -317,7 +318,7 @@ void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
         if (decision.keep)
             ImGui::TextDisabled("Kept: %s", decision.reasons.empty() ? "" : decision.reasons.front().c_str());
         else
-            ImGui::TextDisabled("Released after upload: nothing at runtime reads it");
+            textfit::wrappedDisabled("Released after upload: nothing at runtime reads it");
         ImGui::PopTextWrapPos();
         if (decision.reasons.size() > 1 && ImGui::IsItemHovered()){
             ImGui::BeginTooltip();
@@ -375,7 +376,7 @@ void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
     if (names.empty()){
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("The file has no take: the nodes keep their values");
+        textfit::wrappedDisabled("The file has no take: the nodes keep their values");
         return;
     }
     form.comboField("Take", "restPoseTake", names, names, shown, "The take whose first frame the nodes take.");

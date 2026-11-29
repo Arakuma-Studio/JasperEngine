@@ -6,6 +6,7 @@
 // permission; the look of the panels is the editor's (DocRows, ImGui).
 
 #include "Title3DDesigner.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Log.h"
@@ -916,7 +917,7 @@ namespace {
             if (i) ImGui::SameLine();
             if (ImGui::RadioButton(tiers[i][1], mode == tiers[i][0])) ctx.host->choosePreviewMode(tiers[i][0]);
         }
-        ImGui::TextDisabled("The canvas as that Realtime tier renders it (view only)");
+        textfit::wrappedDisabled("The canvas as that Realtime tier renders it (view only)");
     }
 
     // the Status footer (R57): mesh stats at the tier shown, a fit badge per tier, diagnostics;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleAnimationPanel.h"
+#include "util/TextFit.h"
 
 #include "TitleAnimChecks.h"
 #include "TitleAnimCost.h"
@@ -540,7 +541,7 @@ namespace {
             }
         }
         if (curves.empty()){
-            ImGui::TextDisabled("Select tracks with numeric keys to see their curves.");
+            textfit::wrappedDisabled("Select tracks with numeric keys to see their curves.");
             return;
         }
         static const ImU32 colors[] = {IM_COL32(230, 90, 90, 255), IM_COL32(100, 200, 110, 255), IM_COL32(100, 150, 240, 255), IM_COL32(230, 200, 90, 255)};

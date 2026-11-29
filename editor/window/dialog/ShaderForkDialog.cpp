@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ShaderForkDialog.h"
+#include "util/TextFit.h"
 #include "window/EditorModal.h"
 
 #include "external/IconsFontAwesome6.h"
@@ -183,7 +184,7 @@ void ShaderForkDialog::show() {
         ImGui::TextWrapped("  %s\n  %s", preview.vertPath.c_str(), preview.fragPath.c_str());
 
         if (m_forkIncludes && preview.includeFiles.empty()) {
-            ImGui::TextDisabled("  This shader uses no built-in .glsl includes");
+            textfit::wrappedDisabled("  This shader uses no built-in .glsl includes");
         } else if (m_forkIncludes) {
             ImGui::TextDisabled("  %zu include files under %s/",
                 preview.includeFiles.size(), preview.forkDir.c_str());

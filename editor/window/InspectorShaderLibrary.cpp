@@ -7,6 +7,7 @@
 // lines. Every edit is a property command on the Catalog paths MCP uses too.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "PaletteAssetField.h"
 #include "widget/ColorPickerWindow.h"
@@ -1593,7 +1594,7 @@ bool editor::InspectorWindow::drawMaterialShaderRows(ComponentType cpType, Scene
         } else {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextDisabled("Select one GameObject to edit the shader's values");
+            textfit::wrappedDisabled("Select one GameObject to edit the shader's values");
         }
     } else if (ShaderReference::isLibrary(drawnShader) && !manifest) {
         // a reference the engine does not have (renamed, mistyped): it draws with the built-in one
@@ -2108,7 +2109,7 @@ void editor::InspectorWindow::drawMaterialExtraPassRows(ComponentType cpType, Sc
         } else {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextDisabled("Select one GameObject to edit the pass shader's values");
+            textfit::wrappedDisabled("Select one GameObject to edit the pass shader's values");
         }
     } else if (ShaderReference::isLibrary(currentShader) && !manifest) {
         ImGui::TableNextRow();

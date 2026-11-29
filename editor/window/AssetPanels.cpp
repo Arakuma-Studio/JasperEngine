@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "command/CommandNames.h"
+#include "util/TextFit.h"
 #include "AssetPanels.h"
 
 #include "Backend.h"
@@ -423,7 +424,7 @@ void MissingAssetsWindow::show() {
     }
     if (!tracker.getReadOnlyLinked().empty()) {
         ImGui::SeparatorText("Read-only linked files");
-        ImGui::TextDisabled("A linked folder cannot be written: these assets work, and keep their GUIDs in the editor only.");
+        textfit::wrappedDisabled("A linked folder cannot be written: these assets work, and keep their GUIDs in the editor only.");
         for (const std::string& path : tracker.getReadOnlyLinked()) {
             ImGui::TextDisabled(ICON_FA_LOCK " %s", path.c_str());
             ImGui::SetItemTooltip("Its identity (its .meta or GUID line) cannot be written beside the file. Give the folder write access, or copy it into the project, so the GUID is saved with it.");
@@ -473,7 +474,7 @@ void AssetReferencesWindow::show() {
         return;
     }
     if (targetPath.empty()) {
-        ImGui::TextDisabled("Right-click an asset in the Project window and choose Find References.");
+        textfit::wrappedDisabled("Right-click an asset in the Project window and choose Find References.");
         ImGui::End();
         return;
     }

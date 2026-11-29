@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "BuildReportWindow.h"
+#include "util/TextFit.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -463,7 +464,7 @@ void BuildReportWindow::drawUnreferencedTab() {
     uint64_t total = 0;
     for (const BuildReportFile* entry : files) total += entry->bytes;
     ImGui::Text("%zu file(s), %s", files.size(), BuildReport::formatBytes(total).c_str());
-    ImGui::TextDisabled("Nothing in the index reaches them; a script may still load one by a path it builds at run time.");
+    textfit::wrappedDisabled("Nothing in the index reaches them; a script may still load one by a path it builds at run time.");
     if (!ImGui::BeginTable("build_report_unreferenced", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch);
@@ -547,7 +548,7 @@ void BuildReportWindow::drawLeftOutTab() {
 void BuildReportWindow::drawBudgetsTab() {
     if (ImGui::Button("Edit Budgets...")) Backend::getApp().getProjectSettingsWindow().open(project, "Player", "Size Budgets");
     if (report.budgets.empty()) {
-        ImGui::TextDisabled("No size budget applied to this build (Project Settings > Player > Size Budgets).");
+        textfit::wrappedDisabled("No size budget applied to this build (Project Settings > Player > Size Budgets).");
         return;
     }
     if (!ImGui::BeginTable("build_report_budgets", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
@@ -612,13 +613,13 @@ void BuildReportWindow::drawDetail() {
     if (!why.asset.empty() && BuildReport::categoryOf(why.file.empty() ? why.asset : why.file) == "audio") drawAudioDetail(why.asset);
     ImGui::SeparatorText("Referenced By");
     if (!report.reachability) {
-        ImGui::TextDisabled("This report has no Referenced By data: export again.");
+        textfit::wrappedDisabled("This report has no Referenced By data: export again.");
         return;
     }
     if (why.reason == "engine") {
-        ImGui::TextDisabled("Part of the engine (the player and its libraries).");
+        textfit::wrappedDisabled("Part of the engine (the player and its libraries).");
     } else if (why.reason == "generated") {
-        ImGui::TextDisabled("Written by the export (the asset map, cook indexes, import tables...).");
+        textfit::wrappedDisabled("Written by the export (the asset map, cook indexes, import tables...).");
     } else if (why.reason == "unreferenced") {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("Unreferenced: %s.", BuildReport::unreferencedNote());
@@ -657,12 +658,12 @@ void BuildReportWindow::show() {
     drawToolbar();
     if (!error.empty()) {
         ImGui::TextDisabled("%s", error.c_str());
-        ImGui::TextDisabled("Every export writes one next to what it builds.");
+        textfit::wrappedDisabled("Every export writes one next to what it builds.");
         ImGui::End();
         return;
     }
     if (file.empty()) {
-        ImGui::TextDisabled("No export yet: export, or open a build-report.json.");
+        textfit::wrappedDisabled("No export yet: export, or open a build-report.json.");
         ImGui::End();
         return;
     }

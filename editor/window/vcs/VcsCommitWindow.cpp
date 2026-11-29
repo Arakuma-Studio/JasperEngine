@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/vcs/VcsCommitWindow.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
 #include "Out.h"
@@ -174,7 +175,7 @@ void VcsCommitWindow::show() {
     if (firstLine > 72) {
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), "The first line has %zu characters: keep it within 72", firstLine);
     } else {
-        ImGui::TextDisabled("A first line of at most 72 characters, then a blank line and the details");
+        textfit::wrappedDisabled("A first line of at most 72 characters, then a blank line and the details");
     }
     if (service.caps().push) {
         VersionControlSettings settings = AppSettings::getVersionControlSettings();

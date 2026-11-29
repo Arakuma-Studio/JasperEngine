@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioCapturesWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Log.h"
@@ -279,7 +280,7 @@ void AudioCapturesWindow::selectMoment(int direction) {
 
 void AudioCapturesWindow::drawSessions() {
     if (sessions.empty()) {
-        ImGui::TextDisabled("No captures yet: a Play captures when the editor has no output device, or after audio_session arm.");
+        textfit::wrappedDisabled("No captures yet: a Play captures when the editor has no output device, or after audio_session arm.");
         return;
     }
     for (size_t i = 0; i < sessions.size(); i++) {
@@ -391,7 +392,7 @@ void AudioCapturesWindow::show() {
     const bool capturing = AudioCapture::isActive();
     if (capturing) {
         stopMoment();
-        ImGui::TextDisabled("A capture is running: the sessions open when Play stops.");
+        textfit::wrappedDisabled("A capture is running: the sessions open when Play stops.");
     }
     ImGui::BeginDisabled(capturing);
     drawSessions();

@@ -8,6 +8,7 @@
 // root-then-drill clicks instead of Pachislop's Alt-click (Alt is Unity's orbit).
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Engine.h"
@@ -979,7 +980,7 @@ void TitleDesignerWindow::drawCanvas(float width, float height) {
     if (!doc.isOpen()) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(p.x + 20.0f, p.y + height * 0.4f));
-        ImGui::TextDisabled("Open a Title Art: double-click a .titleart in the Project window, or Assets > Create > Title Art");
+        textfit::wrappedDisabled("Open a Title Art: double-click a .titleart in the Project window, or Assets > Create > Title Art");
         ImGui::EndChild();
         return;
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SpritePreviewWindow.h"
+#include "util/TextFit.h"
 
 #include <chrono>
 #include <thread>
@@ -835,7 +836,7 @@ void SpritePreviewWindow::show() {
     }
 
     if (assetPath.empty()) {
-        ImGui::TextDisabled("Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.");
+        textfit::wrappedDisabled("Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.");
     } else {
         drawToolbar();
         drawAgentEditLine();

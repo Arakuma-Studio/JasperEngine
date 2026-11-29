@@ -10,6 +10,7 @@
 // 2026 Gamecrafters Guild Limited and contributors (NOTICE.md).
 
 #include "ProjectWindow.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
 #include "Backend.h"
@@ -591,7 +592,7 @@ void editor::ProjectWindow::renderSearchPopups() {
         EditorModal::inputTextWithHint("Folder", "folder", "the whole project", searchFolderBuffer, sizeof(searchFolderBuffer));
         ImGui::Separator();
         if (editSearchRaw) {
-            ImGui::TextDisabled("This search uses terms the rows cannot show: edit its text.");
+            textfit::wrappedDisabled("This search uses terms the rows cannot show: edit its text.");
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.0f);
             EditorModal::inputText("Query", "query", searchQueryBuffer, sizeof(searchQueryBuffer));
         } else {

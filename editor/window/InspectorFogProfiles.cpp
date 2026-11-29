@@ -237,7 +237,7 @@ namespace {
             ImGui::Text("%s  %s / %s", user.zone ? "Fog Zone" : "Fog", user.sceneName.c_str(), name.c_str());
         }
         for (const std::string& file : usage.closedFiles) ImGui::Text("%s (not open)", file.c_str());
-        ImGui::TextDisabled("Editing the profile changes every one of them.");
+        textfit::wrappedDisabled("Editing the profile changes every one of them.");
         ImGui::EndTooltip();
     }
 
@@ -813,7 +813,7 @@ void editor::InspectorWindow::drawFogZoneComponent(ComponentType cpType, ScenePr
             ImGui::EndPopup();
         }
     } else if (!zone.profile.isSet()) {
-        ImGui::TextDisabled("No profile: this zone has no effect. Pick one, or New makes an empty one.");
+        textfit::wrappedDisabled("No profile: this zone has no effect. Pick one, or New makes an empty one.");
     }
 
     // its weight at the camera now (the Scene view's in edit mode, the Game view's in Play)

@@ -8,6 +8,7 @@
 // badge, removed ones as "(Removed)" entries, and the Apply / Revert context menus.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/PrefabComponent.h"
 #include "pose/PoseEditSession.h"
 
@@ -878,7 +879,7 @@ void editor::InspectorWindow::drawPrefabOverridesPopup(SceneProject* sceneProjec
     if (selected) {
         drawPrefabComparison(sceneProject, *selected, locked);
     } else {
-        ImGui::TextDisabled("Select an override to compare it with the Prefab");
+        editor::textfit::wrappedDisabled("Select an override to compare it with the Prefab");
     }
     ImGui::EndChild();
 

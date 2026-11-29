@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ProfilerWindow.h"
+#include "util/TextFit.h"
 #include "diag/HangWatchdog.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
@@ -673,7 +674,7 @@ void ProfilerWindow::drawDetail(const std::vector<const profiler::Frame*>& list)
             storeSettings();
         }
         if (!frame->hasDetail){
-            ImGui::TextDisabled("This frame's scopes are no longer kept (the newest 300 frames are).");
+            textfit::wrappedDisabled("This frame's scopes are no longer kept (the newest 300 frames are).");
         }else if (settings.cpuView == 0){
             drawCpuHierarchy(*frame);
         }else{
@@ -916,10 +917,10 @@ void ProfilerWindow::drawGpuDetail(const profiler::Frame& frame){
     else if (gpu.semantics == "encoder_span")
         ImGui::TextDisabled("Metal: encoder spans overlap; do not sum.");
     else if (gpu.semantics == "elapsed")
-        ImGui::TextDisabled("GL: one elapsed query per pass; the frame time is their sum.");
+        textfit::wrappedDisabled("GL: one elapsed query per pass; the frame time is their sum.");
     else
         ImGui::TextDisabled("Timestamps at each pass's start and end (%s).", gpu.semantics.c_str());
-    ImGui::TextDisabled("The editor's own ImGui rendering is not timed on the GPU (CPU only: Editor Render).");
+    textfit::wrappedDisabled("The editor's own ImGui rendering is not timed on the GPU (CPU only: Editor Render).");
     if (!ImGui::BeginTable("##GpuPasses", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -948,7 +949,7 @@ void ProfilerWindow::drawGpuDetail(const profiler::Frame& frame){
     }
     ImGui::EndTable();
     if (index == 0)
-        ImGui::TextDisabled("No GPU pass times in this frame (they arrive a few frames late, while Record is on).");
+        textfit::wrappedDisabled("No GPU pass times in this frame (they arrive a few frames late, while Record is on).");
 }
 
 void ProfilerWindow::drawRenderingDetail(const profiler::Frame& frame){
@@ -1111,7 +1112,7 @@ void ProfilerWindow::drawMemoryDetail(){
 }
 
 void ProfilerWindow::drawMonitorsDetail(const std::vector<const profiler::Frame*>& list){
-    ImGui::TextDisabled("Check a monitor to chart it in the Monitors module.");
+    textfit::wrappedDisabled("Check a monitor to chart it in the Monitors module.");
     if (!ImGui::BeginTable("##Monitors", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY))
         return;
     ImGui::TableSetupScrollFreeze(0, 1);

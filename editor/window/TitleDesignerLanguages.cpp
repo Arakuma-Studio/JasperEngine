@@ -11,6 +11,7 @@
 // badge). Every change is one named undo step through the document's ops.
 
 #include "Project.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/TitleArtHash.h"
@@ -380,7 +381,7 @@ namespace {
         }
         ImGui::TextColored(ImVec4(0.45f, 0.7f, 1.0f, 1.0f), ICON_FA_LANGUAGE " Editing %s: text, font, size, layout and fit write its translation",
                            titleLanguageLabel(code).c_str());
-        ImGui::TextDisabled("Shared property: colours, rims and effects change every language");
+        textfit::wrappedDisabled("Shared property: colours, rims and effects change every language");
         const std::vector<std::string> overrides = titleLayerOverrides(*layer, code);
         const ta::Json* t = ta::findTranslation(*layer, code);
         if (ta::translationHasText(t)) {

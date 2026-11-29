@@ -8822,7 +8822,7 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
 
     if (entities.size() != 1) {
         separatorText("Animations");
-        ImGui::TextDisabled("Select a single GameObject to edit animations");
+        textfit::wrappedDisabled("Select a single GameObject to edit animations");
         return;
     }
 
@@ -9916,7 +9916,7 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
         }
     } else {
         separatorText("Sprite Frames");
-        ImGui::TextDisabled("Select a single GameObject to edit sprite frames");
+        textfit::wrappedDisabled("Select a single GameObject to edit sprite frames");
     }
 }
 
@@ -13008,7 +13008,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
 
     if (commonIndices.empty()) {
         if (entities.size() > 1) {
-            ImGui::TextDisabled("Select a single GameObject to view script details");
+            textfit::wrappedDisabled("Select a single GameObject to view script details");
         }
         return;
     }

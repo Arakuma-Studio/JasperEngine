@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "util/CppIdentifier.h"
+#include "util/TextFit.h"
 #include "pixelart/BitmapFontCreate.h"
 #include "localization/StringTableDocument.h"
 #include "dialogue/DialogueEditor.h"
@@ -6284,7 +6285,7 @@ void editor::ProjectWindow::handleNewItem() {
         if (safewrite::isAtOrBelow(pendingNewItem.directory.lexically_normal(), root.lexically_normal())) inScriptDirs = true;
     }
     if ((kind == AssetCreateKind::CppScript || kind == AssetCreateKind::CppSource) && !inScriptDirs) {
-        ImGui::TextDisabled("Outside the Script Directories: compiled only when attached as a script.");
+        editor::textfit::wrappedDisabled("Outside the Script Directories: compiled only when attached as a script.");
     }
     if (!pendingNewItem.error.empty()) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Theme::dpi(320.0f));

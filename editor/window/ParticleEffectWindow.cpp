@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ParticleEffectWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "ParticleModuleRows.h"
@@ -705,7 +706,7 @@ void ParticleEffectWindow::show() {
     }
     focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (effectPath.empty() && subtreeRoot == NULL_ENTITY) {
-        ImGui::TextDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
+        textfit::wrappedDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
         ImGui::TextDisabled("and choose Open in Particle Effect.");
         ImGui::End();
         return;
@@ -1055,9 +1056,9 @@ void ParticleEffectWindow::drawExposed() {
     const std::vector<ExposedRow> exposed = exposedRows();
     const std::vector<std::string> triggers = triggerNames();
     if (!ImGui::CollapsingHeader("Exposed Parameters", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::TextDisabled("Drive the preview only; the effect keeps its values.");
+    textfit::wrappedDisabled("Drive the preview only; the effect keeps its values.");
     if (exposed.empty() && triggers.empty()) {
-        ImGui::TextDisabled("The effect exposes no parameter and answers no trigger.");
+        textfit::wrappedDisabled("The effect exposes no parameter and answers no trigger.");
         return;
     }
     for (const ExposedRow& row : exposed) {

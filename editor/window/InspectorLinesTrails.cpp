@@ -12,6 +12,7 @@
 // rows are propertyRow's Curve / Gradient types (S27's Curve and Gradient fields).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Catalog.h"
 #include "Theme.h"
@@ -78,7 +79,7 @@ void editor::InspectorWindow::drawLineRibbonRows(ComponentType cpType, SceneProj
     if (hairline){
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("Hairline (1 px): set a width for a thick line");
+        editor::textfit::wrappedDisabled("Hairline (1 px): set a width for a thick line");
     }
 
     RowSettings curveSettings;
@@ -240,7 +241,7 @@ void editor::InspectorWindow::drawLineRendererComponent(ComponentType cpType, Sc
 
     if (mixedMode){
         ImGui::SeparatorText("Points");
-        ImGui::TextDisabled("The selection mixes Polyline and Segments lines");
+        editor::textfit::wrappedDisabled("The selection mixes Polyline and Segments lines");
         return;
     }
     if (polyline){

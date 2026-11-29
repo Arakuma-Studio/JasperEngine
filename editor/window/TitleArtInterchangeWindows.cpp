@@ -11,6 +11,7 @@
 // Photoshop Styles as Looks..., and the Title Art Inspector's languages line and import notes.
 
 #include "TitleArtInterchangeWindows.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "App.h"
@@ -364,7 +365,7 @@ namespace {
                 break;
             case 1:
                 option(o, "split_titles", false, "Split Titles (rims, face, effects)");
-                ImGui::TextDisabled("Photoshop blends in sRGB: the merged image is the true render");
+                textfit::wrappedDisabled("Photoshop blends in sRGB: the merged image is the true render");
                 break;
             case 2:
                 option(o, "embed_raster", false, "Embed Pictures (effects, images) as PNG");
