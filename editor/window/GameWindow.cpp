@@ -1779,22 +1779,30 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
     ImGui::EndChild();
 }
 
+float editor::GameWindow::statsFrameRate(bool playing, bool paused, float editorFps, float& played) {
+    if (!playing) return editorFps;
+    if (paused) return played;
+    played = editorFps;
+    return editorFps;
+}
+
 void editor::GameWindow::drawStats(ImVec2 imageMin, ImVec2 imageMax, const SceneProject* sceneProject) {
     const Engine::FrameStats& frameStats = Engine::getFrameStats();
-    const float fps = ImGui::GetIO().Framerate;
+    // the view's vertices and detail levels (spec S54 R12): the frame while playing, else the Game view's own
+    const bool playing = project && project->isPlaySessionActive();
+    const bool paused = playing && sceneProject && sceneProject->playState == ScenePlayState::PAUSED;
+    const float fps = statsFrameRate(playing, paused, ImGui::GetIO().Framerate, playedFrameRate);
     const float ms = fps > 0.0f ? 1000.0f / fps : 0.0f;
 
     char lines[18][112];
     int lineCount = 5;
-    // the view's vertices and detail levels (spec S54 R12): the frame while playing, else the Game view's own
-    const bool playing = project && project->isPlaySessionActive();
     const RenderStats viewStats = SystemRender::getRenderStats(playing ? SystemRender::FRAME_STATS_FRAME : GAME_VIEW_ID);
     RenderSystem* render = (sceneProject && sceneProject->scene) ? sceneProject->scene->getSystem<RenderSystem>().get() : nullptr;
     const LodFrameStats lod = !render ? LodFrameStats() : (playing ? render->getLodStats() : render->getViewLodStats(GAME_VIEW_ID));
     std::vector<std::string> meshLines;
     appendMeshStatsLines(meshLines, playing ? frameStats.vertices : viewStats.vertices, lod, sceneProject && sceneProject->scene && sceneProject->scene->isMeshLodEnabled());
     snprintf(lines[0], sizeof(lines[0]), "Statistics");
-    snprintf(lines[1], sizeof(lines[1]), "Graphics: %.1f FPS (%.1f ms)", fps, ms);
+    snprintf(lines[1], sizeof(lines[1]), "Graphics: %.1f FPS (%.1f ms)%s", fps, ms, paused ? "  (paused)" : "");
     snprintf(lines[2], sizeof(lines[2]), "Draw calls: %u   SetPass calls: %u   Tris: %llu", frameStats.drawCalls, frameStats.setPassCalls,
              (unsigned long long)frameStats.triangles);
     snprintf(lines[3], sizeof(lines[3]), "Screen: %dx%d", width, height);
@@ -1811,7 +1819,9 @@ void editor::GameWindow::drawStats(ImVec2 imageMin, ImVec2 imageMax, const Scene
     snprintf(lines[lineCount], sizeof(lines[lineCount]), "Main: %u draws, %llu tris  Shadows: %u draws, %llu tris", renderStats.mainDraws,
              (unsigned long long)renderStats.mainTriangles, renderStats.shadowDraws, (unsigned long long)renderStats.shadowTriangles);
     lineCount++;
-    snprintf(lines[lineCount], sizeof(lines[lineCount]), "Instanced: %u draws (saved %u)  Visible: %u  Culled: %u", renderStats.instancedDraws,
+    // every draw of several instances (instanced meshes, VAT crowds, the batches); saved: by the batches
+    snprintf(lines[lineCount], sizeof(lines[lineCount]), "Instanced: %u draws, %u instances (saved %u)  Visible: %u  Culled: %u",
+             frameStats.instancedDraws, frameStats.instancedInstances,
              renderStats.batchedInstances > renderStats.instancedDraws ? renderStats.batchedInstances - renderStats.instancedDraws : 0u,
              renderStats.visible, renderStats.culled);
     lineCount++;

@@ -236,6 +236,10 @@ namespace jasperengine {
         struct FrameStats{
             uint32_t drawCalls = 0;
             uint32_t instances = 0;
+            // the draws of more than one instance (instanced meshes, VAT crowds, particles and
+            // GPU Instancing's batches) and the instances they drew
+            uint32_t instancedDraws = 0;
+            uint32_t instancedInstances = 0;
             uint64_t triangles = 0;
             // mesh draws the passes' visible lists kept and culled (spec S55 R4)
             uint32_t visible = 0;

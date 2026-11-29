@@ -1316,6 +1316,10 @@ uint32_t Engine::getFrameDrawCalls(){
 void Engine::addDrawStats(uint32_t instances, uint64_t triangles, uint64_t vertices){
     currentFrameStats.drawCalls++;
     currentFrameStats.instances += instances;
+    if (instances > 1){
+        currentFrameStats.instancedDraws++;
+        currentFrameStats.instancedInstances += instances;
+    }
     currentFrameStats.triangles += triangles;
     currentFrameStats.vertices += vertices;
 }
