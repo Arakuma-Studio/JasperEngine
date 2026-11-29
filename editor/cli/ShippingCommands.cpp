@@ -18,6 +18,8 @@
 #include "mcp/tools/BuildDevices.h"
 #include "platform/DeviceRunner.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
+#include "util/ZipArchive.h"
 #include "pool/ShaderPool.h"
 #include "publish/Publishing.h"
 #include "shader/ShaderBuilder.h"
@@ -164,14 +166,15 @@ namespace {
             "                           flavour and Output Folder; a --platform that differs exits 2\n"
             "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: the platform's first)\n"
             "  --method m               auto (default: the project's), prebuilt or compile\n"
+            "  --engine-library e       a compiled build's engine: auto (default: the project's), prebuilt (fail\n"
+            "                           listing why it cannot be used) or local (compile the engine)\n"
+            "  --engine-libs-dir D      where local engine library archives are (also JASPER_ENGINE_LIBS_DIR)\n"
             "  --development            the development flavour (the profiler, --profile)\n"
             "  --pack                   the content in content.jpak\n"
             "  --android-format f       aab (Google Play: one ABI per device), apk-per-abi, or apk (one\n"
             "                           universal APK of every ABI). Default: Project Settings > Android\n"
             "  --start-scene s          the scene the game starts with (id or name)\n"
             "  --players-dir D          where the player runtimes are (also JASPER_PLAYERS_DIR)\n"
-            "  --engine-library e       a Compile build's engine library: auto (default), prebuilt or local\n"
-            "  --engine-libs-dir D      locally built engine library archives (also JASPER_ENGINE_LIBS_DIR)\n"
             "  --allow-player-mismatch  a player of another engine version (engine development only)\n"
             "  --ios-simulator          an unsigned simulator .app instead of an archive\n"
             "  --allow-missing-assets   build even when a scene references a missing asset\n"
@@ -181,7 +184,8 @@ namespace {
             "  --run-seconds S          with --run-device: follow its log for S seconds (default 0: return\n"
             "                           once it launched; web: serve the page until interrupted)\n"
             "  --json                   the result as JSON\n"
-            "Prints method, compile_reason, android_route, android_template, engine_library, abis, player, modules (the engine modules the build ships), left_out,\n"
+            "Prints method, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
+            "(prebuilt <id>, or local (<reason>)), player, modules (the engine modules the build ships), left_out,\n"
             "module (why one is needed), output, executable, content_manifest, artifact, warning and note\n"
             "lines (and profile: with --profile; device:, installed: and url: with --run-device); exits 1 when the\n"
             "build or the device run fails, 2 on bad arguments.\n",
@@ -196,7 +200,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     attachConsole();
     EditorHostOverrideGuard hostOverride(nullptr);
     fs::path projectPath, out, playersDir, engineLibsDir;
-    std::string platformName, backend, method = "auto", androidFormat, startScene, profileName, runDevice, engineLibrary = "auto";
+    std::string engineLibrary = "auto";
+    std::string platformName, backend, method = "auto", androidFormat, startScene, profileName, runDevice;
     bool noPatch = false;
     double runSeconds = 0.0;
     bool development = false, pack = false, json = false, mismatch = false, simulator = false, allowMissing = false;
@@ -220,6 +225,11 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             if (!takeValue(argc, argv, i, backend, "build")) return 2;
         } else if (arg == "--method") {
             if (!takeValue(argc, argv, i, method, "build")) return 2;
+        } else if (arg == "--engine-library") {
+            if (!takeValue(argc, argv, i, engineLibrary, "build")) return 2;
+        } else if (arg == "--engine-libs-dir") {
+            if (!takeValue(argc, argv, i, value, "build")) return 2;
+            engineLibsDir = CommandLine::absoluteArgPath(value);
         } else if (arg == "--android-format") {
             if (!takeValue(argc, argv, i, androidFormat, "build")) return 2;
         } else if (arg == "--start-scene") {
@@ -227,11 +237,6 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         } else if (arg == "--players-dir") {
             if (!takeValue(argc, argv, i, value, "build")) return 2;
             playersDir = CommandLine::absoluteArgPath(value);
-        } else if (arg == "--engine-library") {
-            if (!takeValue(argc, argv, i, engineLibrary, "build")) return 2;
-        } else if (arg == "--engine-libs-dir") {
-            if (!takeValue(argc, argv, i, value, "build")) return 2;
-            engineLibsDir = CommandLine::absoluteArgPath(value);
         } else if (arg == "--development") {
             development = true;
         } else if (arg == "--pack") {
@@ -275,12 +280,13 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         std::fprintf(stderr, "build: --method is auto, prebuilt or compile (got %s)\n", method.c_str());
         return 2;
     }
-    if (!androidFormat.empty() && !parseAndroidFormat(androidFormat, config.androidFormat)) {
-        std::fprintf(stderr, "build: --android-format is aab, apk-per-abi or apk (got %s)\n", androidFormat.c_str());
+    if (!parseEngineLibraryMode(engineLibrary, config.engineLibrary)) {
+        std::fprintf(stderr, "build: --engine-library is auto, prebuilt or local (got %s)\n", engineLibrary.c_str());
         return 2;
     }
-    if (engineLibrary != "auto" && engineLibrary != "prebuilt" && engineLibrary != "local") {
-        std::fprintf(stderr, "build: --engine-library is auto, prebuilt or local (got %s)\n", engineLibrary.c_str());
+    config.engineLibsDir = engineLibsDir;
+    if (!androidFormat.empty() && !parseAndroidFormat(androidFormat, config.androidFormat)) {
+        std::fprintf(stderr, "build: --android-format is aab, apk-per-abi or apk (got %s)\n", androidFormat.c_str());
         return 2;
     }
     if (!backend.empty() && normalizeBackend(backend).empty()) {
@@ -292,8 +298,6 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     config.developmentBuild = development;
     config.packNativeResources = pack;
     config.playersDir = playersDir;
-    config.engineLibrary = engineLibrary;
-    config.engineLibsDir = engineLibsDir;
     config.allowPlayerMismatch = mismatch;
     config.iosSimulator = simulator;
     config.allowMissingAssets = allowMissing;
@@ -416,13 +420,19 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["compile_reasons"] = result.compileReasons;
         report["carried"] = result.carried;
         report["player_id"] = result.playerId;
-        // S103 R15: an Android Compile build's route, template, engine library and ABIs
+        // S103 R15: an Android Compile build's route, template and ABIs
         if (result.androidRoute != AndroidRoute::None) {
             report["android_route"] = androidRouteName(result.androidRoute);
             if (!result.androidTemplate.empty()) report["android_template"] = result.androidTemplate;
             report["android_abis"] = result.androidAbis;
         }
-        if (!result.engineLibrary.empty()) report["engine_library"] = result.engineLibrary;
+        // S102 R12: the compiled build's engine library
+        if (!result.engineLibrary.empty()) {
+            report["engine_library"] = result.engineLibrary;
+            report["engine_library_id"] = result.engineLibraryId;
+            report["engine_library_reasons"] = result.engineLibraryReasons;
+            if (!result.engineLibraryNext.empty()) report["next"] = result.engineLibraryNext;
+        }
         report["modules"] = result.modules;
         report["modules_left_out"] = result.modulesLeftOut;
         ordered_json evidence = ordered_json::array();
@@ -483,13 +493,22 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         for (const std::string& reason : result.compileReasons) std::printf("compile_reason: %s\n", reason.c_str());
         if (result.androidRoute != AndroidRoute::None) std::printf("android_route: %s\n", androidRouteName(result.androidRoute));
         if (!result.androidTemplate.empty()) std::printf("android_template: %s\n", result.androidTemplate.c_str());
-        if (!result.engineLibrary.empty()) std::printf("engine_library: %s\n", result.engineLibrary.c_str());
         if (!result.androidAbis.empty()) {
             std::string abis;
             for (const std::string& abi : result.androidAbis) abis += (abis.empty() ? "" : " ") + abi;
             std::printf("abis: %s\n", abis.c_str());
         }
         for (const std::string& item : result.carried) std::printf("carried: %s\n", item.c_str());
+        // S102 R12: "prebuilt <id>" or "local (<reason>)"; a block names its fix
+        if (result.engineLibrary == "prebuilt") {
+            std::printf("engine_library: prebuilt %s\n", result.engineLibraryId.c_str());
+        } else if (!result.engineLibrary.empty()) {
+            std::printf("engine_library: %s (%s)\n", result.engineLibrary.c_str(),
+                        result.engineLibraryReasons.empty() ? "Compile Locally chosen" : result.engineLibraryReasons.front().c_str());
+            for (size_t i = 1; i < result.engineLibraryReasons.size(); i++)
+                std::printf("engine_library_reason: %s\n", result.engineLibraryReasons[i].c_str());
+        }
+        if (!result.engineLibraryNext.empty()) std::printf("next: %s\n", result.engineLibraryNext.c_str());
         if (ok) {
             if (!result.playerId.empty()) std::printf("player: %s\n", result.playerId.c_str());
             auto joined = [](const std::vector<std::string>& names) {
@@ -541,7 +560,8 @@ int ShippingCommands::runPlayers(int argc, char** argv, const char* executableNa
         std::string value;
         if (arg == "-h" || arg == "--help") {
             std::printf("Usage: %s players list | install <archive.zip> | download <id> | remove <id> [--players-dir D] [--json]\n"
-                        "The prebuilt player runtimes builds use (one per <platform>-<arch>-<backend>-<flavour>).\n",
+                        "The prebuilt player runtimes builds use (one per <platform>-<arch>-<backend>-<flavour>), and the prebuilt\n"
+                        "engine libraries compiled builds link: enginelib-<id> (an engine library archive installs as one).\n",
                         executableName);
             return 0;
         } else if (arg == "--players-dir") {
@@ -557,16 +577,25 @@ int ShippingCommands::runPlayers(int argc, char** argv, const char* executableNa
     }
     if (action == "list") {
         const std::vector<PlayerInfo> players = PlayerRuntimes::list(playersDir);
+        const std::vector<EngineLibraryInfo> libraries = EngineLibrary::list();
         if (json) {
             ordered_json list = ordered_json::array();
             for (const PlayerInfo& p : players)
                 list.push_back({{"id", p.id}, {"engine_version", p.engineVersion}, {"dir", p.dir.string()}, {"size_mb", double(p.sizeBytes) / (1024.0 * 1024.0)}});
+            ordered_json libraryList = ordered_json::array();
+            for (const EngineLibraryInfo& l : libraries)
+                libraryList.push_back({{"id", EngineLibrary::qualifiedId(l.id)}, {"engine_version", l.engineVersion}, {"dir", l.dir.string()},
+                                       {"size_mb", double(l.sizeBytes) / (1024.0 * 1024.0)}});
             std::printf("%s\n", ordered_json{{"editor_version", PlayerRuntimes::editorVersion()}, {"install_root", PlayerRuntimes::installRoot(playersDir).string()},
-                                              {"players", list}}.dump(2).c_str());
+                                              {"players", list}, {"engine_libraries_root", EngineLibrary::installRoot().string()},
+                                              {"engine_libraries", libraryList}}.dump(2).c_str());
         } else {
             std::printf("editor_version: %s\ninstall_root: %s\n", PlayerRuntimes::editorVersion().c_str(), PlayerRuntimes::installRoot(playersDir).string().c_str());
             for (const PlayerInfo& p : players)
                 std::printf("player: %s %s %.1f MB %s\n", p.id.c_str(), p.engineVersion.c_str(), double(p.sizeBytes) / (1024.0 * 1024.0), p.dir.string().c_str());
+            for (const EngineLibraryInfo& l : libraries)
+                std::printf("engine_library: %s %s %.1f MB %s\n", EngineLibrary::qualifiedId(l.id).c_str(), l.engineVersion.c_str(),
+                            double(l.sizeBytes) / (1024.0 * 1024.0), l.dir.string().c_str());
         }
         return 0;
     }
@@ -577,12 +606,25 @@ int ShippingCommands::runPlayers(int argc, char** argv, const char* executableNa
     std::string installed, error;
     std::vector<std::string> warnings;
     bool ok = false;
+    // S102 R12: enginelib-<id> names a prebuilt engine library
+    const std::string library = operands.empty() ? std::string() : EngineLibrary::unqualifiedId(operands[0]);
     if (action == "install") {
-        ok = PlayerRuntimes::install(CommandLine::absoluteArgPath(operands[0]), playersDir, installed, warnings, error);
+        const fs::path archive = CommandLine::absoluteArgPath(operands[0]);
+        ZipReader zip;
+        std::vector<uint8_t> probe;
+        std::string notLibrary;
+        if (zip.open(archive, notLibrary) && zip.read("enginelib-info.json", probe, notLibrary)) {
+            ok = EngineLibrary::install(archive, {}, installed, warnings, error);
+            installed = EngineLibrary::qualifiedId(installed);
+        } else {
+            ok = PlayerRuntimes::install(archive, playersDir, installed, warnings, error);
+        }
     } else if (action == "download") {
-        ok = PlayerRuntimes::download(operands[0], playersDir, nullptr, installed, warnings, error);
+        ok = library.empty() ? PlayerRuntimes::download(operands[0], playersDir, nullptr, installed, warnings, error)
+                             : EngineLibrary::download(library, {}, nullptr, installed, warnings, error);
+        if (ok && !library.empty()) installed = EngineLibrary::qualifiedId(installed);
     } else if (action == "remove") {
-        ok = PlayerRuntimes::remove(operands[0], playersDir, error);
+        ok = library.empty() ? PlayerRuntimes::remove(operands[0], playersDir, error) : EngineLibrary::remove(library, {}, error);
         installed = operands[0];
     } else {
         std::fprintf(stderr, "players: list, install, download or remove (try --help)\n");

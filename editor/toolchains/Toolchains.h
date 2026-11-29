@@ -186,8 +186,9 @@ namespace jasperengine::editor::toolchains {
     // Linux C++ builds (S102 R18, R20): the pinned Clang toolchain, or the system compiler when Preferences say so
     struct LinuxToolchain {
         bool system = false;                  // Preferences > External Tools > Linux Compiler: the system's
-        std::filesystem::path root;           // the toolchain's directory (bin/clang, bin/clang++, bin/ld.lld, bin/llvm-ar)
-        std::filesystem::path sysroot;
+        std::string name;                     // "linux-x64-clang-23.1.6-r1": CMake's -DJASPER_LINUX_TOOLCHAIN_EXPECT
+        std::filesystem::path root;           // <toolchains>/<name>: CMake's -DJASPER_LINUX_TOOLCHAIN_DIR (bin/clang...)
+        std::filesystem::path sysroot;        // <root>/sysroot
         std::string llvmVersion;
         std::string revision;                 // "r<N>"
         std::optional<Probe> problem;
@@ -223,6 +224,8 @@ namespace jasperengine::editor::toolchains {
         // folder, as Microsoft's documentation requires: the editor passes its own temporary folder)
         Command updateCommand(const std::filesystem::path& installer, const std::filesystem::path& installationPath,
                               const std::filesystem::path& workingDirectory);
+        // the command line Windows runs: each argument quoted as the C runtime parses it (a path with spaces in "")
+        std::string commandLine(const Command& command);
         // vs_community.exe --add Microsoft.VisualStudio.Workload.NativeDesktop --passive
         Command installCommand(const std::filesystem::path& bootstrapper, const std::filesystem::path& workingDirectory);
         // The Community bootstrapper's URL (downloaded by the Install action)

@@ -18,6 +18,7 @@
 #include "io/AtomicFile.h"
 #include "platform/AndroidPackager.h"
 #include "platform/PinnedDownload.h"
+#include "player/PlayerModules.h"
 #include "players/PlayerRuntimes.h"
 #include "publish/Notices.h"
 #include "publish/PayloadValidator.h"
@@ -26,7 +27,6 @@
 #include "util/ZipArchive.h"
 
 #include <algorithm>
-#include <atomic>
 #include <fstream>
 #include <optional>
 
@@ -106,26 +106,6 @@ namespace {
             return false;
         }
         return true;
-    }
-
-    // the first line of a failed prebuilt configure that says why (S102 R7: the first differing
-    // fingerprint input, or what the archive lacks)
-    std::string androidPrebuiltRefusal(const std::string& output) {
-        std::string first;
-        size_t start = 0;
-        while (start < output.size()) {
-            size_t end = output.find('\n', start);
-            if (end == std::string::npos) end = output.size();
-            const std::string line = output.substr(start, end - start);
-            if (line.find("fingerprint") != std::string::npos || line.find("JASPERENGINE_PREBUILT_ENGINE") != std::string::npos) {
-                std::string trimmed = line;
-                trimmed.erase(0, trimmed.find_first_not_of(" \t"));
-                return trimmed;
-            }
-            if (first.empty() && line.find("Error") != std::string::npos) first = line;
-            start = end + 1;
-        }
-        return first.empty() ? "its configure failed" : first;
     }
 
 }
@@ -239,7 +219,7 @@ bool editor::Exporter::androidPrefabPackages(const std::string& abi, std::map<st
     return true;
 }
 
-bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::string& configureOutput) {
+bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::vector<std::string>& refusal) {
     const androidnative::NativeTools& tools = *androidTools;
     androidnative::Configure configure;
     configure.abi = abi;
@@ -266,16 +246,20 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
         }
     }
     setProgressRaw("Configuring the native library (" + abi + ")...", 0.55f);
-    configureOutput.clear();
+    refusal.clear();
     buildErrors.clear();
-    const bool configured = commandRunner.run(androidnative::configureArguments(tools, configure), config.targetDir, [this, &configureOutput](const std::string& line) {
+    const bool prebuilt = !engineLibrary.empty();
+    const bool configured = commandRunner.run(androidnative::configureArguments(tools, configure), config.targetDir, [&](const std::string& line) {
+        // (a refusal's wrapped lines follow it)
+        if (prebuilt && (EngineLibrary::isRefusal(line) || !refusal.empty())) refusal.push_back(line);
         Out::build("%s", line.c_str());
         buildErrors.add(line);
-        configureOutput += line + "\n";
         setDetail(line);
     });
     if (!configured) {
         if (isCancelled()) setError("Build cancelled");
+        // an archive's refusal is the caller's fallback; any other failure is the build's
+        else if (refusal.empty()) failBuild("Configuring the Android native library (" + abi + ") failed");
         return false;
     }
     if (!writeOrFail(marker, kit)) return false;
@@ -335,100 +319,124 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
     return true;
 }
 
-bool editor::Exporter::buildAndroidLibraries() {
-    std::error_code ec;
-    fs::remove_all(config.targetDir / "build" / "symbols", ec);
-    // S102 R5: per ABI, its engine library archive when one fits, else the shared tree
-    EngineLibraryRequest request;
-    request.platform = BuildPlatform::Android;
-    request.backend = config.graphicBackend;
-    request.development = config.developmentBuild;
+bool editor::Exporter::selectAndroidEngineLibraries() {
+    // S102 R5 per ABI (one archive per ABI, R2), before the compile tree is generated: a variant's
+    // archive compiles with its module switches (prebuiltModules)
+    prebuiltEngine = false;
+    prebuiltEngineDir.clear();
+    prebuiltModules.clear();
+    androidEngineLibraries.clear();
+    EngineLibraryRequest request = engineLibraryRequestFor(project, BuildPlatform::Android, config.graphicBackend, config.developmentBuild);
     request.buildType = config.buildType;
-    request.cxxStandard = project->getCxxStandard();
-    request.projectBuildCmake = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
     request.modules = compiledModules();
-    if (!parseEngineLibraryMode(config.engineLibrary, request.mode)) request.mode = EngineLibraryMode::Auto;
+    request.mode = config.engineLibrary;
     const EngineLibraryEnvironment environment = EngineLibraryEnvironment::current(config.engineLibsDir);
-    std::vector<std::string> reports;
+    setProgress("Choosing the engine libraries...", 0.2f);
     for (const std::string& abi : androidAbis) {
-        if (isCancelled()) {
-            setError("Build cancelled");
+        request.arch = EngineLibrary::androidArch(abi);
+        EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+        AndroidAbiEngineLibrary chosen;
+        chosen.abi = abi;
+        if (config.engineLibrary == EngineLibraryMode::Prebuilt && selection.use != EngineLibraryUse::Prebuilt) {
+            std::string reasons;
+            for (const std::string& reason : selection.reasons) reasons += "\n  - " + reason;
+            setError("this project cannot use a prebuilt engine library for " + abi + ":" + reasons);
             return false;
         }
-        request.arch = abi;
-        EngineLibrarySelection selection = EngineLibrary::select(request, environment);
         if (selection.use == EngineLibraryUse::Blocked) {
-            // (the NDK was checked before the generation: a block here is the archive's own)
-            setError("the prebuilt engine library for " + abi + " cannot be linked: " + selection.block.message + "\nNext: " + selection.next());
+            setError(selection.block.message + "\n" + selection.block.fixLabel +
+                     (selection.block.fixCommand.empty() ? std::string() : " (" + selection.block.fixCommand + ")") +
+                     "\nOr compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).");
             return false;
         }
         if (selection.use == EngineLibraryUse::Prebuilt && !selection.installed()) {
-            // R4: installed from the libs dir, or downloaded, the first time
+            // R4: installed from the libs dir, or downloaded, the first time (the build's cancel stops it)
             std::string installedId, error;
             std::vector<std::string> warnings;
             bool installed = false;
             if (!selection.archive.empty()) {
-                setProgressRaw("Installing the engine library " + selection.id + "...", 0.52f);
-                installed = EngineLibrary::install(selection.archive, {}, installedId, warnings, error, &environment.hashes);
+                setProgress("Installing the engine library " + selection.id + "...", 0.2f);
+                installed = EngineLibrary::install(selection.archive, {}, installedId, warnings, error,
+                                                   environment.releaseEditor ? &environment.hashes : nullptr);
             } else {
-                setProgressRaw("Downloading the engine library " + selection.id + "...", 0.52f);
-                std::atomic<bool> cancel{false};
-                installed = EngineLibrary::download(selection.id, {}, &cancel, installedId, warnings, error);
+                setProgress("Downloading the engine library " + selection.id + "...", 0.2f);
+                installed = EngineLibrary::download(selection.id, {}, &cancelRequested, installedId, warnings, error);
             }
             for (const std::string& warning : warnings) warn("W-ENGINE-LIBRARY", warning);
-            const std::optional<EngineLibraryInfo> info = installed ? EngineLibrary::find(selection.id, environment) : std::nullopt;
-            if (info) {
-                selection.dir = info->dir;
-            } else {
-                selection.use = EngineLibraryUse::Local;
-                selection.reasons.push_back("the " + selection.id + " archive could not be installed: " + (error.empty() ? "not found after install" : error));
-            }
-        }
-        if (selection.use == EngineLibraryUse::Local && request.mode == EngineLibraryMode::Prebuilt) {
-            std::string reasons;
-            for (const std::string& reason : selection.reasons) reasons += "\n  - " + reason;
-            setError("the prebuilt engine library cannot be used for " + abi + ":" + reasons);
-            return false;
-        }
-        std::string output;
-        if (selection.use == EngineLibraryUse::Prebuilt) {
-            Out::info("Android %s: linking the prebuilt engine library %s", abi.c_str(), selection.id.c_str());
-            if (buildAndroidAbi(abi, selection.dir, output)) {
-                reports.push_back(selection.summary());
-                continue;
-            }
-            if (getProgress().failed) return false;
-            // R7: a refused archive (its fingerprint) falls back, named, unless prebuilt was forced
-            std::vector<std::string> lines;
-            for (size_t start = 0; start < output.size();) {
-                const size_t end = std::min(output.find('\n', start), output.size());
-                lines.push_back(output.substr(start, end - start));
-                start = end + 1;
-            }
-            std::string refusal = EngineLibrary::fingerprintMismatch(lines);
-            if (refusal.empty()) refusal = androidPrebuiltRefusal(output);
-            selection.use = EngineLibraryUse::Local;
-            selection.reasons = {"the " + selection.id + " archive was refused: " + refusal};
-            if (request.mode == EngineLibraryMode::Prebuilt) {
-                setError("the prebuilt engine library cannot be used for " + abi + ": " + selection.reasons.front());
+            if (isCancelled()) {
+                setError("Build cancelled");
                 return false;
             }
+            if (installed) {
+                if (const std::optional<EngineLibraryInfo> found = EngineLibrary::find(selection.id, environment)) selection.dir = found->dir;
+                else error = "installed " + selection.id + ", but this editor does not take it (another version)";
+            }
+            if (selection.dir.empty()) {
+                if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
+                    setError("the prebuilt engine library " + selection.id + " could not be installed: " + error);
+                    return false;
+                }
+                selection.use = EngineLibraryUse::Local;
+                selection.reasons = {"the engine library " + selection.id + " could not be installed: " + error};
+            }
         }
-        Out::info("Android %s: compiling the engine locally (%s)", abi.c_str(), selection.summary().c_str());
-        if (!buildAndroidAbi(abi, {}, output)) {
-            if (!getProgress().failed) failBuild("Configuring the Android native library (" + abi + ") failed");
+        chosen.prebuilt = selection.use == EngineLibraryUse::Prebuilt;
+        chosen.id = selection.id;
+        chosen.dir = selection.dir;
+        chosen.reason = chosen.prebuilt || selection.reasons.empty() ? std::string() : selection.reasons.front();
+        if (chosen.prebuilt && prebuiltModules.empty()) {
+            // in the engine's order, as compiledModules() gives them
+            for (const std::string& module : player::allModules())
+                if (std::find(selection.modules.begin(), selection.modules.end(), module) != selection.modules.end()) prebuiltModules.push_back(module);
+        }
+        androidEngineLibraries.push_back(chosen);
+    }
+    return true;
+}
+
+void editor::Exporter::recordAndroidEngineLibraries() {
+    std::string state, id;
+    std::vector<std::string> reasons;
+    androidEngineLibraryResult(androidEngineLibraries, state, id, reasons);
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.engineLibrary = state;
+    result.engineLibraryId = id;
+    result.engineLibraryReasons = reasons;
+    result.androidAbis = androidAbis;
+    if (state == "local" && config.engineLibrary == EngineLibraryMode::Auto) {
+        std::string joined;
+        for (const std::string& reason : reasons) joined += (joined.empty() ? "" : "; ") + reason;
+        result.fallbacks.push_back({"engine_library", "prebuilt", "local", joined});
+    }
+}
+
+bool editor::Exporter::buildAndroidLibraries() {
+    std::error_code ec;
+    fs::remove_all(config.targetDir / "build" / "symbols", ec);
+    for (AndroidAbiEngineLibrary& chosen : androidEngineLibraries) {
+        if (isCancelled()) {
+            setError("Build cancelled");
             return false;
         }
-        reports.push_back(selection.summary());
+        std::vector<std::string> refusal;
+        if (chosen.prebuilt) {
+            Out::info("Android %s: linking the prebuilt engine library %s", chosen.abi.c_str(), chosen.id.c_str());
+            if (buildAndroidAbi(chosen.abi, chosen.dir, refusal)) continue;
+            if (getProgress().failed || refusal.empty()) return false;
+            // R7: the archive is not this engine tree's: the shared tree builds it, unless prebuilt was forced
+            const std::string reason = EngineLibrary::fingerprintMismatch(refusal);
+            if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
+                setError("the prebuilt engine library " + chosen.id + " was refused: " + reason);
+                return false;
+            }
+            Out::warning("Engine library %s: %s; building the engine in the shared compile tree", chosen.id.c_str(), reason.c_str());
+            chosen.prebuilt = false;
+            chosen.reason = reason;
+        }
+        Out::info("Android %s: compiling the engine locally (%s)", chosen.abi.c_str(), chosen.reason.c_str());
+        if (!buildAndroidAbi(chosen.abi, {}, refusal)) return false;
     }
-    std::vector<std::string> unique;
-    for (const std::string& report : reports)
-        if (std::find(unique.begin(), unique.end(), report) == unique.end()) unique.push_back(report);
-    std::string joined;
-    for (size_t i = 0; i < unique.size(); i++) joined += (i ? "; " : "") + unique[i];
-    std::lock_guard<std::mutex> lock(progressMutex);
-    result.engineLibrary = joined;
-    result.androidAbis = androidAbis;
+    recordAndroidEngineLibraries();
     return true;
 }
 

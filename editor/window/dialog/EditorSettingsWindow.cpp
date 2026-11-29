@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "EditorSettingsWindow.h"
+#include "toolchains/ToolchainInstallTask.h"
 #include "platform/ExternalTools.h"
 #include "platform/DeviceList.h"
 #include "object/Lattice.h"
@@ -222,7 +223,8 @@ void EditorSettingsWindow::open(Project* project) {
     m_ffmpegOverride = AppSettings::getFfmpegPath();
     refreshFfmpegStatus();
     m_toolPaths.clear();
-    for (const char* tool : {"androidSdk", "jdk", "adb", "steamcmd", "rcodesign", pixelart::aseprite::kAsepriteToolKey}) m_toolPaths[tool] = AppSettings::getExternalToolPath(tool);
+    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", pixelart::aseprite::kAsepriteToolKey})
+        m_toolPaths[tool] = AppSettings::getExternalToolPath(tool);
     refreshPlayerRuntimes();
     m_editorVSyncEnabled = AppSettings::getEditorVSyncEnabled();
     m_projectHubAlways = AppSettings::getProjectHubAlways();
@@ -945,6 +947,7 @@ void EditorSettingsWindow::drawAsepriteSettings() {
 }
 
 void EditorSettingsWindow::refreshPlayerRuntimes() {
+    m_engineLibraries = EngineLibrary::list();
     m_playerRuntimes = PlayerRuntimes::list();
 }
 
@@ -959,9 +962,12 @@ void EditorSettingsWindow::drawShippingSettings() {
     };
     static const ToolRow rows[] = {
         {"preferences.android_sdk_path", "androidSdk", "Android SDK",
-         "The Android SDK of prebuilt Android builds: build-tools 35+ (aapt2, zipalign, apksigner) and the target platform. "
-         "Empty means ANDROID_HOME, then ANDROID_SDK_ROOT. No NDK or Gradle is needed.", true},
-        {"preferences.jdk_path", "jdk", "JDK", "The JDK whose keytool, jarsigner and java sign Android builds. Empty means JAVA_HOME, then PATH.", true},
+         "Your own Android SDK, used unpinned: Install below puts the pinned packages into it. Empty means the SDK the editor "
+         "installs (Toolchains, recommended), then ANDROID_HOME and ANDROID_SDK_ROOT for prebuilt builds.", true},
+        {"preferences.jdk_path", "jdk", "JDK", "Your own JDK, used unpinned. Empty means the Temurin JDK the editor installs (Toolchains, "
+         "recommended), then JAVA_HOME and PATH for prebuilt builds.", true},
+        {"preferences.gradle_path", "gradle", "Gradle", "Your own Gradle for Android template builds, used unpinned. Empty means the "
+         "pinned Gradle the editor installs (Toolchains, recommended).", true},
         {"preferences.adb_path", "adb", "adb", "adb of Build And Run on Android devices and emulators. Empty means the Android SDK's "
          "platform-tools/adb, then PATH.", false},
         {"preferences.steamcmd_path", "steamcmd", "SteamCMD", "steamcmd for publish steam-upload. Empty means STEAMCMD_HOME, then PATH.", false},
@@ -985,6 +991,8 @@ void EditorSettingsWindow::drawShippingSettings() {
             else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " Not found: install Android SDK Platform-Tools");
         }
     }
+
+    drawToolchainSettings();
 
     if (settingsui::beginRow("preferences.player_runtimes")) {
         prefsBeginSettingsRow("Player Runtimes", "The prebuilt players builds use, per platform, graphics API and flavour. "
@@ -1045,6 +1053,135 @@ void EditorSettingsWindow::drawShippingSettings() {
             ImGui::PopTextWrapPos();
         }
     }
+
+    if (settingsui::beginRow("preferences.engine_libraries")) {
+        prefsBeginSettingsRow("Engine Libraries", "The prebuilt engine libraries C++-script builds link instead of compiling the engine, "
+            "per platform, graphics API, variant and flavour. A build downloads the one it needs; an engine checkout points at its own "
+            "(--engine-libs-dir, JASPER_ENGINE_LIBS_DIR).", false);
+        if (m_engineLibraries.empty()) {
+            ImGui::TextDisabled("None installed (%s)", EngineLibrary::installRoot().string().c_str());
+        } else if (ImGui::BeginTable("##EngineLibraries", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Library");
+            ImGui::TableSetupColumn("Size");
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            std::string removeId;
+            for (const EngineLibraryInfo& info : m_engineLibraries) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(info.id.c_str());
+                ImGui::SetItemTooltip("%s (editor %s)", info.dir.string().c_str(), info.engineVersion.c_str());
+                ImGui::TableNextColumn();
+                ImGui::Text("%.1f MB", double(info.sizeBytes) / (1024.0 * 1024.0));
+                ImGui::TableNextColumn();
+                const bool removable = info.dir.parent_path() == EngineLibrary::installRoot();
+                ImGui::BeginDisabled(!removable);
+                if (ImGui::SmallButton((std::string("Remove##enginelib-") + info.id).c_str())) removeId = info.id;
+                ImGui::EndDisabled();
+                if (!removable) ImGui::SetItemTooltip("From JASPER_ENGINE_LIBS_DIR: remove it there.");
+            }
+            ImGui::EndTable();
+            if (!removeId.empty()) {
+                std::string error;
+                m_engineLibraryStatus = EngineLibrary::remove(removeId, {}, error) ? "Removed " + removeId : error;
+                refreshPlayerRuntimes();
+            }
+        }
+        if (ImGui::Button("Install from file...##EngineLibraries")) {
+            const std::string archive = FileDialogs::openFileDialog("", FILE_DIALOG_ALL, false);
+            if (!archive.empty()) {
+                std::string installed, error;
+                std::vector<std::string> warnings;
+                if (EngineLibrary::install(archive, {}, installed, warnings, error)) {
+                    m_engineLibraryStatus = "Installed " + installed;
+                    for (const std::string& warning : warnings) Out::warning("%s", warning.c_str());
+                } else {
+                    m_engineLibraryStatus = error;
+                    Out::error("Engine library: %s", error.c_str());
+                }
+                refreshPlayerRuntimes();
+            }
+        }
+        if (!m_engineLibraryStatus.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", m_engineLibraryStatus.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+}
+
+// S102 R11, R20, R21; S103 R1, R14: the pinned toolchains with Install, and the vendor ones with their fix
+void EditorSettingsWindow::drawToolchainSettings() {
+    namespace tc = toolchains;
+    if (settingsui::beginRow("preferences.linux_compiler")) {
+        std::string& value = m_toolPaths["linuxCompiler"];
+        prefsBeginSettingsRow("Linux Compiler", "The compiler of Linux C++ builds. The pinned Clang toolchain is the players' own, so a "
+            "game and a prebuilt player are the same code. The system compiler is used unpinned, and the build says so.", !value.empty());
+        int mode = value == "system" ? 1 : 0;
+        if (ImGui::Combo("##LinuxCompiler", &mode, "Pinned Clang toolchain (recommended)\0System compiler\0"))
+            value = mode == 1 ? "system" : "";
+    }
+    if (!settingsui::beginRow("preferences.toolchains")) return;
+    prefsBeginSettingsRow("Toolchains", "The tools native builds need. The pinned ones are installed by the editor, each checked "
+        "against the SHA-256 built into it; Visual Studio and Xcode are yours, checked against their minimum version.", false);
+    tc::ToolchainInstallTask& task = tc::ToolchainInstallTask::get();
+    const tc::ToolchainInstallTask::Snapshot state = task.snapshot();
+    // probed when the page opens and after each install (Visual Studio and Xcode run a program)
+    if (!m_toolchainsProbed || (m_toolchainsInstalling && !state.running)) {
+        m_toolchainProbes = tc::probeAll(tc::toolIds());
+        m_toolchainsProbed = true;
+    }
+    m_toolchainsInstalling = state.running;
+    std::string install;
+    if (ImGui::BeginTable("##Toolchains", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Tool");
+        ImGui::TableSetupColumn("State");
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        for (const tc::Probe& p : m_toolchainProbes) {
+            if (p.status == tc::Status::Unavailable && p.message.find(" only") != std::string::npos) continue;   // another OS's
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(p.displayName.c_str());
+            if (!p.path.empty()) ImGui::SetItemTooltip("%s", p.path.string().c_str());
+            ImGui::TableNextColumn();
+            if (p.ok() && p.pinned) ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " Installed");
+            else if (p.ok()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " Yours (unpinned)");
+            else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", tc::statusCode(p.status));
+            if (!p.message.empty()) ImGui::SetItemTooltip("%s", p.message.c_str());
+            ImGui::TableNextColumn();
+            if (p.downloadBytes) ImGui::Text("%.0f MB", double(p.downloadBytes) / (1024.0 * 1024.0));
+            ImGui::TableNextColumn();
+            const bool installable = p.action == tc::Action::Install || p.action == tc::Action::AcceptLicences ||
+                                     p.action == tc::Action::UpdateVisualStudio || p.action == tc::Action::InstallVisualStudio ||
+                                     p.action == tc::Action::InstallCommandLineTools;
+            if (!installable) continue;
+            const char* label = p.action == tc::Action::UpdateVisualStudio ? "Update" : p.action == tc::Action::AcceptLicences ? "Accept..." : "Install";
+            ImGui::BeginDisabled(state.running);
+            if (ImGui::SmallButton((std::string(label) + "##" + p.tool).c_str())) install = p.tool;
+            ImGui::EndDisabled();
+        }
+        ImGui::EndTable();
+    }
+    if (!install.empty()) {
+        // an Android tool installs with the rest of the Android set it needs
+        const std::vector<std::string> android = tc::expandGroup("android");
+        const bool inAndroid = std::find(android.begin(), android.end(), install) != android.end();
+        task.start({inAndroid ? std::string("android") : install}, tc::ProbeContext{});
+    }
+    if (state.running) {
+        const float fraction = state.progress.total ? float(double(state.progress.done) / double(state.progress.total)) : 0.0f;
+        const std::string overlay = state.progress.tool + " " + state.progress.step +
+            (state.progress.total ? " " + std::to_string(state.progress.done >> 20) + " / " + std::to_string(state.progress.total >> 20) + " MB"
+                                  : std::string());
+        ImGui::ProgressBar(state.progress.total ? fraction : -1.0f * float(ImGui::GetTime()), ImVec2(-80.0f, 0.0f), overlay.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel##Toolchains")) task.cancel();
+    } else if (state.result && !state.result->ok) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s", state.result->error.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    if (!state.running && ImGui::Button("Refresh##Toolchains")) m_toolchainsProbed = false;
 }
 
 void EditorSettingsWindow::drawCMakeSettings() {

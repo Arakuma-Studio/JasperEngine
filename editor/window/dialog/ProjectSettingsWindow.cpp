@@ -2061,6 +2061,23 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("How Build makes the game. Auto: a prebuilt player (no compiler needed) unless the project needs native code "
                                "(C++ scripts, ProjectBuild.cmake, capacities above the player's, native plugins it cannot carry), then compiled from source.");
             }
+            if (settingsui::beginRow("player.engine_library")) {
+                // applied at once, one project undo step (the Build Settings row edits the same value)
+                static const char* const engineLibraryLabels[] = {"Auto", "Prebuilt", "Compile Locally"};
+                static const char* const engineLibraryNames[] = {"auto", "prebuilt", "local"};
+                int engineLibraryIndex = 0;
+                for (int i = 0; i < 3; i++)
+                    if (m_project->getEngineLibrary() == engineLibraryNames[i]) engineLibraryIndex = i;
+                if (projectBeginSettingsRow("Engine Library", engineLibraryIndex != 0)) engineLibraryIndex = -1;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int picked = std::max(engineLibraryIndex, 0);
+                const bool changed = ImGui::Combo("##EngineLibrary", &picked, engineLibraryLabels, IM_ARRAYSIZE(engineLibraryLabels));
+                if (engineLibraryIndex < 0 || changed)
+                    applySizeBudgetValue(m_project, "player.engine_library", engineLibraryNames[engineLibraryIndex < 0 ? 0 : picked], "Set Engine Library");
+                endSettingsRow("What a compiled build links. Auto: the prebuilt engine library of this editor's release when it fits (it is "
+                               "downloaded once), else the engine compiles, and Build Settings says why. Prebuilt: fail when it cannot be "
+                               "used. Compile Locally: always compile the engine.");
+            }
             if (settingsui::beginRow("player.pack_content")) {
                 if (projectBeginSettingsRow("Content Pack", m_packContent)) m_packContent = false;
                 ImGui::Checkbox("##PackContent", &m_packContent);

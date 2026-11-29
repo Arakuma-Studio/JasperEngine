@@ -3,6 +3,8 @@
 
 #include "ShippingTypes.h"
 
+#include <algorithm>
+
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
@@ -66,6 +68,24 @@ bool editor::parseBuildMethod(const std::string& name, BuildMethod& out) {
     return false;
 }
 
+const char* editor::engineLibraryModeName(EngineLibraryMode mode) {
+    switch (mode) {
+        case EngineLibraryMode::Prebuilt: return "prebuilt";
+        case EngineLibraryMode::Local: return "local";
+        default: return "auto";
+    }
+}
+
+bool editor::parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out) {
+    for (EngineLibraryMode mode : {EngineLibraryMode::Auto, EngineLibraryMode::Prebuilt, EngineLibraryMode::Local}) {
+        if (name == engineLibraryModeName(mode)) {
+            out = mode;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* editor::androidFormatName(AndroidFormat format) {
     switch (format) {
         case AndroidFormat::Aab: return "aab";
@@ -92,6 +112,24 @@ const char* editor::androidRouteName(AndroidRoute route) {
         case AndroidRoute::None: break;
     }
     return "";
+}
+
+void editor::androidEngineLibraryResult(const std::vector<AndroidAbiEngineLibrary>& abis, std::string& state, std::string& id,
+                                        std::vector<std::string>& reasons) {
+    state.clear();
+    id.clear();
+    reasons.clear();
+    if (abis.empty()) return;
+    const bool allPrebuilt = std::all_of(abis.begin(), abis.end(), [](const AndroidAbiEngineLibrary& abi) { return abi.prebuilt; });
+    state = allPrebuilt ? "prebuilt" : "local";
+    for (const AndroidAbiEngineLibrary& abi : abis) {
+        if (abi.prebuilt) {
+            if (allPrebuilt) id += (id.empty() ? "" : ", ") + abi.id;
+            continue;
+        }
+        const std::string reason = abi.reason.empty() ? std::string("Compile Locally chosen") : abi.reason;
+        reasons.push_back(abis.size() > 1 ? abi.abi + ": " + reason : reason);
+    }
 }
 
 std::vector<std::string> editor::platformBackends(BuildPlatform platform) {

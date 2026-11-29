@@ -6956,6 +6956,7 @@ void editor::Project::resetConfigs() {
     setGamepadCursorSettings(GamepadCursorSettings());
     playerCrash = PlayerCrashSettings();
     buildMethod = "auto";
+    engineLibrary = "auto";
     packContent = false;
     includeTests = false;
     stripEngineCode = true;

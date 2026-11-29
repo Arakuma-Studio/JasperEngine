@@ -9,7 +9,7 @@
 // sha256 is in PlayerRuntimeHashes.gen.h under "enginelib-<id>" (R3); it installs to
 // <user cache>/jasperengine/enginelibs/<editor version>/<id>/, or is found in --engine-libs-dir /
 // JASPER_ENGINE_LIBS_DIR (R4). select() applies R5's rules (a)-(e); (f), the fingerprint, is CMake's
-// (R7): a configure in prebuilt mode that fails with FINGERPRINT_MARKER falls back to the shared tree.
+// (R7): a configure in prebuilt mode that refuses the archive (refusalMarkers) falls back to the shared tree.
 
 #include "ShippingTypes.h"
 #include "players/PlayerRuntimes.h"
@@ -25,11 +25,6 @@
 #include <vector>
 
 namespace jasperengine::editor {
-
-    // Build Settings > Engine Library, project.yaml build.engineLibrary, --engine-library (R5, R11, R12, R15)
-    enum class EngineLibraryMode { Auto, Prebuilt, Local };
-    const char* engineLibraryModeName(EngineLibraryMode mode);
-    bool parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out);
 
     // enginelib-info.json (D3)
     struct EngineLibraryInfo {
@@ -82,6 +77,7 @@ namespace jasperengine::editor {
         std::string fixCommand;            // the CLI's: "jasperengine-editor toolchains install android"
         toolchains::Action fix = toolchains::Action::None;
         std::vector<std::string> tools;    // the tools that are not Ready
+        std::filesystem::path fixPath;     // the first one's (Update Visual Studio: its installationPath)
         bool blocked() const { return !message.empty(); }
     };
 
@@ -139,8 +135,10 @@ namespace jasperengine::editor {
 
     class EngineLibrary {
     public:
-        // configure's message when the archive's fingerprint is not the game's (R7, engine/CMakeLists.txt)
-        static constexpr const char* FINGERPRINT_MARKER = "JASPERENGINE_PREBUILT_ENGINE: fingerprint mismatch:";
+        // how configure's refusals of an archive start (R7, engine/cmake/JasperEngineLibrary.cmake): the
+        // fingerprint, a missing fingerprint.txt, a library or prefab package the archive lacks
+        static const std::vector<std::string>& refusalMarkers();
+        static bool isRefusal(const std::string& configureLine);
         // the R17 flag (CI only): a libs dir's archives of another version are taken
         static constexpr const char* ANY_VERSION_VARIABLE = "JASPER_ENGINE_LIBS_ANY_VERSION";
         // whether that flag is read: set, and never by a release editor (AC10)
@@ -158,8 +156,11 @@ namespace jasperengine::editor {
         static EngineToolchainBlock checkToolchain(BuildPlatform platform, const std::vector<toolchains::Probe>& probes, std::string& fallback);
         // the tool ids a prebuilt link of that platform needs
         static std::vector<std::string> toolsFor(BuildPlatform platform);
-        // R7: configure's first differing input when it refused the archive ("" it did not)
+        // R7: why configure refused the archive, from its output (the first differing input of a
+        // fingerprint mismatch; "" when it did not refuse)
         static std::string fingerprintMismatch(const std::vector<std::string>& configureLines);
+        // the archive id's arch of an Android ABI (arm64-v8a -> arm64; tools/players/package_enginelib.py)
+        static std::string androidArch(const std::string& abi);
 
         static std::filesystem::path installRoot(const std::filesystem::path& override = {});
         // installed and libs-dir libraries of this editor's version, by id

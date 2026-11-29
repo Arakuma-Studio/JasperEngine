@@ -36,7 +36,7 @@ namespace {
         return total;
     }
 
-    std::string joinNames(const std::vector<std::string>& names) {
+    std::string joinLibraryNames(const std::vector<std::string>& names) {
         std::string text;
         for (const std::string& name : names) text += (text.empty() ? "" : ", ") + name;
         return text;
@@ -75,28 +75,10 @@ namespace {
         return {};
     }
 
-    std::string megabytes(uint64_t bytes) {
+    std::string libraryMegabytes(uint64_t bytes) {
         return std::to_string(static_cast<unsigned long long>(std::llround(static_cast<double>(bytes) / (1024.0 * 1024.0))));
     }
 
-}
-
-const char* editor::engineLibraryModeName(EngineLibraryMode mode) {
-    switch (mode) {
-        case EngineLibraryMode::Prebuilt: return "prebuilt";
-        case EngineLibraryMode::Local: return "local";
-        default: return "auto";
-    }
-}
-
-bool editor::parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out) {
-    for (EngineLibraryMode mode : {EngineLibraryMode::Auto, EngineLibraryMode::Prebuilt, EngineLibraryMode::Local}) {
-        if (name == engineLibraryModeName(mode)) {
-            out = mode;
-            return true;
-        }
-    }
-    return false;
 }
 
 // ---------------------------------------------------------------- enginelib-info.json
@@ -211,7 +193,7 @@ std::string EngineLibrarySelection::summary() const {
 
 std::string EngineLibrarySelection::rowText() const {
     if (use == EngineLibraryUse::Prebuilt)
-        return downloadBytes > 0 && !installed() ? "Prebuilt (download " + megabytes(downloadBytes) + " MB)" : "Prebuilt (downloaded)";
+        return downloadBytes > 0 && !installed() ? "Prebuilt (download " + libraryMegabytes(downloadBytes) + " MB)" : "Prebuilt (downloaded)";
     if (use == EngineLibraryUse::Blocked) return block.message;
     return "Compiled locally: " + (reasons.empty() ? std::string("Compile Locally chosen") : reasons.front());
 }
@@ -284,6 +266,8 @@ EngineToolchainBlock EngineLibrary::checkToolchain(BuildPlatform platform, const
     block.fixCommand = found->next;
     block.fix = found->fix;
     block.tools = found->tools;
+    for (const toolchains::Probe& p : considered)
+        if (!found->tools.empty() && p.tool == found->tools.front()) block.fixPath = p.path;
     return block;
 }
 
@@ -336,7 +320,7 @@ EngineLibrarySelection EngineLibrary::select(const EngineLibraryRequest& request
             });
             if (!anywhere) outside.push_back(module);
         }
-        reasons.push_back("module" + std::string(outside.size() == 1 ? " " : "s ") + joinNames(outside.empty() ? request.modules : outside) +
+        reasons.push_back("module" + std::string(outside.size() == 1 ? " " : "s ") + joinLibraryNames(outside.empty() ? request.modules : outside) +
                           ": no prebuilt engine library variant holds " + (outside.size() == 1 ? "it" : "them"));
     } else if (haveSource) {
         const std::string platformName = buildPlatformName(request.platform);
@@ -387,18 +371,54 @@ EngineLibrarySelection EngineLibrary::select(const EngineLibraryRequest& request
     return selection;
 }
 
+const std::vector<std::string>& EngineLibrary::refusalMarkers() {
+    static const std::vector<std::string> markers = {"Engine library fingerprint (R7)", "JASPERENGINE_PREBUILT_ENGINE=",
+                                                     "The engine library archive has no"};
+    return markers;
+}
+
+bool EngineLibrary::isRefusal(const std::string& configureLine) {
+    for (const std::string& marker : refusalMarkers())
+        if (configureLine.find(marker) != std::string::npos) return true;
+    return false;
+}
+
 std::string EngineLibrary::fingerprintMismatch(const std::vector<std::string>& configureLines) {
-    const std::string marker = FINGERPRINT_MARKER;
-    for (const std::string& line : configureLines) {
-        const size_t at = line.find(marker);
+    for (size_t i = 0; i < configureLines.size(); i++) {
+        size_t at = std::string::npos;
+        for (const std::string& marker : refusalMarkers())
+            if ((at = configureLines[i].find(marker)) != std::string::npos) break;
         if (at == std::string::npos) continue;
-        std::string input = line.substr(at + marker.size());
-        const size_t first = input.find_first_not_of(" \t");
-        const size_t last = input.find_last_not_of(" \t\r\n");
-        input = first == std::string::npos ? std::string() : input.substr(first, last - first + 1);
-        return "fingerprint mismatch: " + (input.empty() ? std::string("the engine tree differs from the archive's") : input);
+        // CMake wraps a message's paragraph over indented lines
+        std::string text = configureLines[i].substr(at);
+        for (size_t j = i + 1; j < configureLines.size(); j++) {
+            const std::string& line = configureLines[j];
+            const size_t first = line.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos || first == 0) break;
+            text += " " + line.substr(first);
+        }
+        std::string collapsed;
+        for (char c : text) {
+            const bool space = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+            if (space && (collapsed.empty() || collapsed.back() == ' ')) continue;
+            collapsed += space ? ' ' : c;
+        }
+        while (!collapsed.empty() && collapsed.back() == ' ') collapsed.pop_back();
+        // where the inputs are written is for people reading the log
+        const size_t where = collapsed.find(". This configure's");
+        if (where != std::string::npos) collapsed.erase(where);
+        static const std::string mismatch = "Engine library fingerprint (R7) mismatch: ";
+        if (collapsed.compare(0, mismatch.size(), mismatch) == 0) return "fingerprint mismatch: " + collapsed.substr(mismatch.size());
+        return "the engine library does not fit this build: " + collapsed;
     }
     return "";
+}
+
+std::string EngineLibrary::androidArch(const std::string& abi) {
+    if (abi == "arm64-v8a") return "arm64";
+    if (abi == "armeabi-v7a") return "armv7";
+    if (abi == "x86_64") return "x64";
+    return abi;
 }
 
 // ---------------------------------------------------------------- install and download (R3, R4)

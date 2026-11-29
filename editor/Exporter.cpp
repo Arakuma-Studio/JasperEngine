@@ -86,6 +86,7 @@
 #include "model/ModelExport.h"
 #include "cook/BuildReportHistory.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
@@ -1333,6 +1334,14 @@ void editor::Exporter::runExport() {
         }
     }
 
+    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
+    // tests of the compile path force local), else the project's
+    if (project && config.engineLibrary == EngineLibraryMode::Auto) {
+        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
+        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
+            parseEngineLibraryMode(project->getEngineLibrary(), config.engineLibrary);
+    }
+
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
     // Compile build comes back here for its generation steps (runAndroidCompile)
     if (project && config.mode == ExportMode::Player && !androidCompile) {
@@ -1382,11 +1391,8 @@ void editor::Exporter::runExport() {
             return;
         }
     }
-    if (buildMode) {
-        if (!prepareCacheTarget()) return;
-    } else {
-        if (!checkTargetDir()) return;
-    }
+    // a build's tree is prepared once the modules it compiles are known (below); the rest write here now
+    if (!buildMode && !checkTargetDir()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
 
     if (shaderGenerationOnly) {
@@ -1411,6 +1417,11 @@ void editor::Exporter::runExport() {
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
+    if (isCancelled()) { setError("Build cancelled"); return; }
+    // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
+    // shared key holds the modules (D7)
+    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1652,14 +1663,10 @@ fs::path editor::Exporter::getBuildCacheDir() const {
 }
 
 std::vector<std::string> editor::Exporter::compiledModules() const {
-    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
-    // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
-    if (settings->isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
-    if (project->isPhysics3DEnabled()) modules.push_back("physics3d");
-    if (project->isPhysics2DEnabled()) modules.push_back("physics2d");
-    if (settings->getNavigationSettings().includeInBuilds) modules.push_back("navigation");
-    modules.push_back("noise");
+    // a prebuilt engine library's variant (S102 R5(d), a superset is allowed): also after a fingerprint
+    // fallback, whose tree was generated with them
+    if (!prebuiltModules.empty()) return prebuiltModules;
+    std::vector<std::string> modules = settingsModules(*settings, *project);
     // of them, those the project reaches (a source export: all of them)
     // a Development Build keeps input scripts whatever the project uses: its test runner replays
     // them, and run_build {input_script} drives it (input-recorder-and-input-scripts.md Deviations)
@@ -1671,6 +1678,18 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     for (const std::string& module : player::allModules())
         if (std::find(modules.begin(), modules.end(), module) != modules.end()) ordered.push_back(module);
     return ordered;
+}
+
+std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
+    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
+    // switch of their own)
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
+    if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
+    if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
+    if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
+    if (settings.getNavigationSettings().includeInBuilds) modules.push_back("navigation");
+    modules.push_back("noise");
+    return modules;
 }
 
 fs::path editor::Exporter::getSharedBuildCacheDir() const {
@@ -1697,6 +1716,13 @@ fs::path editor::Exporter::getSharedBuildCacheDir() const {
         + "\nruntime shaders " + (settings->isRuntimeShadersEnabled() ? "1" : "0")
         + "\ncrash handler " + (settings->getPlayerCrash().enabled ? "1" : "0")
         + "\nhang watchdog " + (settings->getPlayerCrash().hangWatchdog ? "1" : "0");
+    // S102 D7: the modules change the engine's sources and definitions, so projects of different
+    // module sets do not share (and recompile) one tree; the Linux toolchain, all of its objects
+    {
+        key += "\nmodules";
+        for (const std::string& module : compiledModules()) key += " " + module;
+        for (const std::string& arg : linuxToolchainArgs()) key += "\n" + arg;
+    }
     if (config.mode == ExportMode::Desktop) {
         const std::string platform = Generator::getGeneratorPlatform(config.cmakeGenerator);
         if (!platform.empty()) key += "\n" + platform;
@@ -1789,7 +1815,7 @@ bool editor::Exporter::checkTargetDir() {
 }
 
 bool editor::Exporter::prepareCacheTarget() {
-    setProgress("Preparing build cache...", 0.0f);
+    setProgress("Preparing build cache...", 0.2f);
 
     if (config.destinationDir.empty()) {
         setError("Destination directory not specified");
@@ -1847,7 +1873,7 @@ bool editor::Exporter::configureBuild() {
 
     if (isCancelled()) { setError("Build cancelled"); return false; }
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
 
     // Only explicit VS kits are pinned. Default export may freely select a
     // different toolchain because it rebuilds the engine from source.
@@ -1882,6 +1908,9 @@ bool editor::Exporter::configureBuild() {
                 (config.developmentBuild ? "\ndevelopment" : "");
         if (!platform.empty()) kitId += "\n" + platform;
     }
+    // S102: the toolchain file and the prebuilt engine library are part of the kit
+    for (const std::string& arg : linuxToolchainArgs()) kitId += "\n" + arg;
+    if (prebuiltEngine) kitId += "\nprebuilt " + prebuiltEngineDir.lexically_normal().generic_string();
 
     // CMake cannot switch generators or toolchains in place and its cache pins
     // the export path: wipe the build tree whenever the kit differs.
@@ -1946,6 +1975,9 @@ bool editor::Exporter::configureBuild() {
     argv.push_back("-DCMAKE_BUILD_TYPE=" + config.buildType);
     if (config.developmentBuild) argv.push_back("-DJASPERENGINE_DEVELOPMENT_BUILD=ON");
     if (!config.graphicBackend.empty()) argv.push_back("-DGRAPHIC_BACKEND=" + config.graphicBackend);
+    // S102: the pinned Linux toolchain (R18, R20), and the engine library from the archive (R7)
+    for (const std::string& arg : linuxToolchainArgs()) argv.push_back(toCMakePath(arg));
+    if (prebuiltEngine) argv.push_back("-DJASPERENGINE_PREBUILT_ENGINE=" + toCMakePath(prebuiltEngineDir.string()));
     // the variant's own definitions (a threaded web build), one argument each
     {
         std::istringstream extra(extraCMakeArgs);
@@ -1970,16 +2002,24 @@ bool editor::Exporter::configureBuild() {
     Out::info("Configuring export build (%zu args)...", argv.size());
     bool incompatiblePython = false;
     buildErrors.clear();
-    auto onConfigure = [this, &incompatiblePython](const std::string& line) {
+    std::vector<std::string> prebuiltRefusal;
+    auto onConfigure = [this, &incompatiblePython, &prebuiltRefusal](const std::string& line) {
         if (line.find("TypeError: 'type' object is not subscriptable") != std::string::npos) {
             incompatiblePython = true;
         }
+        // (a refusal's wrapped lines follow it)
+        if (prebuiltEngine && (EngineLibrary::isRefusal(line) || !prebuiltRefusal.empty())) prebuiltRefusal.push_back(line);
         Out::build("%s", line.c_str());
         buildErrors.add(line);
         setDetail(line);
     };
     bool ok = commandRunner.run(argv, config.targetDir, onConfigure, toolEnv.empty() ? nullptr : &toolEnv);
 
+    if (!ok && !isCancelled() && !prebuiltRefusal.empty()) {
+        // R7: the archive is not this engine tree's: the shared tree builds it, as before S102
+        fallBackFromPrebuiltEngine(EngineLibrary::fingerprintMismatch(prebuiltRefusal));
+        return configureBuild();
+    }
     if (!ok) {
         if (isCancelled()) {
             setError("Build cancelled");
@@ -2007,7 +2047,7 @@ bool editor::Exporter::runBuild() {
 
     if (isCancelled()) { setError("Build cancelled"); return false; }
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
 
     const unsigned int jobs = effectiveBuildJobs();
     const unsigned int buildJobs = Generator::buildStepParallelJobs(buildDir, jobs);
@@ -2110,7 +2150,7 @@ void editor::Exporter::abandonOutputStaging() {
 bool editor::Exporter::collectDesktopArtifacts() {
     setProgressRaw("Copying artifacts...", 0.95f);
 
-    const fs::path buildDir = config.targetDir / "build";
+    const fs::path buildDir = buildTreeDir();
     std::string exeName = getAppName();
 #ifdef _WIN32
     exeName += ".exe";
@@ -2487,7 +2527,7 @@ bool editor::Exporter::collectPackedTreeEntries(const fs::path& dir, std::vector
 bool editor::Exporter::collectWebArtifacts() {
     setProgressRaw("Copying artifacts...", 0.95f);
 
-    const fs::path buildDir = config.targetDir / "build";
+    const fs::path buildDir = buildTreeDir();
     const std::string appName = getAppName();
 
     std::error_code ec;
@@ -2555,7 +2595,7 @@ namespace {
 bool editor::Exporter::collectWebThreadsArtifacts() {
     setProgressRaw("Copying multithreaded artifacts...", 0.97f);
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
     const std::string appName = getAppName();
     const fs::path threadsDir = config.destinationDir / "threads";
 
@@ -5449,8 +5489,10 @@ bool editor::Exporter::copyEngine() {
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
-            const bool title3D = titleArt && (!moduleUsageKnown || moduleUsage.titleArt3D);
-            const bool mesher = title3D && (!moduleUsageKnown || moduleUsage.titleArtMesher);
+            // (a prebuilt engine library has them as its player does: S102 R7's fingerprint holds them)
+            const bool allSubOptions = !moduleUsageKnown || prebuiltEngine;
+            const bool title3D = titleArt && (allSubOptions || moduleUsage.titleArt3D);
+            const bool mesher = title3D && (allSubOptions || moduleUsage.titleArtMesher);
             projectSettings += indent + "set(JASPERENGINE_TITLE_ART_3D " + std::string(title3D ? "ON" : "OFF") + ")";
             projectSettings += indent + "set(JASPERENGINE_TITLE_ART_MESHER " + std::string(mesher ? "ON" : "OFF") + ")";
         }

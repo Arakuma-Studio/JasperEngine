@@ -7,6 +7,7 @@
 #include "Exporter.h"
 #include "ScenesWindow.h"
 #include "BuildProfilesPane.h"
+#include "export/EngineLibrary.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"
 #include "publish/Publishing.h"
@@ -159,8 +160,8 @@ namespace jasperengine::editor {
         std::vector<std::string> m_androidMissing;    // the SDK tools a prebuilt Android build lacks
         // an Android Compile build's managed tools (S103 R14: the checklist, Installed or Install)
         std::vector<toolchains::Probe> m_androidToolProbes;
-        // Install in that checklist: Preferences > External Tools installs them (licences, progress)
-        bool m_externalToolsRequested = false;
+        // an Install of that checklist runs (toolchains::ToolchainInstallTask): probed again once it ends
+        bool m_androidToolsInstallStarted = false;
         std::string m_iosXcodeMissing;                // why this computer cannot build the Xcode project
         // the installed Android runtime's native libraries per selected ABI (the package sizes shown)
         std::vector<std::pair<std::string, uint64_t>> m_androidLibrarySizes;
@@ -183,6 +184,29 @@ namespace jasperengine::editor {
         std::unique_ptr<RuntimeDownload> m_download;
         void startRuntimeDownload(const std::string& id);
         void drawRuntimeDownload();
+
+        // S102 R11, R21: a compiled build's Engine Library row, and its one fix at a time off the UI
+        // thread (the download, a pinned toolchain's install, Update or Install Visual Studio, the
+        // Command Line Tools)
+        EngineLibrarySelection m_engineLibrary;
+        bool m_engineLibraryShown = false;
+        bool m_engineLibraryInstallStarted = false;
+        struct EngineLibraryTask {
+            std::thread thread;
+            std::atomic<bool> running{false};
+            std::atomic<bool> cancel{false};
+            std::atomic<uint64_t> done{0};
+            std::atomic<uint64_t> total{0};
+            bool cancellable = true;
+            std::string label;
+            std::mutex mutex;
+            std::string message;
+            bool failed = false;
+        };
+        std::unique_ptr<EngineLibraryTask> m_engineLibraryTask;
+        void drawEngineLibraryRow();
+        void startEngineLibraryTask(const std::string& label, bool cancellable, std::function<bool(EngineLibraryTask&, std::string&)> work);
+        void setEngineLibraryMode(const char* mode);
         void finishBackgroundWork();
 
         // ---- Build And Run on a device (docs/specs/build-and-run-on-device.md R18) ----
@@ -307,7 +331,6 @@ namespace jasperengine::editor {
         bool isExporting() const { return m_exporter.isRunning(); }
         // Player Settings... closes Build Settings and asks for Project Settings.
         bool consumePlayerSettingsRequest();
-        bool consumeExternalToolsRequest();
     };
 
 }
