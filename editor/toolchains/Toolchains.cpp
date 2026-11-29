@@ -5,13 +5,13 @@
 #include "ToolchainArchive.h"
 #include "ToolchainHashes.gen.h"
 
-#include "App.h"
 #include "AppSettings.h"
 #include "io/AtomicFile.h"
 #include "htmlui/HttpClient.h"
 #include "io/ScopedFileLock.h"
 #include "platform/ExternalTools.h"
 #include "platform/PinnedDownload.h"
+#include "players/PlayerRuntimes.h"
 #include "util/CommandRunner.h"
 #include "util/FileUtils.h"
 
@@ -1045,7 +1045,8 @@ bool versionLess(const std::string& a, const std::string& b) {
 
 fs::path toolchainsRoot() {
     if (const char* env = std::getenv("JASPER_TOOLCHAINS_DIR"); env && *env) return FileUtils::pathFromUtf8(env);
-    return App::getUserCacheBaseDir() / "jasperengine" / "toolchains";
+    // beside the players: <user cache>/jasperengine/players/<editor version>
+    return PlayerRuntimes::installRoot().parent_path().parent_path() / "toolchains";
 }
 
 // ---------------------------------------------------------------- probes

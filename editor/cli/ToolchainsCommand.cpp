@@ -3,6 +3,7 @@
 
 #include "ToolchainsCommand.h"
 
+#include "AppSettings.h"
 #include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
 
@@ -119,6 +120,8 @@ int ToolchainsCommand::run(int argc, char** argv, const char* executableName) {
             operands.push_back(arg);
         }
     }
+    // Preferences > External Tools: the user's own tools and the Linux compiler choice
+    AppSettings::initialize();
     if (action == "list") {
         std::vector<std::string> all = operands;
         if (all.empty()) all = tc::toolIds();

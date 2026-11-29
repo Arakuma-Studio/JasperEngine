@@ -153,13 +153,15 @@ using jaspertest::TestHttpServer;
         explicit Pins(TestHttpServer& server) : server(server) {}
         ~Pins() { tc::pins::overrideTables(nullptr); }
 
-        void archive(const char* tool, const char* version, const char* part, const std::string& fileName, const std::string& bytes,
-                     const char* strip = "", const char* file = "") {
+        void archive(const std::string& tool, const std::string& version, const std::string& part, const std::string& fileName,
+                     const std::string& bytes, const std::string& strip = "", const std::string& file = "") {
             server.addFile(fileName, bytes, "");
-            strings.push_back(server.url("/file/" + fileName));
-            const char* url = strings.back().c_str();
-            strings.push_back(sha256Hex(bytes));
-            tables.archives.push_back({tool, version, part, host(), url, strings.back().c_str(), bytes.size(), strip, file});
+            tables.archives.push_back({keep(tool), keep(version), keep(part), host(), keep(server.url("/file/" + fileName)),
+                                       keep(sha256Hex(bytes)), bytes.size(), keep(strip), keep(file)});
+        }
+        const char* keep(const std::string& text) {
+            strings.push_back(text);
+            return strings.back().c_str();
         }
         void package(const tc::pins::PinnedSdkPackage& package) { tables.sdkPackages.push_back(package); }
         void licence(const char* id, const char* hash, const char* text) { tables.licences.push_back({id, hash, text}); }
@@ -383,6 +385,7 @@ TEST(ToolchainInstall, CancelStopsTheDownloadAndKeepsNoInstall) {
     }
     std::string big = gzip(tar({{top + "/bin/java", JAVA, '0', "", 0755}, {top + "/blob", noise}}));
     pins.archive(tc::JDK, tc::pins::JDK_VERSION, "", "slow.tar.gz", big, top.c_str());
+    pins.apply();
     tc::pins::PinTables slow = tc::pins::tables();
     std::string url = slow.archives[0].url;
     url += "?trickle=50";
