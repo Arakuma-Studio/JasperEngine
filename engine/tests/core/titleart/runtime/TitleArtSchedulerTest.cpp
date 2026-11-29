@@ -14,6 +14,7 @@
 #include "subsystem/TitleArtSystem.h"
 #include "titleart/render/TitleRenderJob.h"
 #include "titleart/render/TitleStepCosts.h"
+#include "titleart/TitleArtAssets.h"
 #include "titleart/runtime/TitleArtLive.h"
 #include "titleart/runtime/TitleArtScheduler.h"
 #include "titleart/runtime/TitleLiveCompose.h"
