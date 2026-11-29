@@ -72,6 +72,7 @@ bool ZipReader::open(const fs::path& path, std::string& error) {
         const unsigned madeBy = stat.m_version_made_by >> 8;
         entry.executable = madeBy == 3 && ((stat.m_external_attr >> 16) & 0111) != 0;
         entry.stored = stat.m_method == 0;
+        entry.symlink = madeBy == 3 && ((stat.m_external_attr >> 16) & 0170000) == 0120000;
         list.push_back(entry);
     }
     return true;
@@ -91,6 +92,26 @@ bool ZipReader::read(const std::string& name, std::vector<uint8_t>& out, std::st
     }
     out.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
     mz_free(data);
+    return true;
+}
+
+bool ZipReader::readEntry(size_t index, std::vector<uint8_t>& out, std::string& error) {
+    size_t size = 0;
+    void* data = mz_zip_reader_extract_to_heap(zip(archive), static_cast<mz_uint>(index), &size, 0);
+    if (!data) {
+        error = "cannot extract " + (index < list.size() ? list[index].name : std::to_string(index)) + " (" + zipError(archive) + ")";
+        return false;
+    }
+    out.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+    mz_free(data);
+    return true;
+}
+
+bool ZipReader::extractEntry(size_t index, const fs::path& target, std::string& error) {
+    if (!mz_zip_reader_extract_to_file(zip(archive), static_cast<mz_uint>(index), target.string().c_str(), 0)) {
+        error = "cannot extract " + (index < list.size() ? list[index].name : std::to_string(index)) + " (" + zipError(archive) + ")";
+        return false;
+    }
     return true;
 }
 

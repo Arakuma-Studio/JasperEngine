@@ -7,6 +7,7 @@
 // tools/toolchains/*.json, which record where each hash came from).
 
 #include <cstdint>
+#include <vector>
 
 namespace jasperengine::editor::toolchains::pins {
 
@@ -29,8 +30,7 @@ namespace jasperengine::editor::toolchains::pins {
         const char* dir;        // below the SDK
         unsigned int api;       // a platform's API level (0 otherwise)
         const char* licence;    // the licence id it uses
-        const char* packageXml; // what sdkmanager writes as package.xml, after its <license> element (@LICENSE@ stands
-                                // for that element)
+        const char* packageXml; // what sdkmanager writes in package.xml after its namespaces and <license> element
     };
 
     struct PinnedLicence {
@@ -38,5 +38,17 @@ namespace jasperengine::editor::toolchains::pins {
         const char* acceptedHash; // the line <sdk>/licenses/<id> holds once the user accepted it
         const char* text;
     };
+
+    struct PinTables {
+        std::vector<PinnedArchive> archives;
+        std::vector<PinnedSdkPackage> sdkPackages;
+        std::vector<PinnedLicence> licences;
+    };
+    // ToolchainHashes.gen.h's tables, or the ones a test put in their place (synthetic archives on a local server)
+    const PinTables& tables();
+    // nullptr: the compiled-in tables again. The caller keeps `replacement` alive while it is in place.
+    void overrideTables(const PinTables* replacement);
+    // the compiled-in tables, for a test to copy and change
+    const PinTables& compiledTables();
 
 }
