@@ -860,7 +860,7 @@ bool AnimationClipDocument::writeUndoable(const std::string& newText, const std:
     const bool written = project->getProjectCommandHistory()->addCommand(command);
     committing = wasCommitting;
     if (!written){
-        return fail(error, ProjectFileWrites::writeFailureText(*failure, "'" + relativePath + "'"));
+        return fail(error, "writing '" + relativePath + "' failed (" + ProjectFileWrites::writeFailureReason(*failure) + ")");
     }
     return true;
 }

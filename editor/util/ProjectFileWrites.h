@@ -79,6 +79,8 @@ namespace jasperengine::editor {
         // Why a WriteFilesCmd's addCommand failed: its own failure, else the history's busy
         // refusal (Play starting, a running build: nothing was written), else the filesystem
         static std::string writeFailureText(const std::string& failure, const std::string& what = "the file(s)");
+        // The same reason alone, for a writer's own sentence ("writing 'x' failed (<reason>)")
+        static std::string writeFailureReason(const std::string& failure);
     };
 
 }

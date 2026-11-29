@@ -316,3 +316,10 @@ std::string editor::ProjectFileWrites::writeFailureText(const std::string& failu
     if (!busy.empty()) return "Busy: " + busy + "; nothing was written to " + what + ". Retry when it is done (editor_status).";
     return "Writing " + what + " failed: permissions, a read-only disk, or a parent path that is a file.";
 }
+
+std::string editor::ProjectFileWrites::writeFailureReason(const std::string& failure) {
+    if (!failure.empty()) return failure;
+    const std::string& busy = CommandHistory::lastBusyRefusal();
+    if (!busy.empty()) return "busy: " + busy + ", nothing was written; retry when it is done";
+    return "permissions, a read-only disk, or a parent path that is a file";
+}

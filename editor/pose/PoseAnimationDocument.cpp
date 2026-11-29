@@ -291,7 +291,7 @@ bool editor::PoseAnimationDocument::writeUndoable(const std::string& newText, co
     const bool written = project->getProjectCommandHistory()->addCommand(command);
     committing = false;
     if (!written){
-        return fail(error, ProjectFileWrites::writeFailureText(std::string(), "'" + relativePath + "'"));
+        return fail(error, "writing '" + relativePath + "' failed (" + ProjectFileWrites::writeFailureReason(std::string()) + ")");
     }
     return true;
 }
