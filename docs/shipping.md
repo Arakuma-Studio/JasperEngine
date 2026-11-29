@@ -143,9 +143,12 @@ jasperengine-editor players remove <id>
 ```
 
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
-and `PLAYER_PLATFORM=android` for those), into `build/players/`; point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. A runtime is locked to the editor version
-it was built with, and reads the cooked content format of that version (`contentFormatVersion`,
+and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
+`PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Its build trees stay in the checkout
+(`build/players-build/`, and Gradle's `engine/workspaces/androidstudio/app/build/` for Android).
+A runtime is locked to the editor version it was built with, and reads the cooked content
+format of that version (`contentFormatVersion`,
 major.minor). A newer minor only adds what an older player skips: the editor does not use a
 runtime of an older minor than it cooks ("reads content format ..., older than the ... this
 editor writes: update the player runtime") unless the player-mismatch option asks for it (warning
