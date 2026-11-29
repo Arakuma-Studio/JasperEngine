@@ -390,6 +390,11 @@ class Rules(unittest.TestCase):
         doc["asan_run"] = {"core": True, "editor": True}
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("asan_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core"}, {"job": "editor", "suite": "editor"}])
+        # a push: the editor's build in one job (UNIT_PARTS)
+        both = [line for line in pl.github_output(dict(doc, event="push"), {"core": True, "editor": True}).splitlines()
+                if line.startswith("unit_jobs=")]
+        self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core", "part": "", "other": ""},
+                                                                 {"job": "editor", "suite": "editor", "part": "", "other": ""}])
         # a lane that does not run has no jobs
         doc["lanes"] = dict(doc["lanes"], asan={"run": False, "why": "no unit test sees the change"})
         self.assertIn("asan_jobs=[]", pl.github_output(doc, {"core": True, "editor": True}).splitlines())
@@ -489,6 +494,24 @@ class Rules(unittest.TestCase):
         # ccache entry holds its objects)
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertEqual(text.count("needs.changes.outputs.macos_full == 'true'"), 2)
+
+    def test_a_push_builds_what_the_queue_builds(self):
+        # PRs restore what a push saved and the queue only restores: with a push building what a PR builds,
+        # the queue compiled Android's other three ABIs (6,306 of 8,407 compiles, 18-24 min) and web's two
+        # extra gate projects (3,939 of 5,914, 13-15 min) cold in every run (main's runs of 2026-11-28)
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        android = text[text.index("\n  android:\n"):text.index("\n  # ---", text.index("\n  android:\n"))]
+        self.assertIn("ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}", android)
+        web = text[text.index("\n  web:\n"):text.index("\n  # ---", text.index("\n  web:\n"))]
+        self.assertIn("EXTRA_BUILDS: ${{ github.event_name == 'merge_group' || github.event_name == 'push' "
+                      "|| needs.changes.outputs.full == 'true' }}", web)
+        self.assertIn("EXTRA_GATES: ${{ github.event_name == 'merge_group' || needs.changes.outputs.full == 'true' }}", web)
+        # each extra project builds whenever the queue builds it, its gate runs only where the queue's does
+        for project in ("core-utilities", "texture-formats"):
+            step = web[web.rindex("\n      - name:", 0, web.index(f"web-{project}-build")):]
+            step = step[:step.index("\n      - ", 1)]
+            self.assertIn("if: env.EXTRA_BUILDS == 'true'", step, project)
+            self.assertIn('if [[ "$EXTRA_GATES" == true ]]; then', step[:step.index(f"web-{project}-gate")], project)
 
     def test_the_macos_inputs_are_read_from_the_change(self):
         with tempfile.TemporaryDirectory() as d:
@@ -668,6 +691,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core", "editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
+        # a push runs no test and the first part alone keeps the cache: one editor job, which commits
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -917,8 +942,8 @@ class Namespace(unittest.TestCase):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
             self.assertEqual(on_namespace(runs_on), EVERY_JOB)
             self.assertTrue(any("NAMESPACE_RUNNERS" in n for n in notes), notes)
-        runs_on = route(state(), namespace="on", jobs=EVERY_JOB)[0]
-        # each job's shape, and its lane's cache volume that only main's jobs commit
+        runs_on = route(state(), trigger="push", namespace="on", jobs=EVERY_JOB)[0]
+        # each job's shape, and its lane's cache volume that only main's jobs commit (a push's: below)
         volume = ["nscloud-cache-size-20gb", "nscloud-cache-allow-commit-from-main"]
         self.assertEqual(runs_on["linux"], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-linux",
                                             *volume, "nscloud-container-image-cache"])
@@ -928,18 +953,43 @@ class Namespace(unittest.TestCase):
         self.assertEqual(runs_on["macos"], ["nscloud-macos-tahoe-arm64-8x14-with-cache", "nscloud-cache-tag-jasperengine-macos", *volume])
         self.assertEqual(runs_on["lint"], "nscloud-ubuntu-24.04-amd64-4x8")
         self.assertEqual(runs_on["ios"], "nscloud-macos-tahoe-arm64-8x14")
-        self.assertEqual(runs_on["windows-editor"], "nscloud-windows-2022-amd64-8x16")
-        self.assertEqual(runs_on["windows-engine-glcore"], "nscloud-windows-2022-amd64-8x16")
-        self.assertEqual(runs_on["windows-engine-d3d11"], "nscloud-windows-2022-amd64-8x16")
-        # both editor parts share the editor's volume; only the first (it trims and holds both parts) commits
+        # each Windows leg its own volume, as its own ccache entry before; windows-compile none
+        for part in pl.WINDOWS_PARTS:
+            self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
+                                                          f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
+        self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
+        # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS)
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
-        self.assertNotIn("nscloud-cache-exp-do-not-commit", runs_on["unit-editor-1"])
-        self.assertEqual(runs_on["unit-editor-2"][1:], [*runs_on["unit-editor-1"][1:], "nscloud-cache-exp-do-not-commit"])
+        self.assertEqual(runs_on["unit-editor-2"][1:], runs_on["unit-editor-1"][1:])
+        self.assertEqual(route(state(), trigger="push", namespace="on", jobs={"unit-editor": "linux"})[0]["unit-editor"],
+                         runs_on["unit-editor-1"])
         # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
         runs_on, notes = route(state(), namespace="linux, macos", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
         self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {"windows-engine-d3d11": "je-win"})
         self.assertEqual(set(on_namespace(route(state(), namespace="Windows", jobs=EVERY_JOB)[0]).values()), {"windows"})
+
+    def test_only_a_push_commits_a_volume(self):
+        # a dispatch on main (the advisory run, planned hours before it ends) committed its older trees over
+        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request and the
+        # merge queue are not main, which Namespace already leaves uncommitted
+        no_commit = "nscloud-cache-exp-do-not-commit"
+        for trigger, commits in (("push", True), ("workflow_dispatch", False), ("pull_request", False), ("merge_group", False)):
+            runs_on = route(state(), trigger=trigger, namespace="on", jobs=EVERY_JOB)[0]
+            volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
+            self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
+            for job, labels in volumes.items():
+                self.assertEqual(no_commit not in labels, commits, (trigger, job))
+        # nor a forced dispatch
+        runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
+        self.assertIn(no_commit, runs_on["linux"])
+        # the nightly (a schedule, or dispatched) commits its own volumes and never a CI lane's it reads
+        for trigger in ("schedule", "workflow_dispatch"):
+            runs_on = pl.route(pl.WORKFLOW_JOBS["nightly"], state(), NOW, trigger, "", REPO, 1, namespace="on")[0]
+            for job in pl.NIGHTLY_OWN_CACHE:
+                self.assertNotIn(no_commit, runs_on[job], (trigger, job))
+            for job in pl.NIGHTLY_CI_CACHE:
+                self.assertIn(no_commit, runs_on[job], (trigger, job))
 
     def test_never_a_forks_pull_request_nor_a_rerun_the_watchdog_moved_off(self):
         for trigger, head in (("pull_request", "someone/JasperEngine"), ("pull_request", ""), ("pull_request_target", REPO)):
@@ -1006,6 +1056,34 @@ class Namespace(unittest.TestCase):
         for label in (*pl.HOSTED.values(), *pl.OVERFLOW, "ubuntu-slim", "self-hosted"):
             self.assertEqual(pl.namespace_os(label), "")
 
+    def test_every_volume_lane_caps_ccache_within_its_volume(self):
+        # a lane with a cache volume (mcp's holds images only) takes its own cap there, never below its
+        # Actions-cache one; the volume holds the committed cache (at most the cap), a build's own growth
+        # on top of it (uncapped while building, at most one build: the cap's size or less) and the rest:
+        # the images and Gradle, at most 5.4 GB used before a job (android's, its ccache included, main's
+        # runs of 2026-11-28)
+        rest_gb = 5.4
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        tags = set(pl.NAMESPACE_CACHE.values()) - {"mcp"}
+        covered = set()
+        for block in text.split("uses: ./.github/actions/ccache-restore\n")[1:]:
+            block = block[:block.index("\n      - ")]
+            lane = re.search(r"^ +lane: (.+)$", block, re.M).group(1)
+            prefix = lane.split("${{")[0]
+            lanes = {t for t in tags if t == lane or ("${{" in lane and t.startswith(prefix))}
+            covered |= lanes
+            volume = re.search(r"^ +volume-max-size: (.+)$", block, re.M)
+            self.assertEqual(bool(volume), bool(lanes), lane)
+            if not volume:
+                continue
+            caps = [float(c) for c in re.findall(r"(\d+(?:\.\d+)?)G\b", volume.group(1))]
+            actions = [float(c) for c in re.findall(r"(\d+(?:\.\d+)?)G\b", re.search(r"^ +max-size: (.+)$", block, re.M).group(1))]
+            self.assertEqual(len(caps), len(actions), lane)
+            for cap, actions_cap in zip(caps, actions):
+                self.assertGreaterEqual(cap, actions_cap, lane)
+                self.assertLessEqual(2 * cap + rest_gb, pl.NAMESPACE_CACHE_GB, lane)
+        self.assertEqual(covered, tags)
+
     def test_ci_yml_reads_the_variable(self):
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertIn("NAMESPACE: ${{ vars.NAMESPACE_RUNNERS }}", text)
@@ -1048,19 +1126,35 @@ class WorkflowRunners(unittest.TestCase):
             self.assertTrue(all(runs_on[j] == "macos-latest" for j, o in jobs.items() if o == "macos"))
             self.assertEqual(on_namespace(self.runs(workflow, dict(state(), hosted_only=["42"]), attempt=2)[0]), {})
 
-    def test_labels_are_machines_of_listed_shapes_without_a_volume(self):
-        machine = re.compile(r"nscloud-(ubuntu-24\.04-amd64|windows-2022-amd64|macos-tahoe-arm64)-(\d+)x(\d+)")
+    def test_labels_are_machines_of_listed_shapes(self):
+        machine = re.compile(r"nscloud-(ubuntu-24\.04-amd64|windows-2022-amd64|macos-tahoe-arm64)-(\d+)x(\d+)(-with-cache)?")
         for workflow, jobs in pl.WORKFLOW_JOBS.items():
             for job, os_ in jobs.items():
                 # (no overflow runner may take one: a release is built on clean machines)
                 self.assertFalse(any(job in order for _os, order in pl.OVERFLOW.values()), job)
-                label = pl.namespace_labels(job, os_)
-                # no cache volume: a nightly on main would commit its objects into a CI lane's
-                m = machine.fullmatch(label) if isinstance(label, str) else None
-                self.assertTrue(m, (job, label))
-                self.assertEqual(pl.namespace_os(label), os_)
-                self.assertIn(job, pl.NAMESPACE_SHAPES, job)
+                labels = pl.namespace_labels(job, os_)
+                labels = labels if isinstance(labels, list) else [labels]
+                m = machine.fullmatch(labels[0])
+                self.assertTrue(m, (job, labels))
+                self.assertEqual(pl.namespace_os(labels), os_)
+                self.assertTrue(pl.by_job(pl.NAMESPACE_SHAPES, job), job)
                 self.assertIn(f"{m.group(2)}x{m.group(3)}", NAMESPACE_LISTED[os_], job)
+                # the release build has no cache volume; a nightly job's is its own or a CI lane's it never commits
+                tags = [l for l in labels if l.startswith("nscloud-cache-tag-")]
+                if job in pl.NIGHTLY_CI_CACHE:
+                    self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{pl.NIGHTLY_CI_CACHE[job]}"], job)
+                    self.assertIn("nscloud-cache-exp-do-not-commit", labels, job)
+                elif job in pl.NIGHTLY_OWN_CACHE:
+                    self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{job}"], job)
+                    self.assertNotIn("nscloud-cache-exp-do-not-commit", labels, job)
+                    self.assertIn("nscloud-cache-allow-commit-from-main", labels, job)
+                else:
+                    self.assertEqual(labels, [m.group(0)], job)
+                    self.assertFalse(m.group(4), job)
+        # the CI lanes' tags, and the nightly's own apart from every CI lane's
+        self.assertLessEqual(set(pl.NIGHTLY_CI_CACHE.values()), set(pl.NAMESPACE_CACHE.values()))
+        self.assertFalse(set(pl.NIGHTLY_OWN_CACHE) & set(pl.NAMESPACE_CACHE.values()))
+        self.assertLessEqual({*pl.NIGHTLY_CI_CACHE, *pl.NIGHTLY_OWN_CACHE}, set(pl.WORKFLOW_JOBS["nightly"]))
 
     def test_the_workflows_read_every_key_with_their_hosted_fallback(self):
         root = HERE.parent.parent
@@ -1068,6 +1162,11 @@ class WorkflowRunners(unittest.TestCase):
                                            "build-release": (".github/workflows/build-release.yml", "check-inputs")}.items():
             text = (root / path).read_text()
             read = dict(re.findall(r"fromJSON\(needs\." + producer + r"\.outputs\.runs_on\)\['([a-z0-9-]+)'\] \|\| '([a-z-]+)'", text))
+            # a matrix's entries by their own keys
+            for name, entries in workflow_jobs(text).items():
+                for entry in entries:
+                    if entry["key"]:
+                        read[entry["key"]] = entry["fallback"]
             self.assertEqual(read, {job: pl.HOSTED[os_] for job, os_ in pl.WORKFLOW_JOBS[workflow].items()}, workflow)
             self.assertIn(f"uses: ./.github/actions/runners\n        id: runners\n        with:\n          workflow: {workflow}\n"
                           "          namespace: ${{ vars.NAMESPACE_RUNNERS }}", text)
@@ -1088,6 +1187,128 @@ class WorkflowRunners(unittest.TestCase):
             self.assertEqual(runs_on["release-players-apple"], "nscloud-macos-tahoe-arm64-8x14")
             self.assertEqual(runs_on["release-editor-windows"], "nscloud-windows-2022-amd64-8x16")
             self.assertIn("release-players-linux: nscloud-ubuntu-24.04-amd64-8x16", printed.getvalue())
+
+
+def workflow_jobs(text: str) -> dict[str, list[dict]]:
+    """Each job of a workflow's text, as its runs-on entries: one per matrix entry where its runs-on key is a
+    format() of the matrix (nightly.yml's slow suites and Windows legs), else one; each with its routing key
+    (None: a literal key, or not routed), hosted fallback, block, and the matrix's values to substitute."""
+    jobs = {}
+    body = text[text.index("\njobs:\n"):]
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"\n  ([A-Za-z0-9_-]+):\n", body)]
+    for (start, name), (end, _) in zip(starts, [*starts[1:], (len(body), "")]):
+        block = body[start:end]
+        routed = re.search(r"runs-on: \$\{\{ fromJSON\(needs\.[a-z-]+\.outputs\.runs_on\)\[(.+?)\] \|\| '([a-z-]+)' \}\}", block)
+        literal = re.fullmatch(r"'([a-z0-9-]+)'", routed.group(1)) if routed else None
+        entries = [{}]
+        if routed and not literal:
+            fmt = re.fullmatch(r"format\('([a-z0-9-]+)\{0\}', matrix\.([a-z.-]+)\)", routed.group(1))
+            prefix, path = fmt.group(1), fmt.group(2)
+            if path.startswith("suite."):
+                suites = block[block.index("        suite:\n"):block.index("\n    env:")]
+                entries = [dict(re.findall(r"^\s+-? ?([a-z-]+): (.+)$", item, re.M))
+                           for item in suites.split("          - ")[1:]]
+                entries = [{f"matrix.suite.{k}": v for k, v in e.items()} | {"key": prefix + e[path[len("suite."):]]}
+                           for e in entries]
+            else:
+                values = re.search(r"^ +" + re.escape(path) + r": \[(.+)\]$", block, re.M).group(1).split(", ")
+                entries = [{f"matrix.{path}": v, "key": prefix + v} for v in values]
+        for entry in entries:
+            entry.setdefault("key", literal.group(1) if literal else None)
+            entry.update(block=block, fallback=routed.group(2) if routed else None)
+        jobs[name] = entries
+    return jobs
+
+
+def restore_inputs(entry: dict) -> dict[str, str] | None:
+    """ccache-restore's inputs in a job entry, its matrix's values substituted; None without one."""
+    block = entry["block"]
+    if "uses: ./.github/actions/ccache-restore\n" not in block:
+        return None
+    step = block.split("uses: ./.github/actions/ccache-restore\n")[1]
+    step = step[:step.index("\n      - ")]
+    inputs = dict(re.findall(r"^ {10}([a-z-]+): (.+)$", step, re.M))
+    def value(text):
+        def one(m):
+            expr = m.group(1).strip()
+            if expr.endswith(" == true"):
+                return "true" if entry.get(expr[:-len(" == true")]) == "true" else "false"
+            return entry.get(expr, m.group(0))
+        return re.sub(r"\$\{\{ (.+?) \}\}", one, text)
+    return {k: value(v) for k, v in inputs.items()}
+
+
+class NightlyCaches(unittest.TestCase):
+    """nightly.yml's builds (tools/ci/plan_lanes.py NIGHTLY_CI_CACHE, NIGHTLY_OWN_CACHE): one that is a CI
+    lane's, with CI's flags, reads that lane's cache volume and never writes it; one no CI lane makes keeps a
+    volume of its own that the nightly on main commits. Before them every nightly build restored a frozen
+    or missing Actions-cache entry of another build, with other flags, and saved nothing: cold every night
+    (the unity build hit 1,040 of 7,458 compiles, the MCP shards' player runtimes 0 of 2,099)."""
+
+    root = HERE.parent.parent
+    nightly = (root / ".github/workflows/nightly.yml").read_text()
+    ci = (root / pl.WORKFLOW).read_text()
+    # a CI lane's cache by the ci.yml job that builds it
+    CI_JOB = {"linux": "linux", "asan-core": "asan", "windows-engine-d3d11": "windows", "windows-engine-vulkan": "windows"}
+
+    def entries(self):
+        return [(name, entry) for name, entries in workflow_jobs(self.nightly).items() for entry in entries]
+
+    def test_ci_flags(self):
+        # the variables ccache's key sees (precompiled headers, debug information) as in ci.yml's env
+        top = lambda text: text[text.index("\nenv:\n"):text.index("\n\n", text.index("\nenv:\n"))]
+        for name in ("JASPERENGINE_PCH", "JASPERENGINE_DEBUG_INFO", "KEEP_GOING"):
+            line = re.search(rf"^  {name}: .+$", top(self.ci), re.M).group(0)
+            self.assertIn(line, top(self.nightly), name)
+
+    def test_a_ci_lanes_cache_is_read_only(self):
+        seen = set()
+        for name, entry in self.entries():
+            key, inputs = entry["key"], restore_inputs(entry)
+            if key not in pl.NIGHTLY_CI_CACHE:
+                continue
+            seen.add(key)
+            lane = pl.NIGHTLY_CI_CACHE[key]
+            self.assertEqual((inputs["lane"], inputs.get("read-only")), (lane, "true"), key)
+            # its statistics only (trim.sh), on success or failure
+            self.assertRegex(entry["block"], r"uses: \./\.github/actions/ccache-save\n        if: (always\(\)|\$\{\{ !cancelled\(\) && \(matrix\.suite\.read-only)", key)
+            # the CI lane's command: WERROR=1 where it has it, which goes into the objects
+            ci_job = self.ci[self.ci.index(f"\n  {self.CI_JOB[lane]}:\n"):]
+            ci_job = ci_job[:re.search(r"\n  [a-z-]+:\n", ci_job[1:]).start()]
+            build = entry.get("matrix.suite.run") or entry["block"]
+            self.assertEqual("WERROR=1" in build, "WERROR=1" in ci_job, key)
+        self.assertEqual(seen, set(pl.NIGHTLY_CI_CACHE))
+
+    def test_a_nightly_build_has_its_own_volume_within_the_volume(self):
+        # as ci.yml's volume lanes (Namespace.test_every_volume_lane_caps_ccache_within_its_volume): the
+        # committed cache, a build's growth on top and the images in the volume's 20 GB; its cap is max-size,
+        # since it has no Actions-cache entry: saved on its volume only, never off it
+        rest_gb = 5.4
+        seen = set()
+        for name, entry in self.entries():
+            key, inputs = entry["key"], restore_inputs(entry)
+            if key not in pl.NIGHTLY_OWN_CACHE:
+                continue
+            seen.add(key)
+            self.assertEqual(inputs["lane"], key)
+            self.assertNotEqual(inputs.get("read-only"), "true", key)
+            self.assertNotIn("volume-max-size", inputs, key)
+            cap = float(re.fullmatch(r"(\d+(?:\.\d+)?)G", inputs["max-size"]).group(1))
+            self.assertLessEqual(2 * cap + rest_gb, pl.NAMESPACE_CACHE_GB, key)
+            self.assertRegex(entry["block"], r"uses: \./\.github/actions/ccache-save\n        if: \$\{\{ !cancelled\(\) && "
+                                             r"(\(matrix\.suite\.read-only \|\| )?env\.JASPER_CCACHE_VOLUME == '1'", key)
+        self.assertEqual(seen, set(pl.NIGHTLY_OWN_CACHE))
+
+    def test_every_cache_a_nightly_job_restores_is_routed(self):
+        # a ccache-restore only where the job's key routes it to that cache: no other job reads one (the MCP
+        # shards compiled nothing their linux entry held: 0 of 2,099)
+        for name, entry in self.entries():
+            inputs = restore_inputs(entry)
+            routed = entry["key"] in pl.NIGHTLY_CI_CACHE or entry["key"] in pl.NIGHTLY_OWN_CACHE
+            if name == "ios":  # its Xcode cache (xcode-cache-restore), the one ci.yml's ios restores
+                continue
+            self.assertEqual(inputs is not None, routed, (name, entry["key"]))
+        self.assertNotIn("ccache", workflow_jobs(self.nightly)["mcp"][0]["block"].replace("no ccache entry", ""))
 
 
 class Selection(unittest.TestCase):

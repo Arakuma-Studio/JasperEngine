@@ -30,6 +30,12 @@ undo step, so the bounds stay. For Unity's Size, set `camera.orthographicSize` (
 become +-size up and down and +-size x aspect sideways, and follow every canvas or render target
 size; a bound written later turns it off. A Pixel Perfect Camera sets the bounds itself.
 
+## Aiming at a point
+
+A camera made by `create_entity` looks down its -Z (`useTarget` false). `camera.target` (a world
+point) given by `create_entity` values or `set_properties` turns `useTarget` on in the same undo
+step, as Lua's `Camera:setTarget` does, unless the call also sets `useTarget`.
+
 ## Frame order
 
 Each frame, `Scene::update` runs the systems in order. Animations and physics interpolation come
