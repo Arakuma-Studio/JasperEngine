@@ -10,6 +10,8 @@
 #include <type_traits>
 #include <utility>
 
+struct lua_State;
+
 namespace jasperengine{
     // A subclass that declares a destructor or copy operations has no implicit move: it must
     // declare its moves too (= default when it adds no state), else a "move" of it is a copy,
@@ -21,7 +23,9 @@ namespace jasperengine{
         Scene* scene;
 
         bool entityOwned;
-        // The scene's lifetime (Scene::getLifetime) while the handle owns the entity
+        // The scene's lifetime (Scene::getLifetime), owning handle or not: a Lua script can keep a
+        // handle (a module table holding a GameObject) after its scene was deleted, and `scene` is
+        // then dangling. Copies and moves keep it, as they keep `scene`
         std::weak_ptr<char> sceneLifetime;
 
         // Owns an entity that is still there: its scene was not deleted (a Lua handle can
@@ -40,11 +44,18 @@ namespace jasperengine{
         EntityHandle(EntityHandle&& rhs) noexcept;
         EntityHandle& operator=(EntityHandle&& rhs) noexcept;
 
+        // Null once the scene was deleted
         Scene* getScene() const;
         Entity getEntity() const;
 
-        // False for an empty handle or a destroyed GameObject (Unity's null): what
-        // GameObject::instantiate returns when the copy's init destroyed it at once
+        // False once the handle's scene was deleted (a handle kept across a scene load): nothing
+        // may touch `scene` then
+        bool hasLiveScene() const;
+
+        // False for an empty handle, a destroyed GameObject (Unity's null) or one of a deleted
+        // scene: what GameObject::instantiate returns when the copy's init destroyed it at once.
+        // Lua's `exists`, which a handle answers after its GameObject is gone
+        bool exists() const;
         explicit operator bool() const;
 
         void setName(const std::string& name);
@@ -106,6 +117,12 @@ namespace jasperengine{
         }
 
     };
+
+    // The object of a Lua member call (engine/libs/luabridge3/PATCHES.md, change 9): a handle whose
+    // scene was deleted or whose GameObject was destroyed is refused with a Lua error naming why,
+    // before the call touches the scene. Declared beside the class so every source binding a
+    // handle class sees it. Pushes the message and returns true to refuse
+    JASPERENGINE_API bool luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle);
 }
 
 #endif //ENTITYHANDLE_H

@@ -20,6 +20,7 @@
 #include "AppSettings.h"
 #include "Catalog.h"
 #include "Project.h"
+#include "SceneSettings.h"
 #include "component/ParticleSystemComponent.h"
 #include "hub/HubPaths.h"
 #include "hub/ProjectImporter.h"
@@ -161,6 +162,25 @@ void recordGameTool(const CallPtr& call) {
     settings.captureAudio = args.value("audio", false);
     settings.exitPlayMode = args.value("exit_play", true);
     settings.recordOnPlay = false;
+    // (this call's, never the Recorder window's)
+    settings.overwrite = args.value("overwrite", false);
+    settings.shadowDebugView = 0;
+    if (args.contains("shadows_debug_view") && args["shadows_debug_view"].is_string()) {
+        const std::string view = args["shadows_debug_view"].get<std::string>();
+        static const std::pair<const char*, ShadowDebugView> kViews[] = {{"none", ShadowDebugView::NONE}, {"cascades", ShadowDebugView::CASCADES},
+            {"shadow_factor", ShadowDebugView::SHADOW_FACTOR}};
+        bool known = false;
+        for (const auto& [name, value] : kViews) {
+            if (view == name) {
+                settings.shadowDebugView = static_cast<int>(value);
+                known = true;
+            }
+        }
+        if (!known) {
+            call->fail("shadows_debug_view must be none, shadow_factor or cascades.");
+            return;
+        }
+    }
     if (args.contains("width") || args.contains("height")) {
         settings.resolution = recorder::Resolution::Custom;
         settings.customWidth = std::clamp(args.value("width", 1920), recorder::kMinSize, recorder::kMaxSize);
@@ -223,6 +243,10 @@ void recordGameTool(const CallPtr& call) {
                      recorder::estimateRecordingBytes(session.settings(), outputWidth, outputHeight, frames));
     for (const JobFallback& fallback : clamped) job->addFallback(fallback);
     job->setCancelHandler([]() { recorder::RecorderSession::get().stop(); });
+    // get_job's progress: the frames recorded of those asked for
+    session.setOnProgress([job, frames](int64_t recorded) {
+        job->setProgress(std::min(1.0, (double)recorded / (double)frames), std::to_string(recorded) + " of " + std::to_string(frames) + " frames");
+    });
     session.setOnFinished([job, settings](const recorder::Result& result) {
         for (const recorder::Result::Downgrade& d : result.downgrades) job->addFallback({d.step, d.from, d.to, d.reason});
         Json data = result.sidecarJson();
@@ -237,8 +261,33 @@ void recordGameTool(const CallPtr& call) {
             job->markCancelled("Stopped after " + std::to_string(result.frames) + " frame(s); the output is finalised.");
             return;
         }
+        const std::string output = FileUtils::pathToGenericUtf8(result.output);
+        // Play ended before the frames asked for (a script crash, a stop): a short take is no success
+        if (result.ok && result.playEnded) {
+            std::string message = "Play ended after " + std::to_string(result.frames) + " of " + std::to_string(result.requestedFrames) + " frames";
+            if (!result.consoleErrors.empty()) message += ": " + result.consoleErrors.back();
+            job->fail(message + ". The " + std::to_string(result.frames) + " frames are in " + output +
+                      "; fix the cause (read_console), then record again.", data);
+            return;
+        }
         if (result.ok) {
-            job->succeed("Recorded " + std::to_string(result.frames) + " frames to " + FileUtils::pathToGenericUtf8(result.output) + ".", data);
+            std::string message = "Recorded " + std::to_string(result.frames) + " frames to " + output + ".";
+            if (!result.requested.empty()) {
+                // in the text and `next`: a pipeline reading the name it asked for would read the old take
+                const std::string requested = FileUtils::pathToGenericUtf8(result.requested);
+                job->addFallback({"output", requested, output, "the file existed"});
+                data["next"] = requested + " existed, so this take is " + output + ": record with overwrite true to replace it.";
+                message += " " + requested + " existed and was left as it was.";
+            }
+            // a script error that did not end Play (one in init): the frames may not show what was meant
+            if (!result.consoleErrors.empty()) {
+                const std::string errors = std::to_string(result.consoleErrors.size()) + " error(s) were logged during the take, the last: " +
+                                           result.consoleErrors.back();
+                message += " " + errors;
+                const std::string next = errors + ". Check the frames, read_console for the rest.";
+                data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+            }
+            job->succeed(message, data);
             return;
         }
         std::string message = "The recording failed: " + result.error + ".";
@@ -248,6 +297,9 @@ void recordGameTool(const CallPtr& call) {
         }
         job->fail(message, data);
     });
+    // what is saved during the take (a script) reloads in it, not after the job: the recording
+    // writes its own files only as it ends, and the settle takes them as the call's
+    call->releaseWriteHold();
     replyWhenJobDone(call, job, args.value("wait", true), args.value("timeout_seconds", 300.0), [](const McpJob& done) {
         Json result = done.result();
         result["job"] = done.toJson(10);
@@ -803,23 +855,24 @@ void registerEditorToolsTools(McpRegistry& registry) {
         tool.title = "Record Game";
         tool.description =
             "The Recorder as a job: enters Play when needed and records the Game view from start_frame at a fixed fps "
-            "(deterministic game time) to a PNG sequence or an MP4 (H.264) / MOV (ProRes) through the user's FFmpeg. "
-            "Returns the sidecar and the files or movie; cancel_job stops and finalises. "
+            "to a PNG sequence or an MP4 (H.264) / MOV (ProRes). cancel_job stops and finalises. "
             "input: replays a .input.json, a new session per run; shots: only its shot steps.";
         tool.inputSchema = object({
             {"frames", integer("Frames to record.", 1, 100000)},
             {"seconds", number("Or game seconds (frames = seconds x fps).")},
             {"start_frame", withDefault(integer("Frame 0: Play's first.", 0, 1000000), 0)},
             {"fps", withDefault(integer("", 1, 240), 30)},
-            {"width", integer("Default: the Recorder's.", 16, 8192)},
+            {"width", integer("", 16, 8192)},
             {"height", integer("", 16, 8192)},
             {"format", withDefault(stringEnum("", {"png", "mp4", "mov", "shots"}), "png")},
             {"input", string("")},
             {"resolutions", array(Json{{"type", "string"}}, "A run per WxH.")},
             {"quality", withDefault(stringEnum("", {"low", "medium", "high"}), "high")},
             {"audio", withDefault(boolean("Movies; from Play's start."), false)},
-            {"output", string("png: a folder; movie: a file. Default Recordings/.")},
+            {"output", string("png: a folder; movie: a file.")},
             {"exit_play", withDefault(boolean(""), true)},
+            {"overwrite", withDefault(boolean(""), false)},
+            {"shadows_debug_view", withDefault(stringEnum("", {"none", "shadow_factor", "cascades"}), "none")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number(""), 300)},
         });

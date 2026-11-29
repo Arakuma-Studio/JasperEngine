@@ -82,7 +82,8 @@ the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
 `JASPER_TEST_RECORDER_FAIL=<list>` forces Recorder failures (`editor/recorder/RecorderSettings.h`): `audio@N`,
 `audio-header`, `video@N`, `encoder-kill@N`, `mux`, `png@N`, `publish` (they read as a full disk),
-`hold-limit=<ms>` (the wait for a frame's loads) and `free=<MB>` (the free space seen); read once per
+`hold-limit=<ms>` (the wait for a frame's loads), `stall-limit=<ms>` (the wait for a game frame) and `free=<MB>`
+(the free space seen); read once per
 recording, nothing when unset (`tools/mcp/tests/test_recorder_integrity.py`).
 `JASPER_MESH_LOAD_HOLD_FILE=<path>` holds the first load (the binding) of the meshes of a scene that
 loaded a model in the background while that file exists, so what else loads the same model meanwhile
@@ -259,6 +260,15 @@ The cache cannot hide a bug:
   flags and directory; the build's hits and misses go in its `key.json` and in the run's output.
 - A failed build fails every test that needs it, with its log, for the rest of the run. The next
   run tries again.
+- **The nightly's shards build none of a release's runtimes.** When the nightly's `decide` job names a
+  release of the same commit (this run's, or the published one when main did not move), the shards'
+  editor is stamped with its version (`JASPERENGINE_VERSION`). `tools/ci/mcp_shard.sh` with
+  `MCP_RELEASE_PLAYERS` then fetches that release's `linux-x64-glcore-release` archive in the background
+  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux artifact). With
+  `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
+  `players install`, and uses it in place of a build, but only when its `engineVersion` is the
+  editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development
+  flavour) or one that did not come is built as above.
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -997,13 +1007,18 @@ GCC 11's TSan (the Linux image) does not intercept `pthread_cond_clockwait` or
 (`std::condition_variable::wait_for`, `wait_until` on `steady_clock`, `std::timed_mutex::try_lock_for`):
 it misses the unlock inside the wait, reports double locks there, and, since a `std::mutex` never
 tells TSan it is gone, breaks the next mutex at its address (reports of races under a mutex both sides
-hold). So a GCC TSan build on Linux links `engine/cmake/TsanClockWaits.c` into every executable and
-shared library (`JasperSanitizers.cmake` compiles it at configure time and adds it to the link
-options): its definitions of both come before libc's and call the intercepted
-`pthread_cond_timedwait` and `pthread_mutex_timedlock` with the deadline on the realtime clock.
-`TsanClockWaits.*` fails under TSan without it. Engine and editor code waits as it would anywhere;
-`jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the `try_lock` loops of `Logger.cpp`
-(`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`) predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
+hold). Nor does it intercept `__longjmp_chk`, which `longjmp`, `_longjmp` and `siglongjmp` compile to
+under `_FORTIFY_SOURCE` (Ubuntu's GCC defines it from `-O1`): it never unwinds its shadow stack on a
+jump, so every Lua error and coroutine yield grew the stacks it records (`CoroutineTest`'s 10,000
+suspended coroutines held 15 GB) until the shadow stack ran past its end (a SEGV inside TSan), and a
+handler left by `siglongjmp` (`CrashGuard`) stayed "inside a signal". So a GCC TSan build on Linux links
+`engine/cmake/TsanInterceptors.c` into every executable and shared library (`JasperSanitizers.cmake`
+compiles it at configure time and adds it to the link options): its definitions come before libc's and
+call the intercepted `pthread_cond_timedwait`, `pthread_mutex_timedlock` (the deadline on the realtime
+clock) and `longjmp`. `TsanInterceptors.*` fails under TSan without it. Engine and editor code waits
+and jumps as it would anywhere; `jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the
+`try_lock` loops of `Logger.cpp` (`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`)
+predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
 with `halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
 in wall clock is printed under a sanitizer, never enforced there: `perfSlack()`, or the build's
 `JASPERENGINE_SANITIZE_*` where a test's own limit is unconditional.

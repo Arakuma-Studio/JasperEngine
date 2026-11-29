@@ -297,6 +297,30 @@ async def test_play_mode(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_next_play_starts_from_the_controller(ed: Editor):
+    # #563: the parameters, layer weights and states of one Play do not carry into the next
+    await ed.call("play", action="start")
+    try:
+        await ed.call("wait", game_seconds=0.2)
+        await ed.call("control_animator", entity="Hero", parameters={"Speed": 1}, layer_weights={"Upper": 0.3})
+        await ed.call("wait", game_seconds=0.5)
+        got = await live(ed)
+        ed.check(approx(got["parameters"]["Speed"], 1.0) and got["layers"][0]["state"].endswith("Locomotion"),
+                 f"set in the first Play: {json.dumps(got)[:800]}")
+        ed.check(approx(got["layers"][1]["weight"], 0.3), f"the Upper weight set: {got['layers']}")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("play", action="start")
+    try:
+        await ed.call("wait", game_seconds=0.2)
+        got = await live(ed)
+        ed.check(approx(got["parameters"]["Speed"], 0.0), f"Speed back at its default: {got['parameters']}")
+        ed.check(approx(got["layers"][1]["weight"], 1.0), f"Upper back at the controller's weight: {got['layers']}")
+        ed.check(got["layers"][0]["state"].endswith("Idle"), f"from the default state: {got['layers']}")
+    finally:
+        await ed.call("play", action="stop")
+
+
 async def test_from_player_and_cli(ed: Editor):
     # Create Animator Controller from Animation Player: a state per clip
     await ed.call("add_component", entity="Robot", component="animationplayer",
