@@ -1057,27 +1057,39 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "nightly-slow": "8x16", "nightly-web-threads": "8x16", "nightly-parity": "8x16",
                     "nightly-windows-engine": "8x16", "nightly-mcp-editor": "8x16", "nightly-ios": "8x14",
                     "nightly-export-checks": "8x16", "nightly-coverage-editor": "8x16",
-                    "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android": "8x16",
+                    "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android-": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
                     "release-prebuilt-android": "8x16"}
 NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
+# The Android release players' jobs (build-release.yml players-android), one per release variant of
+# engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
+# they took 2 h 40 min (nightly 46192772195)
+ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d", "lite2d")
 # the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Windows has them too
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
 # not windows-compile (875 compiles, a 0.38 GB entry), nor ios (its Xcode cache is the nightly's Actions
-# cache entry), nor lint
+# cache entry), nor lint. Each Android release variant has one of its own (WORKFLOW_JOBS)
 NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
                    "mcp-": "mcp", "macos": "macos", "windows-editor": "windows-editor",
                    "windows-engine-glcore": "windows-engine-glcore", "windows-engine-d3d11": "windows-engine-d3d11",
-                   "windows-engine-vulkan": "windows-engine-vulkan"}
+                   "windows-engine-vulkan": "windows-engine-vulkan",
+                   **{f"release-players-android-{v}": f"release-android-{v}" for v in ANDROID_RELEASE_VARIANTS}}
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
 # `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries share it)
 # and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names ci.yml's jobs: a release is
-# built on clean machines), and none has a cache volume (NAMESPACE_CACHE): they restore the Actions cache
-# as on GitHub's runners and commit nothing, so a nightly on main never writes into a CI lane's volume.
+# built on clean machines), and none has a CI lane's cache volume (NAMESPACE_CACHE): they restore the
+# Actions cache as on GitHub's runners and commit nothing, so a nightly on main never writes into a CI
+# lane's volume. The exception, the Android release players, takes a key per variant: each variant's
+# ccache has a volume of its own (a volume is the job's labels', and of two jobs sharing one the last to
+# end overwrites the other's commit), committed from main only (the nightly, a stable release). The
+# pattern for another release job's cache: a NAMESPACE_CACHE tag release-<...> for its key, the same
+# string as its ccache-restore lane with a volume-max-size, and ccache-save on the volume only. A
+# cached object is the one a clean machine would compile: ccache keys it on the compiler's --version (the
+# NDK app/build.gradle pins), every flag and the preprocessed source, all inside the same image tag.
 # Not routed: their housekeeping jobs (as Check and report), and the nightly's MCP and coverage shards,
 # about 40 jobs of a hosted runner's size, which would take Namespace's vCPU from the merge queue while
 # GitHub's runners, which CI no longer fills, are free
@@ -1085,7 +1097,8 @@ WORKFLOW_JOBS = {
     "nightly": {"nightly-slow": "linux", "nightly-web-threads": "linux", "nightly-parity": "linux",
                 "nightly-windows-engine": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
                 "nightly-export-checks": "linux", "nightly-coverage-editor": "linux"},
-    "build-release": {"release-players-linux": "linux", "release-players-web": "linux", "release-players-android": "linux",
+    "build-release": {"release-players-linux": "linux", "release-players-web": "linux",
+                      **{f"release-players-android-{v}": "linux" for v in ANDROID_RELEASE_VARIANTS},
                       "release-players-windows": "windows", "release-players-apple": "macos",
                       "release-editor-linux": "linux", "release-editor-windows": "windows", "release-editor-macos": "macos",
                       "release-prebuilt": "linux", "release-prebuilt-android": "linux"},

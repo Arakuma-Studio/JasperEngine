@@ -1015,12 +1015,19 @@ class Namespace(unittest.TestCase):
         # the images and Gradle, at most 5.4 GB used before a job (android's, its ccache included, main's
         # runs of 2026-11-28)
         rest_gb = 5.4
-        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        root = HERE.parent.parent
         tags = set(pl.NAMESPACE_CACHE.values()) - {"mcp"}
         covered = set()
-        for block in text.split("uses: ./.github/actions/ccache-restore\n")[1:]:
+        # (the release build's other players restore CI lanes' Actions-cache entries, on no volume)
+        blocks = [(b, False) for b in (root / pl.WORKFLOW).read_text().split("uses: ./.github/actions/ccache-restore\n")[1:]]
+        blocks += [(b, True) for b in (root / ".github/workflows/build-release.yml").read_text().split(
+            "uses: ./.github/actions/ccache-restore\n")[1:]]
+        for block, release in blocks:
             block = block[:block.index("\n      - ")]
             lane = re.search(r"^ +lane: (.+)$", block, re.M).group(1)
+            if release and not lane.startswith("release-"):
+                self.assertNotIn("volume-max-size", block, lane)
+                continue
             prefix = lane.split("${{")[0]
             lanes = {t for t in tags if t == lane or ("${{" in lane and t.startswith(prefix))}
             covered |= lanes
@@ -1078,19 +1085,47 @@ class WorkflowRunners(unittest.TestCase):
             self.assertTrue(all(runs_on[j] == "macos-latest" for j, o in jobs.items() if o == "macos"))
             self.assertEqual(on_namespace(self.runs(workflow, dict(state(), hosted_only=["42"]), attempt=2)[0]), {})
 
-    def test_labels_are_machines_of_listed_shapes_without_a_volume(self):
-        machine = re.compile(r"nscloud-(ubuntu-24\.04-amd64|windows-2022-amd64|macos-tahoe-arm64)-(\d+)x(\d+)")
+    def test_labels_are_machines_of_listed_shapes_without_a_lanes_volume(self):
+        machine = re.compile(r"nscloud-(ubuntu-24\.04-amd64|windows-2022-amd64|macos-tahoe-arm64)-(\d+)x(\d+)(-with-cache)?")
+        ci_tags = {pl.by_job(pl.NAMESPACE_CACHE, job) for job in EVERY_JOB} - {None}
+        own = {}
         for workflow, jobs in pl.WORKFLOW_JOBS.items():
             for job, os_ in jobs.items():
                 # (no overflow runner may take one: a release is built on clean machines)
                 self.assertFalse(any(job in order for _os, order in pl.OVERFLOW.values()), job)
-                label = pl.namespace_labels(job, os_)
-                # no cache volume: a nightly on main would commit its objects into a CI lane's
-                m = machine.fullmatch(label) if isinstance(label, str) else None
-                self.assertTrue(m, (job, label))
-                self.assertEqual(pl.namespace_os(label), os_)
-                self.assertIn(job, pl.NAMESPACE_SHAPES, job)
+                labels = pl.namespace_labels(job, os_)
+                labels = labels if isinstance(labels, list) else [labels]
+                m = machine.fullmatch(labels[0])
+                self.assertTrue(m, (job, labels))
+                self.assertEqual(pl.namespace_os(labels), os_)
+                self.assertTrue(pl.by_job(pl.NAMESPACE_SHAPES, job), job)
                 self.assertIn(f"{m.group(2)}x{m.group(3)}", NAMESPACE_LISTED[os_], job)
+                # never a CI lane's volume: a nightly on main would commit its objects into it. A job with
+                # a volume has one of its own, release-<...> (of two jobs sharing one, the last to end wins)
+                tag = pl.by_job(pl.NAMESPACE_CACHE, job)
+                self.assertEqual(bool(m.group(4)), bool(tag), job)
+                if tag:
+                    self.assertNotIn(tag, ci_tags, job)
+                    self.assertTrue(tag.startswith("release-"), job)
+                    self.assertNotIn(tag, own.values(), job)
+                    own[job] = tag
+                    self.assertIn("nscloud-cache-allow-commit-from-main", labels)
+        self.assertEqual(set(own), {f"release-players-android-{v}" for v in pl.ANDROID_RELEASE_VARIANTS})
+
+    def test_android_release_variants_are_variants_json_and_the_matrix(self):
+        root = HERE.parent.parent
+        names = tuple(v["name"] for v in json.loads((root / "engine/player/variants.json").read_text())["variants"])
+        self.assertEqual(pl.ANDROID_RELEASE_VARIANTS, names)
+        text = (root / ".github/workflows/build-release.yml").read_text()
+        job = text[text.index("\n  players-android:"):text.index("\n  players-windows:")]
+        self.assertIn(f"variant: [{', '.join(names)}]", job)
+        # the development flavour (stable) is the full player: its variant's job alone builds it
+        self.assertIn("PLAYER_FLAVOURS: ${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' "
+                      "|| 'release' }}", job)
+        self.assertIn("name: player-archives-android-${{ matrix.variant }}", job)
+        # every consumer takes every variant's archives
+        self.assertNotIn("name: player-archives-android\n", text)
+        self.assertIn("pattern: player-archives-android-*\n          path: build/player-archives\n          merge-multiple: true", text)
 
     def test_the_workflows_read_every_key_with_their_hosted_fallback(self):
         root = HERE.parent.parent
@@ -1098,6 +1133,12 @@ class WorkflowRunners(unittest.TestCase):
                                            "build-release": (".github/workflows/build-release.yml", "check-inputs")}.items():
             text = (root / path).read_text()
             read = dict(re.findall(r"fromJSON\(needs\." + producer + r"\.outputs\.runs_on\)\['([a-z0-9-]+)'\] \|\| '([a-z-]+)'", text))
+            # a key per matrix entry: format('<prefix>{0}', matrix.<name>) over the matrix's list
+            for prefix, name, hosted in re.findall(r"fromJSON\(needs\." + producer + r"\.outputs\.runs_on\)\[format\('([a-z0-9-]+)\{0\}', "
+                                                   r"matrix\.([a-z]+)\)\] \|\| '([a-z-]+)'", text):
+                job = text[text.index(f"format('{prefix}{{0}}'"):]
+                values = re.search(r"^ +" + name + r": \[(.+)\]$", job, re.M).group(1)
+                read.update({prefix + v.strip(): hosted for v in values.split(",")})
             self.assertEqual(read, {job: pl.HOSTED[os_] for job, os_ in pl.WORKFLOW_JOBS[workflow].items()}, workflow)
             self.assertIn(f"uses: ./.github/actions/runners\n        id: runners\n        with:\n          workflow: {workflow}\n"
                           "          namespace: ${{ vars.NAMESPACE_RUNNERS }}", text)

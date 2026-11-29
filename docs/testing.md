@@ -1435,10 +1435,11 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
   | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
   | Windows D3D11, Vulkan | | 0.35 each (cold, same run) | 0.4G | 0.55G | |
+  | Android release player, per variant (`release-android-<variant>`) | 2,859 (lite2d, 3 ABIs, full debug information) | 1.42 (lite2d, cold; 1.16 at level 9); the full variant about twice (inferred from its build time) | 5G (saves no entry) | 5G | 99.9 % (lite2d) |
 
   A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
   build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
-  (smoke's) and that come to 12.4 of its 20 GB. An advisory run on `main` commits its lane's volume too,
+  (the Android release player's) and that come to 15.4 of its 20 GB. An advisory run on `main` commits its lane's volume too,
   trimmed to its working set but not cut (it saves nothing), and the commit that ends last wins.
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
@@ -1791,9 +1792,13 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
 - **The nightly and the release build**: their long jobs are routed the same way, by
   `tools/ci/plan_lanes.py runners` (`WORKFLOW_JOBS`, through `.github/actions/runners` in `nightly.yml`'s
   `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own, so
-  no overflow runner takes one, and they have no cache volume: they restore the Actions cache and commit
-  nothing. Their Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The
-  nightly's MCP and coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
+  no overflow runner takes one, and they have no CI lane's cache volume: they restore the Actions cache
+  and commit nothing. The Android release players are one job per release variant (`players-android`,
+  `ANDROID_RELEASE_VARIANTS`), each with a key and a cache volume of its own
+  (`jasperengine-release-android-<variant>`) for its ccache, committed from `main` only (the nightly, a
+  stable release); on GitHub's runners they build cold and save no Actions-cache entry. Their Linux and
+  Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and coverage
+  shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
   volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
   Namespace forks it for each job and commits it only from `main`'s jobs
