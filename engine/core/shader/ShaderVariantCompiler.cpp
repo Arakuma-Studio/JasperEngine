@@ -815,6 +815,12 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         args.frag_file = "cavity.frag";
         if (properties & shaderPropertyBit(0)) args.defines.push_back({"CAVITY_SCREEN", "1"});   // 'Scr'
         if (properties & shaderPropertyBit(1)) args.defines.push_back({"CAVITY_WORLD", "1"});    // 'Wld'
+    }else if (shaderType == ShaderType::BACKGROUND){
+        // at the far plane: a LESS_EQUAL test passes where nothing was drawn
+        args.vert_file = "fullscreen.vert";
+        args.frag_file = "background.frag";
+        args.defines.push_back({"FULLSCREEN_AT_FAR", "1"});
+        args.defines.push_back({"USE_POST_COLOR", "1"});
     }else if (shaderType == ShaderType::PASS_PREVIEW){
         args.vert_file = "fullscreen.vert";
         args.frag_file = "pass_preview.frag";

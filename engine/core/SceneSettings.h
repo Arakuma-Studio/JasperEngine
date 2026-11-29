@@ -222,8 +222,8 @@ namespace jasperengine{
         Vector3 gain = Vector3(1.0f, 1.0f, 1.0f);
         AssetRef lutTexture;
         float lutContribution = 1.0f;
-        // what a .cube LUT's input is (AUTO: from its title and input range); a PNG strip is
-        // always display colour
+        // what the LUT's input is (AUTO: a .cube's from its title and input range, a PNG strip's
+        // sRGB display colour; any other value holds for both)
         LutInputEncoding lutInputEncoding = LutInputEncoding::AUTO;
         // size of the engine's colour LUT (16 or 32 per side): 16 is lighter on low-end GPUs and
         // bands under strong grades

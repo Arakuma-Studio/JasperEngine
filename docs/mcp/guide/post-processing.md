@@ -20,6 +20,12 @@ its tier, not on its maths:
 | T2, the chain | bloom, blur, halation | small passes from a quarter of the resolution plus the uber pass that composites them: bloom **7** (about 0.17 of a screen), blur **1 + 2 x ceil(`blur_radius`)** (3 at radius 1, 5 to radius 2, 7 above), halation **0** with bloom on (it reads bloom's 1/4 and 1/8 levels) or **2** without (a threshold prefilter to 1/4 and one level to 1/8, about 0.08 of a screen) |
 | T3, custom passes | `post_process` passes (library `@shader postprocess` shaders or your forks) | **1 pass each** at the scene's resolution times the pass's `scale` squared, before the uber pass. Without the uber pass an exported game ends the chain with a blit to the screen (with fixed resolution, a copy after a last pass below full size) |
 
+The scene's `background_color` is a display colour (sRGB, shown as picked): exposure and tone
+mapping never change it, the grade, vignette and dither do, on every tier, so the vignette darkens
+the background as it darkens the meshes. To match a lit floor to the background, set the background
+to the floor's rendered colour before the grade. With T0 alone and the vignette or dither on, the
+background pixels no mesh or sky covers take **1 draw** at the far plane (none with a sky).
+
 MSAA (`msaa_samples` 2 or 4) is part of the scene pass: the samples resolve at its end (in tile
 memory on tile-based GPUs) into the offscreen target the effects read. In an exported game with
 nothing else offscreen (no uber pass, custom pass or fixed resolution) the scene resolves into a

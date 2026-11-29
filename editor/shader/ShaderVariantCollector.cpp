@@ -1700,6 +1700,23 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                 keys.insert(ShaderPool::getShaderKey(ShaderType::CAVITY, ShaderPool::getCavityProperties(candidate != CavityType::WORLD, candidate != CavityType::SCREEN)));
         }
     }
+    // #78: the background's vignette and dither under the in-shader colour: the scene's at this
+    // tier, or any tier when a script may switch effects (the uber pass's would take them over or
+    // leave them); a script naming the switches (none: all, as plausibleUberFeatures) may turn
+    // them on
+    {
+        const PostProcessingSettings& post = scene->getPostProcessing();
+        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(post);
+        const bool vignetteOrDither = (post.vignetteEnabled && post.vignetteIntensity > 0.0f) || post.ditherEnabled;
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        const bool scriptsSwitchBackground = scriptsSetPostProcessing && (!namesEffect || scriptsName("vignetteEnabled") ||
+                                                                          scriptsName("ditherEnabled"));
+        if ((vignetteOrDither && ((tiers.tailColor && tiers.tailGrade) || scriptsSetPostProcessing)) || scriptsSwitchBackground)
+            keys.insert(ShaderPool::getShaderKey(ShaderType::BACKGROUND, 0));
+    }
     if (scene->isSSREnabled()){
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR_BLUR, 0));

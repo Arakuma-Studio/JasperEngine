@@ -1201,6 +1201,7 @@ void RenderSystem::destroy(){
     // S57's passes, targets and lists, before the views go
     releaseLightingFeatures(true);
     destroyCavity();
+    destroyBackground();
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
     destroySSAO();
@@ -12451,6 +12452,91 @@ bool RenderSystem::drawCavity(const CameraComponent& camera, PipelineType colorP
     return true;
 }
 
+//-----Background (issue #78)-----
+
+Vector4 RenderSystem::backgroundClearColor(bool graded){
+    const Vector4 background = scene->getBackgroundColor();
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    if (!graded || !PostColorLut::hasGrade(settings, postLut.get()))
+        return background;
+    // a display colour (the engine's encoding, pow 1/2.2) graded as the uber pass grades the
+    // frame: the display stage alone, no exposure or curve
+    auto toLinear = [](float v){ return std::pow(std::clamp(v, 0.0f, 1.0f), 2.2f); };
+    const Vector3 graded3 = PostColorLut::grade(settings, postLut.get(), Vector3(toLinear(background.x), toLinear(background.y), toLinear(background.z)));
+    return Vector4(graded3.x, graded3.y, graded3.z, background.w);
+}
+
+bool RenderSystem::backgroundDrawNeeded() const{
+    if (!postTiers.tailColor || !postTiers.tailGrade)
+        return false;
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    return (settings.vignetteEnabled && settings.vignetteIntensity > 0.0f) || settings.ditherEnabled;
+}
+
+void RenderSystem::updateBackground(){
+    // off: no program and no draw (a disabled effect costs nothing)
+    if (!backgroundDrawNeeded() || !Engine::isViewLoaded()){
+        if (backgroundShader)
+            destroyBackground();
+        return;
+    }
+    if (backgroundLoaded)
+        return;
+    // asked again each update until created (the runtime compiler builds it in the background)
+    std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BACKGROUND, 0);
+    if (!shader || !shader->isCreated())
+        return;
+    backgroundShader = shader;
+    backgroundRender.beginLoad(PrimitiveType::TRIANGLES);
+    backgroundRender.setShader(backgroundShader.get());
+    ShaderData& data = backgroundShader.get()->shaderData;
+    backgroundSlotParams = data.getUniformBlockIndexByName("u_fs_background");
+    backgroundSlotPostColor = data.getUniformBlockIndexByName("u_fs_postColor");
+    backgroundSlotLut = data.getTextureIndexByName("u_postColorLut");
+    // drawn into whatever target the colour pass has (MSAA included): pipelines by its format
+    // (drawBackground); a pass of the frame, created at once (spec S32 §6.4)
+    backgroundRender.setImmediatePipelines(true);
+    backgroundLoaded = backgroundSlotParams != -1 && backgroundSlotPostColor != -1 &&
+                       backgroundRender.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE);
+    if (!backgroundLoaded){
+        backgroundRender.destroy();
+        backgroundShader.reset();
+        ShaderPool::remove(ShaderType::BACKGROUND, 0);
+    }
+}
+
+void RenderSystem::destroyBackground(){
+    if (backgroundLoaded)
+        backgroundRender.destroy();
+    backgroundLoaded = false;
+    if (backgroundShader){
+        backgroundShader.reset();
+        ShaderPool::remove(ShaderType::BACKGROUND, 0);
+    }
+    backgroundSlotParams = -1;
+    backgroundSlotPostColor = -1;
+    backgroundSlotLut = std::pair<int, int>(-1, -1);
+}
+
+bool RenderSystem::drawBackground(PipelineType colorPip, int passMsaa, const Vector4& clear, bool depthTest){
+    if (!backgroundLoaded)
+        return false;
+    PipelineState state;
+    state.target = targetFormatFor(colorPip, passMsaa);
+    state.blend = BlendMode::NONE;
+    state.depthCompare = depthTest ? CompareFunc::LESS_EQUAL : CompareFunc::ALWAYS;
+    state.depthWrite = false;
+    if (!backgroundRender.beginDraw(state))
+        return false;
+    fs_background.color = clear;
+    backgroundRender.applyUniformBlock(backgroundSlotParams, sizeof(fs_background_t), &fs_background);
+    backgroundRender.applyUniformBlock(backgroundSlotPostColor, sizeof(post_color_t), &passPostColors[POST_BLEND_OWN]);
+    if (backgroundSlotLut.first != -1)
+        backgroundRender.addTexture(backgroundSlotLut, ShaderStageType::FRAGMENT, currentPostColorLut());
+    backgroundRender.draw(0, 3, 1);
+    return true;
+}
+
 void RenderSystem::gatherPassWaters(const std::vector<TransparentRenderData>& queue, std::vector<WaterLayer>& waters) const{
     waters.clear();
     if (waterMeshes.empty())
@@ -19166,6 +19252,8 @@ void RenderSystem::update(double dt){
     applyPostProcessing();
     // S100: Cavity's depth programs and its draw follow the scene's settings
     updateCavity();
+    // #78: the background's vignette and dither under the in-shader colour
+    updateBackground();
 
     // the points, lines and sky of a colour bit switch reload once their new variants are built
     if (postColorReloadPending && postColorVariantsReady()){
@@ -20788,15 +20876,27 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         pixelPerfectBars = renderPixelPerfectBars(*mainPixelDrive, viewRect);
     }
 
+    // the background colour is a display colour, which the grade, the vignette and the dither
+    // reach on every tier (#78): the uber pass gives them to it with the frame; the in-shader
+    // tier (the pass's own post-processing colour, as passPostColorActive below) grades the clear
+    // here and draws the vignette and dither over the pixels nothing covers (drawBackground)
+    const bool backgroundTail = postTiers.tailColor && postTiers.tailGrade && isMainCamera && (isBaseLayer() || pass.renderToTexture) &&
+        rv().postProcessing && postTailLut.isCreated();
+    bool backgroundDraw = false;
+    Vector4 backgroundClear;
     if (pixelPerfectBars){
         camera.render.setLoadActionLoad();
     }else if (isBaseLayer() || pass.renderToTexture){
-        Vector4 clear = scene->getBackgroundColor();
+        Vector4 clear = backgroundClearColor(backgroundTail);
+        backgroundDraw = backgroundTail && backgroundLoaded && !ssrStore && !videoFarPlanes;
 #ifdef JASPERENGINE_EDITOR
         // the Overdraw Draw Mode's layers add up from black
-        if (isMainCamera && rv().drawMode == ViewDrawMode::OVERDRAW)
+        if (isMainCamera && rv().drawMode == ViewDrawMode::OVERDRAW){
             clear = Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+            backgroundDraw = false;
+        }
 #endif
+        backgroundClear = clear;
         if (ssrStore){
             const Vector3 code = ssrStoredClearColor(Vector3(clear.x, clear.y, clear.z));
             clear = Vector4(code.x, code.y, code.z, clear.w);
@@ -21195,6 +21295,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (skyDrawn && !skyAfterOpaques){
         drawPassSky();
     }
+    // the background's vignette and dither (#78): at the far plane after the opaque queue, where
+    // the pass has depth; first otherwise. A sky covers the background
+    backgroundDraw = backgroundDraw && !skyDrawn;
+    const bool backgroundAtFar = distanceSort && camera.depthTest;
+    if (backgroundDraw && !backgroundAtFar)
+        drawBackground(colorPip, passMsaa, backgroundClear, false);
 
     //---------Video Players on this camera's planes----------
     if (videoFarPlanes){
@@ -21240,6 +21346,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // (the opaque runs Dynamic Batching holds draw first, under the sky's depth test)
             flushHeldBatchDraws();
             drawPassSky();
+        }
+        if (backgroundDraw && backgroundAtFar){
+            flushHeldBatchDraws();
+            drawBackground(colorPip, passMsaa, backgroundClear, true);
         }
         // SSR over the opaque queue and the sky (ssrInPass): the march between two halves of the
         // pass, the composite the first draw of the second, over every pixel of ssrPassTarget

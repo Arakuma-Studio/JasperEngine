@@ -224,6 +224,10 @@ bool ShaderPool::parseShaderTypeToken(const std::string& typeToken, ShaderType& 
         shaderType = ShaderType::CAVITY;
         return true;
     }
+    if (typeToken == "background") {
+        shaderType = ShaderType::BACKGROUND;
+        return true;
+    }
 
     return false;
 }
@@ -654,6 +658,7 @@ std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase)
         case ShaderType::TITLE_GLINT_SPRITE: return lowerCase ? "titleglintsprite" : "Title Glint Sprite";
         case ShaderType::TITLE_GLINT: return lowerCase ? "titleglint" : "Title Glint";
         case ShaderType::CAVITY: return lowerCase ? "cavity" : "Cavity";
+        case ShaderType::BACKGROUND: return lowerCase ? "background" : "Background";
         default:                 return lowerCase ? "unknown": "Unknown";
     }
 }

@@ -349,6 +349,11 @@ namespace jasperengine{
 		Vector4 fog;          // x type (< 0: none), y density, z start, w end
 	} fs_cavity_t;
 
+	// u_fs_background of background.frag (issue #78)
+	typedef struct fs_background_t {
+		Vector4 color;        // rgb the graded display colour, a the clear's alpha
+	} fs_background_t;
+
 	typedef struct fs_ssao_blur_t {
 		Vector4 texelSize; // 1.0/textureSize in .xy
 	} fs_ssao_blur_t;
@@ -2159,6 +2164,15 @@ namespace jasperengine{
 		std::pair<int, int> cavityNormalSlot = {-1, -1};
 		std::pair<int, int> cavityNormalFineSlot = {-1, -1};
 		fs_cavity_t fs_cavity;
+		// the background's post-processing colour (#78; RenderSystem.cpp, "Background"): the
+		// vignette and dither of the in-shader tier over the background, one draw at the far plane
+		std::shared_ptr<ShaderRender> backgroundShader;
+		ObjectRender backgroundRender;
+		bool backgroundLoaded = false;       // backgroundRender holds backgroundShader's draw
+		int backgroundSlotParams = -1;
+		int backgroundSlotPostColor = -1;
+		std::pair<int, int> backgroundSlotLut = {-1, -1};
+		fs_background_t fs_background;
 		// the camera pass's depth pre-passes write Cavity's normals (their targets have the second
 		// attachment), and the depth and normals the last of them drew (null: none this pass)
 		bool passPrepassNormals = false;
@@ -3652,6 +3666,20 @@ namespace jasperengine{
 		                TextureRender* normalsFine, bool gbufferNormals, unsigned int width, unsigned int height, bool flipped);
 		// the normals pre-pass targets of a view go (Cavity off for it)
 		void releaseCavityTargets(RenderView& view);
+
+		// Background (#78): the scene's background colour is a display colour, which the grade,
+		// the vignette and the dither reach on every tier (the uber pass's do; the in-shader
+		// tier grades the clear on the CPU and draws its vignette and dither over it)
+		// the clear colour of a colour pass: graded when the pass has the in-shader grade
+		Vector4 backgroundClearColor(bool graded);
+		// whether the in-shader tier needs the draw (vignette or dither on)
+		bool backgroundDrawNeeded() const;
+		// per update: its program follows backgroundDrawNeeded
+		void updateBackground();
+		void destroyBackground();
+		// the draw over the pixels nothing covered: at the far plane under a LESS_EQUAL test when
+		// the pass has depth, else first; false when it drew nothing
+		bool drawBackground(PipelineType colorPip, int passMsaa, const Vector4& clear, bool depthTest);
 
 		// scene inputs (phase 3)
 		// records what a loaded mesh or points component reads of the scene (0: nothing)
