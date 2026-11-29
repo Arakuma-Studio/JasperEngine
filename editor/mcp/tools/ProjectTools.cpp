@@ -1617,8 +1617,8 @@ void registerProjectTools(McpRegistry& registry) {
         tool.name = "edit_build_scenes";
         tool.title = "Edit Scenes in Build";
         tool.description =
-            "Edit Scenes in Build (index 0 = start scene). add: also a .scene path not in the project yet. remove: "
-            "off the list, file kept; an open scene stays open. Not undoable.";
+            "Scenes in Build (index 0 = start scene). add: also a .scene path not in the project. remove: off the "
+            "list, file kept, an open scene stays open. Not undoable.";
         tool.inputSchema = object({
             {"action", withDefault(stringEnum("", {"list", "add", "remove", "move", "set_start"}), "list")},
             {"scene", sceneRef("Required unless list.")},

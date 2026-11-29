@@ -232,7 +232,8 @@ async def test_open_unlisted_scene_stays_out():
 
             listed = await ed.call("edit_build_scenes")
             ed.check("Extra" not in build_list_names(listed), f"not in the build: {listed}")
-            ed.check_eq(open_list_names(listed), ["Extra"], f"listed as open, not in the build: {listed}")
+            # remove left both open, out of the build (#602)
+            ed.check_eq(open_list_names(listed), ["Extra", "Other"], f"listed as open, not in the build: {listed}")
             ed.check("not in the build" in (await ed.call_raw("edit_build_scenes", {})).text, "the text says so")
             info = await ed.call("get_build_info")
             ed.check("Extra" not in [s["name"] for s in info["scenes"]], f"no build has it: {info['scenes']}")

@@ -2279,8 +2279,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "list_scenes";
         tool.title = "List Scenes";
         tool.description =
-            "Project scenes and open Prefab Mode stages: id, name, path (\"\" = unsaved), type, opened, modified, "
-            "selected, start_scene, entity_count, main_camera, child_scenes; selected_scene_id.";
+            "Project scenes (open, closed, untitled) and open Prefab Mode stages.";
         tool.inputSchema = object({});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -2292,16 +2291,16 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "create_scene";
         tool.title = "Create Scene";
         tool.description =
-            "File > New Scene (3D: with sun and sky); adds it to the project and selects it. With path it is saved "
-            "at once, else untitled until save_scene with path.";
+            "File > New Scene (3D: sun and sky), selected. With path saved at once, else untitled until save_scene "
+            "path.";
         tool.inputSchema = object({
-            {"name", string("Default: the file name or \"New Scene\".")},
+            {"name", string("Default: file name or New Scene.")},
             {"type", withDefault(stringEnum("", {"3D", "2D", "UI"}), "3D")},
-            {"path", assetPath(".scene path (extension optional).")},
-            {"close_previous", withDefault(boolean(""), false)},
+            {"path", assetPath(".scene path.")},
+            {"close_previous", boolean("")},
             {"unsaved", unsavedSchema()},
-            {"in_build", boolean("In Scenes in Build. Default: true (overwrite: as before).")},
-            {"overwrite", boolean("Replace the .scene at path; its GUID and id stay.")}
+            {"in_build", boolean("")},
+            {"overwrite", boolean("Replace it; GUID and id stay.")}
         });
         tool.allowedWhilePlaying = false;
         tool.handler = createSceneTool;
@@ -2353,13 +2352,13 @@ void registerSceneTools(McpRegistry& registry) {
         tool.title = "Save Scene";
         tool.description =
             "Save a scene and its modified child scenes. Untitled scenes need path; path on a saved scene = Save As. "
-            "all=true: every modified scene (untitled skipped). A prefab stage id saves its prefab. Fails with "
+            "all: every modified scene (untitled skipped). A prefab stage id saves its prefab. Fails with "
             "degraded_document if data would be lost (get_load_report).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"path", assetPath(".scene path.")},
             {"all", withDefault(boolean(""), false)},
-            {"migrated", withDefault(boolean("With all: also every scene and prefab file read in an older format."), false)},
+            {"migrated", boolean("all: also files in an older format.")},
             {"allow_data_loss", boolean("")}
         });
         tool.allowedWhilePlaying = false;
@@ -2420,8 +2419,8 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "delete_scene";
         tool.title = "Delete Scene";
         tool.description =
-            "Remove a saved, unmodified scene from the project (undo scope=project); delete_file=true also moves the "
-            "file to .trash. Not the last scene.";
+            "Remove a saved, unmodified scene from the project (undo scope=project); delete_file also moves its file "
+            "to .trash. Not the last scene.";
         tool.inputSchema = object({
             {"scene", sceneRef("")},
             {"delete_file", withDefault(boolean(""), false)}

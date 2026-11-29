@@ -8800,7 +8800,7 @@ CASES = [
         "what_happened": "#520/#59 (JasperArcade port E145, ENGINE_GAPS S-55): to start a scene over, the agent ran delete_scene then "
                          "create_scene at the same path; create_scene refused the kept file with no way out, and after "
                          "delete_file the recreated file had a new GUID, so project.yaml and every reference to it changed.",
-        "text_at_issue": "create_scene's overwrite parameter ('Replace the .scene at path; its GUID and id stay.') and its refusal "
+        "text_at_issue": "create_scene's overwrite parameter ('Replace it; GUID and id stay.') and its refusal "
                          "of an existing file naming overwrite",
         "source": "PORT docs/port/ENGINE_LIMITATIONS.md E145; issues 520, 59",
         "prompt": "Regenerate scenes/F.scene from scratch: I want it to be a brand-new empty 3D scene at the same path (the build "
@@ -8827,7 +8827,7 @@ CASES = [
         "kind": "bad",
         "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
                          "list, so they shipped in the APK until removed one by one before each build.",
-        "text_at_issue": "create_scene's in_build parameter ('In Scenes in Build. Default: true (overwrite: as before).')",
+        "text_at_issue": "create_scene's in_build parameter",
         "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
         "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
                   "must never be part of the game build.",
@@ -8854,7 +8854,7 @@ CASES = [
         "what_happened": "#602 (SPLASH WS47): edit_build_scenes remove took the scene out of the editor too (and refused it with "
                          "unsaved changes), so agents saved or discarded work first. Now remove only clears the build entry and an "
                          "open scene stays open with its changes.",
-        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept; an open scene stays open'",
+        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept, an open scene stays open'",
         "source": "SPLASH ENGINE-GAPS.md WS47; issue 602",
         "prompt": "Take Test (scenes/Test.scene) out of the shipping build list. I'm still editing it and haven't decided about "
                   "my latest changes in it, so don't save or discard them.",
@@ -8885,8 +8885,7 @@ CASES = [
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
                          "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])' and quat()'s "
-                         "'[x,y,z,w]; a .scene file stores [w,x,y,z].'",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
         "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
                   "it in the file). Give the Player exactly that rotation.",
@@ -8908,7 +8907,7 @@ CASES = [
         "what_happened": "#516 (JasperArcade port E141): after an engine update the scenes and prefabs were migrated in memory but "
                          "not marked modified, so save_scene all wrote nothing; the agent opened and saved each scene and each "
                          "prefab in Prefab Mode by hand.",
-        "text_at_issue": "save_scene's migrated parameter ('With all: also every scene and prefab file read in an older format.')",
+        "text_at_issue": "save_scene's migrated parameter ('all: also files in an older format.')",
         "source": "PORT docs/port/ENGINE_LIMITATIONS.md E141; issue 516",
         "prompt": "This project was last saved by an older engine version. Rewrite every scene and prefab file on disk in the "
                   "current file format; nothing else should change.",
