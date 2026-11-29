@@ -178,7 +178,8 @@ navigation meshes. The build finds what the project reaches:
   build already cooks (moving, spawning prefabs, playing sounds and animations, physics, the
   light capacity, shadow and lit quality are all cooked);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
-  `require` of a computed name), or C++ scripts: every module.
+  `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
+  its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
 video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and

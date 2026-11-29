@@ -525,7 +525,19 @@ namespace {
                 if (!literal) escape("require with a computed name", where);
                 return;
             }
-            if (ModuleUsageDetector::dynamicAccessNames().count(name)) escape(name, where);
+            if (!ModuleUsageDetector::dynamicAccessNames().count(name)) return;
+            // a name declared or keyed is no access: `local load`, `local function load(`,
+            // `function load(`, a table field `{ load = true }` or `, debug = 1` (`=`, not `==`).
+            // Its later uses are still scanned: a local named like a loader is taken as the loader
+            auto is = [&](size_t at, LuaToken::Kind kind, const char* text) {
+                return at < tokens.size() && tokens[at].kind == kind && tokens[at].text == text;
+            };
+            const size_t before = i - 1;   // (wraps past the end for the first token: no match)
+            if (is(before, LuaToken::Name, "local")) return;
+            if (is(before, LuaToken::Name, "function") && is(i + 1, LuaToken::Other, "(")) return;
+            const bool keyed = is(before, LuaToken::Other, "{") || is(before, LuaToken::Other, ",") || is(before, LuaToken::Other, ";");
+            if (keyed && is(i + 1, LuaToken::Other, "=") && !is(i + 2, LuaToken::Other, "=")) return;
+            escape(name, where);
         }
 
         void scanDocument(const ModuleSource& document) {
