@@ -1155,7 +1155,8 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "linux-clang": "8x16", "prebuilt-enginelib-linux": "8x16",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
                     # the nightly's and the release build's (WORKFLOW_JOBS): the same caps
-                    "nightly-": "8x16", "nightly-ios": "8x14",
+                    "nightly-": "8x16", "nightly-ios": "8x14", "nightly-prebuilt-enginelib-macos": "8x14",
+                    "nightly-prebuilt-enginelib-ios": "8x14",
                     "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
@@ -1190,7 +1191,13 @@ WORKFLOW_JOBS = {
                 "nightly-unity-core-tests": "linux", "nightly-unity-editor-tests": "linux", "nightly-smoke": "linux",
                 "nightly-web-threads": "linux", "nightly-parity": "linux", "nightly-windows-engine-d3d11": "windows",
                 "nightly-windows-engine-vulkan": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
-                "nightly-export-checks": "linux", "nightly-coverage-editor": "linux"},
+                "nightly-export-checks": "linux", "nightly-coverage-editor": "linux",
+                # the engine library archives' jobs (S102 AC3-AC6, S103 AC1, AC2, AC4, AC7), after the release
+                "nightly-prebuilt-enginelib-linux": "linux", "nightly-enginelib-linux-toolchain": "linux",
+                "nightly-prebuilt-enginelib-windows": "windows", "nightly-prebuilt-enginelib-macos": "macos",
+                "nightly-prebuilt-enginelib-ios": "macos", "nightly-prebuilt-enginelib-web": "linux",
+                "nightly-prebuilt-enginelib-android": "linux", "nightly-android-compile": "linux",
+                "nightly-android-template": "linux"},
     "build-release": {"release-players-linux": "linux", "release-players-web": "linux", "release-players-android": "linux",
                       "release-players-windows": "windows", "release-players-apple": "macos",
                       "release-editor-linux": "linux", "release-editor-windows": "windows", "release-editor-macos": "macos",
@@ -1208,7 +1215,10 @@ NIGHTLY_CI_CACHE = {"nightly-asan-gpu-slow": "asan-core", "nightly-mcp-editor": 
 # entries, about 11 GB together, they would crowd CI's, about 10 GB, out of the repository's 20 GB)
 NIGHTLY_OWN_CACHE = ("nightly-htmlui-vulkan", "nightly-htmlui-asan", "nightly-tsan", "nightly-texture-formats-vulkan",
                      "nightly-unity", "nightly-unity-core-tests", "nightly-unity-editor-tests", "nightly-web-threads",
-                     "nightly-export-checks", "nightly-coverage-editor")
+                     "nightly-export-checks", "nightly-coverage-editor",
+                     # AC6's shared-tree builds of a C++ game, per platform (the engine compiled once a night)
+                     "nightly-prebuilt-enginelib-linux", "nightly-prebuilt-enginelib-windows", "nightly-prebuilt-enginelib-macos",
+                     "nightly-prebuilt-enginelib-web", "nightly-prebuilt-enginelib-android")
 
 
 def by_job(table: dict, job: str):

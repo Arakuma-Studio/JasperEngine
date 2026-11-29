@@ -353,13 +353,12 @@ class Build:
 
     def env(self) -> dict:
         env = dict(os.environ)
-        env.update(XDG_CACHE_HOME=str(self.home / "cache"), XDG_DATA_HOME=str(self.home / "data"), CMAKE_GENERATOR="Ninja",
-                   JASPER_ENGINE_LIBS_DIR=str(self.ns.libs))
+        env.update(XDG_CACHE_HOME=str(self.home / "cache"), XDG_DATA_HOME=str(self.ns.data_home or self.home / "data"),
+                   CMAKE_GENERATOR="Ninja", JASPER_ENGINE_LIBS_DIR=str(self.ns.libs))
         if self.ns.platform == "windows":
             env["LOCALAPPDATA"] = str(self.home / "localappdata")
         if shutil.which("ccache"):
             env.update(CMAKE_C_COMPILER_LAUNCHER="ccache", CMAKE_CXX_COMPILER_LAUNCHER="ccache")
-        env.pop("EMSDK", None)
         return env
 
     def build(self) -> subprocess.CompletedProcess:
@@ -378,6 +377,14 @@ class Build:
                           f"{self.result.stdout[-3000:]}")
         print(f"ok: {self.mode} build in {self.result.seconds:.0f} s: engine_library: {said[0]}")
         return self.result
+
+    def load(self) -> None:
+        """--run-only: the result of an earlier invocation's build (its build.log)."""
+        log = self.root / "build.log"
+        if not log.is_file():
+            raise Failure(f"{self.mode}: no build at {self.root} (--run-only runs what an earlier invocation built)")
+        text = log.read_text(errors="replace")
+        self.result = subprocess.CompletedProcess([], 0, stdout=text, stderr="")
 
     def executable(self) -> Path:
         found = keyed(self.result, "executable")
@@ -450,6 +457,28 @@ def run_game(build: Build) -> Path | None:
     return shot if shot.is_file() else None
 
 
+def compare_frames(frame: Path | None, local_frame: Path | None) -> None:
+    if frame and local_frame:
+        same, fraction = pngdiff.compare(pngdiff.load(frame), pngdiff.load(local_frame), FRAME_TOLERANCE, FRAME_FRACTION)[:2]
+        if not same:
+            raise Failure(f"AC6: the prebuilt frame is not the shared tree's: {fraction:.4%} of the pixels differ "
+                          f"(at most {FRAME_FRACTION:.1%} may, by over {FRAME_TOLERANCE})")
+        print(f"ok: the prebuilt and the shared-tree games draw the same frame ({fraction:.4%} of the pixels differ)")
+
+
+def run_only(ns) -> int:
+    builds = [Build(ns, mode) for mode in ("prebuilt", "local") if (ns.out / mode / "build.log").is_file()]
+    if not builds or builds[0].mode != "prebuilt":
+        raise Failure(f"no prebuilt build under {ns.out} to run")
+    for b in builds:
+        b.load()
+    frames = [run_game(b) for b in builds]
+    if len(frames) == 2:
+        compare_frames(*frames)
+    print(f"enginelib_link: {ns.platform}: every run passed")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--platform", required=True, choices=PLATFORMS)
@@ -460,6 +489,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--project", type=Path, default=REPO / "tools/fixtures/prefab-runtime")
     ap.add_argument("--compare-local", action="store_true", help="AC6: also the shared-tree build, compared")
     ap.add_argument("--no-run", action="store_true", help="build and check the units only")
+    ap.add_argument("--run-only", action="store_true", help="run (and compare the frames of) what an earlier --no-run "
+                    "invocation built, e.g. Android's emulator check outside the image that built it")
+    ap.add_argument("--units-of", type=Path, help="only AC3's unit check, of the Ninja logs under this directory (a build "
+                    "another script made, e.g. tools/ci/android_compile.sh's)")
+    ap.add_argument("--data-home", type=Path, help="the editor's user data (XDG_DATA_HOME) for every build: where the "
+                    "toolchains it installed are (default: each build's own, empty)")
     ap.add_argument("--out", type=Path, default=REPO / "build/enginelib-link")
     ns = ap.parse_args(argv)
     ns.backend = ns.backend or DEFAULT_BACKEND[ns.platform]
@@ -467,14 +502,25 @@ def main(argv: list[str]) -> int:
     ns.out = ns.out.resolve()
     ns.libs = ns.out / "engine-libs"
     ns.project = ns.project.resolve()
-    if not ns.editor.is_file():
+    ns.data_home = ns.data_home.resolve() if ns.data_home else None
+    if ns.run_only and ns.no_run:
+        print("enginelib_link: --run-only and --no-run exclude each other", file=sys.stderr)
+        return 2
+    if not ns.editor.is_file() and not ns.run_only and not ns.units_of:
         print(f"enginelib_link: no editor at {ns.editor}", file=sys.stderr)
         return 2
     try:
+        if ns.run_only:
+            return run_only(ns)
         infos = enginelib_fetch.extract(sorted(ns.archives.glob(f"jasperengine-enginelib-{ns.platform}-*.zip")), ns.libs)
         if not infos:
             raise Failure(f"no jasperengine-enginelib-{ns.platform}-*.zip in {ns.archives}")
         print(f"ok: {len(infos)} archive(s) unpacked into {ns.libs}: {', '.join(i['id'] for i in infos)}")
+        if ns.units_of:
+            other = Build(ns, "prebuilt")
+            other.root = ns.units_of.resolve()
+            check_units(other, infos)
+            return 0
         prebuilt = Build(ns, "prebuilt")
         prebuilt.build()
         if ns.platform == "ios":
@@ -487,11 +533,7 @@ def main(argv: list[str]) -> int:
             if ns.platform == "ios":
                 run([REPO / "tools/ci/enginelib_ios.sh", "build", local.root / "game-out", local.root / "xcodebuild.log"], timeout=3600)
             local_frame = None if ns.no_run else run_game(local)
-            if frame and local_frame:
-                same, why = pngdiff.compare(pngdiff.load(frame), pngdiff.load(local_frame), FRAME_TOLERANCE, FRAME_FRACTION)[:2]
-                if not same:
-                    raise Failure(f"AC6: the prebuilt frame is not the shared tree's: {why}")
-                print("ok: the prebuilt and the shared-tree games draw the same frame (tolerance 8, fraction 0.002)")
+            compare_frames(frame, local_frame)
             if ns.platform in ("linux", "windows", "macos", "web", "android"):
                 a, b = (binary_facts(enginelib_fetch.game_binary(x.root / "game-out", ns.platform)) for x in (prebuilt, local))
                 problems = compare(a, b)

@@ -22,7 +22,8 @@ ROOT = HERE.parents[1]
 SCRIPT = HERE / "xcode_pin.sh"
 PIN = "DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer"
 # what makes a job an Apple build of a player, an archive or an AC3 game
-APPLE_BUILD = re.compile(r"tools/ci/players-apple\.sh|enginelib_link\.py[^\n]*--platform (macos|ios)|enginelib_ios\.sh")
+APPLE_BUILD = re.compile(r"tools/ci/players-apple\.sh|enginelib_link\.py[^\n]*--platform (macos|ios)|enginelib_ios\.sh|"
+                         r"enginelib_apple\.sh (macos|ios)")
 # AC5: a newer Xcode than the floor links the archives (it must not pin)
 NEWER_XCODE_JOBS = ("enginelib-floors-macos",)
 
@@ -81,7 +82,8 @@ class Workflows(unittest.TestCase):
                 check = block.find("run: tools/ci/xcode_pin.sh")
                 self.assertGreater(check, 0, f"{workflow}: {name} does not check the pinned Xcode")
                 self.assertLess(check, build.start(), f"{workflow}: {name} checks the Xcode after it builds")
-        self.assertIn("build-release.yml:players-apple", seen)
+        self.assertLessEqual({"build-release.yml:players-apple", "nightly.yml:prebuilt-enginelib-macos", "nightly.yml:prebuilt-enginelib-ios"},
+                             set(seen))
 
     def test_the_newer_xcode_job_does_not_pin(self):
         for workflow in ("nightly.yml",):
