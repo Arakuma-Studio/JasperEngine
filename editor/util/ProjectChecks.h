@@ -111,9 +111,12 @@ namespace jasperengine::editor {
         // (but time/clock/date), debug, dofile/loadfile, binary chunks or native modules;
         // print does nothing; require loads the project's Lua modules from luaRoot like the
         // engine's loader; the engine's globals (engineGlobals) read as inert stand-ins
-        // (callable, indexable) so top-level engine calls run; memory and run time are capped.
+        // (callable, indexable) so top-level engine calls run, but Vector2/3/4, which keep their
+        // numbers (a property's default) unless vectorValues is false (a state that registers the
+        // engine's math classes itself); memory and run time are capped.
         // Close it with closeIsolatedLuaState.
-        static lua_State* newIsolatedLuaState(const std::filesystem::path& luaRoot, const std::vector<std::string>& engineGlobals);
+        static lua_State* newIsolatedLuaState(const std::filesystem::path& luaRoot, const std::vector<std::string>& engineGlobals,
+                                              bool vectorValues = true);
         static void closeIsolatedLuaState(lua_State* L);
         // The global names of the engine's Lua state as the engine made it (LuaBinding::
         // getEngineGlobalNames, after Engine::systemInit): any thread
