@@ -14,9 +14,9 @@
     "release_tag": "toolchain-linux-x64-clang-23.1.6-r1",
     "release_url": "https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1/",
     "assets": {
-        "toolchain": {"name": "linux-x64-clang-23.1.6-r1.tar.zst", "sha256": "", "size": 0},
-        "sysroot": {"name": "linux-x64-sysroot-glibc2.35-r1.tar.zst", "sha256": "", "size": 0},
-        "sources": {"name": "linux-x64-sysroot-glibc2.35-r1-sources.tar", "sha256": "", "size": 0}
+        "toolchain": {"name": "linux-x64-clang-23.1.6-r1.tar.zst", "sha256": "34fcb8e20d5ccf63c6fef32609f9403d67b47b6379b2be4bba9cf83d156045da", "size": 141016679},
+        "sysroot": {"name": "linux-x64-sysroot-glibc2.35-r1.tar.zst", "sha256": "cd23a0e2cc2aaad257e0f1c2772586cc0ed74aec870d0521bc428993e4759467", "size": 24174901},
+        "sources": {"name": "linux-x64-sysroot-glibc2.35-r1-sources.tar", "sha256": "562b387a040ba35bb5b5a1a54aaa4ca35ebbb73b1f71d1749a09aadfc4789420", "size": 458045440}
     },
     "build": {
         "image": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
