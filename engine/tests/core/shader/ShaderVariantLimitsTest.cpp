@@ -132,11 +132,29 @@ TEST(ShaderVariantLimitsTest, BakedLitFitsGles3Units){
     EXPECT_TRUE(hasBakedTexture(withBake)) << withBake.log;
     EXPECT_EQ(withBake.log.find(ShaderVariantCompiler::BAKED_LIGHTING_LEFT_OUT), std::string::npos) << withBake.log;
     expectWithinGles3(withBake);
+    // what the bake adds: its one texture and one sampler (a fallback the variant then takes, PCSS's
+    // raw view, only removes)
     const ShaderStage* a = limitsFragmentOf(withBake.data);
     const ShaderStage* b = limitsFragmentOf(without.data);
     ASSERT_TRUE(a && b);
-    EXPECT_EQ(a->textures.size(), b->textures.size() + 1);
-    EXPECT_EQ(a->samplers.size(), b->samplers.size() + 1);
+    std::vector<std::string> added;
+    for (const ShaderTexture& texture : a->textures){
+        bool before = false;
+        for (const ShaderTexture& other : b->textures)
+            before = before || other.name == texture.name;
+        if (!before)
+            added.push_back(texture.name);
+    }
+    for (const ShaderSampler& sampler : a->samplers){
+        bool before = false;
+        for (const ShaderSampler& other : b->samplers)
+            before = before || other.name == sampler.name;
+        if (!before)
+            added.push_back(sampler.name);
+    }
+    ASSERT_EQ(added.size(), 2u) << withBake.name;
+    EXPECT_EQ(added[0], "u_bakedLighting");
+    EXPECT_NE(added[1].find("bakedLighting"), std::string::npos) << added[1];
 }
 
 // R56: the per-light vectors keep the heaviest variant (16 lights) within GLES3's 224 vectors (the

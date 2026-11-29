@@ -616,7 +616,9 @@ TEST_F(BakedLightingGpu, BakedBounceRoom){
     // the red control: Indirect Multiplier 0 takes it away
     light.getComponent<LightComponent>().indirectMultiplier = 0.0f;
     ASSERT_TRUE(render());
-    EXPECT_LE(std::abs(luma(shot(), pixelOf(Vector3(2.5f, 0.0f, 3.0f))) - near), 6);
+    const std::vector<uint8_t> unbounced = shot();
+    EXPECT_LE(std::abs(luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, 3.0f))) - luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, -3.0f)))), 6);
+    EXPECT_LT(luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, 3.0f))) + 20, far);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
