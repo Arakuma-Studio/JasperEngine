@@ -85,6 +85,20 @@ if(jasperengineSanitize)
         list(APPEND jasperengineSanitizeOptions $<$<CONFIG:Debug>:-O1>)
         add_compile_options(${jasperengineSanitizeOptions})
         add_link_options("-fsanitize=${jasperengineSanitizeFlag}")
+        # GCC's TSan on Linux: TsanClockWaits.c in every executable and shared library, so the
+        # steady-clock waits libstdc++ makes reach the waits the runtime intercepts. Compiled here,
+        # at configure time, so it exists before the first link and needs no target of its own
+        if(JASPERENGINE_SANITIZE_THREAD AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            set(jasperengineClockWaits "${CMAKE_CURRENT_LIST_DIR}/TsanClockWaits.c")
+            set(jasperengineClockWaitsObject "${CMAKE_BINARY_DIR}/TsanClockWaits.o")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jasperengineClockWaits}")
+            execute_process(COMMAND "${CMAKE_C_COMPILER}" -O2 -fPIC -c "${jasperengineClockWaits}" -o "${jasperengineClockWaitsObject}"
+                            RESULT_VARIABLE jasperengineClockWaitsResult ERROR_VARIABLE jasperengineClockWaitsError)
+            if(NOT jasperengineClockWaitsResult EQUAL 0)
+                message(FATAL_ERROR "TsanClockWaits.c did not compile: ${jasperengineClockWaitsError}")
+            endif()
+            add_link_options("${jasperengineClockWaitsObject}")
+        endif()
     endif()
 endif()
 
