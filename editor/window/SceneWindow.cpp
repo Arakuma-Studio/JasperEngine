@@ -414,6 +414,11 @@ bool editor::SceneWindow::selectObjectByRay(uint32_t sceneId, float x, float y, 
     return outcome.applied && outcome.click.action != ScenePickClick::Action::CLEAR;
 }
 
+void editor::SceneWindow::keepSceneTabAfterLayout(uint32_t sceneId) {
+    layoutFocusScene = sceneId;
+    layoutFocusFrames = sceneId != NULL_PROJECT_SCENE ? 2 : 0;
+}
+
 void editor::SceneWindow::requestPlayFocus(uint32_t sceneId) {
     SceneProject* sceneProject = project->getScene(sceneId);
     if (!sceneProject || !sceneProject->opened) {
@@ -3201,6 +3206,11 @@ void editor::SceneWindow::show() {
             focusScene = project->getSelectedSceneId();
         }
         shownPrefabStage = activeStageId;
+    }
+    if (layoutFocusFrames > 0 && !focusStage && focusScene == NULL_PROJECT_SCENE) {
+        layoutFocusFrames--;
+        if (layoutFocusScene != NULL_PROJECT_SCENE && layoutFocusScene == activeStageId) focusStage = true;
+        else focusScene = layoutFocusScene;
     }
     if (activeStage) {
         viewScenes.push_back(&activeStage->sceneProject);

@@ -6786,7 +6786,10 @@ void editor::App::setupLayouts(){
     LayoutManager::Host host;
     host.panelStates = [this]() { return panelStates(); };
     host.applyPanels = [this](const std::map<std::string, bool>& panels) { applyPanelStates(panels); };
-    host.applyDefault = [this]() { applyDefaultLayout(); };
+    host.applyDefault = [this]() {
+        applyDefaultLayout();
+        sceneWindow->keepSceneTabAfterLayout(project.getSelectedSceneId());
+    };
     host.afterIniLoaded = [this](float uiScale) {
         if (ImGui::DockBuilderGetNode(dockspace_id) == nullptr) return false;
         // sizes in the ini are pixels at the layout's scale (rescaleRestoredLayout)
@@ -6798,6 +6801,8 @@ void editor::App::setupLayouts(){
         dock_id_middle_top = getCentralDockId();
         dockProjectTabs();
         ImGui::DockBuilderFinish(dockspace_id);
+        // the ini's selected scene tab is one of the session the layout was saved in (#109)
+        sceneWindow->keepSceneTabAfterLayout(project.getSelectedSceneId());
         return true;
     };
     host.currentUiScale = [this]() { return layoutScaleApplied ? layoutUiScale : mainViewportScale(); };

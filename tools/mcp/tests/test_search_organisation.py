@@ -242,6 +242,26 @@ async def test_layout_presets(ed: Editor):
     await ed.call("edit_layout_presets", action="reset")
 
 
+async def test_layout_apply_keeps_the_selected_scene_tab(ed: Editor):
+    """#109: a preset's ini selects the scene tab of the session it was saved in; after apply the
+    scene selected now stays selected, its tab the shown one."""
+    first = (await ed.call("list_scenes"))["selected_scene_id"]
+    await ed.call("select_scene", scene=first)
+    await wait_frames(ed, 3)
+    await ed.call("edit_layout_presets", action="save", name="Tabs")
+    second = (await ed.call("create_scene", name="Second Tab", type="3d"))["scene"]["id"]
+    await ed.call("select_scene", scene=second)
+    await wait_frames(ed, 3)
+    for preset in ("Tabs", "Default"):
+        await ed.call("edit_layout_presets", action="apply", name=preset)
+        status = await wait_frames(ed, 4)
+        ed.check_eq((await ed.call("list_scenes"))["selected_scene_id"], second, f"after {preset}: the scene selected before")
+        focused = status["windows"]["focused"]
+        ed.check(focused.endswith(f"###Scene{second}"), f"after {preset}: its tab is the shown one, not {focused!r}")
+    await ed.call("edit_layout_presets", action="delete", name="Tabs")
+    await ed.call("close_scene", scene=second, unsaved="discard")
+
+
 async def label(ed: Editor, action: str, **args) -> dict:
     return await ed.call("edit_asset_labels", action=action, **args)
 
