@@ -340,7 +340,6 @@ TEST(AndroidPackage, SelectedAbisAndTheirLibrarySizes) {
     AndroidProjectSettings settings;
     settings.abiArm64V8a = true;
     settings.abiArmeabiV7a = true;
-    settings.abiX86 = false;
     settings.abiX86_64 = true;
     EXPECT_EQ(platform::selectedAndroidAbis(settings), (std::vector<std::string>{"arm64-v8a", "armeabi-v7a", "x86_64"}));
 
@@ -531,7 +530,6 @@ namespace build_method_test {
         FakeAndroid() {
             package.settings.abiArm64V8a = false;
             package.settings.abiArmeabiV7a = false;
-            package.settings.abiX86 = false;
             package.settings.abiX86_64 = true;
             const fs::path buildTools = dir / "sdk" / "build-tools" / "36.0.0";
             writeTool(buildTools / "aapt2", makesAfter("-o"));

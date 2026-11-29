@@ -111,3 +111,29 @@ async def test_orthographic_size_follows_aspect(ed: Editor):
     undone = await camera_values(ed, s)
     ed.check_eq(undone["orthographicSize"], 5, f"one undo gives Size back: {undone}")
     await ed.call("set_properties", scene=s["scene"], entity="Cam", values={"camera": {"orthographicSize": 0}})
+
+
+async def test_target_turns_use_target_on(ed: Editor):
+    """#62: a camera given a target looks at it (Lua's Camera:setTarget does the same); a call that
+    also sets useTarget keeps what it says; one undo gives both back."""
+    s = await setup(ed)
+    made = await ed.call("create_entity", scene=s["scene"], type="camera", name="Aim", position=[0, 2, 6],
+                         values={"camera": {"target": [0, 1, 0]}})
+    aim = made["entity"]["id"]
+
+    async def camera(entity: int) -> dict:
+        return (await ed.call("get_entity", scene=s["scene"], entity=entity, components=["camera"]))["components"]["camera"]
+
+    got = await camera(aim)
+    ed.check(got["useTarget"] is True, f"create_entity with a target: {got}")
+    ed.check_eq(got["target"], [0, 1, 0])
+
+    plain = (await ed.call("create_entity", scene=s["scene"], type="camera", name="Plain"))["entity"]["id"]
+    ed.check((await camera(plain))["useTarget"] is False, "a new camera without a target looks down -Z")
+    await ed.call("set_properties", scene=s["scene"], entity=plain, values={"camera": {"target": [1, 0, 0]}})
+    ed.check((await camera(plain))["useTarget"] is True, "set_properties with a target")
+    await ed.call("undo", scene=s["scene"])
+    ed.check((await camera(plain))["useTarget"] is False, "one undo turns it back off")
+    await ed.call("set_properties", scene=s["scene"], entity=plain, values={"camera": {"target": [1, 0, 0], "useTarget": False}})
+    ed.check((await camera(plain))["useTarget"] is False, "an explicit useTarget false holds")
+    await ed.call("delete_entities", scene=s["scene"], entities=[aim, plain])

@@ -311,7 +311,6 @@ std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& setti
     std::vector<std::string> abis;
     if (settings.abiArm64V8a) abis.push_back("arm64-v8a");
     if (settings.abiArmeabiV7a) abis.push_back("armeabi-v7a");
-    if (settings.abiX86) abis.push_back("x86");
     if (settings.abiX86_64) abis.push_back("x86_64");
     return abis;
 }
