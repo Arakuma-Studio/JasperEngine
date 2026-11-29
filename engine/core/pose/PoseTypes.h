@@ -19,7 +19,9 @@
 
 namespace jasperengine::pose {
 
-    enum class TransitionCurve : uint8_t { Spring = 0, Linear, Smooth };
+    // Auto: a smooth curve through the poses (C1: no stop or velocity kink at a key between two
+    // auto transitions that has no hold; Catmull-Rom tangents, PoseSampler.h)
+    enum class TransitionCurve : uint8_t { Spring = 0, Linear, Smooth, Auto };
 
     // How a key pose moves to the next one
     struct Transition {

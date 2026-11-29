@@ -185,7 +185,7 @@ namespace jasperengine::pose {
             auto curve = object.find("curve");
             if (curve != object.end()){
                 if (!curve->is_string() || !curveFromName(curve->get<std::string>(), transition.curve)){
-                    warn(warnings, path + ".curve: expected spring, linear or smooth, ignored");
+                    warn(warnings, path + ".curve: expected spring, linear, smooth or auto, ignored");
                 }
             }
             readFloat(object, "duration", transition.duration, path, warnings);

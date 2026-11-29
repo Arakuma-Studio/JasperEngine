@@ -44,7 +44,9 @@ and `render_pose_animation` (see [docs/mcp/guide/pose-animation.md](mcp/guide/po
    transition end to change it (values snap to frames; hold Alt to drag freely). **Auto Timing**
    gives bigger moves longer snaps while keeping the total length.
 6. **Choose a feel** in the Feel tab: a preset chip (Snappy, Cartoon, Rubbery, Stop-motion, Heavy,
-   Linear, Soft) and the fine controls under it: curve, snap time, overshoot, wind-up,
+   Linear, Soft) and the fine controls under it: curve (Spring, Linear, Smooth, or **Auto**: one
+   smooth curve through all the poses, without stopping at the ones that have no hold: for many
+   poses, or poses taken from a clip), snap time, overshoot, wind-up,
    choppiness (poses per second like stop motion, 12 = "on twos"), overlap (how much later hands,
    feet and head arrive), looseness (how much further they swing) and the body weights that scale
    overlap and looseness per body part. A single pose can have its own transition (Pose tab,

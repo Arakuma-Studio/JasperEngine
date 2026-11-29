@@ -437,7 +437,7 @@ bool readTransition(const Json& value, const std::string& path, Transition& out,
     if (!readObject(value, path, error) || !checkKeys(value, path, {"curve", "duration", "overshoot", "anticipation"}, error)) return false;
     if (value.contains("curve")) {
         if (!value["curve"].is_string() || !curveFromName(value["curve"].get<std::string>(), out.curve)) {
-            error = path + ".curve must be spring, linear or smooth";
+            error = path + ".curve must be spring, linear, smooth or auto";
             return false;
         }
     }

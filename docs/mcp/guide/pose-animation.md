@@ -140,7 +140,10 @@ a model GameObject of the scene in `get` / `render` / `bake`; `rig.model` is tha
 
 ## Feel (`feel`) and humanize (`humanize`)
 
-- `transition.curve`: `spring` (overshoot and wind-up), `linear`, `smooth` (no overshoot).
+- `transition.curve`: `spring` (overshoot and wind-up), `linear`, `smooth` (no overshoot, stops at every
+  pose), `auto` (one smooth curve through the poses: no stop and no speed jump at a pose without a hold, so
+  6-8 extremes or poses sampled from a clip play fluidly; a pose with a hold still rests; looseness does
+  not stretch it).
   `duration` (0.02..1 s): the snap time, the target is first reached then; `overshoot` (0..0.9): how
   far past the target the spring swings; `anticipation` (0..0.5): wind-up before the move.
 - `step_rate` (0..30): choppiness, poses per second like stop motion (0 = off). `overlap` (0..0.3 s):

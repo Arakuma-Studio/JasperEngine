@@ -132,6 +132,7 @@ namespace jasperengine::pose {
         switch (curve){
             case TransitionCurve::Linear: return "linear";
             case TransitionCurve::Smooth: return "smooth";
+            case TransitionCurve::Auto: return "auto";
             case TransitionCurve::Spring: break;
         }
         return "spring";
@@ -144,6 +145,8 @@ namespace jasperengine::pose {
             curve = TransitionCurve::Linear;
         }else if (name == "smooth"){
             curve = TransitionCurve::Smooth;
+        }else if (name == "auto"){
+            curve = TransitionCurve::Auto;
         }else{
             return false;
         }

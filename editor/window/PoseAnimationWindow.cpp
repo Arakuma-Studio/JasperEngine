@@ -120,8 +120,20 @@ namespace {
         switch (curve){
             case pose::TransitionCurve::Linear: return "Linear";
             case pose::TransitionCurve::Smooth: return "Smooth";
+            case pose::TransitionCurve::Auto: return "Auto";
             case pose::TransitionCurve::Spring:
             default: return "Spring";
+        }
+    }
+
+    const char* curveTooltip(pose::TransitionCurve curve){
+        switch (curve){
+            case pose::TransitionCurve::Linear: return "Constant speed; the speed jumps at every pose";
+            case pose::TransitionCurve::Smooth: return "Eases out of and into every pose (stops at each pose)";
+            case pose::TransitionCurve::Auto: return "A smooth curve through the poses: no stop and no jolt at a pose without a hold. "
+                                                    "For many poses sampled from a motion (Import Poses from Clip)";
+            case pose::TransitionCurve::Spring:
+            default: return "Snaps to each pose with overshoot and wind-up";
         }
     }
 
@@ -2086,8 +2098,10 @@ void editor::PoseAnimationWindow::drawPoseTab(){
         const pose::Transition& transition = key.transition;
         fieldLabel("Curve", labelWidth);
         if (ImGui::BeginCombo("##PoseCurve", curveLabel(transition.curve))){
-            for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth}){
-                if (ImGui::Selectable(curveLabel(curve), curve == transition.curve)){
+            for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth, pose::TransitionCurve::Auto}){
+                const bool picked = ImGui::Selectable(curveLabel(curve), curve == transition.curve);
+                ImGui::SetItemTooltip("%s", curveTooltip(curve));
+                if (picked){
                     pose::PoseAnimationData edited = *animation;
                     poseui::setOnSelection(edited, sel, [curve](pose::PoseKey& k){ if (k.customTransition) k.transition.curve = curve; });
                     commit(edited, "Transition curve");
@@ -2286,8 +2300,10 @@ void editor::PoseAnimationWindow::drawFeelTab(){
 
     fieldLabel("Curve", labelWidth);
     if (ImGui::BeginCombo("##FeelCurve", curveLabel(settings.transition.curve))){
-        for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth}){
-            if (ImGui::Selectable(curveLabel(curve), curve == settings.transition.curve)){
+        for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth, pose::TransitionCurve::Auto}){
+            const bool picked = ImGui::Selectable(curveLabel(curve), curve == settings.transition.curve);
+            ImGui::SetItemTooltip("%s", curveTooltip(curve));
+            if (picked){
                 pose::PoseAnimationData edited = *animation;
                 edited.settings.transition.curve = curve;
                 commit(edited, "Feel curve");
