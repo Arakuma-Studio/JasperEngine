@@ -170,6 +170,7 @@ std::shared_ptr<SearchSnapshot> SearchPalette::buildSnapshot(const std::vector<S
                         walk(item.children, path.empty() ? item.label : path + " > " + item.label);
                         continue;
                     }
+                    if (item.label.empty()) continue;   // no command behind it: nothing to show
                     SearchEntry entry;
                     entry.kind = SearchKind::Command;
                     entry.label = item.label;
@@ -177,8 +178,13 @@ std::shared_ptr<SearchSnapshot> SearchPalette::buildSnapshot(const std::vector<S
                     entry.shortcut = item.shortcut;
                     entry.enabled = item.enabled;
                     entry.payload = "menu:" + std::to_string(item.command.id) + ":" + item.command.payload;
-                    const CommandDef* def = catalog.findByMenuCommand(item.command.id, item.command.payload);
-                    if (def) {
+                    const bool catalogOnly = item.command.id == static_cast<uint32_t>(AppMenuCommand::RunCatalogCommand);
+                    const CommandDef* def = catalogOnly ? catalog.find(item.command.payload) : catalog.findByMenuCommand(item.command.id, item.command.payload);
+                    if (def && catalogOnly) {
+                        entry.key = "command:" + def->id;
+                        entry.searchText = def->group + " " + def->name + " " + def->description + " " + path;
+                        seenCatalog.push_back(def->id);
+                    } else if (def) {
                         entry.key = "command:" + def->id + (def->menuPayload == item.command.payload ? std::string() : ":" + item.command.payload);
                         entry.searchText = def->group + " " + def->name + " " + def->description + " " + path;
                         seenCatalog.push_back(def->id);

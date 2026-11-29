@@ -497,11 +497,13 @@ editor::PlatformMenuItem catalogItem(const char* id, std::string label = {}, boo
     const editor::CommandCatalog& catalog = editor::CommandCatalog::editor();
     const editor::CommandDef* def = catalog.find(id);
     editor::PlatformMenuItem item;
-    if (!def || !def->menuCommand) return item;
-    item = menuCommand(static_cast<AppMenuCommand>(*def->menuCommand), label.empty() ? def->name : std::move(label),
-                       !def->enabled || def->enabled());
+    if (!def || (!def->menuCommand && !def->run)) return item;
+    // a command bound only in the catalog (Import Title Art...) runs through it: without this its
+    // item was an empty, nameless row in the menu and the Search palette
+    const AppMenuCommand command = def->menuCommand ? static_cast<AppMenuCommand>(*def->menuCommand) : AppMenuCommand::RunCatalogCommand;
+    item = menuCommand(command, label.empty() ? def->name : std::move(label), !def->enabled || def->enabled());
     if (!item.enabled && def->disabledReason) item.tooltip = def->disabledReason();
-    item.command.payload = def->menuPayload;
+    item.command.payload = def->menuCommand ? def->menuPayload : def->id;
     item.shortcut = catalog.menuShortcutText(editor::PanelClaims::editor().shownCommand(id));
     item.checked = checked;
     return item;
@@ -1020,6 +1022,14 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         if (PanelClaims::editor().route(def->id)) return;
     }
     switch (action) {
+        case AppMenuCommand::RunCatalogCommand: {
+            const CommandDef* def = CommandCatalog::editor().find(command.payload);
+            if (def && def->run && (!def->enabled || def->enabled())) {
+                const auto run = def->run;
+                run(CommandArgs{CommandSource::Menu, def->menuPayload});
+            }
+            break;
+        }
         case AppMenuCommand::NewProject: {
             if (project.isAnyScenePlaying()) return;
             // the Project Hub's New Project page (S27 R17)
@@ -1698,7 +1708,7 @@ void editor::App::showImGuiMenuItems(const std::vector<PlatformMenuItem>& items)
                 showImGuiMenuItems(item.children);
                 ImGui::EndMenu();
             }
-        } else {
+        } else if (!item.label.empty()) {
             if (ImGui::MenuItem(item.label.c_str(), item.shortcut.empty() ? nullptr : item.shortcut.c_str(), item.checked, item.enabled)) {
                 executeMenuCommand(item.command);
             }
