@@ -256,7 +256,7 @@ async def test_errors_name_the_op(ed: Editor):
         ({"op": "update_pose", "index": 0, "colour": 1}, "unknown key 'colour'"),
         ({"op": "add_pos"}, "did you mean 'add_pose'"),
         ({"op": "add_pose", "blend": 0.5}, "needs blend_to"),
-        ({"op": "set_settings", "transition": {"curve": "bouncy"}}, "spring, linear or smooth"),
+        ({"op": "set_settings", "transition": {"curve": "bouncy"}}, "spring, linear, smooth or auto"),
         ({"op": "set_settings", "humanize": {"seed": -1}}, "seed"),
         ({"op": "set_preview_model", "model": "assets/models/nope.gltf"}, "does not exist"),
         ({"op": "set_humanoid", "model": HERO, "bones": {"left_elbow": "x"}}, "did you mean 'left_lower_arm'"),
@@ -477,8 +477,11 @@ async def test_poses_from_a_clip(ed: Editor):
     ])
     poses = file_json(ed, path)["poses"]
     ed.check_eq([p["name"] for p in poses], ["Walk 0.00s", "Contact L"], f"names: {r['changes']}")
-    ed.check(approx(poses[0]["angles"].get("left_upper_leg.forward", 0), 25, 0.5), f"the clip's swing at 0 s: {poses[0]['angles']}")
-    ed.check(approx(poses[1]["angles"].get("left_upper_leg.forward", 0), -25, 0.5), f"at 0.5 s: {poses[1]['angles']}")
+    # the legs swing +-25 from the hero's rest legs (a degree or two off the neutral's vertical): 50 apart
+    def stride(pose):
+        return pose["angles"].get("left_upper_leg.forward", 0) - pose["angles"].get("right_upper_leg.forward", 0)
+    ed.check(approx(stride(poses[0]), 50, 0.5), f"the clip's swing at 0 s: {poses[0]['angles']}")
+    ed.check(approx(stride(poses[1]), -50, 0.5), f"at 0.5 s: {poses[1]['angles']}")
     ed.check(all(p["grounded"] for p in poses), "a walk stays on the floor")
 
     r = await ed.call("edit_pose_animation", path=path, ops=[{"op": "import_clip", "clip": clip, "poses": 5}])

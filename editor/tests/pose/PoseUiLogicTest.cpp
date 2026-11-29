@@ -118,7 +118,7 @@ TEST(PoseUiLogic, PoseFromAClip){
     EXPECT_NEAR(body.angles[dof("left_lower_arm.twist")], -60.0f, 1e-2);
     EXPECT_NEAR(body.offset.z, 0.5f, 1e-4);
     EXPECT_NEAR(hips, 0.3f, 1e-4);
-    const PoseRig& rig = *tposeRig().rig;
+    const PoseRig& rig = *posetest::tposeRig().rig;
     const PoseKey up = editor::poseclip::poseAt(clip, 1.0f, &rig);
     EXPECT_FALSE(up.grounded) << "the clip's hips are 0.3 above the neutral hips";
     EXPECT_GT(up.lift, 0.2f);
