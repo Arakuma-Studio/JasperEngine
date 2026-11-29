@@ -137,16 +137,37 @@ def fat_slices(data: bytes) -> list[tuple[int, bytes]]:
     return slices
 
 
-def library_members(path: Path) -> list[str]:
-    """Every object member name of a static library, every slice of a universal one."""
+def library_slices(path: Path) -> list[list[str]]:
+    """The object member names of a static library: one list, or one per slice of a universal one."""
     data = path.read_bytes()
     slices = fat_slices(data)
     if slices:
-        names = []
-        for _, sliced in slices:
-            names += [name for name, _ in ar_members(sliced)]
-        return names
-    return [name for name, _ in ar_members(data)]
+        return [[name for name, _ in ar_members(sliced)] for _, sliced in slices]
+    return [[name for name, _ in ar_members(data)]]
+
+
+def library_members(path: Path) -> list[str]:
+    """Every object member name of a static library, every slice of a universal one."""
+    return [name for names in library_slices(path) for name in names]
+
+
+def per_game_members(path: Path, per_game: list[str]) -> list[str]:
+    """The member names of the per-game units' objects in the engine library: exactly one per unit
+    (in each slice of a universal library), else the packaging fails (R6)."""
+    chosen = []
+    for names in library_slices(path):
+        found = match_per_game(names, per_game)
+        missing = [unit for unit, members in found.items() if not members]
+        if missing:
+            fail(f"the engine library {path} has no object of the per-game units {', '.join(missing)} (R6)")
+        ambiguous = {unit: members for unit, members in found.items() if len(members) > 1}
+        if ambiguous:
+            fail(f"the engine library {path} has more than one member named as a per-game unit's object: {ambiguous}; "
+                 "rename the source so its object name is unique in the library (R6)")
+        for unit in per_game:
+            if found[unit][0] not in chosen:
+                chosen.append(found[unit][0])
+    return chosen
 
 
 BIGOBJ_CLASS = bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8")
@@ -417,15 +438,7 @@ def stage_libraries(args, manifest: dict, target_dir: Path, tools: dict, run: Ru
         names.append(name)
         if target == "jasperengine":
             if destination.is_file():
-                found = match_per_game(library_members(destination), manifest["perGame"])
-                missing = [unit for unit, members in found.items() if not members]
-                if missing:
-                    fail(f"the engine library {source} has no object of the per-game units {', '.join(missing)} (R6)")
-                ambiguous = {unit: members for unit, members in found.items() if len(set(members)) > 1 or len(members) > 1}
-                if ambiguous:
-                    fail(f"the engine library {source} has more than one member named as a per-game unit's object: {ambiguous}; "
-                         "rename the source so its object name is unique in the library (R6)")
-                members = [found[unit][0] for unit in manifest["perGame"]]
+                members = per_game_members(destination, manifest["perGame"])
             else:
                 members = sorted({re.sub(r"\.(cpp|mm|c)$", "", Path(unit).name) + ".cpp.o" for unit in manifest["perGame"]})
             remove_members(args.platform, destination, members, tools, run)

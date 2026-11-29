@@ -208,6 +208,13 @@ class ArchiveReaders(unittest.TestCase):
             path.write_bytes(fat([(0x0100000C, arm), (0x01000007, x86)]))
             self.assertEqual(sorted(pe.library_members(path)), ["Engine.o", "ShaderPool.o", "ShaderPool.o"])
             self.assertEqual(pe.per_game_left(path, PER_GAME), ["core/pool/ShaderPool.cpp (ShaderPool.o)"])
+            # one member per slice is one object, not an ambiguity (a universal library, as CMake makes it)
+            both = [("ShaderPool.cpp.o", b"a"), ("ShaderVariantCompiler.cpp.o", b"b"), ("ContentManifest.cpp.o", b"c")]
+            path.write_bytes(fat([(0x0100000C, write_ar(both, "bsd")), (0x01000007, write_ar(both, "bsd"))]))
+            self.assertEqual(pe.per_game_members(path, PER_GAME), [n for n, _ in both])
+            path.write_bytes(fat([(0x0100000C, write_ar(both + both[:1], "bsd")), (0x01000007, write_ar(both, "bsd"))]))
+            with self.assertRaises(SystemExit):
+                pe.per_game_members(path, PER_GAME)
 
     def test_not_an_archive_and_thin_archives_are_refused(self):
         with self.assertRaises(SystemExit):
