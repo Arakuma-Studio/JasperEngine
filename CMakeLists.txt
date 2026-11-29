@@ -1095,6 +1095,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeExportAndroid.cpp
     ${EDITOR_DIR}/util/CMakeText.cpp
     ${EDITOR_DIR}/util/VersionControlFiles.cpp
+    ${EDITOR_DIR}/util/NativePluginMerge.cpp
     ${EDITOR_DIR}/util/NativePlugins.cpp
     ${EDITOR_DIR}/util/ApplePrivacy.cpp
     ${EDITOR_DIR}/util/NativeNeeds.cpp
@@ -1634,6 +1635,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp
     ${EDITOR_DIR}/command/type/RenameFileCmd.cpp
     ${EDITOR_DIR}/command/type/CreateDirCmd.cpp
