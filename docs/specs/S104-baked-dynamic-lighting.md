@@ -1135,3 +1135,15 @@ Each milestone is one PR that leaves `main` shippable.
   (R11), so the bake cannot follow the shader's smoothstep between the two.
 - **`bounce_channels` 0 turns bounce off without a finding** (R47): no light raises
   `bounce_channel_overflow` when the scene asked for no bounce channel.
+- **A Discoball Point light changed to a Spot light loses its pattern** (R44). R44 refuses writing
+  `DISCOBALL` on a Spot light but says nothing of a type change. Changing the type of a Point light
+  whose pattern is `DISCOBALL` to Spot sets the pattern to `NONE` in the same undo step, as R10 does
+  for the mode; setting the type and `DISCOBALL` in one call is refused. The Inspector and
+  `set_properties` apply both rules (`editor/lighting/LightModeRules.h`); a scene file is read as it
+  is, and a Mixed Directional or Area light in a file draws as a Realtime one.
+- **`effectValue` is not a reflected field.** It is the frame's multiplier, recomputed every frame and
+  never saved (R5), like `resolvedIntensity`; Lua reads it (R79) and `get_lighting_info` reports it in
+  Play (R75). `set_properties` and `get_entity` do not list it.
+- **The Discoball's cone rows.** R42's "the cone fields" are the Light's `innerConeCos` and
+  `outerConeCos`; on a Point light with `DISCOBALL` they show in the Pattern group (a Spot light shows
+  them as before).
