@@ -140,7 +140,8 @@ return {}
         ed.check_eq(await actives(ed), ".234", "Level 3 and its neighbours")
 
         await ed.call("wait", frames=5)
-        ed.check_eq(await lua(ed, "local out = levelLog _G.levelLog = {} return out"), [], "standing still raises nothing")
+        quiet = await lua(ed, "local out = levelLog _G.levelLog = {} return out")
+        ed.check(quiet in ([], {}), f"standing still raises nothing: {quiet}")
 
         # the focus taken off: the main camera again (in Level 1)
         await lua(ed, "world:removeFocus(player) return {}")

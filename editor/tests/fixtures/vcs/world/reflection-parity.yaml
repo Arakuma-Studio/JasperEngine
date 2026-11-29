@@ -179,6 +179,16 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 47, 0, 0, 1]
+  LevelComponent:
+    position: [112, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 112, 0, 0, 1]
+  LevelWorldComponent:
+    position: [113, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 113, 0, 0, 1]
   Light2DComponent:
     position: [49, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -199,6 +209,11 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 58, 0, 0, 1]
+  MapImportComponent:
+    position: [115, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 115, 0, 0, 1]
   MeshComponent:
     position: [2, 0, 0]
     rotation: [1, 0, 0, 0]
@@ -254,6 +269,11 @@ AllComponents:
     rotation: [1, 0, 0, 0]
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 67, 0, 0, 1]
+  ObjectLayerComponent:
+    position: [114, 0, 0]
+    rotation: [1, 0, 0, 0]
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 114, 0, 0, 1]
   OnScreenButtonComponent:
     position: [82, 0, 0]
     rotation: [1, 0, 0, 0]
