@@ -60,7 +60,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing)
         {"Rigidbody", 0x0fc8e85bu},
-        {"Rigidbody2D", 0x5cac3c70u},
+        // (#453's worldCenterOfMass and getPointVelocity reviewed: a body's centre and velocities)
+        {"Rigidbody2D", 0x8e8dd813u},
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
@@ -116,7 +117,9 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AssetRef", 0x0fdd37b1u},
         {"EntityRegistry", 0x6e532592u},
         {"EntityManager", 0x11ab3e29u},
-        {"EntityHandle", 0x51fd7a05u},
+        // (#409's hasComponent and getComponent reviewed: a lookup; what the wrapper it returns
+        // does is that class's members)
+        {"EntityHandle", 0x94569c7fu},
         {"Action", 0x17f3a2a8u},
         {"Tween", 0x54f157bbu},
         {"PositionTween", 0x65f4ac81u},
@@ -202,7 +205,9 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "gravity2D", "gravity3D", "physicsInterpolation", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
-            "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor"}},
+            "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",
+            // the game-time clock shaders read (a value, never a variant) and a component lookup
+            "sceneTime", "sceneTimePaused", "hasComponent"}},
         // the hierarchy, the transform, visibility, destruction, and the components above that draw
         // nothing (not instantiate: a clone can land in a scene of other lighting; not
         // billboarding)
@@ -221,7 +226,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "isUsingTarget", "useTarget", "setUp", "getUp", "getDirection", "getRight", "getWorldTarget",
             "getWorldDirection", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
-            "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay",
+            "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",
             "rightClip", "bottomClip", "topClip", "aspect", "yfov", "type", "target", "up", "cullingMask"}},
     };

@@ -2885,6 +2885,12 @@ far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
+top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
+units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
+is its inverse. Both, and `screenToRay`, use the camera's pose now: a move of the camera or its rig
+earlier in the frame is included. The three matrix getters are the last update's (what the last frame
+drew): a projection with them in `onUpdate` / `onPostUpdate` after a move lags one frame.
 `Camera(scene)` starts in target mode (`useTarget` true): the view is a look-at of `target` (the
 origin until set) and the rotation is ignored. Set `cam.useTarget = false` (`disableTarget()`) to aim
 it with the GameObject's rotation, as Unity and the editor's GameObject > Camera do: forward is

@@ -2161,6 +2161,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("depthTest", &Camera::isDepthTest, &Camera::setDepthTest)
         .addProperty("cullingMask", &getLuaCullingMask<Camera>, &setLuaCullingMask<Camera>)
         .addFunction("screenToRay", &Camera::screenToRay)
+        .addFunction("worldToScreenPoint", &Camera::worldToScreenPoint)
+        .addFunction("screenToWorldPoint", &Camera::screenToWorldPoint)
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();

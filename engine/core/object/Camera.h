@@ -109,9 +109,15 @@ namespace jasperengine{
         Vector3 getWorldUp() const;
         Vector3 getWorldRight() const;
 
+        // the matrices of the camera's last update (what the last frame drew): a move of the
+        // camera or a parent since then is not in them; worldToScreenPoint, screenToWorldPoint and
+        // screenToRay use the current pose
         Matrix4 getViewMatrix() const;
         Matrix4 getProjectionMatrix() const;
         Matrix4 getViewProjectionMatrix() const;
+        // the view and projection now: the last update's while neither the camera nor its
+        // Transform chain changed since, else composed from the current settings and world pose
+        void getCurrentMatrices(Matrix4& view, Matrix4& projection) const;
 
         void rotateView(float angle);
         void rotatePosition(float angle);
@@ -150,6 +156,14 @@ namespace jasperengine{
         void setCullingMask(uint32_t cullingMask);
         uint32_t getCullingMask() const;
 
+        // Unity's WorldToScreenPoint from the camera's current pose: x, y in canvas pixels from
+        // the top-left (screenToRay's and Input's), z the distance in front of the camera along
+        // its view in world units (negative behind it, where x and y mean nothing)
+        Vector3 worldToScreenPoint(Vector3 world) const;
+        // Unity's ScreenToWorldPoint: the world point at canvas pixel (x, y), z world units in
+        // front of the camera along its view
+        Vector3 screenToWorldPoint(Vector3 screen) const;
+        // the ray through canvas pixel (x, y) from the near plane, from the current pose
         Ray screenToRay(float x, float y);
 
         float getDistanceFromTarget() const;
