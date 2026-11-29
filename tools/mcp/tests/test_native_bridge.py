@@ -615,8 +615,9 @@ async def test_plugin_folders(ed: Editor):
     other.mkdir()
     (other / "plugin.yaml").write_text("schemaVersion: 1\nname: Mediation\nandroid: {gradle_dependencies: ['com.google.code.gson:gson:2.10.0']}\n")
     conflicted = await ed.call("native_plugins", action="list")
-    ed.check_eq([c["plugins"] for c in conflicted["conflicts"]], [["TestAds", "Mediation"]])
-    ed.check_in("TestAds wants com.google.code.gson:gson:2.11.0, Mediation wants 2.10.0", conflicted["conflicts"][0]["message"])
+    # (merged in name order: Mediation first)
+    ed.check_eq([c["plugins"] for c in conflicted["conflicts"]], [["Mediation", "TestAds"]])
+    ed.check_in("Mediation wants com.google.code.gson:gson:2.10.0, TestAds wants 2.11.0", conflicted["conflicts"][0]["message"])
     shutil.rmtree(other)
 
     # AC8: the export takes all of it
