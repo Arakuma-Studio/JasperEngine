@@ -750,6 +750,9 @@ TEST(StreamComponent, ScriptEnumPropertiesRoundTrip){
     EXPECT_EQ(decoded.scripts[0].properties[1].elementType, ScriptPropertyType::Enum);
     EXPECT_EQ(std::get<ScriptPropertyList>(decoded.scripts[0].properties[1].value), std::get<ScriptPropertyList>(drops.value));
     EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::ScriptComponent, &decoded)), text);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST(StreamComponent, LevelComponentsReadTheSpecsSceneData){
     const LevelComponent level = reflect::decodeValue<LevelComponent>(ComponentType::LevelComponent,
         YAML::Load("size: [640, 352]\ndepth: 1\ncolor: [0.37, 0.63, 0.31, 1]"));
