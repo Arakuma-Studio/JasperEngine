@@ -1909,8 +1909,8 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
         return;
 
     // the Canvas Scaler as the Game view's game would compute it: its view and the game
-    // canvas the scaling mode gives that view. Edit mode lays out the project canvas, as before,
-    // unless the scaler changes the UI size.
+    // canvas the scaling mode gives that view. Unscaled, edit mode lays out that game canvas too:
+    // a simulated device's (1280x590 under Fit Width), as Play does, not the project canvas (#610)
     float viewWidth, viewHeight, dpi;
     getEditViewSize(viewWidth, viewHeight, dpi);
     int gameCanvasWidth = (int)canvasWidth, gameCanvasHeight = (int)canvasHeight;
@@ -1921,8 +1921,8 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
 
     const CanvasScalerResult& scale = scene->getCanvasScale();
     const bool uiScaled = scale.scaled && type == SceneType::SCENE_UI;
-    const float frameWidth = uiScaled ? scale.uiWidth : (float)canvasWidth;
-    const float frameHeight = uiScaled ? scale.uiHeight : (float)canvasHeight;
+    const float frameWidth = uiScaled ? scale.uiWidth : (float)gameCanvasWidth;
+    const float frameHeight = uiScaled ? scale.uiHeight : (float)gameCanvasHeight;
 
     scene->getSystem<UISystem>()->setAnchorReferenceSize(frameWidth, frameHeight);
 
@@ -1931,7 +1931,7 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
         documents->setReferenceSize(std::max(1, (int)std::lround(scale.uiWidth)), std::max(1, (int)std::lround(scale.uiHeight)));
         documents->setFrameSize(frameWidth, frameHeight);
     }else{
-        documents->setReferenceSize((int)canvasWidth, (int)canvasHeight);
+        documents->setReferenceSize(gameCanvasWidth, gameCanvasHeight);
         documents->setFrameSize(0.0f, 0.0f);
     }
 

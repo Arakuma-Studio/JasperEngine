@@ -98,7 +98,7 @@ namespace jasperengine{
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and
         // viewCanvasHeight: the canvas the camera shows (the editor's Game view outside Play frames
-        // the project canvas, which the documents' layout may not be): the documents' frame keeps
+        // its game canvas, which the documents' layout may not be): the documents' frame keeps
         // its canvas pixels' size in it from the top-left corner; 0 fills the viewport
         void drawComposite(PipelineType colorPipeline, bool flipY, int msaaSamples = 1, float viewCanvasWidth = 0.0f,
                            float viewCanvasHeight = 0.0f);
@@ -108,8 +108,8 @@ namespace jasperengine{
         bool eventOnPointerUp(int button, float x, float y, int mods);
         bool eventOnPointerMove(float x, float y, int mods);
 
-        // the editor lays documents out at the project canvas whatever the view size
-        // (mirrors UISystem::setAnchorReferenceSize)
+        // the editor lays documents out outside Play at the game canvas of its Game view, whatever
+        // the size of the view drawing them (mirrors UISystem::setAnchorReferenceSize)
         void setReferenceSize(int width, int height);
         void clearReferenceSize();
         // where the editor lays a scaled document out at the UI size: the world size it covers
