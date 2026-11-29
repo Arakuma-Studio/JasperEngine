@@ -31,8 +31,23 @@ namespace jasperengine::editor::mcp {
         // that name (the scene-dump scheme). A bare name matching one GameObject anywhere
         // resolves too; several matches are an error listing their paths. Objects:
         // {"id": n} (what entityJson returns: id wins), {"path": "A/B"}, {"name": "B"}
-        // (any depth; ambiguity is an error listing the candidates).
+        // (any depth; ambiguity is an error listing the candidates). A path without "#N" whose
+        // GameObject has same-named siblings resolves to the first of them and leaves a note
+        // naming the others (NoteScope).
         static Entity resolveEntity(SceneProject* scene, const Json& ref, std::string& error);
+
+        // While alive, the notes resolveEntity leaves on this thread go into `sink` (McpServer
+        // gives each tool call its own and appends them to the result); nested scopes restore
+        // the outer one
+        class NoteScope {
+        public:
+            explicit NoteScope(std::vector<std::string>& sink);
+            ~NoteScope();
+            NoteScope(const NoteScope&) = delete;
+            NoteScope& operator=(const NoteScope&) = delete;
+        private:
+            std::vector<std::string>* previous;
+        };
         // One ref or an array of refs (duplicates dropped, order kept). Empty array → error.
         static bool resolveEntities(SceneProject* scene, const Json& refs, std::vector<Entity>& out, std::string& error);
         // `entities` (array) or else `entity` (one ref) of a tool's arguments
