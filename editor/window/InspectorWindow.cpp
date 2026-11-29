@@ -78,6 +78,7 @@
 #include "util/UIProbe.h"
 #include "procmat/ProceduralBake.h"
 #include "util/ScriptAttach.h"
+#include "util/ScriptFieldInfo.h"
 #include "component/ScriptComponent.h"
 #include "util/ProjectChecks.h"
 #include "search/SearchScorer.h"
@@ -3205,7 +3206,15 @@ bool editor::InspectorWindow::propertyHeader(std::string label, float secondColS
         prefix();
         ImGui::SameLine();
     }
+    const ImVec2 labelMin = ImGui::GetCursorScreenPos();
+    const ImVec2 labelMax(labelMin.x + ImGui::GetContentRegionAvail().x, labelMin.y + ImGui::GetFrameHeight());
     drawPrefabPropertyLabel(label);
+    if (!propertyLabelTooltip.empty()){
+        if (ImGui::IsMouseHoveringRect(labelMin, labelMax) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+            ImGui::SetTooltip("%s", propertyLabelTooltip.c_str());
+        }
+        propertyLabelTooltip.clear();
+    }
     ImGui::SameLine();
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -12939,8 +12948,16 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
 
     PropertyData data = Catalog::findProperty(sceneProject->scene, entities.front(), cpType, propertyId);
     if (!data.ref) return;
-    ScriptPropertyValue value = prop.type == ScriptPropertyType::List ? ScriptPropertyValue(*static_cast<ScriptPropertyList*>(data.ref))
-                                                                      : ScriptPropertyValue(*static_cast<AssetRef*>(data.ref));
+    ScriptPropertyValue value;
+    switch (prop.type) {
+        case ScriptPropertyType::List: value = *static_cast<ScriptPropertyList*>(data.ref); break;
+        // S104 R115: a ranged number, a multiline string, an enum
+        case ScriptPropertyType::Int: value = *static_cast<int*>(data.ref); break;
+        case ScriptPropertyType::Float: value = *static_cast<float*>(data.ref); break;
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: value = *static_cast<std::string*>(data.ref); break;
+        default: value = *static_cast<AssetRef*>(data.ref); break;
+    }
     const ScriptValueEdit edit = drawScriptValue(project, sceneProject, prop, value, propertyId);
     if (edit.changed) {
         for (Entity entity : entities) {
@@ -12948,6 +12965,12 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
                 cmd = new PropertyCmd<ScriptPropertyList>(project, sceneProject->id, entity, cpType, propertyId, *list, onValueChanged);
             } else if (const AssetRef* ref = std::get_if<AssetRef>(&value)) {
                 cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, propertyId, *ref, onValueChanged);
+            } else if (const int* number = std::get_if<int>(&value)) {
+                cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, propertyId, *number, onValueChanged);
+            } else if (const float* real = std::get_if<float>(&value)) {
+                cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, propertyId, *real, onValueChanged);
+            } else if (const std::string* text = std::get_if<std::string>(&value)) {
+                cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, propertyId, *text, onValueChanged);
             } else {
                 continue;
             }
@@ -12958,6 +12981,29 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
         cmd->setNoMerge();
         cmd = nullptr;
     }
+}
+
+// S104 R115: a script property's declared header (a row above it), its tooltip on the label and R45's
+// error mark before the label, which no setting hides
+void editor::InspectorWindow::drawScriptPropertyAttributes(const ScriptProperty& prop){
+    const ScriptPropertyAttributes& a = prop.attributes;
+    if (!a.header.empty()){
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushFont(App::getBoldFont(), 0.0f);
+        ImGui::TextUnformatted(a.header.c_str());
+        ImGui::PopFont();
+    }
+    propertyLabelTooltip = a.tooltip;
+    const std::vector<ScriptPropertyIssue> issues = scriptPropertyIssues(prop);
+    if (issues.empty()) return;
+    std::string text;
+    for (const ScriptPropertyIssue& issue : issues) text += (text.empty() ? "" : "\n") + issue.message + ": " + issue.fix;
+    propertyLabelPrefix = [text, name = prop.name]() {
+        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), ICON_FA_CIRCLE_EXCLAMATION);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text.c_str());
+        UIProbe::item("inspector.scriptPropertyError." + name);
+    };
 }
 
 void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
@@ -13540,10 +13586,12 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                 beginTable(cpType, maxPropLabelSize, "script_properties_" + std::to_string(scriptIdx));
 
                 for (size_t propIdx = 0; propIdx < script.properties.size(); propIdx++) {
-                    ScriptProperty& prop = script.properties[propIdx];
+                    // what the script declares besides the type (S104 R43 to R45), read from the script
+                    const ScriptProperty prop = ScriptFieldInfo::withAttributes(project, script, script.properties[propIdx]);
 
                     std::string propertyId = "scripts[" + std::to_string(scriptIdx) + "]." + prop.name;
                     std::string displayName = prop.displayName.empty() ? prop.name : prop.displayName;
+                    drawScriptPropertyAttributes(prop);
 
                     RowPropertyType propType = scriptPropertyTypeToRowPropertyType(prop.type);
 
@@ -13571,7 +13619,11 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                         drawPrefabScriptProperty(project, sceneProject, entities, cpType, propertyId, propSettings.onValueChanged, cmd, finishProperty);
                         continue;
                     }
-                    if (prop.type == ScriptPropertyType::List || prop.isDataAssetReference()) {
+                    const bool attributeEditor = prop.type == ScriptPropertyType::Enum ||
+                        ((prop.type == ScriptPropertyType::Int || prop.type == ScriptPropertyType::Float) &&
+                         (prop.attributes.hasRange() || prop.attributes.step > 0.0)) ||
+                        (prop.type == ScriptPropertyType::String && prop.attributes.multiline);
+                    if (prop.type == ScriptPropertyType::List || prop.isDataAssetReference() || attributeEditor) {
                         prefabRowProperty = propertyId;
                         propertyHeader(displayName, -1, false, false);
                         prefabRowProperty.clear();

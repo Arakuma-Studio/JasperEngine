@@ -265,7 +265,8 @@ static bool scriptPropertyValuesEqual(ScriptPropertyType type, const ScriptPrope
             const float* b = std::get_if<float>(&rhs);
             return a && b && scriptPropertyFloatEqual(*a, *b, false);
         }
-        case ScriptPropertyType::String: {
+        case ScriptPropertyType::String:
+        case ScriptPropertyType::Enum: {
             const std::string* a = std::get_if<std::string>(&lhs);
             const std::string* b = std::get_if<std::string>(&rhs);
             return a && b && *a == *b;
@@ -363,6 +364,9 @@ static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const
         merged.assetType = parsedProp.assetType;
         merged.elementType = parsedProp.elementType;
         merged.defaultValue = parsedProp.defaultValue;
+        // read from the script each time, never stored (S104 R137): no change of the scene; an enum
+        // whose names changed keeps the stored one (R44), flagged when the list lost it
+        merged.attributes = parsedProp.attributes;
 
         if (updateValue) {
             merged.value = parsedProp.defaultValue;

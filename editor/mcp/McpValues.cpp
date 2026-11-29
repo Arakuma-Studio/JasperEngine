@@ -84,12 +84,15 @@
 #include "stream/CurveCodec.h"
 #include "util/SafeWrite.h"
 #include "util/Util.h"
+#include "util/ScriptFieldInfo.h"
+#include "script/ScriptPropertyAttributes.h"
 #include "reflect/Enums.h"
 #include "reflect/Reflect.h"
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
 
 #include <algorithm>
+#include <climits>
 #include <limits>
 #include <cctype>
 #include <cmath>
@@ -2688,6 +2691,67 @@ const ScriptProperty* findScriptPropertyNamed(Scene* scene, Entity entity, Compo
     return nullptr;
 }
 
+// ---- S104 R43/R44: values set on script properties, as their scripts declare them ----
+
+// the property "scripts[N].<name>" names, with what its script declares (min, max, the enum's names)
+bool declaredScriptProperty(Project* project, Scene* scene, Entity entity, const std::string& name, ScriptProperty& out) {
+    const ScriptProperty* prop = findScriptPropertyNamed(scene, entity, ComponentType::ScriptComponent, name);
+    if (!prop) return false;
+    const unsigned long index = std::strtoul(name.c_str() + 8, nullptr, 10);
+    out = ScriptFieldInfo::withAttributes(project, scene->findComponent<ScriptComponent>(entity)->scripts[index], *prop);
+    return true;
+}
+
+std::string scriptEnumNames(const ScriptPropertyAttributes& a) {
+    std::string names;
+    for (const ScriptEnumOption& option : a.enumOptions) names += (names.empty() ? "" : ", ") + option.name;
+    return names;
+}
+
+// one element: a number clamped, an enum name checked
+bool scriptFieldElement(const std::string& shown, ScriptPropertyType type, const ScriptPropertyAttributes& a, const Json& value, Json& out,
+                        std::string& error, std::string* fix) {
+    out = value;
+    if (type == ScriptPropertyType::Enum && value.is_string() && !a.enumOptions.empty() && a.enumIndex(value.get<std::string>()) < 0) {
+        const std::string fixText = "set " + shown + " to one of: " + scriptEnumNames(a);
+        error = shown + ": '" + value.get<std::string>() + "' is not one of its names. Fix: " + fixText + ".";
+        if (fix) *fix = fixText;
+        return false;
+    }
+    if (!a.hasRange() || !value.is_number()) return true;
+    if (type == ScriptPropertyType::Float) {
+        out = std::get<float>(scriptPropertyElementClamped(a, ScriptPropertyElement(std::in_place_type<float>, value.get<float>())));
+    } else if (type == ScriptPropertyType::Int && (value.is_number_integer() || std::floor(value.get<double>()) == value.get<double>())) {
+        const double number = std::clamp(value.get<double>(), static_cast<double>(INT_MIN), static_cast<double>(INT_MAX));
+        out = std::get<int>(scriptPropertyElementClamped(a, ScriptPropertyElement(std::in_place_type<int>, static_cast<int>(number))));
+    }
+    return true;
+}
+
+} // namespace
+
+bool McpValues::scriptFieldValue(Project* project, Scene* scene, Entity entity, const std::string& propertyName, const Json& value,
+                                 Json& out, std::string& error, std::string* fix) {
+    out = value;
+    ScriptProperty declared;
+    if (!project || !declaredScriptProperty(project, scene, entity, propertyName, declared)) return true;
+    if (declared.type != ScriptPropertyType::List) {
+        return scriptFieldElement(propertyName, declared.type, declared.attributes, value, out, error, fix);
+    }
+    if (!value.is_array()) return true;
+    for (size_t i = 0; i < value.size(); i++) {
+        if (!scriptFieldElement(propertyName + "[" + std::to_string(i) + "]", declared.elementType, declared.attributes, value[i], out[i],
+                                error, fix)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+
+// ---- end of S104 R43/R44 ----
+
 // a list script property's value (S95 REQ-20): its elements as single values read
 Json scriptListToJson(Project* project, SceneProject* scene, const ScriptProperty& prop, const ScriptPropertyList& list) {
     Json items = Json::array();
@@ -2942,7 +3006,13 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
                                          const std::string& propertyName, const PropertyData& property,
                                          const Json& value, std::string& error, std::function<void()> onChanged,
                                          const std::string* shaderReference, const std::set<std::string>* editedKeys) {
-    Command* command = buildPropertyCommandUnlinked(project, sceneId, entity, component, propertyName, property, value, error,
+    // a script property's declared range clamps, its enum takes only its names (S104 R43, R44)
+    Json declared = value;
+    if (component == ComponentType::ScriptComponent && project && project->getScene(sceneId) && project->getScene(sceneId)->scene &&
+            !scriptFieldValue(project, project->getScene(sceneId)->scene, entity, propertyName, value, declared, error)) {
+        return nullptr;
+    }
+    Command* command = buildPropertyCommandUnlinked(project, sceneId, entity, component, propertyName, property, declared, error,
                                                     onChanged, shaderReference, editedKeys);
     if (!command || component != ComponentType::MeshComponent || !project) {
         return command;

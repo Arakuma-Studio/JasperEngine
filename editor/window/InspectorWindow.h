@@ -1090,6 +1090,8 @@ namespace jasperengine::editor{
         Command* fogProfileEditCmd = nullptr;
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
+        // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S104 R115)
+        std::string propertyLabelTooltip;
         // the atmosphere's diagnostics about entity (docs/specs/S101-vapor.md R28), as help boxes;
         // volumeSetup adds the scene's and the Fog's reasons a Local Volumetric Fog does not show;
         // tableRow puts them in a row of their own under the open table's values
@@ -1163,6 +1165,7 @@ namespace jasperengine::editor{
         void drawPointsComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawInstancedMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawScriptComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawScriptPropertyAttributes(const ScriptProperty& prop);
         void drawRigidbody2DComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawRigidbodyComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawJoint2DComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);

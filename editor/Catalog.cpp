@@ -384,7 +384,8 @@ editor::PropertyType editor::Catalog::scriptPropertyTypeToPropertyType(ScriptPro
         case jasperengine::ScriptPropertyType::Bool: return editor::PropertyType::Bool;
         case jasperengine::ScriptPropertyType::Int: return editor::PropertyType::Int;
         case jasperengine::ScriptPropertyType::Float: return editor::PropertyType::Float;
-        case jasperengine::ScriptPropertyType::String: return editor::PropertyType::String;
+        case jasperengine::ScriptPropertyType::String:
+        case jasperengine::ScriptPropertyType::Enum: return editor::PropertyType::String;
         case jasperengine::ScriptPropertyType::Vector2: return editor::PropertyType::Vector2;
         case jasperengine::ScriptPropertyType::Vector3: return editor::PropertyType::Vector3;
         case jasperengine::ScriptPropertyType::Vector4: return editor::PropertyType::Vector4;

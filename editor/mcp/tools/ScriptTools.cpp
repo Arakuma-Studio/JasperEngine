@@ -54,6 +54,7 @@
 #include "animation/VertexAnimation.h"
 #include "util/ProjectUtils.h"
 #include "util/ScriptAttach.h"
+#include "util/ScriptFieldInfo.h"
 #include "util/ScriptParser.h"
 #include "util/Util.h"
 #include "window/CodeEditor.h"
@@ -521,6 +522,7 @@ std::string scriptPropertyTypeName(const ScriptProperty& prop) {
         case ScriptPropertyType::Int: return "int";
         case ScriptPropertyType::Float: return "float";
         case ScriptPropertyType::String: return "string";
+        case ScriptPropertyType::Enum: return "enum";
         case ScriptPropertyType::Vector2: return "vector2";
         case ScriptPropertyType::Vector3: return "vector3";
         case ScriptPropertyType::Vector4: return "vector4";
@@ -559,6 +561,36 @@ std::string entryHeader(Project* project, const ScriptEntry& entry) {
     return projectRelative(project, header);
 }
 
+// S104 R43 to R45: what the script declares that an agent needs to set a value (an enum's names, the
+// range, required, the gizmo hint) and the value's errors, typed as check_level reports them
+void scriptFieldJson(Project* project, const ScriptEntry& entry, const ScriptProperty& prop, Json& out) {
+    const ScriptProperty declared = ScriptFieldInfo::withAttributes(project, entry, prop);
+    const ScriptPropertyAttributes& a = declared.attributes;
+    if (!a.enumOptions.empty()) {
+        Json names = Json::array();
+        for (const ScriptEnumOption& option : a.enumOptions) names.push_back(option.name);
+        out["options"] = names;
+    }
+    if (a.hasMin) out["min"] = a.min;
+    if (a.hasMax) out["max"] = a.max;
+    if (a.required) out["required"] = true;
+    if (a.gizmo != ScriptPropertyGizmo::None) out["gizmo"] = scriptPropertyGizmoName(a.gizmo);
+    Json issues = Json::array();
+    for (const ScriptPropertyIssue& issue : scriptPropertyIssues(declared)) {
+        issues.push_back({{"kind", scriptPropertyIssueKindName(issue.kind)}, {"message", issue.message}, {"fix", issue.fix}});
+    }
+    if (!issues.empty()) out["issues"] = issues;
+}
+
+// the first error of the entry's values, as a `next` hint ("" when they are fine)
+std::string scriptFieldNext(Project* project, const ScriptEntry& entry) {
+    for (const ScriptProperty& prop : entry.properties) {
+        const std::vector<ScriptPropertyIssue> issues = ScriptFieldInfo::issues(project, entry, prop);
+        if (!issues.empty()) return issues.front().message + ": " + issues.front().fix + ".";
+    }
+    return std::string();
+}
+
 Json scriptEntryJson(Project* project, SceneProject* sceneProject, Entity entity, size_t index, const ScriptEntry& entry,
                      bool withProperties) {
     Json item = {
@@ -587,6 +619,7 @@ Json scriptEntryJson(Project* project, SceneProject* sceneProject, Entity entity
                 } catch (...) {
                 }
             }
+            scriptFieldJson(project, entry, prop, p);
             props.push_back(p);
         }
         item["properties"] = props;
@@ -1058,6 +1091,15 @@ void setScriptPropertiesTool(const CallPtr& call) {
             call->fail("Script " + entry.className + " has no property \"" + it.key() + "\". Properties: " + available() + ".");
             return;
         }
+        // an enum takes only its names (S104 R44): a typed error naming them
+        Json declaredValue;
+        std::string fix;
+        if (!McpValues::scriptFieldValue(project, target.scene->scene, target.entity, key, it.value(), declaredValue, error, &fix)) {
+            delete multi;
+            call->fail("invalid_enum: " + error, Json{{"errors", Json::array({Json{{"kind", "invalid_enum"}, {"message", error}, {"fix", fix},
+                                                                                     {"field", "values." + it.key()}}})}});
+            return;
+        }
         Command* cmd = McpValues::buildPropertyCommand(project, target.scene->id, target.entity, ComponentType::ScriptComponent,
                                                        key, data, it.value(), error);
         if (!cmd) {
@@ -1073,10 +1115,13 @@ void setScriptPropertiesTool(const CallPtr& call) {
         return;
     }
     ScriptComponent& updated = target.scene->scene->getComponent<ScriptComponent>(target.entity);
+    Json result{{"entity", McpRefs::entityJson(target.scene, target.entity)},
+                {"script", scriptEntryJson(project, target.scene, target.entity, index, updated.scripts[index], true)}};
+    // a value left in an error state (a required reference unset, a name the enum lost): its fix (S104 R45)
+    const std::string next = scriptFieldNext(project, updated.scripts[index]);
+    if (!next.empty()) result["next"] = next;
     call->ok("Set " + std::to_string(count) + " propert" + (count == 1 ? "y" : "ies") + " of " + entry.className + " on " +
-             McpRefs::entityPath(target.scene, target.entity) + ".",
-             Json{{"entity", McpRefs::entityJson(target.scene, target.entity)},
-                  {"script", scriptEntryJson(project, target.scene, target.entity, index, updated.scripts[index], true)}});
+             McpRefs::entityPath(target.scene, target.entity) + ".", result);
 }
 
 // ------------------------------------------------------------------ list_scripts

@@ -6,6 +6,7 @@
 
 #include "Export.h"
 #include "ScriptProperty.h"
+#include "ScriptPropertyAttributes.h"
 
 #include <functional>
 #include <map>
@@ -45,6 +46,9 @@ namespace jasperengine {
         };
         struct Index {
             std::map<std::string, ClassInfo> classes;
+            // the enum modules (Lua files whose first line is ---@enum, S104 R44) by name: their files,
+            // relative to the Lua directory, for a field's `enum = "<name>"`
+            std::map<std::string, std::string> enums;
         };
 
         // One field of a data class's schema, read from its `properties` entry
@@ -54,6 +58,7 @@ namespace jasperengine {
             ScriptPropertyType elementType = ScriptPropertyType::Float;  // a list's
             std::string assetType;   // "texture", ...; ASSET_TYPE for a Data Asset reference
             std::string dataClass;   // the class a Data Asset reference names ("" = any)
+            ScriptPropertyAttributes attributes;  // min, max, enum names, gizmo... (S104 R43 to R45)
         };
 
         // Editor Play: the index from the editor's project (nullptr: the exported file)
@@ -77,6 +82,17 @@ namespace jasperengine {
         static std::string normalizedAssetType(const std::string& assetType);
         static bool fieldType(const std::string& typeName, const std::string& ofName, const std::string& assetType,
                               const std::function<bool(const std::string&)>& isDataClass, Field& field, std::string* error);
+
+        // The schema of the class table at `classIndex`: its `properties` entries as fields, with their
+        // attributes (S104 R43); an entry that does not read is left out, warned. Lua, main thread
+        static std::vector<Field> readSchema(lua_State* L, int classIndex, const std::string& className);
+        // The module require() takes for an enum field's `enum = "<written>"`: a file of the Lua directory
+        // ("enums/Kind.lua"), else an enum module of the index by name. False with why
+        static bool resolveEnum(const std::string& written, std::string& moduleName, std::string& error);
+        // The R45 errors of a value of the field as a .dataasset stores it (JSON text): a number out of
+        // range, an enum name the list lacks, a required reference unset. The asset keeps such a value
+        // as stored; loading warns about each
+        static std::vector<ScriptPropertyIssue> valueIssues(const Field& field, std::string_view valueJson);
 
         // Lua, main thread. The shared table of an asset pushed (true), or nothing pushed (false and why)
         static bool push(lua_State* L, const std::string& guidOrPath, std::string* error);
