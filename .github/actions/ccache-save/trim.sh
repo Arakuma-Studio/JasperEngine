@@ -9,8 +9,11 @@
 #   LANE=<lane> EVENT=<event> REF=<ref> .github/actions/ccache-save/trim.sh
 #
 # A Namespace cache volume (ccache-restore's JASPER_CCACHE_VOLUME) is trimmed and cut the same way, in
-# place, and never uploaded (save=false): Namespace commits the volume as the job ends, from main's jobs
-# only (tools/ci/plan_lanes.py namespace_labels).
+# place: Namespace commits the volume as the job ends, from a push's jobs only (tools/ci/plan_lanes.py
+# namespace_labels). On a push it is also uploaded, as the lane's Actions-cache entry, when that entry,
+# the seed of an empty volume (ccache-restore), is missing or SEED_MAX_AGE old and the cache fits the
+# entry's cap (max-size); `gh` lists the entries. What main keeps names the run that kept it (SAVED_BY,
+# which ccache-restore prints).
 # A read-only cache (ccache-restore's JASPER_CCACHE_READONLY: a CI lane's, which the nightly reads) gets
 # its statistics printed and nothing else: no eviction, cut or save.
 #
@@ -22,7 +25,21 @@ DIR=build/.cache/ccache
 [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$RUNNER_OS" != Linux ]] && DIR="$CCACHE_DIR"
 # the level a saved entry is recompressed to (below)
 RECOMPRESS_LEVEL=9
+# a volume's Actions-cache seed older than this (s) is replaced: a lost volume restarts from at most a day
+# of changes, for one upload a day per lane
+SEED_MAX_AGE=86400
+# (ccache leaves files at its top level alone: it works in its 16 subdirectories)
+SAVED_BY=saved-by.txt
 out() { echo "save=$1" >> "${GITHUB_OUTPUT:-/dev/stdout}"; }
+# bytes of a ccache size (0.95G, 1Gi, a bare number in G as ccache reads it), empty when unreadable
+bytes() {
+    awk -v s="$1" 'BEGIN {
+        if (!match(s, /^[0-9.]+/)) exit
+        n = substr(s, 1, RLENGTH); u = substr(s, RLENGTH + 1)
+        m["k"] = 1e3; m["M"] = 1e6; m["G"] = 1e9; m["T"] = 1e12; m[""] = 1e9
+        m["Ki"] = 2^10; m["Mi"] = 2^20; m["Gi"] = 2^30; m["Ti"] = 2^40
+        if (u in m) printf "%.0f\n", n * m[u] }'
+}
 
 if [[ -z "${JASPER_CCACHE_LANE:-}" ]]; then
     echo "ccache-save: ccache-restore did not run"; out false; exit 0
@@ -41,6 +58,8 @@ fi
 # ccache of the lane: the runner's on Windows and macOS (ccache-restore installs it), the lane's build
 # image's on Linux, whose runner has none (and whose ccache wrote the entries); CAP is its max size
 CAP=0
+# the cache's size in bytes by ccache's count
+cache_bytes() { run_ccache --print-stats | awk '$1 == "cache_size_kibibyte" { printf "%.0f\n", $2 * 1024 }'; }
 run_ccache() {
     if [[ "$RUNNER_OS" == Linux ]]; then
         [[ -n "${JASPER_DOCKER_IMAGE:-}" ]] || { echo "ccache-save: no build image to run ccache in"; return 1; }
@@ -58,7 +77,9 @@ if [[ "${JASPER_CCACHE_READONLY:-}" == 1 ]]; then
 fi
 
 save=false
+kept=false   # whether main keeps this run's cache (a volume Namespace commits, or an entry)
 if [[ "$EVENT" == schedule || ( "$EVENT" == push && "$REF" == refs/heads/main ) ]]; then
+    kept=true
     # an object or manifest written since the restore (ccache rewrites its stats files on every hit)
     new="$(find "$DIR" -type f -newer "$JASPER_CCACHE_MARKER" ! -name stats ! -name '*.lock' \
         ! -name ccache.conf ! -path "$DIR/tmp/*" -print -quit 2> /dev/null || true)"
@@ -82,13 +103,8 @@ if [[ "$save" == true ]]; then
     # 16th of the cap and cuts one over that to 80 % of it, so under the cap it still evicted the
     # fullest subdirectories' entries, which the next run missed (linux, 0.85 GB under a 0.95G cap: 240
     # of 5,312 objects went, and the next build of the same commit missed 238 of its 5,284 compiles)
-    used="$(run_ccache --print-stats | awk '$1 == "cache_size_kibibyte" { printf "%.0f\n", $2 * 1024 }')"
-    cap="$(awk -v s="$JASPER_CCACHE_CAP" 'BEGIN {
-        if (!match(s, /^[0-9.]+/)) exit
-        n = substr(s, 1, RLENGTH); u = substr(s, RLENGTH + 1)
-        m["k"] = 1e3; m["M"] = 1e6; m["G"] = 1e9; m["T"] = 1e12; m[""] = 1e9
-        m["Ki"] = 2^10; m["Mi"] = 2^20; m["Gi"] = 2^30; m["Ti"] = 2^40
-        if (u in m) printf "%.0f\n", n * m[u] }')"
+    used="$(cache_bytes)"
+    cap="$(bytes "$JASPER_CCACHE_CAP")"
     CAP="$JASPER_CCACHE_CAP"
     if [[ -n "$used" && -n "$cap" ]] && (( used <= cap )); then
         echo "ccache-save: the working set is within the cap; nothing cut"
@@ -111,6 +127,48 @@ if [[ "$save" == true ]]; then
         save=false
     else
         echo "ccache-save: saving"
+    fi
+fi
+
+if [[ "$kept" == true && ( "$save" == true || "${JASPER_CCACHE_VOLUME:-}" == 1 ) ]]; then
+    # which run made what main keeps: a restore that came up empty or older than the pushes before it
+    # (6 of 105 volume restores, 2026-11-28) could not be traced to one
+    printf 'run %s attempt %s (%s %s), commit %s, lane %s, %s\n' "${GITHUB_RUN_ID:-?}" "${GITHUB_RUN_ATTEMPT:-?}" \
+        "${GITHUB_WORKFLOW:-?}" "$EVENT" "${GITHUB_SHA:-?}" "$LANE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$DIR/$SAVED_BY"
+    echo "ccache-save: kept by $(cat "$DIR/$SAVED_BY")"
+fi
+
+# (a push's only: the nightly's own volumes keep no Actions-cache entry, which would crowd CI's out)
+if [[ "$kept" == true && "$EVENT" == push && "${JASPER_CCACHE_VOLUME:-}" == 1 ]]; then
+    seed=false
+    # the newest entry's age in seconds, empty when there is none
+    age="$(gh cache list --repo "${GITHUB_REPOSITORY:-}" --ref "$REF" --key "${JASPER_CCACHE_PREFIX:-}" --sort created_at \
+        --order desc --limit 1 --json createdAt \
+        --jq '.[0].createdAt // "" | if . == "" then "" else now - (sub("\\.[0-9]+"; "") | fromdateiso8601) | floor end' 2>&1)" \
+        || { echo "ccache-save: the Actions cache could not be listed ($age); no seed"; age=fail; }
+    if [[ -z "$age" ]]; then
+        echo "ccache-save: the Actions cache holds no seed of ${JASPER_CCACHE_PREFIX:-}"; seed=true
+    elif [[ "$age" =~ ^[0-9]+$ ]] && (( age >= SEED_MAX_AGE )); then
+        echo "ccache-save: the lane's seed is $(( age / 3600 )) h old"; seed=true
+    elif [[ "$age" =~ ^[0-9]+$ ]]; then
+        echo "ccache-save: the lane's seed is $(( age / 3600 )) h old: kept"
+    elif [[ "$age" != fail ]]; then
+        echo "ccache-save: the Actions cache listed no age ($age); no seed"
+    fi
+    if [[ "$seed" == true ]]; then
+        used="$(cache_bytes)"
+        cap="$(bytes "${JASPER_CCACHE_ENTRY_CAP:-}")"
+        if [[ -z "$used" || -z "$cap" ]] || (( used > cap )); then
+            # (not cut: the volume stays whole, and the caps hold each lane's working set, docs/testing.md "CI")
+            echo "ccache-save: the cache ($(( ${used:-0} / 1000000 )) MB) is over the Actions-cache cap ${JASPER_CCACHE_ENTRY_CAP:-?}: no seed"
+        else
+            # (the entry's path is part of its version: macOS and Windows restore it there and copy it)
+            if [[ "$DIR" != build/.cache/ccache ]]; then
+                rm -rf build/.cache/ccache && mkdir -p build/.cache/ccache && cp -Rp "$DIR/." build/.cache/ccache/
+            fi
+            echo "ccache-save: saving the volume's cache as the lane's Actions-cache seed"
+            save=true
+        fi
     fi
 fi
 out "$save"
