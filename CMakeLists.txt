@@ -1699,6 +1699,8 @@ endif()
 
 # navigation (S19): its own list, so the streams adding editor files do not meet here
 include(${EDITOR_DIR}/navigation/NavigationEditorSources.cmake)
+# baked dynamic lighting (S104): its own list, so the streams adding editor files do not meet here
+include(${EDITOR_DIR}/lighting/LightingEditorSources.cmake)
 # the Voxel Volume's human editor (T6 R59-R65)
 include(${EDITOR_DIR}/voxel/VoxelEditorSources.cmake)
 # vertex colors (V1): its own globbed list

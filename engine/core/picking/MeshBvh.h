@@ -56,6 +56,14 @@ namespace jasperengine {
         Vector3 v2;
     };
 
+    // A candidate hit of MeshBvh::raycastAny: true keeps it and the ray stops, false lets the ray
+    // pass on (S104 R19: an alpha-tested material where the base colour is clear). u and v are
+    // the barycentrics of corners 1 and 2.
+    struct MeshBvhAnyHitFilter {
+        bool (*accept)(const void* context, uint32_t triangle, float u, float v) = nullptr;
+        const void* context = nullptr;
+    };
+
     // Möller-Trumbore. True for a hit with t in (0, tMax]; det > 0 when the ray meets the
     // counter-clockwise side.
     JASPERENGINE_API bool rayTriangle(const Vector3& origin, const Vector3& direction,
@@ -148,6 +156,10 @@ namespace jasperengine {
         bool raycast(const MeshBvhRay& ray, MeshBvhHit& hit) const;
         // every hit, nearest first (ties by triangle), at most MAX_ALL_HITS
         void raycastAll(const MeshBvhRay& ray, std::vector<MeshBvhHit>& hits) const;
+        // Whether anything is hit in (0, tMax]: the traversal stops at the first hit it meets,
+        // not the nearest (a shadow ray). Without a filter it agrees with raycast on whether
+        // there is a hit; a filter sees the candidates in no defined order.
+        bool raycastAny(const MeshBvhRay& ray, const MeshBvhAnyHitFilter* filter = nullptr) const;
         // The triangles whose corners' box touches `box` (the mesh's space), in leaf order, at
         // most `limit` (0: all): the editor's z-fighting check reads two meshes' faces where
         // their bounds overlap. Returns false when the limit cut the list.

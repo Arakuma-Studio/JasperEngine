@@ -1133,3 +1133,14 @@ Each milestone is one PR that leaves `main` shippable.
   (`BakedLightingData.h`), not §6.3's "first layer, scale, offset": the runtime derives those from
   the page and the atlas conventions the header fixes. A cooked scene of this feature is format
   1.14 (the scene's `bakedLighting` and bake settings after the Fixed Timestep).
+- **The baker's "top-level tree" is one world-space `MeshBvh`** (`editor/lighting/LightBakeGeometry.cpp`):
+  the occluding submeshes' triangles are moved to world space once and built into a single tree,
+  alpha-tested submeshes last. It is immutable and built per bake, as §6.1 asks; a two-level tree
+  would only pay for itself with many instances of one mesh, which a static bake does not need.
+- **A lightmap UV set is checked per receiving submesh** (R15): each submesh owns its own square
+  (`BakedReceiver::submesh`), so only triangles of one submesh that cover the same texel centre at
+  the bake's resolution count as overlapping.
+- **The bounce of a Spot light is cut at its outer cone** (R46): the inner cone is not a bake input
+  (R11), so the bake cannot follow the shader's smoothstep between the two.
+- **`bounce_channels` 0 turns bounce off without a finding** (R47): no light raises
+  `bounce_channel_overflow` when the scene asked for no bounce channel.
