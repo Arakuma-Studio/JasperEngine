@@ -151,6 +151,11 @@ def install_tool(directory: Path, name: str) -> Path:
     path.write_text(f"#!/usr/bin/env python3\nimport sys\nsys.path.insert(0, {str(HERE)!r})\n"
                     f"import test_package_enginelib as t\nsys.exit(t.tool_main(sys.argv))\n", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":
+        # Windows runs no shebang: a batch file starts the stand-in (argv[0] stays the script's name)
+        launcher = directory / f"{name}.cmd"
+        launcher.write_text(f'@"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
+        return launcher
     return path
 
 
@@ -266,6 +271,17 @@ class Ids(unittest.TestCase):
         self.assertEqual(pe.archive_id(self.args(platform="android", backend="gles3", abi="armeabi-v7a")), "android-armv7-gles3-release")
         with self.assertRaises(SystemExit):
             pe.archive_id(self.args(platform="android", abi="mips"))
+
+    def test_xcode_library_paths_name_their_sdk(self):
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "iphoneos"}), "-iphoneos")
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "/Applications/Xcode.app/x/iPhoneSimulator26.1.sdk"}), "-iphonesimulator")
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "/x/MacOSX.sdk"}), "")
+        self.assertEqual(pe.effective_platform_name({}), "")
+        with tempfile.TemporaryDirectory() as temp:
+            tree = make_tree(Path(temp), "ios", {"jasperengine": b""}, build={"osxSysroot": "iphoneos"})
+            listed = tree / "enginelib/libraries-Release.txt"
+            listed.write_text("jasperengine\t/t/Release${EFFECTIVE_PLATFORM_NAME}/libjasperengine.a\n", encoding="utf-8")
+            self.assertEqual(pe.read_manifest(tree)["libraries"], [("jasperengine", Path("/t/Release-iphoneos/libjasperengine.a"))])
 
     def test_toolchain_records(self):
         windows = pe.toolchain_record("windows", {"compilerVersion": "19.44.35211.0", "msvcToolset": "143"}, "")

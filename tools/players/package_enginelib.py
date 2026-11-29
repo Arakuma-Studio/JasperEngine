@@ -388,14 +388,17 @@ def read_manifest(tree: Path, config: str | None = None) -> dict:
         lists = [path for path in lists if path.name == "libraries-Release.txt"] or lists
     if not lists:
         fail(f"no {directory}/libraries-<config>.txt: generate the tree first")
+    build = json.loads((directory / "build.json").read_text(encoding="utf-8"))
+    platform_name = effective_platform_name(build)
     libraries = []
     for line in lists[0].read_text(encoding="utf-8").splitlines():
         if line.strip():
             target, path = line.split("\t", 1)
+            for variable in ("${EFFECTIVE_PLATFORM_NAME}", "$(EFFECTIVE_PLATFORM_NAME)"):
+                path = path.replace(variable, platform_name)
             libraries.append((target, Path(path)))
     if not libraries or libraries[0][0] != "jasperengine":
         fail(f"{lists[0]} does not start with the engine library")
-    build = json.loads((directory / "build.json").read_text(encoding="utf-8"))
     per_game = [line for line in (directory / "per-game.txt").read_text(encoding="utf-8").splitlines() if line.strip()]
     prefab = []
     if (directory / "android-prefab.txt").is_file():
@@ -406,6 +409,14 @@ def read_manifest(tree: Path, config: str | None = None) -> dict:
                                "links": [p for p in links.split(",") if p]})
     return {"dir": directory, "libraries": libraries, "build": build, "perGame": per_game, "prefab": prefab,
             "fingerprint": (directory / "fingerprint.sha256").read_text(encoding="utf-8").strip()}
+
+
+def effective_platform_name(build: dict) -> str:
+    """What Xcode puts for ${EFFECTIVE_PLATFORM_NAME}, which the Xcode generator's library paths keep
+    (Release${EFFECTIVE_PLATFORM_NAME}/libsokol.a): -iphoneos, -iphonesimulator; nothing for macOS."""
+    sdk = Path(build.get("osxSysroot") or "").name.lower()
+    sdk = re.sub(r"[0-9.]*\.sdk$", "", sdk)
+    return f"-{sdk}" if sdk and sdk != "macosx" else ""
 
 
 def library_name(platform: str, target: str) -> str:
