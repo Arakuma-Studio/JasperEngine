@@ -219,7 +219,9 @@ server F, 8 jobs.
   gain (another directory of the same configuration) is rare once R4 lands.
 - **D5. lld, not mold** (R3): GCC 11 cannot select mold, and lld supports every option we pass
   (`--exclude-libs`, `--version-script`, `--gc-sections`).
-- **D6. A shared compile tree, not a relocatable package.** A static engine library built by CI
+- **D6. A shared compile tree, not a relocatable package.** *Superseded by S102 (proposal,
+  `docs/specs/S102-prebuilt-engine-library.md`): a prebuilt engine library with a pinned or bounded toolchain per platform;
+  this tree stays as its fallback.* A static engine library built by CI
   (S30's runtime archives) links safely only with the exact toolchain that built it (libstdc++/libc++
   and MSVC ABI versions, the emsdk version for wasm objects), which a user's machine rarely has; and
   a CMake package rebuilt per configuration would have to re-derive every directory definition and
@@ -495,7 +497,7 @@ header under `engine/core`, which moved to `engine/cmake` (16ef3ffc8).
   component header alone parses in 1.2-1.9 s, mostly the shared base). R6 is left for an ECS
   follow-up with M5's numbers; the precompiled header takes the shared-base parse out instead.
 - **(g) A shared compile tree per kit instead of linking S30's runtime archives** (D6, R8-R11): the
-  archives' static libraries only link with the exact toolchain that built them.
+  archives' static libraries only link with the exact toolchain that built them. *Superseded by S102 D1 (proposal).*
 - **(f) Shared ccache across servers: not done** (section 9).
 - **(b) Unity builds of our own code: not adopted, R7 only half met.** With the skip lists the
   editor tree and the core tests build unity under WERROR, but the unity binaries fail 9 tests

@@ -578,8 +578,12 @@ players)
                 for pair in \$variants; do
                     variant=\${pair%%:*} suffix=\${pair#*:}
                     for backend in $PLAYER_BACKENDS; do
+                        tree=build/players-build/linux-x64-\$backend-\$flavour\${suffix:+-\$suffix}
                         tools/players/build_linux_player.sh $BUILD_PLAYER_FLAGS $ZIP_FLAG --variant \$variant \$backend \$flavour \
-                            build/players-build/linux-x64-\$backend-\$flavour\${suffix:+-\$suffix} $PLAYERS_OUT -- $OPTION_FLAGS $ENGINE_WARNING_FLAGS $CCACHE_FLAGS
+                            \$tree $PLAYERS_OUT -- $OPTION_FLAGS $ENGINE_WARNING_FLAGS $CCACHE_FLAGS
+                        # packaged: its tree (objects with debug information, about 9 GB) only fills the disk;
+                        # all of them took 87 GB of the nightly parity job's 96 (ccache rebuilds one)
+                        rm -rf \$tree
                     done
                 done
             done
@@ -619,10 +623,14 @@ players)
                     variant=\${pair%%:*} suffix=\${pair#*:}
                     for backend in $PLAYER_BACKENDS; do
                         dir=build/players-build/android-\$backend-\$flavour\${suffix:+-\$suffix}
-                        CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_ABIS=${PLAYER_ANDROID_ABIS:-} \
+                        CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_ABIS=${PLAYER_ANDROID_ABIS:-} JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS \
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
+                        # packaged: the variant's native trees (every ABI's objects with debug information, about
+                        # 35 GB) only fill the disk; the next variant configures trees of its own. All five took 151
+                        # GB, and the linker died of SIGBUS on a full 96 GB disk (nightly 46192772195)
+                        rm -rf engine/workspaces/androidstudio/app/.cxx engine/workspaces/androidstudio/app/build/intermediates/cxx \$dir
                     done
                 done
             done
@@ -852,7 +860,9 @@ android)
         if [[ ! -f \"\$ANDROID_HOME/ndk/\$ndk/source.properties\" ]]; then
             /src/tools/ci/retry.sh bash -c \"sdkmanager --install 'ndk;\$ndk' > /dev/null && test -f '\$ANDROID_HOME/ndk/\$ndk/source.properties'\"
         fi
-        env $PROJECT_ENV CMAKE_CXX_COMPILER_LAUNCHER=ccache ./gradlew --no-daemon assembleDebug 2>&1 | tee /src/$APK_DIR/gradle.log
+        env $PROJECT_ENV CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS ./gradlew --no-daemon assembleDebug 2>&1 | tee /src/$APK_DIR/gradle.log
+        # (ccache hashes the build folder into each object: a folder that changes between runs misses them all)
+        echo \"android: $BUILD_JOBS jobs; CMake build folders: \$(cd app && ls -d .cxx/*/*/* 2> /dev/null | tr '\\n' ' ')\"
         cp app/build/outputs/apk/debug/*.apk /src/$APK_DIR/
         python3 /src/tools/ci/check_gradle_warnings.py /src/$APK_DIR/gradle.log
     "
