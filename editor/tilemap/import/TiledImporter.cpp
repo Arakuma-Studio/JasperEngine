@@ -101,6 +101,7 @@ namespace jasperengine::editor::tilemapimport {
                 if (const XMLElement* p = e->FirstChildElement("polygon")) o["polygon"] = tmxPoints(p->Attribute("points"));
                 if (const XMLElement* p = e->FirstChildElement("polyline")) o["polyline"] = tmxPoints(p->Attribute("points"));
                 if (e->FirstChildElement("text")) o["text"] = true;
+                if (e->FirstChildElement("properties")) o["properties"] = tmxProperties(e);
                 out.push_back(std::move(o));
             }
             return out;
@@ -191,6 +192,7 @@ namespace jasperengine::editor::tilemapimport {
                     json o = tmxAttributes(e);
                     o["type"] = name;
                     if (name == "group") o["layers"] = tmxLayers(e);
+                    if (name == "objectgroup") o["objects"] = tmxObjects(e);
                     out.push_back(std::move(o));
                 }
             }
@@ -390,6 +392,7 @@ namespace jasperengine::editor::tilemapimport {
                 walkLayers(*layers, "layers", InheritedLayer{}, 0, grid, ctx);
 
                 plan.grids.push_back(std::move(grid));
+                finishLevelDesignView();
             }
 
         private:
@@ -408,6 +411,12 @@ namespace jasperengine::editor::tilemapimport {
             std::vector<std::pair<uint32_t, int>> gidTable;   // firstgid, plan tileset
             std::set<std::string> usedLayerNames;
             int64_t mapCells = 0;
+            std::string mapOrientation;
+            int mapTileWidth = 0;
+            int mapTileHeight = 0;
+            // object references (owner, target id) and the ids of the objects made (R79)
+            std::vector<std::pair<std::string, std::string>> objectReferences;
+            std::set<std::string> objectIds;
 
             void warn(std::string message) { plan.warnings.push_back(std::move(message)); }
 
@@ -415,6 +424,9 @@ namespace jasperengine::editor::tilemapimport {
                 const std::string orientation = detail::getString(root, "orientation", "", ctx, "");
                 const int tw = detail::requireInt(root, "tilewidth", 1, 65536, ctx, "");
                 const int th = detail::requireInt(root, "tileheight", 1, 65536, ctx, "");
+                mapOrientation = orientation;
+                mapTileWidth = tw;
+                mapTileHeight = th;
                 const bool infinite = detail::getBool(root, "infinite", false, ctx, "");
                 TileGridSpec& spec = grid.spec;
                 spec.cellWidth = tw;
@@ -952,6 +964,7 @@ namespace jasperengine::editor::tilemapimport {
 
                     if (type == "objectgroup") {
                         plan.skipped.push_back({"object_layer", fullName, 1});
+                        readObjectLayer(layer, layerPath, fullName, here, ctx);
                     } else if (type == "imagelayer") {
                         plan.skipped.push_back({"image_layer", fullName, 1});
                     } else if (type == "group") {
@@ -968,6 +981,164 @@ namespace jasperengine::editor::tilemapimport {
                     } else {
                         warn("Layer '" + fullName + "' has the unknown type '" + type + "' and is skipped");
                     }
+                }
+            }
+
+            // ---- object layers (docs/specs/S104-level-design.md R79)
+
+            // An object with a class or type becomes an object to place as a prefab instance, its
+            // properties typed fields; a shape without one has nothing to become and is reported
+            void readObjectLayer(const json& layer, const std::string& path, const std::string& fullName, const InheritedLayer& inherited, const detail::SourceContext& ctx) {
+                const int line = detail::lineOf(layer);
+                ImportLevelLayer out;
+                out.kind = ImportLayerKind::Objects;
+                out.name = fullName;
+                if (detail::findKey(layer, "id")) out.sourceId = std::to_string(detail::getInt(layer, "id", 0, ctx, path));
+                out.gridSize = mapTileWidth;
+                out.visible = inherited.visible;
+                out.opacity = static_cast<float>(std::clamp(inherited.opacity, 0.0, 1.0));
+                out.offsetX = inherited.offsetX;
+                out.offsetY = -inherited.offsetY;
+                if (mapOrientation != "orthogonal" && plan.objectLayers.empty()) {
+                    warn("Object positions on a " + mapOrientation + " map keep Tiled's pixel coordinates, flipped to y up; Tiled draws them projected");
+                }
+                // Tiled's pixel y runs down from the map's top edge, which is the Grid's y = H * th
+                const double top = static_cast<double>(mapHeight) * mapTileHeight;
+                const json* objects = detail::findKey(layer, "objects");
+                if (objects && !objects->is_array()) ctx.fail(detail::keyPath(path, "objects"), "expected an array of objects", line);
+                for (size_t i = 0; objects && i < objects->size(); i++) {
+                    const json& o = (*objects)[i];
+                    const std::string objectPath = detail::indexPath(detail::keyPath(path, "objects"), i);
+                    if (!o.is_object()) ctx.fail(objectPath, "expected an object", line);
+                    const int64_t id = detail::getInt(o, "id", 0, ctx, objectPath);
+                    const std::string name = detail::getString(o, "name", "", ctx, objectPath);
+                    std::string type = detail::getString(o, "class", "", ctx, objectPath);
+                    if (type.empty()) type = detail::getString(o, "type", "", ctx, objectPath);
+                    const std::string where = fullName + "/" + (name.empty() ? "#" + std::to_string(id) : name);
+                    if (detail::findKey(o, "template")) {
+                        plan.notImported.push_back({"object", where, "objects made from a template file are not imported", 1});
+                        continue;
+                    }
+                    const auto flag = [&](const char* key) {
+                        const json* v = detail::findKey(o, key);
+                        return v && (v->is_array() || v->is_object() || detail::asBool(*v, ctx, detail::keyPath(objectPath, key), detail::lineOf(o)));
+                    };
+                    const char* shape = detail::findKey(o, "gid") ? "tile" : flag("ellipse") ? "ellipse" : flag("point") ? "point" : detail::findKey(o, "polygon") ? "polygon"
+                                      : detail::findKey(o, "polyline") ? "polyline" : flag("text") ? "text" : "rectangle";
+                    if (type.empty()) {
+                        plan.notImported.push_back({"shape", where, std::string("a ") + shape + " without a class or type has no prefab to become", 1});
+                        continue;
+                    }
+                    ImportObject object;
+                    object.identifier = type;
+                    object.sourceId = std::to_string(id);
+                    object.name = name.empty() ? type : name;
+                    object.x = detail::getDouble(o, "x", 0.0, ctx, objectPath);
+                    object.y = top - detail::getDouble(o, "y", 0.0, ctx, objectPath);
+                    object.width = detail::getDouble(o, "width", 0.0, ctx, objectPath);
+                    object.height = detail::getDouble(o, "height", 0.0, ctx, objectPath);
+                    object.rotation = -detail::getDouble(o, "rotation", 0.0, ctx, objectPath);
+                    // a tile object's position is its bottom-left corner, every other shape's its top-left
+                    object.pivotX = 0.0;
+                    object.pivotY = std::string(shape) == "tile" ? 0.0 : 1.0;
+                    if (const json* gid = detail::findKey(o, "gid")) readTileObject(*gid, objectPath, object, ctx, detail::lineOf(o));
+                    if (std::string(shape) == "polygon" || std::string(shape) == "polyline") {
+                        plan.notImported.push_back({"shape_points", where, std::string("the points of a ") + shape + " are not imported; the object keeps its position", 1});
+                    }
+                    if (const json* properties = detail::findKey(o, "properties")) {
+                        if (!properties->is_array()) ctx.fail(detail::keyPath(objectPath, "properties"), "expected an array", detail::lineOf(o));
+                        for (size_t p = 0; p < properties->size(); p++) readObjectProperty((*properties)[p], detail::indexPath(detail::keyPath(objectPath, "properties"), p), where, object, ctx);
+                    }
+                    objectIds.insert(object.sourceId);
+                    out.objects.push_back(std::move(object));
+                }
+                plan.objectLayers.push_back(std::move(out));
+            }
+
+            void readTileObject(const json& gidNode, const std::string& path, ImportObject& object, const detail::SourceContext& ctx, int line) {
+                const int64_t raw = detail::asInt(gidNode, ctx, detail::keyPath(path, "gid"), line);
+                if (raw < 0 || raw > 0xFFFFFFFFll) ctx.fail(detail::keyPath(path, "gid"), "is not a tile GID", line);
+                const uint32_t gid = static_cast<uint32_t>(raw) & kGidMask;
+                if (gid == 0 || gidTable.empty() || gid < gidTable.front().first) return;
+                auto it = std::upper_bound(gidTable.begin(), gidTable.end(), std::make_pair(gid, INT32_MAX));
+                --it;
+                const uint32_t local = gid - it->first;
+                if (local > static_cast<uint32_t>(MAX_TILE_ID)) return;
+                uint32_t flags = 0;
+                if (static_cast<uint32_t>(raw) & kGidFlipH) flags |= TILE_FLIP_X;
+                if (static_cast<uint32_t>(raw) & kGidFlipV) flags |= TILE_FLIP_Y;
+                object.tileValue = makeCellValue(static_cast<int32_t>(local), flags);
+                object.tileTileset = it->second;
+            }
+
+            // R75's types from Tiled's: string, int, float, bool, color, file, object (a reference by id)
+            void readObjectProperty(const json& p, const std::string& path, const std::string& where, ImportObject& object, const detail::SourceContext& ctx) {
+                if (!p.is_object()) ctx.fail(path, "expected a property object");
+                ImportField field;
+                field.name = detail::getString(p, "name", "", ctx, path);
+                const std::string type = detail::getString(p, "type", "string", ctx, path);
+                const json* valueNode = detail::findKey(p, "value");
+                const std::string fieldWhere = where + "." + field.name;
+                ImportFieldValue value;
+                try {
+                    if (type == "string") {
+                        field.type = ImportFieldType::String;
+                        value.s = valueNode ? detail::asString(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : std::string();
+                    } else if (type == "int") {
+                        field.type = ImportFieldType::Int;
+                        value.i = valueNode ? detail::asInt(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : 0;
+                    } else if (type == "float") {
+                        field.type = ImportFieldType::Float;
+                        value.f = valueNode ? detail::asDouble(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : 0.0;
+                    } else if (type == "bool") {
+                        field.type = ImportFieldType::Bool;
+                        value.b = valueNode && detail::asBool(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p));
+                    } else if (type == "color") {
+                        field.type = ImportFieldType::Color;
+                        const std::string text = valueNode ? detail::asString(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : std::string();
+                        Vector4 rgba;
+                        if (text.empty()) value.null = true;
+                        else if (parseColor(text, rgba)) value.s = detail::normalizeColor(text);
+                        else ctx.fail(detail::keyPath(path, "value"), "is not a colour", detail::lineOf(p));
+                    } else if (type == "file") {
+                        field.type = ImportFieldType::FilePath;
+                        value.s = valueNode ? detail::asString(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : std::string();
+                    } else if (type == "object") {
+                        field.type = ImportFieldType::EntityRef;
+                        const int64_t target = valueNode ? detail::asInt(*valueNode, ctx, detail::keyPath(path, "value"), detail::lineOf(p)) : 0;
+                        value.null = target == 0;
+                        if (target != 0) value.s = std::to_string(target);
+                    } else {
+                        plan.notImported.push_back({"field", fieldWhere, type == "class" ? "class properties are not imported" : "its type '" + type + "' is not imported", 1});
+                        return;
+                    }
+                } catch (const detail::ParseFailure& failure) {
+                    plan.notImported.push_back({"field", fieldWhere, "its value does not convert to " + type + ": " + failure.problem.message, 1});
+                    return;
+                }
+                if (field.type == ImportFieldType::EntityRef && !value.null) objectReferences.emplace_back(fieldWhere, value.s);
+                field.values.push_back(std::move(value));
+                object.fields.push_back(std::move(field));
+            }
+
+            static const char* skippedReason(const std::string& kind) {
+                if (kind == "image_layer") return "image layers are not imported";
+                if (kind == "parallax") return "parallax is not imported: the layer scrolls with the map";
+                if (kind == "tint") return "layer tint colours are not imported";
+                if (kind == "hex_rotation") return "hexagon cells take no rotation: the tiles import unrotated";
+                if (kind == "collision") return "this collision shape is not imported";
+                if (kind == "wang_set") return "this wang set is not imported";
+                return "it is not imported";
+            }
+
+            // The level-design view keeps S50's grid and adds the objects; what S50 skips besides
+            // object layers stays skipped, and a reference to an object not made is reported
+            void finishLevelDesignView() {
+                for (const ImportSkipped& s : plan.skipped) {
+                    if (s.kind != "object_layer") plan.notImported.push_back({s.kind, s.name, skippedReason(s.kind), s.count});
+                }
+                for (const auto& [owner, target] : objectReferences) {
+                    if (objectIds.count(target) == 0) plan.notImported.push_back({"reference", owner, "it names the object " + target + ", which is not imported", 1});
                 }
             }
 
