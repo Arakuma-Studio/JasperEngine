@@ -95,7 +95,7 @@ async def test_bad_argument_is_tool_error(ed: Editor):
 # must also name: the list or the call that lists it)
 NAME_CASES = [
     ("misspelled tool", "create_entty", {}, "create_entity", "tool_groups"),
-    ("misspelled argument", "create_entity", {"nam": "X"}, "name", "Arguments: changes, components, model, name"),
+    ("misspelled argument", "create_entity", {"nam": "X"}, "name", "Arguments: changes, components, id, model, name"),
     ("nested key", "place_with_physics", {"entities": ["Crate"], "mode": "move", "target": {"dleta": [1, 0, 0]}}, "delta",
      "(allowed: delta, position"),
     ("enum value", "create_entity", {"type": "cylindr"}, "cylinder", "Types: empty, bare, cube"),
@@ -105,7 +105,7 @@ NAME_CASES = [
      "Arguments: include_docs, max_doc_results"),
     ("missing underscore", "find_entities", {"withcomponents": True}, "with_components", "Arguments: active, component"),
     ("no close tool", "zzqx_wvut", {}, None, "tool_groups"),
-    ("no close argument", "create_entity", {"zzqxwvut": 1}, None, "Arguments: changes, components, model, name"),
+    ("no close argument", "create_entity", {"zzqxwvut": 1}, None, "Arguments: changes, components, id, model, name"),
     ("no close nested key", "place_with_physics", {"entities": ["Crate"], "mode": "move", "target": {"zzqxwvut": 1}}, None,
      "(allowed: delta, position"),
     ("no close docs area", "read_file", {"path": "jasper://docs/zzqxwvut"}, None, "Documents:"),

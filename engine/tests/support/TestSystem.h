@@ -30,6 +30,11 @@ namespace jasperengine { namespace test {
         // the engine's system instance (Engine::systemInit is called once, in main)
         static TestSystem& get();
 
+        // What a test seam that swaps System's instance (SystemTestAccess::swap) holds: the log
+        // thread holds it too while platformLog reads the instance and forwards a line, so a swap
+        // neither races that read nor lands inside the forward to the System it takes out
+        static std::mutex& instanceMutex();
+
         void setScreenSize(int width, int height);
 
         int getScreenWidth() override;

@@ -1034,6 +1034,12 @@ void setScriptPropertiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    // the fields the scripts declare now: a GameObject made from a prefab saved before a field was
+    // added holds the older list (the refresh is not an edit, as the hot reload's)
+    if (project->updateScriptProperties(target.scene, target.entity, scripts)) {
+        PropertyCmd<std::vector<ScriptEntry>> refresh(project, target.scene->id, target.entity, ComponentType::ScriptComponent, "scripts", scripts);
+        refresh.execute();
+    }
     const ScriptEntry& entry = scripts[index];
     auto available = [&]() {
         std::string text;

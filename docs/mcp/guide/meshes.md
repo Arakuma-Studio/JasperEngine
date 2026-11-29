@@ -3,6 +3,28 @@
 Model import and cook settings, detail levels (LOD), render budgets and vertex colors: the `meshes`
 tool group (`tool_groups {enable: ["meshes"]}`). Each spec of the group adds its own section here.
 
+## Primitives
+
+What `create_entity` (and GameObject > 3D Object) makes, in metres, centred on the GameObject at
+scale 1. The sizes are not all Unity's: scale by them, or rebuild the mesh at another size with
+`set_mesh_primitive` (its parameters are these same sizes).
+
+| type | Size | Unity's |
+|---|---|---|
+| `cube` | 1 x 1 x 1 | the same |
+| `sphere` | radius 1: 2 across | 1 across |
+| `cylinder` | radius 1, height 2: 2 across, 2 tall | 1 across, 2 tall |
+| `capsule` | radius 1, middle height 2: 2 across, 4 tall | 1 across, 2 tall |
+| `cone` | radius 0.5, height 1: 1 across, 1 tall, apex up | none |
+| `torus` | ring radius 1, tube radius 0.5: 3 across, 1 thick, flat in XZ | none |
+| `plane` | 10 x 10, flat in XZ, facing +Y | the same |
+| `quad` | 1 x 1, upright in XY, facing +Z | the same, facing -Z |
+| `wall`, `mirror` | 10 x 10, upright in XY, facing +Z | none |
+
+UVs follow image rows: `v_uv1.y` is 0 at the image's top row. On each cube face, the quad, the wall
+and the cylinder's side, v = 0 is the top edge; on the plane it is the far edge (-Z). A texture
+shows upright; a custom shader that takes `v_uv1.y` as "up" uses `1.0 - v_uv1.y`.
+
 ## Model import and cooks (S53)
 
 | Tool | Answers |

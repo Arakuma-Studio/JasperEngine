@@ -8,6 +8,7 @@
 #include "McpContext.h"
 #include "McpDialogs.h"
 #include "McpInstances.h"
+#include "McpRefs.h"
 #include "McpToolGroups.h"
 #include "McpTransportHttp.h"
 #include "McpTransportStdio.h"
@@ -1551,6 +1552,21 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             if (CallPtr done = weakCall.lock()) McpRegistry::suggestNearestNames(*schema, done->args(), result.text);
         }
         result.text += notes;
+        if (CallPtr done = weakCall.lock(); done && !result.isError && !done->resolveNotes().empty()) {
+            // a hint the agent must see: the text and next (clients show only part of each)
+            std::string refNotes;
+            for (const std::string& note : done->resolveNotes()) refNotes += (refNotes.empty() ? "" : " ") + note;
+            result.text += "\n" + refNotes;
+            if (result.structured.is_null()) result.structured = Json::object();
+            if (result.structured.is_object()) {
+                auto next = result.structured.find("next");
+                if (next != result.structured.end() && next->is_string() && !next->get<std::string>().empty()) {
+                    *next = next->get<std::string>() + " " + refNotes;
+                } else if (next == result.structured.end() || next->is_null() || next->is_string()) {
+                    result.structured["next"] = refNotes;
+                }
+            }
+        }
         if (CallPtr done = weakCall.lock(); done && done->saveWait() > 0.0) {
             const long long ms = std::llround(done->saveWait());
             result.text += "\n(Waited " + std::to_string(ms) + " ms for a scene save started in the editor.)";
@@ -1601,6 +1617,7 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             RunningHandler(std::vector<CallPtr>& s, const CallPtr& c) : stack(s) { stack.push_back(c); }
             ~RunningHandler() { stack.pop_back(); }
         } running(runningHandlers, call);
+        McpRefs::NoteScope refNotes(call->resolveNotes());
         def.handler(call);
     } catch (...) {
         failFromException(call, def.name, std::current_exception());

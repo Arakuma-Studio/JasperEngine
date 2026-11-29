@@ -147,8 +147,8 @@ android {
         multiDexEnabled = true // avoid error 'Cannot fit requested classes in a single dex file'
         externalNativeBuild {
             cmake {
+                // no 32-bit x86: no player or export ships it
                 abiFilters "arm64-v8a"
-                abiFilters "x86"
                 abiFilters "armeabi-v7a"
                 abiFilters "x86_64"
                 // JASPERENGINE_ANDROID_ABIS (comma separated) builds only those: tools/build.sh
@@ -173,6 +173,9 @@ android {
                 } else {
                     arguments "-DPROJECT_ROOT="+projectSourceRootAbs
                 }
+
+                // (JASPERENGINE_ANDROID_JOBS, the compiles at once, is read by engine/CMakeLists.txt, not
+                // passed here: the plugin names its build folder by these arguments)
 
                 // CI and tools/build.sh set this to ccache.
                 def launcher = System.getenv("CMAKE_CXX_COMPILER_LAUNCHER")
