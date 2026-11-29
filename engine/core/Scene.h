@@ -291,6 +291,24 @@ namespace jasperengine{
         void setWaterWakeFade(float fade);
         float getWaterWakeFade() const;
 
+        // Baked dynamic lighting (SceneSettings, S104 R83): the scene's .lightbake and the
+        // settings its next bake runs with. The setters store the nearest allowed value
+        // (bakedlighting::snap*); the bake reads them, nothing per frame does
+        void setBakedLighting(const AssetRef& lightBake);
+        const AssetRef& getBakedLighting() const;
+        void setBakeTexelsPerMeter(float texelsPerMeter);
+        float getBakeTexelsPerMeter() const;
+        void setBakeMaxAtlasSize(int size);
+        int getBakeMaxAtlasSize() const;
+        void setBakeMaskChannels(int channels);
+        int getBakeMaskChannels() const;
+        void setBakeBounceChannels(int channels);
+        int getBakeBounceChannels() const;
+        void setBakeBounceSamples(int samples);
+        int getBakeBounceSamples() const;
+        void setBakeDepthTileSize(int size);
+        int getBakeDepthTileSize() const;
+
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene
         // has run, scaled by Time.timeScale. Engine::runFrame advances it with the game's frame
