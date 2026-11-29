@@ -118,6 +118,14 @@ namespace jasperengine::editor::platform {
 
     // the project's selected ABIs (Project Settings > Android > Architectures), in package order
     std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& settings);
+
+    // the lowest target API level Google Play takes for new apps and updates (since 31 August 2026,
+    // developer.android.com/google/play/requirements/target-sdk)
+    constexpr unsigned int kGooglePlayMinTargetSdk = 36;
+    // what Google Play refuses in a release build of these settings, each with the setting to change:
+    // a target API level below kGooglePlayMinTargetSdk (W-ANDROID-TARGET-SDK), a 32-bit ABI without
+    // its 64-bit pair (W-ANDROID-64-BIT). Both build routes warn, Play does the refusing
+    std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& settings);
     // the bytes of each ABI's native libraries in a player runtime's android/ (lib/<abi>/*.so):
     // what an APK of that ABI carries, stored (Build Settings shows the package sizes from it)
     std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const std::filesystem::path& runtimeAndroidDir,

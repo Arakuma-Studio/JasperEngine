@@ -388,6 +388,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   logged. The key is checked before any packaging: a wrong store password, a wrong key password
   and an unknown alias each fail at once and say which.
 
+  What Google Play refuses is a warning, from a release build and from a source export: a Target
+  SDK below the level Play requires for new apps and updates (36 since 31 August 2026,
+  `W-ANDROID-TARGET-SDK`), and armeabi-v7a without arm64-v8a under Architectures
+  (`W-ANDROID-64-BIT`). The build goes on, for stores and sites outside Play.
+
   A source export is an Android Studio project (`workspaces/androidstudio`, `./gradlew assembleDebug`,
   `./gradlew bundleRelease`):
   - Its `debug` build type compiles the native code optimised with symbols (`RelWithDebInfo`) as a
@@ -432,6 +437,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   Build Settings shows each choice's download size, from the installed runtime's libraries.
   Unselect the ABIs a game does not need under Architectures (arm64-v8a covers nearly every
   device sold since 2017).
+
+  Both routes declare the app a game (`android:appCategory="game"`): an app targeting API 36 or
+  later that is not a game loses its orientation lock and fixed size on large screens (600 dp and
+  wider: tablets, foldables), while a game keeps the orientation Player settings give it.
 - **iOS** needs a Mac with a full Xcode (the Command Line Tools have no `xcodebuild`). The build
   uses `DEVELOPER_DIR` when set, else the active developer directory, else the Xcode in
   `/Applications` (the Mac's `xcode-select` setting is not changed). On other computers, or
@@ -448,7 +457,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
     and an unsigned archive; a signed `.ipa` has not been made in any test, as that needs an
     Apple developer account.
 - **macOS**: the bundle is signed ad hoc by `codesign` on a Mac, or by `rcodesign` anywhere
-  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon.
+  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon. With
+  `JASPER_MACOS_SIGN_IDENTITY` set to a Developer ID Application identity, `codesign` signs with
+  the hardened runtime and a secure timestamp, which is what notarization checks; then notarize
+  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
 - **Web**: the page runs the pthreads player when the page is cross-origin isolated (COOP/COEP
   headers, `_headers` for hosts that read it). On a host that sends no such headers it installs
   `coi-serviceworker.js` once, reloads, and runs the pthreads player; when the browser does not

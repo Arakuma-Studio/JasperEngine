@@ -40,6 +40,9 @@ namespace jasperengine::editor::platform {
     std::string infoPlist(const MacBundleSettings& settings);
     // the ICNS bytes of a PNG: 128, 256, 512 and 1024 pixel PNG entries
     bool writeIcns(const std::filesystem::path& png, std::vector<uint8_t>& icns, std::string& error);
+    // codesign's command line for a bundle: the hardened runtime, and with a real identity a secure
+    // timestamp, without which notarization refuses the signature (an ad hoc one, "-", takes none)
+    std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const std::filesystem::path& bundle);
     bool finishMacBundle(const std::filesystem::path& bundle, const MacBundleSettings& settings, std::vector<BuildWarning>& warnings,
                          std::string& error);
 

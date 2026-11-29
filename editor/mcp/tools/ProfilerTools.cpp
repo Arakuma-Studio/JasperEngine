@@ -39,11 +39,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 
 namespace jasperengine::editor::mcp {
 
@@ -538,6 +540,9 @@ std::string resolveSavePath(const CallPtr& call, const std::string& path){
     return out.lexically_normal().string();
 }
 
+// No frame drawn for this long ends a capture
+constexpr double kCaptureStallSeconds = 60.0;
+
 void profilerCaptureTool(const CallPtr& call){
     const Json& args = call->args();
     const uint32_t frames = (uint32_t)std::clamp(args.value("frames", 120), 1, 600);
@@ -564,17 +569,32 @@ void profilerCaptureTool(const CallPtr& call){
     }
     App& app = call->ctx().app();
     app.requestContinuousFrames(1.0);
-    const int timeoutMs = (int)std::clamp(frames * 250.0, 30000.0, 300000.0);
-    call->waitUntil([id, &app](){
+    // Guarded against an editor that stopped drawing, not by a wall-clock budget: a frame takes
+    // any time under software rendering or a recording's 1080p PNG writes, and the frames asked
+    // for must all be drawn (as PlayTools' frame waits).
+    struct Progress {
+        uint64_t frame = FrameTimes::currentFrame();
+        std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
+    };
+    auto progress = std::make_shared<Progress>();
+    call->waitUntil([id, &app, progress](){
         app.requestContinuousFrames(1.0);
         profiler::CaptureInfo info;
-        return !profiler::captureInfo(id, info) || info.complete;
-    }, timeoutMs, [call, id, gpu, previousDeep, savePath, frames](bool timedOut){
+        if (!profiler::captureInfo(id, info) || info.complete)
+            return true;
+        const auto now = std::chrono::steady_clock::now();
+        const uint64_t frame = FrameTimes::currentFrame();
+        if (frame != progress->frame){
+            progress->frame = frame;
+            progress->at = now;
+        }
+        return std::chrono::duration<double>(now - progress->at).count() >= kCaptureStallSeconds;
+    }, 0, [call, id, gpu, previousDeep, savePath, frames](bool){
         profiler::setDeepLua(previousDeep);
         if (gpu)
             SystemRender::releaseGpuTiming();
         profiler::CaptureInfo info;
-        if (timedOut || !profiler::captureInfo(id, info) || !info.complete){
+        if (!profiler::captureInfo(id, info) || !info.complete){
             const uint32_t recorded = profiler::captureInfo(id, info) ? info.framesRecorded : 0;
             profiler::cancelCapture();
             call->fail("Only " + std::to_string(recorded) + " of " + std::to_string(frames) +

@@ -43,9 +43,8 @@ namespace crash = jasperengine::diag::crash;
 
 namespace {
 
-    // Runs jasperengine-crash-test; its exit code, or -1 when it did not end within 10 s.
-    // `tsanOptions` go after the child's TSAN_OPTIONS (POSIX; nothing reads them outside TSan)
-    int runCrashTest(const std::vector<std::string>& args, const std::string& tsanOptions = {}) {
+    // Runs jasperengine-crash-test; its exit code, or -1 when it did not end within 10 s
+    int runCrashTest(const std::vector<std::string>& args) {
         const std::string binary = JASPER_TEST_CRASH_TEST_BINARY;
 #if defined(_WIN32)
         std::string command = "\"" + binary + "\"";
@@ -66,21 +65,8 @@ namespace {
         argv.push_back(const_cast<char*>(binary.c_str()));
         for (const std::string& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
         argv.push_back(nullptr);
-        std::vector<std::string> env;
-        bool tsanSet = false;
-        for (char** entry = environ; *entry; ++entry) {
-            env.emplace_back(*entry);
-            if (!tsanOptions.empty() && env.back().rfind("TSAN_OPTIONS=", 0) == 0) {
-                env.back() += ":" + tsanOptions;
-                tsanSet = true;
-            }
-        }
-        if (!tsanOptions.empty() && !tsanSet) env.push_back("TSAN_OPTIONS=" + tsanOptions);
-        std::vector<char*> envp;
-        for (std::string& entry : env) envp.push_back(entry.data());
-        envp.push_back(nullptr);
         pid_t pid = 0;
-        if (posix_spawn(&pid, binary.c_str(), nullptr, nullptr, argv.data(), envp.data()) != 0) return -1;
+        if (posix_spawn(&pid, binary.c_str(), nullptr, nullptr, argv.data(), environ) != 0) return -1;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         int status = 0;
         while (std::chrono::steady_clock::now() < deadline) {
@@ -278,13 +264,9 @@ TEST(CrashChain, PreviousHandlerRuns) {
     EXPECT_NE(runCrashTest({"--mode", "chain", "--out", dir.str()}), -1);
     EXPECT_TRUE(dir.exists("sentinel"));
 }
-// GCC 11's TSan keeps its signal-handler state after a handler leaves by siglongjmp, which is
-// how the guard recovers, so every allocation after the recovery reads to it as a signal-unsafe
-// call (a short program without the engine reports the same). The fatal handler's own calls stay
-// checked: the other Crash* tests run it under TSan with the check on
 TEST(CrashGuard, RecoveredCrashOnlyAddsBreadcrumb) {
     TempDir dir;
-    ASSERT_EQ(runCrashTest({"--mode", "guard_recover", "--out", dir.str()}, "report_signal_unsafe=0"), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "guard_recover", "--out", dir.str()}), 0);
     EXPECT_NE(dir.read("ring.txt").find("recovered a guarded callback crash"), std::string::npos);
     EXPECT_TRUE(fs::is_empty(dir.path() / "reports"));
 }

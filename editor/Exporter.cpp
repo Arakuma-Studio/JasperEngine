@@ -43,6 +43,7 @@
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
+#include "platform/AndroidPackager.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
 #include "util/NativePluginMerge.h"
@@ -5993,6 +5994,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         setError("Android export needs at least one selected architecture");
         return false;
     }
+    // what Google Play refuses, whichever build type the project's Gradle run makes
+    for (const BuildWarning& warning : platform::googlePlayWarnings(android)) warn(warning.code, warning.message);
 
     auto readText = [&](const fs::path& path, std::string& out) -> bool {
         std::ifstream ifs(path, std::ios::in | std::ios::binary);
@@ -6195,6 +6198,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     if (wrotePermission) manifest += "\n";
     if (!nativeExport.manifestXml.empty()) manifest += nativeExport.manifestXml + "\n";
     manifest += "    <application\n";
+    // a game keeps its orientation lock on large screens when targeting API 36+ (writeAndroidManifest)
+    manifest += "        android:appCategory=\"game\"\n";
     manifest += std::string("        android:allowBackup=\"") + (android.allowBackup ? "true" : "false") + "\"\n";
     manifest += "        android:icon=\"@mipmap/ic_launcher\"\n";
     if (!icons.roundIcon.empty()) manifest += "        android:roundIcon=\"" + icons.roundIcon + "\"\n";
