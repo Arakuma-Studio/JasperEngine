@@ -1018,7 +1018,8 @@ void editor::HierarchyWindow::showToolbar(){
     ImGui::SameLine();
     showVcsToolbarToggle();
 
-    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), false, &matchCase);
+    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), focusSearchRequested, &matchCase);
+    focusSearchRequested = false;
 
     if (ImGui::BeginPopup("HierarchyCreateMenu")) {
         showCreateMenuItems(true, NULL_ENTITY, false);
@@ -1915,6 +1916,8 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     }
     // the scene a child scene row selects into the Inspector: its running copy while listed
     const uint32_t childPropertiesSceneId = node.runtimeSceneId != 0 ? node.runtimeSceneId : node.childSceneId;
+
+    if (!node.isScene && !node.isChildScene) recordKeyRow(node);
 
     pushNodeImGuiId(node);
     if (showClippedRow(node, hasSearch)) {
@@ -2987,6 +2990,52 @@ void editor::HierarchyWindow::setNextOpenState(const TreeNode& node, bool hasSea
     if (revealOpenNodes.find(&node) != revealOpenNodes.end()) {
         ImGui::SetNextItemOpen(true);
     }
+
+    if (!node.isScene && !node.isChildScene && pendingToggle.entity == node.id && pendingToggle.sceneId == getNodeSceneId(node)) {
+        ImGui::SetNextItemOpen(pendingToggleOpen);
+        pendingToggle = {};
+    }
+}
+
+void editor::HierarchyWindow::recordKeyRow(const TreeNode& node) {
+    KeyRows& k = drawingKeyRows;
+    const uint32_t sceneId = getNodeSceneId(node);
+    const int depth = ImGui::GetCurrentWindow()->DC.TreeDepth;
+    HierarchyKeyRow row;
+    // the nearest row above that is shallower, in the same scene, is the parent
+    for (int i = static_cast<int>(k.rows.size()) - 1; i >= 0; i--) {
+        if (k.entities[static_cast<size_t>(i)].sceneId != sceneId) break;
+        if (k.depths[static_cast<size_t>(i)] < depth) {
+            row.parent = i;
+            break;
+        }
+    }
+    row.hasChildren = !node.children.empty();
+    if (row.hasChildren) {
+        auto collapsed = collapsedEntities.find(sceneId);
+        row.open = collapsed == collapsedEntities.end() || collapsed->second.find(node.id) == collapsed->second.end();
+    }
+    k.rows.push_back(row);
+    k.entities.push_back({sceneId, static_cast<Entity>(node.id)});
+    k.depths.push_back(depth);
+}
+
+bool editor::HierarchyWindow::navigateByKey(HierarchyKey key) {
+    int current = -1;
+    for (size_t i = 0; i < keyRows.entities.size(); i++) {
+        if (project->isSelectedEntity(keyRows.entities[i].sceneId, keyRows.entities[i].entity)) current = static_cast<int>(i);
+    }
+    const HierarchyKeyStep step = hierarchyKeyStep(keyRows.rows, current, key);
+    if (step.toggle >= 0) {
+        pendingToggle = keyRows.entities[static_cast<size_t>(step.toggle)];
+        pendingToggleOpen = step.open;
+    }
+    if (step.select >= 0) {
+        const EntitySelectionEntry target = keyRows.entities[static_cast<size_t>(step.select)];
+        applyEntitySelection(target.sceneId, target.entity, false, false);
+        revealEntity(target.sceneId, target.entity);
+    }
+    return step.select >= 0 || step.toggle >= 0;
 }
 
 bool editor::HierarchyWindow::showClippedRow(TreeNode& node, bool hasSearch) {
@@ -3817,7 +3866,8 @@ void editor::HierarchyWindow::show(bool covered){
     }
 
     showToolbar();
-    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+    // the arrow keys move the selection (hierarchy.select*), not ImGui's keyboard focus
+    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavInputs);
 
     {
         JE_PROFILE_SCOPE("Hierarchy Search Order");
@@ -3836,7 +3886,9 @@ void editor::HierarchyWindow::show(bool covered){
     ImGui::Indent(gutterWidth);
     {
         JE_PROFILE_SCOPE("Hierarchy Rows");
+        drawingKeyRows = {};
         showTreeNode(root);
+        keyRows = std::move(drawingKeyRows);
     }
     ImGui::Unindent(gutterWidth);
     {

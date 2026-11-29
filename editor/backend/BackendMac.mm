@@ -319,7 +319,7 @@ editor::ScrollPhase scrollPhase(NSEventPhase phase) {
     if (phase & NSEventPhaseEnded) return editor::ScrollPhase::Ended;
     if (phase & NSEventPhaseCancelled) return editor::ScrollPhase::Cancelled;
     if (phase & (NSEventPhaseChanged | NSEventPhaseStationary)) return editor::ScrollPhase::Changed;
-    return editor::ScrollPhase::None;
+    return editor::ScrollPhase::Unphased;
 }
 
 // A trackpad's or Magic Mouse's scroll (precise deltas): the views pan with it, where a wheel's
@@ -329,7 +329,7 @@ void addTrackpadScroll(NSEvent* event) {
     if (!event.hasPreciseScrollingDeltas) return;
     const bool momentum = event.momentumPhase != NSEventPhaseNone;
     editor::PointerGestures::addPreciseScroll(static_cast<float>(event.scrollingDeltaX), static_cast<float>(event.scrollingDeltaY),
-                                              momentum ? editor::ScrollPhase::None : scrollPhase(event.phase), momentum,
+                                              momentum ? editor::ScrollPhase::Unphased : scrollPhase(event.phase), momentum,
                                               event.timestamp);
 }
 
@@ -564,6 +564,17 @@ void appendApplicationMenu(NSMenu* mainMenu, const std::vector<PlatformMenuItem>
 
 #if defined(JASPERENGINE_NATIVE_MENU)
 
+// What every Mac app's Window menu starts with: Minimize (Cmd+M) and Zoom go to the key window
+// (the editor's or a floating panel's) through the responder chain; the editor's windows follow
+void appendStandardWindowItems(NSMenu* menu) {
+    NSMenuItem* minimize = [[NSMenuItem alloc] initWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    minimize.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [menu addItem:minimize];
+    NSMenuItem* zoom = [[NSMenuItem alloc] initWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    [menu addItem:zoom];
+    [menu addItem:NSMenuItem.separatorItem];
+}
+
 bool rebuildNativeMenu(const PlatformMenuModel& model) {
     if (!backend || !backend->menuTarget) return false;
     backend->menu.commands.clear();
@@ -600,7 +611,14 @@ bool rebuildNativeMenu(const PlatformMenuModel& model) {
         root.enabled = topLevel.enabled;
         NSMenu* submenu = [[NSMenu alloc] initWithTitle:root.title];
         submenu.autoenablesItems = NO;
+        if (topLevel.label == "Window") appendStandardWindowItems(submenu);
         if (!appendMenuItems(submenu, topLevel.children)) return false;
+        if (topLevel.label == "Window") {
+            [submenu addItem:NSMenuItem.separatorItem];
+            NSMenuItem* front = [[NSMenuItem alloc] initWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
+            front.target = NSApp;
+            [submenu addItem:front];
+        }
         root.submenu = submenu;
         [mainMenu addItem:root];
     }

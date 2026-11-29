@@ -123,6 +123,13 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("edit.rename", "Rename", AppMenuCommand::RenameSelection, C::Editor, "F2");
     b.menu("edit.delete", "Delete", AppMenuCommand::DeleteSelection, C::Editor, "Delete", "Backspace").repeat = true;
     b.menu("edit.frameSelected", "Frame Selected", AppMenuCommand::FrameSelected, C::Editor, "F").repeat = true;
+    b.add("hierarchy.focusSearch", "Search Hierarchy", C::Hierarchy, "Ctrl+F");
+    b.add("hierarchy.selectPrevious", "Select Previous GameObject", C::Hierarchy, "Up").repeat = true;
+    b.add("hierarchy.selectNext", "Select Next GameObject", C::Hierarchy, "Down").repeat = true;
+    b.add("hierarchy.selectFirst", "Select First GameObject", C::Hierarchy, "Home");
+    b.add("hierarchy.selectLast", "Select Last GameObject", C::Hierarchy, "End");
+    b.add("hierarchy.collapse", "Collapse or Select Parent", C::Hierarchy, "Left").repeat = true;
+    b.add("hierarchy.expand", "Expand or Select First Child", C::Hierarchy, "Right").repeat = true;
     b.menu("edit.searchAll", "Search All...", AppMenuCommand::SearchAll, C::Global, "Ctrl+K").description =
         "Find any command, window, setting, asset, GameObject or component";
     b.menu("edit.play", "Play", AppMenuCommand::TogglePlay, C::Global, "Ctrl+P").description = "Enter or leave Play mode";
@@ -132,7 +139,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("edit.projectSettings", "Project Settings...", AppMenuCommand::ProjectSettings);
     b.menu("edit.clearUserSettings", "Clear User Settings (PlayerPrefs)...", AppMenuCommand::ClearUserSettings).description =
         "Delete what the game saved with UserSettings / PlayerPrefs on this machine";
-    b.menu("edit.preferences", "Preferences...", AppMenuCommand::EditorSettings);
+    b.menu("edit.preferences", "Preferences...", AppMenuCommand::EditorSettings, C::Editor, "Ctrl+,");
     b.menu("edit.shortcuts", "Shortcuts...", AppMenuCommand::Shortcuts).description = "View and rebind the editor's keyboard shortcuts";
 
     b.group = "Play Mode";
@@ -630,6 +637,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("project.selectAll", "Select All Assets", C::Project, "Ctrl+A");
     b.add("project.delete", "Delete Assets", C::Project, "Delete", "Backspace");
     b.add("project.rename", "Rename Asset", C::Project, "F2");
+    b.add("project.focusSearch", "Search Assets", C::Project, "Ctrl+F");
     b.gesture("project.resizeItems", "Resize Items", C::Project, "Ctrl+Mouse Wheel / Pinch", "Change the icon size in 16 px steps");
 
     // the Title Designer, focused (docs/specs/S82-title-designer.md §6.5): Unity's keys
@@ -722,6 +730,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
 
     b.group = "Console";
     b.add("console.copy", "Copy Message", C::Console, "Ctrl+C");
+    b.add("console.focusSearch", "Search Messages", C::Console, "Ctrl+F");
 
     // The Curve window (docs/editor/curves.md): while it has focus
     b.group = "Curve";

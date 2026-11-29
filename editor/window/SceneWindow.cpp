@@ -2357,6 +2357,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
             if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
                 if (ImGui::IsKeyDown(ImGuiMod_Shift) || axisLocked) {
+                    // the move cursor while the view pans
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
                     camera->slide(-0.01 * mouseDelta.x * distanceScaleFactor);
                     camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
                 } else if (ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
@@ -2392,6 +2394,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         }
 
         if (isMouseInWindow && ImGui::IsMouseDown(ImGuiMouseButton_Left) && !altHeld && handPanEnabled) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             camera->slide(-0.01 * mouseDelta.x * distanceScaleFactor);
             camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
         }
@@ -2448,6 +2451,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         const bool trackpadPan = nav.panX != 0.0f || nav.panY != 0.0f;
         if (dragPan || trackpadPan){
             const ImVec2 panDelta = dragPan ? mouseDelta : ImVec2(nav.panX, nav.panY);
+            // the move cursor while a drag pans the view
+            if (dragPan) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 
             SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject->sceneRender);
             float currentZoom = sceneRender2D->getZoom();
