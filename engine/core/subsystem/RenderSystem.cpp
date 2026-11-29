@@ -575,6 +575,21 @@ namespace {
         render.applyUniformBlock(block.slot, (unsigned int)block.data.size(), block.data.data());
     }
 
+    // the custom blocks of a submesh's extra pass, looked up as its main draw's are: the Property
+    // Overrides, its own parameters, the mesh's shader uniforms (a value set per object reaches
+    // the pass too), its manifest's defaults; members the material binds to a global follow it
+    void writeExtraPassUniforms(const MeshComponent& mesh, const Submesh& submesh, SubmeshExtraPass& extra){
+        UniformChain chain;
+        chain.submeshOverride = submesh.propertyOverrides->values.empty() ? nullptr : &submesh.propertyOverrides->values;
+        chain.rendererOverride = mesh.propertyOverrides->values.empty() ? nullptr : &mesh.propertyOverrides->values;
+        chain.values = &submesh.material.extraPass->shaderParams;
+        chain.fallback = &mesh.shaderUniforms;
+        chain.manifest = extra.manifest.get();
+        chain.bindings = submesh.material.shaderGlobalBindings.empty() ? nullptr : &submesh.material.shaderGlobalBindings;
+        extra.customVSParams.writeValues(chain);
+        extra.customFSParams.writeValues(chain);
+    }
+
     // the custom blocks of a submesh's shaders: its material's parameters, else the mesh's
     // shader uniforms (forks set on the component), else the scene's values for its default
     // shader (when the submesh draws with it), else the manifest defaults
@@ -594,13 +609,10 @@ namespace {
         submesh.customFSParams.writeValues(chain);
         submesh.customVSDepthParams.writeValues(chain);
         submesh.customFSDepthParams.writeValues(chain);
-        // the extra pass: its own parameters, else its manifest's defaults (not while a component
-        // copy still shares the original's: its load makes its own and writes that one)
-        if (submesh.extraPass && submesh.extraPass.use_count() == 1){
-            const ShaderUniformValues& passValues = submesh.material.extraPass->shaderParams;
-            submesh.extraPass->customVSParams.writeValues(passValues, nullptr, submesh.extraPass->manifest.get());
-            submesh.extraPass->customFSParams.writeValues(passValues, nullptr, submesh.extraPass->manifest.get());
-        }
+        // the extra pass (not while a component copy still shares the original's: its load makes
+        // its own and writes that one)
+        if (submesh.extraPass && submesh.extraPass.use_count() == 1)
+            writeExtraPassUniforms(mesh, submesh, *submesh.extraPass);
     }
 
     // the mesh blocks of both forks, from whichever pass draws first (depth runs before color)
@@ -8241,6 +8253,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     for (int i = 1; i < mesh.numSubmeshes && mesh.numSubmeshes <= 32 && !mixedPriorities; i++)
         mixedPriorities = mesh.submeshes[i].sortPriority != mesh.submeshes[0].sortPriority;
     mesh.splitPriorities = mesh.autoTransparency && mixedPriorities;
+    mesh.transparentPassMask = 0;
+    for (int i = 0; i < mesh.numSubmeshes && i < 32; i++){
+        const SubmeshExtraPass* extra = mesh.submeshes[i].extraPass.get();
+        if (extra && extra->loaded && extra->order == MaterialPassOrder::TRANSPARENT)
+            mesh.transparentPassMask |= 1u << i;
+    }
     mesh.splitQueues = mesh.autoTransparency && mesh.isTransparent() && hasOpaqueSubmesh && hasTransparentSubmesh &&
         ((blendedSceneInputs & ShaderRequire_SceneInputs) != 0 || mixedPriorities);
     setSceneInputUser(entity, false, mesh.sceneInputs);
@@ -9854,11 +9872,9 @@ bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
     extra.slotVSVat = vatVariant ? shaderData.getUniformBlockIndex(UniformBlockType::VS_VAT) : -1;
     extra.slotVSVatTexture = vatVariant ? shaderData.getTextureIndex(TextureShaderType::VAT) : std::pair<int, int>(-1, -1);
 
-    // its own parameters, else its manifest's defaults
     extra.customVSParams.resolve(shaderData, "u_vs_customParams");
     extra.customFSParams.resolve(shaderData, "u_fs_customParams");
-    extra.customVSParams.writeValues(pass.shaderParams, nullptr, extra.manifest.get());
-    extra.customFSParams.writeValues(pass.shaderParams, nullptr, extra.manifest.get());
+    writeExtraPassUniforms(mesh, submesh, extra);
 
     // the material's textures (a fork of Lit samples them) and its own custom textures
     if (!loadPBRTextures(submesh.material, shaderData, render, mesh.receiveLights))
@@ -11229,7 +11245,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         if (passLodFade == LodFadePass::FADE && !fadeCopies && !fadePlan){
             return false;
         }
-        bool prepareFade = fadeView && lodView->enabled && lodView->crossFade && mesh.lodEnabled && mesh.numLods > 1 &&
+        // (an entry of extra passes alone makes no main draw to prepare)
+        bool prepareFade = passSubmeshQueue != SubmeshQueue::EXTRA_PASSES && fadeView && lodView->enabled && lodView->crossFade && mesh.lodEnabled && mesh.numLods > 1 &&
                            canLodFade(mesh) && !mesh.needVariantReload;
         bool fadeReady = prepareFade;
 
@@ -11327,8 +11344,21 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         const SubmeshQueue submeshQueue = passSubmeshQueue;
         // and of a visible list's entry, its submeshes (passSubmeshMask)
         const uint32_t submeshMask = passSubmeshMask;
+        // the transparent-queue entry of the TRANSPARENT-order passes: those passes alone
+        const bool passesOnly = submeshQueue == SubmeshQueue::EXTRA_PASSES;
+        // the order a loaded pass draws in this queue: a TRANSPARENT one has an entry of its
+        // own in a pass that sorts (none: never drawn here), else draws as AFTER
+        auto passOrder = [&](const SubmeshExtraPass& extra){
+            if (extra.order != MaterialPassOrder::TRANSPARENT)
+                return passesOnly ? std::optional<MaterialPassOrder>() : std::optional<MaterialPassOrder>(extra.order);
+            if (passesOnly)
+                return std::optional<MaterialPassOrder>(MaterialPassOrder::TRANSPARENT);
+            return passQueuesExtraPasses ? std::optional<MaterialPassOrder>() : std::optional<MaterialPassOrder>(MaterialPassOrder::AFTER);
+        };
         auto inQueue = [&](int i){
             if (i < 32 && !(submeshMask & (1u << i)))
+                return false;
+            if (passesOnly)
                 return false;
             // an OIT camera draws the submeshes with an OIT render in its accumulation pass alone
             if (submeshQueue == SubmeshQueue::OIT)
@@ -11338,21 +11368,31 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             return submeshQueue == SubmeshQueue::ALL ||
                 (submeshQueue == SubmeshQueue::TRANSPARENT) == mesh.submeshes[i].alphaBlend;
         };
+        // a pass goes with its submesh's main draw, or alone in the passes' own entry
+        auto passInQueue = [&](int i){
+            if (passesOnly)
+                return i < 32 && (submeshMask & (1u << i));
+            return inQueue(i);
+        };
         bool hasBeforePasses = false;
         bool hasAfterPasses = false;
+        bool hasTransparentPasses = false;
         for (int i = 0; i < mesh.numSubmeshes; i++){
             const SubmeshExtraPass* extra = mesh.submeshes[i].extraPass.get();
-            if (extra && extra->loaded && inQueue(i)){
-                if (extra->order == MaterialPassOrder::BEFORE)
-                    hasBeforePasses = true;
-                else
-                    hasAfterPasses = true;
-            }
+            if (!extra || !extra->loaded || !passInQueue(i))
+                continue;
+            const std::optional<MaterialPassOrder> order = passOrder(*extra);
+            if (order == MaterialPassOrder::BEFORE)
+                hasBeforePasses = true;
+            else if (order == MaterialPassOrder::AFTER)
+                hasAfterPasses = true;
+            else if (order == MaterialPassOrder::TRANSPARENT)
+                hasTransparentPasses = true;
         }
         auto drawExtraPasses = [&](MaterialPassOrder order){
             for (int i = 0; i < mesh.numSubmeshes; i++){
                 SubmeshExtraPass* extra = mesh.submeshes[i].extraPass.get();
-                if (!extra || !extra->loaded || extra->order != order || mesh.submeshes[i].vertexCount == 0 || !inQueue(i))
+                if (!extra || !extra->loaded || passOrder(*extra) != order || mesh.submeshes[i].vertexCount == 0 || !passInQueue(i))
                     continue;
                 if (tilemap && !selectTilemapChunks(*tilemap, i, camera.farClip, camera.frustumPlanes))
                     continue;
@@ -11403,7 +11443,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             // checked once for this draw and its After pass, which then rebinds (see above)
             const bool pbrFramebufferOutdated = checkPBRFrabebufferUpdate(mesh.submeshes[i].material) || mesh.submeshes[i].needRebindTexture;
             SubmeshExtraPass* extraPass = mesh.submeshes[i].extraPass.get();
-            if (extraPass && extraPass->loaded && extraPass->order == MaterialPassOrder::AFTER &&
+            if (extraPass && extraPass->loaded && extraPass->order != MaterialPassOrder::BEFORE &&
                     (mesh.submeshes[i].needUpdateTexture || pbrFramebufferOutdated)){
                 extraPass->needUpdateTexture = true;
             }
@@ -11731,6 +11771,11 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 
         if (hasAfterPasses && !vertexColorView){
             drawExtraPasses(MaterialPassOrder::AFTER);
+        }
+        // (its textures were checked by the submesh's main draw earlier in the pass, as an After
+        // pass's are: see above)
+        if (hasTransparentPasses && !vertexColorView){
+            drawExtraPasses(MaterialPassOrder::TRANSPARENT);
         }
         if (prepareFade){
             mesh.lodFadeReady = fadeReady;
@@ -12456,7 +12501,7 @@ void RenderSystem::gatherPassWaters(const std::vector<TransparentRenderData>& qu
     if (waterMeshes.empty())
         return;
     for (const TransparentRenderData& renderData : queue){
-        if (renderData.type != TransparentRenderType::MESH || !renderData.mesh || renderData.mesh->worldAABB.isNull() ||
+        if (renderData.type != TransparentRenderType::MESH || renderData.extraPasses || !renderData.mesh || renderData.mesh->worldAABB.isNull() ||
                 !waterMeshes.count(renderData.entity))
             continue;
         const MeshComponent& mesh = *renderData.mesh;
@@ -21099,6 +21144,20 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 if (groups == 0)
                     transparentRenders.push_back({TransparentRenderType::MESH, entity, &mesh, nullptr, instmesh, terrain, tilemap, &transform, objectDistance(transform) + fudge, priority, transparentOrder++});
             }
+            // its TRANSPARENT-order extra passes: one entry, sorted at the object's distance by
+            // the lowest priority of their materials (after the mesh's own entries at a tie)
+            if (mesh.transparentPassMask != 0 && distanceSort && isBatchVisible(entity, mesh, transform, instmesh, instanceView, camera.farClip, camera.frustumPlanes)){
+                int priority = INT_MAX;
+                for (unsigned int s = 0; s < mesh.numSubmeshes && s < 32; s++){
+                    if (mesh.transparentPassMask & (1u << s))
+                        priority = std::min(priority, mesh.submeshes[s].sortPriority);
+                }
+                TransparentRenderData entry{TransparentRenderType::MESH, entity, &mesh, nullptr, instmesh, terrain, tilemap, &transform,
+                                            objectDistance(transform), priority, transparentOrder++};
+                entry.submeshMask = mesh.transparentPassMask;
+                entry.extraPasses = true;
+                transparentRenders.push_back(entry);
+            }
         }
 
         if (distanceSort){
@@ -21218,6 +21277,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         beginBatchPass(BatchPass::COLOR, alongZ ? BatchMode::REORDER : BatchMode::STRICT, &camera, &cameraTransform, colorPip, renderVP,
                        camera.farClip, camera.frustumPlanes);
     }
+    // (the transparent queue below holds the TRANSPARENT-order extra passes queued above)
+    passQueuesExtraPasses = distanceSort;
 
     if (distanceSort){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
@@ -21635,6 +21696,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (renderData.type == TransparentRenderType::MESH){
             // a split mesh: its blended submeshes (the opaque ones were drawn in the opaque queue)
             passSubmeshQueue = renderData.mesh->splitQueues ? SubmeshQueue::TRANSPARENT : SubmeshQueue::ALL;
+            // (its TRANSPARENT-order extra passes alone)
+            if (renderData.extraPasses)
+                passSubmeshQueue = SubmeshQueue::EXTRA_PASSES;
             // (one priority's submeshes of a mesh that splits by priority)
             passSubmeshMask = renderData.submeshMask;
             passPreCulled = true;
@@ -21656,6 +21720,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             worldDocuments->drawWorldDocument(renderData.entity, camera, targetFormatFor(colorPip, passMsaa), isRenderingFlipped(camera));
         }
     }
+
+    passQueuesExtraPasses = false;
 
     //---------Draw near-plane videos and SCREEN fluid simulations, if no UI element came first----------
     drawVideoNearPlanes();

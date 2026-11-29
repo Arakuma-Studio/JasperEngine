@@ -2382,7 +2382,9 @@ factors) with `blendOpAlpha` for the alpha channel: Unity's `Blend DstColor SrcC
 `extraPass` (`MaterialPass`, edited in place on the copy, then `setMaterial`): one more draw
 of the submesh after its mesh's main draws (`order = MaterialPassOrder.BEFORE`: ahead of
 them; on a mesh of several submeshes every After pass draws after all of its submeshes and
-every Before pass ahead of all of them, in submesh order) with its own
+every Before pass ahead of all of them, in submesh order; `TRANSPARENT`: in the transparent
+queue, sorted at the object's distance by the material's `sortPriority`, after every opaque
+draw) with its own
 `shader` (`""`: none), the same state fields as the material plus `stencil` and `colorWrite`,
 and the same parameter/texture/feature methods (`setShaderCubeTexture` included), resolved
 against its own shader; e.g.
@@ -4199,7 +4201,7 @@ file's own environment: a game script never sees it, and a game global named `Te
 | `MaterialCullMode` | `AUTO`, `BACK`, `FRONT`, `OFF` |
 | `MaterialDepthWrite` | `AUTO`, `ENABLED`, `DISABLED` |
 | `MaterialDepthTest` | `AUTO`, `LESS`, `LESS_EQUAL`, `EQUAL`, `GREATER_EQUAL`, `GREATER`, `NOT_EQUAL`, `ALWAYS` |
-| `MaterialPassOrder` | `AFTER`, `BEFORE` |
+| `MaterialPassOrder` | `AFTER`, `BEFORE`, `TRANSPARENT` |
 | `MaterialStencilCompare` | `AUTO`, `DISABLED`, `NEVER`, `LESS`, `EQUAL`, `LESS_EQUAL`, `GREATER`, `NOT_EQUAL`, `GREATER_EQUAL`, `ALWAYS` |
 | `MaterialStencilOp` | `KEEP`, `ZERO`, `REPLACE`, `INCR_CLAMP`, `DECR_CLAMP`, `INVERT`, `INCR_WRAP`, `DECR_WRAP` |
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |

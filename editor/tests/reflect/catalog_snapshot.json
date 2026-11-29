@@ -36398,7 +36398,8 @@
    "fallback": "AFTER",
    "names": [
     "BEFORE",
-    "AFTER"
+    "AFTER",
+    "TRANSPARENT"
    ]
   },
   "MaterialStencilCompare": {

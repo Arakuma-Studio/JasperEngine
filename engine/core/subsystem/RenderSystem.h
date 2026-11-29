@@ -872,6 +872,8 @@ namespace jasperengine{
 			// a mesh split by sort priority (MeshComponent::splitPriorities): the submeshes of
 			// this entry's priority; all otherwise
 			uint32_t submeshMask = 0xFFFFFFFFu;
+			// the entry of the mesh's TRANSPARENT-order extra passes (submeshMask: theirs), no main draw
+			bool extraPasses = false;
 		};
 
 		// opaque mesh of a 3D pass, drawn front to back so early depth rejects covered fragments
@@ -2465,8 +2467,13 @@ namespace jasperengine{
 		// depth pre-passes, its blended ones in the transparent queue
 		// OIT: an OIT camera's accumulation pass (its submeshes with an OIT render; the other
 		// queues leave them out while passOit)
-		enum class SubmeshQueue { ALL, OPAQUE, TRANSPARENT, OIT };
+		// EXTRA_PASSES: a transparent-queue entry of the TRANSPARENT-order extra passes alone
+		// (MaterialPassOrder::TRANSPARENT; no main draw)
+		enum class SubmeshQueue { ALL, OPAQUE, TRANSPARENT, OIT, EXTRA_PASSES };
 		SubmeshQueue passSubmeshQueue = SubmeshQueue::ALL;
+		// the colour pass being drawn sorts by distance: its TRANSPARENT-order extra passes are
+		// transparent-queue entries of their own (else they draw as AFTER)
+		bool passQueuesExtraPasses = false;
 		// the submeshes the draw being made draws (a visible list's entry: OpaqueRenderData::
 		// submeshMask), and whether that list culled it already (spec S55 R4: drawMesh and
 		// drawMeshDepth test the frustum again otherwise)

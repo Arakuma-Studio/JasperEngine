@@ -14,7 +14,9 @@
 //   ShaderVariantGpu: @require vertexnormals feeds a_normal without the v_normal varying
 //     (F13, AC13);
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
-//     (F12, AC12).
+//     (F12, AC12);
+//   ExtraPassGpu: a material's extra pass takes the Mesh's shader uniforms and the material's
+//     global bindings (#374), and its TRANSPARENT order draws it in the transparent queue (#375).
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -25,6 +27,7 @@
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "object/Primitive.h"
+#include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
@@ -170,6 +173,7 @@ namespace {
     class RenderShadowGpu : public DrawMaterialsScene {};
     class ShaderVariantGpu : public DrawMaterialsScene {};
     class TextureReadyGpu : public DrawMaterialsScene {};
+    class ExtraPassGpu : public DrawMaterialsScene {};
 
     // the library's sources, as a project fork would copy them
     std::string drawLibrarySource(const std::string& key){
@@ -432,6 +436,102 @@ TEST_F(ShaderVariantGpu, VertexNormalsWithoutVarying){
     const MeshComponent& mesh = box.getComponent<MeshComponent>();
     ASSERT_TRUE(mesh.submeshes[0].shader);
     EXPECT_NE(mesh.submeshes[0].shader->shaderData.getAttrIndex(AttributeType::NORMAL), -1) << "no a_normal input";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // an extra pass drawing library:unlit over its whole submesh, whatever the depth
+    MaterialPass unlitPass(MaterialPassOrder order){
+        MaterialPass pass;
+        pass.shader = "library:unlit";
+        pass.blendMode = MaterialBlendMode::NONE;
+        pass.depthTest = MaterialDepthTest::ALWAYS;
+        pass.depthWrite = MaterialDepthWrite::DISABLED;
+        pass.order = order;
+        return pass;
+    }
+
+}
+
+// #374: the pass's member it does not set takes the Mesh's shader uniform (a value per object),
+// and a member the material binds to a shader global follows the global, as the main draw's do
+TEST_F(ExtraPassGpu, UniformsFallBackToMeshAndGlobals){
+    JASPER_REQUIRE_GPU();
+    Primitive quad(&scene);
+    quad.createPlane(2.0f, 2.0f);
+    quad.setReceiveLights(false);
+    Material material = quad.getMaterial();
+    material.baseColorFactor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    material.extraPass = unlitPass(MaterialPassOrder::AFTER);
+    quad.setMaterial(material);
+    quad.setShaderUniform("baseColor", Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(settle());
+    const DrawPixel fallback = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_LT(fallback.r, 40) << "the pass drew its manifest default, not the Mesh's value";
+    EXPECT_GT(fallback.g, 200);
+    EXPECT_LT(fallback.b, 40);
+
+    ShaderGlobals::setVector(ShaderGlobals::propertyToID("extraPassTestColor"), Vector4(0.0f, 0.0f, 1.0f, 1.0f));
+    material.shaderGlobalBindings = {{"baseColor", "extraPassTestColor"}};
+    quad.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel bound = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_LT(bound.r, 40);
+    EXPECT_LT(bound.g, 40) << "the pass ignored the material's global binding";
+    EXPECT_GT(bound.b, 200);
+
+    // a change of the global alone reaches it
+    ShaderGlobals::setVector(ShaderGlobals::propertyToID("extraPassTestColor"), Vector4(1.0f, 0.0f, 1.0f, 1.0f));
+    ASSERT_TRUE(settle());
+    const DrawPixel changed = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(changed.r, 200);
+    EXPECT_GT(changed.b, 200);
+    ShaderGlobals::resetToDefaults();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #375: an After pass of an opaque floor is painted over by an opaque quad drawn later (sort
+// priority 1); a TRANSPARENT pass draws in the transparent queue, after it
+TEST_F(ExtraPassGpu, TransparentOrderDrawsAfterOpaques){
+    JASPER_REQUIRE_GPU();
+    Primitive floor(&scene);
+    floor.createPlane(8.0f, 8.0f);
+    floor.setReceiveLights(false);
+    Material material = floor.getMaterial();
+    material.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    MaterialPass veil = unlitPass(MaterialPassOrder::AFTER);
+    veil.shaderParams = {{"baseColor", Vector4(0.0f, 1.0f, 0.0f, 1.0f)}};
+    material.extraPass = veil;
+    floor.setMaterial(material);
+    Primitive blocker(&scene);
+    blocker.createPlane(1.0f, 1.0f);
+    blocker.setPosition(0.0f, 1.0f, 0.0f);
+    blocker.setReceiveLights(false);
+    Material red = blocker.getMaterial();
+    red.baseColorFactor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    red.sortPriority = 1;
+    blocker.setMaterial(red);
+    ASSERT_TRUE(settle());
+    const DrawPixel after = at(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_GT(after.r, 200) << "the After pass draws right after its floor, under the later quad";
+    EXPECT_LT(after.g, 40);
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "the pass covers the floor";
+
+    veil.order = MaterialPassOrder::TRANSPARENT;
+    material.extraPass = veil;
+    floor.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel queued = at(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_LT(queued.r, 40) << "the TRANSPARENT pass was not drawn after the opaque queue";
+    EXPECT_GT(queued.g, 200);
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "the pass is drawn once, in the transparent queue";
+
+    // a camera that does not sort (hierarchy order) draws it as After: still drawn
+    camera.setTransparentSort(false);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "a camera without sorting dropped the pass";
+    EXPECT_GT(at(Vector3(0.0f, 1.0f, 0.0f)).r, 200) << "in hierarchy order the quad drawn later covers it";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

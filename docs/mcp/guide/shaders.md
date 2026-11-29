@@ -166,9 +166,14 @@ linked to a `.material` file becomes its own material. Tune the result with the 
   draws (Before passes ahead of all the mesh's submeshes, After passes after all of them), with
   its own mesh shader: `{shader, shaderParams, shaderTextures, shaderFeatures, blendMode,
   cullMode, depthWrite, depthTest, depthOffsetFactor, depthOffsetUnits, stencil, colorWrite,
-  order}` (`order`: `after` or `before`), or one field `submeshes[0].material.extraPass.<key>`
+  order}` (`order`: `after`, `before` or `transparent`: drawn in the transparent queue at the
+  object's distance and the material's `sortPriority`, after every opaque draw, so a blended
+  veil on an opaque mesh is not painted over by later opaque draws; a camera that does not
+  sort draws it as `after`), or one field `submeshes[0].material.extraPass.<key>`
   (`.shaderParams.<member>`, `.shaderTextures.<uniform>`). Its values follow its own shader's
-  manifest (not the material's), with the same rules as the material's; its `auto` state is
+  manifest (not the material's), with the same rules as the material's: Property Overrides
+  win, the Mesh's own shader uniforms fill a member the pass does not set, and a member the
+  material binds to a shader global follows it; its `auto` state is
   its shader's `@state`. `shader: ""` draws no pass; a whole object merges, `null` removes
   the pass. An inverted hull (`library:outline`) is for opaque objects (`after`: their depth
   hides the inner hull); its back faces fill a blended object's shape on either side, so the
