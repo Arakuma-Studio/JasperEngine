@@ -1088,6 +1088,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeExportAndroid.cpp
     ${EDITOR_DIR}/util/CMakeText.cpp
     ${EDITOR_DIR}/util/VersionControlFiles.cpp
+    ${EDITOR_DIR}/util/NativePluginMerge.cpp
     ${EDITOR_DIR}/util/NativePlugins.cpp
     ${EDITOR_DIR}/util/ApplePrivacy.cpp
     ${EDITOR_DIR}/util/NativeNeeds.cpp

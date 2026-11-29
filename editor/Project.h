@@ -1174,6 +1174,8 @@ namespace jasperengine::editor{
         // the project's additions to the Apple privacy manifest (iOS and macOS): apple.privacy
         ApplePrivacy::Manifest applePrivacy;
         AndroidProjectSettings androidProjectSettings;
+        // the per-project values of the drop-in native plugins (S103 R21): plugin -> value -> text
+        std::map<std::string, std::map<std::string, std::string>> nativePluginValues;
         CommandHistory projectHistory;
         uint64_t selectionGesture = 1;
         bool selectionGestureHeld = false;
@@ -2388,6 +2390,10 @@ namespace jasperengine::editor{
         void setApplePrivacy(const ApplePrivacy::Manifest& privacy);
         AndroidProjectSettings& getAndroidProjectSettings();
         const AndroidProjectSettings& getAndroidProjectSettings() const;
+        // Project Settings > Native Plugins > <plugin>: the values its plugin.yaml declares
+        // (project.yaml nativePlugins); edit with NativePluginValuesCmd
+        const std::map<std::string, std::map<std::string, std::string>>& getNativePluginValues() const;
+        void setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);

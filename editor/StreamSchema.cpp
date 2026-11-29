@@ -87,7 +87,9 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // Project Settings > Voxels (T6 R7)
             "voxel",
             // Tags and Layers > Sorting Layers and Graphics > Transparency Sort Mode (S52, S94 F5)
-            "sortingLayers", "sortingLayerNextId", "transparencySortMode", "transparencySortAxis"}},
+            "sortingLayers", "sortingLayerNextId", "transparencySortMode", "transparencySortAxis",
+            // S103 R21: the drop-in native plugins' per-project values
+            "nativePlugins"}},
         {RootKind::Material, {}},
         {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles"}},
     };

@@ -3936,6 +3936,14 @@ void editor::Project::setApplePrivacy(const ApplePrivacy::Manifest& privacy){
     applePrivacy = ApplePrivacy::normalized(privacy);
 }
 
+const std::map<std::string, std::map<std::string, std::string>>& editor::Project::getNativePluginValues() const{
+    return nativePluginValues;
+}
+
+void editor::Project::setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values){
+    nativePluginValues = values;
+}
+
 editor::WebProjectSettings& editor::Project::getWebProjectSettings(){
     return webProjectSettings;
 }
