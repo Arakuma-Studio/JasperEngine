@@ -547,7 +547,7 @@ TEST_F(BakedLightingGpu, NoBakeSamePassesAndBindings){
         GpuEnvironment::drawFrames(2);
         std::vector<std::string> record;
         for (const PassRecord& pass : SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).passes)
-            record.push_back("pass " + pass.label);
+            record.push_back(std::string("pass ") + pass.label);
         for (Mesh* mesh : {(Mesh*)&floor, (Mesh*)&wall}){
             const Submesh& submesh = meshOf(*mesh).submeshes[0];
             record.push_back(ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId));
