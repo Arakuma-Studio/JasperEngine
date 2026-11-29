@@ -90,6 +90,8 @@ namespace jasperengine{
         CUSTOM_PARAMS,
         INELIGIBLE_PIXEL_SNAP_PIVOT,
         INELIGIBLE_FRAME_RECT,
+        // a Render On Top mesh (#379): its own depth range
+        INELIGIBLE_RENDER_ON_TOP,
         COUNT
     };
 

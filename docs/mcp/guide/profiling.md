@@ -75,7 +75,7 @@ draw the same image (compare two `screenshot`s).
 | `custom_params` | `library:sprite` values that are not per sprite (outline colour, hue): give the sprites one material's values |
 | `ineligible_frame_rect` | OUTLINE or OVERLAY on a mesh that is not a Sprite (MeshPolygon): use a Sprite |
 | `ineligible_pixel_snap_pivot` | a rotated UI element under a Pixel Perfect Camera |
-| `ineligible_*` | drawn alone: custom shader or a library one other than `library:sprite`, extra pass, IBL, skinning, lattice, Vertex Animation, LODs, more than one submesh, too many vertices, a render-target texture, a fake billboard, a Sprite Batch (it draws instanced) |
+| `ineligible_*` | drawn alone: custom shader or a library one other than `library:sprite`, extra pass, Render On Top, IBL, skinning, lattice, Vertex Animation, LODs, more than one submesh, too many vertices, a render-target texture, a fake billboard, a Sprite Batch (it draws instanced) |
 
 ## Culling
 

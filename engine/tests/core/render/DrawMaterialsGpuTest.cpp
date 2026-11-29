@@ -6,7 +6,8 @@
 //     Color is a 2x multiply of the target);
 //   RenderQueueGpu: a mesh whose submeshes differ in sort priority draws each priority in its
 //     place (F6, AC6: an opaque hull at priority 1 with depth write off draws after an opaque
-//     plane drawn later at priority 0, which erased it before);
+//     plane drawn later at priority 0, which erased it before); a Render On Top mesh draws over
+//     the world and still hides itself (#379);
 //   MaterialPropertyBlockGpu: Property Overrides win over the material (F7, AC7) for a library
 //     shader's parameter and texture and the built-in Lit's colour, a submesh's over the Mesh's;
 //   RenderShadowGpu: a project shader's own depth program (@depth, <name>_depth.*) clips its
@@ -581,6 +582,50 @@ TEST_F(ExtraPassGpu, TransparentOrderDrawsAfterOpaques){
     ASSERT_TRUE(settle());
     EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "a camera without sorting dropped the pass";
     EXPECT_GT(at(Vector3(0.0f, 1.0f, 0.0f)).r, 200) << "in hierarchy order the quad drawn later covers it";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #379: a Render On Top mesh draws over the wall in front of it, its own nearer quad (submesh 0,
+// drawn first) still hiding its farther one where they overlap
+TEST_F(RenderQueueGpu, RenderOnTopKeepsSelfOcclusion){
+    JASPER_REQUIRE_GPU();
+    Mesh item(&scene);
+    MeshComponent& mesh = item.getComponent<MeshComponent>();
+    makeTwoQuadMesh(mesh, 0.3f, 0.5f, 0.8f, 0.0f);
+    item.setReceiveLights(false);
+    Material near;
+    near.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    Material far = near;
+    far.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    item.setMaterial(0, near);
+    item.setMaterial(1, far);
+    Primitive wall(&scene);
+    wall.createPlane(8.0f, 8.0f);
+    wall.setPosition(0.0f, 2.0f, 0.0f);
+    wall.setReceiveLights(false);
+    wall.setColor(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(0.0f, 2.0f, 0.0f)).r, 200) << "the wall in front hides the item";
+
+    item.setRenderOnTop(true);
+    EXPECT_TRUE(mesh.renderOnTop);
+    ASSERT_TRUE(settle());
+    const DrawPixel centre = at(Vector3(0.0f, 0.5f, 0.0f));
+    EXPECT_LT(centre.r, 40) << "the item is not drawn over the wall";
+    EXPECT_GT(centre.g, 200) << "its farther quad covers its nearer one: no self-occlusion";
+    const DrawPixel rim = at(Vector3(0.6f, 0.0f, 0.0f));
+    EXPECT_GT(rim.b, 200) << "its farther quad, outside the nearer one";
+    EXPECT_GT(at(Vector3(3.0f, 2.0f, 0.0f)).r, 200) << "the wall elsewhere";
+
+    // the clip-space remap: in order, inside the front share of the depth range
+    const Matrix4 mvp = scene.getComponent<CameraComponent>(scene.getCamera()).viewProjectionMatrix;
+    const Matrix4 top = RenderSystem::renderOnTopMVP(mvp);
+    auto ndcZ = [](const Matrix4& m, const Vector3& p){ const Vector4 c = m * Vector4(p.x, p.y, p.z, 1.0f); return c.z / c.w; };
+    EXPECT_LT(ndcZ(top, Vector3(0.0f, 0.5f, 0.0f)), ndcZ(top, Vector3(0.0f, 0.0f, 0.0f)));
+    EXPECT_LE(ndcZ(top, Vector3(0.0f, -50.0f, 0.0f)), -1.0f + 2.0f * RenderSystem::RENDER_ON_TOP_DEPTH_SHARE + 1e-4f);
+    item.setRenderOnTop(false);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(0.0f, 2.0f, 0.0f)).r, 200) << "off again: the wall hides it";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -316,6 +316,8 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
         return BatchBreak::INELIGIBLE_CUSTOM_SHADER;
     if (submesh.extraPass)
         return BatchBreak::INELIGIBLE_EXTRA_PASS;
+    if (mesh.renderOnTop)
+        return BatchBreak::INELIGIBLE_RENDER_ON_TOP;
     if (submesh.hasSkinning || submesh.hasMorphTarget)
         return BatchBreak::INELIGIBLE_SKINNED;
     if (mesh.lattice.count > 0 || (submesh.shaderProperties & shaderPropertyBit(32)))

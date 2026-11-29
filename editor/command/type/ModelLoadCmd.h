@@ -141,6 +141,7 @@ namespace jasperengine::editor{
             bool renderInReflectionProbes = true;
             bool shadowsBillboard = false;
             bool allowGpuInstancing = false;
+            bool renderOnTop = false;
             LodFadeMode lodFadeMode = LodFadeMode();
             bool lodAnimateCrossFading = false;
             float lodFadeTransitionWidth = 0.0f;

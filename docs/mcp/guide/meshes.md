@@ -155,6 +155,11 @@ cross-fade with a dither for `mesh_lod_cross_fade_duration` seconds (0.5) when
   is on.
 - A terrain with `staticShadowCaster: true` keeps its shadow in the static shadow cache while the
   camera moves.
+- Render On Top (`set_properties` `{"mesh": {"renderOnTop": true}}`, Inspector: Render On Top, Lua
+  `Mesh.renderOnTop`): the Mesh draws over the world (a held item, a face brought to the lens)
+  while its own faces still hide each other: its colour draws use the front 1 % of the depth
+  range. Shadows, the depth pre-pass, SSAO, SSR and the scene depth see it where it is. For
+  opaque meshes; it draws alone (no batching or instancing).
 
 ## Checking the cost
 

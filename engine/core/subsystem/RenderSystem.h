@@ -3339,6 +3339,12 @@ namespace jasperengine{
 		int mainTerrainView() const;
 		// model, normal and mvp matrices of an object, in one block (scratch when copied)
 		const Matrix4* objectMatrices(Transform& transform, Matrix4 (&scratch)[3]);
+	public:
+		// a Render On Top mesh's MVP (MeshComponent::renderOnTop): its depth in the front
+		// RENDER_ON_TOP_DEPTH_SHARE of the view's depth range (public: tested)
+		static constexpr float RENDER_ON_TOP_DEPTH_SHARE = 0.01f;
+		static Matrix4 renderOnTopMVP(const Matrix4& mvp);
+	private:
 		const Matrix4& objectMVP(Transform& transform) const;
 		const Matrix4& objectModel(Transform& transform) const;
 	public:

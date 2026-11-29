@@ -725,6 +725,12 @@ namespace jasperengine{
         // material and pipeline when the project's GPU Instancing is on (Unity's per-material
         // switch, here per renderer); off draws it alone
         bool allowGpuInstancing = true;
+        // Render On Top (Unity's overlay camera for one object): its colour draws take the front
+        // of the view's depth range (RenderSystem::renderOnTopMVP), so it is drawn over the world
+        // while its own surfaces still hide each other; shadows, the depth passes and the
+        // effects reading the scene depth see it where it is. Opaque meshes; it draws alone (no
+        // batching or instancing)
+        bool renderOnTop = false;
         // Sorting Layer (a SortingLayers id) and Order in Layer (spec S52 R2): the 2D draw order
         // and the transparent queue's first keys; 0 and 0 draw as before
         int32_t sortingLayer = 0;

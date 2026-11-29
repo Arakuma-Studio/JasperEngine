@@ -8491,6 +8491,10 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     instancingSettings.help = "Let this mesh draw in one instanced draw with the opaque meshes of the same mesh, material and shader "
                               "while Project Settings > Graphics > GPU Instancing is on (the image stays the same). Turn off to draw it alone.";
     propertyRow(RowPropertyType::Bool, cpType, "allowGpuInstancing", "Allow GPU Instancing", sceneProject, entities, instancingSettings);
+    RowSettings onTopSettings;
+    onTopSettings.help = "Draw this mesh over the world (a held item, a jump scare close to the lens) while its own faces still hide "
+                         "each other. Its shadows and the depth effects see it where it is. For opaque meshes.";
+    propertyRow(RowPropertyType::Bool, cpType, "renderOnTop", "Render On Top", sceneProject, entities, onTopSettings);
     drawSortingRows(cpType, sceneProject, entities);
 
     RowSettings reflectionProbeSettings;

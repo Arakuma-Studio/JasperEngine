@@ -51,6 +51,7 @@ const char* jasperengine::getBatchBreakName(BatchBreak reason){
         case BatchBreak::CUSTOM_PARAMS: return "custom_params";
         case BatchBreak::INELIGIBLE_PIXEL_SNAP_PIVOT: return "ineligible_pixel_snap_pivot";
         case BatchBreak::INELIGIBLE_FRAME_RECT: return "ineligible_frame_rect";
+        case BatchBreak::INELIGIBLE_RENDER_ON_TOP: return "ineligible_render_on_top";
         case BatchBreak::COUNT: break;
     }
     return "unknown";

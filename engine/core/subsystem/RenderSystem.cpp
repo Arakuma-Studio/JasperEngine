@@ -11328,6 +11328,15 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 objectBlock = objectScratch;
             }
         }
+        // Render On Top: its draws (main and extra passes) at the front of the depth range
+        if (mesh.renderOnTop && !batch){
+            if (objectBlock != objectScratch){
+                objectScratch[0] = objectBlock[0];
+                objectScratch[1] = objectBlock[1];
+            }
+            objectScratch[2] = renderOnTopMVP(objectBlock[2]);
+            objectBlock = objectScratch;
+        }
 
         // the lighting and shadow maps of the camera this pass draws for
         CameraShadows& passLighting = ps();
@@ -11755,7 +11764,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             }else{
                 // (GPU Instancing: it may join the draws of its like, spec S55)
                 // (not an OIT draw: its render is not the one the batch variant was made from)
-                if (!instmesh && !terrain && !oitDraw)
+                if (!instmesh && !terrain && !oitDraw && !mesh.renderOnTop)
                     offerDrawBatch(render, mesh.submeshes[i].batch ? &mesh.submeshes[i].batch->render : nullptr, mesh.submeshes[i].slotVSParams, mirroredDraw || passNoFaceCulling() || viewMirrorBound);
                 drawSubmeshGeometry(render, entity, mesh, i, instmesh, instanceView, draw.lod, instanceCount, beforeLevel);
             }
@@ -18253,6 +18262,17 @@ const Matrix4* RenderSystem::objectMatrices(Transform& transform, Matrix4 (&scra
 #endif
     (void)scratch;
     return &transform.modelMatrix;
+}
+
+Matrix4 RenderSystem::renderOnTopMVP(const Matrix4& mvp){
+    // clip z' = s z + (s - 1) w: GL's depth range [-1, 1] (every backend's clip space as the shaders
+    // write it, includes/surface_vs.glsl) into [-1, -1 + 2 s], in order, so the mesh's own surfaces
+    // still hide each other; with the near plane at n it is in front of everything past n / (1 - s)
+    const float s = RENDER_ON_TOP_DEPTH_SHARE;
+    Matrix4 remapped = mvp;
+    for (int column = 0; column < 4; column++)
+        remapped[column][2] = s * mvp[column][2] + (s - 1.0f) * mvp[column][3];
+    return remapped;
 }
 
 const Matrix4& RenderSystem::objectMVP(Transform& transform) const{

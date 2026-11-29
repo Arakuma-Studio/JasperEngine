@@ -203,6 +203,7 @@
     "receiveLights",
     "receiveShadows",
     "renderInReflectionProbes",
+    "renderOnTop",
     "shaderUniforms",
     "shadowsBillboard",
     "sortingLayer",
@@ -361,6 +362,11 @@
      17179869184,
      true
     ],
+    "renderOnTop": [
+     8,
+     0,
+     true
+    ],
     "shaderUniforms": [
      15,
      68719476736,
@@ -496,6 +502,11 @@
     "renderInReflectionProbes": [
      0,
      17179869184,
+     true
+    ],
+    "renderOnTop": [
+     8,
+     0,
      true
     ],
     "shaderUniforms": [
@@ -29975,6 +29986,11 @@
    "renderInReflectionProbes": [
     0,
     17179869184,
+    true
+   ],
+   "renderOnTop": [
+    8,
+    0,
     true
    ],
    "shaderUniforms": [
