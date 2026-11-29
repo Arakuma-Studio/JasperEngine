@@ -34,6 +34,10 @@ namespace jasperengine::editor {
 
         // A target that names a file of the project: not a URL, data URI, anchor or absolute path
         static bool isLocalTarget(const std::string& target);
+        // "/ui/a.png" or "asset://ui/a.png" -> "ui/a.png" (relative to the assets directory), else ""
+        static std::string assetRootTarget(const std::string& target);
+        // What the HTML UI reads from the project: a local target or one from the assets root
+        static bool isUiTarget(const std::string& target);
         // "a.b.c" -> "a/b/c.lua"
         static std::string luaModulePath(const std::string& module);
     };
