@@ -193,10 +193,14 @@ ConsoleResult queryConsole(const ConsoleQuery& query) {
 
 std::string formatConsoleText(const Json& entries, size_t maxChars) {
     // Consecutive repeats of a message collapse into one line ("(x3)")
-    std::string text;
-    size_t shown = 0;
-    size_t i = 0;
-    while (i < entries.size()) {
+    struct Line {
+        std::string text;
+        size_t first = 0;     // index of its first entry
+        size_t count = 1;     // entries it stands for
+        bool error = false;
+    };
+    std::vector<Line> lines;
+    for (size_t i = 0; i < entries.size();) {
         const Json& entry = entries[i];
         const std::string type = entry.value("type", std::string("info"));
         const std::string message = entry.value("message", std::string());
@@ -205,16 +209,48 @@ std::string formatConsoleText(const Json& entries, size_t maxChars) {
                entries[i + repeats].value("type", std::string()) == type) {
             repeats++;
         }
-        std::string line = "[" + type + " #" + std::to_string(entry.value("id", 0ull)) + "] " + message;
-        if (repeats > 1) line += " (x" + std::to_string(repeats) + ")";
-        if (maxChars > 0 && text.size() + line.size() > maxChars && shown > 0) {
-            text += "\n... " + std::to_string(entries.size() - i) + " more (see structured entries)";
+        Line line;
+        line.text = "[" + type + " #" + std::to_string(entry.value("id", 0ull)) + "] " + message;
+        if (repeats > 1) line.text += " (x" + std::to_string(repeats) + ")";
+        line.first = i;
+        line.count = repeats;
+        line.error = type == "error";
+        lines.push_back(std::move(line));
+        i += repeats;
+    }
+    std::string text;
+    size_t shown = 0;
+    for (; shown < lines.size(); shown++) {
+        if (maxChars > 0 && text.size() + lines[shown].text.size() > maxChars && shown > 0) break;
+        if (!text.empty()) text += "\n";
+        text += lines[shown].text;
+    }
+    if (shown == lines.size()) return text;
+
+    // Cut: a reader of the text alone (the CLI) must still see every error, so the errors of the
+    // rest follow, within a second budget of the same size
+    size_t restEntries = 0;
+    size_t restErrors = 0;
+    for (size_t i = shown; i < lines.size(); i++) {
+        restEntries += lines[i].count;
+        if (lines[i].error) restErrors += lines[i].count;
+    }
+    const uint64_t lastShownId = entries[lines[shown - 1].first].value("id", 0ull);
+    text += "\n... " + std::to_string(restEntries) + " more (in the structured entries; read_console {since: " +
+            std::to_string(lastShownId) + "} reads them)";
+    if (restErrors == 0) return text;
+    text += ", " + std::to_string(restErrors) + " of them error(s):";
+    size_t errorChars = 0;
+    size_t errorsListed = 0;
+    for (size_t i = shown; i < lines.size(); i++) {
+        if (!lines[i].error) continue;
+        if (errorChars + lines[i].text.size() > maxChars && errorsListed > 0) {
+            text += "\n... " + std::to_string(restErrors - errorsListed) + " more error(s)";
             break;
         }
-        if (!text.empty()) text += "\n";
-        text += line;
-        shown++;
-        i += repeats;
+        text += "\n" + lines[i].text;
+        errorChars += lines[i].text.size() + 1;
+        errorsListed += lines[i].count;
     }
     return text;
 }
