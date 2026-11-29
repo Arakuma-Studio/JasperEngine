@@ -94,7 +94,8 @@ namespace {
     }
 
     bool hasBakedTexture(const LimitsCompiled& compiled){
-        return compiled.data.getTextureIndexByName("u_bakedLighting").first >= 0;
+        ShaderData data = compiled.data;
+        return data.getTextureIndexByName("u_bakedLighting").first >= 0;
     }
 
     // the GLES3 fragment stage within 16 textures, 16 samplers over both stages and 224 vectors
@@ -167,7 +168,7 @@ TEST(ShaderVariantLimitsTest, BakedLitFitsGles3UniformVectors){
         EXPECT_TRUE(hasBakedTexture(compiled)) << compiled.log;
         expectWithinGles3(compiled);
     }
-    const LimitsCompiled tiled = limitsCompile(heavyBakedLit(16, true), ShaderBackend::GLES3);
+    LimitsCompiled tiled = limitsCompile(heavyBakedLit(16, true), ShaderBackend::GLES3);
     EXPECT_NE(tiled.data.getTextureIndexByName("u_tiledLights").first, -1) << tiled.name;
     expectWithinGles3(tiled);
     const LimitsCompiled vulkan = limitsCompile(heavyBakedLit(16, false), ShaderBackend::Vulkan);
