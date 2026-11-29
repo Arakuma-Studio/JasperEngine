@@ -103,9 +103,9 @@ COMPILER_ENV = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CMAKE
 SHARED_LAYOUT = "v1"
 DEFAULT_MAX_GB = 15.0
 # how long a run waits for tools/ci/nightly-mcp-players.sh to say what it fetches (it says so as it starts),
-# and then what the release brought (its own wait is 120 min)
+# and then what the release brought (its own wait is 60 min)
 RELEASE_PENDING_SECONDS = 120
-RELEASE_WAIT_SECONDS = 150 * 60
+RELEASE_WAIT_SECONDS = 75 * 60
 
 
 class BuildCacheError(Exception):

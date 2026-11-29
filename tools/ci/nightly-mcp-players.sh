@@ -14,14 +14,15 @@
 # <dir>/pending lists the ids at once; <dir>/status.json is written last, whatever happened:
 # {"version", "from", "archives": {<id>: "archives/<file>"}, "why"}, an id it could not fetch left out
 # and "why" saying so. A run's artifact is waited for until it is there, its Players (Linux <backend>)
-# job ended without it, or MCP_PLAYERS_WAIT_MINUTES passed (default 120; polled every MCP_PLAYERS_POLL
-# seconds, default 30). gh on the host (GITHUB_REPOSITORY, GH_TOKEN). Exit 0 with status.json written
-# (an archive missing is the tests' fallback, a build, not a failure), 2 on bad arguments.
+# job ended without it, or MCP_PLAYERS_WAIT_MINUTES passed (default 60: it comes about 20 min into a
+# shard, and a shard that falls back to its own build still ends inside its 180; polled every
+# MCP_PLAYERS_POLL seconds, default 30). gh on the host (GITHUB_REPOSITORY, GH_TOKEN). Exit 0 with
+# status.json written (an archive missing is the tests' fallback, a build, not a failure), 2 on bad arguments.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say() { echo "nightly-mcp-players: $*" >&2; }
 
 [[ $# -ge 3 ]] || usage
@@ -86,7 +87,7 @@ take() {
 
 case "$MODE" in
 run)
-    WAIT="${MCP_PLAYERS_WAIT_MINUTES:-120}" POLL="${MCP_PLAYERS_POLL:-30}"
+    WAIT="${MCP_PLAYERS_WAIT_MINUTES:-60}" POLL="${MCP_PLAYERS_POLL:-30}"
     [[ "$WAIT" =~ ^[0-9]+$ && "$POLL" =~ ^[0-9]+$ ]] || usage
     deadline=$(( $(date +%s) + WAIT * 60 ))
     left=("${IDS[@]}")
