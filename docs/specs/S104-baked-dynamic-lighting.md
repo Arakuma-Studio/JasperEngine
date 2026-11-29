@@ -1120,3 +1120,7 @@ Each milestone is one PR that leaves `main` shippable.
 - **`LightBakeState::OVERFLOW` is `OVERFLOWED` in C++** (`engine/core/lighting/LightingTypes.h`):
   `OVERFLOW` is a macro of MSVC's `<math.h>`. Tools report it as `overflow`, and Lua keeps
   `LightBakeState.OVERFLOW`.
+- **A receiver's record in the `.lightbake` holds its page, block origin and size**
+  (`BakedLightingData.h`), not §6.3's "first layer, scale, offset": the runtime derives those from
+  the page and the atlas conventions the header fixes. A cooked scene of this feature is format
+  1.14 (the scene's `bakedLighting` and bake settings after the Fixed Timestep).
