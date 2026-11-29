@@ -5,9 +5,10 @@ description: >
   only when the run added objects. Prints the run's statistics and working set on every event. ci.yml's
   caches job then deletes the lane's older entries, so each lane keeps one live copy
   (docs/superpowers/specs/2026-11-12-ci-design.md §10.2); prune: true does that here instead, for a job that
-  has actions: write. A Namespace cache volume (ccache-restore) is trimmed the same way and not uploaded:
-  Namespace commits it as the job ends, from main's jobs only. A read-only cache (ccache-restore's
-  read-only) only gets its statistics printed.
+  has actions: write. A Namespace cache volume (ccache-restore) is trimmed the same way: Namespace commits
+  it as the job ends, from a push's jobs only (and the nightly's own), and a push uploads it as the lane's
+  entry, the seed of an empty volume, when that entry is missing or a day old. What main keeps names the
+  run that kept it. A read-only cache (ccache-restore's read-only) only gets its statistics printed.
 inputs:
   lane:
     description: The lane ccache-restore was given
@@ -26,6 +27,8 @@ runs:
         LANE: ${{ inputs.lane }}
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
+        # (a volume's seed: the lane's entries, by gh cache list)
+        GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/trim.sh"'
 
     - name: Save
