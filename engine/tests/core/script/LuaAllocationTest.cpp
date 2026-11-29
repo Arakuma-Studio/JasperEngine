@@ -3,7 +3,8 @@
 
 // The Lua garbage of per-frame binding calls, measured with collectgarbage("count") while the
 // collector is stopped: the numeric getters of GameObject, Rigidbody2D and Rigidbody (#415, #436),
-// Rigidbody2D's contact counts (#435) leave none once warm, where the Vector properties and the
+// Rigidbody2D's contact counts (#435) and Scene's bulk transforms (#104,
+// docs/specs/lua-bulk-transforms.md) leave none once warm, where the Vector properties and the
 // contact lists they stand in for make a userdata or a table per call (checked too, so the
 // measure is known to see an allocation).
 
@@ -223,5 +224,79 @@ TEST(LuaAllocation, RigidbodyNumbersMakeNoGarbage){
     clearGlobal(L, "allocScene");
 }
 #endif
+
+// #104: Scene:setPositions / setRotations / setScales / getPositions over flat arrays
+TEST(LuaAllocation, SceneBulkTransforms){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    std::vector<Entity> entities;
+    lua_newtable(L);
+    for (int i = 0; i < 100; i++){
+        entities.push_back(makeTransformEntity(scene));
+        scene.getComponent<Transform>(entities.back()).needUpdate = false;
+        lua_pushinteger(L, (lua_Integer)entities.back());
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setglobal(L, "ENTITIES");
+    setEntityGlobal(L, "BARE", scene.createEntity());
+    luabridge::setGlobal(L, &scene, "allocScene");
+
+    EXPECT_EQ(runAllocationLua(L, R"(
+        local scene, ids = allocScene, ENTITIES
+        local values, out = {}, {}
+        for i = 1, #ids do
+            values[3 * i - 2], values[3 * i - 1], values[3 * i] = i, 2 * i, 3 * i
+        end
+        assert(scene:setPositions(ids, values) == #ids)
+        assert(scene:getPositions(ids, out) == #ids and #out == 3 * #ids)
+        for i = 1, 3 * #ids do assert(out[i] == values[i], "out[" .. i .. "]") end
+        local x, y, z = GameObject(scene, ids[5]):getPositionXYZ()
+        assert(x == 5 and y == 10 and z == 15, "the GameObject's position")
+        assert(scene:setScales(ids, values) == #ids)
+        x, y, z = GameObject(scene, ids[7]):getScaleXYZ()
+        assert(x == 7 and y == 14 and z == 21, "the GameObject's scale")
+        local tick = scene:getChangeTick()
+        assert(scene:setPositions(ids, values) == #ids)
+        assert(#scene:findChangedEntities("Transform", tick) == 0, "the same values change nothing")
+        values[4] = 99
+        scene:setPositions(ids, values)
+        local changed = scene:findChangedEntities("Transform", tick)
+        assert(#changed == 1 and changed[1] == ids[2], "one changed: " .. #changed)
+        values[4] = 2
+        scene:setPositions(ids, values)
+        assert(scene:setPositions({}, {}) == 0)
+
+        local function fails(pattern, ...)
+            local ok, err = pcall(...)
+            assert(not ok and tostring(err):find(pattern, 1, true), "expected '" .. pattern .. "', got " .. tostring(err))
+        end
+        fails("values holds 2 numbers, 100 entities need 300", scene.setPositions, scene, ids, {1, 2})
+        fails("entities[1] (" .. BARE .. ") has no Transform", scene.setPositions, scene, {BARE}, {1, 2, 3})
+        fails("entities[1] is not an entity id", scene.setRotations, scene, {"one"}, {1, 2, 3})
+        fails("values[2] is not a number", scene.setScales, scene, {ids[1]}, {1, "2", 3})
+        fails("argument 2 (out) must be a table", scene.getPositions, scene, ids)
+        fails("argument 1 (entities) must be a table", scene.setPositions, scene, 5, values)
+        fails("call it with ':' on a Scene", scene.setPositions, ids, values)
+
+        assert(garbage(function() scene:setPositions(ids, values) end) == 0, "setPositions")
+        assert(garbage(function() scene:setRotations(ids, values) end) == 0, "setRotations")
+        assert(garbage(function() scene:setScales(ids, values) end) == 0, "setScales")
+        assert(garbage(function() scene:getPositions(ids, out) end) == 0, "getPositions")
+        scene:setRotations(ids, values)
+    )"), "");
+
+    // what GameObject:setRotation(x, y, z) and the setters would have done
+    for (size_t i = 0; i < entities.size(); i++){
+        const Transform& transform = scene.getComponent<Transform>(entities[i]);
+        const float n = (float)(i + 1);
+        EXPECT_EQ(transform.rotation, Quaternion(n, 2.0f * n, 3.0f * n)) << i;
+        EXPECT_EQ(transform.position, Vector3(n, 2.0f * n, 3.0f * n)) << i;
+        EXPECT_TRUE(transform.needUpdate) << i;
+    }
+
+    clearGlobal(L, "allocScene");
+    clearGlobal(L, "ENTITIES");
+}
 
 }  // namespace LuaAllocationTest_cpp

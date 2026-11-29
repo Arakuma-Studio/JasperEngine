@@ -300,6 +300,121 @@ static int luaSystemUpdateVirtualKeyboardText(lua_State* L){
     return 0;
 }
 
+// ---- Scene bulk transforms (docs/specs/lua-bulk-transforms.md): one call writes or reads the
+// Transforms of many entities from flat number arrays, so one script can move thousands of
+// objects without a bound call and a userdata per object (#104)
+namespace{
+
+    enum class BulkTransformField { POSITION, ROTATION, SCALE };
+
+    const char* bulkTransformFunction(BulkTransformField field, bool read){
+        if (read) return "Scene:getPositions";
+        switch (field){
+            case BulkTransformField::ROTATION: return "Scene:setRotations";
+            case BulkTransformField::SCALE: return "Scene:setScales";
+            default: return "Scene:setPositions";
+        }
+    }
+
+    // the work, with no Lua error raised inside (Lua is compiled as C: an error longjmps over
+    // C++ frames); false with the message in `error` at the first bad entry, the entries before
+    // it written
+    bool luaBulkTransforms(lua_State* L, Scene* scene, BulkTransformField field, bool read, lua_Integer& count, char* error, size_t errorSize){
+        const char* function = bulkTransformFunction(field, read);
+        count = (lua_Integer)lua_rawlen(L, 2);
+        if (!read && (lua_Integer)lua_rawlen(L, 3) < count * 3){
+            std::snprintf(error, errorSize, "%s: values holds %lld numbers, %lld entities need %lld (x, y, z each)",
+                          function, (long long)lua_rawlen(L, 3), (long long)count, (long long)(count * 3));
+            return false;
+        }
+        auto transforms = scene->getComponentArray<Transform>();
+        for (lua_Integer i = 1; i <= count; i++){
+            lua_rawgeti(L, 2, i);
+            const bool isEntity = lua_isinteger(L, -1) != 0;
+            const Entity entity = isEntity ? (Entity)lua_tointeger(L, -1) : NULL_ENTITY;
+            lua_pop(L, 1);
+            Transform* transform = isEntity ? transforms->findComponent(entity) : nullptr;
+            if (!transform){
+                if (isEntity){
+                    std::snprintf(error, errorSize, "%s: entities[%lld] (%u) has no Transform", function, (long long)i, (unsigned)entity);
+                }else{
+                    std::snprintf(error, errorSize, "%s: entities[%lld] is not an entity id", function, (long long)i);
+                }
+                return false;
+            }
+            if (read){
+                const float values[3] = {transform->position.x, transform->position.y, transform->position.z};
+                for (int k = 0; k < 3; k++){
+                    lua_pushnumber(L, values[k]);
+                    lua_rawseti(L, 3, (i - 1) * 3 + k + 1);
+                }
+                continue;
+            }
+            float values[3];
+            for (int k = 0; k < 3; k++){
+                const lua_Integer index = (i - 1) * 3 + k + 1;
+                if (lua_rawgeti(L, 3, index) != LUA_TNUMBER){
+                    lua_pop(L, 1);
+                    std::snprintf(error, errorSize, "%s: values[%lld] is not a number", function, (long long)index);
+                    return false;
+                }
+                values[k] = (float)lua_tonumber(L, -1);
+                lua_pop(L, 1);
+            }
+            bool changed = false;
+            if (field == BulkTransformField::POSITION){
+                const Vector3 position(values[0], values[1], values[2]);
+                changed = transform->position != position;
+                transform->position = position;
+            }else if (field == BulkTransformField::ROTATION){
+                const Quaternion rotation(values[0], values[1], values[2]);
+                changed = transform->rotation != rotation;
+                transform->rotation = rotation;
+            }else{
+                const Vector3 scale(values[0], values[1], values[2]);
+                changed = transform->scale != scale;
+                transform->scale = scale;
+            }
+            // as GameObject:setPosition / setRotation / setScale
+            if (changed){
+                transform->needUpdate = true;
+                transforms->markChanged(entity);
+            }
+        }
+        return true;
+    }
+
+    // Scene:setPositions / setRotations / setScales(entities, values) and
+    // Scene:getPositions(entities, out): entities a list of ids, values 3 numbers per entity
+    template<BulkTransformField field, bool read>
+    int luaSceneBulkTransforms(lua_State* L){
+        const char* function = bulkTransformFunction(field, read);
+        Scene* scene = nullptr;
+        if (luabridge::isInstance<Scene*>(L, 1)){
+            auto self = luabridge::get<Scene*>(L, 1);
+            scene = self ? self.value() : nullptr;
+        }
+        if (!scene){
+            return luaL_error(L, "%s: call it with ':' on a Scene", function);
+        }
+        if (!lua_istable(L, 2)){
+            return luaL_error(L, "%s: argument 1 (entities) must be a table of entity ids", function);
+        }
+        if (!lua_istable(L, 3)){
+            return luaL_error(L, read ? "%s: argument 2 (out) must be a table, kept and passed again each call"
+                                      : "%s: argument 2 (values) must be a table of numbers, x, y, z per entity", function);
+        }
+        lua_Integer count = 0;
+        char error[256];
+        if (!luaBulkTransforms(L, scene, field, read, count, error, sizeof(error))){
+            return luaL_error(L, "%s", error);
+        }
+        lua_pushinteger(L, count);
+        return 1;
+    }
+
+}
+
 // ---- Input (Unity's Input class: edges, touches, the Input Manager's actions)
 namespace{
 
@@ -4355,6 +4470,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             }
             return self->markChanged(id, (Entity)luaL_checkinteger(L, 2));
         })
+        .addFunction("setPositions", &luaSceneBulkTransforms<BulkTransformField::POSITION, false>)
+        .addFunction("setRotations", &luaSceneBulkTransforms<BulkTransformField::ROTATION, false>)
+        .addFunction("setScales", &luaSceneBulkTransforms<BulkTransformField::SCALE, false>)
+        .addFunction("getPositions", &luaSceneBulkTransforms<BulkTransformField::POSITION, true>)
         .endClass();
 
     // Log.*(...): category lua, any values (tab-joined), with the calling chunk and line and a

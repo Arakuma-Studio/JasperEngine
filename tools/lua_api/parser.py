@@ -3069,6 +3069,19 @@ OVERRIDES[('Physics2D', 'raycastXY')] = {
                     ('directionY', 'number'), ('distance', 'number'), ('result', 'PhysicsRaycastResult2D'),
                     ('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions2D')], 'boolean')]}
 
+# #104: Scene's bulk transforms (CoreClassesLua.cpp, docs/specs/lua-bulk-transforms.md)
+for _name, _what in (('setPositions', 'local positions'), ('setRotations', 'local rotations (Euler degrees, as GameObject:setRotation)'),
+                     ('setScales', 'local scales')):
+    OVERRIDES[('Scene', _name)] = {
+        'doc': [f'Sets the {_what} of many entities in one call: `values` holds x, y, z per entity, in the order of',
+                '`entities`. Returns the count. Raises at the first entity without a Transform or value that is not a',
+                'number (the ones before it are set). No garbage.'],
+        'overloads': [([('entities', 'integer[]'), ('values', 'number[]')], 'integer')]}
+OVERRIDES[('Scene', 'getPositions')] = {
+    'doc': ['The local positions of many entities in one call, x, y, z per entity into `out` (kept and passed again:',
+            'no garbage once it has grown). Returns the count.'],
+    'overloads': [([('entities', 'integer[]'), ('out', 'number[]')], 'integer')]}
+
 # #415, #436: the numeric getters (GameObjectClassesLua.cpp): numbers, no Vector per read
 for _cls, _name, _what, _ret in (
         ('GameObject', 'getPositionXYZ', 'The local position', 'number, number, number'),
