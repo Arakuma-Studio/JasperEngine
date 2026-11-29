@@ -151,6 +151,48 @@ TEST(MeshBvh, SimdPathsBitIdentical){
     }
 }
 
+// S104 AC6: the shadow-ray query stops at the first hit, and says "hit" exactly when the closest
+// hit does, on every SIMD path, with face culling, a tMax and the brute-force small meshes; with
+// a filter it hits when some accepted triangle lies on the ray
+TEST(MeshBvhTest, AnyHitAgreesWithClosestHit){
+    SimdPathScope scope;
+    const uint32_t sizes[] = {37, 300, 5000, 40000};
+    struct OddOnly {
+        static bool accept(const void*, uint32_t triangle, float, float){ return (triangle & 1u) != 0; }
+    };
+    const MeshBvhAnyHitFilter oddOnly{&OddOnly::accept, nullptr};
+    for (uint32_t m = 0; m < 4; m++){
+        const PickGeometry geometry = randomGeometry(sizes[m], 300 + m, 10.0f, 0.6f, 2);
+        const MeshBvh bvh = MeshBvh::build(geometry);
+        const PickFaces faces[2] = {PickFaces::BOTH, PickFaces::FRONT};
+        const std::vector<TestRay> rays = randomRays(1500, 41 + m);
+        for (PickSimdPath path : availablePaths()){
+            ASSERT_TRUE(setPickSimdPath(path));
+            uint32_t hits = 0, misses = 0;
+            for (size_t r = 0; r < rays.size(); r++){
+                MeshBvhRay ray = makeRay(rays[r], (r & 1u) ? std::span<const PickFaces>(faces) : std::span<const PickFaces>());
+                // every third ray stops at the middle of the box, so tMax decides some answers
+                if (r % 3 == 0) ray.tMax = 40.0f;
+                MeshBvhHit closest;
+                const bool expected = bvh.raycast(ray, closest);
+                ASSERT_EQ(bvh.raycastAny(ray), expected) << "mesh " << sizes[m] << " ray " << r << " path " << pickSimdPathName(path);
+                expected ? hits++ : misses++;
+
+                // the filter against every hit by brute force, on a sample of the rays (it is slow)
+                if (r % 16 != 0) continue;
+                std::vector<MeshBvhHit> all;
+                raycastAllTriangles(geometry, ray, all, UINT32_MAX);
+                const bool anyOdd = std::any_of(all.begin(), all.end(), [](const MeshBvhHit& h){ return (h.triangle & 1u) != 0; });
+                ASSERT_EQ(bvh.raycastAny(ray, &oddOnly), anyOdd) << "filtered, mesh " << sizes[m] << " ray " << r;
+            }
+            if (sizes[m] >= 5000){
+                EXPECT_GT(hits, 50u) << sizes[m];
+                EXPECT_GT(misses, 50u) << sizes[m];
+            }
+        }
+    }
+}
+
 TEST(MeshBvh, ScalarForcedOnAvx2Host){
     SimdPathScope scope;
     // the CI runs the suite a second time with JASPER_PICK_SIMD=scalar: the path is then scalar
