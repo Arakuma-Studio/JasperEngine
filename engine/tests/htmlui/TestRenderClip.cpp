@@ -435,11 +435,12 @@ namespace {
     };
 
     const TransformedContentCase transformedContentCases[] = {
-        // U129: a scaled panel's scroll viewport, its rows (cut at both edges) moved by an overshoot translate
+        // U129: a scaled panel's rounded scroll viewport (a square one is a scissor), its rows (cut at both
+        // edges, reaching the curves) moved by an overshoot translate
         {"overshoot translate",
          "#panel { position: absolute; left: 30px; top: 20px; width: 160px; height: 120px; background-color: #283040;"
          " transform-origin: 0 0; transform: translate(4px, 0px) scale(1.25); }"
-         "#view { position: absolute; left: 10px; top: 20px; width: 140px; height: 70px; overflow: hidden; }"
+         "#view { position: absolute; left: 10px; top: 20px; width: 140px; height: 70px; overflow: hidden; border-radius: 10px; }"
          "#rows { transform: translate(0px, -27px); }"
          ".row { height: 16px; margin-bottom: 2px; background-color: #e04040; } .row.b { background-color: #40c060; }",
          "<div id=\"panel\"><div id=\"view\"><div id=\"rows\"><div class=\"row\"/><div class=\"row b\"/><div class=\"row\"/>"
@@ -500,23 +501,23 @@ TEST(RenderClip, TransformedContentKeepsAnalyticClip){
     }
 }
 
-// #266 (U164): a turned element inside a page-sized overflow clip (the port's body) is clipped by the
-// scissor: the mask is not drawn, the image is the unclipped one
-TEST(RenderClip, TurnedContentInsidePageClipIsAScissor){
+// #266 (U164): a turned image (the port's spinning starburst) inside a rounded overflow clip, clear of
+// its curves, is clipped by the scissor: the mask is not drawn, the image is the unclipped one
+TEST(RenderClip, TurnedContentInsideAClipIsAScissor){
     JASPER_REQUIRE_GPU();
     S16On s16;
-    const char* const spin = "#spin { position: absolute; left: 110px; top: 70px; width: 100px; height: 100px; background-color: #e0a020;"
-                             " transform: rotate(30deg); }";
-    const std::string clipped = documentOf(std::string("#page { position: absolute; left: 0px; top: 0px; width: 320px; height: 240px;"
-                                                       " overflow: hidden; } ") + spin,
-                                           "<div id=\"page\"><div id=\"spin\"/></div>");
-    const std::string open = documentOf(std::string("#page { position: absolute; left: 0px; top: 0px; width: 320px; height: 240px; } ") + spin,
-                                        "<div id=\"page\"><div id=\"spin\"/></div>");
+    const char* const spin = "#spin { position: absolute; left: 70px; top: 50px; width: 80px; height: 80px; background-size: 100% 100%;"
+                             " background-image: url(../common/checker.png); transform: rotate(30deg); }";
+    auto document = [&](const char* clip){
+        return documentOf(std::string("#frame { position: absolute; left: 20px; top: 10px; width: 280px; height: 220px; border-radius: 24px; ") +
+                              clip + " } " + spin,
+                          "<div id=\"frame\"><div id=\"spin\"/></div>");
+    };
     for (int samples : {4, 1}){
         const std::string label = std::to_string(samples) + " samples";
         Frame frame, reference;
-        ASSERT_TRUE(drawDocument(clipped, samples, frame)) << label;
-        ASSERT_TRUE(drawDocument(open, samples, reference)) << label;
+        ASSERT_TRUE(drawDocument(document("overflow: hidden;"), samples, frame)) << label;
+        ASSERT_TRUE(drawDocument(document(""), samples, reference)) << label;
         EXPECT_EQ(frame.stats.stencilDraws, 0u) << label;
         EXPECT_GE(frame.stats.stencilClipsElided, 1u) << label;
         EXPECT_EQ(frame.stats.layersPushed, 0u) << label;
