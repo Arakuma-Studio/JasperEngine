@@ -22,6 +22,8 @@ namespace jasperengine::editor{
 
         std::vector<Entity> sourceEntities;
         std::vector<Entity> createdEntities;
+        // the copies of the top-level sources, in their order (createdEntities holds their descendants too)
+        std::vector<Entity> createdRoots;
         std::vector<Entity> lastSelected;
         bool wasModified;
 
@@ -33,13 +35,14 @@ namespace jasperengine::editor{
 
 
         std::vector<Entity> getCreatedEntities() const;
+        const std::vector<Entity>& getCreatedRoots() const { return createdRoots; }
 
         // "Duplicate Player", "Duplicate 3 Objects"
         std::string describe() const override { return "Duplicate " + CommandNames::entities(project, sceneId, sourceEntities); }
         const char* typeName() const override { return "DuplicateEntityCmd"; }
         void collectKeepCommands(KeepContext& context) const override;
         size_t memoryBytes() const override {
-            return sizeof(*this) + (sourceEntities.capacity() + createdEntities.capacity() + lastSelected.capacity()) * sizeof(Entity);
+            return sizeof(*this) + (sourceEntities.capacity() + createdEntities.capacity() + createdRoots.capacity() + lastSelected.capacity()) * sizeof(Entity);
         }
         const std::vector<Entity>& getSourceEntities() const { return sourceEntities; }
         uint32_t getSceneId() const { return sceneId; }
