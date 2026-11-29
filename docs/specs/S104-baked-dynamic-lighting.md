@@ -1117,4 +1117,6 @@ Each milestone is one PR that leaves `main` shippable.
 
 ## Deviations
 
-None yet.
+- **`LightBakeState::OVERFLOW` is `OVERFLOWED` in C++** (`engine/core/lighting/LightingTypes.h`):
+  `OVERFLOW` is a macro of MSVC's `<math.h>`. Tools report it as `overflow`, and Lua keeps
+  `LightBakeState.OVERFLOW`.

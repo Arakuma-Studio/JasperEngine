@@ -676,6 +676,12 @@ namespace jasperengine{
         // transform, a mesh reload, a buffer or depth texture update): the shadow cache's input
         uint32_t shadowCasterRevision = 0;
         bool renderInReflectionProbes = true; // when false the mesh is skipped by probe captures
+        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md R14): a contributor
+        // occludes in the scene's bake when castShadows is on, and receives the baked shadow
+        // masks when receiveShadows is on and it has a valid lightmap UV set (its second UV set)
+        bool contributeBakedLighting = false;
+        // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
+        float lightmapScale = 1.0f;
 
         // authored (saved): transparent drawn when autoTransparency is off
         bool transparent = false;
