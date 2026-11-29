@@ -1008,6 +1008,34 @@ class Namespace(unittest.TestCase):
         for label in (*pl.HOSTED.values(), *pl.OVERFLOW, "ubuntu-slim", "self-hosted"):
             self.assertEqual(pl.namespace_os(label), "")
 
+    def test_every_volume_lane_caps_ccache_within_its_volume(self):
+        # a lane with a cache volume (mcp's holds images only) takes its own cap there, never below its
+        # Actions-cache one; the volume holds the committed cache (at most the cap), a build's own growth
+        # on top of it (uncapped while building, at most one build: the cap's size or less) and the rest:
+        # the images and Gradle, at most 5.4 GB used before a job (android's, its ccache included, main's
+        # runs of 2026-11-28)
+        rest_gb = 5.4
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        tags = set(pl.NAMESPACE_CACHE.values()) - {"mcp"}
+        covered = set()
+        for block in text.split("uses: ./.github/actions/ccache-restore\n")[1:]:
+            block = block[:block.index("\n      - ")]
+            lane = re.search(r"^ +lane: (.+)$", block, re.M).group(1)
+            prefix = lane.split("${{")[0]
+            lanes = {t for t in tags if t == lane or ("${{" in lane and t.startswith(prefix))}
+            covered |= lanes
+            volume = re.search(r"^ +volume-max-size: (.+)$", block, re.M)
+            self.assertEqual(bool(volume), bool(lanes), lane)
+            if not volume:
+                continue
+            caps = [float(c) for c in re.findall(r"(\d+(?:\.\d+)?)G\b", volume.group(1))]
+            actions = [float(c) for c in re.findall(r"(\d+(?:\.\d+)?)G\b", re.search(r"^ +max-size: (.+)$", block, re.M).group(1))]
+            self.assertEqual(len(caps), len(actions), lane)
+            for cap, actions_cap in zip(caps, actions):
+                self.assertGreaterEqual(cap, actions_cap, lane)
+                self.assertLessEqual(2 * cap + rest_gb, pl.NAMESPACE_CACHE_GB, lane)
+        self.assertEqual(covered, tags)
+
     def test_ci_yml_reads_the_variable(self):
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertIn("NAMESPACE: ${{ vars.NAMESPACE_RUNNERS }}", text)
