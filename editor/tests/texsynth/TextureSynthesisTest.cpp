@@ -388,7 +388,8 @@ TEST(TextureSynthesisRun, FinishesCallsBackAndCancels) {
 }
 
 TEST(TextureSynthesisRunDeathTest, ShutdownCancelsWaitsAndCallsNothingBack) {
-    EXPECT_EXIT(textureSynthesisShutdownWhileRunning(), ::testing::ExitedWithCode(0), "");
+    // threadsafe: a forked child of the threaded test process may not start threads (TSan ends it)
+    GTEST_FLAG_SET(death_test_style, "threadsafe"); EXPECT_EXIT(textureSynthesisShutdownWhileRunning(), ::testing::ExitedWithCode(0), "");
 }
 
 // ---- the window's Save without the MCP server

@@ -142,7 +142,11 @@ namespace jasperengine::editor{
         // GameObject > Light > Area Light (S99 R38): a 1 m x 1 m Rectangle facing down
         AREA_LIGHT,
         // GameObject > Effects > Fog Zone (docs/specs/S101-vapor.md R27): a Transform and a Fog Zone
-        FOG_ZONE
+        FOG_ZONE,
+        // GameObject > 3D Object > Cone and Quad: a cone 1 across and 1 high, and Unity's Quad
+        // (1 x 1, upright, facing +Z)
+        CONE,
+        QUAD
     };
 
     class CreateEntityCmd: public Command{
@@ -196,6 +200,9 @@ namespace jasperengine::editor{
 
 
         Entity getEntity();
+        // Before the first execute: the id the GameObject gets (MCP create_entity id), as a redo
+        // gets its first one; a taken id gives a new one
+        void setEntity(Entity id) { entity = id; }
 
         // Skips the selection change, scene focus and log line, for brush-rate creation
         void setQuiet(bool quiet);
