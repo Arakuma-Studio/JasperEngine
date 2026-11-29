@@ -225,6 +225,8 @@ async def field_scene(ed: Editor) -> int:
     await ed.call("create_script", kind="lua", name="Walker", content=WALKER, entity="Walker")
     await ed.call("set_script_properties", entity="Walker", values={"patrol": [[0, 0], [16, 0]]})
     await ed.call("set_scene_camera", scene=sid, center=[32, 24], zoom=0.25)
+    # a saved scene: the workspace keeps the view settings of scenes with a file
+    await ed.call("save_scene", scene=sid, path="scenes/FieldGizmos")
     FIELD_SCENE["scene"] = sid
     return sid
 
@@ -243,7 +245,8 @@ def close(a, b, tolerance: float = 0.01) -> bool:
 
 
 async def undo_count(ed: Editor, sid: int) -> int:
-    return len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"])
+    """the applied steps (a new step drops the redo tail an undo left)"""
+    return len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200, include_redo=False))["entries"])
 
 
 async def test_scene_view_drags_a_path_point_with_snapping(ed: Editor):
