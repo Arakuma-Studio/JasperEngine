@@ -23,11 +23,13 @@
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "toolchains/Toolchains.h"
 #include "util/CommandRunner.h"
+#include "io/AtomicFile.h"
 #include "window/EditorModal.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iterator>
 
 namespace jasperengine::editor {
@@ -538,10 +540,12 @@ void ExportWindow::drawEngineLibraryRow() {
                 const fs::path bootstrapper = workingDirectory / "vs_community.exe";
                 const bool fetched = PlayerRuntimes::fetch(toolchains::vs::bootstrapperUrl(), &task.cancel, &task.done,
                                                            [&](const fs::path& file, std::string& why) {
-                                                               std::error_code copyError;
-                                                               fs::copy_file(file, bootstrapper, fs::copy_options::overwrite_existing, copyError);
-                                                               if (copyError) why = "cannot keep the Visual Studio installer: " + copyError.message();
-                                                               return !copyError;
+                                                               // (a few MB: kept whole, written atomically)
+                                                               std::ifstream in(file, std::ios::binary);
+                                                               const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                                                               const io::WriteResult written = io::writeFileAtomic(bootstrapper, bytes);
+                                                               if (!written.ok()) why = "cannot keep the Visual Studio installer: " + io::describeWriteError(written);
+                                                               return written.ok();
                                                            }, message);
                 if (!fetched) return false;
                 std::string error;

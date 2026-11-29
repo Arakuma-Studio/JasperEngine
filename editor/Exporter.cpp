@@ -1334,8 +1334,13 @@ void editor::Exporter::runExport() {
         }
     }
 
-    // S102: what a compiled build links, the project's unless the caller chose
-    if (project && config.engineLibrary == EngineLibraryMode::Auto) parseEngineLibraryMode(project->getEngineLibrary(), config.engineLibrary);
+    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
+    // tests of the compile path force local), else the project's
+    if (project && config.engineLibrary == EngineLibraryMode::Auto) {
+        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
+        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
+            parseEngineLibraryMode(project->getEngineLibrary(), config.engineLibrary);
+    }
 
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1)
     if (project && config.mode == ExportMode::Player) {
