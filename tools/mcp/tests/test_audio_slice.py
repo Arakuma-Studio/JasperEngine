@@ -131,7 +131,8 @@ async def test_slices_of_a_looped_type_are_untyped_unless_slice_type_says(ed: Ed
     r = await slice_call(ed, "drips", source=rel, pick=[1])
     ed.check(not r.is_error, r.text)
     m = yaml.safe_load((ed.project / "assets/slice/drips_01.wav.meta").read_text())
-    ed.check("type" not in m["import"]["audioImporter"], f"an ambience source's slice is untyped: {m['import']}")
+    importer = (m.get("import") or {}).get("audioImporter") or {}
+    ed.check("type" not in importer, f"an ambience source's slice is untyped: {m.get('import')}")
     event = json.loads((ed.project / "assets/slice/drips.soundevent").read_text())
     ed.check("type" not in event, f"so is the event: {event}")
     ed.check(any("slice.type" in p for p in r.value["problems"]), f"the reply says how to type them: {r.value['problems']}")

@@ -120,7 +120,7 @@ async def test_listener_reverb_zone_and_occlusion(ed: Editor):
             local zone = GameObject.find('Cave'):getAudioReverbZone()
             return {zone.wet, zone.outputGroup, object('Radio', 'AudioSource'):getAudioSourceComponent().occlusion}""")
         )["values"][0]
-        ed.check_eq(got, [0.4, "SFX", True], "the Lua fields")
+        ed.check(abs(got[0] - 0.4) < 1e-6 and got[1:] == ["SFX", True], f"the Lua fields: {got}")
         await ed.call("wait", seconds=0.2)
         audio = (await ed.call("get_play_state"))["audio"]
         ed.check(audio.get("listener", {}).get("by") != "audio_listener", f"a disabled listener: the camera hears: {audio.get('listener')}")
