@@ -734,7 +734,9 @@ TEST(LightBakerTest, BounceDoesNotCrossCharts){
             const float u = ((float)i + 0.5f) / (float)size;
             const float value = bounceAt(data, receiver, baked, i, j);
             if (u < 0.48f) aMax = std::max(aMax, value);
-            if (u > 0.52f) ASSERT_EQ(value, 0.0f) << i << "," << j;
+            if (u > 0.52f){
+                ASSERT_EQ(value, 0.0f) << i << "," << j;
+            }
         }
     }
     EXPECT_GT(aMax, 0.0f);

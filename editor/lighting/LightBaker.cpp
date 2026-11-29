@@ -796,7 +796,9 @@ namespace jasperengine::editor::lightbake {
                     }
                     if (reaching.empty()) continue;
                     sums.assign(reaching.size(), 0.0);
-                    const Vector3 origin = texel.position + triangle.normal * surfaceOffset(triangle.texelSize, texel.position);
+                    // a tenth of the direct path's offset: the gather is not a visibility test, and half a
+                    // texel off a wall moves the point visibly away from a corner's bounce
+                    const Vector3 origin = texel.position + triangle.normal * surfaceOffset(0.2f * triangle.texelSize, texel.position);
                     Vector3 b1, b2;
                     basis(triangle.normal, b1, b2);
                     const uint64_t seed = mixSeed(mixSeed(receiver.entity, receiver.submesh ^ 0xB0u), ((uint64_t)texel.j << 16) | texel.i);
@@ -838,8 +840,9 @@ namespace jasperengine::editor::lightbake {
             });
             if (!gathered) return failCancelled();
 
-            // upsample with a denoise: a tent over the neighbouring blocks' points of the same chart
-            // and facing (R48: never across charts)
+            // upsample with a denoise: a plane fitted by weighted least squares to the neighbouring
+            // blocks' points of the same chart and facing (R48: never across charts). A plane, not a
+            // mean, so a texel at a chart's edge follows the slope there (a corner's brightening).
             if (!parallel(receivers.size(), 1, [&](size_t r){
                     if (!active[r]) return;
                     const Receiver& receiver = receivers[r];
@@ -847,14 +850,14 @@ namespace jasperengine::editor::lightbake {
                     const ReceiverPoints& rp = points[r];
                     const size_t lightCount = w.lights.size();
                     w.bounce.assign(receiver.texels.size() * lightCount, 0.0f);
-                    constexpr float RADIUS = 1.5f * BOUNCE_STEP;
-                    std::vector<double> sum(lightCount), weight(lightCount);
+                    constexpr float RADIUS = 2.0f * BOUNCE_STEP;
+                    std::vector<double> rhs(lightCount * 3);
                     for (size_t t = 0; t < receiver.texels.size(); t++){
                         const Texel& texel = receiver.texels[t];
                         const ReceiverTriangle& triangle = receiver.triangles[texel.triangle];
                         const int bx = texel.i / BOUNCE_STEP, by = texel.j / BOUNCE_STEP;
-                        std::fill(sum.begin(), sum.end(), 0.0);
-                        std::fill(weight.begin(), weight.end(), 0.0);
+                        std::fill(rhs.begin(), rhs.end(), 0.0);
+                        double m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0;
                         int own = -1;
                         for (int ny = std::max(0, by - 1); ny <= std::min(rp.blocksPerRow - 1, by + 1); ny++){
                             for (int nx = std::max(0, bx - 1); nx <= std::min(rp.blocksPerRow - 1, bx + 1); nx++){
@@ -863,27 +866,41 @@ namespace jasperengine::editor::lightbake {
                                     if (rp.points[p].chart != triangle.chart) continue;
                                     if (nx == bx && ny == by) own = (int)p;
                                     const Texel& other = receiver.texels[rp.points[p].texel];
-                                    const float wx = 1.0f - std::fabs((float)other.i - (float)texel.i) / RADIUS;
-                                    const float wy = 1.0f - std::fabs((float)other.j - (float)texel.j) / RADIUS;
+                                    const double dx = (double)other.i - (double)texel.i, dy = (double)other.j - (double)texel.j;
+                                    const float wx = 1.0f - (float)std::fabs(dx) / RADIUS;
+                                    const float wy = 1.0f - (float)std::fabs(dy) / RADIUS;
                                     const float facing = std::max(0.0f, dot(triangle.normal, receiver.triangles[other.triangle].normal));
-                                    const float wt = std::max(0.0f, wx) * std::max(0.0f, wy) * facing * facing;
-                                    if (wt <= 0.0f) continue;
+                                    const double wt = (double)(std::max(0.0f, wx) * std::max(0.0f, wy) * facing * facing);
+                                    if (wt <= 0.0) continue;
+                                    m00 += wt;
+                                    m01 += wt * dx;
+                                    m02 += wt * dy;
+                                    m11 += wt * dx * dx;
+                                    m12 += wt * dx * dy;
+                                    m22 += wt * dy * dy;
                                     for (size_t k = 0; k < lightCount; k++){
-                                        sum[k] += (double)(wt * rp.values[p * lightCount + k]);
-                                        weight[k] += (double)wt;
+                                        const double v = (double)rp.values[p * lightCount + k];
+                                        rhs[k * 3] += wt * v;
+                                        rhs[k * 3 + 1] += wt * v * dx;
+                                        rhs[k * 3 + 2] += wt * v * dy;
                                     }
                                 }
                             }
                         }
+                        // the plane's value at the texel (Cramer's rule), else the weighted mean
+                        const double c00 = m11 * m22 - m12 * m12, c01 = m02 * m12 - m01 * m22, c02 = m01 * m12 - m02 * m11;
+                        const double det = m00 * c00 + m01 * c01 + m02 * c02;
+                        const bool plane = m00 > 0.0 && det > 1e-6 * m00 * m00 * m00;
                         for (size_t k = 0; k < lightCount; k++){
                             const RunLight& light = lights[w.lights[k]];
                             if (!light.trace || light.bounceChannel < 0) continue;
                             const Vector3 d = texel.position - light.input.position;
                             if (dot(d, d) >= light.range2) continue;
-                            float value = 0.0f;
-                            if (weight[k] > 0.0) value = (float)(sum[k] / weight[k]);
-                            else if (own >= 0) value = rp.values[(size_t)own * lightCount + k];
-                            w.bounce[t * lightCount + k] = value;
+                            double value = 0.0;
+                            if (plane) value = (rhs[k * 3] * c00 + rhs[k * 3 + 1] * c01 + rhs[k * 3 + 2] * c02) / det;
+                            else if (m00 > 0.0) value = rhs[k * 3] / m00;
+                            else if (own >= 0) value = (double)rp.values[(size_t)own * lightCount + k];
+                            w.bounce[t * lightCount + k] = (float)std::max(0.0, value);
                         }
                     }
                 })){

@@ -21,6 +21,8 @@
 // component is channel % 4 (R, G, B, A).
 //   - a mask component is the coverage (R21): 0 no ray reached the light, 255 every ray did;
 //   - a bounce component is round(255 * sqrt(factor / the light's bounceScale)) (R47).
+//     The factor is the bounce irradiance per unit light intensity divided by pi, so a receiver's
+//     outgoing bounce light is albedo * factor (R49), as the direct path's BRDF_lambertian gives.
 //
 // The depth atlas. One R16F 2D texture (half floats). A light's tile is
 // (depthTileSize + 2) texels a side, at ((tile % tilesPerRow) * (depthTileSize + 2),
