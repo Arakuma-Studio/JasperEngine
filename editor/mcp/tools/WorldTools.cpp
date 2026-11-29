@@ -6215,6 +6215,11 @@ Json modelInfoJson(const Target& target, Entity entity) {
             if (mesh->numSubmeshes > 0) {
                 Json m = entityJson(target, entity);
                 m["submeshes"] = mesh->numSubmeshes;
+                // an OBJ's submeshes are not in its usemtl order: the .mtl material of each (#569)
+                if (model.objModel) {
+                    const std::vector<std::string> names = MeshSystem::getObjSubmeshMaterialNames(*model.objModel);
+                    if (names.size() == mesh->numSubmeshes) m["submesh_materials"] = names;
+                }
                 meshes.push_back(m);
             }
         }

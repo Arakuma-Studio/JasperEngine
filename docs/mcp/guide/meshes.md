@@ -66,6 +66,8 @@ models.
   `"<model>.fbx#<take>"`.
 - Submesh `i` is the FBX node's material slot `i`. An empty slot keeps its index. Older projects keep
   `mesh.fbx_submesh_order` `used_materials`: the used slots in order.
+- An OBJ's submeshes follow its `.mtl` materials in reverse, not its `usemtl` order:
+  `get_model_info`'s `meshes[].submesh_materials` names each submesh's material.
 
 ### What changes the image
 

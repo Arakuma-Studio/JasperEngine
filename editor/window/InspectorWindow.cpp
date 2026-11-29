@@ -8539,6 +8539,15 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         }
     }
 
+    // an OBJ model's submeshes named by the .mtl material each was built from: their order is not
+    // the file's usemtl order (#569)
+    std::vector<std::string> submeshMaterialNames;
+    if (entities.size() == 1) {
+        const ModelComponent* model = sceneProject->scene->findComponent<ModelComponent>(entities[0]);
+        if (model && model->objModel) submeshMaterialNames = MeshSystem::getObjSubmeshMaterialNames(*model->objModel);
+        if (submeshMaterialNames.size() != (size_t)numSubmeshes) submeshMaterialNames.clear();
+    }
+
     for (int s = 0; s < numSubmeshes; s++){
         ImGui::PushID(s);
         bool submeshGenerated = false;
@@ -8550,6 +8559,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
             }
         }
         std::string submeshLabel = submeshGenerated ? ("Submesh " + std::to_string(s) + " (Internal)") : ("Submesh " + std::to_string(s));
+        if (!submeshMaterialNames.empty() && !submeshMaterialNames[s].empty()) submeshLabel += " (" + submeshMaterialNames[s] + ")";
         separatorText(submeshLabel.c_str());
 
         ImVec2 separatorMin = ImGui::GetItemRectMin();
