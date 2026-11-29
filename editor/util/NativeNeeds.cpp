@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "players/PlayerRuntimes.h"
 #include "util/ApplePrivacy.h"
+#include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
 
 #include <algorithm>
@@ -58,6 +59,20 @@ namespace {
         return out;
     }
 
+    // the same of the flat platform folder and of every drop-in plugin folder (S103 R19:
+    // "plugins/native/AdMob/android/AdsPlugin.kt")
+    std::vector<std::string> needsInAll(const NativePlugins::Scan& scan, const std::string& platform,
+                                        const std::function<bool(const std::string&)>& keep) {
+        std::vector<std::string> out = needsInFolder(scan, platform, keep);
+        for (const NativePlugins::Scan::Folder& folder : scan.folders) {
+            auto files = folder.files.find(platform);
+            if (files == folder.files.end()) continue;
+            for (const std::string& file : files->second)
+                if (keep(file)) out.push_back("plugins/native/" + folder.name + "/" + platform + "/" + file);
+        }
+        return out;
+    }
+
     bool needsIsPrivacyManifest(const std::string& file) {
         const size_t slash = file.find_last_of('/');
         return (slash == std::string::npos ? file : file.substr(slash + 1)) == "PrivacyInfo.xcprivacy";
@@ -82,7 +97,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
     const NativePlugins::Scan scan = NativePlugins::scan(project.getProjectPath());
 
     // C++ plugins compile everywhere (the players hold no project code)
-    const std::vector<std::string> cpp = needsInFolder(scan, "cpp", [](const std::string& file) {
+    const std::vector<std::string> cpp = needsInAll(scan, "cpp", [](const std::string& file) {
         const std::string ext = needsExtension(file);
         return ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c";
     });
@@ -90,18 +105,20 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
 
     switch (platform) {
         case BuildPlatform::Android: {
-            const AndroidProjectSettings& android = project.getAndroidProjectSettings();
-            const std::vector<std::string> sources = needsInFolder(scan, "android", [](const std::string& file) {
+            // the effective settings: the project's united with every drop-in plugin's (S103 R22)
+            const NativePluginMerge::Effective effective = NativePluginMerge::compute(project);
+            const AndroidProjectSettings& android = effective.android;
+            const std::vector<std::string> sources = needsInAll(scan, "android", [](const std::string& file) {
                 const std::string ext = needsExtension(file);
                 return ext == ".java" || ext == ".kt";
             });
-            const std::vector<std::string> libraries = needsInFolder(scan, "android", [](const std::string& file) {
+            const std::vector<std::string> libraries = needsInAll(scan, "android", [](const std::string& file) {
                 const std::string ext = needsExtension(file);
                 return ext == ".aar" || ext == ".jar";
             });
             // what else the export's Gradle module reads (NativeExportAndroid): the resources, the
             // manifest and the R8 rules; a README or notes compile nothing
-            const std::vector<std::string> others = needsInFolder(scan, "android", [](const std::string& file) {
+            const std::vector<std::string> others = needsInAll(scan, "android", [](const std::string& file) {
                 return file.rfind("res/", 0) == 0 || file == "AndroidManifest.xml" || file == "proguard-rules.pro";
             });
             // every Android reason past C++ needs Gradle: the template route (S103 R2)
@@ -110,18 +127,19 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
                 needs.androidTemplateReasons.push_back(reason);
             };
             // the files a Gradle plugin reads from the app module (google-services, AppGallery Connect)
-            const std::vector<std::string> pluginConfigs = needsInFolder(scan, "android", [](const std::string& file) {
-                return file == "google-services.json" || file == "agconnect-services.json";
-            });
+            std::vector<std::string> pluginConfigs;
+            for (const auto& [file, folder] : effective.androidConfigFiles) pluginConfigs.push_back("plugins/native/" + folder + "/" + file);
             if (!sources.empty()) templateReason(needsNamed("Java/Kotlin plugins", sources));
             if (!libraries.empty()) templateReason(needsNamed("Android plugin libraries", libraries));
             if (!others.empty()) templateReason(needsNamed("Android plugin resources, manifest and R8 rules", others));
             if (!pluginConfigs.empty()) templateReason(needsNamed("Gradle plugin config files", pluginConfigs));
             const std::vector<std::string> dependencies = needsNonEmpty(android.gradleDependencies);
             const std::vector<std::string> repositories = needsNonEmpty(android.gradleRepositories);
+            const std::vector<std::string> gradlePlugins = needsNonEmpty(android.gradlePlugins);
             const std::vector<std::string> properties = needsNonEmpty(android.gradleProperties);
             if (!dependencies.empty()) templateReason(needsNamed("Gradle dependencies (android.gradle_dependencies)", dependencies));
             if (!repositories.empty()) templateReason(needsNamed("Maven repositories (android.gradle_repositories)", repositories));
+            if (!gradlePlugins.empty()) templateReason(needsNamed("Gradle plugins (android.gradle_plugins)", gradlePlugins));
             if (!properties.empty()) templateReason(needsNamed("Gradle properties (android.gradle_properties)", properties));
             // tools: attributes are merge rules for Gradle's manifest merger, which only Gradle runs
             const std::pair<std::string, const std::string*> fragments[] = {{"android.manifest_xml", &android.manifestXml},

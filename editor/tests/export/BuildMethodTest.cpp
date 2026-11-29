@@ -937,10 +937,32 @@ TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
     settingRoute("android.gradle_repositories");
     android.gradleProperties = {"android.useAndroidX=true"};
     settingRoute("android.gradle_properties");
+    android.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
+    settingRoute("android.gradle_plugins");
     android.manifestXml = "<uses-permission android:name=\"android.permission.CAMERA\" tools:node=\"remove\"/>";
     settingRoute("android.manifest_xml uses tools: merge rules");
     android.manifestApplicationXml = "<meta-data android:name=\"k\" tools:replace=\"android:value\"/>";
     settingRoute("android.manifest_application_xml uses tools: merge rules");
+    // a drop-in plugin folder's (R19-R22): its C++ takes the fast route, its Android code and its
+    // plugin.yaml's SDKs the template route
+    fs::remove_all(dir / "plugins");
+    TestTempDir::write(dir / "plugins/native/AdMob/plugin.yaml", "schemaVersion: 1\nname: AdMob\n");
+    TestTempDir::write(dir / "plugins/native/AdMob/cpp/Ads.cpp", "int ads;\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Repack);
+    EXPECT_TRUE(hasReason(choice, "plugins/native/AdMob/cpp/Ads.cpp")) << (choice.reasons.empty() ? "" : choice.reasons.front());
+    TestTempDir::write(dir / "plugins/native/AdMob/android/AdsPlugin.kt", "class AdsPlugin\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    EXPECT_TRUE(hasReason(choice, "plugins/native/AdMob/android/AdsPlugin.kt")) << (choice.reasons.empty() ? "" : choice.reasons.front());
+    fs::remove(dir / "plugins/native/AdMob/android/AdsPlugin.kt");
+    TestTempDir::write(dir / "plugins/native/AdMob/plugin.yaml",
+                       "schemaVersion: 1\nname: AdMob\nandroid:\n  gradle_dependencies: [\"com.google.android.gms:play-services-ads:24.1.0\"]\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    EXPECT_TRUE(hasReason(choice, "play-services-ads:24.1.0")) << (choice.reasons.empty() ? "" : choice.reasons.back());
+    fs::remove_all(dir / "plugins/native/AdMob");
+    TestTempDir::write(dir / "plugins/native/cpp/Steam.cpp", "int steam;\n");
     // what the repack carries stays the fast route's
     android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
     android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
