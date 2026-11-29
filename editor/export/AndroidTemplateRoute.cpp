@@ -17,6 +17,7 @@
 #include "publish/PayloadValidator.h"
 #include "util/FileUtils.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <set>
 #include <sstream>
@@ -75,6 +76,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     }
 
     setProgressRaw("Android template...", 0.88f);
+    // R17: what the template route adds to the fast route on a cached template (the fingerprint, the template's check)
+    const auto checkStarted = std::chrono::steady_clock::now();
     at::EnsureResult ensured;
     if (!at::ensureTemplate(request, commandRunner, [](const std::string& line) { Out::build("%s", line.c_str()); }, ensured, error)) {
         setError(error);
@@ -90,7 +93,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         Out::info("Android template %s built in %.1f s (%s%s)", ensured.fingerprint.substr(0, 12).c_str(), ensured.gradleSeconds,
                   ensured.rebuildReason.c_str(), changed.empty() ? "" : (": " + changed).c_str());
     } else {
-        Out::info("Android template %s: up to date, repacked without Gradle", ensured.fingerprint.substr(0, 12).c_str());
+        Out::info("Android template %s: up to date, repacked without Gradle (fingerprint and check: %.2f s)", ensured.fingerprint.substr(0, 12).c_str(),
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - checkStarted).count());
     }
     for (const std::string& reason : choice.androidTemplateReasons) Out::info("Android template input: %s", reason.c_str());
 
@@ -128,6 +132,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     }
     // S103 AC7: the same build made by a full Gradle build too, for tools/ci/android_template_route.sh to compare
     const bool reference = std::getenv("JASPER_TEST_ANDROID_GRADLE_REFERENCE") != nullptr;
+    const auto repackStarted = std::chrono::steady_clock::now();
     std::vector<fs::path> outputs;
     std::vector<BuildWarning> warnings;
     for (const std::vector<std::string>& abis : packages) {
@@ -174,6 +179,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         }
         Out::info("Android: the full Gradle build of the same inputs is %s (S103 AC7)", copy.string().c_str());
     }
+    if (!reference)
+        Out::info("Android template repack: %.2f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - repackStarted).count());
     std::set<std::string> warned;
     for (const BuildWarning& warning : warnings)
         if (warned.insert(warning.code + "\n" + warning.message).second) warn(warning.code, warning.message);

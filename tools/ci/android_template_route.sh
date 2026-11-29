@@ -122,6 +122,7 @@ tools/build.sh exec android bash -euo pipefail -c "
         dbus-run-session -- \$E build --project \$P --platform android --android-format \$format --out \$OUT/\$name \"\$@\" > \$OUT/\$name.log 2>&1 \
             || { tail -n 60 \$OUT/\$name.log; echo \"FAIL: the \$name build\"; exit 1; }
         echo \"\$name: \$(( \$(date +%s) - started )) s, \$(grep -E '^android_template:' \$OUT/\$name.log)\"
+        grep -oE 'Android template [0-9a-f]+ built in [0-9.]+ s|fingerprint and check: [0-9.]+ s|Android template repack: [0-9.]+ s' \$OUT/\$name.log | sed 's/^/  /' || true
         grep -q '^android_route: template' \$OUT/\$name.log || { grep -E '^(method|android_route|compile_reason)' \$OUT/\$name.log; echo \"FAIL: \$name did not take the template route\"; exit 1; }
     }
     fingerprint() { sed -n 's/^android_template: [a-z]* //p' \$OUT/\$1.log; }

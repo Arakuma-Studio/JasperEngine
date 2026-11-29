@@ -871,7 +871,11 @@ std::string gradleDiagnostic(const std::string& rawLine) {
     if (std::regex_match(line, m, javac) && m[3] == "error") return m[1].str() + ":" + m[2].str() + ": error: " + m[4].str();
     if (std::regex_match(line, m, merger)) return m[1].str() + ":" + m[2].str() + ": error: " + m[5].str();
     if (std::regex_match(line, m, aapt)) return m[2].str() + ":" + m[3].str() + ": error: " + m[4].str();
-    if (std::regex_match(line, m, resolve)) return "cannot resolve " + m[3].str();
+    if (std::regex_match(line, m, resolve)) {
+        std::string coordinate = m[3].str();
+        while (!coordinate.empty() && coordinate.back() == '.') coordinate.pop_back();
+        return "cannot resolve " + coordinate;
+    }
     if (std::regex_search(line, m, searched) && (line.find(".pom") != std::string::npos || line.find(".jar") != std::string::npos ||
                                                  line.find(".aar") != std::string::npos || line.find("maven-metadata") != std::string::npos))
         return "  searched " + m[2].str();
