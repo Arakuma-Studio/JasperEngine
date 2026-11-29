@@ -1768,16 +1768,21 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   no overflow runner takes one, and they have no cache volume: they restore the Actions cache and commit
   nothing. Their Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The
   nightly's MCP and coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
-- **Caches**: each Linux lane and `macos` has its own cache volume (tag `jasperengine-<lane>`, 20 GB).
+- **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
+  volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
   Namespace forks it for each job and commits it only from `main`'s jobs
   (`nscloud-cache-allow-commit-from-main`): the push to `main` and the advisory run write it, pull
   requests and the queue read it, as with the Actions cache. ccache lives there (`ccache-restore`: Linux
-  binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS points `CCACHE_DIR`
-  into it), and `ccache-save` trims it and cuts it to the lane's cap as before, uploading nothing. The
+  binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS and Windows point
+  `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's cap as before, uploading
+  nothing. A volume with no cache of its lane yet (macOS, Windows) is seeded from the lane's Actions-cache
+  entry, so a new volume does not start cold. The
   Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s holds the
   Gradle caches. The second editor unit part commits nothing: the first one trims both parts' objects.
-  Windows (Namespace's docs name no cache volume there), `ios` (the nightly's Xcode cache entry) and
-  `lint` keep the Actions cache.
+  `windows-compile`, `ios` (the nightly's Xcode cache entry) and `lint` keep the Actions cache.
+  Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
+  `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
+  committed.
 - **When Namespace is down**: `tools/ci/runner_dispatch.py` calls an OS down when one of its Namespace
   jobs has waited 10 min (`NAMESPACE_DOWN_WAIT`) while none of that OS runs there: an outage, the app
   uninstalled, or a plan not enabled. A full concurrency limit is not down, since jobs are running. The
