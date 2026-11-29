@@ -690,14 +690,14 @@ TEST(StreamComponent, LevelComponentsReadTheSpecsSceneData){
     const ObjectLayerComponent objects = reflect::decodeValue<ObjectLayerComponent>(ComponentType::ObjectLayerComponent, YAML::Load("snap: cellcorner"));
     EXPECT_EQ(objects.snap, ObjectSnap::CellCorner);
 
-    const MapImportComponent import = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent,
+    const MapImportComponent mapImport = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent,
         YAML::Load("source: maps/world.ldtk\nlinked: true\nautoLayers: baked\nids: [{id: \"a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3\", entity: 14}]"));
-    EXPECT_EQ(import.source.path, "maps/world.ldtk");
-    EXPECT_TRUE(import.linked);
-    EXPECT_EQ(import.autoLayers, MapAutoLayers::Baked);
-    ASSERT_EQ(import.ids.size(), 1u);
-    EXPECT_EQ(import.ids[0].id, "a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3");
-    EXPECT_EQ(import.ids[0].entity, 14u);
+    EXPECT_EQ(mapImport.source.path, "maps/world.ldtk");
+    EXPECT_TRUE(mapImport.linked);
+    EXPECT_EQ(mapImport.autoLayers, MapAutoLayers::Baked);
+    ASSERT_EQ(mapImport.ids.size(), 1u);
+    EXPECT_EQ(mapImport.ids[0].id, "a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3");
+    EXPECT_EQ(mapImport.ids[0].entity, 14u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -708,10 +708,10 @@ TEST(StreamComponent, LevelComponentsAtTheirDefaultsReadBack){
     EXPECT_EQ(world.streaming, LevelStreaming::Off);
     EXPECT_EQ(world.neighbourSteps, 1);
     EXPECT_TRUE(world.focus.empty());
-    const MapImportComponent import = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent, YAML::Load("{}"));
-    EXPECT_FALSE(import.linked);
-    EXPECT_EQ(import.autoLayers, MapAutoLayers::Baked);
-    EXPECT_FALSE(reflect::encodeValue(ComponentType::MapImportComponent, &import)["source"]) << "no source written while it has none";
+    const MapImportComponent mapImport = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent, YAML::Load("{}"));
+    EXPECT_FALSE(mapImport.linked);
+    EXPECT_EQ(mapImport.autoLayers, MapAutoLayers::Baked);
+    EXPECT_FALSE(reflect::encodeValue(ComponentType::MapImportComponent, &mapImport)["source"]) << "no source written while it has none";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -1047,9 +1047,9 @@ void prepare<LevelWorldComponent>(LevelWorldComponent& world, Entity, CloneConte
 }
 
 template<>
-void prepare<MapImportComponent>(MapImportComponent& import, Entity, CloneContext& ctx) {
+void prepare<MapImportComponent>(MapImportComponent& mapImport, Entity, CloneContext& ctx) {
     // what each source item became: the copies of those GameObjects (D12)
-    for (MapImportId& id : import.ids) id.entity = ctx.remap(id.entity);
+    for (MapImportId& id : mapImport.ids) id.entity = ctx.remap(id.entity);
 }
 
 template<>

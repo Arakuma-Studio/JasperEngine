@@ -358,9 +358,9 @@ TEST_F(LevelScene, ACopyOfAWorldHasTheSameRectanglesAndNeighbours) {
     const Entity player = object(Vector3(10, 10, 0), a);
     LevelWorldComponent& component = scene->getComponent<LevelWorldComponent>(world);
     component.focus = {player};
-    MapImportComponent import;
-    import.ids = {MapImportId{"iid-a", a}, MapImportId{"iid-b", b}};
-    scene->addComponent<MapImportComponent>(world, import);
+    MapImportComponent mapImport;
+    mapImport.ids = {MapImportId{"iid-a", a}, MapImportId{"iid-b", b}};
+    scene->addComponent<MapImportComponent>(world, mapImport);
     settle();
 
     const GameObject copy = GameObject::instantiate(GameObject(scene.get(), world));
