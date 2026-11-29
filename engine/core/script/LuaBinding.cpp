@@ -1796,6 +1796,43 @@ namespace {
         return prop.type == ScriptPropertyType::EntityReference ||
                (prop.type == ScriptPropertyType::List && prop.elementType == ScriptPropertyType::EntityReference);
     }
+
+    int pushModuleProperties(lua_State* L) {
+        lua_getfield(L, 1, "properties");
+        return 1;
+    }
+
+    // The properties the module declares that the entry does not hold (added to the script after
+    // its scene or prefab was saved, or cooked): their defaults, as the editor would have stored
+    // them. A scene the editor opens is refreshed (Project::updateScriptProperties); one loaded at
+    // runtime (SceneManager.loadScene, an exported game) is not.
+    void setDeclaredPropertyDefaults(lua_State* L, int moduleIndex, int instanceIndex, const ScriptEntry& scriptEntry) {
+        // the module's `properties` may come from a class's __index, which may raise
+        lua_pushcfunction(L, pushModuleProperties);
+        lua_pushvalue(L, moduleIndex);
+        if (lua_pcall(L, 1, 1, 0) != LUA_OK || !lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            return;
+        }
+        const int properties = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, properties) != 0) {
+            if (lua_istable(L, -1)) {
+                const int entry = lua_gettop(L);
+                lua_getfield(L, entry, "name");
+                const std::string name = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : std::string();
+                lua_pop(L, 1);
+                const bool held = std::any_of(scriptEntry.properties.begin(), scriptEntry.properties.end(),
+                                              [&name](const ScriptProperty& prop) { return prop.name == name; });
+                if (!name.empty() && !held && !isReservedMember(name.c_str())) {
+                    DataAsset::pushPropertyDefault(L, entry);
+                    lua_setfield(L, instanceIndex, name.c_str());
+                }
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
 }
 
 bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity entity, ScriptEntry& scriptEntry) {
@@ -1873,6 +1910,7 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
         }
         lua_setfield(L, -2, prop.name.c_str());
     }
+    setDeclaredPropertyDefaults(L, moduleIndex, lua_gettop(L), scriptEntry);
 
     // the class may not define the engine's members either (a class another instance already
     // holds them in is shared: below)
