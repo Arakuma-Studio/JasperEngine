@@ -641,13 +641,18 @@ players)
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
-                        # one engine library archive per ABI: each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        # one engine library archive per ABI, from each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        # configured again with machine-code objects: the player's ThinLTO bitcode passes R14 (S102 §9)
                         if [[ $ENGINELIB == 1 ]]; then
                             trees=\$(find engine/workspaces/androidstudio/app/.cxx -path '*/enginelib/fingerprint.txt' | sed 's|/enginelib/fingerprint.txt\$||' | sort)
                             [[ -n \"\$trees\" ]] || { echo 'ENGINELIB=1: no Android tree wrote enginelib/' >&2; exit 1; }
                             for tree in \$trees; do
-                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$(basename \$tree) \
-                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$tree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                                abi=\$(basename \$tree)
+                                libtree=build/players-build/enginelib-android-\$abi
+                                JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS tools/players/android_enginelib.sh \$tree \$libtree
+                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$abi \
+                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$libtree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                                rm -rf \$libtree
                             done
                         fi
                         # packaged: the variant's native trees (every ABI's objects with debug information, about
