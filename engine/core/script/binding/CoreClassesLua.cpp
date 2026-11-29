@@ -4062,6 +4062,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("draw", &Scene::draw)
         .addFunction("update", &Scene::update)
         .addFunction("updateCameraSize", &Scene::updateCameraSize)
+        // the scene clock of game-time shaders (Water.getTime): seconds, scaled by Time.timeScale;
+        // a paused clock holds while the game runs
+        .addProperty("sceneTime", &Scene::getSceneTime, &Scene::setSceneTime)
+        .addProperty("sceneTimePaused", &Scene::isSceneTimePaused, &Scene::setSceneTimePaused)
         .addProperty("camera", (Entity(Scene::*)()const)&Scene::getCamera, (void(Scene::*)(Entity))&Scene::setCamera)
         .addFunction("setCamera", 
             luabridge::overload<Camera*>(&Scene::setCamera),
