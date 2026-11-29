@@ -166,6 +166,11 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kStaggerIndex;
     extern const EnumDesc kTilemapRenderMode;
     extern const EnumDesc kTilemapGpuResidency;
+    // the Level, Level World, Object Layer and Map Import components' (editor/reflect/components/LevelReflect.cpp)
+    extern const EnumDesc kLevelLayout;
+    extern const EnumDesc kLevelStreaming;
+    extern const EnumDesc kObjectSnap;
+    extern const EnumDesc kMapAutoLayers;
     // the spline components' (editor/reflect/components/SplinesReflect.cpp)
     extern const EnumDesc kSplineType;
     extern const EnumDesc kSplineTangentMode;

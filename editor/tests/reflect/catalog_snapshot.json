@@ -26416,6 +26416,314 @@
    "type": 111,
    "type_of_key": 111,
    "type_of_name": 111
+  },
+  {
+   "display_name": "Level",
+   "enum_options": {},
+   "has_enabled": false,
+   "icon": "ef919c",
+   "key": "level",
+   "known_keys": [
+    "color",
+    "depth",
+    "size"
+   ],
+   "name": "LevelComponent",
+   "properties_of_default": {
+    "color": [
+     6,
+     0,
+     true
+    ],
+    "depth": [
+     8,
+     0,
+     true
+    ],
+    "size": [
+     4,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "color": [
+     6,
+     0,
+     true
+    ],
+    "depth": [
+     8,
+     0,
+     true
+    ],
+    "size": [
+     4,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 112,
+   "type_of_key": 112,
+   "type_of_name": 112
+  },
+  {
+   "display_name": "Level World",
+   "enum_options": {
+    "layout": [
+     [
+      0,
+      "free",
+      "Free"
+     ],
+     [
+      1,
+      "grid",
+      "Grid"
+     ],
+     [
+      2,
+      "horizontal",
+      "Horizontal"
+     ],
+     [
+      3,
+      "vertical",
+      "Vertical"
+     ]
+    ],
+    "streaming": [
+     [
+      0,
+      "off",
+      "Off"
+     ],
+     [
+      1,
+      "neighbours",
+      "Neighbours"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef89b9",
+   "key": "levelworld",
+   "known_keys": [
+    "cellSize",
+    "confineCamera",
+    "focus",
+    "layout",
+    "neighbourSteps",
+    "spacing",
+    "streaming"
+   ],
+   "name": "LevelWorldComponent",
+   "properties_of_default": {
+    "cellSize": [
+     4,
+     0,
+     true
+    ],
+    "confineCamera": [
+     0,
+     0,
+     true
+    ],
+    "focus": [
+     15,
+     0,
+     true
+    ],
+    "layout": [
+     13,
+     0,
+     true
+    ],
+    "neighbourSteps": [
+     8,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ],
+    "streaming": [
+     13,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "cellSize": [
+     4,
+     0,
+     true
+    ],
+    "confineCamera": [
+     0,
+     0,
+     true
+    ],
+    "focus": [
+     15,
+     0,
+     true
+    ],
+    "layout": [
+     13,
+     0,
+     true
+    ],
+    "neighbourSteps": [
+     8,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ],
+    "streaming": [
+     13,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 113,
+   "type_of_key": 113,
+   "type_of_name": 113
+  },
+  {
+   "display_name": "Object Layer",
+   "enum_options": {
+    "snap": [
+     [
+      0,
+      "cellcenter",
+      "Cell Center"
+     ],
+     [
+      1,
+      "cellbottom",
+      "Cell Bottom"
+     ],
+     [
+      2,
+      "cellcorner",
+      "Cell Corner"
+     ],
+     [
+      3,
+      "none",
+      "None"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef8987",
+   "key": "objectlayer",
+   "known_keys": [
+    "snap"
+   ],
+   "name": "ObjectLayerComponent",
+   "properties_of_default": {
+    "snap": [
+     13,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "snap": [
+     13,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 114,
+   "type_of_key": 114,
+   "type_of_name": 114
+  },
+  {
+   "display_name": "Map Import",
+   "enum_options": {
+    "autoLayers": [
+     [
+      0,
+      "baked",
+      "Baked"
+     ],
+     [
+      1,
+      "rules",
+      "Rules"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef95af",
+   "key": "mapimport",
+   "known_keys": [
+    "autoLayers",
+    "ids",
+    "linked",
+    "source"
+   ],
+   "name": "MapImportComponent",
+   "properties_of_default": {
+    "autoLayers": [
+     13,
+     0,
+     true
+    ],
+    "ids": [
+     15,
+     0,
+     true
+    ],
+    "linked": [
+     0,
+     0,
+     true
+    ],
+    "source": [
+     18,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "autoLayers": [
+     13,
+     0,
+     true
+    ],
+    "ids": [
+     15,
+     0,
+     true
+    ],
+    "linked": [
+     0,
+     0,
+     true
+    ],
+    "source": [
+     18,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 115,
+   "type_of_key": 115,
+   "type_of_name": 115
   }
  ],
  "ease_options": [
@@ -29388,6 +29696,65 @@
     true
    ]
   },
+  "LevelComponent": {
+   "color": [
+    6,
+    0,
+    true
+   ],
+   "depth": [
+    8,
+    0,
+    true
+   ],
+   "size": [
+    4,
+    0,
+    true
+   ]
+  },
+  "LevelWorldComponent": {
+   "cellSize": [
+    4,
+    0,
+    true
+   ],
+   "confineCamera": [
+    0,
+    0,
+    true
+   ],
+   "focus": [
+    15,
+    0,
+    true
+   ],
+   "focus[N]": [
+    16,
+    0,
+    true
+   ],
+   "layout": [
+    13,
+    0,
+    true
+   ],
+   "neighbourSteps": [
+    8,
+    0,
+    true
+   ],
+   "spacing": [
+    2,
+    0,
+    true
+   ],
+   "streaming": [
+    13,
+    0,
+    true
+   ]
+  },
   "Light2DComponent": {
    "color": [
     5,
@@ -29862,6 +30229,38 @@
    ],
    "size": [
     5,
+    0,
+    true
+   ]
+  },
+  "MapImportComponent": {
+   "autoLayers": [
+    13,
+    0,
+    true
+   ],
+   "ids": [
+    15,
+    0,
+    true
+   ],
+   "ids[N].entity": [
+    16,
+    0,
+    true
+   ],
+   "ids[N].id": [
+    1,
+    0,
+    true
+   ],
+   "linked": [
+    0,
+    0,
+    true
+   ],
+   "source": [
+    18,
     0,
     true
    ]
@@ -31574,6 +31973,13 @@
    ],
    "volumeSize": [
     5,
+    0,
+    true
+   ]
+  },
+  "ObjectLayerComponent": {
+   "snap": [
+    13,
     0,
     true
    ]
