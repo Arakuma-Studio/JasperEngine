@@ -3049,6 +3049,19 @@ for _phys, _vec in (('Physics', 'Vector3'), ('Physics2D', 'Vector2')):
                           ([('scene', 'Scene'), ('origin', _vec), ('direction', _vec), ('maxDistance', 'number'),
                             ('layerMask?', 'integer'), ('options?', _opts)], _ret)]}
 
+# #415, #436: the numeric getters (GameObjectClassesLua.cpp): numbers, no Vector per read
+for _cls, _name, _what, _ret in (
+        ('GameObject', 'getPositionXYZ', 'The local position', 'number, number, number'),
+        ('GameObject', 'getScaleXYZ', 'The local scale', 'number, number, number'),
+        ('GameObject', 'getWorldPositionXYZ', 'getWorldPosition()', 'number, number, number'),
+        ('Rigidbody2D', 'getPositionXY', 'The body\'s position', 'number, number'),
+        ('Rigidbody2D', 'getLinearVelocityXY', 'The linear velocity', 'number, number'),
+        ('Rigidbody', 'getPositionXYZ', 'The body\'s position', 'number, number, number'),
+        ('Rigidbody', 'getLinearVelocityXYZ', 'The linear velocity', 'number, number, number')):
+    OVERRIDES[(_cls, _name)] = {
+        'doc': [f'{_what} as numbers: no userdata per read' + (' (nothing without a Transform).' if _cls == 'GameObject' else '.')],
+        'overloads': [([], _ret)]}
+
 # S96: the shape queries (PhysicsQueriesLua.cpp, lua_CFunctions); options: stubs/Physics.lua
 _Q3 = [('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')]
 _Q2 = [('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions2D')]

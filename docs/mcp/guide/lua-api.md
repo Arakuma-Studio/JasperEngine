@@ -2234,8 +2234,9 @@ non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:
 
 | Member | Kind | Notes |
 |---|---|---|
-| `position` | rw `Vector3` | local position |
+| `position` | rw `Vector3` | local position; every read makes a new Vector3 (garbage): per-frame reads use `getPositionXYZ()` |
 | `setPosition(x, y [, z])` | method | z 0 when left out |
+| `getPositionXYZ()`, `getScaleXYZ()`, `getWorldPositionXYZ()` | method | -> x, y, z as numbers, no garbage; nothing (nil) without a Transform |
 | `getWorldPosition()` | method | Vector3, current: a move of it or a parent earlier in the frame is included (Unity's `transform.position`) |
 | `rotation` | rw `Quaternion` | |
 | `setRotation(xDeg, yDeg, zDeg)` | method | Euler, default units (degrees); 2D: `setRotation(0, 0, angle)` |
@@ -3227,6 +3228,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector2` | points (pixels); setting teleports and wakes the body |
+| `getPositionXY()`, `getLinearVelocityXY()`, `setLinearVelocityXY(x, y)` | methods | numbers: no Vector2 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `angle` | rw number | default units (degrees) |
 | `setPosition(v2 [, interpolate])`, `setAngle(a [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
@@ -3249,6 +3251,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `getRotationalInertia()`, `applyMassFromColliders()` | methods | |
 | `applyForce(forceV2, pointV2 [, wake])` | method | point in world points; `wake` (all six) defaults to true: a sleeping body wakes, as Unity's `AddForce` (false: Box2D skips a sleeping body) |
 | `applyForceToCenter(forceV2 [, wake])` | method | |
+| `applyForceXY(fx, fy, px, py [, wake])`, `applyForceToCenterXY(fx, fy [, wake])` | methods | the same with numbers |
 | `applyTorque(t [, wake])` | method | |
 | `applyLinearImpulse(impulseV2, pointV2 [, wake])` | method | |
 | `applyLinearImpulseToCenter(impulseV2 [, wake])` | method | |
@@ -3266,7 +3269,8 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `load()` | method | rebuilds the whole body (collider edits do not need it) |
 | `shapeDensity`, `shapeFriction`, `shapeRestitution`, `shapeSensor`, `shapeContactEvents`, `shapeSensorEvents`, `shapeEnableHitEvents`, `shapePreSolveEvents` | rw | first collider; per collider: `setColliderX(index, v)` / `getColliderX(index)` (`Density`, `Friction`, `Restitution`), `setColliderSensor(i, b)`, `isColliderSensor(i)` ... Friction / restitution of a collider with a material read the material's; setting them gives the collider its own copy of it (Unity `collider.material`) |
 | `categoryBitsFilter`, `maskBitsFilter`, `groupIndexFilter` | rw | also `setBitsFilter(category, mask)` |
-| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` |
+| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` (a new table each call) |
+| `getContactCount([i])`, `isTouching([i])` | methods | the count of those touching contacts, of the body or of collider `i` (from 0), and count > 0, without making them: a per-step ground check (a wheel on the ground); sensors have none |
 | `getAttachedObject()` | method | GameObject |
 
 `Contact2D`: `getBodyA()`, `getBodyB()` (Rigidbody2D), `getBodyEntityA()`,
@@ -3359,6 +3363,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector3` | teleport |
+| `getPositionXYZ()`, `getLinearVelocityXYZ()`, `setLinearVelocityXYZ(x, y, z)` | methods | numbers: no Vector3 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `rotation` | rw `Quaternion` | |
 | `setPosition(p [, interpolate])`, `setRotation(q [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(p)`, `moveRotation(q)`, `movePositionAndRotation(p, q)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes and carries, stops there; from `onUpdate` over the frame's steps), dynamic / static: placed before the step, velocity kept; the last call before a step wins |
@@ -3377,6 +3382,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
+| `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |
 | `applyImpulse(i)`, `applyImpulse(i, point)`, `applyTorque(t)`, `applyAngularImpulse(a)` | methods | |
 | `activate()`, `deactivate()` | methods | |
 | `createBoxCollider(w, h, d)`, `createSphereCollider(r)`, `createCapsuleCollider(halfH, r)`, `createCylinderCollider(halfH, r)`, `createTaperedCapsuleCollider(...)`, `createConvexHullCollider(...)`, `createMeshCollider(...)`, `createHeightFieldCollider(...)` | methods | each also with `(Vector3 pos, Quaternion rot, ...)` prefix overload; any number of colliders, vertices and indices |
