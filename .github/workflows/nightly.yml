@@ -1638,9 +1638,9 @@ jobs:
   # ----------------------------------------------------------------- report ---
   report:
     name: Report failures
-    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune, smoke,
+    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune,
             prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows, prebuilt-enginelib-macos, enginelib-floors-macos,
-            prebuilt-enginelib-ios, prebuilt-enginelib-web, prebuilt-enginelib-android, android-compile, android-template, export-parity, enginelib-gate]
+            prebuilt-enginelib-ios, prebuilt-enginelib-web, prebuilt-enginelib-android, android-compile, android-template, export-parity, enginelib-gate, smoke]
     if: ${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
