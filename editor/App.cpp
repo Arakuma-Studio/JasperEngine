@@ -45,6 +45,7 @@
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "tilemap/CreateTilemap.h"
 #include "tilemap/TilePaletteWindow.h"
 #include "vertexcolor/VertexPaintWindow.h"
 #include "tilemap/TilesetEditorWindow.h"
@@ -3346,6 +3347,8 @@ void editor::App::show(){
     pixelArtCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
+    // a tile sheet dropped (S104 R94): once the tilemap is made, the palette opens (Paint is armed)
+    if (tilemap::CreateTilemapDialog::get().show()) tilePaletteWindow->setOpen(true);
     tilesetEditorWindow->show();
     // also the cursor's fade and a running generator with the window closed
     vertexcolor::VertexPaintWindow::get().setProject(&project);

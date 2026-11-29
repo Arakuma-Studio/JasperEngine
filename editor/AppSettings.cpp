@@ -551,6 +551,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (sceneNode["rulers"]) sceneViewSettings.rulers = sceneNode["rulers"].as<bool>();
                 if (sceneNode["preview_particles"]) sceneViewSettings.previewParticles = sceneNode["preview_particles"].as<bool>();
                 if (sceneNode["alt_alternates"]) sceneViewSettings.altAlternates = sceneNode["alt_alternates"].as<bool>();
+                if (sceneNode["right_drag_erases"]) sceneViewSettings.rightDragErases = sceneNode["right_drag_erases"].as<bool>();
             }
             if (editorNode["profiler"]) {
                 auto profilerNode = editorNode["profiler"];
@@ -888,6 +889,7 @@ bool AppSettings::saveSettings() {
         sceneViewNode["rulers"] = sceneViewSettings.rulers;
         sceneViewNode["preview_particles"] = sceneViewSettings.previewParticles;
         sceneViewNode["alt_alternates"] = sceneViewSettings.altAlternates;
+        sceneViewNode["right_drag_erases"] = sceneViewSettings.rightDragErases;
         editorNode["scene_view"] = sceneViewNode;
         YAML::Node profilerNode;
         profilerNode["budget_fps"] = profilerSettings.budgetFps;
