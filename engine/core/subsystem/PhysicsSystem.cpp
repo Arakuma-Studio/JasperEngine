@@ -4430,7 +4430,7 @@ void PhysicsSystem::restartWorlds(){
         flushPendingDestroys3D();
         if (world3D.GetNumBodies() == 0){
             world3D.~PhysicsSystem();
-            new (&world3D) JPH::PhysicsSystem();
+            ::new (&world3D) JPH::PhysicsSystem();
             world3DReady = false;
             batchAdding3D.clear();
             {
