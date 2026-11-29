@@ -1168,8 +1168,10 @@ compiles every other object into the restored ccache, uploads the files that add
 (`unit-editor-<k>-ccache`, a day), and waits for the other part's (`tools/ci/unit_split.py wait`): no
 longer than its own part took, not at all when that part has not started or ended without them, or
 when its own part compiled under a tenth of its objects (a warm cache: the other part's hit too). It
-then builds the binary from the cache, compiling whatever it did not get, and runs its shard. Only
-the first part makes the deps dump on push; the second only compiles its objects there. The hits need a configure whose objects do not depend on a precompiled header built in
+then builds the binary from the cache, compiling whatever it did not get, and runs its shard. A push
+runs no test and builds the editor tests in one job (`unit-editor`), which makes the deps dump and
+keeps the cache: a second part there compiled up to 2,083 objects (10 min) into a volume it never
+committed while the first went on without them (push runs 46205691910, 46210728723). The hits need a configure whose objects do not depend on a precompiled header built in
 the job: a GCC `.gch` is not the same bytes twice, so a unit built on the other part's misses. A skipped MCP test fails its shard unless `tools/ci/mcp-allowed-skips.txt` lists it
 with the reason and the lane where it does run; a new entry is reviewed like any change.
 PR and merge-queue shards run without `JASPER_SLOW_BUILD`: the tests that build a real game (an hour
@@ -1381,11 +1383,11 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Cache | Working set (GB) | With full debug information | Cap | Entry |
   |---|---|---|---|---|
   | linux | 0.87 | 1.5 | 0.95G | yes |
-  | unit-core | 0.37 | 1.34 | 0.4G | yes |
-  | unit-editor | 0.80 | 4.0 | 0.85G | yes |
-  | asan-core | 0.74 | 2.1 | 0.8G | yes |
+  | unit-core | 0.37 (0.43 on 2026-11-28, below) | 1.34 | 0.5G | yes |
+  | unit-editor | 0.80 (0.89) | 4.0 | 1.0G | yes |
+  | asan-core | 0.74 (0.86) | 2.1 | 1.0G | yes |
   | asan-editor | 1.58-1.62 (the whole build: 7,721 entries of 3,863 compiles; runs 44934269450, 44959473600, 44970821863 and a local build) | 4.6 | 2.2G | yes |
-  | htmlui | 0.78 (2,176 compiles, Release) | 1.66 | 0.85G | yes |
+  | htmlui | 0.78 (2,176 compiles, Release; 0.87 of 2,305) | 1.66 | 1.0G | yes |
   | macOS | 0.81 with the Compile build, which a push makes for it (PR run 45075106333) | 1.30-1.37 | 0.9G | yes |
   | Windows editor | 0.92 (MSVC: `/Z7` as before) | 0.91 | 0.95G | yes |
   | Windows OpenGL | 1.50 (1.4 GiB; `/Z7`: its core tests' reports name frames), 1.29 recompressed; PR 176's run 45274919394 | | 1.6G | yes |
@@ -1397,7 +1399,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | smoke | 1.93 (the player runtime and two Compile builds, which share nothing: each its own directory) | 3.5 | 0.5G | yes, the last-used part: the second Compile build |
   | Gradle, Vulkan SDK, MCP timings, uv | 0.73, 0.21, under 0.01 each | | | yes |
 
-  The caps add up to 11.9 GB in ccache's sizes; a saved entry is recompressed to about 0.86 of its
+  The caps add up to 12.5 GB in ccache's sizes; a saved entry is recompressed to about 0.86 of its
   working set (the Windows legs: 0.85-0.89), and GitHub counts the saved archives, about 0.96 of that
   again (asan-editor: 1,526 MB for its 1.59 GB). At these working sets the ccache entries come to
   about 8.6 GB and the rest (Gradle, the Vulkan SDK, `xcode-cas`, MCP timings, uv) to 1.3 GB: main's
@@ -1411,9 +1413,11 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   push run restored from it hit 93.8 % of its compiles; restored from a 1.6G cut of its 1.61 GB, it
   hit 88.9 % against 96.4 % uncut. Hence its 2.2G: 16 times that subdirectory, and a tenth to grow.
   The other lanes' caps, about 5 % above their working sets, lose a few percent of their entries the
-  same way. Smoke,
+  same way; unit-core, unit-editor, asan-core and htmlui outgrew theirs (below: cut on every push, 64-83 %
+  hits after a cut) and take 0.5G, 1.0G, 1.0G and 1.0G, 12-16 % above. Smoke,
   last in line (the slowest cold lanes that run on every PR came first: unit-editor, then ASan),
-  takes what is left and keeps its last-used part. A cache with no entry builds cold, its job still
+  keeps its last-used part in 0.5G: its whole 2.25 GB would take another 1.7 GB of the budget for an
+  advisory lane, which its Namespace volume holds whole anyway. A cache with no entry builds cold, its job still
   reusing what an earlier step of the same job compiled. A cancelled job saves nothing (the Windows
   and macOS lanes): its working set lacks what it had not reached. A lane that
   gives its entry up has its prefix in the `caches` job's second list, so its last entry goes at
@@ -1427,11 +1431,11 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Cache | Compiles | Working set | Cap | Volume cap | Hits after a cut, uncut |
   |---|---|---|---|---|---|
   | linux | 5,617 | 0.95 (never cut) | 0.95G | 1.6G | 99-100 % |
-  | unit-core | 2,704 | 0.43 (cut) | 0.4G | 0.7G | 81 %, 100 % |
-  | unit-editor | 4,166 | 0.89 (cut) | 0.85G | 1.4G | 64 %, 99 % |
-  | asan-core | 2,713 | 0.86 (cold, cut) | 0.8G | 1.3G | |
+  | unit-core | 2,704 | 0.43 (cut) | 0.5G | 0.7G | 81 %, 100 % |
+  | unit-editor | 4,166 | 0.89 (cut) | 1.0G | 1.4G | 64 %, 99 % |
+  | asan-core | 2,713 | 0.86 (cold, cut) | 1.0G | 1.3G | |
   | asan-editor | 4,166 | 1.83 (cold) | 2.2G | 2.8G | |
-  | htmlui | 2,305 | 0.87 (cut) | 0.85G | 1.4G | 83 %, 100 % |
+  | htmlui | 2,305 | 0.87 (cut) | 1.0G | 1.4G | 83 %, 100 % |
   | smoke | 6,351 | 2.25 (cut) | 0.5G | 3.5G | 17-20 %, 99.8 % |
   | web | 1,976 | 0.27 (cold) | 0.3G | 0.45G | 99.9 % |
   | Android | 2,102 | 0.22 | 0.3G | 0.4G | 99.9 % |
@@ -1442,8 +1446,18 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 
   A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
   build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
-  (smoke's) and that come to 12.4 of its 20 GB. An advisory run on `main` commits its lane's volume too,
-  trimmed to its working set but not cut (it saves nothing), and the commit that ends last wins.
+  (smoke's) and that come to 12.4 of its 20 GB. Only a push commits a CI lane's volume: an advisory run, planned
+  hours before it ends, committed older trees over a newer push's (`nscloud-cache-exp-do-not-commit` on
+  every other event, `tools/ci/plan_lanes.py` `namespace_labels`; the nightly's own volumes, below, are
+  the nightly's to commit). A push only, not the nightly, refreshes a seed.
+- **Seeds**: an empty volume (6 of 105 restores of main's runs on 2026-11-28, each a cold build:
+  asan-editor 75-102 min) starts from the lane's Actions-cache entry. A push refreshes that entry from
+  the volume when it is missing or a day old (`ccache-save`: one upload a day per lane), and when the
+  volume's cache fits the lane's `max-size`, which smoke's does not; the Namespace Macs' Xcode 26.1.1
+  had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
+  `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.
+  Every lane's entry (and Gradle, the Vulkan SDK, `xcode-cas`) comes to about 10.5 GB of the
+  repository's 20.
 - **ccache in the nightly** (`nightly.yml`): its `env` sets ci.yml's `JASPERENGINE_PCH=OFF`,
   `JASPERENGINE_DEBUG_INFO=lines` and `KEEP_GOING=1`, which go into ccache's key or keep a failed build's
   working set whole; the release it calls (`build-release.yml`) inherits none and keeps full debug
@@ -1560,7 +1574,7 @@ it; the next run's `changes` reads it.
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
-  labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 14
+  labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
   are kept); the slow lanes do not hold it back.
 - **Nightly smoke**: every fixture's smoke on OpenGL, GLES3 and Vulkan (`tools/ci/nightly-smoke.sh`), each game built
   with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
@@ -1836,16 +1850,16 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
   volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
-  Namespace forks it for each job and commits it only from `main`'s jobs
-  (`nscloud-cache-allow-commit-from-main`): the push to `main` and the advisory run write it, pull
-  requests and the queue read it, as with the Actions cache. ccache lives there (`ccache-restore`: Linux
-  binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS and Windows point
-  `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's volume cap (`volume-max-size`,
-  "ccache in CI"), uploading nothing. A volume with no cache of its lane yet (macOS, Windows) is seeded
-  from the lane's Actions-cache entry, so a new volume does not start cold. The
-  Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s holds the
-  Gradle caches. The second editor unit part commits nothing: the first one trims both parts' objects,
-  nor does a nightly job that reads a CI lane's volume (`nscloud-cache-exp-do-not-commit`).
+  Namespace forks it for each job and commits it only from a push's jobs
+  (`nscloud-cache-allow-commit-from-main`, and `nscloud-cache-exp-do-not-commit` on every other event):
+  pull requests, the queue and the advisory run read it, as with the Actions cache. ccache lives there
+  (`ccache-restore`: Linux binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`,
+  macOS and Windows point `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's
+  volume cap (`volume-max-size`, "ccache in CI"). A volume with no cache of its lane yet is seeded from
+  the lane's Actions-cache entry, which a push refreshes ("Seeds" above), so a new volume does not start
+  cold. The Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s
+  holds the Gradle caches. A nightly job that reads a CI lane's volume commits nothing either
+  (`nscloud-cache-exp-do-not-commit`).
   `windows-compile`, `ios` (the nightly's Xcode cache entry) and `lint` keep the Actions cache.
   Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
   `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
