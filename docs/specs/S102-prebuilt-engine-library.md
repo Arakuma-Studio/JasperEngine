@@ -692,3 +692,16 @@ with measurements.
 - **(e) Android native builds move into the editor** (S103). This replaces the route through Android Studio that
   `runPlayerBuild`'s refusal gives today (`editor/ExporterPrebuilt.cpp:310-322`), for every project whose reasons S103
   handles.
+- **(f) The Linux toolchain's inputs and contents, as built** (R18). Four details differ from R18's text:
+  - **The LLVM tarball's signature is its Sigstore build attestation.** LLVM signs its Linux release binaries only
+    with a GitHub artifact attestation (`LLVM-<ver>-Linux-X64.tar.zst.jsonl`); the GPG `.sig` files cover the source
+    tarballs. The build checks the attestation with `gh attestation verify`, pinned to `llvm/llvm-project`, the
+    `release-binaries.yml` workflow and the release tag, and then the sha256 the description file pins.
+  - **The compiler archive also carries `llvm-objcopy`/`llvm-strip`, `llvm-nm` and `llvm-readelf`.** The release link
+    splits symbols with objcopy and strip, S34's size tools read `nm`, and AC6 compares `readelf -p .comment`.
+  - **The sysroot carries Vulkan-Headers 1.3.296 beside Ubuntu's packages,** in `usr/local/include`, as
+    `docker/linux.Dockerfile` does: sokol's Vulkan backend needs headers 1.3.235 or newer, and Ubuntu 22.04's
+    `libvulkan-dev` has 1.3.204. Its licence is Apache-2.0 or MIT, so it needs no source offer.
+  - **Ubuntu's packages come from a dated snapshot** (`snapshot.ubuntu.com`), whose `InRelease` is signed with the same
+    archive key, so a rebuild finds the same files after the archive has moved on. The image installs the toolchain under
+    `/opt/jasper-toolchains/<name>/`, where the name includes the revision.

@@ -39,13 +39,19 @@ mkdir -p "$OUT" "$CACHE"
 OUT="$(cd "$OUT" && pwd)"
 CACHE="$(cd "$CACHE" && pwd)"
 
+# the container of the build in progress: stopped with this script (a killed docker client leaves it running)
+CONTAINER=""
+trap '[[ -n "$CONTAINER" ]] && docker rm -f "$CONTAINER" >/dev/null 2>&1' EXIT
+trap 'exit 143' TERM INT
+
 build() {
     local out="$1"
     mkdir -p "$out"
+    CONTAINER="jasper-linux-toolchain-$$-$RANDOM"
     # The container's own tools come from the description file's snapshot. apt checks the snapshot's
     # InRelease signature and every package's hash itself; TLS peer checks are off only for this first
     # install, which brings the CA certificates (the image has none) that every later download checks.
-    docker run --rm -i -v "$ROOT:/src:ro" -v "$out:/out" -v "$CACHE:/cache" -w /src \
+    docker run --rm -i --name "$CONTAINER" -v "$ROOT:/src:ro" -v "$out:/out" -v "$CACHE:/cache" -w /src \
         -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" -e "MIRROR=$MIRROR" -e "GH_URL=$GH_URL" -e "GH_SHA256=$GH_SHA256" \
         -e "CHECK=$CHECK" "$IMAGE" bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
@@ -53,14 +59,14 @@ build() {
             printf "deb $MIRROR %s main universe\n" jammy jammy-updates jammy-security > /etc/apt/sources.list
             insecure="-o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false -o Acquire::Retries=5"
             apt-get $insecure update -qq
-            apt-get $insecure install -y -qq --no-install-recommends ca-certificates python3 zstd gpgv ubuntu-keyring >/dev/null
+            apt-get $insecure install -y -qq --no-install-recommends ca-certificates curl python3 zstd gpgv ubuntu-keyring >/dev/null
             python3 -I -c "
 import hashlib, sys, urllib.request
 data = urllib.request.urlopen(sys.argv[1], timeout=120).read()
 if hashlib.sha256(data).hexdigest() != sys.argv[2]: sys.exit(\"gh: sha256 mismatch\")
 open(\"/tmp/gh.tar.gz\", \"wb\").write(data)" "$GH_URL" "$GH_SHA256"
             tar -xzf /tmp/gh.tar.gz -C /tmp && install -m 0755 /tmp/gh_*/bin/gh /usr/local/bin/gh
-            echo "tools: $(python3 --version), $(zstd --version), $(gh --version | head -1), $(dpkg-query -W -f="dpkg \${Version}" dpkg)"
+            echo "tools: $(python3 --version), $(zstd --version), $(gh --version | head -1), $(dpkg-query -W -f="dpkg \${Version}" dpkg), $(curl --version | head -1)"
             status=0
             HOME=/tmp python3 -I tools/toolchains/linux_toolchain.py build --out /out --cache /cache $CHECK || status=$?
             chown -R "$HOST_UID:$HOST_GID" /out /cache
@@ -72,7 +78,7 @@ open(\"/tmp/gh.tar.gz\", \"wb\").write(data)" "$GH_URL" "$GH_SHA256"
 build "$OUT"
 if [[ $TWICE == 1 ]]; then
     second="$(mktemp -d "$OUT.second.XXXXXX")"
-    trap 'rm -rf "$second"' EXIT
+    trap '[[ -n "$CONTAINER" ]] && docker rm -f "$CONTAINER" >/dev/null 2>&1; rm -rf "$second"' EXIT
     build "$second"
     (cd "$OUT" && sha256sum -- *.tar.zst *.tar) > "$second/first.sums"
     if (cd "$second" && sha256sum -c --strict first.sums); then

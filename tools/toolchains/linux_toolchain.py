@@ -84,13 +84,20 @@ def download(url: str, target: Path, sha256: str | None = None, size: int | None
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
+    partial.unlink(missing_ok=True)
     for attempt in range(1, 6):
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "jasperengine-toolchain-build"})
-            with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as out:
-                shutil.copyfileobj(response, out, 1 << 20)
+            if shutil.which("curl"):
+                # curl drops a connection that trickles (a mirror's single stream fell to 50 KB/s) and
+                # resumes the file on the next attempt
+                subprocess.run(["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "100000", "--speed-time", "30",
+                                "-C", "-", "-A", "jasperengine-toolchain-build", "-o", str(partial), url], check=True)
+            else:
+                request = urllib.request.Request(url, headers={"User-Agent": "jasperengine-toolchain-build"})
+                with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as out:
+                    shutil.copyfileobj(response, out, 1 << 20)
             break
-        except OSError as e:
+        except (OSError, subprocess.CalledProcessError) as e:
             if attempt == 5:
                 raise ToolchainError(f"download failed: {url}: {e}") from e
             time.sleep(10 * attempt)
