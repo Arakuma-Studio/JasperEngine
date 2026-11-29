@@ -112,7 +112,10 @@ namespace jasperengine{
         // the mesh's normals as a vertex input (a_normal, HAS_NORMALS) without the v_normal
         // varying @require normals adds: a shader that lights or displaces in its vertex stage
         // only. No SURFACE_* define
-        ShaderRequire_VertexNormals = 1 << 15
+        ShaderRequire_VertexNormals = 1 << 15,
+        // the mesh's first UV set as a vertex input (a_texcoord1, HAS_UV_SET1: the hooks' uv)
+        // without the v_uv1 varying @require uv1 adds. No SURFACE_* define
+        ShaderRequire_VertexUV1 = 1 << 16
     };
 
     // What the engine treats a shader as (manifest @role), whatever its name: forks of
@@ -332,6 +335,10 @@ namespace jasperengine{
         void parse(const std::string& source, const std::string& file);
         // Errors a valid manifest of a library shader must not have (missing @shader/@name)
         void checkComplete(const std::string& file, bool library);
+        // Warnings for a vertex hook of `source` (surfaceDisplace, surfaceDisplaceNormal,
+        // surfaceVertex) that reads its uv or normal while no @require gives it the mesh's:
+        // the variant passes the fallback (0, the model's +Y) there
+        void checkVertexHooks(const std::string& source, const std::string& file);
 
         bool hasErrors() const;
         ShaderLightingMode getDefaultLighting() const;

@@ -497,6 +497,77 @@ TEST(ShaderManifest, RequireVertexNormals){
     EXPECT_NE(std::find(names.begin(), names.end(), "vertexnormals"), names.end());
 }
 
+// #382: @require vertexuv1 asks for the first UV set without the v_uv1 varying
+TEST(ShaderManifest, RequireVertexUV1){
+    const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n// @require vertexuv1 color\n");
+    EXPECT_FALSE(manifest.hasErrors());
+    EXPECT_EQ(manifest.require & ShaderRequire_UV1, 0u);
+    const std::vector<std::string> defines = manifest.getRequireDefines(std::vector<std::string>());
+    EXPECT_EQ(std::find(defines.begin(), defines.end(), "SURFACE_UV1"), defines.end());
+    const std::vector<std::string> names = ShaderManifest::getRequireNames(manifest.require);
+    EXPECT_NE(std::find(names.begin(), names.end(), "vertexuv1"), names.end());
+}
+
+namespace {
+
+    // shaders/Halo*: a halo built from the cube's uv and normal in surfaceDisplace (the port's
+    // item box halo), its manifest requiring `require` (Commented: the reads are comments)
+    std::string haloRequire;
+    bool readHalo(const std::string& path, std::string& content){
+        if (path.size() > 5 && path.compare(path.size() - 5, 5, ".frag") == 0){
+            content = "#version 450\n// @shader mesh\n// @require " + haloRequire + "\nout vec4 g_finalColor;\nvoid main(){ g_finalColor = vec4(1.0); }\n";
+            return true;
+        }
+        if (path == "shaders/Halo.vert"){
+            content = "#version 450\n#define SURFACE_DISPLACE\n#include \"includes/surface_vs.glsl\"\n"
+                      "vec3 surfaceDisplace(vec3 p, vec3 n, vec4 color, vec2 corner){\n"
+                      "    return p + n * 0.1 + vec3(corner - 0.5, 0.0); // uses corner\n}\n";
+            return true;
+        }
+        if (path == "shaders/HaloCommented.vert"){
+            content = "#version 450\n#define SURFACE_DISPLACE\n#include \"includes/surface_vs.glsl\"\n"
+                      "vec3 surfaceDisplace(vec3 p, vec3 n, vec4 color, vec2 uv){\n"
+                      "    return p; // + n * uv.x\n    /* uv n */\n}\n";
+            return true;
+        }
+        return false;
+    }
+
+    bool hookWarning(const std::string& reference, const std::string& text){
+        std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(reference);
+        if (!manifest)
+            return false;
+        return std::any_of(manifest->diagnostics.begin(), manifest->diagnostics.end(), [&](const ShaderManifestDiagnostic& d){
+            return !d.error && d.message.find(text) != std::string::npos;
+        });
+    }
+
+}
+
+// #382: check_shader (the manifest's warnings) says when a vertex hook reads the uv or normal the
+// variant fills with its fallback, and not once the manifest requires them (vertex stage only)
+TEST(ShaderManifest, VertexHookReadsFallbackInput){
+    ShaderManifests::setForkReader(readHalo);
+    haloRequire = "color";
+    ShaderManifests::clearForks();
+    EXPECT_TRUE(hookWarning("shaders/Halo", "surfaceDisplace reads its uv"));
+    EXPECT_TRUE(hookWarning("shaders/Halo", "surfaceDisplace reads its normal"));
+    EXPECT_FALSE(hookWarning("shaders/HaloCommented", "surfaceDisplace reads")) << "a read in a comment is no read";
+
+    haloRequire = "color vertexuv1 vertexnormals";
+    ShaderManifests::clearForks();
+    std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/Halo");
+    ASSERT_TRUE(manifest);
+    EXPECT_FALSE(manifest->hasErrors());
+    EXPECT_FALSE(hookWarning("shaders/Halo", "surfaceDisplace reads"));
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
+
+    // no library shader's hook reads a fallback
+    for (const std::string& name : ShaderManifests::getLibraryShaderNames())
+        EXPECT_FALSE(hookWarning("library:" + name, " reads its ")) << name;
+}
+
 // S94 F9 (AC9): ShaderLab's custom factors, the 2- and 4-factor forms and blendop=; an unknown
 // factor names the valid ones
 TEST(ShaderManifest, BlendCustomFactorsParse){

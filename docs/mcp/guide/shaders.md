@@ -551,9 +551,11 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   files (`library:water`'s `BUILTIN_TEXTURES`, `library:unlit`'s `PARTICLE_TEXTURE`: what Particle
   Systems draw with when no base map is set, jasper://docs/particles).
 - `// @require <inputs> feature=<DEFINE>`: inputs required only while that define is on
-  (`feature=!<DEFINE>`: while off). Inputs: `normals vertexnormals tangents uv1 uv2 color rawcolor
-  position smoothnormals normalmap`; `vertexnormals` feeds the vertex stage the mesh's normals
-  without the `v_normal` varying `normals` adds (lighting or displacing in the vertex stage); `rawcolor` gives `v_rawColor`, the vertex colour without the
+  (`feature=!<DEFINE>`: while off). Inputs: `normals vertexnormals tangents uv1 vertexuv1 uv2
+  color rawcolor position smoothnormals normalmap`; `vertexnormals` / `vertexuv1` feed the vertex
+  stage the mesh's normals / first UV set without the `v_normal` / `v_uv1` varying `normals` /
+  `uv1` add (lighting or displacing in the vertex stage). A vertex hook's `objectNormal` and `uv`
+  are the mesh's only when one of those is required (else +Y and 0; `check_shader` warns); `rawcolor` gives `v_rawColor`, the vertex colour without the
   instance colour (`v_color` is their product); `smoothnormals` gives a `SURFACE_DISPLACE`
   hook `surfaceSmoothNormal`, the object-space normal averaged over the vertices sharing a
   position (the engine makes it), so an inverted hull pushed along it has no gaps at hard

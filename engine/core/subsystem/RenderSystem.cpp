@@ -4645,12 +4645,14 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     const uint32_t manifestRequire = manifest ? manifest->resolveRequire(inputs.features) : 0;
     if (manifest){
         const uint32_t require = manifestRequire;
+        // (@require vertexuv1: the attribute without the varying)
+        const uint32_t uv1 = ShaderRequire_UV1 | ShaderRequire_VertexUV1;
         if (!inputs.terrain){
-            p_hasTexture1 = (require & ShaderRequire_UV1) && inputs.texCoord1;
+            p_hasTexture1 = (require & uv1) && inputs.texCoord1;
             p_hasTexture2 = (require & ShaderRequire_UV2) && inputs.texCoord2;
         }else{
             // a terrain's UV set is the one its vertex stage makes (includes/terrain_vs.glsl)
-            p_hasTexture1 = (require & ShaderRequire_UV1) != 0;
+            p_hasTexture1 = (require & uv1) != 0;
             p_hasTexture2 = false;
         }
         const bool requiresColor = (require & (ShaderRequire_Color | ShaderRequire_RawColor)) != 0;
@@ -4814,7 +4816,7 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
             const bool d_color = (require & (ShaderRequire_Color | ShaderRequire_RawColor)) != 0;
             d_vertexColorVec3 = d_color && inputs.vertexColor3 && !inputs.terrain;
             d_vertexColorVec4 = d_color && inputs.vertexColor4 && !inputs.terrain;
-            d_uv1 = (require & ShaderRequire_UV1) && (inputs.texCoord1 || inputs.terrain);
+            d_uv1 = (require & (ShaderRequire_UV1 | ShaderRequire_VertexUV1)) && (inputs.texCoord1 || inputs.terrain);
         }
         // Cavity's normals (S100 R2): the depth program reads the vertex normal (a terrain makes its
         // own from the heightmap, as its G-buffer program does)

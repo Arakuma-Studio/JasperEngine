@@ -12,7 +12,7 @@
 //   RenderShadowGpu: a project shader's own depth program (@depth, <name>_depth.*) clips its
 //     shadow (F10, AC10);
 //   ShaderVariantGpu: @require vertexnormals feeds a_normal without the v_normal varying
-//     (F13, AC13);
+//     (F13, AC13), @require vertexuv1 a_texcoord1 without v_uv1 (#382);
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
 //     (F12, AC12);
 //   ExtraPassGpu: a material's extra pass takes the Mesh's shader uniforms and the material's
@@ -436,6 +436,55 @@ TEST_F(ShaderVariantGpu, VertexNormalsWithoutVarying){
     const MeshComponent& mesh = box.getComponent<MeshComponent>();
     ASSERT_TRUE(mesh.submeshes[0].shader);
     EXPECT_NE(mesh.submeshes[0].shader->shaderData.getAttrIndex(AttributeType::NORMAL), -1) << "no a_normal input";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/VertexUV: shows its uv from the vertex stage (@require vertexuv1), its fragment
+    // stage reads no v_uv1
+    bool readVertexUV(const std::string& path, std::string& content){
+        if (path == "shaders/VertexUV.vert"){
+            content = "#version 450\n#define SURFACE_VERTEX\n#include \"includes/surface_vs.glsl\"\n"
+                      "out vec3 v_uvColor;\n"
+                      "void surfaceVertex(vec3 worldPosition, vec3 worldNormal, vec4 color, vec2 uv){ v_uvColor = vec3(uv, 0.0); }\n";
+            return true;
+        }
+        if (path == "shaders/VertexUV.frag"){
+            content = "#version 450\n// @shader mesh\n// @require vertexuv1\n// @state blend=opaque\n"
+                      "in vec3 v_uvColor;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(vec4(v_uvColor, 1.0)); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #382: the vertex stage reads the plane's UVs (they differ across it), not the 0 a shader that
+// does not require them gets; it builds with no v_uv1 read in the fragment stage
+TEST_F(ShaderVariantGpu, VertexUVWithoutVarying){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readVertexUV);
+    ShaderManifests::clearForks();
+    std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/VertexUV");
+    ASSERT_TRUE(manifest && manifest->present);
+    EXPECT_FALSE(manifest->hasErrors());
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    plane.setReceiveLights(false);
+    Material material = plane.getMaterial();
+    material.shader = "shaders/VertexUV";
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel a = at(Vector3(-1.5f, 0.0f, -1.5f));
+    const DrawPixel b = at(Vector3(1.5f, 0.0f, 1.5f));
+    EXPECT_GT(std::abs(a.r - b.r) + std::abs(a.g - b.g), 120) << "uv reads 0: a " << a.r << "," << a.g << " b " << b.r << "," << b.g;
+    const MeshComponent& mesh = plane.getComponent<MeshComponent>();
+    ASSERT_TRUE(mesh.submeshes[0].shader);
+    EXPECT_NE(mesh.submeshes[0].shader->shaderData.getAttrIndex(AttributeType::TEXCOORD1), -1) << "no a_texcoord1 input";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
