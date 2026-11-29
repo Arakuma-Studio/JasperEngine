@@ -43,11 +43,13 @@ using jaspertest::TestHttpServer;
     // ---- archives written here
 
     struct Entry {
+        Entry(std::string name, std::string bytes, char type = '0', std::string link = "", unsigned mode = 0644)
+            : name(std::move(name)), bytes(std::move(bytes)), type(type), link(std::move(link)), mode(mode) {}
         std::string name;
         std::string bytes;
-        char type = '0';          // '0' file, '5' folder, '2' symlink, '1' hard link
+        char type;          // '0' file, '5' folder, '2' symlink, '1' hard link
         std::string link;
-        unsigned mode = 0644;
+        unsigned mode;
     };
 
     void octal(char* field, size_t length, uint64_t value) {
