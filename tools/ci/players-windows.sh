@@ -13,7 +13,11 @@
 # (jasperengine-player-<id>-<version>.zip and -symbols.zip). Trees: build/players-build/windows-x64-
 # <backend>-<flavour>[-<variant>]. Log: build/test-results/players-windows-<backend>.log.
 # JASPERENGINE_VERSION is the version the runtimes are locked to (default git describe, as the
-# editor's); JOBS and ccache on PATH as in tools/ci/platform-common.sh. Exit 2 on bad arguments.
+# editor's); JOBS and ccache on PATH as in tools/ci/platform-common.sh. ENGINELIB=1 also makes each runtime's
+# engine library archive (docs/specs/S102-prebuilt-engine-library.md R1, D5): a second compile of the same
+# configuration without /Z7 (JASPERENGINE_SPLIT_SYMBOLS=OFF: an archive's objects carry no debug information,
+# AC2), packaged by tools/players/package_enginelib.py into build/enginelibs/<id>/ and build/enginelibs/archives/,
+# its tree removed after (build/players-build/...-enginelib). Exit 2 on bad arguments.
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=platform-common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/platform-common.sh"
@@ -44,6 +48,17 @@ build_players() {
             "$PY" tools/players/package_player.py --platform windows --arch x64 --backend "$BACKEND" --flavour "$flavour" \
                 --variant "$variant" --build "$tree" --symbols "$tree/symbols" --out build/players --zip build/players/archives \
                 ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+            if [[ "${ENGINELIB:-0}" == 1 ]]; then
+                echo "== engine library windows-x64-$BACKEND-$flavour${suffix:+-$suffix} (without /Z7)"
+                cmake -S engine -B "$tree-enginelib" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
+                    "${MSVC_LINKER_ARGS[@]}" -DJASPERENGINE_PLAYER=ON -DGRAPHIC_BACKEND="$BACKEND" -DJASPERENGINE_DEVELOPMENT_BUILD="$dev" \
+                    -DJASPERENGINE_PLAYER_VARIANT="$variant" -DJASPERENGINE_SPLIT_SYMBOLS=OFF ${LAUNCHERS[@]+"${LAUNCHERS[@]}"}
+                cmake --build "$tree-enginelib" --target jasperengine-player ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"}
+                "$PY" tools/players/package_enginelib.py --platform windows --arch x64 --backend "$BACKEND" --flavour "$flavour" \
+                    --variant "$variant" --build "$tree-enginelib" --out build/enginelibs --zip build/enginelibs/archives \
+                    ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
+                rm -rf "$tree-enginelib"
+            fi
         done
     done
     ls -la build/players/archives

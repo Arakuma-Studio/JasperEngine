@@ -1031,10 +1031,616 @@ jobs:
           lane: smoke-${{ matrix.backend }}
           status: ${{ job.status }}
 
+  # ------------------------------------------- the engine library archives (S102, S103) ---
+  # docs/specs/S102-prebuilt-engine-library.md AC3-AC6 and S103 AC1, AC2, AC4, AC7, on this run's release: they
+  # need its archives and editors, so they wait for it (and the Apple ones for its Apple jobs: the 48-vCPU macOS
+  # quota, §10). No release this night, nothing to link: skipped, and R17's gate count stands. The shared-tree
+  # builds of AC6 keep a volume of their own (nightly-<id>, tools/ci/plan_lanes.py NIGHTLY_OWN_CACHE)
+  prebuilt-enginelib-linux:
+    name: Prebuilt engine library (Linux)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-linux'] || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      JASPER_CI_REPRO: tools/build.sh exec linux python3 tools/ci/enginelib_link.py --platform linux --backend glcore --archives build/enginelib-archives --compare-local
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 40
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: linux
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-prebuilt-enginelib-linux
+          max-size: 1.6G
+          toolchain: ${{ steps.image.outputs.tag }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-linux-*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: A game against the Linux archive and the shared tree (AC3, AC6)
+        run: >-
+          tools/ci/logged.sh enginelib-linux 'tools/build.sh exec linux python3 tools/ci/enginelib_link.py --platform linux
+          --backend glcore --archives build/enginelib-archives --compare-local'
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-prebuilt-enginelib-linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-linux
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-linux
+          status: ${{ job.status }}
+
+  # AC4: the Linux archive linked with the pinned toolchain alone, in the no-compiler image; its negatives (the
+  # system GCC, another revision, a toolchain archive with one byte changed); the toolchain built twice
+  # byte-identical to its description's sha256 values
+  enginelib-linux-toolchain:
+    name: Pinned Linux toolchain only (AC4)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-enginelib-linux-toolchain'] || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    env:
+      JASPER_CI_REPRO: tools/ci/enginelib_ac4.sh build/enginelib-archives
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 30
+      - uses: ./.github/actions/image
+        with:
+          target: runtime
+      - uses: ./.github/actions/image
+        with:
+          target: linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-linux-*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: AC4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/logged.sh enginelib-ac4 'tools/ci/enginelib_ac4.sh build/enginelib-archives'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-ac4
+          path: build/enginelib-ac4/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: enginelib-linux-toolchain
+          status: ${{ job.status }}
+
+  # AC3, AC6 on Windows with the release's editor and the runner's (newest) MSVC (AC5); and R21's update command
+  # in dry form against the runner's up-to-date Visual Studio (AC11)
+  prebuilt-enginelib-windows:
+    name: Prebuilt engine library (Windows)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-windows'] || 'windows-latest' }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      JASPER_CI_REPRO: tools/ci/enginelib_windows.sh build/enginelib-archives build/editor-windows
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: LF checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-prebuilt-enginelib-windows
+          max-size: 1.6G
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-windows
+          path: build/release-windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-windows-*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/editor-windows && unzip -q build/release-windows/*.zip -d build/editor-windows
+      - name: A game against the Windows archive and the shared tree (AC3, AC5, AC6; AC11's update command)
+        run: tools/ci/logged.sh enginelib-windows 'tools/ci/enginelib_windows.sh build/enginelib-archives build/editor-windows'
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-prebuilt-enginelib-windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-windows
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-windows
+          status: ${{ job.status }}
+
+  # AC3, AC6 on macOS with the release's editor, Xcode 26.1.1 (R19)
+  prebuilt-enginelib-macos:
+    name: Prebuilt engine library (macOS)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-macos'] || 'macos-latest' }}
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+      JASPER_CI_REPRO: python3 tools/ci/enginelib_link.py --platform macos --editor <the release app's binary> --archives build/enginelib-archives --compare-local
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Xcode 26.1.1 (R19)
+        run: tools/ci/xcode_pin.sh
+      - name: Install Ninja, ccache and NASM
+        run: |
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-prebuilt-enginelib-macos
+          max-size: 1.4G
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-macos
+          path: build/release-macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-apple-macos-*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: A game against the macOS archive and the shared tree (AC3, AC6)
+        run: tools/ci/logged.sh enginelib-macos 'tools/ci/enginelib_apple.sh macos build/release-macos build/enginelib-archives --compare-local'
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-prebuilt-enginelib-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-macos
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-macos
+          status: ${{ job.status }}
+
+  # AC5: the archives (built with Xcode 26.1.1) linked by a newer Xcode (Namespace's macOS 26 image has 26.2 and
+  # 26.3 beside it, seen 2026-11-29), then with only the Command Line Tools (every Xcode moved out of /Applications on
+  # the ephemeral machine); never pinned
+  enginelib-floors-macos:
+    name: Apple floor (newer Xcode, Command Line Tools only)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-enginelib-floors-macos'] || 'macos-latest' }}
+    timeout-minutes: 120
+    env:
+      JASPER_CI_REPRO: tools/ci/enginelib_apple.sh floors build/release-macos build/enginelib-archives
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Ninja, ccache and NASM
+        run: |
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-macos
+          path: build/release-macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-apple-macos-*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: A newer Xcode, then the Command Line Tools alone, link the archive (AC5)
+        run: tools/ci/logged.sh enginelib-floors 'tools/ci/enginelib_apple.sh floors build/release-macos build/enginelib-archives'
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: enginelib-floors-macos
+          status: ${{ job.status }}
+
+  # AC3 (and AC6's frames) on the iOS simulator: the exported Xcode project linking the xcframework, Xcode 26.1.1
+  prebuilt-enginelib-ios:
+    name: Prebuilt engine library (iOS simulator)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-ios'] || 'macos-latest' }}
+    timeout-minutes: 150
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+      JASPER_CI_REPRO: tools/ci/enginelib_apple.sh ios build/release-macos build/enginelib-archives --compare-local
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Xcode 26.1.1 (R19)
+        run: tools/ci/xcode_pin.sh
+      - name: NASM
+        run: command -v nasm > /dev/null || tools/ci/retry.sh brew install nasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-macos
+          path: build/release-macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-apple-ios*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: A game against the iOS xcframework and the shared tree, on the simulator (AC3, AC6)
+        run: tools/ci/logged.sh enginelib-ios 'tools/ci/enginelib_apple.sh ios build/release-macos build/enginelib-archives --compare-local'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-ios
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+            build/enginelib-link/*/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-ios
+          status: ${{ job.status }}
+
+  # AC3, AC6 on the web: the browser gate
+  prebuilt-enginelib-web:
+    name: Prebuilt engine library (web)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-web'] || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    env:
+      JASPER_CI_REPRO: tools/build.sh exec web python3 tools/ci/enginelib_link.py --platform web --archives build/enginelib-archives --compare-local
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 30
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: web
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-prebuilt-enginelib-web
+          max-size: 0.45G
+          toolchain: ${{ steps.image.outputs.tag }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-web*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: A web game against the archive and the shared tree, through the browser gate (AC3, AC6)
+        run: >-
+          tools/ci/logged.sh enginelib-web 'tools/build.sh exec web python3 tools/ci/enginelib_link.py --platform web
+          --archives build/enginelib-archives --compare-local'
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-prebuilt-enginelib-web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-web
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-web
+          status: ${{ job.status }}
+
+  # AC3, AC6 on Android (S103's fast route in the editor; the x86_64 APK on the emulator, which needs /dev/kvm)
+  prebuilt-enginelib-android:
+    name: Prebuilt engine library (Android)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-android'] || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      JASPER_CI_REPRO: tools/build.sh exec android python3 tools/ci/enginelib_link.py --platform android --archives build/enginelib-archives --compare-local
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 50
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: android
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-prebuilt-enginelib-android
+          max-size: 0.6G
+          toolchain: ${{ steps.image.outputs.tag }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-android*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: An Android game against the archive and the shared tree, on the emulator (AC3, AC6)
+        run: >-
+          tools/ci/logged.sh enginelib-android 'tools/build.sh exec android python3 tools/ci/enginelib_link.py --platform android
+          --archives build/enginelib-archives --compare-local --no-run' &&
+          tools/ci/logged.sh enginelib-android-emulator 'python3 tools/ci/enginelib_link.py --platform android
+          --archives build/enginelib-archives --run-only'
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-prebuilt-enginelib-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-enginelib-android
+          path: |
+            build/enginelib-link/*/*.log
+            build/enginelib-link/*/*.png
+            build/enginelib-link/*/emulator/**
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: prebuilt-enginelib-android
+          status: ${{ job.status }}
+
+  # S103 AC1, AC2: the in-editor fast route with no Gradle (a stand-in that fails if run), the tools the editor
+  # installs from tools/toolchains/android.json into an empty home, every package format, with the Android
+  # archive and with --engine-library local
+  android-compile:
+    name: Android fast route, no Gradle (S103 AC1, AC2)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-android-compile'] || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      JASPER_CI_REPRO: tools/build.sh exec runtime tools/ci/android_compile.sh build/enginelib-archives
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 45
+      - uses: ./.github/actions/image
+        with:
+          target: runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-android*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: Fast route, every package format, prebuilt and local (S103 AC1, AC2)
+        run: tools/ci/logged.sh android-compile 'tools/build.sh exec runtime tools/ci/android_compile.sh build/enginelib-archives'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-android-compile
+          path: build/android-compile/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: android-compile
+          status: ${{ job.status }}
+
+  # S103 AC4, AC7: the template route with nothing preinstalled (no JDK, Gradle or SDK in the image), then the
+  # template plus repack against a full Gradle build of the same project, byte for byte
+  android-template:
+    name: Android template route and its parity (S103 AC4, AC7)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-android-template'] || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      JASPER_CI_REPRO: tools/ci/android_template.sh build/enginelib-archives
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 45
+      - uses: ./.github/actions/image
+        with:
+          target: runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: enginelib-archives-android*
+          path: build/enginelib-archives
+          merge-multiple: true
+      - name: Unpack the release editor
+        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      - name: Template route, nothing preinstalled, and its parity with Gradle (S103 AC4, AC7)
+        run: tools/ci/logged.sh android-template 'tools/ci/android_template.sh build/enginelib-archives'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-android-template
+          path: build/android-template/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: android-template
+          status: ${{ job.status }}
+
+  # S103 AC12: tools/fixtures' flat-layout projects and the upgrade fixture export the same Android and Xcode projects
+  # twice in a row, and the same as the newest published nightly's editor exported them (unless an exporter input
+  # changed since that nightly, which it then lists)
+  export-parity:
+    name: Exported Android and Xcode projects unchanged (S103 AC12)
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      JASPER_CI_REPRO: tools/build.sh exec runtime tools/ci/export_parity.sh build/linux/editor-install/bin/jasperengine-editor build/previous-editor/bin/jasperengine-editor <previous nightly's commit>
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      # (the history: which exporter inputs changed since the previous nightly)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 20
+      - uses: ./.github/actions/image
+        with:
+          target: runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-linux-install
+          path: build
+      - name: Unpack this release's editor and the previous nightly's
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+          tools/ci/export_parity.sh fetch-previous "$VERSION" build/previous-editor >> "$GITHUB_OUTPUT"
+      - name: Re-export determinism, and the previous nightly's exports (S103 AC12)
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.commit }}
+        run: >-
+          tools/ci/logged.sh export-parity "tools/build.sh exec runtime tools/ci/export_parity.sh
+          build/linux/editor-install/bin/jasperengine-editor build/previous-editor/bin/jasperengine-editor $PREVIOUS"
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: export-parity
+          status: ${{ job.status }}
+
+  # R17's gate (docs/specs/S102-prebuilt-engine-library.md): the clean nightlies of the archive path in a row, on the
+  # ci-plan-inputs data branch, which a pull request's plan reads (tools/ci/plan_inputs.py enginelib-gate). Every
+  # archive job green and no MCP file linking the archives failing adds one; anything else starts it again; a night
+  # without a release leaves it
+  enginelib-gate:
+    name: Engine library override gate (R17)
+    needs: [decide, release, mcp, prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows,
+            prebuilt-enginelib-macos, enginelib-floors-macos, prebuilt-enginelib-ios, prebuilt-enginelib-web,
+            prebuilt-enginelib-android]
+    if: ${{ always() && !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the ci-plan-inputs data branch only (tools/ci/plan_inputs.py publish)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-report-mcp-*
+          path: build/ci-reports
+          merge-multiple: true
+      - name: Count this nightly
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s\n' "$NEEDS" > build/gate-needs.json
+          python3 tools/ci/plan_inputs.py fetch --out build/ci-inputs
+          python3 tools/ci/plan_inputs.py enginelib-gate --previous build/ci-inputs/enginelib-gate.json --needs build/gate-needs.json \
+              --reports build/ci-reports --jobs "prebuilt-enginelib-linux enginelib-linux-toolchain prebuilt-enginelib-windows
+              prebuilt-enginelib-macos enginelib-floors-macos prebuilt-enginelib-ios prebuilt-enginelib-web prebuilt-enginelib-android" \
+              --run "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --out build/enginelib-gate.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/ci/plan_inputs.py publish --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --set enginelib-gate=build/enginelib-gate.json
+
   # ----------------------------------------------------------------- report ---
   report:
     name: Report failures
-    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune, smoke]
+    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune,
+            prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows, prebuilt-enginelib-macos, enginelib-floors-macos,
+            prebuilt-enginelib-ios, prebuilt-enginelib-web, prebuilt-enginelib-android, android-compile, android-template, export-parity, enginelib-gate, smoke]
     if: ${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

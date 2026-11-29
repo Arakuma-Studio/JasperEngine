@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "EditorFrame.h"
+#include "toolchains/ToolchainInstallTask.h"
 #include "test/TestRun.h"
 #include "terrain/TerrainMapPersistence.h"
 #include "render/SystemRender.h"
@@ -173,7 +174,9 @@ bool EditorFrame::run(EditorFrameState& state){
                                  // Auto Save runs in a frame: an idle editor wakes when a backup is due
                                  project->isAutosaveDue() ||
                                  // and so does a terrain map's write (T1 R29)
-                                 TerrainMapPersistence::get().isDue();
+                                 TerrainMapPersistence::get().isDue() ||
+                                 // a toolchain install's progress, and its licence dialog
+                                 toolchains::ToolchainInstallTask::get().running();
     const bool frameReady = !state.minimized && renderRequested && renderer->beginFrame();
 
     // a profiler frame is one rendered loop of the editor (S15 §6.5); idle loops are not frames
@@ -209,6 +212,7 @@ bool EditorFrame::run(EditorFrameState& state){
     {
         JE_PROFILE_SCOPE("Editor UI");
         app->show();
+        toolchains::ToolchainInstallTask::get().drawModals();
     }
     // the windows are still active: the top-most modal is what MCP sees until the next frame
     EditorModal::endFrame();

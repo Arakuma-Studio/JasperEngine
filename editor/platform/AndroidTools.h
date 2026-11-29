@@ -7,8 +7,8 @@
 // 17+ (java, keytool, jarsigner), the SDK's build-tools 35.0.0+ (aapt2, zipalign, apksigner) and
 // its platform android-<targetSdk>, and for a bundle bundletool 1.17.2 (downloaded once by the build,
 // its sha256 pinned, see PinnedDownload.h).
-// Found through Preferences > External Tools (androidSdk, jdk), then ANDROID_HOME /
-// ANDROID_SDK_ROOT / JAVA_HOME, then PATH. No NDK, CMake or Gradle.
+// Found through Preferences > External Tools (androidSdk, jdk), then the pinned ones the editor installed
+// (editor/toolchains/Toolchains.h, S103 R1), then ANDROID_HOME / ANDROID_SDK_ROOT / JAVA_HOME, then PATH.
 
 #include "platform/ExternalTools.h"
 

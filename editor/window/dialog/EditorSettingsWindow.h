@@ -4,6 +4,7 @@
 #pragma once
 
 #include "players/PlayerRuntimes.h"
+#include "toolchains/Toolchains.h"
 
 #include <map>
 #include <vector>
@@ -108,6 +109,10 @@ namespace jasperengine::editor {
         void drawShippingSettings();
         void drawAsepriteSettings();
         void refreshPlayerRuntimes();
+        void drawToolchainSettings();
+        std::vector<toolchains::Probe> m_toolchainProbes;
+        bool m_toolchainsProbed = false;
+        bool m_toolchainsInstalling = false;
         void drawLoggingSettings();
         void drawDiagnosticsSettings();
         void drawPixelArtSettings();
