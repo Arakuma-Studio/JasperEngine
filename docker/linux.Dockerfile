@@ -144,3 +144,30 @@ RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-ht
 RUN apt-get update && apt-get install -y --no-install-recommends lld \
     && rm -rf /var/lib/apt/lists/* \
     && ld.lld --version
+
+# The pinned Linux toolchain (docs/specs/S102-prebuilt-engine-library.md R18, R20): Clang and lld of one LLVM
+# release with a glibc 2.35 sysroot of Ubuntu 22.04's packages, under /opt/jasper-toolchains/<name>, which
+# every Linux player and Linux C++ game build compiles with (engine/cmake/JasperLinuxClang.cmake). GCC 11
+# stays the default compiler of everything else. From the toolchain's release, checked against the sha256
+# values of tools/toolchains/linux-clang.json (tools/toolchains/test_linux_toolchain.py keeps them equal);
+# the last commands compile, link and run a C++20 program against the sysroot's X11 with nothing else.
+# A layer of its own, after every other one.
+ARG JASPER_LINUX_TOOLCHAIN=linux-x64-clang-23.1.6-r1
+ARG JASPER_LINUX_TOOLCHAIN_RELEASE=https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1
+ARG JASPER_LINUX_TOOLCHAIN_ARCHIVE=linux-x64-clang-23.1.6-r1.tar.zst
+ARG JASPER_LINUX_TOOLCHAIN_SHA256=34fcb8e20d5ccf63c6fef32609f9403d67b47b6379b2be4bba9cf83d156045da
+ARG JASPER_LINUX_SYSROOT_ARCHIVE=linux-x64-sysroot-glibc2.35-r1.tar.zst
+ARG JASPER_LINUX_SYSROOT_SHA256=cd23a0e2cc2aaad257e0f1c2772586cc0ed74aec870d0521bc428993e4759467
+RUN apt-get update && apt-get install -y --no-install-recommends zstd && rm -rf /var/lib/apt/lists/* \
+    && dir="/opt/jasper-toolchains/${JASPER_LINUX_TOOLCHAIN}" && mkdir -p "$dir" \
+    && for pair in "${JASPER_LINUX_TOOLCHAIN_ARCHIVE}=${JASPER_LINUX_TOOLCHAIN_SHA256}" \
+                   "${JASPER_LINUX_SYSROOT_ARCHIVE}=${JASPER_LINUX_SYSROOT_SHA256}"; do \
+           wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q \
+               -O /tmp/toolchain.tar.zst "${JASPER_LINUX_TOOLCHAIN_RELEASE}/${pair%%=*}" \
+           && echo "${pair#*=}  /tmp/toolchain.tar.zst" | sha256sum -c - \
+           && tar --zstd -xf /tmp/toolchain.tar.zst -C "$dir" && rm /tmp/toolchain.tar.zst || exit 1; \
+       done \
+    && grep -q "\"name\": \"${JASPER_LINUX_TOOLCHAIN}\"" "$dir/jasper-toolchain.json" "$dir/sysroot/jasper-sysroot.json" \
+    && printf '#include <X11/Xlib.h>\n#include <string>\nint main() { std::string s = XDisplayName(""); return s.empty(); }\n' > /tmp/probe.cpp \
+    && "$dir/bin/clang++" --sysroot="$dir/sysroot" -fuse-ld=lld -std=c++20 -O2 /tmp/probe.cpp -lX11 -o /tmp/probe \
+    && DISPLAY=:9 /tmp/probe && rm /tmp/probe /tmp/probe.cpp && "$dir/bin/clang++" --version
