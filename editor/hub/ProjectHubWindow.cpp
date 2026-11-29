@@ -234,6 +234,7 @@ void ProjectHubWindow::drawNavigation() {
     for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Projects", Page::Projects}, Item{ICON_FA_PLUS "  New Project", Page::NewProject},
                              Item{ICON_FA_FOLDER "  Open", Page::Open}, Item{ICON_FA_DOWNLOAD "  Import", Page::Import}}) {
         if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight()))) page = item.page;
+        UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
     if (actions.hasProject && actions.hasProject()) {
         ImGui::Separator();
@@ -446,6 +447,7 @@ void ProjectHubWindow::drawNewProject() {
             ImGui::PushID(t.id.c_str());
             ImGui::SetCursorScreenPos(min);
             if (ImGui::InvisibleButton("##card", ImVec2(max.x - min.x, max.y - min.y))) selectedTemplate = t.id;
+            UIProbe::item("hub.card." + t.id);
             const bool hovered = ImGui::IsItemHovered();
             const bool selected = selectedTemplate == t.id;
             drawList->AddRectFilled(min, max, selected ? IM_COL32(60, 70, 110, 255) : (hovered ? IM_COL32(50, 50, 58, 255) : IM_COL32(38, 38, 44, 255)), rounding);

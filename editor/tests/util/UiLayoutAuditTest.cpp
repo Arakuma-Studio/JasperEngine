@@ -100,6 +100,10 @@ TEST(UiLayoutAudit, ACleanLayoutHasNoFindings) {
         static bool on = true;
         ImGui::Checkbox("Enabled", &on);
         textfit::text("A text fitted to a narrow box keeps out of the next widget", 120.0f);
+        // an InvisibleButton's id is no drawn label: a splitter, a colour picker's bar
+        ImGui::InvisibleButton("splitter", ImVec2(4, 100));
+        ImGui::SameLine();
+        ImGui::InvisibleButton("alpha", ImVec2(20, 200));
     });
     EXPECT_TRUE(found.empty()) << describe(found);
 }

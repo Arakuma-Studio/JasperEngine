@@ -128,6 +128,17 @@ namespace {
         std::vector<int> parent(glyphs.size());
         std::iota(parent.begin(), parent.end(), 0);
         std::vector<bool> involved(glyphs.size(), false);
+        // a text drawn twice a pixel apart (the settings pages' bold): each copy's letters touch the
+        // other copy's neighbours too
+        std::vector<bool> twinned(glyphs.size(), false);
+        for (const auto& cell : grid) {
+            const std::vector<int>& in = cell.second;
+            for (size_t a = 0; a < in.size(); a++) {
+                for (size_t b = a + 1; b < in.size(); b++) {
+                    if (glyphShadowOf(glyphs[in[a]], glyphs[in[b]])) twinned[in[a]] = twinned[in[b]] = true;
+                }
+            }
+        }
         for (const auto& cell : grid) {
             const std::vector<int>& in = cell.second;
             for (size_t a = 0; a < in.size(); a++) {
@@ -135,7 +146,7 @@ namespace {
                     const AuditGlyph& ga = glyphs[in[a]];
                     const AuditGlyph& gb = glyphs[in[b]];
                     // neighbours in one text touch through kerning
-                    if (std::abs(ga.sequence - gb.sequence) <= 1 || glyphShadowOf(ga, gb)) continue;
+                    if (std::abs(ga.sequence - gb.sequence) <= 1 || glyphShadowOf(ga, gb) || (twinned[in[a]] && twinned[in[b]])) continue;
                     ImRect both = ga.visible;
                     both.ClipWithFull(gb.visible);
                     if (glyphArea(both) < 0.3f * std::min(glyphArea(ga.visible), glyphArea(gb.visible))) continue;
@@ -240,6 +251,9 @@ void UiLayoutAudit::itemInfo(ImGuiContext& context, unsigned int id, const char*
     if (end == label || *label == '\0') return;
     const ImRect rect = context.LastItemData.Rect;
     if (rect.GetWidth() <= 0.0f || window->SkipItems || !window->ClipRect.Overlaps(rect)) return;
+    // an InvisibleButton reports its id as a label it never draws: a splitter, a colour bar, a
+    // canvas; a drawn label sits on one row of a widget at least a letter wide
+    if (rect.GetHeight() > 2.0f * ImGui::GetFrameHeightWithSpacing() || rect.GetWidth() < ImGui::GetFontSize()) return;
     const float width = ImGui::CalcTextSize(label, end, true).x;
     if (width <= rect.GetWidth() + 1.0f) return;
     audit.labels.push_back({"label", window->Name, std::string(label, end ? (size_t)(end - label) : std::strlen(label)), rect.Min.x, rect.Min.y,
