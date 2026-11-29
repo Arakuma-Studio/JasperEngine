@@ -89,7 +89,9 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // Tags and Layers > Sorting Layers and Graphics > Transparency Sort Mode (S52, S94 F5)
             "sortingLayers", "sortingLayerNextId", "transparencySortMode", "transparencySortAxis",
             // S102 R15: Build Settings > Engine Library (build.engineLibrary)
-            "build"}},
+            "build",
+            // S103 R21: the drop-in native plugins' per-project values
+            "nativePlugins"}},
         {RootKind::Material, {}},
         {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles"}},
     };

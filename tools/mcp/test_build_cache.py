@@ -73,10 +73,10 @@ def main() -> int:
     children = []
     try:
         repo = root / "repo"
-        for d in ("engine", "tools/players", "tools/performance", "tools/ci", "tools/mcp", "docker"):
+        for d in ("engine", "tools/players", "tools/performance", "tools/ci", "tools/mcp", "tools/toolchains", "docker"):
             (repo / d).mkdir(parents=True)
         (repo / "engine" / "a.cpp").write_text("int a;\n")
-        for f in ("tools/ci/check-notices.py", "NOTICE.md", "LICENSE", "docker/linux.Dockerfile"):
+        for f in ("tools/ci/check-notices.py", "NOTICE.md", "LICENSE", "docker/linux.Dockerfile", "tools/toolchains/linux-clang.json"):
             (repo / f).write_text("x\n")
         shutil.copy(HERE / "build_cache.py", repo / "tools/mcp/build_cache.py")
         script = root / "fake_build.sh"

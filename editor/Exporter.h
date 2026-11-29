@@ -235,6 +235,8 @@ namespace jasperengine::editor {
 
     struct ExporterTestAccess;
 
+    namespace NativePluginMerge { struct Effective; }
+
     class Exporter {
         friend struct ExporterTestAccess;
 
@@ -255,6 +257,13 @@ namespace jasperengine::editor {
         std::vector<uint32_t> profileListedScenes;
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
+        bool prepareBuildProfileSettings();
+        // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
+        // the main thread): what the plugin folders contribute, their Gradle modules and config files
+        std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
+        bool prepareNativePlugins();
+        // the platform whose native-plugin errors fail this build ("all" for Export as project)
+        std::string nativePluginsPlatform() const;
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
@@ -810,6 +819,9 @@ namespace jasperengine::editor {
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
+        // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdMob/ads.js",
+        // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones
+        static std::vector<std::string> webNativeFolderFiles(const fs::path& nativeRoot);
         static std::string webNativeScripts(const std::vector<std::string>& scriptUrls, const std::vector<std::string>& files);
         // What emcmake.py adds to a CMake configure: the Emscripten toolchain file, node as the
         // cross-compiling emulator, and on Windows a generator (emscriptenWindowsGeneratorArgs).

@@ -65,11 +65,15 @@ namespace {
     constexpr int SPAN_MAX_HEIGHT = 8191;
     // the largest terrain lattice a bake samples per side
     constexpr int MAX_TERRAIN_SAMPLES = 4097;
-    // tessellation of round colliders
+    // tessellation of round colliders (the rings: 3D spheres and capsules only)
     constexpr int ROUND_SEGMENTS = 16;
+#ifdef JASPERENGINE_PHYSICS_3D
     constexpr int ROUND_RINGS = 8;
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
     // 2D circles become 16-gons (spec R21)
     constexpr int CIRCLE_SIDES = 16;
+#endif
 
     // ---------------------------------------------------------------- geometry helpers
 
@@ -412,7 +416,11 @@ namespace {
     public:
         Collector(Scene* scene, Entity surface, const NavMeshSurfaceComponent& component, NavCollectStats& stats,
                   const NavCollectOptions& options, NavWorldContext& world)
-            : scene(scene), surfaceEntity(surface), surface(component), stats(stats), options(options), worldContext(world) {
+            : scene(scene), surfaceEntity(surface), surface(component), stats(stats), options(options)
+#if JASPERENGINE_TERRAIN_WORLD
+            , worldContext(world)
+#endif
+        {
 #ifdef JASPERENGINE_EDITOR
             renderSystem = scene->getSystem<RenderSystem>().get();
 #endif
@@ -432,7 +440,10 @@ namespace {
         const NavMeshSurfaceComponent& surface;
         NavCollectStats& stats;
         const NavCollectOptions& options;
+#if JASPERENGINE_TERRAIN_WORLD
+        // the Follow region of a Terrain World
         NavWorldContext& worldContext;
+#endif
         // why the collection waits for a Terrain World's tiles
         std::string pendingError;
         // the GameObject the triangles, terrains and volumes added now come from (recordSources)

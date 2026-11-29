@@ -905,6 +905,8 @@ namespace jasperengine::editor{
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
         std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
+        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
+        std::vector<std::string> gradlePlugins;
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
@@ -1174,6 +1176,8 @@ namespace jasperengine::editor{
         // the project's additions to the Apple privacy manifest (iOS and macOS): apple.privacy
         ApplePrivacy::Manifest applePrivacy;
         AndroidProjectSettings androidProjectSettings;
+        // the per-project values of the drop-in native plugins (S103 R21): plugin -> value -> text
+        std::map<std::string, std::map<std::string, std::string>> nativePluginValues;
         CommandHistory projectHistory;
         uint64_t selectionGesture = 1;
         bool selectionGestureHeld = false;
@@ -2394,6 +2398,10 @@ namespace jasperengine::editor{
         void setApplePrivacy(const ApplePrivacy::Manifest& privacy);
         AndroidProjectSettings& getAndroidProjectSettings();
         const AndroidProjectSettings& getAndroidProjectSettings() const;
+        // Project Settings > Native Plugins > <plugin>: the values its plugin.yaml declares
+        // (project.yaml nativePlugins); edit with NativePluginValuesCmd
+        const std::map<std::string, std::map<std::string, std::string>>& getNativePluginValues() const;
+        void setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
