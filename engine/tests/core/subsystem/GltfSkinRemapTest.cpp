@@ -71,11 +71,6 @@ namespace {
     // the strip's nodes: 0 Strip (mesh, skin), 1 Root, 2 Tip; re-exported as 0 Tip, 1 Strip, 2 Root
     const std::vector<int> kMoved = {1, 2, 0};
 
-    struct Loaded {
-        Entity root = NULL_ENTITY;
-        Entity tip = NULL_ENTITY;
-    };
-
     class GltfSkinRemap : public ::testing::Test {
     protected:
         Scene scene;
