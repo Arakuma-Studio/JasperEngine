@@ -1017,7 +1017,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [g](DeviceSettings& d, const Json& v, std::string& e) {
                     std::string text;
                     if (!readString(v, text, e, 16)) return false;
-                    DeviceTier tier;
+                    DeviceTier tier = DeviceTier::Low;
                     if (text == "detect") {
                         d.forcedTier[g].reset();
                     } else if (DeviceNames::tierFromName(text.c_str(), tier)) {

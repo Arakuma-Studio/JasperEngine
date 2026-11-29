@@ -372,7 +372,7 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
         }
         if (auto it = parsed.find("forced_tier"); it != parsed.end() && it->is_object() && it->contains(kDeviceGroupNames[g])){
             const json& value = (*it)[kDeviceGroupNames[g]];
-            DeviceTier tier;
+            DeviceTier tier = DeviceTier::Low;
             if (value.is_null())
                 continue;
             if (!value.is_string() || !DeviceNames::tierFromName(value.get<std::string>().c_str(), tier)){
