@@ -408,13 +408,22 @@ TEST_F(Physics2DWorldSettingsTest, WorldCenterOfMassAndPointVelocity){
     EXPECT_NEAR(atCenter.x, 0.0f, 0.01f);
     EXPECT_NEAR(atCenter.y, 0.0f, 0.01f);
 
-    // the body's origin moves with the spin: Box2D's own point velocity, in points
+    // the body's origin moves with the spin, from Box2D's own values in metres: v + w x (p - c)
     const Vector2 origin = plankBody.getPosition();
     const Vector2 atOrigin = plankBody.getPointVelocity(origin);
-    const b2Vec2 expected = b2Body_GetWorldPointVelocity(component(plank).body, b2Vec2{origin.x / M, origin.y / M});
-    EXPECT_NEAR(atOrigin.x, expected.x * M, 0.05f);
-    EXPECT_NEAR(atOrigin.y, expected.y * M, 0.05f);
+    const b2BodyId id = component(plank).body;
+    const b2Vec2 c = b2Body_GetWorldCenterOfMass(id);
+    const b2Vec2 v = b2Body_GetLinearVelocity(id);
+    const float w = b2Body_GetAngularVelocity(id);
+    const b2Vec2 arm = {origin.x / M - c.x, origin.y / M - c.y};
+    EXPECT_NEAR(atOrigin.x, (v.x - w * arm.y) * M, 0.05f);
+    EXPECT_NEAR(atOrigin.y, (v.y + w * arm.x) * M, 0.05f);
     EXPECT_GT(std::hypot(atOrigin.x, atOrigin.y), 2.0f * M);   // 2 rad/s at 1.1 m from the centre
+    // and it is where the origin goes: its move over the next step (a short arc, 3 % slack)
+    steps(1);
+    const Vector2 moved = (plankBody.getPosition() - origin) / step;
+    EXPECT_NEAR(moved.x, atOrigin.x, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
+    EXPECT_NEAR(moved.y, atOrigin.y, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
 }
 
 }  // namespace Physics2DWorldSettingsTest_cpp
