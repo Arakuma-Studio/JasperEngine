@@ -91,6 +91,19 @@ def edit_expected(insets: tuple, device: tuple) -> list:
     return [left, top, CANVAS[0] - left - right, dh * CANVAS[0] // dw - top - bottom]
 
 
+async def settled_view(ed: Editor, view: dict, aspect: float) -> dict:
+    """The Game view's settings once it renders at the aspect it was given: the edit-mode canvas and
+    safe area follow its render size, which the window takes in a frame it draws (wait for the state)."""
+    for _ in range(60):
+        rw, rh = view["render_size"]
+        if rh and abs(rw / rh - aspect) < 0.01:
+            return view
+        await ed.call("screenshot", view="game", max_width=64)
+        view = await ed.call("configure_game_view")
+    ed.fail(f"the Game view never rendered at aspect {aspect:.3f}: {view['render_size']}")
+    return view
+
+
 def edit_canvas(view: dict) -> list:
     """The whole edit-mode canvas of the Game view's render size, as a safe area without insets."""
     rw, rh = view["render_size"]
@@ -111,6 +124,7 @@ def rect_values(rect) -> list:
 async def test_device_safe_area_play_rotation_and_event(ed: Editor):
     s = await setup(ed)
     view = await ed.call("configure_game_view", device="iphone_13", orientation="portrait")
+    view = await settled_view(ed, view, IPHONE_13["width"] / IPHONE_13["height"])
     ed.check_in("custom", view["devices"])
     near(ed, view["safe_area"], edit_expected(IPHONE_13["portrait"], (IPHONE_13["width"], IPHONE_13["height"])),
          "edit mode: the project canvas laid out as on the phone", 1.5)
@@ -271,7 +285,7 @@ async def test_html_env_is_the_live_inset(ed: Editor):
 async def test_custom_device_and_none(ed: Editor):
     s = await setup(ed)
     # a resolution preset is a size without insets; a device's screen wins over it
-    view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
+    view = await settled_view(ed, await ed.call("configure_game_view", device="none", resolution="1080x2400"), 1080 / 2400)
     near(ed, view["safe_area"], edit_canvas(view), "a resolution preset: no insets", 0.01)
     view = await ed.call("configure_game_view", custom_device={"width": 1000, "height": 2000, "dpi": 420,
                                                               "insets": {"top": 200, "bottom": 100}, "corner_radius": 50})
@@ -322,7 +336,7 @@ async def test_edit_mode_document_lays_out_at_the_game_view_canvas(ed: Editor):
     ent = await ed.call("create_entity", scene=s["scene"], type="ui_document", name="Device")
     await ed.call("set_properties", scene=s["scene"], entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/device.html"}})
     try:
-        view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
+        view = await settled_view(ed, await ed.call("configure_game_view", device="none", resolution="1080x2400"), 1080 / 2400)
         height = edit_canvas(view)[3]
         ed.check(abs(height - 866) <= 2, f"a 1080 x 2400 view: {view['render_size']}")
         r = await ed.call("inspect_ui", scene=s["scene"], entity="Device", selector="#bar", depth=0)
