@@ -58,12 +58,21 @@ namespace jasperengine{
         Chain2D         // a Box2D chain of the centreline on the GameObject's Rigidbody2D (2D)
     };
 
+    // the material slots a Custom profile's points can name (SplineProfilePoint::materialIndex)
+    inline constexpr unsigned int SPLINE_MAX_MATERIALS = 8;
+
     // one point of a Custom profile: x across (positive: right of travel), y up, in units of the
     // half-width for x and world units for y
     struct SplineProfilePoint{
         Vector2 position = Vector2(0.0f, 0.0f);
         bool hard = false;              // a crease: its two faces keep their own normals
         bool grounded = false;          // follows the ground (a wall's base)
+        // its V as given (a texture atlas laid out across the section, e.g. a road's curb columns),
+        // not from the perimeter; < 0: from the perimeter
+        float v = -1.0f;
+        // the material of the face from it to the next point: the Mesh's submesh of that index
+        // (0-7; the Mesh gets that many material slots)
+        int materialIndex = 0;
     };
 
     // Sweeps a profile along the Spline of its GameObject into a mesh with world-metre UVs, or
@@ -103,9 +112,11 @@ namespace jasperengine{
         bool flow = false;
         float flowSpeed = 1.0f;             // 0-1 speed scale written to the vertex colour's blue
 
-        // UVs: U = draped distance x tilesPerMetreU, V = profile perimeter x tilesPerMetreV
+        // UVs: U = draped distance x tilesPerMetreU, V = profile perimeter x tilesPerMetreV (or a
+        // Custom point's own v), then + uvOffset
         float tilesPerMetreU = 1.0f;
         float tilesPerMetreV = 1.0f;
+        Vector2 uvOffset = Vector2(0.0f, 0.0f);
         bool levelCourseV = false;          // walls: V from world height, so courses stay level
 
         SplineCornerStyle corners = SplineCornerStyle::Mitre;

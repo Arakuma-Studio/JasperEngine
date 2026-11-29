@@ -228,6 +228,56 @@ TEST(SplineStripBuilderTests, AdjacentStationsShareTheirVerticesSoThereIsNoSeamT
     expectWellFormed(mesh, "ribbon");
 }
 
+// #408: a Custom point's own V (an atlas column across the section) is taken as given, each face
+// carries its first point's material, and the UV offset moves every vertex after the tiling
+TEST(SplineStripBuilderTests, CustomPointsCarryTheirVAndMaterial){
+    std::vector<SplineProfilePoint> points(3);
+    const float vs[3] = {0.1f, 0.5f, 0.9f};
+    for (int i = 0; i < 3; i++){
+        points[i].position = Vector2(-1.0f + (float)i, 0.0f);
+        points[i].v = vs[i];
+    }
+    points[1].material = 2;
+    const SplineProfile profile = buildCustomProfile(points, false);
+    const std::vector<SplineStation> stations = stripDrapedStations([](float, float){ return 0.0f; }, 0.0f, 8.0f, 9, 1.0f);
+    SplineStripParams params;
+    params.tilesPerMetreV = 3.0f;
+    const SplineStripMesh mesh = buildSplineStrip(profile, stations, params);
+    ASSERT_TRUE(mesh.isValid());
+    ASSERT_EQ(mesh.ringVertexCount, 3u);
+    for (uint32_t r = 0; r < mesh.ringCount; r++){
+        for (uint32_t j = 0; j < 3u; j++)
+            EXPECT_FLOAT_EQ(mesh.vertices[r * 3u + j].uv.y, vs[j]) << "ring " << r << " point " << j << ": V is the perimeter's";
+    }
+    ASSERT_EQ(mesh.materials.size() * 3u, mesh.indices.size());
+    // a triangle of point 0's face (on point 0's side of the centreline) takes its material, of
+    // the other face point 1's
+    const bool pointZeroLeft = mesh.vertices[0].position.x < 0.0f;
+    for (size_t t = 0; t < mesh.materials.size(); t++){
+        const float x = (mesh.vertices[mesh.indices[t * 3]].position.x + mesh.vertices[mesh.indices[t * 3 + 1]].position.x +
+                         mesh.vertices[mesh.indices[t * 3 + 2]].position.x) / 3.0f;
+        EXPECT_EQ(mesh.materials[t], ((x < 0.0f) == pointZeroLeft) ? 0u : 2u) << "triangle " << t;
+    }
+
+    params.uvOffsetU = 0.25f;
+    params.uvOffsetV = -0.5f;
+    const SplineStripMesh offset = buildSplineStrip(profile, stations, params);
+    ASSERT_EQ(offset.vertices.size(), mesh.vertices.size());
+    for (size_t i = 0; i < mesh.vertices.size(); i++){
+        EXPECT_FLOAT_EQ(offset.vertices[i].uv.x, mesh.vertices[i].uv.x + 0.25f);
+        EXPECT_FLOAT_EQ(offset.vertices[i].uv.y, mesh.vertices[i].uv.y - 0.5f);
+    }
+
+    // a profile naming no material and no V: no materials kept, V from the perimeter
+    for (SplineProfilePoint& p : points){
+        p.material = 0;
+        p.v = -1.0f;
+    }
+    const SplineStripMesh plain = buildSplineStrip(buildCustomProfile(points, false), stations, SplineStripParams());
+    EXPECT_TRUE(plain.materials.empty());
+    EXPECT_FLOAT_EQ(plain.vertices[2].uv.y, 2.0f);
+}
+
 TEST(SplineStripBuilderTests, AFlatRibbonOnLevelGroundFacesTheSky){
     const SplineProfile profile = flatRibbon(3.0f);
     const auto stations = stripStraightStations(5u, 2.0f, 1.5f);

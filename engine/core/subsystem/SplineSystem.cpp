@@ -109,6 +109,11 @@ namespace{
         h.f(s.faceTurnLeft); h.f(s.faceTurnRight); h.f(s.topArcAllowance);
     }
 
+    // a Custom point's material slot, within the Mesh's submeshes a chunk may have
+    uint32_t splineMaterialIndex(const SplineProfilePoint& p){
+        return static_cast<uint32_t>(std::clamp(p.materialIndex, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1));
+    }
+
     uint64_t hashExtrude(const SplineExtrudeComponent& c){
         Hasher h;
         h.u(c.enabled); h.e(c.shape); h.e(c.widthSource); h.f(c.width);
@@ -116,11 +121,11 @@ namespace{
         h.f(c.thickness); h.f(c.height); h.e(c.grade); h.f(c.stepHeight); h.u(c.tubeSides);
         h.u(c.customProfile.size());
         for (const SplineProfilePoint& p : c.customProfile){
-            h.f(p.position.x); h.f(p.position.y); h.u(p.hard); h.u(p.grounded);
+            h.f(p.position.x); h.f(p.position.y); h.u(p.hard); h.u(p.grounded); h.f(p.v); h.u(splineMaterialIndex(p));
         }
         h.u(c.customClosed);
         h.f(c.maxHalfWidth); h.f(c.waterEdgeDrop); h.u(c.seaLevelFloor); h.f(c.seaLevel); h.u(c.flow); h.f(c.flowSpeed);
-        h.f(c.tilesPerMetreU); h.f(c.tilesPerMetreV); h.u(c.levelCourseV);
+        h.f(c.tilesPerMetreU); h.f(c.tilesPerMetreV); h.f(c.uvOffset.x); h.f(c.uvOffset.y); h.u(c.levelCourseV);
         h.e(c.corners); h.u(c.endCaps); h.f(c.endTaper); h.f(c.lateralOffset); h.f(c.verticalOffset);
         h.e(c.conform); h.f(c.slopeBlend); h.f(c.stationSpacing); h.e(c.collision);
         return h.value;
@@ -199,6 +204,8 @@ namespace{
                 point.position = p.position;
                 point.hard = p.hard ? 1 : 0;
                 point.grounded = p.grounded ? 1 : 0;
+                point.v = std::isfinite(p.v) ? p.v : -1.0f;
+                point.material = static_cast<uint8_t>(splineMaterialIndex(p));
                 points.push_back(point);
             }
             return spline::buildCustomProfile(points, extrude.customClosed);
@@ -253,6 +260,8 @@ namespace{
     struct ChunkMesh{
         std::vector<spline::SplineVertex> vertices;
         std::vector<uint32_t> indices;
+        // per triangle (SplineStripMesh::materials), empty: all the first
+        std::vector<uint8_t> materials;
         AABB bounds;
         Vector3 origin;
     };
@@ -266,8 +275,19 @@ namespace{
     }
 
     void writeMesh(MeshComponent& mesh, const ChunkMesh& chunk){
-        mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
-        mesh.numSubmeshes = 1;
+        // a submesh per material its triangles name (SplineProfilePoint::materialIndex): their
+        // indices grouped by material, each submesh a range of them
+        unsigned int submeshes = 1;
+        const bool tagged = !chunk.materials.empty() && chunk.materials.size() * 3u == chunk.indices.size();
+        if (tagged){
+            for (uint8_t material : chunk.materials)
+                submeshes = std::max(submeshes, static_cast<unsigned int>(material) + 1u);
+        }
+        for (unsigned int s = 0; s < submeshes; s++){
+            mesh.submeshes[s].primitiveType = PrimitiveType::TRIANGLES;
+            mesh.submeshes[s].attributes.erase(AttributeType::INDEX);
+        }
+        mesh.numSubmeshes = submeshes;
 
         mesh.buffer.clear();
         mesh.buffer.addAttribute(AttributeType::POSITION, 3);
@@ -288,9 +308,29 @@ namespace{
             mesh.buffer.addVector4(color, v.color);
         }
 
-        std::vector<uint16_t> indices(chunk.indices.size());
-        for (size_t i = 0; i < chunk.indices.size(); i++){
-            indices[i] = static_cast<uint16_t>(chunk.indices[i]);
+        std::vector<uint16_t> indices;
+        indices.reserve(chunk.indices.size());
+        if (submeshes == 1){
+            for (uint32_t index : chunk.indices)
+                indices.push_back(static_cast<uint16_t>(index));
+        }else{
+            for (unsigned int s = 0; s < submeshes; s++){
+                const size_t first = indices.size();
+                for (size_t t = 0; t < chunk.materials.size(); t++){
+                    if (chunk.materials[t] != s)
+                        continue;
+                    for (size_t k = 0; k < 3; k++)
+                        indices.push_back(static_cast<uint16_t>(chunk.indices[t * 3 + k]));
+                }
+                Attribute range;
+                range.setBufferName("indices");
+                range.setDataType(AttributeDataType::UNSIGNED_SHORT);
+                range.setElements(1);
+                range.setCount(static_cast<unsigned int>(indices.size() - first));
+                range.setOffset(first * sizeof(uint16_t));
+                range.setNormalized(false);
+                mesh.submeshes[s].attributes[AttributeType::INDEX] = range;
+            }
         }
         mesh.indices.clear();
         mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), static_cast<unsigned int>(indices.size()),
@@ -309,10 +349,22 @@ namespace{
         }
     }
 
+    // the materials of the owner's submeshes (the chunks' material slots)
+    std::vector<Material> ownerMaterials(const MeshComponent& owner){
+        std::vector<Material> materials;
+        for (unsigned int s = 0; s < std::max(owner.numSubmeshes, 1u); s++)
+            materials.push_back(owner.submeshes[s].material);
+        return materials;
+    }
+
     // the owner's Mesh as the chunks' template: material, shadows and lighting
     void copyMeshLook(const MeshComponent& owner, MeshComponent& chunk){
-        chunk.submeshes[0].material = owner.submeshes[0].material;
-        chunk.submeshes[0].faceCulling = owner.submeshes[0].faceCulling;
+        // submesh s takes the owner's submesh s (its last when it has fewer)
+        for (unsigned int s = 0; s < chunk.numSubmeshes; s++){
+            const unsigned int from = std::min(s, owner.numSubmeshes > 0 ? owner.numSubmeshes - 1u : 0u);
+            chunk.submeshes[s].material = owner.submeshes[from].material;
+            chunk.submeshes[s].faceCulling = owner.submeshes[from].faceCulling;
+        }
         chunk.castShadows = owner.castShadows;
         chunk.receiveShadows = owner.receiveShadows;
         chunk.receiveLights = owner.receiveLights;
@@ -420,6 +472,7 @@ struct SplineSystem::BuildJob{
             spline::buildSplineStripChunk(profile, stations, ranges[i], params, strip);
             mesh.vertices = std::move(strip.vertices);
             mesh.indices = std::move(strip.indices);
+            mesh.materials = std::move(strip.materials);
             finishChunkMesh(mesh, strip.bounds);
         }else if (kind == Kind::Water){
             spline::SplineFillMesh fill = spline::buildSplineFillMesh(field, ground, stations, fillRanges[i], fillParams);
@@ -512,7 +565,8 @@ struct SplineSystem::Resolve{
     std::vector<SplineWarning> extrudeWarnings;
     std::vector<SplineWarning> stationWarnings;
     SplineBuildStats extrudeStats;
-    Material material;
+    // the owner's submesh materials the chunks were given
+    std::vector<Material> materials;
     bool materialSynced = false;
 
     std::vector<PoolModel> pools;
@@ -856,9 +910,20 @@ void SplineSystem::updateConsumers(Entity entity, SplineComponent& spline, Trans
     }
 
     if (wantsExtrude){
-        // the Mesh is the chunks' template: one submesh holds their material (the Inspector's)
-        if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity); mesh && mesh->numSubmeshes == 0){
-            mesh->numSubmeshes = 1;
+        // the Mesh is the chunks' template: a submesh per material slot holds their materials (the
+        // Inspector's): one, or as many as a Custom profile's points name
+        if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)){
+            unsigned int slots = 1;
+            if (const SplineExtrudeComponent* extrude = scene->findComponent<SplineExtrudeComponent>(entity);
+                    extrude && extrude->shape == SplineExtrudeShape::Custom){
+                for (const SplineProfilePoint& p : extrude->customProfile)
+                    slots = std::max(slots, splineMaterialIndex(p) + 1u);
+            }
+            if (mesh->numSubmeshes < slots){
+                // (indexing makes the slots: the stable array grows on it)
+                mesh->submeshes[slots - 1u].primitiveType = PrimitiveType::TRIANGLES;
+                mesh->numSubmeshes = slots;
+            }
         }
         syncChunkMaterials(entity, resolve);
     }
@@ -1284,6 +1349,8 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
                       : spline::SplineProfileScale::LateralOnly;
     params.tilesPerMetreU = extrude.tilesPerMetreU;
     params.tilesPerMetreV = extrude.tilesPerMetreV;
+    params.uvOffsetU = extrude.uvOffset.x;
+    params.uvOffsetV = extrude.uvOffset.y;
     params.uOriginMetres = 0.0f;
     if (closed){
         const spline::SplineStation& last = stations.back();
@@ -1458,7 +1525,7 @@ void SplineSystem::applyExtrudeChunks(Entity entity, Resolve& resolve, BuildJob&
     resolve.extrudeWarnings = job.warnings;
     resolve.materialSynced = true;
     if (const MeshComponent* owner = scene->findComponent<MeshComponent>(entity)){
-        resolve.material = owner->submeshes[0].material;
+        resolve.materials = ownerMaterials(*owner);
     }
 
     // the water surface query
@@ -1481,7 +1548,7 @@ void SplineSystem::syncChunkMaterials(Entity entity, Resolve& resolve){
     if (!owner || resolve.extrudeChunks.empty()){
         return;
     }
-    if (resolve.materialSynced && owner->submeshes[0].material == resolve.material){
+    if (resolve.materialSynced && ownerMaterials(*owner) == resolve.materials){
         bool same = true;
         const MeshComponent& first = scene->getComponent<MeshComponent>(resolve.extrudeChunks.front().entity);
         same = first.castShadows == owner->castShadows && first.receiveShadows == owner->receiveShadows &&
@@ -1491,7 +1558,7 @@ void SplineSystem::syncChunkMaterials(Entity entity, Resolve& resolve){
             return;
         }
     }
-    resolve.material = owner->submeshes[0].material;
+    resolve.materials = ownerMaterials(*owner);
     resolve.materialSynced = true;
     for (const ExtrudeChunk& chunk : resolve.extrudeChunks){
         MeshComponent& mesh = scene->getComponent<MeshComponent>(chunk.entity);

@@ -218,6 +218,7 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .addProperty("flowSpeed", &SplineExtrude::getFlowSpeed, &SplineExtrude::setFlowSpeed)
         .addProperty("tilesPerMetreU", &SplineExtrude::getTilesPerMetreU, &SplineExtrude::setTilesPerMetreU)
         .addProperty("tilesPerMetreV", &SplineExtrude::getTilesPerMetreV, &SplineExtrude::setTilesPerMetreV)
+        .addProperty("uvOffset", &SplineExtrude::getUVOffset, &SplineExtrude::setUVOffset)
         .addProperty("levelCourseV", &SplineExtrude::isLevelCourseV, &SplineExtrude::setLevelCourseV)
         .addProperty("corners", &SplineExtrude::getCorners, &SplineExtrude::setCorners)
         .addProperty("endCaps", &SplineExtrude::isEndCaps, &SplineExtrude::setEndCaps)
