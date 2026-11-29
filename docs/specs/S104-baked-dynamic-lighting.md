@@ -1120,3 +1120,9 @@ Each milestone is one PR that leaves `main` shippable.
 - **`LightBakeState::OVERFLOW` is `OVERFLOWED` in C++** (`engine/core/lighting/LightingTypes.h`):
   `OVERFLOW` is a macro of MSVC's `<math.h>`. Tools report it as `overflow`, and Lua keeps
   `LightBakeState.OVERFLOW`.
+- **AC2's tests that need a device are in `LightEffectsGpu`** (`engine/tests/core/lighting/LightEffectsGpuTest.cpp`):
+  docs/testing.md names a GPU suite `*Gpu`. `LightEffectsGpu.MultipliesResolvedIntensity` draws
+  the multiplier against a halved intensity in lumens, the goldens are
+  `LightEffectsGpu.StrobeOnAndOffGoldens`, and `LightEffectsGpu.DoesNotRedrawStaticShadowCache`
+  counts shadow passes; `LightEffectsCore.*` keeps the CPU checks (`.DoesNotRedrawStaticShadowCache`
+  there checks the flags and revision the shadow cache keys on).
