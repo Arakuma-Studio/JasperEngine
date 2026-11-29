@@ -9,6 +9,7 @@
 #include "SceneWindow.h"
 #include "scenetool/SceneTool.h"
 #include "tilemap/CreateTilemap.h"
+#include "tilemap/LevelFrames.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -3604,6 +3605,8 @@ void editor::SceneWindow::show() {
                     drawNavigationHud(sceneProject, canvasMin, canvasAvail);
                     drawDrawModeOverlays(sceneProject, canvasMin, ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y));
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
+                    // S104 R92, R116: the Level frames and thumbnails (editor/tilemap/LevelFrames.h)
+                    levelframes::LevelFrames::get().draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // an item over the image again, after the panel's widgets: the drop targets
                     // below (BeginDragDropTarget) take the last item, and an empty one a line
                     // lower would make them unreachable and give the canvas a scrollbar (which
@@ -3718,6 +3721,11 @@ void editor::SceneWindow::show() {
                         suppressLeftMouseUntilRelease[sceneProject.id] = true;
                     }
                     if (viewController->handleInput(sceneProject, pointerX, pointerY, viewHovered, viewFocused) && pressed) {
+                        suppressLeftMouseUntilRelease[sceneProject.id] = true;
+                    }
+                    // S104 R116: a press on a Level frame, its handles or its "+" marks (editor/tilemap/LevelFrames.h)
+                    if (levelframes::LevelFrames::get().input(project, sceneProject, pointerX, pointerY, viewHovered, canvasEngineScale(sceneProject.id),
+                                                              suppressLeftMouseUntilRelease[sceneProject.id]) && pressed) {
                         suppressLeftMouseUntilRelease[sceneProject.id] = true;
                     }
                 }

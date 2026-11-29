@@ -2,7 +2,9 @@
 R83, R84, AC10; editor/mcp/tools/TilemapGridTools.cpp): create each layout; paint ASCII; a terrain
 lake read back through include_terrain and a stable image; region; missing_tiles; every typed
 error with its fix; rollback on a failing later op; preview writes nothing and adds no undo step;
-the same operation gives the same cells as the brush rules.
+the same operation gives the same cells as the brush rules. S104 (R65, R119, R121, R124, R129; AC22's
+Levels): add_level at a place and beside a Level, move_level, resize_level, the Level World's
+overview and its stable image, unknown_level, level_overlap as a warning and with strict, rollback.
 """
 
 from __future__ import annotations
@@ -506,3 +508,137 @@ async def test_convert_after_a_draw_keeps_negative_positions(ed: Editor):
     cells = await ed.call("get_tilemap", scene=sid, entity=entity, include_tiles=True)
     got = sorted((c[0], c[1], c[2]) for c in cells["cells"])
     ed.check_eq(got, [(-2, -1, 1), (0, 0, 0)], "the cells of the stored positions")
+
+
+# ---------------------------------------------------------------- S104 Levels (R65, R119, R121, R124, R129; AC22)
+
+async def level_world(ed: Editor, sid: int, name: str, layout: str = "free") -> int:
+    made = await ed.call("create_entity", scene=sid, type="empty", name=name)
+    world = made["entity"]["id"]
+    await ed.call("add_component", scene=sid, entity=world, component="levelworld")
+    if layout != "free":
+        await ed.call("set_properties", scene=sid, entity=world, values={"levelworld": {"layout": layout}})
+    return world
+
+
+def level_named(result: dict, name: str) -> dict:
+    for level in result["levels"]:
+        if level["name"] == name:
+            return level
+    raise AssertionError(f"no Level {name!r} in {[level['name'] for level in result['levels']]}")
+
+
+async def test_level_ops_add_move_resize_and_the_overview(ed: Editor):
+    sid = await scene(ed, "Levels")
+    world = await level_world(ed, sid, "World")
+    before = await undo_count(ed, sid)
+    # sizes in cells of a given cell size, then in world units; one at a place, one beside it
+    made = await ed.call("edit_tilemap", scene=sid, entity=world,
+                         ops=[{"op": "add_level", "name": "Hall", "size": [80, 44], "cell_size": [0.5, 0.5], "at": [0, 0]},
+                              {"op": "add_level", "name": "Kitchen", "size": [40, 22], "beside": {"level": "Hall", "side": "e"}}])
+    ed.check_eq(await undo_count(ed, sid), before + 1, "the call is one undo step")
+    ed.check_eq(level_named(made, "Hall")["rect"], [0, 0, 40, 22], "80 x 44 cells of half a unit")
+    ed.check_eq(level_named(made, "Kitchen")["rect"], [40, 0, 40, 22], "east of Hall")
+    ed.check(level_named(made, "Kitchen").get("created"), f"created: {made}")
+    ed.check("create" in made.get("next", ""), f"next names how to give it content: {made.get('next')}")
+    ed.check_eq(made["warnings"], [], "no overlap")
+
+    overview = await ed.call("get_tilemap", scene=sid, entity=world)
+    ed.check_eq(overview["kind"], "levels", "a Level World answers with the overview")
+    ed.check_eq(overview["world"]["layout"], "free", "its layout")
+    ed.check_eq([level["name"] for level in overview["levels"]], ["Hall", "Kitchen"], "its Levels in sibling order")
+    hall = level_named(overview, "Hall")
+    ed.check_eq(hall["neighbours"], [{"level": "Kitchen", "side": "e", "span": [0, 22]}], "Hall's neighbour with its span")
+    ed.check_eq((hall["depth"], hall["layers"], hall["objects"]), (0, 0, 0), "an empty Level")
+
+    # content: a Grid under Hall, then the counts and the image
+    await ed.call("edit_tilemap", scene=sid, create={"name": "Hall Grid", "parent": "Hall"}, tileset=TILESET,
+                  ops=[{"op": "set", "cells": [[0, 0, 1], [1, 0, 2]]}])
+    hall = level_named(await ed.call("get_tilemap", scene=sid, entity=world), "Hall")
+    ed.check_eq((hall["grids"], hall["layers"]), (1, 1), f"Hall holds a Grid and a layer: {hall}")
+    first = await ed.call_raw("get_tilemap", {"scene": sid, "entity": world, "image": True}, timeout=60)
+    second = await ed.call_raw("get_tilemap", {"scene": sid, "entity": world, "image": True}, timeout=60)
+    ed.check(first.images and second.images, "an overview image each")
+    ed.check_eq(hashlib.sha256(first.images[0][0]).hexdigest(), hashlib.sha256(second.images[0][0]).hexdigest(), "the same image bytes (R129)")
+    info = first.structured["image"]
+    width, height, _ = pngdiff.decode(first.images[0][0])
+    ed.check_eq((width, height), (info["width"], info["height"]), "the image's reported size")
+    ed.check_eq(width, round(80 * info["pixels_per_unit"]), f"both Levels across, one pixel per cell: {info}")
+
+    # move_level by an offset, resize_level in place: the span follows
+    moved = await ed.call("edit_tilemap", scene=sid, ops=[{"op": "move_level", "level": "Kitchen", "by": [0, 10]}])
+    ed.check_eq(level_named(moved, "Kitchen")["rect"], [40, 10, 40, 22], "moved up 10")
+    resized = await ed.call("edit_tilemap", scene=sid, entity="Hall", ops=[{"op": "resize_level", "size": [40, 40]}])
+    ed.check_eq(level_named(resized, "Hall")["rect"], [0, 0, 40, 40], "the call's entity is the Level")
+    hall = level_named(await ed.call("get_tilemap", scene=sid, entity="Hall"), "Hall")
+    ed.check_eq(hall["neighbours"], [{"level": "Kitchen", "side": "e", "span": [10, 32]}], "a Level answers for itself, the span moved")
+    ed.check_eq(hall["layers"], 1, "a resize never touches what the Level holds")
+    await ed.call("undo", scene=sid)
+    hall = level_named(await ed.call("get_tilemap", scene=sid, entity=world), "Hall")
+    ed.check_eq(hall["rect"], [0, 0, 40, 22], "one undo takes the resize back")
+
+    # a Level works alone: at the scene's root, no World, no neighbours
+    alone = await ed.call("edit_tilemap", scene=sid, ops=[{"op": "add_level", "name": "Attic", "size": [10, 10], "at": [500, 500]}])
+    ed.check_eq(level_named(alone, "Attic")["rect"], [500, 500, 10, 10], "at the root")
+    read = await ed.call("get_tilemap", scene=sid, entity="Attic")
+    ed.check(read["world"] is None and level_named(read, "Attic")["neighbours"] == [], f"alone: {read}")
+
+
+async def test_level_ops_in_a_linear_world(ed: Editor):
+    sid = await scene(ed, "LinearLevels")
+    world = await level_world(ed, sid, "Row", "horizontal")
+    made = await ed.call("edit_tilemap", scene=sid, entity=world,
+                         ops=[{"op": "add_level", "name": "A", "size": [30, 20]}, {"op": "add_level", "name": "B", "size": [10, 20]},
+                              {"op": "add_level", "name": "C", "size": [20, 20], "beside": {"level": "A", "side": "e"}}])
+    read = await ed.call("get_tilemap", scene=sid, entity=world)
+    ed.check_eq([(level["name"], level["rect"][0]) for level in read["levels"]], [("A", 0), ("C", 30), ("B", 50)],
+                f"appended, then C right after A with B laid out after it: {made}")
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "ops": [{"op": "add_level", "size": [5, 5], "beside": {"level": "A", "side": "n"}}]})
+    ed.check_eq(error["kind"], "invalid_value", f"a Horizontal World takes e and w only: {error}")
+    ed.check("e or w" in error["message"], f"it says which: {error}")
+    reordered = await ed.call("edit_tilemap", scene=sid, ops=[{"op": "move_level", "level": "A", "at": [60, 0]}])
+    read = await ed.call("get_tilemap", scene=sid, entity=world)
+    ed.check_eq([level["name"] for level in read["levels"]], ["C", "B", "A"], f"dropped past the others: reordered ({reordered})")
+
+
+async def test_level_errors_overlap_rollback_and_preview(ed: Editor):
+    sid = await scene(ed, "LevelErrors")
+    world = await level_world(ed, sid, "W")
+    await ed.call("edit_tilemap", scene=sid, entity=world, ops=[{"op": "add_level", "name": "Room", "size": [40, 22], "at": [0, 0]}])
+    count = await undo_count(ed, sid)
+
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "ops": [{"op": "move_level", "level": "Nope", "by": [1, 0]}]})
+    ed.check_eq(error["kind"], "unknown_level", f"unknown_level: {error}")
+    ed.check("Room" in error["fix"], f"the fix lists the Levels: {error['fix']}")
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "ops": [{"op": "add_level", "size": [4, 4], "beside": {"level": "W", "side": "e"}}]})
+    ed.check_eq(error["kind"], "unknown_level", f"a Level World is no Level to stand beside: {error}")
+
+    # an overlap: a warning, or with strict the op's failure
+    warned = await ed.call("edit_tilemap", scene=sid, entity=world, ops=[{"op": "add_level", "name": "Over", "size": [40, 22], "at": [10, 0]}])
+    ed.check(any(w.startswith("level_overlap") for w in warned["warnings"]), f"level_overlap as a warning: {warned['warnings']}")
+    ed.check_eq(level_named(warned, "Over")["rect"], [10, 0, 40, 22], "made all the same")
+    await ed.call("undo", scene=sid)
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "entity": world,
+                                                 "ops": [{"op": "add_level", "name": "Over", "size": [40, 22], "at": [10, 0], "strict": True}]})
+    ed.check_eq(error["kind"], "level_overlap", f"level_overlap with strict: {error}")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Over"))["count"], 0, "strict wrote nothing")
+
+    # a failing later op rolls the earlier ones back
+    await ed.check_error("edit_tilemap", scene=sid, entity=world, contains="unknown_level",
+                         ops=[{"op": "add_level", "name": "Kept", "size": [5, 5], "at": [100, 0]}, {"op": "resize_level", "level": "Ghost", "size": [1, 1]}])
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Kept"))["count"], 0, "the first op was rolled back")
+    ed.check_eq(await undo_count(ed, sid), count, "and no undo entry")
+
+    # preview: the result, nothing written
+    shown = await ed.call("edit_tilemap", scene=sid, entity=world, preview=True,
+                          ops=[{"op": "add_level", "name": "Maybe", "size": [40, 22], "beside": {"level": "Room", "side": "n"}}])
+    ed.check(shown["preview"] and level_named(shown, "Maybe")["rect"] == [0, 22, 40, 22], f"the preview's result: {shown}")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Maybe"))["count"], 0, "no GameObject")
+    ed.check_eq(await undo_count(ed, sid), count, "no undo entry")
+
+    # the Level ops run alone, and take none of a Grid's arguments
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "entity": world,
+                                                 "ops": [{"op": "add_level", "size": [5, 5], "at": [0, 50]}, {"op": "set", "cells": [[0, 0, 0]]}]})
+    ed.check_eq(error["kind"], "invalid_value", f"mixed ops: {error}")
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "ops": [{"op": "add_level", "size": [5, 5]}], "entity": world})
+    ed.check("at" in error["fix"], f"a Free World needs at or beside: {error}")

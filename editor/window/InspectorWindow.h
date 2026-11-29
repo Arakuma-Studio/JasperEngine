@@ -1048,6 +1048,9 @@ namespace jasperengine::editor{
         void drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawTilemapConvertSection(SceneProject* sceneProject, Entity entity);
         void drawTerrainComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // S104 Levels (InspectorLevels.cpp): the reflected rows, then the neighbours and Create Level
+        void drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // T6 R65 (InspectorVoxels.cpp)
         void drawVoxelVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // V1 R100 (vertexcolor/VertexColorInspector.cpp): the component, and the Paint Vertex Colors
