@@ -391,12 +391,12 @@ TEST(CompatAnimationNative, KeyframePercentTranslationsFollowTheBox){
 }
 
 // #276: keyframe selectors merge only when they name the same time. Within 0.01% they merged, so a hard switch written as
-// "hold to 19.99%, jump at 20%" became one keyframe at 19.99% and a fade over the whole first segment.
+// "hold to 39.99%, jump at 40%" became one keyframe at 39.99% and a fade over the whole first segment.
 TEST(CompatAnimationNative, NearbyKeyframesStayApart){
-    const Rewritten out = rewrite(".f { animation: frame 1s linear; }\n@keyframes frame { 0%, 19.99% { opacity: 1; } 20%, 100% { opacity: 0; } }",
+    const Rewritten out = rewrite(".f { animation: frame 1s linear; }\n@keyframes frame { 0%, 39.99% { opacity: 1; } 40%, 100% { opacity: 0; } }",
                                   ForkFeatures::present());
-    EXPECT_TRUE(out.has("19.99%")) << out.rcss;
-    EXPECT_TRUE(out.has("20%")) << out.rcss;
+    EXPECT_TRUE(out.has("39.99%")) << out.rcss;
+    EXPECT_TRUE(out.has("40%")) << out.rcss;
 
     ASSERT_TRUE(HtmlUI::acquire());
     {
@@ -406,15 +406,15 @@ TEST(CompatAnimationNative, NearbyKeyframesStayApart){
             "<rml><head><style>"
             "body { display: block; width: 400px; height: 300px; margin: 0; }"
             "#frame { display: block; width: 50px; height: 50px; animation: frame 1s linear; }"
-            "@keyframes frame { 0%, 19.99% { opacity: 1; } 20%, 100% { opacity: 0; } }"
+            "@keyframes frame { 0%, 39.99% { opacity: 1; } 40%, 100% { opacity: 0; } }"
             "</style></head><body><div id='frame'/></body></rml>"));
         Rml::Element* frame = scope.byId("frame");
         ASSERT_NE(frame, nullptr);
         scope.frame(0.0);
-        scope.frame(0.15);
-        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 1.0f) << "held until 19.99%";
-        scope.frame(0.25);
-        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 0.0f) << "switched at 20%";
+        scope.frame(0.3);
+        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 1.0f) << "held until 39.99%";
+        scope.frame(0.5);
+        EXPECT_FLOAT_EQ(frame->GetComputedValues().opacity(), 0.0f) << "switched at 40%";
     }
     HtmlUI::release();
 }

@@ -503,7 +503,7 @@ bool StyleSheetParser::ParseKeyframeBlock(KeyframesMap& keyframes_map, const Str
 	Keyframes& keyframes = keyframes_map[identifier];
 
 	// Fork (#276): only selectors naming the same time merge ('to' and '100%' may differ by a rounding step). 6.3 merged
-	// selectors within 0.01%, so a hard switch written as '19.99%' then '20%' became one keyframe and a fade over the
+	// selectors within 0.01%, so a hard switch written as '39.99%' then '40%' became one keyframe and a fade over the
 	// whole segment; compat writes offsets with four decimals of a percent (1e-6), well above this tolerance.
 	for (float selector : rule_values)
 	{
