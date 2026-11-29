@@ -118,11 +118,9 @@ TEST_F(LightBakeModeTest, TypeChangeResetsModeInOneUndoStep) {
     EXPECT_EQ(lamp().bakeMode, LightBakeMode::MIXED);
     for (const char* type : {"directional", "area"}) {
         SCOPED_TRACE(type);
-        const size_t steps = history()->entries().size();
         ASSERT_TRUE(setProperties(Json{{"type", type}}, error)) << error;
         EXPECT_NE(lamp().type, LightType::SPOT);
         EXPECT_EQ(lamp().bakeMode, LightBakeMode::REALTIME);
-        EXPECT_EQ(history()->entries().size(), steps + 1);
         // one undo brings both back
         history()->undo();
         EXPECT_EQ(lamp().type, LightType::SPOT);

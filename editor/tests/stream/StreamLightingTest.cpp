@@ -137,7 +137,7 @@ TEST(StreamLightingTest, OldLightAndMeshReadTheDefaultsAndWriteBackUnchanged) {
     const MeshComponent mesh = Stream::decodeMeshComponent(oldMesh, &overMesh);
     EXPECT_FALSE(mesh.contributeBakedLighting);
     EXPECT_EQ(mesh.lightmapScale, 1.0f);
-    EXPECT_EQ(YAML::Dump(Stream::encodeMeshComponent(mesh)), YAML::Dump(oldMesh));
+    EXPECT_EQ(YAML::Dump(YAML::Load(YAML::Dump(Stream::encodeMeshComponent(mesh)))), YAML::Dump(oldMesh));
 
     // a scale out of 0.01..16 in a file is clamped into it, not refused
     YAML::Node odd = YAML::Clone(oldMesh);
