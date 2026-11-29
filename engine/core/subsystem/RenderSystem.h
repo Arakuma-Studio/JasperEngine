@@ -3788,6 +3788,17 @@ namespace jasperengine{
 		float overlayCanvasWidth = 0.0f;
 		float overlayCanvasHeight = 0.0f;
 		void documentsCanvas(const CameraComponent& camera, float& width, float& height) const;
+		// #571 (UIRenderMode::OVERLAY_ABOVE_LAYERS): the main camera's screen documents, held back from
+		// its frame until every scene has drawn (drawDocumentsAboveLayers), with the view they go to
+		struct DocumentsAboveLayers {
+			bool pending = false;
+			Framebuffer* target = nullptr;   // the view's framebuffer, nullptr: the swapchain
+			Rect viewRect;
+			float canvasWidth = 0.0f;
+			float canvasHeight = 0.0f;
+		};
+		DocumentsAboveLayers documentsAboveLayers;
+		CameraRender documentsAboveLayersPass;
 
 		// user post-process chain
 		void loadPostProcess();
@@ -3957,6 +3968,11 @@ namespace jasperengine{
 			uint64_t targetsCreated = 0;    // layer targets created or resized since the scene started
 		};
 		const CanvasGroupRenderStats& getCanvasGroupRenderStats() const { return lastCanvasGroupRenderStats; }
+
+		// #571: composites the screen documents of a scene in UIRenderMode::OVERLAY_ABOVE_LAYERS over the
+		// view its frame drew, in a pass of their own; the engine calls it once every scene of the
+		// frame (or of an editor view) has drawn, bottom scene first. Nothing in the other modes
+		void drawDocumentsAboveLayers();
 
 		// S41: the layout of the Pixel Perfect Camera driving the main camera (null: none), and
 		// whether the scene's objects draw pixel-snapped variants

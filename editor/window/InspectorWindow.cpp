@@ -580,8 +580,8 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
                 }
             }
             if constexpr (std::is_same_v<T, UIRenderMode>) {
-                const char* modeNames[] = { "Screen Space - Overlay", "Screen Space - Camera" };
-                int currentItem = std::clamp(static_cast<int>(value), 0, 1);
+                const char* modeNames[] = { "Screen Space - Overlay", "Screen Space - Camera", "Screen Space - Overlay (Above Layers)" };
+                int currentItem = std::clamp(static_cast<int>(value), 0, 2);
                 changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, modeNames, IM_ARRAYSIZE(modeNames));
                 if (changed) {
                     value = static_cast<UIRenderMode>(currentItem);
@@ -2131,11 +2131,12 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Anti-aliasing (MSAA)"));
     ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Screen Space - Overlay").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, comboWidth, 0.0f, 1.0f,
+    const float comboWidth = ImGui::CalcTextSize("Screen Space - Overlay (Above Layers)").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, comboWidth, 0.0f, 2.0f,
         "Where the scene's screen UI Documents draw. Screen Space - Overlay: after post-processing, at the output resolution, "
         "so Render Scale, FXAA, CRT and the other effects leave them sharp. Screen Space - Camera: in the camera's pass, "
-        "so Render Scale and post-processing apply to them too.");
+        "so Render Scale and post-processing apply to them too. Screen Space - Overlay (Above Layers): as Overlay, after every "
+        "scene has drawn, so over the scene layers added after this one (a UI scene's on-screen controls under a pause menu).");
     drawScenePropertyRow<int>(sceneProject, "html_ui_msaa_samples", "Anti-aliasing (MSAA)", ScenePropertyInputType::SampleCount, comboWidth, 0.0f, 8.0f,
         "Multisampling of the scene's screen UI Documents (and of Texture-mode documents set to Scene Default). Project Default: "
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "

@@ -33,6 +33,10 @@ lists, forms or animation. Edit mode runs no Lua: a document's script logic runs
   VHS, pixelate and the other post effects leave them sharp; `camera` (Screen Space - Camera)
   composites them in the camera's pass, so render scale and post-processing apply to them, as
   to the component UI. Set `camera` for a HUD that should go through a CRT or VHS look.
+  `overlay_above_layers` (Screen Space - Overlay (Above Layers)) composites them as `overlay`
+  once every scene has drawn: over the scenes stacked as layers after it, their component UI
+  (on-screen buttons and sticks of a `ui` scene) and documents, which it also takes input
+  before. Set it on the scene of a pause, shop or results screen that must cover touch controls.
 - In game views (the Game view, Play, exported games) Overlay documents fill the viewport
   under every camera: perspective, orthographic of any size, UI. Under `camera`, UI and
   orthographic cameras show the canvas in world space, moving with the camera.
