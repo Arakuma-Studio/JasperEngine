@@ -393,7 +393,7 @@ namespace {
     // A sandboxed editor state with the math classes and the Editor table, the module loaded:
     // the module table on top (false and the error otherwise)
     bool openModule(lua_State*& L, LuaRun* run, Project* project, const EditorMenuItem& item, std::string& error){
-        L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals());
+        L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals(), false);
         if (!L) {
             error = "could not make the editor script state";
             return false;

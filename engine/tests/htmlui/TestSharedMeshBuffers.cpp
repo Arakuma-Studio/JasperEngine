@@ -345,6 +345,11 @@ TEST_F(SharedMeshBuffersTest, ThousandsOfSkinnedModelCopiesAllDrawFromOneSetOfBu
     GridScene& s = crowd.scene();
     const size_t poolBefore = MeshBufferPool::getBufferCount();
     const uint64_t exhaustionsBefore = SystemRender::getResourcePoolExhaustions();
+    // the skip counters run since the GPU's setup: an earlier test of the process may have
+    // skipped on purpose (RenderLayerCost.CacheKeepsNoResultOfAFrameWithSkippedDraws)
+    const uint64_t uniformSkippedBefore = SystemRender::getUniformSkippedDraws();
+    const uint64_t streamSkippedBefore = SystemRender::getStreamSkippedUploads();
+    const uint64_t descriptorSkippedBefore = SystemRender::getDescriptorSkippedDraws();
 
     MeshBufferAllocations first;
     addCopies(s, heroPath(), 0, firstBatch, models);
@@ -378,7 +383,7 @@ TEST_F(SharedMeshBuffersTest, ThousandsOfSkinnedModelCopiesAllDrawFromOneSetOfBu
     // past it): counted on every backend
     EXPECT_GT(SystemRender::getUniformBytesLastFrame(), 0u);
     EXPECT_LE(SystemRender::getUniformBytesLastFrame(), SystemRender::getUniformBytesLimit());
-    EXPECT_EQ(SystemRender::getUniformSkippedDraws(), 0u);
+    EXPECT_EQ(SystemRender::getUniformSkippedDraws(), uniformSkippedBefore);
     // and their bone matrices, all uploaded in one frame as an animated crowd does, the frame's
     // stream staging buffer (Vulkan skips the uploads past it: sokol's default 16 MB held 2,348
     // of these heroes, and the 952 others, still, never got their bones and drew nothing), the
@@ -387,9 +392,9 @@ TEST_F(SharedMeshBuffersTest, ThousandsOfSkinnedModelCopiesAllDrawFromOneSetOfBu
     GpuEnvironment::drawFrames(1);
     EXPECT_GT(SystemRender::getStreamBytesLastFrame(), 0u);
     EXPECT_LE(SystemRender::getStreamBytesLastFrame(), SystemRender::getStreamBytesLimit());
-    EXPECT_EQ(SystemRender::getStreamSkippedUploads(), 0u);
+    EXPECT_EQ(SystemRender::getStreamSkippedUploads(), streamSkippedBefore);
     EXPECT_LE(SystemRender::getDescriptorBytesLastFrame(), SystemRender::getDescriptorBytesLimit());
-    EXPECT_EQ(SystemRender::getDescriptorSkippedDraws(), 0u);
+    EXPECT_EQ(SystemRender::getDescriptorSkippedDraws(), descriptorSkippedBefore);
 
     Screen screen;
     ASSERT_TRUE(screen.read());
