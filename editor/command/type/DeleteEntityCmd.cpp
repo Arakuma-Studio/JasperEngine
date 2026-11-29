@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "DeleteEntityCmd.h"
+#include "component/ButtonComponent.h"
 #include "component/CameraComponent.h"
 #include "component/FogComponent.h"
 #include "component/LightComponent.h"
@@ -573,6 +574,7 @@ bool editor::DeleteEntityCmd::execute(){
 
     // indexed once: a scan of the scene's models for each entity made deleting many quadratic
     const editor::LockedParentIndex lockedParents(sceneProject->scene);
+    detachedLabels.clear();
     auto it = entities.begin();
     while (it != entities.end()) {
         Entity lockedParent = lockedParents.get(it->entity);
@@ -581,6 +583,13 @@ bool editor::DeleteEntityCmd::execute(){
             canDelete = (allowLockedRoots && isRequestedEntity(it->entity))
                 || isRequestedEntity(lockedParent)
                 || entitiesToDeleteSet.count(lockedParent);
+            // A Button's label is optional, as Unity's Text child is (an icon-only button): asked
+            // for alone, it goes and the Button keeps no label
+            const ButtonComponent* button = sceneProject->scene->findComponent<ButtonComponent>(lockedParent);
+            if (!canDelete && button && button->label == it->entity && isRequestedEntity(it->entity)){
+                canDelete = true;
+                detachedLabels.emplace_back(lockedParent, it->entity);
+            }
         }
 
         // Imported parts and the groups holding them only go away with their own model
@@ -603,6 +612,12 @@ bool editor::DeleteEntityCmd::execute(){
 
     if (entities.empty()){
         return false;
+    }
+
+    for (const auto& detached : detachedLabels){
+        ButtonComponent& button = sceneProject->scene->getComponent<ButtonComponent>(detached.first);
+        button.label = NULL_ENTITY;
+        button.needUpdateButton = true;
     }
 
     lastSelected = project->getSelectedEntities(sceneId);
@@ -886,6 +901,19 @@ void editor::DeleteEntityCmd::undo(){
         for (Entity& entity : trackedBeforeDelete) remapEntity(entity);
     }
 
+    for (auto& [buttonEntity, label] : detachedLabels){
+        for (Entity* entity : {&buttonEntity, &label}) {
+            if (auto remapped = entityRemap.find(*entity); remapped != entityRemap.end()) {
+                *entity = remapped->second;
+            }
+        }
+        ButtonComponent* button = sceneProject->scene->findComponent<ButtonComponent>(buttonEntity);
+        if (button && sceneProject->scene->isEntityCreated(label)) {
+            button->label = label;
+            button->needUpdateButton = true;
+        }
+    }
+
     // The tracked list back as it was: placing each GameObject back by index keeps the
     // Transform order, but moves the Transform-less ones (sorted first, or left where the
     // last one was put). Whatever is tracked now and was not then keeps its current order.
@@ -951,6 +979,7 @@ bool editor::DeleteEntityCmd::mergeWith(editor::Command* otherCommand){
                     deletedNames.push_back(otherCmd->deletedNames[i]);
                 }
             }
+            detachedLabels.insert(detachedLabels.end(), otherCmd->detachedLabels.begin(), otherCmd->detachedLabels.end());
             for (const PrefabInstanceSnapshot& instance : otherCmd->prefabInstanceSnapshots) {
                 if (std::find_if(prefabInstanceSnapshots.begin(), prefabInstanceSnapshots.end(), [&](const PrefabInstanceSnapshot& saved) {
                         return saved.path == instance.path && saved.rootEntity == instance.rootEntity;
@@ -971,7 +1000,7 @@ bool editor::DeleteEntityCmd::mergeWith(editor::Command* otherCommand){
 size_t editor::DeleteEntityCmd::memoryBytes() const{
     size_t bytes = sizeof(*this) + entities.capacity() * sizeof(DeleteEntityData) +
         (requestedEntities.capacity() + preservedEntities.capacity() + lastSelected.capacity() +
-         survivingEntities.capacity() + trackedBeforeDelete.capacity()) * sizeof(Entity);
+         survivingEntities.capacity() + trackedBeforeDelete.capacity() + detachedLabels.capacity() * 2) * sizeof(Entity);
     for (const DeleteEntityData& entityData : entities) {
         bytes += yamlFootprint(entityData.data) + CommandMemory::of(entityData.recoveryPrefabData);
         if (!entityData.removedFromInstance.node.IsNull() && entityData.removedFromInstance.node.IsDefined()) {
