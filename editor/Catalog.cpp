@@ -321,6 +321,9 @@ ComponentType editor::Catalog::getConflictingComponent(ComponentType type){
         // both draw the Mesh instanced from buffers of their own (S52 R10)
         case ComponentType::SpriteBatchComponent: return ComponentType::InstancedMeshComponent;
         case ComponentType::InstancedMeshComponent: return ComponentType::SpriteBatchComponent;
+        // a GameObject is a Level or the parent laying Levels out, not both (S104 R55, R56)
+        case ComponentType::LevelComponent: return ComponentType::LevelWorldComponent;
+        case ComponentType::LevelWorldComponent: return ComponentType::LevelComponent;
         default: return ComponentType::Transform;
     }
 }

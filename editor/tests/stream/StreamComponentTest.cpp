@@ -78,6 +78,10 @@
 #include "component/DialogueRunnerComponent.h"
 #include "component/WheelColliderComponent.h"
 #include "component/VehicleDrivetrainComponent.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
+#include "component/MapImportComponent.h"
+#include "component/ObjectLayerComponent.h"
 #include "particles/ParticleEffectCodec.h"
 #include "reflect/Reflect.h"
 #include "component/ActionComponent.h"
@@ -650,6 +654,65 @@ TEST(StreamComponent, OldTerrainResavesIdentical){
         EXPECT_FALSE(node[key]) << key << " written at its default";
     }
     EXPECT_FALSE(node["surfaceLayers"][0]["cliffProjection"]);
+}
+
+// S104 AC28: the Level, Level World, Object Layer and Map Import components round-trip, with
+// the keys and tokens of the spec's scene data (§6.3)
+STABLE(LevelComponent, LevelComponent, component.size = Vector2(640, 352); component.depth = -2; component.color = Vector4(0.3f, 0.5f, 0.8f, 1.0f))
+STABLE(LevelWorldComponent, LevelWorldComponent,
+    component.layout = LevelLayout::Grid; component.cellSize = Vector2(320, 176); component.spacing = 4.0f;
+    component.streaming = LevelStreaming::Neighbours; component.neighbourSteps = 2; component.focus = {14, 15}; component.confineCamera = true)
+STABLE(ObjectLayerComponent, ObjectLayerComponent, component.snap = ObjectSnap::CellBottom)
+STABLE(MapImportComponent, MapImportComponent,
+    component.source = std::string("maps/world.ldtk"); component.linked = true; component.autoLayers = MapAutoLayers::Rules;
+    component.ids = {MapImportId{"a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3", 14}, MapImportId{"7", 15}})
+
+TEST(StreamComponent, LevelComponentsReadTheSpecsSceneData){
+    const LevelComponent level = reflect::decodeValue<LevelComponent>(ComponentType::LevelComponent,
+        YAML::Load("size: [640, 352]\ndepth: 1\ncolor: [0.37, 0.63, 0.31, 1]"));
+    EXPECT_EQ(level.size, Vector2(640, 352));
+    EXPECT_EQ(level.depth, 1);
+    EXPECT_EQ(level.color, Vector4(0.37f, 0.63f, 0.31f, 1.0f));
+
+    const LevelWorldComponent world = reflect::decodeValue<LevelWorldComponent>(ComponentType::LevelWorldComponent,
+        YAML::Load("layout: grid\ncellSize: [320, 176]\nspacing: 0\nstreaming: neighbours\nneighbourSteps: 1\nfocus: [21]\nconfineCamera: true"));
+    EXPECT_EQ(world.layout, LevelLayout::Grid);
+    EXPECT_EQ(world.cellSize, Vector2(320, 176));
+    EXPECT_EQ(world.streaming, LevelStreaming::Neighbours);
+    EXPECT_EQ(world.neighbourSteps, 1);
+    EXPECT_EQ(world.focus, (std::vector<Entity>{21}));
+    EXPECT_TRUE(world.confineCamera);
+    for (const char* token : {"free", "horizontal", "vertical"}) {
+        const LevelWorldComponent other = reflect::decodeValue<LevelWorldComponent>(ComponentType::LevelWorldComponent, YAML::Load(std::string("layout: ") + token));
+        EXPECT_NE(other.layout, LevelLayout::Grid) << token;
+    }
+
+    const ObjectLayerComponent objects = reflect::decodeValue<ObjectLayerComponent>(ComponentType::ObjectLayerComponent, YAML::Load("snap: cellcorner"));
+    EXPECT_EQ(objects.snap, ObjectSnap::CellCorner);
+
+    const MapImportComponent import = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent,
+        YAML::Load("source: maps/world.ldtk\nlinked: true\nautoLayers: baked\nids: [{id: \"a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3\", entity: 14}]"));
+    EXPECT_EQ(import.source.path, "maps/world.ldtk");
+    EXPECT_TRUE(import.linked);
+    EXPECT_EQ(import.autoLayers, MapAutoLayers::Baked);
+    ASSERT_EQ(import.ids.size(), 1u);
+    EXPECT_EQ(import.ids[0].id, "a2c50d10-66b0-11ec-9cd7-c7e2a8a6e1b3");
+    EXPECT_EQ(import.ids[0].entity, 14u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST(StreamComponent, LevelComponentsAtTheirDefaultsReadBack){
+    // a component written by an older or newer build without a field reads the default (R133)
+    const LevelWorldComponent world = reflect::decodeValue<LevelWorldComponent>(ComponentType::LevelWorldComponent, YAML::Load("{}"));
+    EXPECT_EQ(world.layout, LevelLayout::Free);
+    EXPECT_EQ(world.streaming, LevelStreaming::Off);
+    EXPECT_EQ(world.neighbourSteps, 1);
+    EXPECT_TRUE(world.focus.empty());
+    const MapImportComponent import = reflect::decodeValue<MapImportComponent>(ComponentType::MapImportComponent, YAML::Load("{}"));
+    EXPECT_FALSE(import.linked);
+    EXPECT_EQ(import.autoLayers, MapAutoLayers::Baked);
+    EXPECT_FALSE(reflect::encodeValue(ComponentType::MapImportComponent, &import)["source"]) << "no source written while it has none";
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 }  // namespace StreamComponentTest_cpp

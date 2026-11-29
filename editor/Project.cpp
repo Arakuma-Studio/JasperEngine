@@ -30,6 +30,7 @@
 #include "subsystem/ActionSystem.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/LevelWorldSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
@@ -7170,6 +7171,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
+    // Level Worlds stream in Play only: in edit mode every Level stays as authored (S104 R60)
+    if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
 }
 
 void editor::Project::stopCameraShakePreviews() {
