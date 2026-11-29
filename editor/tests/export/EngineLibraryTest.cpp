@@ -134,7 +134,7 @@ namespace {
         TestTempDir::write(dir / "lib" / "libjasperengine.a", "objects");
     }
 
-    void setVariable(const char* name, const char* value) {
+    void setEngineLibraryVariable(const char* name, const char* value) {
 #if defined(_WIN32)
         _putenv_s(name, value ? value : "");
 #else
@@ -437,12 +437,12 @@ TEST(EngineLibrary, ALibsDirServesADevelopmentEditorOfItsVersion) {
 TEST(EngineLibrary, AReleaseEditorIgnoresTheAnyVersionFlag) {
     const char* previous = std::getenv(EngineLibrary::ANY_VERSION_VARIABLE);
     const std::string kept = previous ? previous : "";
-    setVariable(EngineLibrary::ANY_VERSION_VARIABLE, "1");
+    setEngineLibraryVariable(EngineLibrary::ANY_VERSION_VARIABLE, "1");
     EXPECT_FALSE(EngineLibrary::anyVersionAllowed(true));
     EXPECT_TRUE(EngineLibrary::anyVersionAllowed(false));
-    setVariable(EngineLibrary::ANY_VERSION_VARIABLE, nullptr);
+    setEngineLibraryVariable(EngineLibrary::ANY_VERSION_VARIABLE, nullptr);
     EXPECT_FALSE(EngineLibrary::anyVersionAllowed(false));
-    setVariable(EngineLibrary::ANY_VERSION_VARIABLE, previous ? kept.c_str() : nullptr);
+    setEngineLibraryVariable(EngineLibrary::ANY_VERSION_VARIABLE, previous ? kept.c_str() : nullptr);
 }
 
 // ---------------------------------------------------------------- install (R3)

@@ -36,7 +36,7 @@ namespace {
         return total;
     }
 
-    std::string joinNames(const std::vector<std::string>& names) {
+    std::string joinLibraryNames(const std::vector<std::string>& names) {
         std::string text;
         for (const std::string& name : names) text += (text.empty() ? "" : ", ") + name;
         return text;
@@ -75,7 +75,7 @@ namespace {
         return {};
     }
 
-    std::string megabytes(uint64_t bytes) {
+    std::string libraryMegabytes(uint64_t bytes) {
         return std::to_string(static_cast<unsigned long long>(std::llround(static_cast<double>(bytes) / (1024.0 * 1024.0))));
     }
 
@@ -193,7 +193,7 @@ std::string EngineLibrarySelection::summary() const {
 
 std::string EngineLibrarySelection::rowText() const {
     if (use == EngineLibraryUse::Prebuilt)
-        return downloadBytes > 0 && !installed() ? "Prebuilt (download " + megabytes(downloadBytes) + " MB)" : "Prebuilt (downloaded)";
+        return downloadBytes > 0 && !installed() ? "Prebuilt (download " + libraryMegabytes(downloadBytes) + " MB)" : "Prebuilt (downloaded)";
     if (use == EngineLibraryUse::Blocked) return block.message;
     return "Compiled locally: " + (reasons.empty() ? std::string("Compile Locally chosen") : reasons.front());
 }
@@ -320,7 +320,7 @@ EngineLibrarySelection EngineLibrary::select(const EngineLibraryRequest& request
             });
             if (!anywhere) outside.push_back(module);
         }
-        reasons.push_back("module" + std::string(outside.size() == 1 ? " " : "s ") + joinNames(outside.empty() ? request.modules : outside) +
+        reasons.push_back("module" + std::string(outside.size() == 1 ? " " : "s ") + joinLibraryNames(outside.empty() ? request.modules : outside) +
                           ": no prebuilt engine library variant holds " + (outside.size() == 1 ? "it" : "them"));
     } else if (haveSource) {
         const std::string platformName = buildPlatformName(request.platform);
