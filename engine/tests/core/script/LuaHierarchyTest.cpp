@@ -385,6 +385,47 @@ TEST(LuaHierarchy, CameraUseTargetSwitchesToRotation){
     EXPECT_EQ(camera.getViewMatrix(), Matrix4::lookAtMatrix(transform.worldPosition, Vector3(1, 2, 3), Vector3(0, 1, 0)));
 }
 
+// #409: Unity's GetComponent<T>() by a wrapper's name: whether a GameObject has a component, its
+// wrapper or nil (no error on first use), Scene:hasComponent for a bare entity; an unknown name is an
+// error naming the fix, and the error of a wrapper over a missing component names the component
+TEST(LuaHierarchy, HasComponentAndGetComponent){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity plain = named(scene, "Plain");
+    const Entity viewer = named(scene, "Viewer");
+    scene.addComponent<CameraComponent>(viewer, {});
+    luabridge::setGlobal(L, &scene, "componentScene");
+    lua_pushinteger(L, plain); lua_setglobal(L, "PLAIN");
+    lua_pushinteger(L, viewer); lua_setglobal(L, "VIEWER");
+    EXPECT_EQ(runHierarchyLua(L, R"(
+        local plain = GameObject(componentScene, PLAIN)
+        local viewer = GameObject(componentScene, VIEWER)
+        assert(viewer:hasComponent("Camera") == true and viewer:hasComponent("Mesh") == false)
+        assert(plain:hasComponent("Camera") == false)
+        assert(plain:getComponent("Camera") == nil, "nil, not an error, without the component")
+        local camera = viewer:getComponent("Camera")
+        assert(camera ~= nil and camera.entity == VIEWER and camera.yfov > 0, "the Camera wrapper")
+        assert(componentScene:hasComponent(VIEWER, "Camera") == true)
+        assert(componentScene:hasComponent(PLAIN, "Camera") == false)
+        assert(componentScene:hasComponent(0, "Camera") == false, "the null entity has none")
+    )"), "");
+
+    std::string error = runHierarchyLua(L, "GameObject(componentScene, VIEWER):hasComponent('camera')");
+    EXPECT_NE(error.find("did you mean \"Camera\""), std::string::npos) << error;
+    error = runHierarchyLua(L, "componentScene:hasComponent(VIEWER, 'Enemy')");
+    EXPECT_NE(error.find("'Enemy' is not a component type"), std::string::npos) << error;
+    EXPECT_NE(error.find("getScript"), std::string::npos) << error;
+
+    // the engine error of a wrapper over an entity without its component names both
+    error = runHierarchyLua(L, "local fov = Camera(componentScene, PLAIN).yfov");
+    EXPECT_NE(error.find("CameraComponent"), std::string::npos) << error;
+    EXPECT_NE(error.find("entity " + std::to_string(plain)), std::string::npos) << error;
+
+    ASSERT_EQ(runHierarchyLua(L, "componentScene = nil; PLAIN = nil; VIEWER = nil"), "");
+}
+
 // main.lua runs before the game's init sets a scene, so Engine.getScene() is nil there: an object
 // made with it is a Lua error naming the fix, not an entity written through a null Scene (a crash
 // here; on the web a page that hung before its first frame)

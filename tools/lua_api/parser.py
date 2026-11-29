@@ -2049,6 +2049,10 @@ _GET_SCRIPT_DOCS = {
                              "GameObjects only with `includeInactive`."],
     'getScriptInParent': ["The first script of class `className` on this GameObject or an ancestor (upward); inactive",
                           "GameObjects only with `includeInactive`."],
+    'hasComponent': ["Whether this GameObject has the component of the wrapper `className` (\"Mesh\", \"Camera\",",
+                     "\"Rigidbody2D\"...): false for a destroyed GameObject; an unknown name is an error naming the fix."],
+    'getComponent': ["This GameObject's component as the wrapper `className` (Unity's GetComponent<T>()), or nil when it",
+                     "has none: `local mesh = go:getComponent(\"Mesh\")`. For a Lua script class use getScript."],
 }
 _GET_SCRIPT_SIGS = {
     'getScript': [([('className', 'string')], 'any')],
@@ -2056,6 +2060,13 @@ _GET_SCRIPT_SIGS = {
     'getScriptInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
     'getScriptsInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'ScriptInstance[]')],
     'getScriptInParent': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
+    'hasComponent': [([('className', 'string')], 'boolean')],
+    'getComponent': [([('className', 'string')], 'any')],
+}
+OVERRIDES[('Scene', 'hasComponent')] = {
+    'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
+            "an unknown name is an error naming the fix."],
+    'overloads': [([('entity', 'integer'), ('className', 'string')], 'boolean')],
 }
 for _name, _doc in _GET_SCRIPT_DOCS.items():
     OVERRIDES[('EntityHandle', _name)] = {'doc': _doc, 'overloads': _GET_SCRIPT_SIGS[_name]}

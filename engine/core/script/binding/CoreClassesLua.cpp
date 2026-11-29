@@ -4066,6 +4066,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // a paused clock holds while the game runs
         .addProperty("sceneTime", &Scene::getSceneTime, &Scene::setSceneTime)
         .addProperty("sceneTimePaused", &Scene::isSceneTimePaused, &Scene::setSceneTimePaused)
+        .addFunction("hasComponent", &LuaBinding::luaSceneHasComponent)
         .addProperty("camera", (Entity(Scene::*)()const)&Scene::getCamera, (void(Scene::*)(Entity))&Scene::setCamera)
         .addFunction("setCamera", 
             luabridge::overload<Camera*>(&Scene::setCamera),

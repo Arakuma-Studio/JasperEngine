@@ -1556,6 +1556,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getScriptInChildren", &LuaBinding::luaGetScriptInChildren)
         .addFunction("getScriptsInChildren", &LuaBinding::luaGetScriptsInChildren)
         .addFunction("getScriptInParent", &LuaBinding::luaGetScriptInParent)
+        .addFunction("hasComponent", &LuaBinding::luaHasComponent)
+        .addFunction("getComponent", &LuaBinding::luaGetComponent)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

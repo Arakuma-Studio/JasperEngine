@@ -1319,6 +1319,7 @@ Entities are plain integers (`0` = none).
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
 | `isEntityCreated(e)` | |
+| `hasComponent(e, className)` | whether entity `e` has the component of that wrapper (`"Mesh"`, `"Camera"`...) |
 | `setEntityActive(e, b)`, `isEntityActive(e)`, `isEntityActiveInHierarchy(e)` | |
 | `setEntityTag(e, tag)` (tag must be defined in project), `getEntityTag(e)` | |
 | `setEntityLayer(e, n)`, `getEntityLayer(e)` | |
@@ -2226,8 +2227,9 @@ after its scene ended (play stop, scene change) does nothing: the scene destroye
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
-Script instances (`self`) have the same five methods for their own GameObject:
+Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
 non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:getScript("Enemy") ---@type Enemy`.
 
@@ -2281,8 +2283,10 @@ GameObject.destroy(holder)
 GameObject.destroy(arm)
 ```
 
-There is no `getComponent`: wrap the same entity with the class you need
-(`Sprite(self.scene, self.entity)`).
+`go:getComponent("Sprite")` gives the wrapper of a component the GameObject has, nil without it
+(`go:hasComponent("Sprite")` asks); wrapping the entity yourself (`Sprite(self.scene, self.entity)`)
+works too, but a member of a wrapper over a missing component raises
+`Retrieving non-existent component SpriteComponent: entity <id>`.
 
 **2D draw order.** A 2D or UI scene's camera draws without a depth test, in Hierarchy order: a
 parent before its children, and among siblings the later one on top (a GameObject created at

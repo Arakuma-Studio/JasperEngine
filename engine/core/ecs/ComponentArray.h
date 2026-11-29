@@ -13,7 +13,9 @@
 #include <new>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -25,6 +27,14 @@
 #include "PagedStorage.h"
 
 namespace jasperengine {
+
+    namespace ecs {
+        // "RenderSystem" for typeid(RenderSystem).name() on every compiler (namespaces dropped)
+        JASPERENGINE_API std::string readableTypeName(const char* typeName);
+        // Logs and throws std::out_of_range for a component the entity does not have, naming the
+        // component's type and the entity: a script's error says what was missing
+        [[noreturn]] JASPERENGINE_API void missingComponent(const char* typeName, Entity entity);
+    }
 
     // How a component array keeps its order (declared when the type is registered)
     enum class ComponentOrder : uint8_t {
@@ -353,8 +363,7 @@ namespace jasperengine {
             settle();
             const uint32_t slot = entityToSlot.find(entity);
             if (slot == ecs::SparseIndex::kNone) [[unlikely]] {
-                Log::error("Retrieving non-existent component: entity %u", entity);
-                throw std::out_of_range("Retrieving non-existent component");
+                ecs::missingComponent(componentTypeName, entity);
             }
             return slot;
         }
@@ -737,6 +746,7 @@ namespace jasperengine {
     public:
         ComponentArray(){
             trivialRemoval = std::is_trivially_destructible_v<T>;
+            componentTypeName = typeid(T).name();
         }
 
         ~ComponentArray() override {
@@ -890,8 +900,7 @@ namespace jasperengine {
         T& getComponent(Entity entity) {
             const uint32_t slot = entityToSlot.find(entity);
             if (slot == ecs::SparseIndex::kNone) [[unlikely]] {
-                Log::error("Retrieving non-existent component: entity %u", entity);
-                throw std::out_of_range("Retrieving non-existent component");
+                ecs::missingComponent(componentTypeName, entity);
             }
             return *slotPtr(slot);
         }
