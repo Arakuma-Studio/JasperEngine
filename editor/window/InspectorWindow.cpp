@@ -3036,6 +3036,17 @@ void editor::InspectorWindow::syncSubSelection(SceneProject* sceneProject, Entit
 }
 
 
+namespace {
+
+    // a value that fills its column leaves room for the row's trailing "(?)" marker, which ran past
+    // the Inspector's edge otherwise
+    float valueWidthBesideHelp(const editor::RowSettings& settings) {
+        if (settings.help.empty() || settings.secondColSize > 0.0f) return settings.secondColSize;
+        return -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x);
+    }
+
+}
+
 void editor::InspectorWindow::beginTable(ComponentType cpType, float firstColSize, std::string nameAddon, uint64_t widthKey){
     ImGui::PushItemWidth(-1);
     if (!nameAddon.empty()){
@@ -3341,7 +3352,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
         }
 
-        propertyHeader(label, settings.secondColSize, false, settings.child, settings.indent);
+        propertyHeader(label, valueWidthBesideHelp(settings), false, settings.child, settings.indent);
         if (different) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             ImGui::TextUnformatted("---");
@@ -3379,7 +3390,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 2, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector2>(project, sceneProject->id, entity, cpType, id, static_cast<Vector2>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -3509,7 +3520,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 3, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
             if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return vector3Value(static_cast<Vector3>(defArr)); })){
                 for (Entity& entity : entities){
@@ -3743,7 +3754,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&newValue, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -3939,7 +3950,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)&qValue, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
             if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return rotationValue(static_cast<Quaternion>(defArr)); })){
                 for (Entity& entity : entities){
@@ -4107,7 +4118,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         }
         if (value){
             const AssetRef current = *value;
-            if (propertyHeader(label, settings.secondColSize, defArr && current != *defArr, settings.child)){
+            if (propertyHeader(label, valueWidthBesideHelp(settings), defArr && current != *defArr, settings.child)){
                 for (Entity& entity : entities){
                     cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -4195,7 +4206,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4278,7 +4289,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             any = true;
         }
         const bool defChanged = defaults && first != *defaults;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<std::vector<std::string>>(project, sceneProject->id, entity, cpType, id, *defaults, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4328,7 +4339,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<bool>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4381,7 +4392,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 defChanged = (newValue != *defArr);
             }
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4458,7 +4469,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<double>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4504,7 +4515,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         const unsigned int value = eValue[entities[0]];
 
         bool defChanged = defArr && (dif || value != *defArr);
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4590,7 +4601,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4631,7 +4642,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4686,7 +4697,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)value, defArr, 3, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector3>(project, sceneProject->id, entity, cpType, id, static_cast<Vector3>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4726,7 +4737,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             value = &eValue[entity];
         }
         const bool defChanged = defValue && value && *value != *defValue;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent) && defValue){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Curve>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
                 CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -4772,7 +4783,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = compareVectorFloat((float*)value, defArr, 4, compThreshold);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -4829,7 +4840,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 defChanged = (newValue != *static_cast<unsigned int*>(defArr));
             }
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 if (type == RowPropertyType::IntSlider) {
                     cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *static_cast<int*>(defArr), settings.onValueChanged);
@@ -4915,7 +4926,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             defChanged = (item_current != item_default);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 int defValue = (*enumEntries)[item_default].value;
                 cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, defValue, settings.onValueChanged);
@@ -5004,7 +5015,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             defChanged = (currentType != defaultType);
         }
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 Ease defaultEase(static_cast<EaseType>((*enumEntries)[item_default].value));
                 cmd = new PropertyCmd<Ease>(project, sceneProject->id, entity, cpType, id, defaultEase, settings.onValueChanged);
@@ -5048,7 +5059,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             value = &eValue[entity];
         }
         const bool defChanged = defValue && value && *value != *defValue;
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent) && defValue){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Gradient>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5096,7 +5107,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<FontArray>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5156,7 +5167,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5431,7 +5442,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -5724,7 +5735,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Material>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6087,7 +6098,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         Entity newValue = value ? *value : NULL_ENTITY;
         bool defChanged = (defVal && newValue != *defVal);
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defVal, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6246,7 +6257,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         uint32_t currentSceneId = !entities.empty() ? eSceneId[entities[0]] : 0;
         bool defChanged = (defVal && newValue != *defVal);
 
-        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
             for (Entity& entity : entities){
                 // Write entity and sceneId as one command so prefab propagation sees the
                 // complete reference (a split write would propagate a stale sceneId).

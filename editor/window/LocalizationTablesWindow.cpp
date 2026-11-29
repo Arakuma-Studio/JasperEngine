@@ -119,7 +119,7 @@ void LocalizationTablesWindow::drawTableList() {
         }
     }
     for (const std::string& error : errors) ImGui::TextColored(kMissing, "%s", error.c_str());
-    if (tables.empty()) ImGui::TextDisabled("No String Tables: Create > Localization > String Table.");
+    if (tables.empty()) textfit::wrappedDisabled("No String Tables: Create > Localization > String Table.");
 }
 
 void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {

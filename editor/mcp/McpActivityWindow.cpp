@@ -269,7 +269,9 @@ void McpActivityWindow::drawActivity() {
 void McpActivityWindow::drawCalls() {
     McpServer& server = McpServer::get();
     const std::vector<McpActivityEntry> entries = server.activity();
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+    // the columns keep their widths in a narrow panel, which scrolls sideways to the rest, instead
+    // of squeezing Result and ms to a sliver
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable |
                                   ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
     if (!ImGui::BeginTable("##McpCalls", 5, flags)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -278,7 +280,7 @@ void McpActivityWindow::drawCalls() {
     ImGui::TableSetupColumn("Tool", ImGuiTableColumnFlags_WidthFixed, em * 9.0f);
     ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthFixed, em * 3.6f);
     ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthFixed, em * 2.6f);
-    ImGui::TableSetupColumn("Arguments / message", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Arguments / message", ImGuiTableColumnFlags_WidthStretch, 1.0f);
     ImGui::TableHeadersRow();
 
     for (const McpActivityEntry& entry : entries) {
