@@ -40,6 +40,7 @@
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "component/ModelComponent.h"
 #include "tiny_gltf.h"
 #include "component/TerrainComponent.h"
@@ -57,6 +58,7 @@
 #include "animation/AnimatorAssetIO.h"
 #include "animation/ModelSubClips.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TilemapValues.h"
 #include "subsystem/UISystem.h"
 #include "util/EntityPath.h"
 #include "texture/TextureData.h"
@@ -3109,6 +3111,16 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         case PropertyType::Shader: {
             if (!value.is_string()) return expect("a string");
             std::string text = value.get<std::string>();
+            // S104 R134: a layer whose plane holds terrains does not become a Values layer
+            if (component == ComponentType::TilemapLayerComponent && propertyName == "tileRules" && !text.empty()) {
+                if (const TilemapLayerComponent* layer = scene->scene->findComponent<TilemapLayerComponent>(entity)) {
+                    const std::string refusal = tilemapvalues::tileRulesRefusal(*layer);
+                    if (!refusal.empty()) {
+                        error = "tileRules refused: " + refusal;
+                        return nullptr;
+                    }
+                }
+            }
             // the command of the property's own type: a path set on a reference gets its GUID
             // from the file at the path when the editor next resolves the scene's references
             const PropertyType stringType = property.type;

@@ -1769,6 +1769,9 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
+    // an edited scene's Rule layers re-solve on every change of what they read (S104 R33); a Play
+    // copy is a game's
+    if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
 
     SceneRender* sceneRender = nullptr;
     switch (type) {

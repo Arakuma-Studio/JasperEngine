@@ -19,4 +19,5 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/TilemapComposite.cpp
     ${EDITOR_DIR}/tilemap/TilemapConvert.cpp
     ${EDITOR_DIR}/tilemap/TilesetEdit.cpp
+    ${EDITOR_DIR}/tilemap/TileRulesRefresh.cpp
 )

@@ -698,6 +698,21 @@ TileColliderBuilder::TileColliderBuilder(TileColliderSettings input): settings(s
         margin = baseMargin;
         return;
     }
+    if (settings.source == TileColliderSource::Values){
+        valueKind.assign(256, (uint8_t)TileValueCollision::None);
+        valueDirection.assign(256, (uint8_t)TileOneWayDirection::Up);
+        if (settings.values){
+            for (const TileValueDef& def : *settings.values){
+                if (def.value >= MIN_TILE_VALUE && def.value <= MAX_TILE_VALUE){
+                    valueKind[(size_t)def.value] = (uint8_t)def.collision;
+                    valueDirection[(size_t)def.value] = (uint8_t)def.oneWay;
+                }
+            }
+        }
+        // whole logical cells: nothing reaches past its cell
+        margin = baseMargin;
+        return;
+    }
 
     // where the chunk builder draws the tiles (in this lattice's texels)
     tileShift = tilegrid::tileShift(grid, settings.tileAnchor.x, settings.tileAnchor.y, settings.dualGrid);
@@ -803,6 +818,48 @@ TileColliderChunk TileColliderBuilder::build(ChunkCoord chunk) const {
         addSolid(toPath(moved, polygon.count), perCell);
     };
 
+    // source values (S104 R6): a cell by its value's collision, as a full logical cell; outside a
+    // bounded layer's rectangle nothing is read (R4)
+    auto valueAt = [&](CellCoord cell) -> uint8_t {
+        if (settings.bounded && !settings.bounds.contains(cell)){
+            return 0;
+        }
+        return reader.terrain(cell);
+    };
+    auto addValueShapes = [&](CellCoord cell, bool merged, std::vector<Path64>* perCell){
+        const uint8_t value = valueAt(cell);
+        if (value == 0){
+            return;
+        }
+        const TileValueCollision kind = (TileValueCollision)valueKind[value];
+        if (kind == TileValueCollision::None){
+            return;
+        }
+        if (kind == TileValueCollision::Solid){
+            if (merged && coalesce){
+                fullCells[(size_t)(((int64_t)cell.y - area.minY) * areaWidth + ((int64_t)cell.x - area.minX))] = 1;
+            }else{
+                addCellPolygon(cell, TilePoint{}, perCell);
+            }
+            return;
+        }
+        const TileCellPolygon polygon = tilegrid::cellPolygon(grid, cell);
+        if (kind == TileValueCollision::Sensor){
+            if (own.contains(cell)){
+                Path64 path;
+                for (int i = 0; i < polygon.count; i++){
+                    path.push_back(toLattice(polygon.points[(size_t)i]));
+                }
+                appendConvexPieces(path, settings.offset, out.sensors);
+            }
+            return;
+        }
+        if (merged || own.contains(cell)){
+            appendFacingEdges(toPath(polygon.points.data(), polygon.count), oneWayVector((TileOneWayDirection)valueDirection[value]),
+                              merged ? facing : cellFacing);
+        }
+    };
+
     auto addShapes = [&](CellCoord cell, uint32_t value, const CellRect& ownRect, bool merged){
         if (cellValueEmpty(value)){
             return;
@@ -890,6 +947,8 @@ TileColliderChunk TileColliderBuilder::build(ChunkCoord chunk) const {
                     if (terrain != TERRAIN_NONE_VALUE && solidTerrain[terrain]){
                         addCellPolygon(cell, TilePoint{}, &cellSolids);
                     }
+                }else if (settings.source == TileColliderSource::Values){
+                    addValueShapes(cell, false, &cellSolids);
                 }else{
                     addShapes(cell, reader.value(cell), own, false);
                 }
@@ -936,6 +995,8 @@ TileColliderChunk TileColliderBuilder::build(ChunkCoord chunk) const {
                             addCellPolygon(cell, TilePoint{}, nullptr);
                         }
                     }
+                }else if (settings.source == TileColliderSource::Values){
+                    addValueShapes(cell, true, nullptr);
                 }else{
                     addShapes(cell, reader.value(cell), own, true);
                 }
@@ -946,7 +1007,7 @@ TileColliderChunk TileColliderBuilder::build(ChunkCoord chunk) const {
             // spans of full cells per row, then rows with the same span stacked
             const double pitchX = tilegrid::pitchX(grid);
             const double pitchY = tilegrid::pitchY(grid);
-            const TilePoint shift = settings.source == TileColliderSource::Terrain ? TilePoint{} : tileShift;
+            const TilePoint shift = settings.source != TileColliderSource::Tiles ? TilePoint{} : tileShift;
             std::map<std::pair<int64_t, int64_t>, int64_t> open;    // (x0, x1) -> first row
             auto emitRect = [&](int64_t x0, int64_t x1, int64_t y0, int64_t y1){
                 const Point64 minCorner = toLattice(TilePoint{(double)x0 * pitchX + shift.x, (double)y0 * pitchY + shift.y});

@@ -18,4 +18,5 @@ set(JASPERENGINE_TILEMAP_SRCS
     core/tilemap/Tileset.cpp
     core/tilemap/TilesetPool.cpp
     core/subsystem/TilemapColliders.cpp
+    core/subsystem/TilemapValues.cpp
 )
