@@ -125,7 +125,7 @@ TEST(AndroidDepsFingerprint, PerBuildValuesLeaveItAlone) {
     changed.settings.applicationName = "Another Label";
     changed.settings.launcherIcon = "icons/new.png";
     changed.settings.adaptiveIconForeground = "icons/fg.png";
-    changed.settings.abiX86 = !changed.settings.abiX86;
+    changed.settings.abiX86_64 = !changed.settings.abiX86_64;
     changed.settings.abiArmeabiV7a = !changed.settings.abiArmeabiV7a;
     changed.settings.fullscreen = !changed.settings.fullscreen;
     changed.settings.packageFormat = "apk";
