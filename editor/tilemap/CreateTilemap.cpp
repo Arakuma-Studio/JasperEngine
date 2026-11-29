@@ -290,7 +290,8 @@ void CreateTilemapDialog::open(Project* target, uint32_t scene, const std::strin
         }
         const sprite::TextureSheetInfo info = sprite::textureSheetSettings(project->resolveAssetPath(source));
         int gridWidth = 0, gridHeight = 0, nameWidth = 0, nameHeight = 0;
-        if (info.settings.mode == TextureSpriteMode::GRID) {
+        // the meta's Sprite Mode (textureSheetSettings also answers a name@WxH grid, read below)
+        if (info.source == sprite::TextureSheetInfo::Source::Meta && info.settings.mode == TextureSpriteMode::GRID) {
             gridWidth = info.settings.grid.cellWidth;
             gridHeight = info.settings.grid.cellHeight;
         }
