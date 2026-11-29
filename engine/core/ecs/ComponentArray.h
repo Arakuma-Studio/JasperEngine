@@ -168,6 +168,8 @@ namespace jasperengine {
         size_t firstHole = 0;  // valid while holeCount > 0
 
         ComponentOrder order = ComponentOrder::Insertion;
+        // typeid(T).name() of the array's component, for the missing-component error
+        const char* componentTypeName = "";
         bool orderDirty = false;
         // holes or orderDirty: the next index observation settles (one test on the hot path)
         bool unsettled = false;
