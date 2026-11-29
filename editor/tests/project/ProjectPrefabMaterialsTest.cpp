@@ -297,4 +297,81 @@ TEST(ProjectPrefabMaterials, AnOlderPrefabKeepsItsEmbeddedCopies) {
     jasperengine::editor::test::closeProject(*project);
 }
 
+// #608: an instance member whose Mesh is overridden (its material here) writes that Mesh into the
+// scene's instance block, but not the attribute flags the mesh's load scans from its geometry: a
+// change of the prefab's mesh would rewrite them in every instance block of every scene saved next.
+// The override still reads back.
+TEST(ProjectPrefabMaterials, InstanceMeshOverrideLeavesOutScannedFlags) {
+    jasperengine::editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path() / "project";
+    fs::create_directories(root / ".jasperengine");
+    std::ofstream(root / "project.yaml") << "name: prefabflags\n";
+    const Vector4 GREEN(0.0f, 1.0f, 0.0f, 1.0f);
+    {
+        std::unique_ptr<Project> project = openProject(root);
+        std::string error;
+        const uint32_t sceneId = project->createSceneNow("Rooms", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+        SceneProject* sceneProject = project->getScene(sceneId);
+        ASSERT_NE(sceneProject, nullptr) << error;
+        Scene* scene = sceneProject->scene;
+        const Entity room = scene->createEntity();
+        scene->setEntityName(room, "Room");
+        scene->addComponent<Transform>(room);
+        sceneProject->entities.push_back(room);
+        const Entity wall = scene->createEntity();
+        scene->setEntityName(wall, "Wall");
+        scene->addComponent<Transform>(wall);
+        sceneProject->entities.push_back(wall);
+        MeshComponent mesh;
+        mesh.numSubmeshes = 1;
+        mesh.submeshes[0].material.baseColorFactor = RED;
+        scene->addComponent<MeshComponent>(wall, mesh);
+        scene->addEntityChild(room, wall, false);
+        CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, "prefabs/Room.prefab",
+            Stream::encodeEntity(room, scene, project.get(), sceneProject)));
+        ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, room));
+
+        // the instance's Wall turns green (an override), with flags a load of its mesh scanned
+        MeshComponent& instanceMesh = scene->getComponent<MeshComponent>(wall);
+        instanceMesh.submeshes[0].material.baseColorFactor = GREEN;
+        instanceMesh.submeshes[0].hasTexCoord1 = true;
+        instanceMesh.submeshes[0].hasNormalMap = true;
+        instanceMesh.submeshes[0].hasVertexColor4 = true;
+        ASSERT_TRUE(project->recordPrefabEdit(sceneId, wall, ComponentType::MeshComponent, {"submeshes[0].material.baseColorFactor"}));
+        ASSERT_TRUE(project->saveSceneNow(sceneId, "scenes/Rooms.scene", &error)) << error;
+        jasperengine::editor::test::closeProject(*project);
+    }
+
+    const std::string text = readBytes(root / "scenes/Rooms.scene");
+    const YAML::Node sceneFile = YAML::Load(text);
+    YAML::Node overriddenMesh;
+    for (const YAML::Node& entity : sceneFile["entities"]) {
+        if (!entity["prefabInstance"] || !entity["prefabInstance"]["overrides"]) continue;
+        for (const YAML::Node& entry : entity["prefabInstance"]["overrides"]) {
+            if (entry["components"] && entry["components"]["mesh"]) overriddenMesh = entry["components"]["mesh"];
+        }
+    }
+    ASSERT_TRUE(overriddenMesh && overriddenMesh["submeshes"] && overriddenMesh["submeshes"].size() == 1u) << text;
+    const YAML::Node submesh = overriddenMesh["submeshes"][0];
+    EXPECT_TRUE(submesh["material"]) << "the overridden value is written";
+    for (const char* flag : {"hasTexCoord1", "hasTexCoord2", "hasNormalMap", "hasTangent", "hasVertexColor3", "hasVertexColor4",
+                             "hasSkinning", "hasMorphTarget", "hasMorphNormal", "hasMorphTangent"}) {
+        EXPECT_FALSE(submesh[flag]) << flag << " is scanned at load, not an override:\n" << YAML::Dump(submesh);
+    }
+
+    std::unique_ptr<Project> project = openProject(root);
+    const uint32_t sceneId = project->findSceneByPath(root / "scenes/Rooms.scene");
+    ASSERT_NE(sceneId, NULL_PROJECT_SCENE);
+    if (!project->getScene(sceneId)->scene) {
+        project->loadScene(project->getScene(sceneId)->filepath, true, false, true);
+    }
+    SceneProject* sceneProject = project->getScene(sceneId);
+    ASSERT_NE(sceneProject->scene, nullptr);
+    EXPECT_EQ(meshColor(sceneProject->scene, sceneProject->entities), GREEN) << "the override reads back";
+    jasperengine::editor::test::closeProject(*project);
+}
+
 }  // namespace ProjectPrefabMaterialsTest_cpp
