@@ -428,13 +428,13 @@ Material capture: the colour comes from a matcap image looked up by the view-spa
 <a id="librarytoon"></a>
 ### Toon (`library:toon`)
 
-Cel shading: the light falls in hard bands (or follows a ramp texture), the unlit side takes a shadow colour, with optional hard specular highlight and rim light. Receives shadows.
+Cel shading: the light falls in hard bands (or follows a ramp texture), the unlit side takes a shadow colour, with optional hard specular highlight, rim light, normal map and alpha clip (whose shadows are cut out too). Receives shadows. Alpha blended with the material's Blend Mode.
 
 - **Type**: mesh (a material's shader); category Stylized.
 - **Lighting**: per pixel (default), mixed, per vertex.
 - **Inputs**: `uv1`, `color`; `position`, `normals` with `RIM`.
 - **Default state**: blend opaque.
-- **Depth program**: no (the built-in one).
+- **Depth program**: yes (shadows and depth follow its vertices and clipping).
 
 | Property | Kind | Default | Description |
 |---|---|---|---|
@@ -450,6 +450,8 @@ Cel shading: the light falls in hard bands (or follows a ramp texture), the unli
 | `rimPower` | range 0.5 to 16 | 4 | Rim power (with `RIM`) |
 | `rimSmoothness` | range 0 to 1 | 0.1 | Rim edge width (with `RIM`) |
 | `rimLitOnly` | toggle | on | Rim on the lit side only (with `RIM`) |
+| `normalStrength` | range 0 to 2 | 1 | Normal strength (with `NORMAL_MAP`) |
+| `alphaCutoff` | range 0 to 1 | 0.5 | Alpha cutoff (with `ALPHA_CLIP`) |
 | `stochasticCellSize` | range 0.25 to 4 | 1 | Cell Size (with `STOCHASTIC`) |
 | `stochasticBlendSharpness` | range 0 to 1 | 0.4 | Blend Sharpness (with `STOCHASTIC`) |
 | `stochasticContrast` | range 0 to 1 | 0.45 | Contrast (with `STOCHASTIC`) |
@@ -459,12 +461,15 @@ Cel shading: the light falls in hard bands (or follows a ramp texture), the unli
 |---|---|---|
 | `u_baseTexture` | white | Base map |
 | `u_rampTexture` | white | Ramp (left unlit, right lit) (with `RAMP`) |
+| `u_normalTexture` | flat normal | Normal map (with `NORMAL_MAP`) |
 
 | Feature | Default | Description |
 |---|---|---|
 | `RAMP` | off | Ramp texture |
 | `SPECULAR` | off | Specular highlight |
 | `RIM` | off | Rim light |
+| `NORMAL_MAP` | off | Normal map |
+| `ALPHA_CLIP` | off | Alpha clip |
 | `STOCHASTIC` | off | Stochastic Tiling |
 
 <a id="librarytriplanar"></a>
