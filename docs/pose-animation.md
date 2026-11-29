@@ -202,7 +202,7 @@ local Hero = { properties = {} }
 
 function Hero:init()
     self.anim = Model(self.scene, self.entity):getPoseAnimator()
-    self.anim:setAnimation("anim/walk.poseanim")   -- relative to the assets folder
+    self.anim:setAnimation("assets/anim/walk.poseanim")   -- project-relative: starts with assets/
     self.anim:play()
     RegisterEngineEvent(self, "onKeyDown")
 end

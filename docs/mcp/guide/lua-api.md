@@ -2555,7 +2555,7 @@ player, its states are `"Wave"` and `"Wave 2"`.
 
 ### 4.8.1 PoseAnimator (EntityHandle)
 
-Plays a pose animation (`.poseanim`, path relative to the assets folder) live on a humanoid
+Plays a pose animation (`.poseanim`, project-relative path: `"assets/anim/walk.poseanim"`) live on a humanoid
 Model; it lives on the Model's GameObject. `PoseAnimator(scene, entity)` adds the component when
 missing, `model:getPoseAnimator()` does the same. It runs in play mode and in games, not in the
 editor's edit mode. Models load asynchronously: until `isLoaded()` the animator waits (calls made
