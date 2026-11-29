@@ -921,14 +921,14 @@ TEST_F(Layers, LayersWriteChannelsIndependently){
 }
 
 // #532: a mask in the editor's "assets/..." form is read relative to the assets folder, as addClip's
-// clips; a missing one keeps the path it was given
+// clips (a mask missing in both forms is named without the prefix in the load error)
 TEST_F(Layers, MaskPathsInTheAssetsForm){
     const std::string armPath = mask("arm", armMask());
     AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")});
     object.setLayerMask("Holding", "assets/" + armPath);
     EXPECT_EQ(object.getLayerMask("Holding"), armPath);
     object.setLayerMask(1, "assets/" + prefix + "missing.mask");
-    EXPECT_EQ(object.getLayerMask(1), "assets/" + prefix + "missing.mask");
+    EXPECT_EQ(object.getLayerMask(1), prefix + "missing.mask");
     EXPECT_EQ(object.addLayer("Arm Layer", 1.0f, "override", "assets/" + armPath), 2);
     EXPECT_EQ(object.getLayerMask("Arm Layer"), armPath);
     object.play("walk");
