@@ -2628,8 +2628,9 @@ namespace jasperengine::editor{
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
         // A clean end of the session (project switch, quit): this process's backups are
-        // deleted (R16), the lock released
-        void endProjectSession();
+        // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
+        // offers them), the lock released
+        void endProjectSession(bool keepBackups = false);
 
         // Once a frame: starts the queued FBX imports, reimports the scenes' changed FBX files and
         // reloads their models
