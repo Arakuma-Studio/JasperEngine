@@ -29,6 +29,11 @@
 # (src/filter/soloud_biquadresonantfilter.cpp: the buffer may alias the members, so the loop reloaded
 # and stored them every sample; the arithmetic and its order are unchanged): a low-pass on each of
 # many source voices (S97 REQ-36).
+# The whole mix holds the audio mutex, and setGlobalVolume and setPostClipScaler take it (src/core/soloud.cpp
+# mix_internal, src/core/soloud_core_setters.cpp): the mixer read mFlags, the global volume, its fader and the
+# post-clip scaler before locking and clipped after unlocking, so those setters (and AudioSystem's output stage,
+# which sets mFlags under the mutex) raced the mixer thread (TSan, PersistenceTest.PlayingSoundKeepsItsVoice).
+# fadeGlobalVolume and getGlobalVolume still take no lock: the engine calls neither.
 # soloud.h declares OutputDebugStringA, which SOLOUD_ASSERT calls on MSVC, instead of including
 # <windows.h> (include/soloud.h): the engine's public headers include soloud.h, and windows.h's macros
 # (near, far, min, max, ERROR, TRANSPARENT...) broke the engine sources that include them.

@@ -2131,6 +2131,12 @@ namespace SoLoud
 		}
 #endif
 
+		// JasperEngine local patch: the whole mix holds the audio mutex, the global state it reads
+		// (mFlags, mGlobalVolume and its fader, mPostClipScaler, mStreamTime) included. Stock SoLoud
+		// read those before taking it and clipped after releasing it, so setGlobalVolume,
+		// setPostClipScaler and a change of mFlags on another thread raced the mixer thread.
+		lockAudioMutex_internal();
+
 		// JasperEngine local patch: denormals flush to zero only while this call mixes; the caller's
 		// modes come back on return. Stock SoLoud turned flush-to-zero and denormals-are-zero on once
 		// per process, in whichever thread mixed first, and never off: when that was the main thread
@@ -2183,8 +2189,6 @@ namespace SoLoud
 			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
 		}
 		globalVolume[1] = mGlobalVolume;
-
-		lockAudioMutex_internal();
 
 		// Process faders. May change scratch size.
 		int i;
@@ -2264,8 +2268,6 @@ namespace SoLoud
 			}
 		}
 
-		unlockAudioMutex_internal();
-		
 		// Note: clipping channels*aStride, not channels*aSamples, so we're possibly clipping some unused data.
 		// The buffers should be large enough for it, we just may do a few bytes of unneccessary work.
 		clip_internal(mOutputScratch, mScratch, aStride, globalVolume[0], globalVolume[1]);
@@ -2310,6 +2312,7 @@ namespace SoLoud
 				}
 			}
 		}
+		unlockAudioMutex_internal();
 	}
 
 	void Soloud::mix(float *aBuffer, unsigned int aSamples)
