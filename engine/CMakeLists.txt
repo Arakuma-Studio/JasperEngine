@@ -177,14 +177,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
     # Player > Crash Handling (the Exporter sets them; PlatformConfig.h has the defaults). Whether
     # the crash handler and the hang watchdog are compiled in at all stays a definition of the
-    # whole build (core/Engine.cpp leaves their code out when off).
+    # whole build (core/Engine.cpp leaves their code out when off). Always defined, ON by default as
+    # Engine.cpp's own default, so a player and a game that keeps the defaults compile the engine
+    # with the same definitions (the prebuilt engine library's fingerprint, S102 R7).
     foreach(crashSetting JASPERENGINE_CRASH_HANDLER JASPERENGINE_CRASH_HANG_WATCHDOG)
-        if(DEFINED ${crashSetting})
-            if(${crashSetting})
-                add_definitions("-D${crashSetting}=1")
-            else()
-                add_definitions("-D${crashSetting}=0")
-            endif()
+        if(NOT DEFINED ${crashSetting} OR ${crashSetting})
+            add_definitions("-D${crashSetting}=1")
+        else()
+            add_definitions("-D${crashSetting}=0")
         endif()
     endforeach()
     foreach(crashSetting JASPERENGINE_CRASH_LOG_TAIL JASPERENGINE_CRASH_DUMP_WITH_HEAP JASPERENGINE_CRASH_WEB_OVERLAY
