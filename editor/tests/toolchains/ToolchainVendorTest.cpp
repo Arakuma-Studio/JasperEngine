@@ -157,6 +157,11 @@ TEST(ToolchainXcode, ParsesAndChecksTheFloorOfEachTarget) {
     EXPECT_EQ(clt.action, tc::Action::InstallCommandLineTools);
     EXPECT_EQ(tc::blockFor({clt})->fixLabel, "Install Command Line Tools");
     EXPECT_EQ(tc::xcode::installCommandLineToolsCommand(), (std::vector<std::string>{"xcode-select", "--install"}));
+    // an active older Xcode compiles with its own toolchain, even with newer Command Line Tools beside it (found on the
+    // macOS runner: Xcode 16.4 selected, Command Line Tools 26.3 installed)
+    const tc::Probe active = tc::xcode::check("macos", "16.4", "26.3.0.0.1.1771626560", "26.1.1");
+    EXPECT_EQ(active.status, tc::Status::TooOld);
+    EXPECT_NE(active.message.find("xcode-select -s /Library/Developer/CommandLineTools"), std::string::npos) << active.message;
     // an archive's recorded Xcode is the floor
     EXPECT_EQ(tc::xcode::check("ios", "26.6", "", "26.7").status, tc::Status::TooOld);
 }

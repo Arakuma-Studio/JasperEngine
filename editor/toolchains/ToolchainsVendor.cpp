@@ -286,7 +286,9 @@ Probe check(const std::string& target, const std::string& xcodeVersion, const st
         p.displayName = "Xcode " + xcodeVersion;
         return p;
     }
-    if (target != "ios" && !cltVersion.empty() && !versionLess(cltVersion, floor)) {
+    // the Command Line Tools build only when they are the active developer folder, where xcodebuild finds no Xcode: an
+    // active Xcode compiles with its own toolchain, whatever Command Line Tools are installed beside it
+    if (target != "ios" && xcodeVersion.empty() && !cltVersion.empty() && !versionLess(cltVersion, floor)) {
         p.status = Status::Ready;
         p.foundVersion = cltVersion;
         p.displayName = "Command Line Tools for Xcode " + cltVersion;
@@ -302,9 +304,16 @@ Probe check(const std::string& target, const std::string& xcodeVersion, const st
         p.message = "This iOS build needs Xcode " + floor + " or newer" + found + ": install it from the App Store";
     } else {
         // the Command Line Tools need no Apple ID, and xcode-select installs the newest for this macOS
-        p.action = Action::InstallCommandLineTools;
-        p.message = "This macOS C++ build needs Xcode " + floor + " or newer, or the Command Line Tools for Xcode " + floor + " or newer" + found;
-        p.next = "jasperengine-editor toolchains install xcode-clt";
+        if (!xcodeVersion.empty() && !cltVersion.empty() && !versionLess(cltVersion, floor)) {
+            p.action = Action::InstallXcode;
+            p.message = "This macOS C++ build needs Xcode " + floor + " or newer (the active Xcode is " + xcodeVersion +
+                        "). The Command Line Tools " + cltVersion + " are installed: select them with `sudo xcode-select -s "
+                        "/Library/Developer/CommandLineTools`, or update Xcode";
+        } else {
+            p.action = Action::InstallCommandLineTools;
+            p.message = "This macOS C++ build needs Xcode " + floor + " or newer, or the Command Line Tools for Xcode " + floor + " or newer" + found;
+            p.next = "jasperengine-editor toolchains install xcode-clt";
+        }
     }
     return p;
 }
