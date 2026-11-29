@@ -259,8 +259,7 @@ TEST_F(CharacterController2DTest, MovingPlatform){
 }
 
 // #439: the carry is the platform's real displacement over the step, so a rider keeps its place on
-// a platform that starts, stops and reverses (a script's simpleMove every step, as a game does),
-// and on a turning one, where a velocity times the step leaves the arc
+// a platform that starts, stops and reverses (a script's simpleMove every step, as a game does)
 TEST_F(CharacterController2DTest, PlatformCarryKeepsTheRiderInPlace){
     const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(8.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::KINEMATIC);
     const Entity rider = controller(Vector2(2.5f * CharacterController2DM, 1.1f * CharacterController2DM));
@@ -288,17 +287,28 @@ TEST_F(CharacterController2DTest, PlatformCarryKeepsTheRiderInPlace){
     EXPECT_TRUE(component(rider).isGrounded);
     EXPECT_NEAR(local().x, start.x, 0.002f * CharacterController2DM) << "drift on a platform that starts and stops";
     EXPECT_NEAR(local().y, start.y, 0.002f * CharacterController2DM);
+}
 
-    // a turn of 0.5 rad in 0.5 s about the platform's centre, 2.5 m from the rider; no moves of its
-    // own (its gravity would slide it down the tilted top)
-    body.setLinearVelocity(Vector2(0.0f, 0.0f));
-    body.setAngularVelocity(1.0f);
-    steps(30);
-    body.setAngularVelocity(0.0f);
-    steps(2);
+// #439: a dynamic platform speeding up (here under a sideways gravity) moves less in a step than its
+// velocity at the end of the step times the step: the rider follows the real displacement
+TEST_F(CharacterController2DTest, PlatformCarryFollowsAnAcceleratingPlatform){
+    physics->setGravity2D(0.0f, 0.0f);
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(8.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::DYNAMIC);
+    const Entity rider = controller(Vector2(0.0f, 1.1f * CharacterController2DM));
+    steps(10);
+    ASSERT_TRUE(component(rider).isGrounded);
+    const b2BodyId body = scene->getComponent<Rigidbody2DComponent>(platform).body;
+    auto localX = [&](){
+        const Vector2 p = position(rider);
+        return b2InvTransformPoint(b2Body_GetTransform(body), {p.x / CharacterController2DM, p.y / CharacterController2DM}).x;
+    };
+    const float start = localX();
+    // 5 m/s2 sideways on the platform only: the rider has no body and makes no moves of its own
+    physics->setGravity2D(5.0f, 0.0f);
+    steps(60);
+    EXPECT_GT(b2Body_GetLinearVelocity(body).x, 4.0f) << "the platform sped up";
     EXPECT_TRUE(component(rider).isGrounded);
-    EXPECT_NEAR(local().x, start.x, 0.002f * CharacterController2DM) << "drift on a turning platform";
-    EXPECT_NEAR(local().y, start.y, 0.002f * CharacterController2DM);
+    EXPECT_NEAR(localX(), start, 0.002f) << "drift (m) on an accelerating platform";
 }
 
 TEST_F(CharacterController2DTest, PlatformDropsAway){

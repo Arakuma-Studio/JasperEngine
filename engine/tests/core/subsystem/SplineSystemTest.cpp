@@ -366,70 +366,66 @@ TEST_F(SplineSystemTest, AnEdgeWithChain2DCarriesABall){
 // with Right a ball thrown up from under it is held
 TEST_F(SplineSystemTest, Chain2DSideCollidesFromThatSideOnly){
     constexpr float DT = 1.0f / 60.0f;
-    test::disableSubSystems(*scene);
-    scene->getScheduler().setEnabled("PhysicsSystem", true);
-    std::shared_ptr<PhysicsSystem> physics = scene->getSystem<PhysicsSystem>();
-    physics->setPointsToMeterScale2D(64.0f);
-    physics->setGravity2D(0.0f, -9.81f);
+    for (SplineChainSide side : {SplineChainSide::Both, SplineChainSide::Left, SplineChainSide::Right}){
+        // a scene of its own for each side
+        TearDown();
+        SetUp();
+        test::disableSubSystems(*scene);
+        scene->getScheduler().setEnabled("PhysicsSystem", true);
+        std::shared_ptr<PhysicsSystem> physics = scene->getSystem<PhysicsSystem>();
+        physics->setPointsToMeterScale2D(64.0f);
+        physics->setGravity2D(0.0f, -9.81f);
 
-    const Entity edge = road(3, 200.0f, SplineExtrudeShape::Flat);
-    SplineComponent& spline = scene->getComponent<SplineComponent>(edge);
-    spline.spline.setUpAxis(Vector3(0.0f, 0.0f, 1.0f));
-    std::vector<spline::SplineKnot> knots;
-    for (float x : {-200.0f, 0.0f, 200.0f}){
-        spline::SplineKnot knot;
-        knot.position = Vector3(x, -100.0f, 0.0f);
-        knot.radius = 4.0f;
-        knots.push_back(knot);
-    }
-    spline.spline.setKnots(knots);
-    SplineExtrudeComponent& extrude = scene->getComponent<SplineExtrudeComponent>(edge);
-    extrude.collision = SplineCollision::Chain2D;
+        const Entity edge = road(3, 200.0f, SplineExtrudeShape::Flat);
+        SplineComponent& spline = scene->getComponent<SplineComponent>(edge);
+        spline.spline.setUpAxis(Vector3(0.0f, 0.0f, 1.0f));
+        std::vector<spline::SplineKnot> knots;
+        for (float x : {-200.0f, 0.0f, 200.0f}){
+            spline::SplineKnot knot;
+            knot.position = Vector3(x, -100.0f, 0.0f);
+            knot.radius = 4.0f;
+            knots.push_back(knot);
+        }
+        spline.spline.setKnots(knots);
+        SplineExtrudeComponent& extrude = scene->getComponent<SplineExtrudeComponent>(edge);
+        extrude.collision = SplineCollision::Chain2D;
+        extrude.chainSide = side;
 
-    auto ballAt = [&](float y, float gravityScale){
-        const Entity ball = scene->createEntity();
-        scene->addComponent<Transform>(ball, {});
-        Transform& transform = scene->getComponent<Transform>(ball);
-        transform.position = Vector3(0.0f, y, 0.0f);
-        transform.needUpdate = true;
-        Rigidbody2DComponent body;
-        body.type = BodyType::DYNAMIC;
-        body.gravityScale = gravityScale;
-        body.colliders.resize(1);
-        body.colliders[0].type = Collider2DType::CIRCLE;
-        body.colliders[0].radius = 10.0f;
-        scene->addComponent<Rigidbody2DComponent>(ball, body);
-        return ball;
-    };
-    auto run = [&](int frames){
-        for (int frame = 0; frame < frames; frame++){
+        auto ballAt = [&](float y, float gravityScale){
+            const Entity ball = scene->createEntity();
+            scene->addComponent<Transform>(ball, {});
+            Transform& transform = scene->getComponent<Transform>(ball);
+            transform.position = Vector3(0.0f, y, 0.0f);
+            transform.needUpdate = true;
+            Rigidbody2DComponent body;
+            body.type = BodyType::DYNAMIC;
+            body.gravityScale = gravityScale;
+            body.colliders.resize(1);
+            body.colliders[0].type = Collider2DType::CIRCLE;
+            body.colliders[0].radius = 10.0f;
+            scene->addComponent<Rigidbody2DComponent>(ball, body);
+            return ball;
+        };
+        const Entity falling = ballAt(0.0f, 1.0f);
+        // under the line, falling up with a negative gravity scale
+        const Entity rising = ballAt(-200.0f, -1.0f);
+        for (int frame = 0; frame < 240; frame++){
             system->update(DT);
             scene->fixedUpdate(DT);
         }
-    };
-    auto heightOf = [&](Entity ball){ return scene->getComponent<Transform>(ball).worldPosition.y; };
-
-    for (SplineChainSide side : {SplineChainSide::Both, SplineChainSide::Left, SplineChainSide::Right}){
-        extrude.chainSide = side;
-        const Entity falling = ballAt(0.0f, 1.0f);
-        // thrown up from under the line, falling back with a negative gravity scale
-        const Entity rising = ballAt(-200.0f, -1.0f);
-        run(240);
+        const float fallingY = scene->getComponent<Transform>(falling).worldPosition.y;
+        const float risingY = scene->getComponent<Transform>(rising).worldPosition.y;
         const char* name = side == SplineChainSide::Both ? "both" : side == SplineChainSide::Left ? "left" : "right";
         if (side == SplineChainSide::Right){
-            EXPECT_LT(heightOf(falling), -150.0f) << name << ": the ball from above passes";
-            EXPECT_NEAR(heightOf(rising), -110.0f, 1.5f) << name << ": the ball from below is held";
+            EXPECT_LT(fallingY, -150.0f) << name << ": the ball from above passes";
         }else{
-            EXPECT_NEAR(heightOf(falling), -90.0f, 1.5f) << name << ": the ball from above is held";
-            if (side == SplineChainSide::Left){
-                EXPECT_GT(heightOf(rising), -50.0f) << name << ": the ball from below passes";
-            }else{
-                EXPECT_NEAR(heightOf(rising), -110.0f, 1.5f) << name << ": the ball from below is held";
-            }
+            EXPECT_NEAR(fallingY, -90.0f, 1.5f) << name << ": the ball from above is held";
         }
-        // out of the next round
-        scene->getComponent<Rigidbody2DComponent>(falling).enabled = false;
-        scene->getComponent<Rigidbody2DComponent>(rising).enabled = false;
+        if (side == SplineChainSide::Left){
+            EXPECT_GT(risingY, -50.0f) << name << ": the ball from below passes";
+        }else{
+            EXPECT_NEAR(risingY, -110.0f, 1.5f) << name << ": the ball from below is held";
+        }
     }
 }
 #endif
