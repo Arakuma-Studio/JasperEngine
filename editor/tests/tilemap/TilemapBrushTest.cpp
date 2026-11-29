@@ -204,6 +204,28 @@ TEST(TilemapBrush, LineFollowsEachLayout) {
     }
 }
 
+// S104 R103: a Paint stroke joins two pointer samples with the layout's line (the Scene tool's
+// paintPoint), so a sample far from the last leaves no cell between them unpainted
+TEST(TilemapBrush, FarApartStrokeSamplesLeaveNoGap) {
+    for (TileGridLayout layout : kLayouts) {
+        const TileGridSpec spec = layoutSpec(layout);
+        const CellCoord from{-3, 2}, to{14, -9};
+        const std::vector<CellCoord> path = tilegrid::line(spec, from, to);
+        ASSERT_FALSE(path.empty()) << (int)layout;
+        EXPECT_EQ(path.front(), from) << (int)layout;
+        EXPECT_EQ(path.back(), to) << (int)layout;
+        for (size_t i = 1; i < path.size(); i++) {
+            EXPECT_EQ(tilegrid::distance(spec, path[i - 1], path[i]), 1) << (int)layout << " step " << i;
+        }
+        TileCells cells;
+        const TilesetData tileset = makeTileset();
+        BrushTarget target{cells, &tileset, spec};
+        BrushEdit edit;
+        for (const CellCoord& cell : path) ASSERT_TRUE(paintStamp(target, BrushStamp::single(2), cell, PaintOptions{}, edit));
+        EXPECT_EQ(edit.patch.changes().size(), path.size()) << (int)layout;
+    }
+}
+
 TEST(TilemapBrush, EraseFollowsEachLayoutLine) {
     const TileGridSpec hex = layoutSpec(TileGridLayout::Hexagon);
     TileCells cells;

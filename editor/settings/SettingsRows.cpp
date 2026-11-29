@@ -5552,6 +5552,10 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
     addOrAbort(registry, uiRow("preferences.scene_view.alt_alternates", sceneView, "Brushes", "Alt Alternates While Painting", "alt alternate terrain voxel brush orbit",
         [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().altAlternates); },
         "With a terrain or voxel brush armed, Alt held is the tool's alternate and Alt+drag paints it instead of orbiting"));
+    addOrAbort(registry, uiRow("preferences.scene_view.right_drag_erases", sceneView, "Brushes", "Right Drag Erases While Painting",
+        "right button drag erase tile palette paint",
+        [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().rightDragErases); },
+        "With a tile tool up in a 2D view, dragging the right button erases with the tool's shape"));
     addOrAbort(registry, uiRow("preferences.scene_view.preview_particles", sceneView, "Animation", "Preview Particle Systems", "animator animation preview particles vfx scrub",
         [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().previewParticles); },
         "Animation previews in edit mode (Animator, Animation windows) play and scrub the Particle Systems under the previewed GameObject"));

@@ -5,6 +5,7 @@
 // Box, Line, Flood, Eraser, Picker), the Active Tilemap, rotate and flip, Random, Keep Terrain and
 // Focus On, and the Tiles, Terrains, Random and Stamps tabs. It edits TilemapTools, which the
 // Scene-view tools read (TilemapSceneTools.h). Shortcuts are catalog commands (S25, rebindable).
+// S104 R95: the Grid's layers listed beside the tabs (TileLayerList.h), keys 1 to 9 for the first nine.
 
 #pragma once
 
@@ -43,6 +44,8 @@ namespace jasperengine::editor::tilemap {
         void resetForProjectSwitch();
         // the tools' and the brush's keys (the Tile Palette context)
         void bindCommands(CommandCatalog& catalog);
+        // the layers list's row `index` (top first) becomes the active layer; false when there is none
+        bool selectLayerRow(size_t index);
 
     private:
         Project* project;
@@ -60,8 +63,14 @@ namespace jasperengine::editor::tilemap {
 
         char stampName[64] = "Stamp";
 
+        // the selection the active layer last followed: a selection that did not change since leaves
+        // a layer chosen in the list, by a key or by Alt+click active
+        uint32_t syncedScene = 0;
+        std::vector<Entity> syncedSelection;
+
         void drawToolbar();
         void drawActiveTilemap();
+        void drawLayers();
         void drawTiles(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawTerrains(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawRandom(const std::shared_ptr<const TilesetRuntime>& tileset);
@@ -71,6 +80,7 @@ namespace jasperengine::editor::tilemap {
         std::vector<int32_t> selectedTiles(const TilesetRuntime& tileset) const;
         // the Grid of the selection and its layers, name order: the dropdown's list
         void gridLayers(SceneProject*& sceneProject, Entity& grid, std::vector<Entity>& layers) const;
+        // a layer under the Grid: the active layer's tileset (R102: the project's only one for a first layer)
         void createLayer(SceneProject* sceneProject, Entity grid);
         // the tile set document for edits, with the layer's file; false when none
         bool writeTileset(const TilesetData& data, const std::string& stepName);

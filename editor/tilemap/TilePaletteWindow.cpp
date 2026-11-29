@@ -14,8 +14,11 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/CreateTilemap.h"
+#include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
@@ -78,6 +81,14 @@ using namespace jasperengine::editor::tilemap;
         return IM_COL32(r, g, b, 255);
     }
 
+    // the layers list's keys (R95): row 1 to 9, top first
+    constexpr int kLayerKeys = 9;
+    std::string layerCommandId(int row) {
+        return "tilePalette.layer" + std::to_string(row);
+    }
+
+    constexpr const char* kLayerRowPayload = "TILE_PALETTE_LAYER_ROW";
+
 }
 
 
@@ -105,28 +116,54 @@ void TilePaletteWindow::resetForProjectSwitch() {
 }
 
 void TilePaletteWindow::bindCommands(CommandCatalog& catalog) {
-    auto bind = [&catalog](const char* id, std::function<void()> action, std::function<bool()> enabled) {
+    auto bind = [&catalog](const std::string& id, std::function<void()> action, std::function<bool()> enabled, std::function<bool()> gate) {
         const CommandDef* existing = catalog.find(id);
         if (!existing) return;
         CommandDef def = *existing;
         def.run = [action](const CommandArgs&) { action(); };
         def.enabled = std::move(enabled);
-        // while the window has the keyboard, or a Scene tool is up: the Scene view's keys it shares
-        // (L, [, ], Delete) belong to the tile tools then
-        def.keyGate = []() { return !ImGui::IsAnyItemActive(); };
+        def.keyGate = std::move(gate);
         catalog.add(std::move(def));
     };
     const auto always = []() { return true; };
+    // the tool and layer keys also work from the Scene view with a Grid or a layer selected (R97):
+    // the Scene view's keys they share (L, G, S) belong to the tile tools then
+    const auto toolGate = []() { return !ImGui::IsAnyItemActive(); };
+    // the brush's and the cell selection's keys only while the window has the keyboard or a tool is
+    // up: with a Grid merely selected, [, ], Ctrl+C and Delete stay the Scene view's
+    const auto brushGate = [this]() { return !ImGui::IsAnyItemActive() && (takesKeys() || TilemapTools::get().isToolActive()); };
     for (const tilepalette::ToolButton& button : tilepalette::kToolButtons) {
         const TileTool tool = button.tool;
-        bind(button.command, [tool]() { TilemapTools::get().activate(tool); }, always);
+        bind(button.command, [this, tool]() {
+            // the palette may be closed: the selection gives the layer first
+            syncActiveLayerFromSelection();
+            TilemapTools::get().activate(tool);
+        }, always, toolGate);
     }
-    bind("tilePalette.rotateCW", []() { TilemapTools::get().rotateBrush(1); }, always);
-    bind("tilePalette.rotateCCW", []() { TilemapTools::get().rotateBrush(-1); }, always);
-    bind("tilePalette.flipX", []() { TilemapTools::get().flipBrush(false); }, always);
-    bind("tilePalette.flipY", []() { TilemapTools::get().flipBrush(true); }, always);
-    bind("tilePalette.copySelection", []() { TilemapTools::get().copySelection(); }, []() { return TilemapTools::get().hasSelection(); });
-    bind("tilePalette.deleteSelection", []() { TilemapTools::get().deleteSelection(); }, []() { return TilemapTools::get().hasSelection(); });
+    for (int row = 1; row <= tilepalette::kLayerKeys; row++) {
+        bind(tilepalette::layerCommandId(row), [this, row]() { selectLayerRow((size_t)(row - 1)); }, always, toolGate);
+    }
+    bind("tilePalette.rotateCW", []() { TilemapTools::get().rotateBrush(1); }, always, brushGate);
+    bind("tilePalette.rotateCCW", []() { TilemapTools::get().rotateBrush(-1); }, always, brushGate);
+    bind("tilePalette.flipX", []() { TilemapTools::get().flipBrush(false); }, always, brushGate);
+    bind("tilePalette.flipY", []() { TilemapTools::get().flipBrush(true); }, always, brushGate);
+    bind("tilePalette.copySelection", []() { TilemapTools::get().copySelection(); }, []() { return TilemapTools::get().hasSelection(); }, brushGate);
+    bind("tilePalette.deleteSelection", []() { TilemapTools::get().deleteSelection(); }, []() { return TilemapTools::get().hasSelection(); }, brushGate);
+}
+
+bool TilePaletteWindow::selectLayerRow(size_t index) {
+    SceneProject* sceneProject = nullptr;
+    Entity grid = NULL_ENTITY;
+    std::vector<Entity> layers;
+    syncActiveLayerFromSelection();
+    gridLayers(sceneProject, grid, layers);
+    if (!sceneProject) return false;
+    const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
+    if (index >= rows.size()) return false;
+    TilemapTools& tools = TilemapTools::get();
+    tools.setActiveLayer(sceneProject->id, rows[index].entity);
+    tools.notify("Layer: " + rows[index].name);
+    return true;
 }
 
 void TilePaletteWindow::gridLayers(SceneProject*& sceneProject, Entity& grid, std::vector<Entity>& layers) const {
@@ -164,10 +201,15 @@ void TilePaletteWindow::syncActiveLayerFromSelection() {
     gridLayers(sceneProject, grid, layers);
     if (!sceneProject) return;
     TilemapTools& tools = TilemapTools::get();
-    // a selected layer becomes the active one; while the active one still belongs to the list it stays
+    // a layer newly selected becomes the active one; while the active one still belongs to the list
+    // it stays (chosen in the list, by a key or by Alt+click under an unchanged selection)
     const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
-    for (Entity entity : selected) {
-        if (sceneProject->scene->findComponent<TilemapLayerComponent>(entity)) {
+    const bool selectionChanged = syncedScene != sceneProject->id || syncedSelection != selected;
+    syncedScene = sceneProject->id;
+    syncedSelection = selected;
+    if (selectionChanged) {
+        for (Entity entity : selected) {
+            if (!sceneProject->scene->findComponent<TilemapLayerComponent>(entity)) continue;
             if (std::find(layers.begin(), layers.end(), entity) != layers.end() || layers.empty()) {
                 tools.setActiveLayer(sceneProject->id, entity);
                 return;
@@ -190,6 +232,15 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
     for (size_t i = 0; i < components->size(); i++) {
         if (system && system->findGrid(components->getEntity(i)) == grid) layers.push_back(components->getEntity(i));
     }
+    // the active layer's tileset (else the top one's), so it can paint at once; a first layer takes
+    // the project's only tileset, or asks which when there are several (R102)
+    TilemapTools& tools = TilemapTools::get();
+    Entity tilesetSource = NULL_ENTITY;
+    if (!layers.empty()) {
+        const bool activeHere = tools.activeScene() == sceneProject->id && std::find(layers.begin(), layers.end(), tools.activeLayer()) != layers.end();
+        const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
+        tilesetSource = activeHere ? tools.activeLayer() : (rows.empty() ? layers.front() : rows.front().entity);
+    }
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t mark = history->mark();
     auto* create = new CreateEntityCmd(project, sceneProject->id, "Tilemap", EntityCreationType::TILEMAP_LAYER, grid, false);
@@ -202,10 +253,17 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
         properties->addPropertyCmd<int>(project, sceneProject->id, entity, ComponentType::MeshComponent, "sortingOrder", order);
         any = true;
     }
-    // the same tileset as the layer it stands beside, so it can paint at once
-    if (!layers.empty()) {
-        if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(layers.front()); sibling && !sibling->tileset.path.empty()) {
+    std::vector<std::string> choices;
+    if (tilesetSource != NULL_ENTITY) {
+        if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(tilesetSource); sibling && !sibling->tileset.path.empty()) {
             properties->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, ComponentType::TilemapLayerComponent, "tileset", sibling->tileset);
+            any = true;
+        }
+    } else {
+        choices = projectTilesets(*project);
+        if (choices.size() == 1) {
+            properties->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, ComponentType::TilemapLayerComponent, "tileset",
+                                                 project->makeAssetRef(choices.front(), AssetPathBase::Assets));
             any = true;
         }
     }
@@ -213,7 +271,79 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
     else delete properties;
     history->groupSince(mark, "Add Tilemap Layer");
     project->setSelectedEntity(sceneProject->id, entity);
-    TilemapTools::get().setActiveLayer(sceneProject->id, entity);
+    tools.setActiveLayer(sceneProject->id, entity);
+    if (choices.size() > 1) CreateTilemapDialog::get().chooseTileset(project, sceneProject->id, entity, choices);
+}
+
+void TilePaletteWindow::drawLayers() {
+    SceneProject* sceneProject = nullptr;
+    Entity grid = NULL_ENTITY;
+    std::vector<Entity> layers;
+    gridLayers(sceneProject, grid, layers);
+    ImGui::TextUnformatted("Layers");
+    if (!sceneProject) return;
+    const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
+    if (rows.empty()) {
+        ImGui::TextDisabled(grid == NULL_ENTITY ? "Select a Grid" : "No layers");
+    }
+    TilemapTools& tools = TilemapTools::get();
+    const CommandCatalog& catalog = CommandCatalog::editor();
+    const ImGuiIO& io = ImGui::GetIO();
+    Entity moved = NULL_ENTITY, target = NULL_ENTITY;
+    for (size_t i = 0; i < rows.size(); i++) {
+        const TileLayerRow& row = rows[i];
+        ImGui::PushID((int)row.entity);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(kindIcon(row.kind));
+        ImGui::SetItemTooltip("%s", kindName(row.kind));
+        ImGui::SameLine();
+        // the eye and the lock at the row's right end, the name over the rest
+        const float buttons = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+        const bool active = tools.activeScene() == sceneProject->id && tools.activeLayer() == row.entity;
+        const std::string label = row.name + "##layerRow." + row.name;
+        if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        if (ImGui::Selectable(label.c_str(), active, ImGuiSelectableFlags_AllowOverlap,
+                              ImVec2(std::max(ImGui::GetContentRegionAvail().x - buttons, Theme::dpi(40.0f)), 0.0f))) {
+            tools.setActiveLayer(sceneProject->id, row.entity);
+        }
+        if (row.hidden) ImGui::PopStyleColor();
+        if (i < (size_t)tilepalette::kLayerKeys) {
+            ImGui::SetItemTooltip("%s", catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer").c_str());
+        }
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload(tilepalette::kLayerRowPayload, &row.entity, sizeof(row.entity));
+            ImGui::TextUnformatted(row.name.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(tilepalette::kLayerRowPayload)) {
+                moved = *static_cast<const Entity*>(payload->Data);
+                target = row.entity;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        // the Hierarchy's own Scene visibility and pick lock (S26 R23)
+        ImGui::SameLine();
+        const std::string eye = std::string(row.hidden ? ICON_FA_EYE_SLASH : ICON_FA_EYE) + "##layerEye." + row.name;
+        if (ImGui::SmallButton(eye.c_str())) {
+            if (io.KeyShift) showOnly(*sceneProject, rows, row.entity);
+            else sceneview::setHidden(*sceneProject, row.entity, !row.hidden, true);
+            project->saveWorkspaceFile();
+        }
+        ImGui::SetItemTooltip("%s", row.hidden ? "Hidden in the Scene view (click: show; Shift+click: show only this layer)"
+                                               : "Hide in the Scene view (Shift+click: show only this layer)");
+        ImGui::SameLine();
+        const std::string lock = std::string(row.locked ? ICON_FA_HAND : ICON_FA_HAND_POINTER) + "##layerLock." + row.name;
+        if (ImGui::SmallButton(lock.c_str())) {
+            sceneview::setPickLocked(*sceneProject, row.entity, !row.locked, true);
+            project->saveWorkspaceFile();
+        }
+        ImGui::SetItemTooltip("%s", row.locked ? "Locked: not pickable in the Scene view, the brushes refuse it (click: unlock)"
+                                               : "Lock against picking and painting");
+        ImGui::PopID();
+    }
+    if (moved != NULL_ENTITY && target != NULL_ENTITY) reorderLayers(project, sceneProject->id, rows, moved, target);
+    if (grid != NULL_ENTITY && ImGui::SmallButton(ICON_FA_PLUS " Layer##addLayer")) createLayer(sceneProject, grid);
 }
 
 void TilePaletteWindow::drawActiveTilemap() {
@@ -567,6 +697,12 @@ void TilePaletteWindow::show() {
         syncActiveLayerFromSelection();
         drawToolbar();
         ImGui::Separator();
+        // the layers beside the tabs (R95)
+        ImGui::BeginChild("##TileLayers", ImVec2(Theme::dpi(180.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
+        drawLayers();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##TilePaletteBody", ImVec2(0.0f, 0.0f));
         TilemapTools& tools = TilemapTools::get();
         const TileLayerContext context = tools.resolve();
         if (!context.layer) {
@@ -599,6 +735,7 @@ void TilePaletteWindow::show() {
                 ImGui::EndTabBar();
             }
         }
+        ImGui::EndChild();
     } else {
         focused = false;
     }

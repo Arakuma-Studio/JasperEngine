@@ -608,3 +608,405 @@ async def test_a_stroke_never_lands_in_another_scene(ed: Editor):
     finally:
         await ed.call("select_scene", scene=sid)
         await ed.call("run_command", id="window.tilePalette")
+
+
+# ---- S104 M1, fast painting (docs/specs/S104-level-design.md R94 to R103, AC24): a Grid of three
+# layers, Ground (bottom), Detail and Top, in a scene of its own, driven like a person
+
+L: dict = {}
+FLIP_X = 1 << 24   # TILE_FLIP_X, as get_tilemap's include_tiles gives a cell's flags
+L_CENTER = (96.0, 96.0)
+L_ZOOM = 1.0
+
+
+def evidence104(ed: Editor) -> Path:
+    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or ed.scratch.root) / "s104"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+async def shot104(ed: Editor, name: str) -> None:
+    await ed.screenshot("editor", evidence104(ed) / f"{name}.png", focus=False, max_width=0)
+
+
+async def l_rect(ed: Editor) -> dict:
+    if "rect" not in L:
+        result = await ed.call_raw("screenshot", {"view": "scene", "scene": L["scene"], "max_width": 0})
+        L["rect"] = result.structured["view_rect_in_window"]
+    return L["rect"]
+
+
+async def lcell(ed: Editor, col: float, row: float) -> tuple[int, int]:
+    """The window pixel of a cell's centre in the layers scene (16 world units a cell, 1 a pixel)"""
+    rect = await l_rect(ed)
+    x = rect["width"] / 2 + ((col + 0.5) * CELL - L_CENTER[0]) / L_ZOOM
+    y = rect["height"] / 2 - ((row + 0.5) * CELL - L_CENTER[1]) / L_ZOOM
+    return ui(ed).at(rect, (x, y))
+
+
+async def layer_cells(ed: Editor, name: str) -> dict:
+    """(x, y) -> [x, y, tile, ...] of a layer of the layers scene"""
+    got = await ed.call("get_tilemap", scene=L["scene"], entity=L[name], include_tiles=True, limit=4000)
+    return {(c[0], c[1]): c for c in got.get("cells", [])}
+
+
+async def tile_on(ed: Editor, name: str, x: int, y: int) -> int | None:
+    cell = (await layer_cells(ed, name)).get((x, y))
+    return cell[2] if cell else None
+
+
+async def l_undo_names(ed: Editor) -> list[str]:
+    got = await ed.call("get_undo_history", scene=L["scene"], scope="scene", limit=200)
+    return [entry["name"] for entry in reversed(got["entries"])]
+
+
+async def status_message(ed: Editor) -> str:
+    return (await ed.call("editor_status")).get("status_message", "") or ""
+
+
+async def layer_orders(ed: Editor) -> dict:
+    read = await ed.call("get_tilemap", scene=L["scene"], entity=L["grid"])
+    return {layer["name"]: layer["order_in_layer"] for layer in read["layers"]}
+
+
+async def visibility(ed: Editor) -> tuple[set, set]:
+    got = await ed.call("set_scene_view_filter", scene=L["scene"])
+    data = got.get("data", got)
+    ids = lambda key: {e["id"] if isinstance(e, dict) else e for e in data.get(key, [])}
+    return ids("hidden"), ids("locked")
+
+
+async def press_key_over_scene(ed: Editor, key: str) -> None:
+    """A key with the pointer over the Scene view (an empty cell), the palette not focused"""
+    await ui(ed).move(await lcell(ed, 13, 13))
+    await ui(ed).key(key)
+    await ui_input.frames(ed, 2)
+
+
+async def test_first_layer_takes_the_projects_tileset(ed: Editor):
+    """R102: GameObject > 2D Object > Tilemap's layer paints with the project's only tileset, in the
+    same one undo step; layers the palette adds copy the active layer's"""
+    tilesets = sorted(p.relative_to(ed.project).as_posix() for p in ed.project.rglob("*.tileset") if not any(part.startswith(".") for part in p.parts))
+    ed.check_eq(tilesets, [TILESET], "the project's tilesets (the precondition: exactly one)")
+    sid = (await ed.call("create_scene", name="Layers", type="2d"))["scene"]["id"]
+    L["scene"] = sid
+    await ed.call("select_scene", scene=sid)
+    await ed.call("run_command", id="gameobject.create.2DObjectTilemap.rectangular")
+    ground = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    got = await ed.call("get_entity", scene=sid, entity=ground, components=["tilemaplayer"])
+    ed.check("overworld.tileset" in json.dumps(got["components"]["tilemaplayer"].get("tileset")), f"the first layer has the tileset: {got}")
+    names = await l_undo_names(ed)
+    ed.check_eq(names[-1:], ["Create Tilemap"], f"one step: {names}")
+    await ed.call("undo", scene=sid)
+    ed.check(not (await ed.call("find_entities", scene=sid, name="Grid")).get("entities"), "one undo removes the Grid, its layer and the assignment")
+    await ed.call("redo", scene=sid)
+    ground = (await ed.call("find_entities", scene=sid, name="Tilemap"))["entities"][0]["id"]
+    L["ground"] = ground
+    parent = (await ed.call("get_entity", scene=sid, entity=ground)).get("parent")
+    L["grid"] = parent if isinstance(parent, int) else parent["id"]
+    await ed.call("rename_entity", scene=sid, entity=ground, name="Ground")
+    await ed.call("select_entities", scene=sid, entities=[ground])
+    await ed.call("run_command", id="window.tilePalette")
+    await ed.call("set_scene_camera", scene=sid, center=list(L_CENTER), zoom=L_ZOOM)
+    ui(ed).focus()
+    await ui_input.frames(ed, 6)
+    for name in ("Detail", "Top"):
+        await click_item(ed, "##addLayer")
+        await ui_input.frames(ed, 4)
+        made = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+        ed.check(made not in (L["ground"], L.get("Detail")), f"a new layer for {name}: {made}")
+        await ed.call("rename_entity", scene=sid, entity=made, name=name)
+        layer = await ed.call("get_entity", scene=sid, entity=made, components=["tilemaplayer"])
+        ed.check("overworld.tileset" in json.dumps(layer["components"]["tilemaplayer"].get("tileset")), f"{name} copies the active layer's tileset: {layer}")
+        L[name] = made
+    L["Ground"] = ground
+    orders = await layer_orders(ed)
+    ed.check(orders["Ground"] < orders["Detail"] < orders["Top"], f"each new layer draws above: {orders}")
+
+
+async def test_layers_list_rows_keys_and_inspector(ed: Editor):
+    """R95: the palette lists the Grid's layers top first; a click, keys 1 to 9 and the Grid
+    Inspector's rows choose the active layer; a drag reorders in one step; Shift+click on an eye
+    shows only that layer"""
+    sid = L["scene"]
+    await ui_input.frames(ed, 4)
+    rows = {name: (await ui(ed).reveal(f"##layerRow.{name}", PALETTE))["rect"] for name in ("Top", "Detail", "Ground")}
+    ed.check(rows["Top"]["y"] < rows["Detail"]["y"] < rows["Ground"]["y"], f"the rows top first: {rows}")
+    await shot104(ed, "palette-layers")
+
+    await click_item(ed, "##layerRow.Ground")
+    await tool(ed, "Paint")
+    await choose_tile(ed, 1, 0)
+    await ui(ed).click(await lcell(ed, 1, 1))
+    ed.check_eq(await tile_on(ed, "Ground", 1, 1), 1, "a click on the row made Ground active")
+    # each layer paints with its own remembered brush (R101): only where it lands is checked here
+    await press_key_over_scene(ed, "1")
+    await ui(ed).click(await lcell(ed, 2, 1))
+    ed.check(await tile_on(ed, "Top", 2, 1) is not None and await tile_on(ed, "Ground", 2, 1) is None, "key 1 is the top row, Top")
+    await press_key_over_scene(ed, "2")
+    await ui(ed).click(await lcell(ed, 3, 1))
+    ed.check(await tile_on(ed, "Detail", 3, 1) is not None and await tile_on(ed, "Ground", 3, 1) is None, "key 2 is Detail")
+
+    # the Grid Inspector's row of Ground makes it the active layer too
+    await ed.call("select_entities", scene=sid, entities=[L["grid"]])
+    await ed.call("focus_window", window="inspector")
+    await ui_input.frames(ed, 4)
+    orders = await layer_orders(ed)
+    await ui(ed).click_revealed(f"Ground  (Order {orders['Ground']})", "Inspector")
+    await ui(ed).click(await lcell(ed, 4, 1))
+    ed.check_eq(await tile_on(ed, "Ground", 4, 1), 1, "the Inspector's row made Ground active")
+
+    # Ground's row dragged onto Top's: it draws on top now, in one step
+    steps = len(await l_undo_names(ed))
+    ground, top = await ui(ed).reveal("##layerRow.Ground", PALETTE), await ui(ed).reveal("##layerRow.Top", PALETTE)
+    await ui(ed).drag(ui(ed).centre(ground["rect"]), ui(ed).centre(top["rect"]), steps=12)
+    await ui_input.frames(ed, 4)
+    moved = await layer_orders(ed)
+    ed.check(moved["Ground"] > moved["Top"] > moved["Detail"], f"Ground drawn on top: {moved}")
+    names = await l_undo_names(ed)
+    ed.check_eq((len(names) - steps, names[-1]), (1, "Reorder Tilemap Layers"), f"one step: {names}")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await layer_orders(ed), orders, "one undo restores the orders")
+
+    # Shift+click on Detail's eye hides the others (the Hierarchy's own state)
+    eye = await ui(ed).reveal("##layerEye.Detail", PALETTE)
+    await ui(ed).click(ui(ed).centre(eye["rect"]), modifier="shift")
+    hidden, _ = await visibility(ed)
+    ed.check_eq(hidden & {L["Top"], L["Detail"], L["Ground"]}, {L["Top"], L["Ground"]}, "only Detail shows")
+    await shot104(ed, "palette-layers-solo")
+    await ed.call("set_scene_view_filter", scene=sid, show_all=True)
+
+
+async def test_right_drag_erases_with_each_tool(ed: Editor):
+    """R98, D13: in 2D a right drag erases with the active tool's shape (Paint's path, a box, a
+    line, a flood), one step each"""
+    sid = L["scene"]
+    await press_key_over_scene(ed, "3")   # Ground
+    row = [[x, 3, 1] for x in range(10)]
+    box = [[x, y, 1] for x in range(3) for y in range(5, 8)]
+    line = [[x, 9, 1] for x in range(6)]
+    flood = [[x, y, 2] for x in range(10, 13) for y in range(5, 8)] + [[14, 5, 2]]
+    await ed.call("edit_tilemap", scene=sid, entity=L["Ground"], ops=[{"op": "set", "cells": row + box + line + flood}])
+    for name, start, end, gone, kept in (
+            ("Paint", (0, 3), (9, 3), [(c[0], c[1]) for c in row], [(0, 5)]),
+            ("Box", (0, 5), (2, 7), [(c[0], c[1]) for c in box], [(0, 9)]),
+            ("Line", (0, 9), (5, 9), [(c[0], c[1]) for c in line], [(10, 5)]),
+            ("Flood", (11, 6), (12, 6), [(c[0], c[1]) for c in flood[:-1]], [(14, 5)])):
+        await tool(ed, name)
+        steps = len(await l_undo_names(ed))
+        await ui(ed).drag(await lcell(ed, *start), await lcell(ed, *end), steps=10, button="3")
+        await ui_input.frames(ed, 4)
+        cells = await layer_cells(ed, "Ground")
+        left = [xy for xy in gone if xy in cells]
+        ed.check(not left, f"{name}: the right drag erased its shape, left {left}")
+        ed.check(all(xy in cells for xy in kept), f"{name}: cells outside the shape stay: {kept}")
+        names = await l_undo_names(ed)
+        ed.check_eq((len(names) - steps, names[-1]), (1, "Erase Tiles"), f"{name}: one Erase Tiles step: {names}")
+    await shot104(ed, "right-drag-erased")
+
+
+async def test_short_right_click_still_opens_a_menu(ed: Editor):
+    """R98: a right click that travels under 4 pixels is a click: the Scene view's menu opens, and
+    nothing is erased"""
+    sid = L["scene"]
+    script = await ed.call("create_script", kind="lua", name="TileRuntime", content="local R = {}\nreturn R\n")
+    lua_dir = script["path"].rsplit("/", 1)[0] if "/" in script["path"] else ""
+    path = (lua_dir + "/" if lua_dir else "") + "Editor/TileMenu.lua"
+    await ed.call("write_file", path=path, content="local M = {}\n\n---@menu SceneView/Mark Tile Spot\nfunction M.mark(ctx)\n    print(\"marked\")\nend\n\nreturn M\n")
+    await ed.call("sync_files", paths=[path])
+    listed = {i["path"] for i in (await ed.call("list_editor_menus"))["items"]}
+    ed.check("SceneView/Mark Tile Spot" in listed, f"the Scene view item is listed: {listed}")
+    await ed.call("edit_tilemap", scene=sid, entity=L["Ground"], ops=[{"op": "set", "cells": [[8, 11, 1]]}])
+    await tool(ed, "Paint")
+    steps = len(await l_undo_names(ed))
+    await ui(ed).move(await lcell(ed, 8, 11))
+    opened = []
+    for _ in range(3):
+        # press and release in one go: a click, as quick as a person's
+        ui(ed).xdo("click", "3")
+        await ui_input.frames(ed, 6)
+        opened = [i for i in (await ed.call("find_ui_item", label="Mark Tile Spot")).get("items", []) if i.get("visible", True)]
+        if opened:
+            break
+    ed.check(bool(opened), "a short right click opened the Scene view's menu")
+    await shot104(ed, "short-right-click-menu")
+    await ui(ed).key("Escape")
+    ed.check_eq(await tile_on(ed, "Ground", 8, 11), 1, "the click erased nothing")
+    ed.check_eq(len(await l_undo_names(ed)), steps, "and made no step")
+
+
+async def test_alt_click_picks_across_layers(ed: Editor):
+    """R99: Alt+click picks the topmost visible, unlocked layer's tile under the pointer (with its
+    flips), makes that layer active and says so; Focus On Layer picks on the active layer only"""
+    sid = L["scene"]
+    await ed.call("edit_tilemap", scene=sid, entity=L["Ground"], ops=[{"op": "set", "cells": [[6, 13, 3, "x"]]}])
+    await ed.call("edit_tilemap", scene=sid, entity=L["Top"], ops=[{"op": "set", "cells": [[6, 13, 7]]}])
+    await press_key_over_scene(ed, "2")   # Detail, which has nothing there
+    await tool(ed, "Paint")
+    await ui(ed).click(await lcell(ed, 6, 13), modifier="alt")
+    ed.check("Layer: Top" in await status_message(ed), f"the status names the picked layer: {await status_message(ed)!r}")
+    # the picked layer takes back its remembered tool (R101): Paint, so one click paints one cell
+    await tool(ed, "Paint")
+    await ui(ed).click(await lcell(ed, 7, 13))
+    ed.check_eq(await tile_on(ed, "Top", 7, 13), 7, "Top became active with its tile as the brush")
+
+    await ed.call("set_scene_view_filter", scene=sid, lock=[L["Top"]])
+    await ui(ed).click(await lcell(ed, 6, 13), modifier="alt")
+    ed.check("Layer: Ground" in await status_message(ed), f"a locked Top is passed over: {await status_message(ed)!r}")
+    await tool(ed, "Paint")
+    await ui(ed).click(await lcell(ed, 8, 13))
+    cell = (await layer_cells(ed, "Ground")).get((8, 13))
+    ed.check(cell is not None and cell[2] == 3 and len(cell) > 3 and cell[3] & FLIP_X, f"Ground's tile with its flip: {cell}")
+    await ed.call("set_scene_view_filter", scene=sid, unlock=[L["Top"]])
+
+    await press_key_over_scene(ed, "2")
+    try:
+        await click_item(ed, "##FocusOn")
+        await ui(ed).click_item("Layer", "##Combo")
+        await ui_input.frames(ed, 4)
+        await ui(ed).click(await lcell(ed, 6, 13), modifier="alt")
+        ed.check("Nothing to pick" in await status_message(ed), f"Focus On Layer: only Detail is read: {await status_message(ed)!r}")
+        await ui(ed).click(await lcell(ed, 9, 13))
+        ed.check(await tile_on(ed, "Detail", 9, 13) is not None, "and Detail stays active")
+    finally:
+        await click_item(ed, "##FocusOn")
+        await ui(ed).click_item("None", "##Combo")
+        await ui_input.frames(ed, 4)
+
+
+async def test_locked_layer_refuses_the_brushes(ed: Editor):
+    """R100: the layers list's lock is the Hierarchy's pick lock; a brush on a locked layer is
+    refused with a status line and edits nothing"""
+    sid = L["scene"]
+    await press_key_over_scene(ed, "3")   # Ground
+    await click_item(ed, "##layerLock.Ground")
+    _, locked = await visibility(ed)
+    ed.check(L["Ground"] in locked, f"the lock button locked Ground in the Hierarchy's state: {locked}")
+    steps = len(await l_undo_names(ed))
+    await ui(ed).click(await lcell(ed, 10, 11))
+    ed.check_eq(await tile_on(ed, "Ground", 10, 11), None, "the locked layer was not painted")
+    ed.check("is locked" in await status_message(ed), f"the status says why: {await status_message(ed)!r}")
+    ed.check_eq(len(await l_undo_names(ed)), steps, "no step")
+    await shot104(ed, "locked-layer")
+    await click_item(ed, "##layerLock.Ground")
+    await ui(ed).click(await lcell(ed, 10, 11))
+    ed.check(await tile_on(ed, "Ground", 10, 11) is not None, "unlocked, it paints")
+
+
+async def test_brush_memory_and_tool_keys_from_the_scene_view(ed: Editor):
+    """R101: each layer keeps its tool and brush; R97: with the palette closed and a Grid selected,
+    the tool keys work with the pointer over the Scene view"""
+    sid = L["scene"]
+    await press_key_over_scene(ed, "3")   # Ground: Paint with tile 1
+    await tool(ed, "Paint")
+    await choose_tile(ed, 1, 0)
+    await press_key_over_scene(ed, "1")   # Top: Box with tile 2
+    await choose_tile(ed, 2, 0)
+    await tool(ed, "Box")
+    await press_key_over_scene(ed, "3")
+    await ui(ed).drag(await lcell(ed, 0, 12), await lcell(ed, 2, 14), steps=8)
+    painted = {xy for xy, c in (await layer_cells(ed, "Ground")).items() if 0 <= xy[0] <= 2 and 12 <= xy[1] <= 14 and c[2] == 1}
+    ed.check(0 < len(painted) < 9, f"back on Ground: Paint's path with tile 1, not a box: {sorted(painted)}")
+    await press_key_over_scene(ed, "1")
+    await ui(ed).drag(await lcell(ed, 4, 12), await lcell(ed, 6, 14), steps=8)
+    boxed = {xy for xy, c in (await layer_cells(ed, "Top")).items() if 4 <= xy[0] <= 6 and 12 <= xy[1] <= 14 and c[2] == 2}
+    ed.check_eq(len(boxed), 9, f"back on Top: the Box with tile 2: {sorted(boxed)}")
+
+    # Esc leaves the tool; the palette closed, the Grid selected: B over the Scene view paints again
+    await ui(ed).move(await lcell(ed, 13, 13))
+    await ui(ed).key("Escape")
+    await close_window(ed, PALETTE)
+    await ed.call("select_entities", scene=sid, entities=[L["grid"]])
+    await ed.call("focus_window", window="scene")
+    await press_key_over_scene(ed, "b")
+    await ui(ed).click(await lcell(ed, 10, 13))
+    ed.check_eq(await tile_on(ed, "Top", 10, 13), 2, "B armed Paint on the active layer with its brush")
+    await ed.call("run_command", id="window.tilePalette")
+    await ui_input.frames(ed, 4)
+
+
+async def test_fast_stroke_leaves_no_gap(ed: Editor):
+    """R103: a stroke whose pointer jumps across a row in one move paints every cell between"""
+    await press_key_over_scene(ed, "1")
+    await tool(ed, "Paint")
+    await choose_tile(ed, 3, 0)
+    await ui(ed).drag(await lcell(ed, 0, 0), await lcell(ed, 12, 0), steps=1)
+    cells = await layer_cells(ed, "Top")
+    missing = [x for x in range(13) if (x, 0) not in cells]
+    ed.check(not missing, f"every cell of the jump is painted, missing {missing}")
+
+
+async def project_entry(ed: Editor, name: str, folders=("assets", "art")) -> tuple[int, int]:
+    """The screen point of the Project window's entry `name`, the folders opened on the way"""
+    await ed.call("focus_window", window="project")
+    for _ in range(12):
+        await ui_input.frames(ed, 4)
+        items = ed.ui_items()
+        if "project.file." + name in items:
+            r = items["project.file." + name]
+            return ui(ed).at([(r[0] + r[2]) / 2, (r[1] + r[3]) / 2])
+        for folder in reversed(folders):
+            if "project.file." + folder in items:
+                r = items["project.file." + folder]
+                await ui(ed).double_click(ui(ed).at([(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]))
+                break
+    ed.fail(f"the Project window never lists {name}: {sorted(ed.ui_items())[:60]}")
+
+
+async def test_create_tilemap_from_a_dropped_sheet(ed: Editor):
+    """R94: a tile sheet dragged into the Scene view opens Create Tilemap with the tile size from its
+    name; Create makes the tileset, a Grid and its layer, opens the palette with Paint armed, and
+    one undo takes it all back"""
+    sheet = "sheet@16x16.png"
+    data = bytearray()
+    for y in range(32):
+        for x in range(64):
+            index = (y // 16) * 4 + x // 16
+            data.extend([(30 + index * 25) & 255, 120, (200 - index * 20) & 255, 255])
+    (ed.project / "assets" / "art" / sheet).write_bytes(pngdiff.encode(64, 32, bytes(data)))
+    await ed.call("sync_files", full=False)
+    sid = (await ed.call("create_scene", name="Drop", type="2d"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await close_window(ed, PALETTE)
+    start = await project_entry(ed, sheet)
+    view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    await ui(ed).drag(start, ui(ed).at(view, (view["width"] / 2, view["height"] / 2)))
+    dialog = None
+    for _ in range(80):
+        dialog = (await ed.call("editor_status")).get("dialog")
+        if dialog and "Create Tilemap" in dialog.get("title", ""):
+            break
+        await ui_input.frames(ed, 2)
+    ed.check(dialog and "Create Tilemap" in dialog.get("title", ""), f"the drop opened Create Tilemap: {dialog}")
+    fields = {f["name"]: f.get("value") for f in dialog.get("fields", [])}
+    ed.check_eq((fields.get("tile_width"), fields.get("tile_height")), (16, 16), f"the tile size from the name: {dialog}")
+    await shot104(ed, "create-tilemap-dialog")
+    steps = len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"])
+    await ed.call("respond_dialog", choice="ok")
+    grid = []
+    for _ in range(40):
+        grid = (await ed.call("find_entities", scene=sid, name="Grid")).get("entities", [])
+        if grid:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check(len(grid) == 1, f"a Grid was made: {grid}")
+    layer = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    got = await ed.call("get_entity", scene=sid, entity=layer, components=["tilemaplayer"])
+    ed.check("sheet@16x16.tileset" in json.dumps(got["components"]["tilemaplayer"].get("tileset")), f"its layer paints with the sheet's tileset: {got}")
+    tileset = ed.project / "assets" / "art" / "sheet@16x16.tileset"
+    ed.check(tileset.exists() and len(json.loads(tileset.read_text())["tiles"]) == 8, "the tileset was made: 4 x 2 tiles")
+    history = (await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"]
+    ed.check_eq((len(history) - steps, history[0]["name"]), (1, "Create Tilemap"), f"one step: {history[:3]}")
+    await ui_input.frames(ed, 4)
+    rows = [i for i in (await ed.call("find_ui_item", label="##layerRow.Tilemap", window=PALETTE)).get("items", []) if i.get("visible", True)]
+    ed.check(bool(rows), "the Tile Palette opened on the new layer")
+    badge = [i for i in (await ed.call("find_ui_item", label=f"##ExitSceneTool{sid}")).get("items", []) if i.get("visible", True)]
+    ed.check(bool(badge), "a tile tool is up in the Scene view")
+    await ui(ed).click(ui(ed).at(view, (view["width"] / 2 + 40, view["height"] / 2 + 40)))
+    painted = await ed.call("get_tilemap", scene=sid, entity=layer, include_tiles=True)
+    ed.check(len(painted.get("cells", [])) == 1, f"Paint is armed: a click painted the new layer: {painted.get('cells')}")
+    await shot104(ed, "create-tilemap-painted")
+    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid)
+    ed.check(not (await ed.call("find_entities", scene=sid, name="Grid")).get("entities"), "one undo removed the Grid and its layer")
+    ed.check(not tileset.exists(), "and the tileset it made")

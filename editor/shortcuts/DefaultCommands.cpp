@@ -357,6 +357,22 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("tilePalette.flipY", "Flip Brush Vertically", C::TilePalette, "Shift+]").repeat = true;
     b.add("tilePalette.copySelection", "Copy Cells into the Brush", C::TilePalette, "Ctrl+C");
     b.add("tilePalette.deleteSelection", "Delete Selected Cells", C::TilePalette, "Delete", "Backspace");
+    // S104 R95, R98, R99: the layers list's rows by number; the right button and Alt+click in a 2D view
+    {
+        static const char* layerIds[] = {"tilePalette.layer1", "tilePalette.layer2", "tilePalette.layer3", "tilePalette.layer4",
+                                         "tilePalette.layer5", "tilePalette.layer6", "tilePalette.layer7", "tilePalette.layer8",
+                                         "tilePalette.layer9"};
+        static const char* layerNames[] = {"Active Layer 1", "Active Layer 2", "Active Layer 3", "Active Layer 4", "Active Layer 5",
+                                           "Active Layer 6", "Active Layer 7", "Active Layer 8", "Active Layer 9"};
+        static const char* layerKeys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+        for (int row = 0; row < 9; row++) {
+            b.add(layerIds[row], layerNames[row], C::TilePalette, layerKeys[row]).description = "Make the layers list's row the active layer";
+        }
+    }
+    b.gesture("tilePalette.rightDragErase", "Erase with the Tool's Shape", C::TilePalette, "Right Drag",
+              "In a 2D Scene view with a paint tool up; a right click keeps opening menus (Preferences > Scene View)");
+    b.gesture("tilePalette.altPick", "Pick Across Layers", C::TilePalette, "Alt+Click",
+              "The topmost visible, unlocked layer's cell under the pointer: its layer becomes active, its tile the brush");
 
     b.group = "Tools";
     b.add("tools.hand", "Hand Tool", C::Editor, "Q").description = "Pan the Scene view";

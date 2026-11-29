@@ -93,6 +93,7 @@
 #include "command/type/ReflectedValueCmd.h"
 #include "component/GridComponent.h"
 #include "reflect/Reflect.h"
+#include "tilemap/CreateTilemap.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "window/EditorModal.h"
 #include "command/type/MoveEntityOrderCmd.h"
@@ -1552,10 +1553,17 @@ void editor::HierarchyWindow::createTilemapGrid(const CreateMenuEntry& entry, En
     }
     auto* createLayer = new CreateEntityCmd(project, sceneProject->id, "Tilemap", EntityCreationType::TILEMAP_LAYER, grid, addToPrefab);
     history->addCommandNoMerge(createLayer);
+    // S104 R102: the first layer paints with the project's only tileset, or asks which of several
+    const std::vector<std::string> tilesets = tilemap::projectTilesets(*project);
+    if (tilesets.size() == 1) {
+        history->addCommandNoMerge(new PropertyCmd<AssetRef>(project, sceneProject->id, createLayer->getEntity(), ComponentType::TilemapLayerComponent,
+                                                             "tileset", project->makeAssetRef(tilesets.front(), AssetPathBase::Assets)));
+    }
     history->groupSince(mark, "Create Tilemap");
     project->setSelectedEntity(sceneProject->id, createLayer->getEntity());
     openParent = parent;
     revealEntity(sceneProject->id, createLayer->getEntity());
+    if (tilesets.size() > 1) tilemap::CreateTilemapDialog::get().chooseTileset(project, sceneProject->id, createLayer->getEntity(), tilesets);
 }
 
 // a Tiled or LDtk map dropped here (R46, R63): the plan's report, Import makes it one undo step
@@ -1667,6 +1675,16 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             // onto a Sprite: its sheet; onto an Animation Player: its clips; else a child Sprite
             pixelart::aseprite::dropAseprite(project, project->getSelectedSceneId(), project->normalizeToAssetsRelative(path).generic_string(),
                                              parent, parent, Vector3(0, 0, 0));
+            continue;
+        }
+
+        // S104 R94: a tile sheet or a .tileset opens Create Tilemap
+        if (Util::isTilesetFile(filePath) || Util::isImageFile(filePath)) {
+            if (!project->isInsideAssetsPath(path)) {
+                Backend::getApp().registerOutsideAssetsAlert(filePath);
+            } else {
+                tilemap::CreateTilemapDialog::get().open(project, project->getSelectedSceneId(), project->normalizeToAssetsRelative(path).generic_string(), parent);
+            }
             continue;
         }
 
@@ -3928,7 +3946,7 @@ void editor::HierarchyWindow::show(bool covered){
                     std::string path(data + offset);
                     if (!path.empty()) {
                         if (Util::isSceneFile(path) || Util::isPrefabFile(path) || acceptsModelDrop(path) || Util::isTilemapImportFile(path) || Util::isTitleArtFile(path) ||
-                            Util::isMeshAssetFile(path)) {
+                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isImageFile(path)) {
                             allowResourceDragDrop = true;
                             break;
                         }
