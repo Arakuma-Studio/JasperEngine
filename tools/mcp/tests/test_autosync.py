@@ -170,7 +170,8 @@ async def test_shader_fork_property_removed_in_one_write(ed: Editor):
     problems = [p for p in report.get("problems", []) if p.get("path") == rel]
     ed.check(not problems, f"the row and member removed in one write reload: {problems!r}")
     uniforms = await ed.call("get_shader_uniforms", entity=entity)
-    ed.check("pickupK" not in str(uniforms), f"the removed property is gone from the material: {uniforms!r}")
+    rows = [p.get("member") for p in uniforms.get("parameters", [])]
+    ed.check("baseColor" in rows and "pickupK" not in rows, f"the material's rows are the edited file's: {rows!r}")
 
 
 async def test_added_removed_and_ignored_files(ed: Editor):
