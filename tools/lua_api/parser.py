@@ -2614,6 +2614,18 @@ OVERRIDES.update({
         'overloads': [([('x0', 'integer'), ('y0', 'integer'), ('x1', 'integer'), ('y1', 'integer')], '')]},
 })
 
+# Levels and Level Worlds (S104, LevelClassesLua.cpp): a focus is a GameObject, a script's self or an
+# entity number
+OVERRIDES.update({
+    ('LevelWorld', 'addFocus'): {
+        'doc': ['One more GameObject whose Level stays active in Play (with streaming Neighbours, its neighbours too)',
+                'and whose Level entered raises onLevelEntered (the first focus); for this session, not saved.'],
+        'overloads': [([('focus', _OBJ + '|integer')], '')]},
+    ('LevelWorld', 'removeFocus'): {
+        'doc': ['Takes a focus off for this session: one addFocus added or one the component lists.'],
+        'overloads': [([('focus', _OBJ + '|integer')], '')]},
+})
+
 # audio-mixer (ECSClassesLua.cpp, GameObjectClassesLua.cpp): option tables ({unscaled = true}),
 # `nil` results and table results; AudioTimeOptions / AudioFadeOutOptions are in
 # engine/core/script/binding/stubs/Audio.lua

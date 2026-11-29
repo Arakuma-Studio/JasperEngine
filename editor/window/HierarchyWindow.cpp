@@ -95,6 +95,7 @@
 #include "reflect/Reflect.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/import/TilemapImportApply.h"
+#include "tilemap/LevelEdit.h"
 #include "window/EditorModal.h"
 #include "command/type/MoveEntityOrderCmd.h"
 #include "component/Rigidbody2DComponent.h"
@@ -620,6 +621,11 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"2D Object", "Lattice", ICON_FA_BORDER_NONE, T::LATTICE, "Lattice", CREATE_IN_2D, true},
         // a Sprite showing a .titleart (S81 R6)
         {"2D Object", "Title Art", ICON_FA_WAND_MAGIC_SPARKLES, T::TITLE_ART_SPRITE, "Title Art", CREATE_IN_WORLD, true},
+        // S104 R117 (leveledit): a Level in the selected Level World or beside the selected Level, a
+        // Level World with its first Level, an Object Layer under the selected Grid (else a new one)
+        {"2D Object", "Level", ICON_FA_SQUARE_FULL, T::LEVEL, "Level", CREATE_IN_WORLD},
+        {"2D Object", "Level World", ICON_FA_MAP, T::LEVEL_WORLD, "Level World", CREATE_IN_WORLD},
+        {"2D Object", "Object Layer", ICON_FA_OBJECT_GROUP, T::OBJECT_LAYER, "Objects", CREATE_IN_WORLD},
 
         {"Effects", "Particle System", ICON_FA_FIRE, T::PARTICLE_SYSTEM, "Particle System", CREATE_IN_WORLD},
         {"Effects", "Force Field", ICON_FA_WIND, T::FORCE_FIELD, "Force Field", CREATE_IN_3D},
@@ -805,6 +811,23 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
     }
     if (entry.type == EntityCreationType::TILEMAP_GRID) {
         createTilemapGrid(entry, parent, addToPrefab);
+        return;
+    }
+    if (entry.type == EntityCreationType::LEVEL || entry.type == EntityCreationType::LEVEL_WORLD ||
+            entry.type == EntityCreationType::OBJECT_LAYER) {
+        // each one undo step, placed by the Level World's layout rule (S104 R65, R117); from the
+        // GameObject menu a Level and an Object Layer go by the selection (a World, a Level, a Grid)
+        const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
+        const Entity target = parent != NULL_ENTITY ? parent : (selected.size() == 1 ? selected[0] : NULL_ENTITY);
+        Entity made = NULL_ENTITY;
+        if (entry.type == EntityCreationType::LEVEL) made = leveledit::createLevelFromMenu(project, sceneProject->id, target, addToPrefab);
+        else if (entry.type == EntityCreationType::LEVEL_WORLD) made = leveledit::createLevelWorld(project, sceneProject->id, parent, addToPrefab);
+        else made = leveledit::createObjectLayer(project, sceneProject->id, target, addToPrefab);
+        if (made != NULL_ENTITY) {
+            project->setSelectedEntity(sceneProject->id, made);
+            openParent = parent;
+            revealEntity(sceneProject->id, made);
+        }
         return;
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, entry.type, parent, addToPrefab);

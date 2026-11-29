@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "component/ComponentEvents.h"
 #include "subsystem/CullingSystem.h"
+#include "subsystem/LevelWorldSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "shader/ShaderGlobals.h"
 #include "Log.h"
@@ -2006,6 +2007,7 @@ void Engine::clearComponentSubscriptions(Scene* scene) {
     scene->getSystem<PhysicsSystem>()->clearSubscriptions();
     scene->getSystem<TitleArtSystem>()->clearSubscriptions();
     scene->getSystem<CullingSystem>()->clearSubscriptions();
+    scene->getSystem<LevelWorldSystem>()->clearSubscriptions();
 }
 
 void Engine::computeViewLayout(int screenWidth, int screenHeight, int preferredWidth, int preferredHeight, Scaling scalingMode,

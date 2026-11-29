@@ -130,6 +130,10 @@ namespace {
         &kSpriteSkinDesc,
         &kVertexColorsDesc,
         &kFogZoneDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -248,6 +252,10 @@ namespace {
         &kOutlineDesc,
         &kSpriteSkinDesc,
         &kVertexColorsDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -364,6 +372,10 @@ namespace {
         &kOutlineDesc,
         &kSpriteSkinDesc,
         &kVertexColorsDesc,
+        &kLevelDesc,
+        &kLevelWorldDesc,
+        &kObjectLayerDesc,
+        &kMapImportDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {
@@ -408,6 +420,8 @@ namespace {
         &enums::kOutlineMode, &enums::kOutlineWidthUnits,
         // Vertex Colors (V1)
         &enums::kVertexColorFormat, &enums::kVertexColorInitialValue,
+        // Levels (S104)
+        &enums::kLevelLayout, &enums::kLevelStreaming, &enums::kObjectSnap, &enums::kMapAutoLayers,
     };
 
     bool equalsIgnoreCase(std::string_view a, std::string_view b) {
