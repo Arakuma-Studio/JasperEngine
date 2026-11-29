@@ -6289,6 +6289,156 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     return true;
 }
 
+void editor::Exporter::readEngineLibraryCompileInputs(const std::string& fingerprintText, std::vector<std::string>& definitions,
+                                                      std::vector<std::string>& includes) {
+    // "cxx-define NAME[=VALUE]" and "cxx-include engine:<dir>" (engine/cmake/JasperEngineLibrary.cmake): the
+    // build tree's and external directories are not the export's
+    std::istringstream in(fingerprintText);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        static const std::string define = "cxx-define ", include = "cxx-include engine:";
+        if (line.compare(0, define.size(), define) == 0 && line.size() > define.size()) definitions.push_back(line.substr(define.size()));
+        else if (line.compare(0, include.size(), include) == 0) includes.push_back(line.substr(include.size()));
+    }
+}
+
+bool editor::Exporter::applyXcodeEngineLibrary(std::string& pbx, const XcodeEngineLibrary& library, std::string& error) {
+    const PbxRange app = findPbxObjectContaining(pbx, "PBXNativeTarget", "\n\t\t\tname = \"JasperEngine iOS\";\n");
+    if (!app.found()) {
+        error = "the Xcode template has no \"JasperEngine iOS\" target";
+        return false;
+    }
+    std::string sourcesId, frameworksId;
+    for (const std::string& phaseId : pbxListIds(pbx, app, "buildPhases")) {
+        const PbxRange phase = findPbxObject(pbx, phaseId);
+        if (!phase.found()) continue;
+        if (pbx.find("\t\t\tisa = PBXSourcesBuildPhase;\n", phase.start) < phase.end) sourcesId = phaseId;
+        if (pbx.find("\t\t\tisa = PBXFrameworksBuildPhase;\n", phase.start) < phase.end) frameworksId = phaseId;
+    }
+    const std::string configurationListId = pbxValueId(pbx, app, "buildConfigurationList");
+    const std::vector<std::string> configurationIds = pbxListIds(pbx, findPbxObject(pbx, configurationListId), "buildConfigurations");
+    if (sourcesId.empty() || frameworksId.empty() || configurationIds.empty()) {
+        error = "the Xcode template's \"JasperEngine iOS\" target has no Sources or Frameworks phase or configuration";
+        return false;
+    }
+    // the lines of a list that `drop` names go (ranges move after every edit: looked up again each time)
+    auto dropListLines = [&pbx](PbxRange range, const std::string& key, const std::function<bool(const std::string& line)>& drop) {
+        std::string indent;
+        const PbxRange list = findPbxList(pbx, range, key, indent);
+        if (!list.found()) return 0;
+        std::string kept;
+        int dropped = 0;
+        for (size_t line = list.start; line < list.end;) {
+            const size_t next = pbx.find('\n', line) + 1;
+            const std::string text = pbx.substr(line, next - line);
+            if (drop(text)) dropped++;
+            else kept += text;
+            line = next;
+        }
+        pbx.replace(list.start, list.end - list.start, kept);
+        return dropped;
+    };
+    auto appTarget = [&pbx]() { return findPbxObjectContaining(pbx, "PBXNativeTarget", "\n\t\t\tname = \"JasperEngine iOS\";\n"); };
+
+    // jasperengine-ios and its libraries are not built: the archive is them
+    const int dependencies = dropListLines(appTarget(), "dependencies", [&pbx](const std::string& line) {
+        const size_t idStart = line.find_first_not_of(" \t");
+        const std::string id = line.substr(idStart, line.find(' ', idStart) - idStart);
+        const PbxRange dependency = findPbxObject(pbx, id);
+        return dependency.found() && pbx.find("/* jasperengine-ios */", dependency.start) < dependency.end;
+    });
+    const int engineLinks = dropListLines(findPbxObject(pbx, frameworksId), "files",
+                                          [](const std::string& line) { return line.find("libjasperengine-ios.a in Frameworks") != std::string::npos; });
+    if (dependencies != 1 || engineLinks != 1) {
+        error = "the Xcode template's \"JasperEngine iOS\" target does not depend on jasperengine-ios and link libjasperengine-ios.a once";
+        return false;
+    }
+
+    std::string fileReferences, buildFiles;
+    std::vector<std::string> groupChildren, frameworkFiles, sourceFiles;
+    auto addFile = [&](const std::string& key, const std::string& name, const std::string& path, const std::string& type,
+                       const std::string& phase, std::vector<std::string>& phaseFiles) {
+        const std::string fileId = xcodeObjectId("enginelib:file:" + key);
+        const std::string buildId = xcodeObjectId("enginelib:build:" + key);
+        fileReferences += "\t\t" + fileId + " /* " + name + " */ = {isa = PBXFileReference; lastKnownFileType = " + type + "; name = " +
+                          pbxString(name) + "; path = " + pbxString(path) + "; sourceTree = SOURCE_ROOT; };\n";
+        buildFiles += "\t\t" + buildId + " /* " + name + " in " + phase + " */ = {isa = PBXBuildFile; fileRef = " + fileId + " /* " + name + " */; };\n";
+        groupChildren.push_back(fileId + " /* " + name + " */");
+        phaseFiles.push_back(buildId + " /* " + name + " in " + phase + " */");
+    };
+    const std::string frameworkName = library.framework.substr(library.framework.rfind('/') + 1);
+    addFile("framework", frameworkName, library.framework, "wrapper.xcframework", "Frameworks", frameworkFiles);
+    // the per-game units the app does not compile already (the platform's main and launcher are its own)
+    const PbxRange sources = findPbxObject(pbx, sourcesId);
+    const std::string sourcesText = pbx.substr(sources.start, sources.end - sources.start);
+    for (const std::string& unit : library.perGameUnits) {
+        const std::string name = unit.substr(unit.rfind('/') + 1);
+        if (sourcesText.find("/* " + name + " in Sources */") != std::string::npos) continue;
+        const std::string extension = name.substr(name.rfind('.') == std::string::npos ? name.size() : name.rfind('.'));
+        const char* type = extension == ".c" ? "sourcecode.c.c" : extension == ".m" ? "sourcecode.c.objc"
+                           : extension == ".mm" ? "sourcecode.cpp.objcpp" : "sourcecode.cpp.cpp";
+        addFile("unit:" + unit, name, "../../" + unit, type, "Sources", sourceFiles);
+    }
+
+    // a build phase first: an Xcode older than the archive's floor stops the build with what to do (R8, R19)
+    int major = 0, minor = 0, patch = 0;
+    std::sscanf(library.xcodeFloor.c_str(), "%d.%d.%d", &major, &minor, &patch);
+    const int floorNumber = major * 100 + std::min(minor, 9) * 10 + std::min(patch, 9);
+    const std::string checkId = xcodeObjectId("enginelib:check-xcode");
+    const std::string checkName = "Check the Xcode of the prebuilt engine library";
+    const std::string script = "if [ \"${XCODE_VERSION_ACTUAL:-0}\" -lt " + std::to_string(floorNumber) +
+                               " ]; then echo \"error: this project links the prebuilt engine library, which needs Xcode " + library.xcodeFloor +
+                               " or newer: update Xcode, or export again with Engine Library set to Compile Locally\"; exit 1; fi";
+    const std::string checkPhase = "\t\t" + checkId + " /* " + checkName + " */ = {\n\t\t\tisa = PBXShellScriptBuildPhase;\n"
+                                   "\t\t\talwaysOutOfDate = 1;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t);\n"
+                                   "\t\t\tinputPaths = (\n\t\t\t);\n\t\t\tname = " + pbxString(checkName) + ";\n"
+                                   "\t\t\toutputPaths = (\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
+                                   "\t\t\tshellPath = /bin/sh;\n\t\t\tshellScript = " + pbxString(script) + ";\n\t\t};\n";
+
+    const size_t fileReferencesEnd = pbx.find("/* End PBXFileReference section */");
+    const size_t buildFilesEnd = pbx.find("/* End PBXBuildFile section */");
+    const size_t scriptsEnd = pbx.find("/* End PBXShellScriptBuildPhase section */");
+    if (fileReferencesEnd == std::string::npos || buildFilesEnd == std::string::npos || scriptsEnd == std::string::npos) {
+        error = "the Xcode template lacks a PBXFileReference, PBXBuildFile or PBXShellScriptBuildPhase section";
+        return false;
+    }
+    pbx.insert(scriptsEnd, checkPhase);
+    pbx.insert(fileReferencesEnd, fileReferences);
+    pbx.insert(pbx.find("/* End PBXBuildFile section */"), buildFiles);
+    {
+        std::string indent;
+        const PbxRange phases = findPbxList(pbx, appTarget(), "buildPhases", indent);
+        pbx.insert(phases.start, indent + "\t" + checkId + " /* " + checkName + " */,\n");
+    }
+    const PbxRange mainGroup = findPbxObject(pbx, pbxValueId(pbx, findPbxObject(pbx, pbxValueId(pbx, {0, pbx.size()}, "rootObject")), "mainGroup"));
+    if (!addPbxListEntries(pbx, mainGroup, "children", groupChildren) || !addPbxListEntries(pbx, findPbxObject(pbx, frameworksId), "files", frameworkFiles) ||
+        !addPbxListEntries(pbx, findPbxObject(pbx, sourcesId), "files", sourceFiles)) {
+        error = "the Xcode template's main group or the app's phases have no list to add to";
+        return false;
+    }
+
+    // the archive's definitions replace the template's (its module switches are the variant's), and its
+    // include directories join the app's
+    for (const std::string& configurationId : configurationIds) {
+        std::string indent;
+        const PbxRange definitions = findPbxList(pbx, findPbxBuildSettings(pbx, configurationId), "GCC_PREPROCESSOR_DEFINITIONS", indent);
+        if (!definitions.found()) {
+            error = "the Xcode template's \"JasperEngine iOS\" configuration has no GCC_PREPROCESSOR_DEFINITIONS list";
+            return false;
+        }
+        std::string lines = indent + "\t\"$(inherited)\",\n";
+        for (const std::string& definition : library.definitions) lines += indent + "\t" + pbxString(definition) + ",\n";
+        pbx.replace(definitions.start, definitions.end - definitions.start, lines);
+        std::vector<std::string> includes;
+        for (const std::string& include : library.includes) includes.push_back(pbxString("$(SRCROOT)/../.." + (include.empty() ? "" : "/" + include)));
+        if (!addPbxListEntries(pbx, findPbxBuildSettings(pbx, configurationId), "HEADER_SEARCH_PATHS", includes)) {
+            error = "the Xcode template's \"JasperEngine iOS\" configuration has no HEADER_SEARCH_PATHS list";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool editor::Exporter::applyXcodeCxxStandard(std::string& pbxproj, int standard) {
     const std::string key = "CLANG_CXX_LANGUAGE_STANDARD = ";
     const std::string value = "\"gnu++" + std::to_string(standard) + "\"";
@@ -6638,6 +6788,8 @@ bool editor::Exporter::writeAppleProjectSettings() {
             return false;
         }
     }
+    // S102 R9: the iOS app links the prebuilt engine library when the Xcode rule holds
+    if (!applyIosEngineLibrary(xcodeProject, xcodeDir)) return false;
     if (!FileUtils::writeIfChanged(projectFile, xcodeProject)) {
         setError("Failed to write " + projectFile.string());
         return false;

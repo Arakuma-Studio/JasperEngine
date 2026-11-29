@@ -11,18 +11,22 @@
 #   - apksigner verify, zipalign -c -P 16 4 and bundletool validate pass; unzip -l shows the selected ABIs; the
 #     game's library is 16 KB aligned (every PT_LOAD p_align >= 16384) on the 64-bit ABIs.
 #
-#   tools/build.sh exec runtime tools/ci/android_compile.sh <engine library archive dir>
+#   tools/build.sh exec runtime tools/ci/android_compile.sh <engine library archive dir> [<players dir>]
 #
-# The editor: build/linux/editor-install. Results in build/android-compile/. Exit 1 on a failure, 2 on usage.
+# The editor: build/linux/editor-install; the Android player runtimes whose template the fast route packages
+# (S103 R6): <players dir> (default build/players, as tools/ci/release-players.sh installs them), JASPER_PLAYERS_DIR.
+# Results in build/android-compile/. Exit 1 on a failure, 2 on usage.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-[[ $# -eq 1 ]] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-ARCHIVES="$1"
+[[ $# -ge 1 && $# -le 2 ]] || { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+ARCHIVES="$1" PLAYERS="${2:-build/players}"
 EDITOR="$ROOT/build/linux/editor-install/bin/jasperengine-editor"
 OUT="$ROOT/build/android-compile"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -x "$EDITOR" ]] || fail "no editor at $EDITOR"
+compgen -G "$PLAYERS/android-universal-gles3-release*" > /dev/null || fail "no Android player runtime in $PLAYERS (tools/ci/release-players.sh)"
+export JASPER_PLAYERS_DIR="$(cd "$PLAYERS" && pwd)"
 rm -rf "$OUT" && mkdir -p "$OUT/stubs" "$OUT/home"
 export HOME="$OUT/home" XDG_DATA_HOME="$OUT/home/data" XDG_CACHE_HOME="$OUT/home/cache" JASPER_TOOLCHAINS_DIR="$OUT/toolchains"
 unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT JAVA_HOME GRADLE_USER_HOME
@@ -43,8 +47,6 @@ JAVA="$(find "$TOOLS" -maxdepth 4 -type f -path '*/jdk-*/bin/java' | head -n 1)"
 [[ -x "$BT/apksigner" && -x "$JAVA" ]] || fail "the installed tools have no build-tools' apksigner or no JDK ($BT, $JAVA)"
 export JAVA_HOME="${JAVA%/bin/java}"
 export PATH="$JAVA_HOME/bin:$PATH"
-BUNDLETOOL="$(find "$TOOLS" "$ROOT/build/linux/editor-install" -name 'bundletool*.jar' 2>/dev/null | head -n 1 || true)"
-[[ -n "$BUNDLETOOL" ]] || fail "no bundletool jar in the installed tools or the editor install"
 
 python3 tools/ci/enginelib_fetch.py extract "$ARCHIVES"/jasperengine-enginelib-android-*.zip --out "$OUT/engine-libs" > /dev/null \
     || fail "the Android archives would not unpack"
@@ -109,6 +111,10 @@ for mode in prebuilt local; do
         case "$apk" in *arm64-v8a*) check_apk "$apk" arm64-v8a ;; *x86_64*) check_apk "$apk" x86_64 ;; *) fail "$apk names no ABI" ;; esac
     done
     aab="$(ls "$OUT/$mode-aab/game-out"/*.aab | head -n 1)"
+    # (the toolchains, the editor install, or the editor's cache of the tools it fetched for the AAB)
+    BUNDLETOOL="$(find "$TOOLS" "$ROOT/build/linux/editor-install" "$XDG_CACHE_HOME/jasperengine/tools" -name 'bundletool*.jar' 2>/dev/null \
+        | head -n 1 || true)"
+    [[ -n "$BUNDLETOOL" ]] || fail "no bundletool jar in the toolchains, the editor install or $XDG_CACHE_HOME/jasperengine/tools"
     java -jar "$BUNDLETOOL" validate --bundle="$aab" > "$OUT/$mode-aab/validate.txt" || { cat "$OUT/$mode-aab/validate.txt"; fail "bundletool validate $aab"; }
     abis="$(unzip -l "$aab" | sed -n 's|.* base/lib/\([^/]*\)/.*|\1|p' | sort -u | paste -sd' ')"
     [[ "$abis" == 'arm64-v8a x86_64' ]] || fail "$aab holds the ABIs '$abis'"
