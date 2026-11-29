@@ -326,7 +326,7 @@ TEST(SchemaValidate, RegisteredSchemasTakeTheHandlersFields) {
     };
     const Json pose = listed("edit_pose_animation");
     const Json setPose = Json::parse(R"({"path": "anim/a.poseanim", "ops": [
-        {"op": "set_pose", "index": 0, "angles": {"spine": [10, 0, 0]}},
+        {"op": "update_pose", "index": 0, "angles": {"spine": [10, 0, 0]}},
         {"op": "set_humanoid", "model": "models/hero.glb", "animation_type": "humanoid"}]})");
     const std::vector<std::string> poseErrors = validate(pose, setPose, true);
     EXPECT_TRUE(poseErrors.empty()) << poseErrors.front();
