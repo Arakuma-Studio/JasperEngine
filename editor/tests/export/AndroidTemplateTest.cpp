@@ -147,6 +147,26 @@ TEST(AndroidTemplate, ReleaseSigningFromKeystore) {
     EXPECT_EQ(plainGradle.find("signingConfig"), std::string::npos) << plainGradle;
 }
 
+// a source export says what Google Play refuses too (red before: it wrote the project without a word)
+TEST(AndroidTemplate, ExportWarnsWhatGooglePlayRefuses) {
+    TestTempDir dir("android-template-play");
+    auto project = androidTemplateProjectIn(dir / "game");
+    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    android.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
+    android.abiArm64V8a = false;
+    const fs::path target = dir / "export";
+    std::string error;
+    ASSERT_TRUE(exportfiles::mirrorTree(workspace, target / "workspaces" / "androidstudio", true, error)) << error;
+    const fs::path java = fs::path("platform") / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
+    fs::create_directories((target / java).parent_path());
+    fs::copy_file(androidTemplateRepo / "engine" / java, target / java);
+    Exporter exporter;
+    ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error)) << error;
+    std::vector<std::string> codes;
+    for (const BuildWarning& warning : exporter.getResult().warnings) codes.push_back(warning.code);
+    EXPECT_EQ(codes, (std::vector<std::string>{"W-ANDROID-TARGET-SDK", "W-ANDROID-64-BIT"}));
+}
+
 // 32-bit x86 is no longer built (no player or export ships it): an old project's x86 is dropped
 // with a warning, and one that kept x86 alone (it was on by default) exports x86_64 instead of
 // failing for want of an architecture; set_project_settings refuses it, naming the ones left

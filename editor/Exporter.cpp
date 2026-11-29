@@ -43,6 +43,7 @@
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
+#include "platform/AndroidPackager.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
 #include "platform/ExternalTools.h"
@@ -5828,6 +5829,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         setError("Android export needs at least one selected architecture");
         return false;
     }
+    // what Google Play refuses, whichever build type the project's Gradle run makes
+    for (const BuildWarning& warning : platform::googlePlayWarnings(android)) warn(warning.code, warning.message);
 
     auto readText = [&](const fs::path& path, std::string& out) -> bool {
         std::ifstream ifs(path, std::ios::in | std::ios::binary);

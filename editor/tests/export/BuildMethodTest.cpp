@@ -687,6 +687,32 @@ TEST(AndroidSigning, TheDebugKeyByDefaultMadeWhenMissing) {
     EXPECT_TRUE(android.warnings.empty());
 }
 
+// what Google Play refuses, said by a release build (red before: both built without a word): a target
+// API level below Play's minimum, a 32-bit ABI without its 64-bit one; a development build is quiet
+TEST(AndroidPackage, ReleaseWarnsWhatGooglePlayRefuses) {
+    FakeAndroid android;
+    ScopedVariable store("FAKE_STORE", "s3cret-store"), key("FAKE_KEY", "s3cret-key"), alias("FAKE_ALIAS", "game");
+    android.useKeystore("game", "s3cret-store", "s3cret-key");
+    ASSERT_TRUE(android.build()) << android.error;
+    EXPECT_TRUE(android.warnings.empty()) << "the defaults are what Play takes";
+
+    // the project's selection is what Play sees; this package holds the runtime's one ABI
+    android.package.settings.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
+    android.package.settings.abiArmeabiV7a = true;
+    android.package.abis = {"x86_64"};
+    TestTempDir::write(android.dir / "sdk" / "platforms" / ("android-" + std::to_string(android.package.settings.targetSdk)) / "android.jar", "jar");
+    ASSERT_TRUE(android.build()) << android.error;
+    ASSERT_EQ(android.warnings.size(), 2u);
+    EXPECT_EQ(android.warnings[0].code, "W-ANDROID-TARGET-SDK");
+    EXPECT_NE(android.warnings[0].message.find("Target SDK"), std::string::npos) << android.warnings[0].message;
+    EXPECT_EQ(android.warnings[1].code, "W-ANDROID-64-BIT");
+    EXPECT_NE(android.warnings[1].message.find("armeabi-v7a without arm64-v8a"), std::string::npos) << android.warnings[1].message;
+
+    android.package.debug = true;
+    ASSERT_TRUE(android.build()) << android.error;
+    EXPECT_TRUE(android.warnings.empty());
+}
+
 }  // namespace build_method_test
 
 namespace build_method_test {
