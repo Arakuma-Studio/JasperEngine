@@ -810,8 +810,10 @@ namespace jasperengine::pose {
 
     bool distributeHandTwist(BodyPose& body){
         bool changed = false;
-        for (const auto& [lowerArm, hand] : {std::pair<HumanBone, HumanBone>{HumanBone::LeftLowerArm, HumanBone::LeftHand},
-                                            std::pair<HumanBone, HumanBone>{HumanBone::RightLowerArm, HumanBone::RightHand}}){
+        const HumanBone arms[2][2] = {{HumanBone::LeftLowerArm, HumanBone::LeftHand}, {HumanBone::RightLowerArm, HumanBone::RightHand}};
+        for (const auto& pair : arms){
+            const HumanBone lowerArm = pair[0];
+            const HumanBone hand = pair[1];
             float* armAngles = &body.angles[(size_t)dofIndex(lowerArm, 0)];
             float* handAngles = &body.angles[(size_t)dofIndex(hand, 0)];
             if (handAngles[2] == 0.0f){
@@ -849,11 +851,11 @@ namespace jasperengine::pose {
             return name.empty() ? -1 : findSkeletonBone(skeleton, name);
         };
         const int index = boneOf(left ? HumanExtraBone::LeftIndexProximal : HumanExtraBone::RightIndexProximal);
+        const HumanExtraBone others[2][3] = {
+            {HumanExtraBone::LeftLittleProximal, HumanExtraBone::LeftRingProximal, HumanExtraBone::LeftMiddleProximal},
+            {HumanExtraBone::RightLittleProximal, HumanExtraBone::RightRingProximal, HumanExtraBone::RightMiddleProximal}};
         int other = -1;
-        for (HumanExtraBone bone : left ? std::initializer_list<HumanExtraBone>{HumanExtraBone::LeftLittleProximal, HumanExtraBone::LeftRingProximal,
-                                                                                  HumanExtraBone::LeftMiddleProximal}
-                                        : std::initializer_list<HumanExtraBone>{HumanExtraBone::RightLittleProximal, HumanExtraBone::RightRingProximal,
-                                                                                  HumanExtraBone::RightMiddleProximal}){
+        for (HumanExtraBone bone : others[left ? 0 : 1]){
             if (other < 0) other = boneOf(bone);
         }
         if (index < 0 || other < 0){
