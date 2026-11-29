@@ -995,6 +995,8 @@ namespace {
             bitDepth.allowed = {8, 16};
             k.boolean("alpha_bleed", true);
             k.integer("max_size", 4096, 16, 8192).unit = ParamUnit::Px;
+            // one pixel per cell of the document's Pixelate grid (editor/titleart/TitleArtBake.h)
+            k.boolean("pixel_grid", false).omitDefault = true;
         }
     }
 
