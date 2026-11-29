@@ -102,7 +102,7 @@ jobs:
             image: linux
             ccache: nightly-tsan
             cap: 4G
-            run: SANITIZE=thread UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
           - name: Cooked texture formats (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux
