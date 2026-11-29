@@ -69,6 +69,7 @@ namespace jasperengine::tilerules{
         // filters
         TileRuleEvery every;
         TileRuleChecker checker = TileRuleChecker::None;
+        bool everyAlways = true;         // every cell passes every and checker (no division per cell)
         bool chanceAlways = true;
         uint32_t chance10k = 10000;
         uint32_t chanceStroke = 0;
@@ -206,6 +207,7 @@ namespace {
         out.every.x = std::max(out.every.x, 1);
         out.every.y = std::max(out.every.y, 1);
         out.checker = rule.checker;
+        out.everyAlways = out.every.x == 1 && out.every.y == 1;
         const float chance = std::clamp(rule.chance, 0.0f, 1.0f);
         out.chance10k = (uint32_t)std::lround(chance * 10000.0f);
         out.chanceAlways = out.chance10k >= 10000;
@@ -346,6 +348,8 @@ namespace {
     }
 
     bool rsEveryPasses(const RsRule& rule, int32_t x, int32_t y, bool* checkerFailed = nullptr){
+        if (rule.everyAlways)
+            return true;
         const int64_t rx = (int64_t)x - rule.every.offsetX, ry = (int64_t)y - rule.every.offsetY;
         int64_t shiftX = 0, shiftY = 0;
         if (rule.checker == TileRuleChecker::Rows)
