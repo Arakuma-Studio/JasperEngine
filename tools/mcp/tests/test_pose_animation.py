@@ -464,6 +464,42 @@ async def test_joint_limits_clamp_touched_poses(ed: Editor):
     ])
 
 
+# -- poses from a clip (#115) ----------------------------------------------------
+
+async def test_poses_from_a_clip(ed: Editor):
+    """add_pose {from_clip, time} takes the pose of a model's clip (read through the model's humanoid
+    mapping); import_clip samples poses timed with Auto transitions; bad arguments name the fix"""
+    path = "assets/anim/from_clip.poseanim"
+    clip = "assets/models/hero_animated.gltf#Walk"   # 1 s: the legs swing +-25 degrees
+    r = await ed.call("edit_pose_animation", path=path, create={"preview_model": HERO}, ops=[
+        {"op": "add_pose", "from_clip": clip, "time": 0},
+        {"op": "add_pose", "from_clip": clip, "time": 0.5, "name": "Contact L"},
+    ])
+    poses = file_json(ed, path)["poses"]
+    ed.check_eq([p["name"] for p in poses], ["Walk 0.00s", "Contact L"], f"names: {r['changes']}")
+    ed.check(approx(poses[0]["angles"].get("left_upper_leg.forward", 0), 25, 0.5), f"the clip's swing at 0 s: {poses[0]['angles']}")
+    ed.check(approx(poses[1]["angles"].get("left_upper_leg.forward", 0), -25, 0.5), f"at 0.5 s: {poses[1]['angles']}")
+    ed.check(all(p["grounded"] for p in poses), "a walk stays on the floor")
+
+    r = await ed.call("edit_pose_animation", path=path, ops=[{"op": "import_clip", "clip": clip, "poses": 5}])
+    data = file_json(ed, path)
+    ed.check_eq(len(data["poses"]), 5, f"replaced by 5 poses: {r['changes']}")
+    ed.check_eq(data["feel"]["transition"]["curve"], "auto", "timed with the Auto curve")
+    ed.check(approx(data["feel"]["transition"]["duration"], 0.25), f"every 0.25 s: {data['feel']['transition']}")
+    ed.check(all(p["transition"] is None for p in data["poses"]), "even spacing: the animation's transition")
+    got = await ed.call("get_pose_animation", path=path, detail="summary")
+    ed.check(approx(got["length"], 1.0), f"the clip's length: {got['length']}")
+
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "add_pose", "from_clip": clip, "time": 3}])
+    ed.check("seconds of the clip" in msg, msg)
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "add_pose", "from_clip": clip, "from": 0}])
+    ed.check("from_clip" in msg, msg)
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "import_clip", "clip": "assets/anim/none.anim"}])
+    ed.check("does not load" in msg, msg)
+    await undo_project(ed, 2)
+    ed.check(not (ed.project / path).exists(), "two undo steps: the import, then the creation")
+
+
 # -- mirror, presets, auto timing ----------------------------------------------
 
 async def test_mirror_twice_is_exact(ed: Editor):

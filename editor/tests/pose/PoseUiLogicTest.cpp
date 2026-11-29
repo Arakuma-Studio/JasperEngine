@@ -7,6 +7,9 @@
 
 #include "pose/PoseUiLogic.h"
 
+#include "animation/AnimationClip.h"
+#include "pose/PoseClipImport.h"
+
 #include "pose/PoseDofs.h"
 #include "pose/PoseRanges.h"
 #include "pose/PoseSampler.h"
@@ -53,6 +56,142 @@ namespace {
 }
 
 // ---- names and labels ----
+
+namespace {
+
+    // a humanoid clip track of one slot's joint rotation E (from joint angles) or of the hips
+    ClipTrackData clipSlotTrack(HumanBone bone, const std::vector<std::pair<float, std::array<float, 3>>>& keys, EaseType ease){
+        ClipTrackData track;
+        track.channel = ClipChannel::Humanoid;
+        track.humanBone = boneIndex(bone);
+        for (const auto& [time, angles] : keys){
+            ClipKey key;
+            key.time = time;
+            key.ease = ease;
+            key.value.resize(4);
+            quaternionToXYZW(jointRotation(bone, angles.data()).toQuaternion(), key.value.data());
+            track.keys.push_back(key);
+        }
+        return track;
+    }
+
+    ClipTrackData clipHipsTrack(const std::vector<std::pair<float, Vector3>>& keys){
+        ClipTrackData track;
+        track.channel = ClipChannel::HumanoidPosition;
+        track.humanBone = HUMANOID_POSITION_HIPS;
+        for (const auto& [time, position] : keys){
+            ClipKey key;
+            key.time = time;
+            key.value = {position.x, position.y, position.z};
+            track.keys.push_back(key);
+        }
+        return track;
+    }
+
+    // 2 s: the left arm raises 10 -> 80 -> 10 (eased: it slows at the turns), the left hand twisted
+    // -60 like a Mixamo hand, the hips travel 1 forward and jump 0.3 at 1 s
+    std::shared_ptr<const AnimationClip> armClip(bool loop){
+        ClipData data;
+        data.wrap = loop ? ClipWrapMode::Loop : ClipWrapMode::Once;
+        data.tracks.push_back(clipSlotTrack(HumanBone::LeftUpperArm, {{0.0f, {10, 0, 0}}, {1.0f, {80, 0, 0}}, {2.0f, {10, 0, 0}}},
+                                            EaseType::CUBIC_IN_OUT));
+        data.tracks.push_back(clipSlotTrack(HumanBone::LeftHand, {{0.0f, {0, 0, -60}}, {2.0f, {0, 0, -60}}}, EaseType::LINEAR));
+        data.tracks.push_back(clipHipsTrack({{0.0f, Vector3(0, 0, 0)}, {1.0f, Vector3(0, 0.3f, 0.5f)}, {2.0f, Vector3(0, 0, 1.0f)}}));
+        std::vector<ClipWarning> warnings;
+        return AnimationClip::build(data, &warnings);
+    }
+
+}
+
+// #115: a clip's pose: its joint angles, the hand's twist moved into the lower arm (#114), the hips
+// offset; airborne where the hips are above where grounding puts them
+TEST(PoseUiLogic, PoseFromAClip){
+    editor::poseclip::ClipPoses clip;
+    std::string error;
+    ASSERT_TRUE(editor::poseclip::open(armClip(true), "anim/arm.anim", clip, &error)) << error;
+    EXPECT_NEAR(clip.length, 2.0f, 1e-5);
+    EXPECT_TRUE(clip.loop);
+    float hips = 0.0f;
+    const BodyPose body = editor::poseclip::bodyAt(clip, 1.0f, &hips);
+    EXPECT_NEAR(body.angles[dof("left_upper_arm.raise")], 80.0f, 1e-2);
+    EXPECT_NEAR(body.angles[dof("left_hand.twist")], 0.0f, 1e-2) << "the hand's twist moved into the lower arm";
+    EXPECT_NEAR(body.angles[dof("left_lower_arm.twist")], -60.0f, 1e-2);
+    EXPECT_NEAR(body.offset.z, 0.5f, 1e-4);
+    EXPECT_NEAR(hips, 0.3f, 1e-4);
+    const PoseRig& rig = *tposeRig().rig;
+    const PoseKey up = editor::poseclip::poseAt(clip, 1.0f, &rig);
+    EXPECT_FALSE(up.grounded) << "the clip's hips are 0.3 above the neutral hips";
+    EXPECT_GT(up.lift, 0.2f);
+    EXPECT_EQ(up.name, "arm 1.00s");
+    EXPECT_TRUE(editor::poseclip::poseAt(clip, 0.0f, &rig).grounded);
+
+    // not humanoid, no model: refused with the reason
+    ClipData generic;
+    ClipTrackData track;
+    track.path = "Arm";
+    track.channel = ClipChannel::Position;
+    ClipKey key;
+    key.value = {0, 0, 0};
+    track.keys = {key};
+    generic.tracks.push_back(track);
+    EXPECT_FALSE(editor::poseclip::open(AnimationClip::build(generic), "anim/generic.anim", clip, &error));
+    EXPECT_NE(error.find("not humanoid"), std::string::npos) << error;
+}
+
+// #115: import_clip's poses: evenly spaced over a loop (closing back to the first), timed with one
+// Auto transition and the travel taken out; at the extremes the slowest moments, with own timing
+TEST(PoseUiLogic, PosesImportedFromAClip){
+    editor::poseclip::ClipPoses clip;
+    std::string error;
+    ASSERT_TRUE(editor::poseclip::open(armClip(true), "anim/arm.anim", clip, &error)) << error;
+    editor::poseclip::ImportOptions options;
+    options.poses = 4;
+    PoseAnimationData data = animationOf(3);
+    std::vector<float> times;
+    bool loop = false;
+    ASSERT_TRUE(editor::poseclip::importInto(data, clip, options, false, nullptr, 200, times, loop, &error)) << error;
+    EXPECT_EQ(times, (std::vector<float>{0.0f, 0.5f, 1.0f, 1.5f}));
+    EXPECT_TRUE(loop);
+    ASSERT_EQ(data.poses.size(), 4u);
+    EXPECT_TRUE(data.settings.loop);
+    EXPECT_EQ(data.settings.transition.curve, TransitionCurve::Auto);
+    EXPECT_NEAR(data.settings.transition.duration, 0.5f, 1e-5);
+    for (const PoseKey& key : data.poses){
+        EXPECT_FALSE(key.customTransition);
+        EXPECT_NEAR(key.hold, 0.0f, 1e-6);
+        EXPECT_NEAR(key.body.offset.z, 0.0f, 1e-4) << key.name << ": the travel is taken out";
+    }
+    EXPECT_NEAR(buildTimeline(data).length, 2.0, 1e-5) << "the clip's length";
+
+    // the extremes of a one-shot: its ends and the turn at 1 s; own transitions to the next key
+    ASSERT_TRUE(editor::poseclip::open(armClip(false), "anim/arm.anim", clip, &error)) << error;
+    options = editor::poseclip::ImportOptions();
+    options.extremes = true;
+    options.step = 0.3f;
+    ASSERT_TRUE(editor::poseclip::keyTimes(clip, options, times, loop, &error)) << error;
+    EXPECT_FALSE(loop);
+    ASSERT_EQ(times.size(), 3u);
+    EXPECT_NEAR(times[1], 1.0f, 0.04f);
+    // appended: the feel stays, the imported poses carry their timing
+    PoseAnimationData appended = animationOf(2);
+    const Transition feel = appended.settings.transition;
+    options.start = 0.0f;
+    options.end = 2.0f;
+    ASSERT_TRUE(editor::poseclip::importInto(appended, clip, options, true, nullptr, 200, times, loop, &error)) << error;
+    ASSERT_EQ(appended.poses.size(), 5u);
+    EXPECT_EQ(appended.settings.transition.curve, feel.curve);
+    EXPECT_TRUE(appended.poses[2].customTransition);
+    EXPECT_EQ(appended.poses[2].transition.curve, TransitionCurve::Auto);
+    EXPECT_NEAR(appended.poses[2].transition.duration + appended.poses[2].hold, times[1] - times[0], 1e-4);
+
+    // too many poses for the limit, an empty range: errors
+    options = editor::poseclip::ImportOptions();
+    options.poses = 50;
+    PoseAnimationData full = animationOf(180);
+    EXPECT_FALSE(editor::poseclip::importInto(full, clip, options, true, nullptr, 200, times, loop, &error));
+    options.start = options.end = 1.0f;
+    EXPECT_FALSE(editor::poseclip::keyTimes(clip, options, times, loop, &error));
+}
 
 TEST(PoseUiLogic, MirrorPoseName){
     EXPECT_EQ(poseui::mirrorPoseName("Contact R"), "Contact L");

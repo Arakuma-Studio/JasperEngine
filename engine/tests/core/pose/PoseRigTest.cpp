@@ -340,4 +340,59 @@ TEST(PoseRig, JointLimitsClampAndReport){
     }
 }
 
+// #114: a hand's twist moves into its lower arm with the pose kept exactly (the hand's world
+// rotation and every finger where it was); the lower arm takes it up to its own twist limit
+TEST(PoseRig, HandTwistMovesIntoTheLowerArm){
+    const PoseRig& rig = *tposeRig().rig;
+    BodyPose body = bodyWith({{"left_hand.twist", -60}, {"left_hand.bend", 30}, {"left_hand.side", 10}, {"left_lower_arm.twist", 10},
+                              {"left_lower_arm.bend", 40}, {"right_hand.twist", 120}, {"right_lower_arm.bend", 20}});
+    const BodyPose before = body;
+    ASSERT_TRUE(distributeHandTwist(body));
+    int leftHand, leftArm, rightHand, rightArm;
+    dofFromName("left_hand.twist", leftHand);
+    dofFromName("left_lower_arm.twist", leftArm);
+    dofFromName("right_hand.twist", rightHand);
+    dofFromName("right_lower_arm.twist", rightArm);
+    EXPECT_NEAR(body.angles[leftHand], 0.0f, 1e-3);
+    EXPECT_NEAR(body.angles[leftArm], -50.0f, 1e-3);
+    EXPECT_NEAR(body.angles[rightArm], 90.0f, 1e-3) << "up to the lower arm's limit";
+    EXPECT_NEAR(body.angles[rightHand], 30.0f, 1e-3) << "the rest stays in the hand";
+
+    HumanPose a = rig.neutralPose(), b = rig.neutralPose();
+    rig.applyBodyPoseRotations(before, a);
+    rig.applyBodyPoseRotations(body, b);
+    const std::vector<Quatd> rotA = worldRotations(rig, a), rotB = worldRotations(rig, b);
+    const std::vector<Vec3d> posA = worldPositions(rig, a), posB = worldPositions(rig, b);
+    for (H hand : {H::LeftHand, H::RightHand}){
+        const int bone = rig.boneIndex(hand);
+        EXPECT_LT(angleBetween(rotA[(size_t)bone], rotB[(size_t)bone]), 1e-5) << humanBoneName(hand);
+    }
+    // the fingers (children of the hands) stay put
+    for (size_t i = 0; i < rig.skeleton().bones.size(); i++){
+        if (rig.skeleton().bones[i].name.find("Index") == std::string::npos) continue;
+        EXPECT_LT((posA[i] - posB[i]).length(), 1e-6) << rig.skeleton().bones[i].name;
+    }
+    BodyPose untwisted = bodyWith({{"left_hand.bend", 30}});
+    EXPECT_FALSE(distributeHandTwist(untwisted));
+}
+
+// #114: the neutral palms face the body on a T-pose rig with its palms down; a hand twist
+// correction turns them, and neutralPalmTwist measures the turn back
+TEST(PoseRig, NeutralPalmTwistFromTheFingers){
+    const TestRig& t = tposeRig();
+    const HumanExtraMap extra = autoDetectExtraBones(t.skeleton, autoDetectHumanoid(t.skeleton));
+    EXPECT_NEAR(neutralPalmTwist(*t.rig, extra, BodySide::Left), 0.0f, 0.5f);
+    EXPECT_NEAR(neutralPalmTwist(*t.rig, extra, BodySide::Right), 0.0f, 0.5f);
+    std::array<float, HUMAN_BONE_COUNT> twist{};
+    twist[(size_t)boneIndex(H::LeftHand)] = 40.0f;
+    twist[(size_t)boneIndex(H::RightHand)] = -90.0f;
+    PoseRig turned;
+    std::string error;
+    ASSERT_TRUE(turned.build(t.skeleton, autoDetectHumanoid(t.skeleton), &error, &twist)) << error;
+    EXPECT_NEAR(neutralPalmTwist(turned, extra, BodySide::Left), -40.0f, 0.5f);
+    EXPECT_NEAR(neutralPalmTwist(turned, extra, BodySide::Right), 90.0f, 0.5f);
+    // no fingers: unknown
+    EXPECT_TRUE(std::isnan(neutralPalmTwist(*t.rig, HumanExtraMap(), BodySide::Left)));
+}
+
 }  // namespace PoseRigTest_cpp

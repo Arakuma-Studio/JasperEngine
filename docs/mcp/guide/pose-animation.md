@@ -18,7 +18,8 @@ clamps, echoes what it clamped and keeps the undo history.
    their angles, `poses` picks some by index). With a rig (the file's `preview_model`, or `model`: a model GameObject of the scene) every pose has
    `metrics`: foot heights and contacts, `balanced` / `balance_margin`, `limit_hits`; `rig` says which
    model it is, how many slots are `mapped` (`bones`: slot -> bone), the `missing` required slots and
-   `human_scale` (or the `error` that kept the model from being a usable humanoid).
+   `human_scale` (or the `error` that kept the model from being a usable humanoid); `palms` when the
+   rig's neutral palms do not face the body, with the `set_humanoid` twist that turns them.
 2. `edit_pose_animation {path, ops: [...]}`: change several poses and settings in one call (not one
    call per pose).
 3. Check the metrics of the touched poses the result returns: standing poses balanced with a foot in
@@ -57,10 +58,10 @@ in `limit_hits`) unless `humanize.joint_limits` is on (the default, independent 
 | `hips` | `lean` + forward (-180..180) | `side` + toward the left (-180..180) | `turn` + turn left (-180..180) |
 | `spine`, `chest`, `upper_chest` | `bend` + forward (-25..35) | `side` + toward the left (-25..25) | `twist` + turn left (-25..25) |
 | `neck`, `head` | `bend` + forward / chin down (-40..45) | `side` + toward the left (-35..35) | `twist` + turn left (-55..55) |
-| `left_shoulder` | `raise` + shrug up (-15..35) | `forward` + forward (-20..25) | `twist` (-10..10) |
+| `left_shoulder` | `raise` + shrug up (-40..35) | `forward` + forward (-20..25) | `twist` (-10..10) |
 | `left_upper_arm` | `raise` + out to the side, 90 = horizontal (-40..175) | `forward` + swing forward (-70..175) | `twist` + outward (-95..95) |
-| `left_lower_arm` | `bend` + elbow flex (0..155) | `side` (-12..12) | `twist` (-90..90) |
-| `left_hand` | `bend` + toward the palm (-75..80) | `side` + toward the thumb (-25..35) | `twist` (-15..15) |
+| `left_lower_arm` | `bend` + elbow flex (0..155) | `side` (-12..12) | `twist` + palm turns forward / up with the elbow bent (supination), - backward / down (-90..90) |
+| `left_hand` | `bend` + toward the palm (-75..80) | `side` + toward the thumb (-25..35) | `twist` same sign as the lower arm's (-15..15) |
 | `left_upper_leg` | `forward` + hip flex, leg forward (-35..125) | `out` + out to the side (-35..70) | `twist` + toes out (-45..50) |
 | `left_lower_leg` | `bend` + knee flex, foot back (0..155) | `side` (-8..8) | `twist` (-12..12) |
 | `left_foot` | `point` + toes down (-35..55) | `side` + toes out (-25..35) | `roll` + sole inward (-25..30) |
@@ -104,7 +105,8 @@ last pose back to the first. `length` = all holds + all transitions; a one-pose 
 
 | op | arguments |
 |---|---|
-| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` |
+| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `from_clip` + `time` (instead of `from`: the pose of a clip at that second, see Poses from a clip), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` |
+| `import_clip` | `clip`, `poses` (how many, evenly spaced) or `step` (seconds apart; default 8 poses), `extremes` (true: at the moments the motion turns or pauses, at least `step` (0.1 s) apart, up to `poses`), `start`, `end` (seconds), `mode` (`replace`, the default, or `append`): see Poses from a clip |
 | `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
 | `delete_pose` | `index` (the last pose cannot be deleted) |
 | `move_pose` | `index`, `to` |
@@ -137,6 +139,20 @@ Pose Animator:
 "assets/anim/walk.poseanim", autoplay: true}}}` (the same project-relative path the pose tools take).
 `model` is a model file (project-relative path) inside ops (`set_preview_model`, `set_humanoid`) and
 a model GameObject of the scene in `get` / `render` / `bake`; `rig.model` is that file or `{id, name, path}`.
+
+## Poses from a clip
+
+Start from motion capture, then tweak: `add_pose {from_clip, time}` takes one pose, `import_clip` many.
+The clip is a project-relative `.anim` or a model's clip (`"assets/models/hero.fbx#Walk"`); a generic
+clip reads through its model's humanoid mapping. The angles are the clip's joint rotations exactly;
+each hand's twist moves into its lower arm (rigs like Mixamo's keep the forearm roll in the hand, beyond
+`hand.twist`'s limit: joint limits would break the wrist), the pose looks the same. Frames whose hips
+are above where grounding puts them (on the preview model) become airborne poses with their `lift`.
+`import_clip` takes the clip's horizontal travel out (pose animations play in place) and times every
+pose to reach the next at its clip time with the `auto` curve (even spacing: the animation's transition;
+`extremes` or `append`: each pose's own); a looping clip imported whole loops. Fewer poses
+(`extremes: true`, 6-8 `poses`) keep it easy to edit; check the result with `render_pose_animation
+{mode: "motion"}`.
 
 ## Feel (`feel`) and humanize (`humanize`)
 

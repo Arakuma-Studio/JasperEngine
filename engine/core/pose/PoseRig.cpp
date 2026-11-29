@@ -675,4 +675,67 @@ namespace jasperengine::pose {
         return clamped;
     }
 
+    bool distributeHandTwist(BodyPose& body){
+        bool changed = false;
+        for (const auto& [lowerArm, hand] : {std::pair<HumanBone, HumanBone>{HumanBone::LeftLowerArm, HumanBone::LeftHand},
+                                            std::pair<HumanBone, HumanBone>{HumanBone::RightLowerArm, HumanBone::RightHand}}){
+            float* armAngles = &body.angles[(size_t)dofIndex(lowerArm, 0)];
+            float* handAngles = &body.angles[(size_t)dofIndex(hand, 0)];
+            if (handAngles[2] == 0.0f){
+                continue;
+            }
+            // both twists are about the same canonical axis with the same sign on a side: the
+            // lower arm takes the hand's twist up to its own limit
+            const DofInfo& armTwist = dofInfo(dofIndex(lowerArm, 2));
+            const float target = std::min(std::max(armAngles[2] + handAngles[2], armTwist.minDegrees), armTwist.maxDegrees);
+            const double shift = static_cast<double>(target) - armAngles[2];
+            if (shift == 0.0){
+                continue;
+            }
+            // E_arm' = E_arm * T and E_hand' = T^-1 * E_hand with T the twist by `shift`: the
+            // hand's world rotation (D_hand = D_upper * E_arm * E_hand) is unchanged
+            const Quatd turn = axisAngleRad(Vec3d(canonicalAxis(armTwist.axis)), degToRad(shift) * armTwist.sign);
+            const Quatd arm = jointRotation(lowerArm, armAngles) * turn;
+            const Quatd handRotation = turn.inverse() * jointRotation(hand, handAngles);
+            jointAngles(lowerArm, arm, armAngles);
+            jointAngles(hand, handRotation, handAngles);
+            changed = true;
+        }
+        return changed;
+    }
+
+    float neutralPalmTwist(const PoseRig& rig, const HumanExtraMap& extra, BodySide side){
+        const bool left = side == BodySide::Left;
+        const HumanBone hand = left ? HumanBone::LeftHand : HumanBone::RightHand;
+        if (!rig.valid() || !rig.has(hand)){
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        const Skeleton& skeleton = rig.skeleton();
+        auto boneOf = [&](HumanExtraBone bone){
+            const std::string& name = extra.bones[(size_t)extraIndex(bone)];
+            return name.empty() ? -1 : findSkeletonBone(skeleton, name);
+        };
+        const int index = boneOf(left ? HumanExtraBone::LeftIndexProximal : HumanExtraBone::RightIndexProximal);
+        int other = -1;
+        for (HumanExtraBone bone : left ? std::initializer_list<HumanExtraBone>{HumanExtraBone::LeftLittleProximal, HumanExtraBone::LeftRingProximal,
+                                                                                  HumanExtraBone::LeftMiddleProximal}
+                                        : std::initializer_list<HumanExtraBone>{HumanExtraBone::RightLittleProximal, HumanExtraBone::RightRingProximal,
+                                                                                  HumanExtraBone::RightMiddleProximal}){
+            if (other < 0) other = boneOf(bone);
+        }
+        if (index < 0 || other < 0){
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        std::vector<Quatd> rot;
+        std::vector<Affine3d> world;
+        rig.computeWorldPrecise(rig.neutralPose(), rot, world);
+        const Vec3d across = Quatd(rig.characterRotation()).normalized().inverse() * (world[(size_t)index].t - world[(size_t)other].t);
+        if (std::sqrt(across.x * across.x + across.z * across.z) < 1e-9){
+            return std::numeric_limits<float>::quiet_NaN();
+        }
+        // the angle of `across` from forward (+F) toward +L is what a turn about the neutral
+        // direction (down, -U) by that angle takes back to forward
+        return static_cast<float>(wrapDegrees(radToDeg(std::atan2(across.x, across.z))));
+    }
+
 }

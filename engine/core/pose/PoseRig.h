@@ -34,6 +34,7 @@
 #include "math/Quaternion.h"
 #include "math/Vector3.h"
 #include "pose/HumanBones.h"
+#include "pose/HumanExtraBones.h"
 #include "pose/HumanoidMap.h"
 #include "pose/PoseMath.h"
 #include "pose/PoseSkin.h"
@@ -165,6 +166,22 @@ namespace jasperengine::pose {
     // wrapped to (-180, 180]). Rig-independent: PoseRig's local rotations are left * E * neutral.
     JASPERENGINE_API Quatd jointRotation(HumanBone bone, const float angles[DOFS_PER_BONE]);
     JASPERENGINE_API void jointAngles(HumanBone bone, const Quatd& rotation, float angles[DOFS_PER_BONE]);
+
+    // Moves each hand's twist into its lower arm (#114), the pose kept exactly: the lower arm turns
+    // about its own axis by the hand's twist (as far as the lower arm's twist limit allows) and the
+    // hand turns back by the same amount, so its swing (bend, side) is re-expressed in the turned
+    // forearm. Rigs like Mixamo's keep the forearm roll in the hand bone; a pose read from such a
+    // clip has hand twists far beyond the hand's limits, which joint limits would clamp into a
+    // broken wrist. Returns true when a pose value changed.
+    JASPERENGINE_API bool distributeHandTwist(BodyPose& body);
+
+    // The twist (degrees about the hand's neutral direction) that would turn a hand's palm toward
+    // the body in the rig's neutral pose, measured from its finger bones: the index finger's base
+    // in front of the little finger's (else the ring's, else the middle's), as with the arms
+    // hanging and the thumbs forward. Add it to the slot's twist correction (the sidecar's `twist`)
+    // to make the neutral pose match the documented one. NaN when the rig lacks the hand or the
+    // two fingers (`extra`: the rig's finger bone names).
+    JASPERENGINE_API float neutralPalmTwist(const PoseRig& rig, const HumanExtraMap& extra, BodySide side);
 
     // the longest swing |(dof1, dof2)| clampToLimits keeps (spec 4.5): below 180, where the twist
     // is undefined

@@ -40,6 +40,14 @@ and `render_pose_animation` (see [docs/mcp/guide/pose-animation.md](mcp/guide/po
    change the copy. For a walk or a run, pose the right-side half once and use **Duplicate
    Mirrored** (`Ctrl/Cmd+Shift+D`): the copy is the exact mirror image and its name swaps L and R
    (`Contact R` -> `Contact L`). Drag cards to reorder them.
+   **From a clip:** right-click the **+** card (or a pose card) for **Add Pose from Clip...** (the
+   pose of a clip at a moment, after the selected pose) and **Import Poses from Clip...** (poses
+   sampled from a clip: evenly spaced, or **At extremes**, where the motion turns or pauses; a range;
+   replacing the poses or appended). The clip is a humanoid clip or a model's clip (`anim/walk.anim`,
+   `models/hero.fbx#Walk`; drop it from the Project window). The poses are the clip's joint angles;
+   each hand's twist goes to the forearm, where joint limits allow it (Mixamo-style rigs keep it in
+   the hand), so the wrists stay whole. Imported poses play back the clip's timing with the Auto
+   curve and in place (the clip's travel is taken out). One undo step. Then tweak them.
 5. **Time it.** The timing bar under the strip shows every hold and every transition to scale,
    with the transition's curve (overshoot and wind-up are visible). Drag a hold end or a
    transition end to change it (values snap to frames; hold Alt to drag freely). **Auto Timing**
@@ -190,7 +198,9 @@ to the Pose window's Map Bones.
   pose is relative to). A **twist correction** per slot (-180 to 180 degrees) turns a bone's
   neutral pose about its own direction: use it when a downloaded character's forearms or wrists
   look twisted in every clip. Twists change the model's pose animations too (one rig, one neutral
-  pose). A **Test clip** (type or drop a clip) plays retargeted with a scrubber, with **Mirror** and
+  pose). Above the list, **Palms** says how far the neutral pose's palms are from facing the body
+  (measured from the finger bones); **Turn Palms to the Body** sets the hands' twists that fix a
+  rig modelled with its palms forward or backward. A **Test clip** (type or drop a clip) plays retargeted with a scrubber, with **Mirror** and
   **Foot IK** to try.
 - **Notes**: what the detection decided and why. A bone whose name contains `proxy` is never
   mapped. A model with an animated spine proxy node beside the hips (`Rig/B-root/B-spineProxy` in
