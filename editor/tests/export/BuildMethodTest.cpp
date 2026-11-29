@@ -427,6 +427,31 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
+// Android 16 (target API 36) ignores the orientation lock of apps on large screens unless they
+// declare a game (red before: no appCategory, so a portrait game rotated on tablets and foldables).
+// The editor adds it, not the runtime's template, so older runtimes get it; a template that already
+// says it keeps one
+TEST(AndroidPackage, DeclaresAGame) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    std::string manifest, error;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    const size_t application = manifest.find("<application");
+    const size_t category = manifest.find("android:appCategory=\"game\"");
+    ASSERT_NE(category, std::string::npos) << manifest;
+    EXPECT_GT(category, application);
+    EXPECT_LT(category, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+
+    std::string declared = templateText;
+    declared.insert(declared.find("<application") + std::string("<application").size(), " android:appCategory=\"game\"");
+    ASSERT_TRUE(platform::writeAndroidManifest(package, declared, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("appCategory"), manifest.rfind("appCategory")) << manifest;
+}
+
 // native libraries as the Android Gradle plugin packages them: compressed in an APK for devices
 // before Android 6 (extracted at install), stored from minSdk 23 and in a bundle
 TEST(AndroidPackage, NativeLibrariesCompressedBelowApi23) {

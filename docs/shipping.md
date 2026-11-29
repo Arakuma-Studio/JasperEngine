@@ -366,6 +366,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   Build Settings shows each choice's download size, from the installed runtime's libraries.
   Unselect the ABIs a game does not need under Architectures (arm64-v8a covers nearly every
   device sold since 2017).
+
+  Both routes declare the app a game (`android:appCategory="game"`): an app targeting API 36 or
+  later that is not a game loses its orientation lock and fixed size on large screens (600 dp and
+  wider: tablets, foldables), while a game keeps the orientation Player settings give it.
 - **iOS** needs a Mac with a full Xcode (the Command Line Tools have no `xcodebuild`). The build
   uses `DEVELOPER_DIR` when set, else the active developer directory, else the Xcode in
   `/Applications` (the Mac's `xcode-select` setting is not changed). On other computers, or

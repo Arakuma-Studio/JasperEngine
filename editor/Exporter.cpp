@@ -6024,6 +6024,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     if (wrotePermission) manifest += "\n";
     if (!nativeExport.manifestXml.empty()) manifest += nativeExport.manifestXml + "\n";
     manifest += "    <application\n";
+    // a game keeps its orientation lock on large screens when targeting API 36+ (writeAndroidManifest)
+    manifest += "        android:appCategory=\"game\"\n";
     manifest += std::string("        android:allowBackup=\"") + (android.allowBackup ? "true" : "false") + "\"\n";
     manifest += "        android:icon=\"@mipmap/ic_launcher\"\n";
     if (!icons.roundIcon.empty()) manifest += "        android:roundIcon=\"" + icons.roundIcon + "\"\n";
