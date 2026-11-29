@@ -562,7 +562,9 @@ TEST_F(SpriteBatchGpu, TextOutlineDrawsUnderEveryFace){
     label.setOutlineColor(Vector4(1.0f, 0.0f, 0.0f, 1.0f));
     ASSERT_TRUE(render());
     const size_t outlined = batchWhitePixels(frame(true));
-    EXPECT_GE(outlined * 100, faces * 98) << "a glyph's outline covers its neighbour's face: " << outlined << " of " << faces;
+    // (a few edge pixels of the faces antialias against the outline under them instead of the dark
+    // view: 96 % stay; glyph by glyph, each outline over its neighbour's face, about 85 % do)
+    EXPECT_GE(outlined * 100, faces * 94) << "a glyph's outline covers its neighbour's face: " << outlined << " of " << faces;
     EXPECT_EQ(batchWhitePixels(frame(false)), outlined) << "batched and alone draw alike";
 
     label.setOutlineWidth(0.0f);
