@@ -58,7 +58,7 @@ TEST(StreamLightingTest, SceneSettingsOmitIfDefault) {
     const YAML::Node node = Stream::encodeScene(&scene);
     for (const char* key : {"bakedLighting", "bakedLightingGuid", "bakeTexelsPerMeter", "bakeMaxAtlasSize", "bakeMaskChannels",
                             "bakeBounceChannels", "bakeBounceSamples", "bakeDepthTileSize"}) {
-        EXPECT_FALSE(node["scene"][key]) << key << " is written at its default";
+        EXPECT_FALSE(node[key]) << key << " is written at its default";
     }
 }
 
@@ -66,8 +66,8 @@ TEST(StreamLightingTest, SceneSettingsRoundTrip) {
     Scene scene;
     setEverySetting(scene);
     const YAML::Node node = Stream::encodeScene(&scene);
-    EXPECT_EQ(node["scene"]["bakedLighting"].as<std::string>(), "Levels/Main/LightBake-Main.lightbake");
-    EXPECT_EQ(node["scene"]["bakedLightingGuid"].as<std::string>(), kBakeGuid.str());
+    EXPECT_EQ(node["bakedLighting"].as<std::string>(), "Levels/Main/LightBake-Main.lightbake");
+    EXPECT_EQ(node["bakedLightingGuid"].as<std::string>(), kBakeGuid.str());
 
     Scene read;
     Stream::decodeScene(&read, YAML::Load(dumpScene(&scene)));
@@ -82,8 +82,8 @@ TEST(StreamLightingTest, SceneSettingsRoundTrip) {
 
     // a value no editor writes reads as the nearest allowed one
     YAML::Node edited = YAML::Load(dumpScene(&scene));
-    edited["scene"]["bakeMaxAtlasSize"] = 3000;
-    edited["scene"]["bakeTexelsPerMeter"] = 900;
+    edited["bakeMaxAtlasSize"] = 3000;
+    edited["bakeTexelsPerMeter"] = 900;
     Stream::decodeScene(&read, edited);
     EXPECT_EQ(read.getBakeMaxAtlasSize(), 2048);
     EXPECT_FLOAT_EQ(read.getBakeTexelsPerMeter(), 256.0f);
@@ -94,7 +94,7 @@ TEST(StreamLightingTest, SceneSettingsRoundTrip) {
 TEST(StreamLightingTest, OldSceneLoadsUnchanged) {
     Scene plain;
     const std::string before = dumpScene(&plain);
-    EXPECT_EQ(YAML::Dump(YAML::Load(before)["scene"]).find("bake"), std::string::npos);
+    EXPECT_EQ(before.find("bake"), std::string::npos) << "the settings of a scene from before S104";
 
     Scene reused;
     setEverySetting(reused);
