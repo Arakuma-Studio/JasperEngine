@@ -1062,12 +1062,15 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
                     "release-prebuilt-android": "8x16"}
 NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
-# the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Not Windows: the
-# docs name no cache volume there (its lanes keep the Actions cache), nor ios (its Xcode cache is the
-# nightly's Actions cache entry), nor lint
+# the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Windows has them too
+# (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
+# not windows-compile (875 compiles, a 0.38 GB entry), nor ios (its Xcode cache is the nightly's Actions
+# cache entry), nor lint
 NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
-                   "mcp-": "mcp", "macos": "macos"}
+                   "mcp-": "mcp", "macos": "macos", "windows-editor": "windows-editor",
+                   "windows-engine-glcore": "windows-engine-glcore", "windows-engine-d3d11": "windows-engine-d3d11",
+                   "windows-engine-vulkan": "windows-engine-vulkan"}
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that

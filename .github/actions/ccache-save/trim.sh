@@ -16,7 +16,7 @@
 set -euo pipefail
 
 DIR=build/.cache/ccache
-# (macOS: the volume's own directory; Linux binds it at DIR, which its image mounts)
+# (macOS and Windows: the volume's own directory; Linux binds it at DIR, which its image mounts)
 [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$RUNNER_OS" != Linux ]] && DIR="$CCACHE_DIR"
 # the level a saved entry is recompressed to (below)
 RECOMPRESS_LEVEL=9

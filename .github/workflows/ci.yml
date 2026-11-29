@@ -1071,13 +1071,15 @@ jobs:
         with:
           arch: x64
       # each leg its own ccache entry (the backend is a definition of every engine unit: the legs share
-      # no object), capped at its working set (docs/testing.md "CI"). The lane ends with its slowest
+      # no object), capped at its working set, on its Namespace volume at that and half again
+      # (docs/testing.md "CI"). The lane ends with its slowest
       # leg: cold, each engine leg took 54-109 min (median 74-90, PRs and the queue, 2026-11-20..23)
       - uses: ./.github/actions/ccache-restore
         if: env.COMPILES == 'true'
         with:
           lane: windows-${{ matrix.part }}
           max-size: ${{ fromJSON('{"editor":"0.95G","engine-glcore":"1.6G","engine-d3d11":"0.4G","engine-vulkan":"0.4G"}')[matrix.part] }}
+          volume-max-size: ${{ fromJSON('{"editor":"1.4G","engine-glcore":"2.3G","engine-d3d11":"0.55G","engine-vulkan":"0.55G"}')[matrix.part] }}
 
       # the merge queue builds no editor-tests binary (lanes.json unbuilt): their run is advisory there, and
       # the binary was a quarter of the step's 110 min (run 45291112468); the advisory run on main builds it

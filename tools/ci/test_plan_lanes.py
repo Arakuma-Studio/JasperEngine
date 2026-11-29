@@ -928,9 +928,11 @@ class Namespace(unittest.TestCase):
         self.assertEqual(runs_on["macos"], ["nscloud-macos-tahoe-arm64-8x14-with-cache", "nscloud-cache-tag-jasperengine-macos", *volume])
         self.assertEqual(runs_on["lint"], "nscloud-ubuntu-24.04-amd64-4x8")
         self.assertEqual(runs_on["ios"], "nscloud-macos-tahoe-arm64-8x14")
-        self.assertEqual(runs_on["windows-editor"], "nscloud-windows-2022-amd64-8x16")
-        self.assertEqual(runs_on["windows-engine-glcore"], "nscloud-windows-2022-amd64-8x16")
-        self.assertEqual(runs_on["windows-engine-d3d11"], "nscloud-windows-2022-amd64-8x16")
+        # each Windows leg its own volume, as its own ccache entry before; windows-compile none
+        for part in pl.WINDOWS_PARTS:
+            self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
+                                                          f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
+        self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
         # both editor parts share the editor's volume; only the first (it trims and holds both parts) commits
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
         self.assertNotIn("nscloud-cache-exp-do-not-commit", runs_on["unit-editor-1"])
