@@ -198,18 +198,19 @@ namespace jasperengine {
         bool getRenderTextForTesting() const;
 
         // R17 (HTMLUI-FONT-0001): code points of a text that the first available face of its font-family list lacks and a
-        // fallback face of the chain draws
+        // fallback face of the chain draws; HTMLUI-FONT-0002: those no face of the chain has (drawn as the .notdef box)
         struct FallbackGlyphs {
             Rml::FontFaceHandle handle = 0;
             std::string family;                 // the font-family list
             std::string primary;                // the first available face of the list (its label)
             std::vector<uint32_t> codepoints;   // ascending
+            std::vector<uint32_t> missing;      // ascending
         };
-        // what the render manager's text drew from fallback faces since the last call, each (handle, code point) once while
-        // the render manager lives
+        // what the render manager's text drew from fallback faces, or as the missing-glyph box, since the last call, each
+        // (handle, code point) once while the render manager lives
         std::vector<FallbackGlyphs> takeFallbackGlyphs(const Rml::RenderManager& renderManager);
-        // the same for a text without drawing it (static checks): the code points the first listed face lacks and a later
-        // face of the chain has; empty codepoints when there are none or no face of the list is available
+        // the same for a text without drawing it: the code points the first listed face lacks and a later face of the chain
+        // has (none when no face of the list is available), and those no face of the chain has
         FallbackGlyphs fallbackGlyphsOf(Rml::FontFaceHandle handle, Rml::StringView text) const;
 
         // R15 (doc:prewarm, HtmlUI.prewarmText): a text to have in the atlas before it is shown, as a context draws it
@@ -458,8 +459,11 @@ namespace jasperengine {
         const Rml::RenderManager* currentManager = nullptr; // the context whose frame is counted
         bool rmlInitialised = false;                        // between Initialize and Shutdown
         double generateStringMs = 0.0;
-        // R17: per render manager, the fallback code points drawn and not taken yet, and those ever drawn
-        using FallbackSets = std::map<FaceHandle*, std::set<uint32_t>>;
+        // R17: per render manager, the fallback and missing code points drawn and not taken yet, and those ever drawn
+        struct GlyphSets {
+            std::set<uint32_t> fallback, missing;
+        };
+        using FallbackSets = std::map<FaceHandle*, GlyphSets>;
         std::unordered_map<const Rml::RenderManager*, FallbackSets> fallbackEvents;
         std::unordered_map<const Rml::RenderManager*, FallbackSets> fallbackSeen;
 

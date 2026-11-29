@@ -1682,8 +1682,9 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
   `doc:getDiagnostics()` once the text is drawn, a warning from `check --ui` for the static text of
   the document's own fonts.
   Fix it with a font that has them, or name one after the first in `font-family`.
-- A character no loaded font covers draws a missing-glyph box; control characters draw
-  nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
+- A character no loaded font covers draws a missing-glyph box, and `HTMLUI-FONT-0002` (a
+  warning in `doc:getDiagnostics()` and the Console once the text is drawn) names it: no emoji
+  or symbol font is built in, so add a font that has it. Control characters draw nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
   documents on meshes), so it stays sharp.
 
 ### Prewarming text and images

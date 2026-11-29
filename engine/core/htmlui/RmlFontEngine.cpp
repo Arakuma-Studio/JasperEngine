@@ -1372,14 +1372,21 @@ int RmlFontEngine::GenerateString(Rml::RenderManager& render_manager, Rml::FontF
     std::vector<ShapedGlyph> shaped;
     shape(*handle, codepoints, options, shaped);
 
-    // R17: glyphs a fallback face draws for a face of the font-family list, each once per context
-    if (handle->primaryListed){
-        for (const ShapedGlyph& glyph : shaped){
-            if (glyph.face == 0 || glyph.glyphIndex == 0 || glyph.cluster >= codepoints.size())
+    // R17: glyphs a fallback face draws for a face of the font-family list, and the .notdef boxes of characters no face
+    // of the chain has (HTMLUI-FONT-0002), each once per context
+    for (const ShapedGlyph& glyph : shaped){
+        if (glyph.cluster >= codepoints.size())
+            continue;
+        const uint32_t codepoint = codepoints[glyph.cluster];
+        if (glyph.glyphIndex == 0){
+            if (codepoint < 0x20 || TextShaper::isDefaultIgnorable(codepoint) ||
+                std::any_of(handle->faces.begin(), handle->faces.end(), [codepoint](const FontFace* face){ return face->hasCodepoint(codepoint); }))
                 continue;
-            const uint32_t codepoint = codepoints[glyph.cluster];
-            if (fallbackSeen[&render_manager][handle].insert(codepoint).second)
-                fallbackEvents[&render_manager][handle].insert(codepoint);
+            if (fallbackSeen[&render_manager][handle].missing.insert(codepoint).second)
+                fallbackEvents[&render_manager][handle].missing.insert(codepoint);
+        }else if (handle->primaryListed && glyph.face != 0){
+            if (fallbackSeen[&render_manager][handle].fallback.insert(codepoint).second)
+                fallbackEvents[&render_manager][handle].fallback.insert(codepoint);
         }
     }
 
@@ -2044,7 +2051,8 @@ std::vector<RmlFontEngine::FallbackGlyphs> RmlFontEngine::takeFallbackGlyphs(con
         glyphs.handle = reinterpret_cast<Rml::FontFaceHandle>(entry.first);
         glyphs.family = entry.first->family;
         glyphs.primary = entry.first->faces.empty() ? std::string() : entry.first->faces[0]->getLabel();
-        glyphs.codepoints.assign(entry.second.begin(), entry.second.end());
+        glyphs.codepoints.assign(entry.second.fallback.begin(), entry.second.fallback.end());
+        glyphs.missing.assign(entry.second.missing.begin(), entry.second.missing.end());
         taken.push_back(std::move(glyphs));
     }
     fallbackEvents.erase(it);
@@ -2054,28 +2062,31 @@ std::vector<RmlFontEngine::FallbackGlyphs> RmlFontEngine::takeFallbackGlyphs(con
 RmlFontEngine::FallbackGlyphs RmlFontEngine::fallbackGlyphsOf(Rml::FontFaceHandle face_handle, Rml::StringView text) const{
     FallbackGlyphs glyphs;
     const FaceHandle* handle = toHandle(face_handle);
-    if (!handle || handle->bitmap || !handle->primaryListed || handle->faces.size() < 2)
+    if (!handle || handle->bitmap || handle->faces.empty())
         return glyphs;
     glyphs.handle = face_handle;
     glyphs.family = handle->family;
     glyphs.primary = handle->faces[0]->getLabel();
     std::vector<uint32_t> codepoints;
     decodeText(text, codepoints);
-    std::set<uint32_t> found;
+    std::set<uint32_t> found, missing;
     for (uint32_t codepoint : codepoints){
-        // (format characters and selectors take no glyph of their own)
-        const bool ignorable = (codepoint >= 0x200B && codepoint <= 0x200F) || (codepoint >= 0x2060 && codepoint <= 0x206F) ||
-                               (codepoint >= 0xFE00 && codepoint <= 0xFE0F) || codepoint == 0xFEFF || codepoint >= 0xE0000;
+        // (control and format characters and selectors take no glyph of their own)
+        const bool ignorable = codepoint < 0x20 || (codepoint >= 0x200B && codepoint <= 0x200F) || (codepoint >= 0x2060 && codepoint <= 0x206F) ||
+                               (codepoint >= 0xFE00 && codepoint <= 0xFE0F) || codepoint == 0xFEFF || codepoint >= 0xE0000 ||
+                               TextShaper::isDefaultIgnorable(codepoint);
         if (ignorable || handle->faces[0]->hasCodepoint(codepoint))
             continue;
-        for (size_t f = 1; f < handle->faces.size(); f++){
-            if (handle->faces[f]->hasCodepoint(codepoint)){
-                found.insert(codepoint);
-                break;
-            }
-        }
+        size_t f = 1;
+        while (f < handle->faces.size() && !handle->faces[f]->hasCodepoint(codepoint))
+            f++;
+        if (f == handle->faces.size())
+            missing.insert(codepoint);
+        else if (handle->primaryListed)
+            found.insert(codepoint);
     }
     glyphs.codepoints.assign(found.begin(), found.end());
+    glyphs.missing.assign(missing.begin(), missing.end());
     return glyphs;
 }
 

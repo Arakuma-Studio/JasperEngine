@@ -212,3 +212,28 @@ TEST_F(TextFeatureGoldenTest, FallbackGlyphGetsEffect){
 
     EXPECT_SCREEN_GOLDEN(screen, "s93/fallback_glyph");
 }
+
+TEST_F(TextFeatureGoldenTest, MissingGlyphIsReported){
+    // #73: characters no face of the chain has draw the .notdef box; HTMLUI-FONT-0002 names them (a warning, once), and
+    // the Ó a fallback face draws stays HTMLUI-FONT-0001
+    SceneFixture fixture;
+    UIDocument document = fixture.addDocument("s93/missing_glyph.html");
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+
+    size_t missing = 0;
+    bool fallback = false;
+    for (const htmlui::compat::Diagnostic& diagnostic : document.getDiagnostics()){
+        if (diagnostic.code.id() == "HTMLUI-FONT-0002"){
+            missing++;
+            EXPECT_EQ(diagnostic.severity, htmlui::compat::Severity::Warning);
+            EXPECT_NE(diagnostic.message.find("U+1F525"), std::string::npos) << diagnostic.message;
+            EXPECT_NE(diagnostic.message.find("U+263A"), std::string::npos) << diagnostic.message;
+            EXPECT_EQ(diagnostic.message.find("U+00D3"), std::string::npos) << diagnostic.message;
+            EXPECT_GT(diagnostic.line, 0u) << "at the text's element";
+        }
+        if (diagnostic.code.id() == "HTMLUI-FONT-0001" && diagnostic.message.find("U+00D3") != std::string::npos)
+            fallback = true;
+    }
+    EXPECT_EQ(missing, 1u);
+    EXPECT_TRUE(fallback);
+}
