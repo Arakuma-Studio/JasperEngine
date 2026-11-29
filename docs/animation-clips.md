@@ -706,7 +706,8 @@ disabled, all one undo step.
 
 A disabled Animation Player beside an Animator **hands over** to it, so scripts written for a
 player keep working on the Animator: `play`, `crossFade`, `stop`, `isPlaying`, `setFloat` /
-`setInteger` / `setBool` / `setTrigger` / `resetTrigger`, `getCurrentStateName([layer])`,
+`setInteger` / `setBool` / `setTrigger` / `resetTrigger` (with the getters: `getBool` is true while a
+trigger waits for a transition), `getCurrentStateName([layer])`,
 `getCurrentStateInfo([layer])` / `getNextStateInfo([layer])` (a `ControllerStateInfo`: `isValid`,
 `name`, `fullName`, `normalizedTime`, `length`, `speed`, `loop`), `isInTransition`,
 `playInLayer(name, layer[, normalizedTime])`, `crossFadeInLayer(name, seconds, layer)`,
@@ -1030,8 +1031,9 @@ Offset members are written only when set.
 For the Animator's features (sub-state machines, 2D and direct blend trees, IK, root motion,
 clip overrides) see `docs/animator.md`. Not in this version: synced layers, IK in masks, importing
 Unity `.controller` / `.mask` files (they are refused with a message), reading Unity muscle `.anim`
-clips (re-export them as glTF and retarget), root motion from humanoid clips, root motion and
-animating layer weights from clips (use Lua). Property tracks do not animate strings, textures,
+clips (re-export them as glTF and retarget), root motion of humanoid clips on the Animation Player
+(the Animator applies it, see `docs/animator.md`), root motion and animating layer weights from
+clips (use Lua). Property tracks do not animate strings, textures,
 fonts or meshes (only sprite frames swap), C++ script fields, properties that rebuild GPU state when
 they change (shader, blend mode, cast shadows, font size, shadow map size), physics body values
 other than Enabled, or the Animation Player's own Enabled. Also: importing Unity curves, tangent

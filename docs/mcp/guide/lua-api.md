@@ -2634,7 +2634,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `hasController()` | bool: the player hands over to an Animator with a controller |
 | `setFloat(name, v [, dampTime])`, `getFloat(name)` | a controller parameter; `dampTime` > 0 eases toward `v` with SmoothDamp, a set without it snaps |
 | `setInteger(name, v)`, `getInteger(name)`, `setBool(name, b)`, `getBool(name)` | the other parameter types; a wrong type warns once and converts (`setBool` on a trigger sets it, `setFloat` on an int rounds) |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires |
+| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires (`getBool` reads it meanwhile) |
 | `hasParameter(name)`, `getParameterType(name)` | bool; `"float"`, `"int"`, `"bool"`, `"trigger"` (`""` when unknown) |
 | `getCurrentStateName([layer])` | the layer's current state, without the layer prefix (`""` when none) |
 | `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | a `ControllerStateInfo` (below); the next state is valid only during a transition |

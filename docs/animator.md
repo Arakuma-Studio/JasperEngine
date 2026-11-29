@@ -87,6 +87,12 @@ root; a part can weigh a fraction), else the mask's **Default**. **Root Hierarch
 root part the GameObject and what lies between it and the hips. Animation Player layers use the
 same masks. The **Preview Model** builds the transform tree and figure from a model or prefab.
 
+An Override layer whose current state has no motion (an Empty state waiting for a one-shot) does not
+leave the layers below alone: at its weight it holds the bones its mask covers in the model's rest
+pose. Give such a layer weight 0 while it has nothing to play (`setLayerWeight(layer, 0)`, or a
+weight of 0 in the controller and a fade in when the one-shot starts), or give its idle state the
+base layer's clip.
+
 ### Mesh Space Rotation
 
 An upper-body layer over locomotion (an attack, a reload, a wave masked from the spine up) blends
