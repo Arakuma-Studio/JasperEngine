@@ -184,7 +184,7 @@ jobs:
   # one job per release variant of engine/player/variants.json, in parallel (one after another on one
   # runner: 2 h 40 min, nightly 46192772195); the stable channel's development flavour is the full
   # player, built by the full variant's job. Each variant's ccache lives on a Namespace cache volume of
-  # its own (tools/ci/plan_lanes.py WORKFLOW_JOBS), committed from main only; on GitHub's runners it
+  # its own (tools/ci/plan_lanes.py RELEASE_OWN_CACHE), committed from main only; on GitHub's runners it
   # builds cold and saves nothing (five entries would not fit the repository's Actions-cache budget)
   players-android:
     name: Players (Android ${{ matrix.variant }})
@@ -217,9 +217,8 @@ jobs:
           target: android
       - uses: ./.github/actions/ccache-restore
         with:
-          lane: release-android-${{ matrix.variant }}
+          lane: release-players-android-${{ matrix.variant }}
           max-size: 5G
-          volume-max-size: 5G
           toolchain: ${{ steps.image.outputs.tag }}
       - name: Build the runtimes (gles3, every ABI)
         run: >-
@@ -231,11 +230,12 @@ jobs:
           path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
-      # the volume's only: trimmed to the run's working set, cut to its cap on a schedule
+      # the volume's only: trimmed to the run's working set, cut to its cap on a schedule; never an
+      # Actions-cache entry off the volume: that budget is CI's
       - uses: ./.github/actions/ccache-save
-        if: always() && env.JASPER_CCACHE_VOLUME == '1'
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
         with:
-          lane: release-android-${{ matrix.variant }}
+          lane: release-players-android-${{ matrix.variant }}
       - uses: ./.github/actions/report
         if: always()
         with:

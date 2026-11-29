@@ -1054,48 +1054,42 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "htmlui": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "4x8",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
                     # the nightly's and the release build's (WORKFLOW_JOBS): the same caps
-                    "nightly-slow": "8x16", "nightly-web-threads": "8x16", "nightly-parity": "8x16",
-                    "nightly-windows-engine": "8x16", "nightly-mcp-editor": "8x16", "nightly-ios": "8x14",
-                    "nightly-export-checks": "8x16", "nightly-coverage-editor": "8x16",
+                    "nightly-": "8x16", "nightly-ios": "8x14",
                     "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android-": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
                     "release-prebuilt-android": "8x16"}
 NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
-# The Android release players' jobs (build-release.yml players-android), one per release variant of
-# engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
-# they took 2 h 40 min (nightly 46192772195)
-ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d", "lite2d")
 # the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Windows has them too
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
 # not windows-compile (875 compiles, a 0.38 GB entry), nor ios (its Xcode cache is the nightly's Actions
-# cache entry), nor lint. Each Android release variant has one of its own (WORKFLOW_JOBS)
+# cache entry), nor lint
 NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
                    "mcp-": "mcp", "macos": "macos", "windows-editor": "windows-editor",
                    "windows-engine-glcore": "windows-engine-glcore", "windows-engine-d3d11": "windows-engine-d3d11",
-                   "windows-engine-vulkan": "windows-engine-vulkan",
-                   **{f"release-players-android-{v}": f"release-android-{v}" for v in ANDROID_RELEASE_VARIANTS}}
+                   "windows-engine-vulkan": "windows-engine-vulkan"}
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
-# `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries share it)
-# and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names ci.yml's jobs: a release is
-# built on clean machines), and none has a CI lane's cache volume (NAMESPACE_CACHE): they restore the
-# Actions cache as on GitHub's runners and commit nothing, so a nightly on main never writes into a CI
-# lane's volume. The exception, the Android release players, takes a key per variant: each variant's
-# ccache has a volume of its own (a volume is the job's labels', and of two jobs sharing one the last to
-# end overwrites the other's commit), committed from main only (the nightly, a stable release). The
-# pattern for another release job's cache: a NAMESPACE_CACHE tag release-<...> for its key, the same
-# string as its ccache-restore lane with a volume-max-size, and ccache-save on the volume only. A
-# cached object is the one a clean machine would compile: ccache keys it on the compiler's --version (the
-# NDK app/build.gradle pins), every flag and the preprocessed source, all inside the same image tag.
+# `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries each their
+# own where their caches differ) and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names
+# ci.yml's jobs: a release is built on clean machines). The release build's have no cache volume (they
+# restore the Actions cache as on GitHub's runners) but the Android players' (RELEASE_OWN_CACHE). The
+# nightly's builds take a cache volume (NIGHTLY_CI_CACHE, NIGHTLY_OWN_CACHE) and never write into a CI lane's.
 # Not routed: their housekeeping jobs (as Check and report), and the nightly's MCP and coverage shards,
 # about 40 jobs of a hosted runner's size, which would take Namespace's vCPU from the merge queue while
 # GitHub's runners, which CI no longer fills, are free
+# The Android release players' jobs (build-release.yml players-android), one per release variant of
+# engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
+# they took 2 h 40 min (nightly 46192772195)
+ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d", "lite2d")
 WORKFLOW_JOBS = {
-    "nightly": {"nightly-slow": "linux", "nightly-web-threads": "linux", "nightly-parity": "linux",
-                "nightly-windows-engine": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
+    "nightly": {"nightly-htmlui-vulkan": "linux", "nightly-htmlui-asan": "linux", "nightly-asan-gpu-slow": "linux",
+                "nightly-tsan": "linux", "nightly-texture-formats-vulkan": "linux", "nightly-unity": "linux",
+                "nightly-unity-core-tests": "linux", "nightly-unity-editor-tests": "linux", "nightly-smoke": "linux",
+                "nightly-web-threads": "linux", "nightly-parity": "linux", "nightly-windows-engine-d3d11": "windows",
+                "nightly-windows-engine-vulkan": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
                 "nightly-export-checks": "linux", "nightly-coverage-editor": "linux"},
     "build-release": {"release-players-linux": "linux", "release-players-web": "linux",
                       **{f"release-players-android-{v}": "linux" for v in ANDROID_RELEASE_VARIANTS},
@@ -1103,6 +1097,25 @@ WORKFLOW_JOBS = {
                       "release-editor-linux": "linux", "release-editor-windows": "windows", "release-editor-macos": "macos",
                       "release-prebuilt": "linux", "release-prebuilt-android": "linux"},
 }
+# The nightly's jobs that build what a CI lane builds, with CI's flags (nightly.yml's env, the lane's
+# command): that lane's volume, by its NAMESPACE_CACHE tag, which they read and never commit
+# (nscloud-cache-exp-do-not-commit; ccache-restore's read-only), so a nightly never writes into a CI lane's
+# cache. Of parity's build only the editor is (the linux lane's); its player runtimes stay cold (docs/testing.md)
+NIGHTLY_CI_CACHE = {"nightly-asan-gpu-slow": "asan-core", "nightly-mcp-editor": "linux", "nightly-parity": "linux",
+                    "nightly-windows-engine-d3d11": "windows-engine-d3d11",
+                    "nightly-windows-engine-vulkan": "windows-engine-vulkan"}
+# The nightly's builds no CI lane makes: each a volume of its own, tagged with its key (jasperengine-<key>),
+# which the nightly on main commits as CI's jobs on main commit theirs, for the next night (as Actions-cache
+# entries, about 11 GB together, they would crowd CI's, about 10 GB, out of the repository's 20 GB)
+NIGHTLY_OWN_CACHE = ("nightly-htmlui-vulkan", "nightly-htmlui-asan", "nightly-tsan", "nightly-texture-formats-vulkan",
+                     "nightly-unity", "nightly-unity-core-tests", "nightly-unity-editor-tests", "nightly-web-threads",
+                     "nightly-export-checks", "nightly-coverage-editor")
+# The release build's jobs with a volume of their own, tagged with their key as NIGHTLY_OWN_CACHE's, which a
+# release of main commits (the nightly's, a stable one): each Android release variant's ccache (of two jobs
+# sharing a volume, the last to end overwrites the other's commit). A cached object is the one a clean
+# machine would compile: ccache keys it on the compiler's --version (the NDK app/build.gradle pins), every
+# flag and the preprocessed source, all inside the same image tag
+RELEASE_OWN_CACHE = tuple(f"release-players-android-{v}" for v in ANDROID_RELEASE_VARIANTS)
 
 
 def by_job(table: dict, job: str):
@@ -1122,9 +1135,10 @@ def namespace_oses(text: str) -> set[str]:
 def namespace_labels(job: str, os_: str):
     """The job's runs-on on Namespace: its machine label, and its lane's cache volume (Linux: with the
     container images) that only main's jobs commit; the second editor part commits none (ccache-save
-    trims the first's, the lead's, which holds both parts' objects)."""
+    trims the first's, the lead's, which holds both parts' objects), nor a nightly job that reads a CI
+    lane's (NIGHTLY_CI_CACHE)."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
-    tag = by_job(NAMESPACE_CACHE, job)
+    tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
         return machine
     labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb",
@@ -1132,7 +1146,7 @@ def namespace_labels(job: str, os_: str):
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
     part = job.rsplit("-", 1)[-1]
-    if job.startswith("unit-") and part.isdigit() and part != "1":
+    if job in NIGHTLY_CI_CACHE or (job.startswith("unit-") and part.isdigit() and part != "1"):
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 
