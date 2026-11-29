@@ -782,6 +782,54 @@ TEST(LightBakerTest, SpotBounceFollowsItsCone){
     EXPECT_EQ(away, 0.0);
 }
 
+TEST(LightBakerTest, BounceOnlyLightIsInReceiverList){
+    // a small panel facing a white wall, its back to the light: the panel occludes, so no ray of
+    // its front reaches the light, but the lit wall bounces light onto it
+    LightBakeInput input = baseInput(16.0f);
+    input.settings.bounceSamples = 32;
+    LightBakeContributor panel;
+    panel.entity = 1;
+    LightBakeSubmesh ps = surface(true, true);
+    addQuad(panel, ps, Vector3(2.0f, 0.75f, 0.25f), Vector3(0, 0, -0.5f), Vector3(0, 0.5f, 0), 0, 0, 1, 1);
+    panel.submeshes.push_back(ps);
+    input.contributors.push_back(panel);
+    LightBakeContributor wall = wallAt(2, 3.0f, -3.0f, 3.0f, 0.0f, 3.0f);
+    wall.submeshes[0].albedoLuminance = 1.0f;
+    input.contributors.push_back(wall);
+    LightBakeLight light = pointLight(10, Vector3(0.0f, 1.0f, 0.0f), 10.0f);
+    light.bakeBounce = true;
+    input.lights.push_back(light);
+    const LightBakeResult result = bakeOk(input);
+    const BakedLightingData& data = result.data;
+    ASSERT_EQ(data.receivers.size(), 1u);
+    const BakedReceiver& receiver = data.receivers[0];
+    const BakedLight& baked = data.lights[0];
+    ASSERT_GE(baked.bounceChannel, 0);
+    int direct = 0;
+    float bounce = 0.0f;
+    for (int j = 0; j < receiver.size; j++){
+        for (int i = 0; i < receiver.size; i++){
+            direct = std::max(direct, (int)blockByte(data, receiver, data.maskLayer(receiver.page, baked.maskChannel), i + 2, j + 2, baked.maskChannel));
+            bounce = std::max(bounce, bounceAt(data, receiver, baked, i, j));
+        }
+    }
+    ASSERT_EQ(direct, 0);
+    ASSERT_GT(bounce, 0.0f);
+    ASSERT_EQ(receiver.lights.size(), 1u);
+    EXPECT_EQ(receiver.lights[0].light, 0u);
+    EXPECT_EQ(receiver.lights[0].meanCoverage, 0);
+    EXPECT_EQ(baked.receivers, 1u);
+
+    // a dirty re-trace that takes the light out of reach drops it from the list
+    input.previous = std::make_shared<BakedLightingData>(data);
+    input.staleLights = {10};
+    input.lights[0].position = Vector3(-20.0f, 1.0f, 0.0f);
+    const LightBakeResult moved = bakeOk(input);
+    EXPECT_TRUE(moved.report.ranDirty) << moved.report.reason;
+    EXPECT_TRUE(moved.data.receivers[0].lights.empty());
+    EXPECT_EQ(moved.data.lights[0].receivers, 0u);
+}
+
 TEST(LightBakerTest, PreviewBakesOneSampleAndNoBounce){
     LightBakeInput input = determinismScene();
     input.quality = LightBakeQuality::PREVIEW;
