@@ -343,6 +343,10 @@ namespace jasperengine::editor::tilemapimport {
         std::vector<int> layerTilesets;
         // what a rules import changes against the file's baked tiles (R71): random choices, noise
         std::vector<std::string> notes;
+        // the rule layers whose generated tiles can differ from the file's baked tiles: a rule
+        // chooses at random, uses noise, was not converted, or is named "rule_inexact" in
+        // ImportPlan::notImported (where Tile Rules and LDtk differ by design)
+        std::vector<std::string> inexactLayers;
     };
 
     // A source item this view does not import, with the reason (R82)

@@ -427,6 +427,12 @@ def ldtk_rule(uid, pattern, tiles, **extra):
             "checker": "None", "tileMode": "Single", "pivotX": 0, "pivotY": 0, "outOfBoundsValue": None, "invalidated": False,
             "perlinActive": False, "perlinSeed": 4242, "perlinScale": 0.2, "perlinOctaves": 2}
     rule.update(extra)
+    # LDtk's tidy step on save drops a mirror that gives the same pattern
+    n, pat = rule["size"], rule["pattern"]
+    if rule["flipX"] and all(pat[x + y * n] == pat[n - 1 - x + y * n] for x in range(n) for y in range(n)):
+        rule["flipX"] = False
+    if rule["flipY"] and all(pat[x + y * n] == pat[x + (n - 1 - y) * n] for x in range(n) for y in range(n)):
+        rule["flipY"] = False
     return rule
 
 
@@ -451,12 +457,12 @@ def write_rules_exact():
         ldtk_rule(103, p3(c=2000, e=-3), [[3]], breakOnMatch=False, tileXOffset=2, tileYOffset=-3, alpha=0.5),
         ldtk_rule(104, [ANY], [[4]], breakOnMatch=False, xModulo=2, yModulo=3, xOffset=1, yOffset=1),
         ldtk_rule(105, [1], [[5]], breakOnMatch=False, xModulo=2, yModulo=2, checker="Vertical"),
-        ldtk_rule(106, [2], [[6]], breakOnMatch=False, xModulo=3, yModulo=2, yOffset=1, checker="Horizontal"),
+        ldtk_rule(106, [2], [[6]], breakOnMatch=False, xModulo=2, yModulo=3, yOffset=1, checker="Horizontal"),
         ldtk_rule(107, p3(c=1, s=1), [[7]], breakOnMatch=False, outOfBoundsValue=None),
         ldtk_rule(108, p3(c=1, w=E), [[8]], breakOnMatch=False, outOfBoundsValue=0),
         ldtk_rule(109, p3(c=3, e=1), [[9]], breakOnMatch=False, outOfBoundsValue=1, flipX=True),
         ldtk_rule(110, p3(n=E, c=3), [[16, 17, 24, 25]], tileMode="Stamp", pivotX=0.5, pivotY=1),
-        ldtk_rule(111, [4], [[40, 41, 42]], breakOnMatch=False, tileMode="Stamp", flipX=True, tileXOffset=1),
+        ldtk_rule(111, p3(c=4, e=-4), [[40, 41, 42]], breakOnMatch=False, tileMode="Stamp", flipX=True, tileXOffset=1),
         ldtk_rule(112, [1], [[13]], active=False),
         ldtk_rule(113, [2], [[10]], breakOnMatch=False),
         ldtk_rule(114, [2000], [[14]], breakOnMatch=False),
@@ -526,6 +532,9 @@ def write_rules_features():
         ldtk_rule(213, [1], [[999]]),
         ldtk_rule(214, p3(c=2, e=1), [[12]], outOfBoundsValue=300),
         ldtk_rule(215, [2], [[13]], breakOnMatch=False, xModulo=3, yModulo=2, xOffset=4, checker="Vertical"),
+        ldtk_rule(217, [2], [[13]], breakOnMatch=False, xModulo=3, yModulo=2, checker="Horizontal"),
+        ldtk_rule(218, p3(c=1, ne=1, sw=1), [[11]], breakOnMatch=False, flipX=True, flipY=True),
+        ldtk_rule(219, [1], [[30, 31]], tileMode="Stamp", breakOnMatch=False),
     ]
     legacy = ldtk_rule(216, [2], [], tileMode="Stamp", breakOnMatch=False)
     del legacy["tileRectsIds"]

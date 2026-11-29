@@ -11,10 +11,18 @@
 
 #include "tilemap/import/LdtkImporter.h"
 
+#include "tilemap/TileCells.h"
+#include "tilemap/TileRuleSolver.h"
+#include "tilemap/TileRules.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <random>
 #include <set>
@@ -122,6 +130,99 @@ namespace {
     std::vector<std::string> ldtkFixtures() {
         return {"ldtk_levels.ldtk", "ldtk_gridvania.ldtk", "ldtk_linear_h.ldtk", "ldtk_linear_v.ldtk", "ldtk_multiworld.ldtk",
                 "ldtk_rules_exact.ldtk", "ldtk_rules_features.ldtk", "project.ldtk", "external.ldtk"};
+    }
+
+    // ---- AC20: a rules import solves to LDtk's baked tiles
+
+    struct BakedItem {
+        uint32_t value = 0;
+        int offsetX = 0;
+        int offsetY = 0;
+        int alpha = 255;
+        bool operator<(const BakedItem& o) const { return std::tie(value, offsetX, offsetY, alpha) < std::tie(o.value, o.offsetX, o.offsetY, o.alpha); }
+        bool operator==(const BakedItem& o) const { return value == o.value && offsetX == o.offsetX && offsetY == o.offsetY && alpha == o.alpha; }
+    };
+
+    std::string bakedText(const std::vector<BakedItem>& items) {
+        std::string text;
+        for (const BakedItem& i : items) {
+            text += " " + std::to_string(cellValueTile(i.value)) + (i.value & TILE_FLIP_X ? "x" : "") + (i.value & TILE_FLIP_Y ? "y" : "") + "@" +
+                    std::to_string(i.offsetX) + "," + std::to_string(i.offsetY) + "a" + std::to_string(i.alpha);
+        }
+        return text;
+    }
+
+    // Solves one imported Rules layer with tilerules::solve and compares it with the layer's baked
+    // tiles: per cell the same entries (tile, flips, offset, alpha), and every two entries that
+    // overlap in the same order. Entries that do not overlap draw the same in any order (a
+    // stamp's tiles: LDtk lists them in its id order, the solver bottom row first). Returns false
+    // when the layer cannot be solved here (no rule layer, values or tileset)
+    bool solvesToBakedTiles(const ImportPlan& plan, const ImportLevel& level, const ImportLevelLayer& layer, std::vector<std::string>& mismatches) {
+        if (layer.kind != ImportLayerKind::Rules || layer.ruleAsset < 0 || layer.ruleLayer.empty() || layer.valueSource < 0 || layer.tileset < 0) return false;
+        const ImportRuleAsset& asset = plan.ruleAssets[static_cast<size_t>(layer.ruleAsset)];
+        TileRulesData data;
+        std::vector<TilesetProblem> problems;
+        if (!tilerules::parse(asset.document.dump(), data, problems)) {
+            mismatches.push_back(level.name + "/" + layer.name + ": the document does not parse");
+            return true;
+        }
+        const ImportLevelLayer& values = level.layers[static_cast<size_t>(layer.valueSource)];
+        TileCells cells;
+        for (const ImportValueCell& v : values.values) cells.setTerrainValue(CellCoord{v.x, v.y}, v.value);
+        const ImportTileset& tileset = plan.tilesets[static_cast<size_t>(layer.tileset)];
+        std::vector<uint8_t> opaque(tileset.data.tiles.size(), 0);
+        for (int32_t id : tileset.opaqueTiles) {
+            if (id >= 0 && static_cast<size_t>(id) < opaque.size()) opaque[static_cast<size_t>(id)] = 1;
+        }
+        tilerules::SolveContext ctx{data, data.findLayer(layer.ruleLayer), tileset.data};
+        ctx.seed = layer.seed;
+        ctx.enabledGroups = layer.enabledGroups;
+        ctx.opaque = opaque;
+        ctx.bounded = true;
+        ctx.bounds = CellRect{0, -values.height, values.width - 1, -1};
+        std::vector<TileCellEntry> out;
+        if (!tilerules::solveEntries(cells, ctx, ctx.bounds, out)) {
+            mismatches.push_back(level.name + "/" + layer.name + ": the solve failed");
+            return true;
+        }
+
+        // both bottom first: LDtk's list is in draw order; the solver's higher order draws first
+        std::map<std::pair<int, int>, std::vector<BakedItem>> expected, actual;
+        for (const ImportBakedTile& t : layer.baked) expected[{t.x, t.y}].push_back({t.value, t.offsetX, t.offsetY, t.alpha});
+        std::map<std::pair<int, int>, std::vector<std::pair<int, BakedItem>>> solved;
+        for (const TileCellEntry& e : out) solved[{e.cell.x, e.cell.y}].push_back({e.entry.order, {e.entry.value, e.entry.offsetX, e.entry.offsetY, e.entry.alpha}});
+        for (auto& [cell, list] : solved) {
+            std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            for (const auto& item : list) actual[cell].push_back(item.second);
+        }
+        std::set<std::pair<int, int>> keys;
+        for (const auto& [cell, list] : expected) keys.insert(cell);
+        for (const auto& [cell, list] : actual) keys.insert(cell);
+        const int tw = tileset.data.tileWidth;
+        const int th = tileset.data.tileHeight;
+        for (const std::pair<int, int>& cell : keys) {
+            const std::vector<BakedItem> e = expected[cell];
+            const std::vector<BakedItem> a = actual[cell];
+            std::vector<BakedItem> es = e, as = a;
+            std::sort(es.begin(), es.end());
+            std::sort(as.begin(), as.end());
+            bool same = es == as;
+            for (size_t i = 0; same && i < e.size(); i++) {
+                for (size_t j = i + 1; same && j < e.size(); j++) {
+                    if (e[i] == e[j] || std::abs(e[i].offsetX - e[j].offsetX) >= tw || std::abs(e[i].offsetY - e[j].offsetY) >= th) continue;
+                    const auto ai = std::find(a.begin(), a.end(), e[i]) - a.begin();
+                    const auto aj = std::find(a.begin(), a.end(), e[j]) - a.begin();
+                    const auto ei = std::find(e.begin(), e.end(), e[i]) - e.begin();
+                    const auto ej = std::find(e.begin(), e.end(), e[j]) - e.begin();
+                    same = (ei < ej) == (ai < aj);
+                }
+            }
+            if (!same) {
+                mismatches.push_back(level.name + "/" + layer.name + " (" + std::to_string(cell.first) + ", " + std::to_string(cell.second) + "): LDtk" + bakedText(e) +
+                                     " | solver" + bakedText(a));
+            }
+        }
+        return true;
     }
 
 }
@@ -599,6 +700,7 @@ TEST(LdtkImporterTest, RulesBecomeATileRulesDocument) {
     EXPECT_EQ(groups[2]["enabled"], false);
     EXPECT_TRUE(plan.notImported.empty()) << plan.notImported[0].kind << " " << plan.notImported[0].name << ": " << plan.notImported[0].reason;
     EXPECT_TRUE(asset.notes.empty());
+    EXPECT_TRUE(asset.inexactLayers.empty());
 
     using J = nlohmann::ordered_json;
     const auto pattern = [&](int64_t id) { return ruleWithId(doc, id)["pattern"]; };
@@ -611,27 +713,28 @@ TEST(LdtkImporterTest, RulesBecomeATileRulesDocument) {
     EXPECT_EQ(pattern(103), (J{". . .", ". #Earth !Water", ". . ."}));
     EXPECT_EQ(ruleWithId(doc, 103)["stop"], false);
     // LDtk's tileYOffset -3 is 3 pixels down there, up here
-    EXPECT_EQ(ruleWithId(doc, 103)["offset"], (J{{"x", 2}, {"y", 3}}));
+    EXPECT_EQ(ruleWithId(doc, 103)["offset"], (J{2, 3}));
     EXPECT_EQ(ruleWithId(doc, 103)["alpha"], 0.5);
     EXPECT_EQ(pattern(104), (J{"*"}));
     // (row - 1) % 3 == 0 on rows counted down is (y - 1) floor-mod 3 == 0 on y = -1 - row
     EXPECT_EQ(ruleWithId(doc, 104)["every"], (J{{"x", 2}, {"y", 3}, {"offset_x", 1}, {"offset_y", 1}}));
     EXPECT_EQ(ruleWithId(doc, 105)["every"], (J{{"x", 2}, {"y", 2}, {"offset_y", 1}}));
     EXPECT_EQ(ruleWithId(doc, 105)["checker"], "columns");
-    EXPECT_EQ(ruleWithId(doc, 106)["every"], (J{{"x", 3}, {"y", 2}, {"offset_x", 2}}));
+    EXPECT_EQ(ruleWithId(doc, 106)["every"], (J{{"x", 2}, {"y", 3}, {"offset_x", 1}, {"offset_y", 1}}));
     EXPECT_EQ(ruleWithId(doc, 106)["checker"], "rows");
     EXPECT_EQ(ruleWithId(doc, 107)["outside"], "fail");
     EXPECT_EQ(ruleWithId(doc, 108)["outside"], "empty");
     EXPECT_EQ(ruleWithId(doc, 109)["outside"], "Solid");
     // a stamp's pivot (0.5, 1) of 2 x 2 tiles: the bottom-left tile on the cell, half a cell left
     EXPECT_EQ(ruleWithId(doc, 110)["stamps"], (J{{{"tiles", J{J{16, 17}, J{24, 25}}}, {"anchor", J{0, 0}}}}));
-    EXPECT_EQ(ruleWithId(doc, 110)["offset"], (J{{"x", -8}, {"y", 0}}));
+    EXPECT_EQ(ruleWithId(doc, 110)["offset"], (J{-8, 0}));
     EXPECT_EQ(ruleWithId(doc, 111)["stamps"], (J{{{"tiles", J{J{40, 41, 42}}}, {"anchor", J{0, 0}}}}));
     EXPECT_EQ(ruleWithId(doc, 111)["mirror"], "x");
+    EXPECT_EQ(ruleWithId(doc, 111)["offset"], (J{1, 0}));
     EXPECT_EQ(ruleWithId(doc, 112)["enabled"], false);
     EXPECT_EQ(pattern(115), (J{". . . . .", ". . Solid . .", ". . Solid . .", ". . . . .", ". . _ . ."}));
     EXPECT_EQ(pattern(116), (J{". . .", ". Solid .", ". !#Liquid ."}));
-    EXPECT_EQ(ruleWithId(doc, 116)["mirror"], "xy");
+    EXPECT_EQ(ruleWithId(doc, 116)["mirror"], "y");   // LDtk's own tidy step dropped the mirror that changes nothing
     EXPECT_EQ(pattern(117), (J{". !Solid .", ". * .", ". . ."}));
     EXPECT_EQ(pattern(141), (J{". Solid .", ". _ .", ". . ."}));
     EXPECT_EQ(pattern(142), (J{"Water"}));
@@ -658,7 +761,7 @@ TEST(LdtkImporterTest, RulesBecomeATileRulesDocument) {
     EXPECT_EQ(art.valueSource, 0);
     EXPECT_EQ(art.enabledGroups, (std::vector<std::string>{"Deco"}));
     EXPECT_EQ(art.seed, 7u);
-    EXPECT_EQ(art.baked.size(), 178u);
+    EXPECT_EQ(art.baked.size(), 137u);
     const ImportLevelLayer& shadows = a.layers[2];
     EXPECT_EQ(shadows.kind, ImportLayerKind::Rules);
     EXPECT_EQ(shadows.ruleLayer, "Shadows");
@@ -690,24 +793,30 @@ TEST(LdtkImporterTest, RuleFeaturesConvertOrAreReported) {
     nlohmann::ordered_json doc = asset.document;
     using J = nlohmann::ordered_json;
     EXPECT_EQ(ruleWithId(doc, 201)["chance"], 0.4);
-    EXPECT_EQ(ruleWithId(doc, 202)["noise"], (J{{"scale", 4.0}, {"octaves", 3}, {"seed", 777}, {"coverage", 0.5}}));
+    EXPECT_EQ(ruleWithId(doc, 202)["noise"], (J{{"scale", 4}, {"octaves", 3}, {"seed", 777}, {"coverage", 0.5}}));
     EXPECT_EQ(ruleWithId(doc, 203)["tiles"], (J{3, 4, 5}));
     // LDtk's random y offset of -1 to 4 down is -4 to 1 up
     EXPECT_EQ(ruleWithId(doc, 204)["jitter"], (J{{"x", J{-2, 3}}, {"y", J{-4, 1}}}));
     EXPECT_EQ(ruleWithId(doc, 211)["stamps"], (J{{{"tiles", J{J{0, nullptr, 2}}}, {"anchor", J{0, 0}}}}));
     EXPECT_EQ(ruleWithId(doc, 212)["stamps"].size(), 2u);
-    EXPECT_EQ(ruleWithId(doc, 212)["offset"], (J{{"x", -8}, {"y", 0}}));
+    EXPECT_EQ(ruleWithId(doc, 212)["offset"], (J{-8, 0}));
     EXPECT_EQ(ruleWithId(doc, 214)["outside"], "fail");   // 300 is not in the table
-    EXPECT_EQ(ruleWithId(doc, 215)["every"], (J{{"x", 3}, {"y", 2}, {"offset_x", 1}, {"offset_y", 1}}));
     EXPECT_EQ(ruleWithId(doc, 216)["stamps"], (J{{{"tiles", J{J{20, 21}, J{28, 29}}}, {"anchor", J{0, 1}}}}));
     nlohmann::ordered_json groups = doc["layers"][0]["groups"];
     ASSERT_EQ(groups.size(), 3u);
-    EXPECT_EQ(groups[0]["rules"].size(), 9u);
+    EXPECT_EQ(groups[0]["rules"].size(), 10u);
     EXPECT_EQ(groups[2]["name"], "Random 2");
 
-    for (int64_t id : {205, 206, 207, 208, 209, 210, 213}) {
+    // 215 and 217: checkers the solver reads differently from LDtk are not converted
+    for (int64_t id : {205, 206, 207, 208, 209, 210, 213, 215, 217}) {
         EXPECT_NE(noteFor(plan, "rule", "Ground/Ground/Random#" + std::to_string(id)), nullptr) << id;
     }
+    // converted, but where Tile Rules and LDtk differ by design: uneven stamp pivots, a mirror
+    // equal to another mirror without break-on-match, an opaque stamp tile without break-on-match
+    for (int64_t id : {212, 218, 219}) {
+        EXPECT_NE(noteFor(plan, "rule_inexact", "Ground/Ground/Random#" + std::to_string(id)), nullptr) << id;
+    }
+    EXPECT_EQ(asset.inexactLayers, (std::vector<std::string>{"Ground"}));
     EXPECT_NE(noteFor(plan, "biome", "Ground/Ground/Snowy"), nullptr);
     EXPECT_NE(noteFor(plan, "value", "Ground.Deep"), nullptr);
     const ImportNote* orphanGroups = noteFor(plan, "rule_group", "Orphan");
@@ -728,8 +837,97 @@ TEST(LdtkImporterTest, RuleFeaturesConvertOrAreReported) {
     for (const std::string& n : asset.notes) notes += n + "\n";
     EXPECT_NE(notes.find("4 rules choose at random"), std::string::npos) << notes;
     EXPECT_NE(notes.find("1 rules use LDtk's Perlin filter"), std::string::npos) << notes;
-    EXPECT_NE(notes.find("1 checker rules"), std::string::npos) << notes;
-    EXPECT_NE(notes.find("1 rules have stamps whose pivots"), std::string::npos) << notes;
+}
+
+// Every generated document is one the Tile Rules asset reads and validates without a problem
+TEST(LdtkImporterTest, DocumentsPassTheTileRulesParser) {
+    int documents = 0;
+    for (const std::string& file : ldtkFixtures()) {
+        SCOPED_TRACE(file);
+        const ImportPlan plan = parseLdtkFixture(file);
+        for (const ImportRuleAsset& asset : plan.ruleAssets) {
+            SCOPED_TRACE(asset.name);
+            TileRulesData data;
+            std::vector<TilesetProblem> problems;
+            EXPECT_TRUE(tilerules::parse(asset.document.dump(), data, problems));
+            for (const TilesetProblem& p : problems) ADD_FAILURE() << "parse: " << p.kind << " " << p.field << ": " << p.message;
+            std::vector<const TilesetData*> tilesets;
+            for (int index : asset.layerTilesets) tilesets.push_back(index >= 0 ? &plan.tilesets[static_cast<size_t>(index)].data : nullptr);
+            problems.clear();
+            tilerules::validate(data, problems, &tilesets);
+            for (const TilesetProblem& p : problems) ADD_FAILURE() << "validate: " << p.kind << " " << p.field << ": " << p.message;
+            EXPECT_EQ(data.layers.size(), asset.layerTilesets.size());
+            for (const TileRuleLayer& layer : data.layers) {
+                for (const TileRuleGroup& group : layer.groups) {
+                    for (const TileRule& rule : group.rules) EXPECT_NE(rule.salt, 0u) << rule.id;
+                }
+            }
+            documents++;
+        }
+    }
+    EXPECT_GE(documents, 4);
+}
+
+// AC20 (R71): with auto_layers "rules", the imported values, rule layer, seed and enabled groups
+// solve to exactly the file's baked tiles
+TEST(LdtkImporterTest, RulesSolveToTheBakedTiles) {
+    const ImportPlan plan = parseLdtkFixture("ldtk_rules_exact.ldtk");
+    ASSERT_EQ(plan.ruleAssets.size(), 1u);
+    EXPECT_TRUE(plan.ruleAssets[0].inexactLayers.empty());
+    int layers = 0;
+    size_t baked = 0;
+    std::vector<std::string> mismatches;
+    for (const ImportLevel& level : plan.levels) {
+        for (const ImportLevelLayer& layer : level.layers) {
+            if (!solvesToBakedTiles(plan, level, layer, mismatches)) continue;
+            layers++;
+            baked += layer.baked.size();
+        }
+    }
+    EXPECT_EQ(layers, 4);
+    EXPECT_EQ(baked, 137u + 11u + 167u + 4u);
+    for (const std::string& m : mismatches) ADD_FAILURE() << m;
+}
+
+// AC20 on real projects: the same comparison over every .ldtk of the directory named by
+// JASPER_LDTK_SAMPLES (LDtk's samples are not in the repository), for the rule layers the
+// importer calls exact. Run by hand: --gtest_also_run_disabled_tests
+TEST(LdtkImporterTest, DISABLED_LdtkRealFilesRulesMatchBake) {
+    const char* dir = std::getenv("JASPER_LDTK_SAMPLES");
+    ASSERT_NE(dir, nullptr) << "set JASPER_LDTK_SAMPLES to a directory of .ldtk files";
+    const std::filesystem::path root(dir);
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        if (entry.path().extension() == ".ldtk") files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    ASSERT_FALSE(files.empty()) << root;
+    const FileReader reader = [&](const std::string& path, std::string& out) {
+        std::ifstream in(root / path, std::ios::binary);
+        if (!in) return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    };
+    int compared = 0;
+    for (const std::filesystem::path& file : files) {
+        SCOPED_TRACE(file.filename().string());
+        std::ifstream in(file, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        ImportPlan plan;
+        std::vector<ImportProblem> problems;
+        ASSERT_TRUE(parseLdtk(text, file.filename().string(), reader, plan, problems)) << (problems.empty() ? std::string() : problems[0].message);
+        std::vector<std::string> mismatches;
+        for (const ImportLevel& level : plan.levels) {
+            for (const ImportLevelLayer& layer : level.layers) {
+                if (layer.ruleAsset < 0) continue;
+                const std::vector<std::string>& inexact = plan.ruleAssets[static_cast<size_t>(layer.ruleAsset)].inexactLayers;
+                if (std::find(inexact.begin(), inexact.end(), layer.ruleLayer) != inexact.end()) continue;
+                if (solvesToBakedTiles(plan, level, layer, mismatches)) compared++;
+            }
+        }
+        for (const std::string& m : mismatches) ADD_FAILURE() << m;
+    }
+    EXPECT_GT(compared, 0);
 }
 
 // AC21: every source item is imported or reported. The test counts the source items itself, so an

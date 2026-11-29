@@ -810,6 +810,129 @@
         "perlinOctaves": 2
        },
        {
+        "uid": 217,
+        "active": true,
+        "size": 1,
+        "tileRectsIds": [
+         [
+          13
+         ]
+        ],
+        "alpha": 1,
+        "chance": 1,
+        "breakOnMatch": false,
+        "pattern": [
+         2
+        ],
+        "flipX": false,
+        "flipY": false,
+        "xModulo": 3,
+        "yModulo": 2,
+        "xOffset": 0,
+        "yOffset": 0,
+        "tileXOffset": 0,
+        "tileYOffset": 0,
+        "tileRandomXMin": 0,
+        "tileRandomXMax": 0,
+        "tileRandomYMin": 0,
+        "tileRandomYMax": 0,
+        "checker": "Horizontal",
+        "tileMode": "Single",
+        "pivotX": 0,
+        "pivotY": 0,
+        "outOfBoundsValue": null,
+        "invalidated": false,
+        "perlinActive": false,
+        "perlinSeed": 4242,
+        "perlinScale": 0.2,
+        "perlinOctaves": 2
+       },
+       {
+        "uid": 218,
+        "active": true,
+        "size": 3,
+        "tileRectsIds": [
+         [
+          11
+         ]
+        ],
+        "alpha": 1,
+        "chance": 1,
+        "breakOnMatch": false,
+        "pattern": [
+         0,
+         0,
+         1,
+         0,
+         1,
+         0,
+         1,
+         0,
+         0
+        ],
+        "flipX": true,
+        "flipY": true,
+        "xModulo": 1,
+        "yModulo": 1,
+        "xOffset": 0,
+        "yOffset": 0,
+        "tileXOffset": 0,
+        "tileYOffset": 0,
+        "tileRandomXMin": 0,
+        "tileRandomXMax": 0,
+        "tileRandomYMin": 0,
+        "tileRandomYMax": 0,
+        "checker": "None",
+        "tileMode": "Single",
+        "pivotX": 0,
+        "pivotY": 0,
+        "outOfBoundsValue": null,
+        "invalidated": false,
+        "perlinActive": false,
+        "perlinSeed": 4242,
+        "perlinScale": 0.2,
+        "perlinOctaves": 2
+       },
+       {
+        "uid": 219,
+        "active": true,
+        "size": 1,
+        "tileRectsIds": [
+         [
+          30,
+          31
+         ]
+        ],
+        "alpha": 1,
+        "chance": 1,
+        "breakOnMatch": false,
+        "pattern": [
+         1
+        ],
+        "flipX": false,
+        "flipY": false,
+        "xModulo": 1,
+        "yModulo": 1,
+        "xOffset": 0,
+        "yOffset": 0,
+        "tileXOffset": 0,
+        "tileYOffset": 0,
+        "tileRandomXMin": 0,
+        "tileRandomXMax": 0,
+        "tileRandomYMin": 0,
+        "tileRandomYMax": 0,
+        "checker": "None",
+        "tileMode": "Stamp",
+        "pivotX": 0,
+        "pivotY": 0,
+        "outOfBoundsValue": null,
+        "invalidated": false,
+        "perlinActive": false,
+        "perlinSeed": 4242,
+        "perlinScale": 0.2,
+        "perlinOctaves": 2
+       },
+       {
         "uid": 216,
         "active": true,
         "size": 1,

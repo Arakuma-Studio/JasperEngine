@@ -8,10 +8,10 @@
 // LDtk counts rows down from the level's top; the plan's cells are y up with LDtk's row r at
 // y = -1 - r (ImportPlan.h). Pattern rows are top first in both, so they stay as they are; pixel
 // offsets and jitter change sign on y; `every` offsets move to the y-up row numbers. With those, a
-// rule that has no chance, noise, jitter or alternatives makes exactly LDtk's baked tiles (R71,
-// AC20), given these readings of R18's checker: "columns" shifts the row test by one on every
-// other block of every.x columns ((y - offset_y - b) floor-mod every.y == 0, b = floor((x -
-// offset_x) / every.x) mod 2), "rows" the column test likewise.
+// rule that has no chance, noise, jitter or alternatives makes exactly LDtk's baked tiles under
+// tilerules::solve (R71, AC20). A checker converts only where the solver's reading of it
+// (TileRuleSolver.cpp: the test shifted by the other axis's block parity) gives LDtk's cells, and
+// where the two differ by design the rule converts and is named "rule_inexact".
 
 #include "tilemap/import/LdtkLevelDesign.h"
 
@@ -39,7 +39,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                 hash ^= static_cast<uint8_t>(c);
                 hash *= 16777619u;
             }
-            return hash;
+            return hash == 0 ? 1u : hash;   // a salt is never 0
         }
 
         int64_t ldtkFloorMod(int64_t a, int64_t m) {
@@ -95,15 +95,6 @@ namespace jasperengine::editor::tilemapimport::detail {
                 if (noiseRules > 0) {
                     asset.notes.push_back(std::to_string(noiseRules) + " rules use LDtk's Perlin filter: Tile Rules noise covers half the cells too, in another pattern");
                 }
-                if (shiftedCheckers > 0) {
-                    asset.notes.push_back(std::to_string(shiftedCheckers) + " checker rules have a cell offset past their modulo: their alternate rows or columns may differ");
-                }
-                if (unevenStamps > 0) {
-                    asset.notes.push_back(std::to_string(unevenStamps) + " rules have stamps whose pivots fall at different fractions of a cell: they take the first stamp's");
-                }
-                if (subpixelRules > 0) {
-                    asset.notes.push_back(std::to_string(subpixelRules) + " rules place their stamps between pixels: their offsets are rounded");
-                }
                 return out;
             }
 
@@ -116,9 +107,7 @@ namespace jasperengine::editor::tilemapimport::detail {
             int64_t maxId = 0;
             int randomRules = 0;
             int noiseRules = 0;
-            int shiftedCheckers = 0;
-            int unevenStamps = 0;
-            int subpixelRules = 0;
+            bool exact = true;   // the rule layer being converted reproduces LDtk's tiles
 
             void note(std::string kind, std::string name, std::string reason, int64_t count = 1) {
                 plan.notImported.push_back({std::move(kind), std::move(name), std::move(reason), count});
@@ -181,6 +170,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                     note("killed_tiles", layerName, "LDtk's tiles hidden by another layer are not imported: a tile painted on a Rule layer hides its generated tiles instead (R26)");
                 }
 
+                exact = !findKey(ld, "autoTilesKilledByOtherLayerUid");
                 ordered_json layer;
                 layer["name"] = layerName;
                 layer["tileset"] = nullptr;
@@ -199,6 +189,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                     const std::string where = asset.name + "/" + layerName + "/" + name;
                     if (const json* biomes = findKey(group, "requiredBiomeValues"); biomes && biomes->is_array() && !biomes->empty()) {
                         note("biome", where, "its biome requirements are not imported: list the group in a Rule layer's enabled groups instead (R24)");
+                        exact = false;
                     }
 
                     ordered_json outGroup;
@@ -213,10 +204,12 @@ namespace jasperengine::editor::tilemapimport::detail {
                         for (size_t r = 0; r < rules->size(); r++) {
                             ordered_json rule;
                             if (convertRule((*rules)[r], indexPath(keyPath(groupPath, "rules"), r), where, layerUid, ld, path, tileset, rule)) outGroup["rules"].push_back(std::move(rule));
+                            else exact = false;
                         }
                     }
                     layer["groups"].push_back(std::move(outGroup));
                 }
+                if (!exact) asset.inexactLayers.push_back(layerName);
                 return layer;
             }
 
@@ -330,6 +323,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                 ordered_json stamps = ordered_json::array();
                 double extraX = 0.0;
                 double extraY = 0.0;
+                bool unevenStamp = false;
                 if (mode == "Stamp") {
                     bool firstStamp = true;
                     bool uneven = false;
@@ -375,7 +369,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                         stamp["anchor"] = {ax, h - 1 - ayTop};
                         stamps.push_back(std::move(stamp));
                     }
-                    if (uneven) unevenStamps++;
+                    unevenStamp = uneven;
                 } else {
                     for (const std::vector<int64_t>& a : alternatives) {
                         if (a.size() > 1) {
@@ -386,43 +380,67 @@ namespace jasperengine::editor::tilemapimport::detail {
                     }
                 }
 
+                // every and checker first: a checker LDtk evaluates differently is not converted
+                ordered_json every;
+                std::string checker;
+                std::string everyProblem;
+                if (!convertEvery(rule, path, every, checker, everyProblem)) {
+                    note("rule", where, everyProblem);
+                    return false;
+                }
+
+                // where the solver and LDtk can differ by design, the rule converts and is named
+                std::vector<std::string> inexact;
+                const bool stop = getBool(rule, "breakOnMatch", false, ctx, path);   // LDtk reads a missing breakOnMatch as false
+                const bool flipX = getBool(rule, "flipX", false, ctx, path);
+                const bool flipY = getBool(rule, "flipY", false, ctx, path);
+                if (!stop && duplicateVariants(*pattern, size, flipX, flipY)) {
+                    inexact.push_back("two of its mirrored patterns are the same: LDtk draws both, Tile Rules try a pattern once (R17)");
+                }
+                const int64_t tileXOffset = boundedInt(rule, "tileXOffset", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t tileYOffset = boundedInt(rule, "tileYOffset", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t minX = boundedInt(rule, "tileRandomXMin", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t maxX = boundedInt(rule, "tileRandomXMax", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t minY = boundedInt(rule, "tileRandomYMin", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t maxY = boundedInt(rule, "tileRandomYMax", 0, -(1 << 20), 1 << 20, ctx, path);
+                const bool jitter = minX != 0 || maxX != 0 || minY != 0 || maxY != 0;
+                const double alpha = std::clamp(getDouble(rule, "alpha", 1.0, ctx, path), 0.0, 1.0);
+                if (mode == "Stamp" && !stop && alpha >= 1.0 && tileXOffset == 0 && tileYOffset == 0 && !jitter && stampHasOpaqueTile(alternatives, tileset)) {
+                    inexact.push_back("LDtk hides the rules below it at the matched cell under its opaque stamp tile; a Tile Rules stamp never covers a cell (R22)");
+                }
+                if (unevenStamp) inexact.push_back("its stamps' pivots fall at different fractions of a cell: the rule takes the first stamp's");
+                const double offsetX = static_cast<double>(tileXOffset) + extraX;
+                const double offsetY = -static_cast<double>(tileYOffset) + extraY;
+                if (!ldtkWhole(offsetX) || !ldtkWhole(offsetY)) inexact.push_back("its stamp's pivot falls between pixels: the offset is rounded");
+                const double chance = std::clamp(getDouble(rule, "chance", 1.0, ctx, path), 0.0, 1.0);
+                const bool perlin = getBool(rule, "perlinActive", false, ctx, path);
                 const bool picks = tiles.size() > 1 || stamps.size() > 1;
+
+                // keys in the order tilerules::write uses
                 out["id"] = uid;
                 out["salt"] = ldtkRuleSalt(layerUid, uid);
                 if (!getBool(rule, "active", true, ctx, path)) out["enabled"] = false;
                 out["pattern"] = std::move(rows);
+                if (!stop) out["stop"] = false;
+                if (flipX || flipY) out["mirror"] = flipX && flipY ? "xy" : flipX ? "x" : "y";
                 if (mode == "Stamp") out["stamps"] = std::move(stamps);
                 else out["tiles"] = std::move(tiles);
-                // LDtk reads a missing breakOnMatch as false, its value before the flag existed
-                if (!getBool(rule, "breakOnMatch", false, ctx, path)) out["stop"] = false;
-                const bool flipX = getBool(rule, "flipX", false, ctx, path);
-                const bool flipY = getBool(rule, "flipY", false, ctx, path);
-                if (flipX || flipY) out["mirror"] = flipX && flipY ? "xy" : flipX ? "x" : "y";
-                const double chance = std::clamp(getDouble(rule, "chance", 1.0, ctx, path), 0.0, 1.0);
                 if (chance < 1.0) out["chance"] = chance;
-                if (getBool(rule, "perlinActive", false, ctx, path)) {
+                if (!every.is_null()) out["every"] = std::move(every);
+                if (!checker.empty()) out["checker"] = checker;
+                if (std::lround(offsetX) != 0 || std::lround(offsetY) != 0) out["offset"] = {std::lround(offsetX), std::lround(offsetY)};
+                if (jitter) out["jitter"] = {{"x", {minX, maxX}}, {"y", {-maxY, -minY}}};
+                if (perlin) {
+                    // LDtk's scale is a frequency; Tile Rules' the cells per lattice step
                     const double scale = getDouble(rule, "perlinScale", 0.2, ctx, path);
                     ordered_json noise;
-                    noise["scale"] = scale > 0.0 ? 1.0 / scale : 1.0;
+                    noise["scale"] = std::clamp<long>(scale > 0.0 ? std::lround(1.0 / scale) : 1, 1, 1 << 16);
                     noise["octaves"] = std::clamp<int64_t>(getInt(rule, "perlinOctaves", 2, ctx, path), 1, 4);
                     noise["seed"] = static_cast<uint32_t>(getInt(rule, "perlinSeed", 0, ctx, path) & 0xFFFFFFFF);
                     noise["coverage"] = 0.5;
                     out["noise"] = std::move(noise);
                     noiseRules++;
                 }
-                writeEvery(rule, path, out);
-
-                const double offsetX = static_cast<double>(boundedInt(rule, "tileXOffset", 0, -(1 << 20), 1 << 20, ctx, path)) + extraX;
-                const double offsetY = -static_cast<double>(boundedInt(rule, "tileYOffset", 0, -(1 << 20), 1 << 20, ctx, path)) + extraY;
-                if (!ldtkWhole(offsetX) || !ldtkWhole(offsetY)) subpixelRules++;
-                if (std::lround(offsetX) != 0 || std::lround(offsetY) != 0) out["offset"] = {{"x", std::lround(offsetX)}, {"y", std::lround(offsetY)}};
-                const int64_t minX = boundedInt(rule, "tileRandomXMin", 0, -(1 << 20), 1 << 20, ctx, path);
-                const int64_t maxX = boundedInt(rule, "tileRandomXMax", 0, -(1 << 20), 1 << 20, ctx, path);
-                const int64_t minY = boundedInt(rule, "tileRandomYMin", 0, -(1 << 20), 1 << 20, ctx, path);
-                const int64_t maxY = boundedInt(rule, "tileRandomYMax", 0, -(1 << 20), 1 << 20, ctx, path);
-                const bool jitter = minX != 0 || maxX != 0 || minY != 0 || maxY != 0;
-                if (jitter) out["jitter"] = {{"x", {minX, maxX}}, {"y", {-maxY, -minY}}};
-                const double alpha = std::clamp(getDouble(rule, "alpha", 1.0, ctx, path), 0.0, 1.0);
                 if (alpha < 1.0) out["alpha"] = alpha;
                 const json* outside = findKey(rule, "outOfBoundsValue");
                 if (!outside) {
@@ -435,42 +453,85 @@ namespace jasperengine::editor::tilemapimport::detail {
                 }
 
                 if (chance < 1.0 || picks || jitter) randomRules++;
+                for (const std::string& reason : inexact) note("rule_inexact", where, reason);
+                exact = exact && inexact.empty() && chance >= 1.0 && !picks && !jitter && !perlin;
                 maxId = std::max(maxId, uid);
                 return true;
             }
 
+            // LDtk tries the base pattern, then X, Y and XY mirrored ones, and draws every match of
+            // a rule without break-on-match even when two mirrors are the same pattern
+            static bool duplicateVariants(const json& pattern, int64_t size, bool flipX, bool flipY) {
+                std::vector<std::vector<int64_t>> variants;
+                for (int code = 0; code < 4; code++) {
+                    if (((code & 1) && !flipX) || ((code & 2) && !flipY)) continue;
+                    std::vector<int64_t> cells(static_cast<size_t>(size * size));
+                    for (int64_t row = 0; row < size; row++) {
+                        for (int64_t col = 0; col < size; col++) {
+                            const int64_t r = (code & 2) ? size - 1 - row : row;
+                            const int64_t c = (code & 1) ? size - 1 - col : col;
+                            const json& v = pattern[static_cast<size_t>(r * size + c)];
+                            cells[static_cast<size_t>(row * size + col)] = v.is_number_integer() ? v.get<int64_t>() : 0;
+                        }
+                    }
+                    if (std::find(variants.begin(), variants.end(), cells) != variants.end()) return true;
+                    variants.push_back(std::move(cells));
+                }
+                return false;
+            }
+
+            bool stampHasOpaqueTile(const std::vector<std::vector<int64_t>>& alternatives, int tileset) const {
+                const std::vector<int32_t>& opaque = plan.tilesets[static_cast<size_t>(tileset)].opaqueTiles;
+                for (const std::vector<int64_t>& a : alternatives) {
+                    for (int64_t id : a) {
+                        if (std::binary_search(opaque.begin(), opaque.end(), static_cast<int32_t>(id))) return true;
+                    }
+                }
+                return false;
+            }
+
             // LDtk's modulo test, (row - yOffset) % yModulo == 0 on rows counted down, is
-            // (y - offset_y) floor-mod every.y == 0 with offset_y = -1 - yOffset on y-up rows. Its
-            // checkers ignore one offset and shift the other test by (row or column block) % 2
-            void writeEvery(const json& rule, const std::string& path, ordered_json& out) {
-                const int64_t xm = std::max(1, boundedInt(rule, "xModulo", 1, 0, 1 << 20, ctx, path));
-                const int64_t ym = std::max(1, boundedInt(rule, "yModulo", 1, 0, 1 << 20, ctx, path));
-                const int64_t xOffset = boundedInt(rule, "xOffset", 0, -(1 << 30), 1 << 30, ctx, path);
-                const int64_t yOffset = boundedInt(rule, "yOffset", 0, -(1 << 30), 1 << 30, ctx, path);
+            // (y - offset_y) floor-mod every.y == 0 with offset_y = -1 - yOffset on y-up rows.
+            // LDtk's checkers ignore one offset and test (row + block % 2) on the other axis, the
+            // block counted on rows that run down; the solver shifts by its own block parity on
+            // y-up rows. The two agree exactly when the shifted axis's modulo is 2 and the other
+            // axis's offset lies inside its modulo; any other checker is not converted
+            bool convertEvery(const json& rule, const std::string& path, ordered_json& every, std::string& checkerName, std::string& problem) {
+                const int64_t xm = std::max(1, boundedInt(rule, "xModulo", 1, 0, 1 << 16, ctx, path));
+                const int64_t ym = std::max(1, boundedInt(rule, "yModulo", 1, 0, 1 << 16, ctx, path));
+                const int64_t xOffset = boundedInt(rule, "xOffset", 0, -(1 << 20), 1 << 20, ctx, path);
+                const int64_t yOffset = boundedInt(rule, "yOffset", 0, -(1 << 20), 1 << 20, ctx, path);
                 std::string checker = getString(rule, "checker", "None", ctx, path);
                 // LDtk's own tidy step on save
                 if (xm == 1 && ym == 1) checker = "None";
                 if (xm == 1 && checker == "Horizontal") checker = ym > 1 ? "Vertical" : "None";
                 if (ym == 1 && checker == "Vertical") checker = xm > 1 ? "Horizontal" : "None";
-                if (xm == 1 && ym == 1) return;
+                if (xm == 1 && ym == 1) return true;
 
                 int64_t offsetX = ldtkFloorMod(xOffset, xm);
                 int64_t offsetY = ldtkFloorMod(-1 - yOffset, ym);
                 if (checker == "Vertical") {
-                    offsetY = ym - 1;
-                    if (xOffset < 0 || xOffset >= xm) shiftedCheckers++;
+                    if (ym != 2 || xOffset < 0 || xOffset >= xm) {
+                        problem = "its vertical checker (y modulo " + std::to_string(ym) + ", x offset " + std::to_string(xOffset) +
+                                  ") has no exact Tile Rules form: only a y modulo of 2 with an x offset below the x modulo converts";
+                        return false;
+                    }
+                    offsetY = 1;
+                    checkerName = "columns";
                 } else if (checker == "Horizontal") {
-                    offsetX = xm - 1;
-                    if (yOffset < 0 || yOffset >= ym) shiftedCheckers++;
+                    if (xm != 2 || yOffset < 0 || yOffset >= ym) {
+                        problem = "its horizontal checker (x modulo " + std::to_string(xm) + ", y offset " + std::to_string(yOffset) +
+                                  ") has no exact Tile Rules form: only an x modulo of 2 with a y offset below the y modulo converts";
+                        return false;
+                    }
+                    offsetX = 1;
+                    checkerName = "rows";
                 }
-                ordered_json every;
                 every["x"] = xm;
                 every["y"] = ym;
                 if (offsetX != 0) every["offset_x"] = offsetX;
                 if (offsetY != 0) every["offset_y"] = offsetY;
-                out["every"] = std::move(every);
-                if (checker == "Vertical") out["checker"] = "columns";
-                else if (checker == "Horizontal") out["checker"] = "rows";
+                return true;
             }
         };
 
@@ -481,6 +542,8 @@ namespace jasperengine::editor::tilemapimport::detail {
         for (char c : text) out += std::isalnum(static_cast<unsigned char>(c)) || c == '_' ? c : '_';
         if (out.find_first_not_of('_') == std::string::npos) return fallback;
         if (std::isdigit(static_cast<unsigned char>(out[0]))) out = "_" + out;
+        // the words `outside` reads (extend, empty, fail) are not names
+        if (out == "extend" || out == "empty" || out == "fail") out += "_";
         return out;
     }
 
