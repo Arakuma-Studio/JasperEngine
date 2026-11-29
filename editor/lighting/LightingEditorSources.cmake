@@ -1,0 +1,7 @@
+# The editor's baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md): the light baker
+# and, as they land, the bake job, the findings, the Lighting window and the MCP tools.
+
+list(APPEND JASPERENGINE_EDITOR_SOURCES
+    ${EDITOR_DIR}/lighting/LightBaker.cpp
+    ${EDITOR_DIR}/lighting/LightBakeGeometry.cpp
+)
