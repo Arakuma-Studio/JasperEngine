@@ -125,6 +125,7 @@ namespace jasperengine::editor::platform::androidtemplate {
         bool cached = false;                 // a template of this fingerprint is in the cache
         bool hasTemplate = false;            // any template is
         std::vector<std::string> changed;    // the inputs that differ from the newest template's
+        std::map<std::string, std::string> moved;   // the settings an SDK's merge rule moved into it, and the rule
         std::string error;                   // the inputs could not be read (the build would fail on it)
     };
     TemplateState templateState(const Project& project, bool development);
@@ -161,8 +162,9 @@ namespace jasperengine::editor::platform::androidtemplate {
 
     // The settings moved into the fingerprint (R10), per base fingerprint (that of the inputs without them):
     // root/moved.json
-    std::vector<std::string> movedSettings(const fs::path& root, const std::string& baseFingerprint);
-    bool recordMovedSettings(const fs::path& root, const std::string& baseFingerprint, const std::vector<std::string>& settings,
+    // setting -> the rule that moved it (missingSentinels' words)
+    std::map<std::string, std::string> movedSettings(const fs::path& root, const std::string& baseFingerprint);
+    bool recordMovedSettings(const fs::path& root, const std::string& baseFingerprint, const std::map<std::string, std::string>& settings,
                              std::string& error);
 
     // The sentinels of a merged manifest (R10): each repack-applied setting whose sentinel is not where the editor writes

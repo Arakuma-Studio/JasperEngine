@@ -138,6 +138,7 @@ void ExportWindow::refreshPlayerState() {
     // S103 R14: the template route's Android SDKs, and whether the next build reuses the cached template
     m_androidTemplateFingerprint.clear();
     m_androidTemplateChanged.clear();
+    m_androidTemplateMoved.clear();
     m_androidTemplateError.clear();
     m_androidTemplateCached = m_androidTemplateAny = false;
     if (config.platform == ShipPlatform::Android && m_methodChoice.androidRoute == AndroidRoute::Template) {
@@ -146,6 +147,7 @@ void ExportWindow::refreshPlayerState() {
         m_androidTemplateCached = state.cached;
         m_androidTemplateAny = state.hasTemplate;
         m_androidTemplateChanged = state.changed;
+        m_androidTemplateMoved = state.moved;
         m_androidTemplateError = state.error;
     }
     // S102 R11: what a compiled build here would link (the toolchain probes read files, and vswhere on Windows)
@@ -1129,6 +1131,9 @@ void ExportWindow::drawAndroidTemplateRow() {
     if (ImGui::SmallButton("Rebuild Android Template")) m_rebuildAndroidTemplate = true;
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("The next build runs Gradle again for this project's Android template, even when the cached one is up to date.");
+    // R10: a per-build setting an SDK's merge rule acts on rebuilds the template when it changes, and says why
+    for (const auto& [setting, rule] : m_androidTemplateMoved)
+        ImGui::TextColored(warningColor, "Changing the %s rebuilds the template: %s", setting.c_str(), rule.c_str());
     if (ImGui::TreeNode("Android SDK inputs")) {
         for (const std::string& reason : m_methodChoice.androidTemplateReasons) ImGui::BulletText("%s", reason.c_str());
         if (!m_androidTemplateFingerprint.empty()) ImGui::TextDisabled("Fingerprint %s", m_androidTemplateFingerprint.c_str());

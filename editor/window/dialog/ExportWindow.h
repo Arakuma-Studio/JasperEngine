@@ -166,6 +166,7 @@ namespace jasperengine::editor {
         bool m_androidTemplateCached = false;
         bool m_androidTemplateAny = false;
         std::vector<std::string> m_androidTemplateChanged;
+        std::map<std::string, std::string> m_androidTemplateMoved;   // R10: setting -> the SDK rule that moved it
         std::string m_androidTemplateError;
         bool m_rebuildAndroidTemplate = false;
         // an Install of that checklist runs (toolchains::ToolchainInstallTask): probed again once it ends

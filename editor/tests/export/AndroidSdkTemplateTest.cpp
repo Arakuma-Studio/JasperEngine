@@ -211,9 +211,10 @@ TEST(AndroidTemplateCache, MovedSettingsArePerDependencySet) {
     TestTempDir dir("android-cache");
     std::string error;
     EXPECT_TRUE(movedSettings(dir.path(), "base1").empty());
-    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {"label"}, error)) << error;
-    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {"orientation", "label"}, error)) << error;
-    EXPECT_EQ(movedSettings(dir.path(), "base1"), (std::vector<std::string>{"label", "orientation"}));
+    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {{"orientation", "an SDK's activity"}}, error)) << error;
+    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {{"keep_screen_on", "a rule"}}, error)) << error;
+    const std::map<std::string, std::string> moved = movedSettings(dir.path(), "base1");
+    EXPECT_EQ(moved, (std::map<std::string, std::string>{{"keep_screen_on", "a rule"}, {"orientation", "an SDK's activity"}}));
     EXPECT_TRUE(movedSettings(dir.path(), "base2").empty());
 }
 

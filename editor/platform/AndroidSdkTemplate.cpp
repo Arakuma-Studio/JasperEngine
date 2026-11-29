@@ -334,7 +334,8 @@ TemplateState templateState(const Project& project, bool development) {
     const fs::path root = cacheRoot(project.getProjectInternalPath());
     if (!depsDocument(inputs, deps, state.error)) return state;
     // the settings a sentinel moved act inside Gradle in this project, with the values the build gives them
-    for (const std::string& setting : movedSettings(root, fingerprintOf(deps))) inputs.moved[setting] = movedSettingValue(project, setting);
+    state.moved = movedSettings(root, fingerprintOf(deps));
+    for (const auto& [setting, rule] : state.moved) inputs.moved[setting] = movedSettingValue(project, setting);
     if (!inputs.moved.empty() && !depsDocument(inputs, deps, state.error)) return state;
     const std::string base = fingerprintOf(deps);
     state.fingerprint = base;
@@ -457,18 +458,18 @@ bool installTemplate(const fs::path& staging, const fs::path& root, const std::s
     return true;
 }
 
-std::vector<std::string> movedSettings(const fs::path& root, const std::string& baseFingerprint) {
+std::map<std::string, std::string> movedSettings(const fs::path& root, const std::string& baseFingerprint) {
     std::string text;
     if (!templateReadText(root / "moved.json", text)) return {};
     const nlohmann::json moved = nlohmann::json::parse(text, nullptr, false);
-    if (!moved.is_object() || !moved.contains(baseFingerprint) || !moved[baseFingerprint].is_array()) return {};
-    std::vector<std::string> settings;
-    for (const nlohmann::json& setting : moved[baseFingerprint])
-        if (setting.is_string()) settings.push_back(setting.get<std::string>());
+    if (!moved.is_object() || !moved.contains(baseFingerprint) || !moved[baseFingerprint].is_object()) return {};
+    std::map<std::string, std::string> settings;
+    for (auto it = moved[baseFingerprint].begin(); it != moved[baseFingerprint].end(); ++it)
+        if (it.value().is_string()) settings[it.key()] = it.value().get<std::string>();
     return settings;
 }
 
-bool recordMovedSettings(const fs::path& root, const std::string& baseFingerprint, const std::vector<std::string>& settings,
+bool recordMovedSettings(const fs::path& root, const std::string& baseFingerprint, const std::map<std::string, std::string>& settings,
                          std::string& error) {
     std::string text;
     nlohmann::json moved = nlohmann::json::object();
@@ -476,9 +477,9 @@ bool recordMovedSettings(const fs::path& root, const std::string& baseFingerprin
         moved = nlohmann::json::parse(text, nullptr, false);
         if (!moved.is_object()) moved = nlohmann::json::object();
     }
-    std::set<std::string> all(settings.begin(), settings.end());
-    for (const std::string& setting : movedSettings(root, baseFingerprint)) all.insert(setting);
-    moved[baseFingerprint] = std::vector<std::string>(all.begin(), all.end());
+    std::map<std::string, std::string> all = movedSettings(root, baseFingerprint);
+    for (const auto& [setting, rule] : settings) all[setting] = rule;
+    moved[baseFingerprint] = all;
     return templateWrite(root / "moved.json", moved.dump(2) + "\n", error);
 }
 
@@ -1004,9 +1005,9 @@ bool ensureTemplate(const EnsureRequest& request, CommandRunner& runner, const s
     for (int attempt = 0; attempt < 2; attempt++) {
         build.inputs.moved.clear();
         std::vector<std::string> expected;
-        const std::vector<std::string> moved = movedSettings(request.root, baseFingerprint);
+        const std::map<std::string, std::string> moved = movedSettings(request.root, baseFingerprint);
         for (const std::string& setting : baseExpected) {
-            if (std::find(moved.begin(), moved.end(), setting) != moved.end())
+            if (moved.count(setting))
                 build.inputs.moved[setting] = request.movedValue ? request.movedValue(setting) : "";
             else
                 expected.push_back(setting);
@@ -1056,9 +1057,7 @@ bool ensureTemplate(const EnsureRequest& request, CommandRunner& runner, const s
         }
         const std::map<std::string, std::string> missing = missingSentinels(merged, expected);
         if (!missing.empty()) {
-            std::vector<std::string> settings;
             for (const auto& [setting, rule] : missing) {
-                settings.push_back(setting);
                 result.moved[setting] = rule;
                 Out::warning("Android: %s moves the %s setting into this project's Android template (S103 R10): changing it rebuilds the template",
                              rule.c_str(), setting.c_str());
@@ -1067,7 +1066,7 @@ bool ensureTemplate(const EnsureRequest& request, CommandRunner& runner, const s
                 error = "the Android template's sentinels moved again after a rebuild with the settings written in: " + missing.begin()->second;
                 return false;
             }
-            if (!recordMovedSettings(request.root, baseFingerprint, settings, error)) return false;
+            if (!recordMovedSettings(request.root, baseFingerprint, missing, error)) return false;
             continue;
         }
 
