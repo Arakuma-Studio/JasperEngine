@@ -127,6 +127,9 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
+        // S103 R12: build the project's Android template again (Rebuild Android Template, build
+        // --rebuild-android-template)
+        bool rebuildAndroidTemplate = false;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder

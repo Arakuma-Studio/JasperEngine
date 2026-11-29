@@ -84,6 +84,24 @@ namespace jasperengine::editor::platform {
     bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, const std::function<bool()>& cancelled,
                              std::vector<BuildWarning>& warnings, std::string& error);
 
+    // An APK or bundle from a project's Android template (docs/specs/S103-android-compile-in-editor.md R11; the template
+    // is AndroidSdkTemplate's), without Gradle: the build's native libraries (libsDir/<abi>/*.so) in the template's
+    // slots, the per-build values written where the template's sentinels are, an aapt2 link of the template's compiled
+    // resources and the build's icons with the template's stable ids, the template's dex unchanged and in order, its
+    // Java resources and SDK libraries; zipalign and apksigner, or bundletool (the template's config and metadata) and
+    // jarsigner. package.runtimeDir is not read; its applicationId must be the template's. ndkDir: the NDK whose
+    // llvm-objcopy makes a release bundle's native debug metadata of the build's libraries, as AGP does ("" when the
+    // template has none to make).
+    bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const std::filesystem::path& templateDir,
+                                         const std::filesystem::path& libsDir, const std::filesystem::path& ndkDir, CommandRunner& runner,
+                                         const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings, std::string& error);
+
+    // A template's merged manifest with the build's repack-applied values (S103 R10) written where its sentinels are:
+    // the label, the theme and fullscreen, keep-screen-on, and the orientation; the settings moved into its
+    // fingerprint (template.json "moved") are already written in. False with error when a sentinel is not there.
+    bool writeTemplateManifest(const AndroidPackage& package, const std::string& mergedManifest, const std::vector<std::string>& expected,
+                               std::string& manifest, std::string& error);
+
     // the project's selected ABIs (Project Settings > Android > Architectures), in package order
     std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& settings);
     // the bytes of each ABI's native libraries in a player runtime's android/ (lib/<abi>/*.so):

@@ -173,6 +173,7 @@ namespace {
             "  --allow-player-mismatch  a player of another engine version (engine development only)\n"
             "  --ios-simulator          an unsigned simulator .app instead of an archive\n"
             "  --allow-missing-assets   build even when a scene references a missing asset\n"
+            "  --rebuild-android-template  build the project's Android template again with Gradle (Android SDK projects)\n"
             "  --run-device d           Build And Run on a device: an adb serial or simulator UDID, auto (the\n"
             "                           only usable one) or web; a Development Build patches the installed app\n"
             "  --no-patch               with --run-device: a full install, never Patch And Run\n"
@@ -198,6 +199,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     bool noPatch = false;
     double runSeconds = 0.0;
     bool development = false, pack = false, json = false, mismatch = false, simulator = false, allowMissing = false;
+    bool rebuildAndroidTemplate = false;
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
         std::string value;
@@ -237,6 +239,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             simulator = true;
         } else if (arg == "--allow-missing-assets") {
             allowMissing = true;
+        } else if (arg == "--rebuild-android-template") {
+            rebuildAndroidTemplate = true;
         } else if (arg == "--run-device") {
             if (!takeValue(argc, argv, i, runDevice, "build")) return 2;
         } else if (arg == "--no-patch") {
@@ -284,6 +288,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     config.allowPlayerMismatch = mismatch;
     config.iosSimulator = simulator;
     config.allowMissingAssets = allowMissing;
+    config.rebuildAndroidTemplate = rebuildAndroidTemplate;
     config.keystorePassword = envOr("JASPER_ANDROID_KS_PASS");
     config.keyPassword = envOr("JASPER_ANDROID_KEY_PASS");
 
