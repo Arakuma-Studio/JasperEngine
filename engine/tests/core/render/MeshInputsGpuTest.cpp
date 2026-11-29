@@ -21,6 +21,7 @@
 #include "object/Mesh.h"
 #include "pool/TextureDataPool.h"
 #include "render/ObjectRender.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
@@ -49,6 +50,7 @@ namespace {
         bool tangents = false;
         bool uv1 = false;
         bool uv2 = false;
+        bool color = false;
     };
 
     // a 2x2 quad on y = 0 facing +y, with only the attributes asked for: UV set 1 at (0, 0) and
@@ -63,6 +65,7 @@ namespace {
         if (in.uv2) mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
         if (in.normals) mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
         if (in.tangents) mesh.buffer.addAttribute(AttributeType::TANGENT, 4);
+        if (in.color) mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         const std::array<Vector3, 4> corners = {Vector3(-1, 0, -1), Vector3(-1, 0, 1), Vector3(1, 0, 1), Vector3(1, 0, -1)};
         for (const Vector3& corner : corners){
             mesh.buffer.addVector3(AttributeType::POSITION, corner);
@@ -70,6 +73,7 @@ namespace {
             if (in.uv2) mesh.buffer.addVector2(AttributeType::TEXCOORD2, Vector2(0.9f, 0.5f));
             if (in.normals) mesh.buffer.addVector3(AttributeType::NORMAL, Vector3(0, 1, 0));
             if (in.tangents) mesh.buffer.addVector4(AttributeType::TANGENT, Vector4(1, 0, 0, 1));
+            if (in.color) mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1, 1, 1, 1));
         }
         std::vector<uint16_t> indices = {0, 1, 2, 0, 2, 3};
         mesh.indices.clear();
@@ -296,6 +300,64 @@ TEST(MeshInputsGpuSingle, TwoUvSetsWithoutANormalMapSampleTheirSets){
     EXPECT_EQ(s.submesh().shaderProperties & (uint64_t(1) << 7), 0u) << "the case has a normal map";
     const std::array<int, 3> center = inputsCenterPixel();
     EXPECT_GT(center[1], center[0] + 20) << "the base colour did not sample UV set 2 (red is set 1's texel)";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/Land: the port's h_land (#331): a displacing project shader requiring both UV sets
+    bool readLand(const std::string& path, std::string& content){
+        if (path == "shaders/Land.vert"){
+            content = "#version 450\n#define SURFACE_DISPLACE\n#include \"includes/surface_vs.glsl\"\n"
+                      "vec3 surfaceDisplace(vec3 objectPosition, vec3 objectNormal, vec4 color, vec2 uv){ return objectPosition + vec3(uv.x * 0.0, 0.0, 0.0); }\n";
+            return true;
+        }
+        if (path == "shaders/Land.frag"){
+            content = "#version 450\n// @shader mesh\n// @lighting none\n// @require position normals color uv1 uv2\n"
+                      "// @state blend=opaque cull=off shadows=off\n"
+                      "in vec3 v_position;\nin vec3 v_normal;\nin vec4 v_color;\n"
+                      "#include \"includes/surface_uv.glsl\"\n"
+                      "SURFACE_UV_IN vec2 v_uv1;\nSURFACE_UV_IN vec2 v_uv2;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(vec4(v_color.rgb * (0.5 + 0.5 * v_normal.y) + vec3(v_uv1 + v_uv2, 0.0) * 0.0 + v_position * 0.0, 1.0)); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #331: a mesh without the second UV set (a GLB without glTF TEXCOORD_1), or without other inputs,
+// drawn with a project shader requiring them: every vertex input its pipelines declare is fed
+TEST(MeshInputsGpuSingle, RequiredInputsTheMeshLacksAreFed){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readLand);
+    ShaderManifests::clearForks();
+    const struct { const char* name; InputsQuad in; } meshes[] = {
+        {"no uv2", {true, false, true, false, true}},
+        {"no uv2, no colour", {true, false, true, false, false}},
+        {"positions only", {false, false, false, false, false}},
+    };
+    for (const auto& m : meshes){
+        const int unfed = ObjectRender::getUnfedVertexInputLoads();
+        {
+            InputsQuadScene s;
+            Light sun(&s.scene);
+            sun.setType(LightType::DIRECTIONAL);
+            sun.setDirection(0.0f, -1.0f, 0.0f);
+            sun.setShadows(true);
+            fillInputsQuad(s.scene, s.quad.getEntity(), m.in);
+            Material material;
+            material.shader = "shaders/Land";
+            s.quad.setMaterial(material);
+            ASSERT_TRUE(s.settle()) << m.name;
+            EXPECT_NE(s.submesh().customShaderId, 0u) << m.name << ": the shader did not build";
+        }
+        EXPECT_EQ(ObjectRender::getUnfedVertexInputLoads(), unfed) << m.name << ": a pipeline left a vertex input without its buffer";
+    }
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
     EXPECT_NO_ENGINE_ERRORS();
 }
 
