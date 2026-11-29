@@ -258,3 +258,14 @@ async def test_material_takes_its_file_texture_node(ed: Editor):
                         values={"baseColorTexture": {"path": "assets/brick.png", "minFilter": "nearest", "min_filter": "linear"}},
                         expect_error=True)
     ed.check("min_filter twice" in msg, f"both names: {msg}")
+
+
+async def test_unknown_property_names_the_nested_one(ed: Editor):
+    """A mesh property given by its last part names the paths it belongs to (#499: a bare
+    "Unknown property" for mesh.sortPriority)"""
+    sid = await scene(ed, "3d", "SortKeys")
+    entity = (await ed.call("create_entity", scene=sid, name="Outline", type="box"))["entity_id"]
+    msg = await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"sortPriority": 2}}, expect_error=True)
+    ed.check("submeshes[i].material.sortPriority" in msg and "sortingOrder" in msg, f"the keys it meant: {msg}")
+    await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"submeshes[0].material.sortPriority": 2,
+                                                                                "sortingOrder": 3}})

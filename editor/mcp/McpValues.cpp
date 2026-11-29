@@ -4611,8 +4611,39 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                             for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, component)) {
                                 names.push_back(name);
                             }
+                            // a nested property given by its last part ({"mesh": {"sortPriority": 1}}): the paths that end
+                            // with it, their indices as [i] (#499)
+                            std::vector<std::string> nested;
+                            auto addNested = [&nested](std::string path) {
+                                std::string generic;
+                                for (size_t i = 0; i < path.size(); i++) {
+                                    if (path[i] == '[') {
+                                        const size_t close = path.find(']', i);
+                                        if (close != std::string::npos) {
+                                            generic += "[i]";
+                                            i = close;
+                                            continue;
+                                        }
+                                    }
+                                    generic += path[i];
+                                }
+                                if (std::find(nested.begin(), nested.end(), generic) == nested.end()) nested.push_back(generic);
+                            };
+                            if (edit.property.find('.') == std::string::npos) {
+                                for (const std::string& name : names) {
+                                    if (name.size() > edit.property.size() && name.compare(name.size() - edit.property.size(), std::string::npos, edit.property) == 0 &&
+                                        name[name.size() - edit.property.size() - 1] == '.') addNested(name);
+                                }
+                            }
+                            // the per-renderer draw order is the mesh's own Order in Layer; a material keeps its sortPriority
+                            const bool meshSort = component == ComponentType::MeshComponent && edit.property == "sortPriority";
+                            if (meshSort) addNested("submeshes[0].material.sortPriority");
+                            std::string nestedText;
+                            for (const std::string& path : nested) nestedText += (nestedText.empty() ? "" : ", ") + path;
+                            const std::string suggestion = nested.empty() ? NearestIdentifierSuffix(edit.property, names)
+                                : " (it is part of " + nestedText + (meshSort ? "; the renderer's Order in Layer is sortingOrder" : "") + ")";
                             error = "Unknown property \"" + edit.property + "\" of " + componentLabel + " on " + label +
-                                    NearestIdentifierSuffix(edit.property, names) + ". Properties: " + propertyNamesText(scene, entity, component) +
+                                    suggestion + ". Properties: " + propertyNamesText(scene, entity, component) +
                                     " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
                             // the Vertex Animator's edit-mode Preview is a runtime flag, never saved
                             // (no undo step, no scene change): its route is Lua
