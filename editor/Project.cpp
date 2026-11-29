@@ -81,6 +81,7 @@
 #include "Platform.h"
 #include "Screen.h"
 #include "util/FileUtils.h"
+#include "util/NativePluginMerge.h"
 #include "vcs/VcsService.h"
 #include "vcs/SceneDiffTracker.h"
 #include <cstdlib>
@@ -2419,17 +2420,26 @@ const std::vector<std::filesystem::path>& editor::Project::getScriptDirs() const
 
 std::vector<std::filesystem::path> editor::Project::getBuildScriptDirs() const{
     std::vector<std::filesystem::path> dirs = scriptDirs;
-    const std::filesystem::path nativeCpp = NativePlugins::relativeRoot() / "cpp";
+    // plugins/native/cpp, then each drop-in plugin folder's cpp/ (S103 R22): each a source root
+    std::vector<std::filesystem::path> nativeRoots = {NativePlugins::relativeRoot() / "cpp"};
     std::error_code ec;
-    if (!std::filesystem::is_directory(getProjectPath() / nativeCpp, ec)) return dirs;
-    const std::filesystem::path nativeAbsolute = (getProjectPath() / nativeCpp).lexically_normal();
-    for (const std::filesystem::path& dir : dirs) {
-        const std::filesystem::path absolute = (dir.is_absolute() ? dir : getProjectPath() / dir).lexically_normal();
-        // a user root that is (or holds) the folder compiles it already
-        const std::filesystem::path inside = nativeAbsolute.lexically_relative(absolute);
-        if (!inside.empty() && *inside.begin() != "..") return dirs;
+    if (std::filesystem::is_directory(NativePlugins::root(getProjectPath()), ec)) {
+        for (const NativePlugins::Scan::Folder& folder : NativePlugins::scan(getProjectPath()).folders)
+            nativeRoots.push_back(NativePlugins::relativeRoot() / FileUtils::pathFromUtf8(folder.name) / "cpp");
     }
-    dirs.push_back(nativeCpp);
+    const std::vector<std::filesystem::path> userDirs = dirs;
+    for (const std::filesystem::path& nativeCpp : nativeRoots) {
+        if (!std::filesystem::is_directory(getProjectPath() / nativeCpp, ec)) continue;
+        const std::filesystem::path nativeAbsolute = (getProjectPath() / nativeCpp).lexically_normal();
+        bool covered = false;
+        for (const std::filesystem::path& dir : userDirs) {
+            const std::filesystem::path absolute = (dir.is_absolute() ? dir : getProjectPath() / dir).lexically_normal();
+            // a user root that is (or holds) the folder compiles it already
+            const std::filesystem::path inside = nativeAbsolute.lexically_relative(absolute);
+            if (!inside.empty() && *inside.begin() != "..") covered = true;
+        }
+        if (!covered) dirs.push_back(nativeCpp);
+    }
     return dirs;
 }
 
@@ -2440,7 +2450,7 @@ bool editor::Project::isEngineApiSkippedDir(const std::filesystem::path& dir){
 }
 
 bool editor::Project::hasNativeCppPlugins() const{
-    return !NativePlugins::scan(getProjectPath()).filesWith("cpp", {".cpp", ".cc", ".cxx", ".c"}).empty();
+    return !NativePlugins::scan(getProjectPath()).allFiles("cpp", {".cpp", ".cc", ".cxx", ".c"}).empty();
 }
 
 void editor::Project::setCxxStandard(int standard){
@@ -8978,7 +8988,9 @@ void editor::Project::configureGenerator() {
         FileUtils::writeIfChanged(getCookedCacheDir() / "game.json", game.toJson().dump(2) + "\n");
     }
 
-    generator.setMacOSFrameworks(macOSProjectSettings.frameworks);
+    // the Play library links the frameworks the drop-in plugin folders add too (S103 R22)
+    generator.setMacOSFrameworks(NativePlugins::scan(getProjectPath()).folders.empty() ? macOSProjectSettings.frameworks
+                                                                                       : NativePluginMerge::compute(*this).macos.frameworks);
     generator.configure(libName, collectAllSceneCppScripts(), getProjectPath(), getProjectInternalPath(), getAssetsPath(), getLuaPath(),
                         getBuildScriptDirs(), getCxxStandard(), vsyncEnabled, getWindowSettings());
 }
@@ -11373,8 +11385,15 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 Http::setInsecureHttpAllowed(applicationSettings.allowInsecureHttp);
                 // native plugins of other platforms fail with "unavailable" here (the generated
                 // main sets the same per platform)
-                NativeBridge::setPlatformOnlyPlugins(NativePlugins::platformOnlyPlugins(
-                    NativePlugins::listPlugins(NativePlugins::scan(getProjectPath())), NativePlugins::editorPlatform()));
+                const NativePlugins::Scan nativeScan = NativePlugins::scan(getProjectPath());
+                NativeBridge::setPlatformOnlyPlugins(NativePlugins::platformOnlyPlugins(NativePlugins::listPlugins(nativeScan), NativePlugins::editorPlatform()));
+                // the drop-in plugin folders' mocks/*.lua answer as lua/native_mocks ones do (S103 R19)
+                {
+                    std::map<std::string, std::string> mockFiles;
+                    for (const auto& [name, file] : NativePlugins::listFolderMocks(nativeScan))
+                        mockFiles[name] = FileUtils::pathToUtf8(nativeScan.root / FileUtils::pathFromUtf8(file));
+                    NativeBridge::setMockFiles(std::move(mockFiles));
+                }
                 // the init hooks of native plugin code the Play library brought (Objective-C on a Mac)
                 NativeBridge::initPlugins();
                 NativePlugins::warnStaleObjectiveC(getProjectPath());

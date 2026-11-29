@@ -55,6 +55,7 @@
 #include "export/AssetStripping.h"
 #include "util/CxxStandards.h"
 #include "util/FileUtils.h"
+#include "util/NativeExportAndroid.h"
 #include "util/NativePlugins.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
@@ -1945,6 +1946,12 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradleProperties; },
                             [](const std::string& v) { return (v.find('=') == std::string::npos || v.find('=') == 0 || v.find('\n') != std::string::npos)
                                 ? std::string("is not a key=value line") : std::string(); }));
+        add(stringListField("android.gradle_plugins", "Native plugins: Gradle plugins \"plugin.id:version\" (com.google.gms.google-services:4.4.2), "
+                            "declared at the root and applied to the app module; their config files (google-services.json) go at the top "
+                            "of plugins/native/android.",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradlePlugins; },
+                            [](const std::string& v) { return NativeExportAndroid::gradlePluginLine(v).empty()
+                                ? std::string("is not a Gradle plugin (plugin.id:version)") : std::string(); }));
         add(stringListField("android.extra_permissions", "Native plugins: <uses-permission> by full name (com.google.android.gms.permission.AD_ID).",
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
@@ -5095,6 +5102,7 @@ const Placement placements[] = {
     {"android.gradle_dependencies", "Native Plugins", "Android", "Gradle Dependencies", "android gradle dependencies sdk api implementation"},
     {"android.gradle_repositories", "Native Plugins", "Android", "Maven Repositories", "android gradle maven repository url"},
     {"android.gradle_properties", "Native Plugins", "Android", "Gradle Properties", "android gradle properties"},
+    {"android.gradle_plugins", "Native Plugins", "Android", "Gradle Plugins", "android gradle plugins google-services firebase crashlytics"},
     {"android.extra_permissions", "Native Plugins", "Android", "Extra Permissions", "android uses-permission permissions"},
     {"android.manifest_xml", "Native Plugins", "Android", "Manifest XML", "android manifest xml queries uses-feature"},
     {"android.manifest_application_xml", "Native Plugins", "Android", "Application XML", "android manifest application xml meta-data activity provider"},

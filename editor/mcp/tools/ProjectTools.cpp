@@ -44,6 +44,9 @@
 #include "util/CxxStandards.h"
 #include "util/FileUtils.h"
 #include "util/NativePlugins.h"
+#include "util/NativePluginMerge.h"
+#include "command/type/NativePluginValuesCmd.h"
+#include "command/UndoOrigin.h"
 #include "util/ApplePrivacy.h"
 #include "util/SafeWrite.h"
 #include "util/ShellEnv.h"
@@ -829,9 +832,72 @@ Setting shaderGlobalSetting(const std::string& name) {
     return s;
 }
 
+constexpr const char* kNativePluginsKey = "native_plugins";
+
+// native_plugins.<Name>.<VALUE>: text sets it, null or "" removes it; one undoable step per call
+Setting nativePluginValueSetting(const std::string& plugin, const std::string& value) {
+    Setting s;
+    s.key = std::string(kNativePluginsKey) + "." + plugin + "." + value;
+    s.mcp = true;
+    s.type = "string";
+    s.description = "The value " + value + " of the native plugin folder " + plugin + " (plugin.yaml values), used as ${" + value +
+                    "} in its entries; null removes it. Project data, committed: not for secrets.";
+    s.get = [plugin, value](SettingsContext& ctx) {
+        const auto& values = ctx.project()->getNativePluginValues();
+        auto p = values.find(plugin);
+        if (p == values.end() || !p->second.count(value)) return Json();
+        return Json(p->second.at(value));
+    };
+    s.set = [plugin, value](SettingsContext& ctx, const Json& json, bool apply, std::string& error) {
+        if (value.empty() || !(std::isalpha((unsigned char)value[0]) || value[0] == '_') ||
+            !std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+            error = "\"" + value + "\" is not a value NAME (letters, digits, _)";
+            return false;
+        }
+        std::string text;
+        if (!json.is_null()) {
+            if (!json.is_string() || json.get<std::string>().size() > 4096) {
+                error = "must be text (up to 4096 characters) or null";
+                return false;
+            }
+            text = json.get<std::string>();
+        }
+        NativePluginValuesCmd::Values values = ctx.project()->getNativePluginValues();
+        if (text.empty()) {
+            auto p = values.find(plugin);
+            if (p != values.end()) {
+                p->second.erase(value);
+                if (p->second.empty()) values.erase(p);
+            }
+        } else {
+            values[plugin][value] = text;
+        }
+        if (!apply || values == ctx.project()->getNativePluginValues()) return true;
+        auto* command = new NativePluginValuesCmd(ctx.project(), values);
+        if (UndoOriginScope::current().kind != UndoOriginKind::Agent) command->setNoMerge();
+        if (!ctx.project()->getProjectCommandHistory()->addCommand(command)) {
+            error = "the value could not be applied";
+            return false;
+        }
+        return true;
+    };
+    return s;
+}
+
 const Setting* findSetting(const std::string& key) {
     for (const Setting& s : settingsTable()) {
         if (s.key == key) return &s;
+    }
+    // native_plugins.<Name>.<VALUE>: a drop-in plugin's per-project value (S103 R21)
+    const std::string native = std::string(kNativePluginsKey) + ".";
+    if (key.size() > native.size() && key.compare(0, native.size(), native) == 0) {
+        const std::string rest = key.substr(native.size());
+        const size_t dot = rest.find('.');
+        if (dot == std::string::npos || !NativePluginMerge::isPluginName(rest.substr(0, dot)) || rest.find('.', dot + 1) != std::string::npos) return nullptr;
+        static std::map<std::string, Setting> perValue;
+        auto it = perValue.find(key);
+        if (it == perValue.end()) it = perValue.emplace(key, nativePluginValueSetting(rest.substr(0, dot), rest.substr(dot + 1))).first;
+        return &it->second;
     }
     // one shader global by name (made for the key on first use)
     const std::string prefix = std::string(kShaderGlobalsKey) + ".";
@@ -1319,7 +1385,7 @@ void editProjectBuildFileTool(const CallPtr& call) {
 
 const std::vector<std::string>& nativeSettingKeys() {
     static const std::vector<std::string> keys = {
-        "android.gradle_dependencies", "android.gradle_repositories", "android.gradle_properties", "android.extra_permissions",
+        "android.gradle_dependencies", "android.gradle_repositories", "android.gradle_properties", "android.gradle_plugins", "android.extra_permissions",
         "android.manifest_xml", "android.manifest_application_xml", "ios.plist_entries", "ios.plist_xml", "ios.frameworks",
         "ios.cocoapods", "ios.swift_packages", "ios.entitlements_xml", "ios.deployment_target", "macos.plist_entries",
         "macos.frameworks", "web.script_urls", "apple.privacy_tracking", "apple.privacy_tracking_domains",
@@ -1339,13 +1405,67 @@ void nativePluginsTool(const CallPtr& call) {
         Json data;
         data["root"] = FileUtils::pathToGenericUtf8(NativePlugins::relativeRoot());
         data["exists"] = scan.exists;
-        Json plugins = Json::array();
+        // the bridge's classes (what Native.call names), across the flat and plugin folders
+        Json classes = Json::array();
         for (const NativePlugins::PluginInfo& plugin : NativePlugins::listPlugins(scan)) {
             Json platforms = Json::object();
             for (const auto& [platform, files] : plugin.files) platforms[platform] = files;
-            plugins.push_back({{"name", plugin.name}, {"platforms", platforms}, {"methods", plugin.methods}});
+            classes.push_back({{"name", plugin.name}, {"platforms", platforms}, {"methods", plugin.methods}});
+        }
+        data["classes"] = classes;
+        // S103 R25: the project-wide settings and flat folders ("project") and each plugin folder,
+        // the merged result each build reads, with sources, conflicts and missing values
+        const NativePluginMerge::Effective merged = NativePluginMerge::compute(*project);
+        auto contributions = [&merged](const std::string& from) {
+            Json out = Json::object();
+            for (const NativePluginMerge::Item& item : merged.items) {
+                if (std::find(item.from.begin(), item.from.end(), from) != item.from.end()) out[item.key].push_back(item.value);
+            }
+            return out;
+        };
+        Json plugins = Json::array();
+        {
+            Json flatPlatforms = Json::array();
+            for (const std::string& platform : NativePlugins::platformNames()) {
+                if (scan.has(platform)) flatPlatforms.push_back(platform);
+            }
+            plugins.push_back({{"name", NativePluginMerge::PROJECT}, {"layout", "flat"}, {"platforms", flatPlatforms},
+                               {"values", Json::array()}, {"contributes", contributions(NativePluginMerge::PROJECT)}});
+        }
+        for (const NativePluginMerge::Plugin& plugin : merged.plugins) {
+            Json values = Json::array();
+            const auto stored = project->getNativePluginValues().find(plugin.name);
+            for (const NativePluginMerge::ValueSpec& spec : plugin.manifest.values) {
+                const bool set = stored != project->getNativePluginValues().end() && stored->second.count(spec.name) &&
+                                 !stored->second.at(spec.name).empty();
+                values.push_back({{"name", spec.name}, {"required", spec.required}, {"set", set}});
+            }
+            Json entry = {{"name", plugin.name}, {"layout", "folder"}, {"version", plugin.manifest.version}, {"platforms", plugin.platforms},
+                          {"values", values}, {"contributes", contributions(plugin.name)}};
+            if (!plugin.manifest.description.empty()) entry["description"] = plugin.manifest.description;
+            if (!plugin.error.empty()) entry["error"] = plugin.error;
+            plugins.push_back(entry);
         }
         data["plugins"] = plugins;
+        Json mergedJson = Json::object();
+        for (const NativePluginMerge::Item& item : merged.items) mergedJson[item.key].push_back({{"value", item.value}, {"from", item.from}});
+        data["merged"] = mergedJson;
+        Json conflicts = Json::array();
+        for (const NativePluginMerge::Conflict& conflict : merged.conflicts) {
+            conflicts.push_back({{"key", conflict.key}, {"plugins", conflict.plugins}, {"platforms", conflict.platforms}, {"message", conflict.message}});
+        }
+        data["conflicts"] = conflicts;
+        Json missing = Json::array();
+        for (const NativePluginMerge::MissingValue& value : merged.missing) {
+            missing.push_back({{"plugin", value.plugin}, {"value", value.value}, {"platforms", value.platforms}, {"message", value.message}});
+        }
+        data["missing_values"] = missing;
+        if (!merged.notes.empty()) data["notes"] = merged.notes;
+        if (!merged.warnings.empty()) data["warnings"] = merged.warnings;
+        if (!merged.missing.empty()) {
+            const NativePluginMerge::MissingValue& first = merged.missing.front();
+            data["next"] = "set_project_settings {\"values\": {\"native_plugins." + first.plugin + "." + first.value + "\": \"...\"}}";
+        }
         Json counts = Json::object();
         for (const std::string& platform : NativePlugins::platformNames()) {
             if (scan.count(platform)) counts[platform] = scan.count(platform);
@@ -1365,9 +1485,11 @@ void nativePluginsTool(const CallPtr& call) {
             settings[setting.key] = value;
         }
         data["settings"] = settings;
-        std::string text = std::to_string(plugins.size()) + " native plugin(s)";
+        std::string text = std::to_string(merged.plugins.size()) + " plugin folder(s), " + std::to_string(classes.size()) + " native plugin class(es)";
         if (!scan.exists) text += " (no plugins/native folder yet: action create makes one)";
         text += ", " + std::to_string(data["mocks"].size()) + " Lua mock(s), " + std::to_string(settings.size()) + " native setting(s) set.";
+        if (!merged.conflicts.empty()) text += " " + std::to_string(merged.conflicts.size()) + " conflict(s) fail builds: " + merged.conflicts.front().message;
+        if (!merged.missing.empty()) text += " " + merged.missing.front().message + ".";
         call->ok(text, data);
         return;
     }
@@ -1433,6 +1555,7 @@ void nativePluginsTool(const CallPtr& call) {
     options.appleLanguage = args.value("apple_language", "objc");
     options.package = args.value("package", options.package);
     options.overwrite = args.value("overwrite", false);
+    options.folder = args.value("folder", false);
     if (args.contains("methods")) {
         if (!args["methods"].is_array()) {
             call->fail("methods must be a list of {name, async}.");
@@ -1466,9 +1589,12 @@ void nativePluginsTool(const CallPtr& call) {
     Json data = {{"name", options.name}, {"files", files}};
     data["try"] = "eval_lua in Play: return Native.call('" + options.name + "', '" +
                   (options.methods.empty() ? std::string("method") : options.methods[0].name) + "') (the Lua mock answers outside the device)";
+    if (options.folder) {
+        data["next"] = "edit plugins/native/" + options.name + "/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list";
+    }
     call->ok("Wrote " + std::to_string(written.size()) + " file(s) of the native plugin " + options.name +
-             " (not undoable). The Lua mock " + written.back().path + " answers in editor Play and desktop builds; the platform files "
-             "answer on their platforms.", data);
+             " (not undoable). The Lua mock " + written.back().path + " answers in editor Play" + (options.folder ? "" : " and desktop builds") +
+             "; the platform files answer on their platforms.", data);
 }
 } // namespace
 
@@ -1579,8 +1705,8 @@ void registerProjectTools(McpRegistry& registry) {
         tool.name = "native_plugins";
         tool.title = "Native Plugins";
         tool.description =
-            "plugins/native for Lua's Native.call (Java/Kotlin, ObjC/Swift, JS, C++). list: plugins, methods, Lua mocks, "
-            "native settings. create: one plugin's files for the platforms plus its Lua mock; refuses to overwrite. SDK "
+            "plugins/native for Lua's Native.call (Java/Kotlin, ObjC/Swift, JS, C++). list: plugin folders, classes, Lua mocks, "
+            "the merged settings with sources, conflicts, missing values. create: one plugin's files plus its Lua mock; refuses to overwrite. SDK "
             "settings: set_project_settings android.gradle_*, ios.cocoapods... privacy_manifest: the composed Apple "
             "PrivacyInfo.xcprivacy (engine + apple.privacy_* + plugin manifests). jasper://docs/native-bridge.";
         tool.inputSchema = object({
@@ -1592,7 +1718,8 @@ void registerProjectTools(McpRegistry& registry) {
             {"apple_language", stringEnum("", {"objc", "swift"})},
             {"package", string("default com.example.plugins")},
             {"methods", array(object({{"name", string("")}, {"async", boolean("")}}, {"name"}), "")},
-            {"overwrite", boolean("")}
+            {"overwrite", boolean("")},
+            {"folder", boolean("create: into plugins/native/<name>/ with a plugin.yaml")}
         }, {"action"});
         tool.handler = nativePluginsTool;
         // plugins/native is a build input of the players (S31: outside the default listing)

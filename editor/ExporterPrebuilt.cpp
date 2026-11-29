@@ -1153,12 +1153,20 @@ bool editor::Exporter::finalizeWeb() {
     }
     // the native plugins (plugins/native/web/*.js, web.script_urls), as the Compile build has them:
     // copied to plugins/ next to the page
-    const std::vector<std::string> nativeFiles = webNativePluginFiles(NativePlugins::root(project->getProjectPath()) / "web");
+    // (the flat web/ folder's, then each drop-in plugin folder's as <Name>/x.js, S103 R22)
+    std::vector<std::string> nativeFiles = webNativePluginFiles(NativePlugins::root(project->getProjectPath()) / "web");
+    const size_t flatCount = nativeFiles.size();
+    for (const std::string& file : webNativeFolderFiles(NativePlugins::root(project->getProjectPath()))) nativeFiles.push_back(file);
     if (!nativeFiles.empty()) {
-        fs::create_directories(stagingDir / "plugins", ec);
-        for (const std::string& file : nativeFiles) {
-            fs::copy_file(NativePlugins::root(project->getProjectPath()) / "web" / FileUtils::pathFromUtf8(file), stagingDir / "plugins" / FileUtils::pathFromUtf8(file),
-                          fs::copy_options::overwrite_existing, ec);
+        for (size_t i = 0; i < nativeFiles.size(); i++) {
+            const std::string& file = nativeFiles[i];
+            const bool flat = i < flatCount;
+            const size_t slash = file.find('/');
+            const fs::path from = flat ? NativePlugins::root(project->getProjectPath()) / "web" / FileUtils::pathFromUtf8(file)
+                                       : NativePlugins::root(project->getProjectPath()) / FileUtils::pathFromUtf8(file.substr(0, slash)) / "web" /
+                                             FileUtils::pathFromUtf8(file.substr(slash + 1));
+            fs::create_directories((stagingDir / "plugins" / FileUtils::pathFromUtf8(file)).parent_path(), ec);
+            fs::copy_file(from, stagingDir / "plugins" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, ec);
             if (ec) {
                 setError("Cannot copy the web native plugin " + file + ": " + ec.message());
                 return false;

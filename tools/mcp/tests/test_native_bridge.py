@@ -5,7 +5,11 @@ round-trip and refusal to overwrite; the native settings keys through set/get_pr
 nativeplugins module (registry, keep rules, dependencies, repositories, manifest fragments), the
 Xcode project (plugin sources per target, SDK frameworks linked or embedded, system frameworks,
 Swift packages, bridging headers, deployment target), the Podfile, Info.plist keys, the
-entitlements and the web script tags, and a re-export writes the same bytes. No device needed."""
+entitlements and the web script tags, and a re-export writes the same bytes. Drop-in plugin folders
+(S103 AC8, AC9, AC11, AC13): native_plugins list shows a plugins/native/<Name>/ folder, the merged
+settings with their sources, conflicts and missing values; the export takes its Gradle module,
+dependency, permission, substituted value, pod and Info.plist entry, and none of it after the
+folder is deleted. No device needed."""
 
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ import plistlib
 from pathlib import Path
 
 import pbxproj
-from harness import Editor
+from harness import REPO, Editor
 
 EDITOR = {"create": True, "name": "Native Test"}
 CI_EXCLUDED = ("long-running (over 2 minutes on a loaded server: a C++ plugin compiled for Play, source exports for each platform); "
@@ -76,7 +80,8 @@ async def test_native_plugins_create_and_list(ed: Editor):
     import shutil
     shutil.rmtree(ed.project / "plugins", ignore_errors=True)
     empty = await ed.call("native_plugins", action="list")
-    ed.check_eq((empty["exists"], empty["plugins"], empty["mocks"]), (False, [], []))
+    ed.check_eq((empty["exists"], empty["classes"], empty["mocks"]), (False, [], []))
+    ed.check_eq([p["name"] for p in empty["plugins"]], ["project"], "the project-wide settings are the one plugin")
 
     made = await ed.call("native_plugins", action="create", name="Device", platforms=["android", "ios", "macos", "web", "cpp"],
                          package="com.test.plugins", methods=[{"name": "getCode"}, {"name": "login", "async": True}])
@@ -104,7 +109,7 @@ async def test_native_plugins_create_and_list(ed: Editor):
                   apple_language="swift", methods=[{"name": "buy", "async": True}])
     listed = await ed.call("native_plugins", action="list")
     ed.check_eq(listed["exists"], True)
-    by_name = {p["name"]: p for p in listed["plugins"]}
+    by_name = {p["name"]: p for p in listed["classes"]}
     ed.check_eq(sorted(by_name), ["Device", "Store"])
     ed.check_eq(by_name["Device"]["methods"], ["getCode", "login"])
     ed.check_eq(sorted(by_name["Device"]["platforms"]), ["android", "apple", "cpp", "web"])
@@ -557,3 +562,108 @@ async def test_source_export(ed: Editor):
             ed.check_eq(settings["HEADER_SEARCH_PATHS"][0], "$(inherited)", f"{name}: $(inherited) first")
             if "OTHER_LDFLAGS" in settings:
                 ed.check_eq(settings["OTHER_LDFLAGS"][0], "$(inherited)", f"{name}: Pods' linker flags kept")
+
+
+async def test_plugin_folders(ed: Editor):
+    """S103 AC8, AC9, AC11, AC13: tools/fixtures/native-plugin-folders/TestAds dropped into plugins/native."""
+    import shutil
+    native = ed.project / "plugins" / "native"
+    shutil.rmtree(ed.project / "plugins", ignore_errors=True)
+    project_yaml = ed.project / "project.yaml"
+    before = project_yaml.read_text()
+    shutil.copytree(REPO / "tools" / "fixtures" / "native-plugin-folders" / "TestAds", native / "TestAds")
+    (native / "Notes").mkdir()
+    (native / "Notes" / "readme.txt").write_text("not a plugin")
+
+    # AC11/AC13: the value is missing; every build it applies to fails with the fix
+    listed = await ed.call("native_plugins", action="list")
+    by_name = {p["name"]: p for p in listed["plugins"]}
+    ed.check_eq(sorted(by_name), ["TestAds", "project"])
+    test_ads = by_name["TestAds"]
+    ed.check_eq((test_ads["layout"], test_ads["version"], by_name["project"]["layout"]), ("folder", "1.0.0", "flat"))
+    ed.check_eq(test_ads["values"], [{"name": "TEST_APP_ID", "required": True, "set": False}])
+    missing = "Plugin TestAds needs TEST_APP_ID: set it in Project Settings > Native Plugins > TestAds"
+    ed.check_eq([m["message"] for m in listed["missing_values"]], [missing])
+    ed.check_eq(listed["conflicts"], [])
+    ed.check_in("native_plugins.TestAds.TEST_APP_ID", listed["next"])
+    ed.check(any("plugins/native/Notes is ignored" in w for w in listed.get("warnings", [])), f"one warning for Notes: {listed.get('warnings')}")
+    out = ed.scratch.root / "export-plugin-folders"
+    r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
+    ed.check_eq(r["status"], "failed", f"{r}")
+    ed.check_in(missing, json.dumps(r))
+    ed.check_in("native_plugins.TestAds.TEST_APP_ID", json.dumps(r))
+    info = await ed.call("get_build_info")
+    ed.check_eq([e["error"] for e in info["native_plugin_errors"]], [missing])
+
+    # the value, set as a project setting
+    value = "ca-app-pub-test~123"
+    await ed.call("set_project_settings", values={"native_plugins.TestAds.TEST_APP_ID": value})
+    with_value = project_yaml.read_text()
+    ed.check_in("nativePlugins:", with_value)
+    listed = await ed.call("native_plugins", action="list")
+    ed.check_eq((listed["missing_values"], listed["conflicts"]), ([], []))
+    merged = listed["merged"]
+    ed.check_eq(merged["android.gradle_dependencies"], [{"value": "com.google.code.gson:gson:2.11.0", "from": ["TestAds"]}])
+    ed.check_eq(merged["android.extra_permissions"], [{"value": "com.google.android.gms.permission.AD_ID", "from": ["TestAds"]}])
+    ed.check_eq(merged["ios.cocoapods"], [{"value": "SwiftyJSON ~> 5.0", "from": ["TestAds"]}])
+    ed.check_eq(merged["ios.plist_entries"], [{"value": f"TestAdsApplicationIdentifier = {value}", "from": ["TestAds"]}])
+    ed.check_in(value, merged["android.manifest_application_xml"][0]["value"])
+    ed.check_in("android.gradle_dependencies", {p["name"]: p for p in listed["plugins"]}["TestAds"]["contributes"])
+
+    # AC10 through MCP: a second plugin wanting another version is a conflict naming both
+    other = native / "Mediation"
+    other.mkdir()
+    (other / "plugin.yaml").write_text("schemaVersion: 1\nname: Mediation\nandroid: {gradle_dependencies: ['com.google.code.gson:gson:2.10.0']}\n")
+    conflicted = await ed.call("native_plugins", action="list")
+    ed.check_eq([c["plugins"] for c in conflicted["conflicts"]], [["TestAds", "Mediation"]])
+    ed.check_in("TestAds wants com.google.code.gson:gson:2.11.0, Mediation wants 2.10.0", conflicted["conflicts"][0]["message"])
+    shutil.rmtree(other)
+
+    # AC8: the export takes all of it
+    r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
+    studio = out / "workspaces" / "androidstudio"
+    xcode = out / "workspaces" / "xcode"
+    ed.check_in("include ':np-TestAds'", (studio / "settings.gradle").read_text())
+    module = (studio / "np-TestAds" / "build.gradle").read_text()
+    ed.check_in('def pluginsRoot = "../../../project/plugins/native/TestAds/android"', module)
+    ed.check_in("api project(':nativeplugins')", module)
+    ed.check_in('api "com.google.code.gson:gson:2.11.0"', (studio / "nativeplugins" / "build.gradle").read_text())
+    ed.check_in("implementation project(':np-TestAds')", (studio / "app" / "build.gradle").read_text())
+    registry = (studio / "nativeplugins" / "generated" / "com" / "jaspergameengine" / "nativeplugins" / "JasperNativeRegistry.java").read_text()
+    ed.check_in('classes.put("TestAds", "com.example.testads.TestAds");', registry)
+    ed.check_in("-keep class com.example.testads.** { *; }", (studio / "np-TestAds" / "generated" / "consumer-rules.pro").read_text())
+    manifest = (studio / "app" / "src" / "main" / "AndroidManifest.xml").read_text()
+    ed.check_in('<uses-permission android:name="com.google.android.gms.permission.AD_ID" />', manifest)
+    ed.check_in(f'<meta-data android:name="com.example.testads.APPLICATION_ID" android:value="{value}"/>', manifest)
+    ed.check_in("pod 'SwiftyJSON', '~> 5.0'", (xcode / "Podfile").read_text())
+    plist = plistlib.loads((xcode / "ios" / "Info.plist").read_bytes())
+    ed.check_eq(plist.get("TestAdsApplicationIdentifier"), value)
+    ed.check((out / "project" / "plugins" / "native" / "TestAds" / "android" / "kotlin" / "com" / "example" / "testads" / "TestAds.kt").is_file(),
+             "the plugin folder is exported")
+    ed.check(project_yaml.read_text() == with_value, "the build writes nothing into project.yaml")
+
+    # AC9: deleted, and it is gone; the value stays, unused
+    shutil.rmtree(native / "TestAds")
+    r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
+    ed.check("np-TestAds" not in (studio / "settings.gradle").read_text(), "no plugin module")
+    ed.check(not (studio / "np-TestAds").exists(), "its module folder is gone")
+    manifest = (studio / "app" / "src" / "main" / "AndroidManifest.xml").read_text()
+    ed.check("AD_ID" not in manifest and value not in manifest, "no permission, no meta-data")
+    ed.check(not (xcode / "Podfile").exists() or "SwiftyJSON" not in (xcode / "Podfile").read_text(), "no pod")
+    ed.check("TestAdsApplicationIdentifier" not in plistlib.loads((xcode / "ios" / "Info.plist").read_bytes()), "no plist entry")
+    ed.check(not (out / "project" / "plugins" / "native" / "TestAds").exists(), "the exported copy goes")
+    ed.check_eq(project_yaml.read_text(), with_value, "the project's own settings are as before the folder came, with the value")
+
+    # create {folder: true}: R19's layout, with its plugin.yaml
+    made = await ed.call("native_plugins", action="create", name="Wallet", platforms=["android"], folder=True, methods=[{"name": "balance"}])
+    paths = [f["path"] for f in made["files"]]
+    ed.check_eq(paths, ["plugins/native/Wallet/plugin.yaml", "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java",
+                        "plugins/native/Wallet/mocks/Wallet.lua"])
+    listed = await ed.call("native_plugins", action="list")
+    ed.check_eq({p["name"]: p["layout"] for p in listed["plugins"]}, {"project": "flat", "Wallet": "folder"})
+    ed.check_eq([c["name"] for c in listed["classes"]], ["Wallet"])
+    shutil.rmtree(ed.project / "plugins")
+    await ed.call("set_project_settings", values={"native_plugins.TestAds.TEST_APP_ID": None})
+    ed.check_eq(project_yaml.read_text(), before, "removing the value restores project.yaml")
