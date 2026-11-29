@@ -841,7 +841,10 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     android.gradleDependencies = {"com.wortise:android-sdk:1.7.1", "implementation platform('com.google.firebase:firebase-bom:33.0.0')"};
     android.gradleRepositories = {"https://maven.wortise.com/artifactory/public"};
     android.gradleProperties = {"android.enableJetifier=true"};
+    android.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
     android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
+    // S103 R21: the drop-in plugins' per-project values
+    project.setNativePluginValues({{"AdMob", {{"ADMOB_ANDROID_APP_ID", "ca-app-pub-1~2"}, {"TRUE_LOOKING", "true"}}}});
     android.manifestXml = "<queries><package android:name=\"com.x\"/></queries>";
     android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
     IOSProjectSettings& ios = project.getIOSProjectSettings();
@@ -884,6 +887,8 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     EXPECT_EQ(loaded.getAndroidProjectSettings().gradleDependencies, android.gradleDependencies);
     EXPECT_EQ(loaded.getAndroidProjectSettings().gradleRepositories, android.gradleRepositories);
     EXPECT_EQ(loaded.getAndroidProjectSettings().gradleProperties, android.gradleProperties);
+    EXPECT_EQ(loaded.getAndroidProjectSettings().gradlePlugins, android.gradlePlugins);
+    EXPECT_EQ(loaded.getNativePluginValues(), project.getNativePluginValues());
     EXPECT_EQ(loaded.getAndroidProjectSettings().extraPermissions, android.extraPermissions);
     EXPECT_EQ(loaded.getAndroidProjectSettings().manifestXml, android.manifestXml);
     EXPECT_EQ(loaded.getAndroidProjectSettings().manifestApplicationXml, android.manifestApplicationXml);
@@ -907,6 +912,8 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     EXPECT_FALSE(emptyNode["android"] && emptyNode["android"]["gradleDependencies"]);
     EXPECT_FALSE(emptyNode["ios"] && emptyNode["ios"]["deploymentTarget"]);
     EXPECT_FALSE(emptyNode["web"] && emptyNode["web"]["scriptUrls"]);
+    EXPECT_FALSE(emptyNode["android"] && emptyNode["android"]["gradlePlugins"]);
+    EXPECT_FALSE(emptyNode["nativePlugins"]) << "no values: no key (S103 R18, no version bump)";
 }
 
 TEST_F(NativeBridgeTest, AndroidExportRegistryAndGradleText) {

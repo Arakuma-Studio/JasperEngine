@@ -45,6 +45,7 @@
 #include "util/NativeExportAndroid.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
+#include "util/NativePluginMerge.h"
 #include "platform/ExternalTools.h"
 #include "util/ApplePrivacy.h"
 #include "util/PngEditorChunks.h"
@@ -86,6 +87,7 @@
 #include "model/ModelExport.h"
 #include "cook/BuildReportHistory.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
@@ -1186,6 +1188,55 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
 }
 
 bool editor::Exporter::prepareBuildProfile() {
+    nativePlugins.reset();
+    if (!prepareBuildProfileSettings()) return false;
+    return prepareNativePlugins();
+}
+
+std::string editor::Exporter::nativePluginsPlatform() const {
+    switch (config.mode) {
+        case ExportMode::SourceCode: return "all";
+        case ExportMode::Web: return "web";
+        case ExportMode::Desktop:
+        case ExportMode::Player: break;
+    }
+    return buildPlatformName(config.platform);
+}
+
+bool editor::Exporter::prepareNativePlugins() {
+    if (!project || !settings) return true;
+    auto effective = std::make_shared<NativePluginMerge::Effective>(NativePluginMerge::compute(*settings));
+    for (const std::string& warning : effective->warnings) warn("W-NATIVE-PLUGINS", warning);
+    for (const std::string& note : effective->notes) Out::info("Native plugins: %s", note.c_str());
+    const std::string error = effective->errorFor(nativePluginsPlatform());
+    if (!error.empty()) {
+        // the CLI and MCP show the fix: the set_project_settings call of each missing value
+        std::string next;
+        for (const NativePluginMerge::MissingValue& missing : effective->missing) {
+            if (missing.appliesTo(nativePluginsPlatform()))
+                next += (next.empty() ? "" : ", ") + std::string("\"native_plugins.") + missing.plugin + "." + missing.value + "\": \"...\"";
+        }
+        setError(error + (next.empty() ? std::string() : "\nnext: set_project_settings {\"values\": {" + next + "}}"));
+        return false;
+    }
+    if (effective->hasPluginFolders()) {
+        // the exporters read the merged settings through `settings`, in today's shape; the
+        // project's own settings are never written (removal is by construction, R22)
+        if (settings == project) {
+            settingsHolder = Project::makeSettingsSnapshot(*project);
+            settings = settingsHolder.get();
+        }
+        settings->getAndroidProjectSettings() = effective->android;
+        settings->getIOSProjectSettings() = effective->ios;
+        settings->getMacOSProjectSettings() = effective->macos;
+        settings->getWebProjectSettings() = effective->web;
+        settings->setApplePrivacy(effective->privacy);
+    }
+    nativePlugins = effective;
+    return true;
+}
+
+bool editor::Exporter::prepareBuildProfileSettings() {
     settingsHolder.reset();
     settings = project;
     buildProfile.reset();
@@ -1333,6 +1384,14 @@ void editor::Exporter::runExport() {
         }
     }
 
+    // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
+    // tests of the compile path force local), else the project's
+    if (project && config.engineLibrary == EngineLibraryMode::Auto) {
+        const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
+        if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
+            parseEngineLibraryMode(project->getEngineLibrary(), config.engineLibrary);
+    }
+
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1)
     if (project && config.mode == ExportMode::Player) {
         if (config.method == BuildMethod::Auto) {
@@ -1381,11 +1440,8 @@ void editor::Exporter::runExport() {
             return;
         }
     }
-    if (buildMode) {
-        if (!prepareCacheTarget()) return;
-    } else {
-        if (!checkTargetDir()) return;
-    }
+    // a build's tree is prepared once the modules it compiles are known (below); the rest write here now
+    if (!buildMode && !checkTargetDir()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
 
     if (shaderGenerationOnly) {
@@ -1410,6 +1466,11 @@ void editor::Exporter::runExport() {
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
+    if (isCancelled()) { setError("Build cancelled"); return; }
+    // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
+    // shared key holds the modules (D7)
+    if (buildMode && !selectEngineLibrary()) return;
+    if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1644,14 +1705,10 @@ fs::path editor::Exporter::getBuildCacheDir() const {
 }
 
 std::vector<std::string> editor::Exporter::compiledModules() const {
-    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
-    // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
-    if (settings->isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
-    if (project->isPhysics3DEnabled()) modules.push_back("physics3d");
-    if (project->isPhysics2DEnabled()) modules.push_back("physics2d");
-    if (settings->getNavigationSettings().includeInBuilds) modules.push_back("navigation");
-    modules.push_back("noise");
+    // a prebuilt engine library's variant (S102 R5(d), a superset is allowed): also after a fingerprint
+    // fallback, whose tree was generated with them
+    if (!prebuiltModules.empty()) return prebuiltModules;
+    std::vector<std::string> modules = settingsModules(*settings, *project);
     // of them, those the project reaches (a source export: all of them)
     // a Development Build keeps input scripts whatever the project uses: its test runner replays
     // them, and run_build {input_script} drives it (input-recorder-and-input-scripts.md Deviations)
@@ -1663,6 +1720,18 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
     for (const std::string& module : player::allModules())
         if (std::find(modules.begin(), modules.end(), module) != modules.end()) ordered.push_back(module);
     return ordered;
+}
+
+std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
+    // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
+    // switch of their own)
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
+    if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
+    if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
+    if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
+    if (settings.getNavigationSettings().includeInBuilds) modules.push_back("navigation");
+    modules.push_back("noise");
+    return modules;
 }
 
 fs::path editor::Exporter::getSharedBuildCacheDir() const {
@@ -1684,6 +1753,13 @@ fs::path editor::Exporter::getSharedBuildCacheDir() const {
         + "\nruntime shaders " + (settings->isRuntimeShadersEnabled() ? "1" : "0")
         + "\ncrash handler " + (settings->getPlayerCrash().enabled ? "1" : "0")
         + "\nhang watchdog " + (settings->getPlayerCrash().hangWatchdog ? "1" : "0");
+    // S102 D7: the modules change the engine's sources and definitions, so projects of different
+    // module sets do not share (and recompile) one tree; the Linux toolchain, all of its objects
+    {
+        key += "\nmodules";
+        for (const std::string& module : compiledModules()) key += " " + module;
+        for (const std::string& arg : linuxToolchainArgs()) key += "\n" + arg;
+    }
     if (config.mode == ExportMode::Desktop) {
         const std::string platform = Generator::getGeneratorPlatform(config.cmakeGenerator);
         if (!platform.empty()) key += "\n" + platform;
@@ -1776,7 +1852,7 @@ bool editor::Exporter::checkTargetDir() {
 }
 
 bool editor::Exporter::prepareCacheTarget() {
-    setProgress("Preparing build cache...", 0.0f);
+    setProgress("Preparing build cache...", 0.2f);
 
     if (config.destinationDir.empty()) {
         setError("Destination directory not specified");
@@ -1834,7 +1910,7 @@ bool editor::Exporter::configureBuild() {
 
     if (isCancelled()) { setError("Build cancelled"); return false; }
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
 
     // Only explicit VS kits are pinned. Default export may freely select a
     // different toolchain because it rebuilds the engine from source.
@@ -1869,6 +1945,9 @@ bool editor::Exporter::configureBuild() {
                 (config.developmentBuild ? "\ndevelopment" : "");
         if (!platform.empty()) kitId += "\n" + platform;
     }
+    // S102: the toolchain file and the prebuilt engine library are part of the kit
+    for (const std::string& arg : linuxToolchainArgs()) kitId += "\n" + arg;
+    if (prebuiltEngine) kitId += "\nprebuilt " + prebuiltEngineDir.lexically_normal().generic_string();
 
     // CMake cannot switch generators or toolchains in place and its cache pins
     // the export path: wipe the build tree whenever the kit differs.
@@ -1933,6 +2012,9 @@ bool editor::Exporter::configureBuild() {
     argv.push_back("-DCMAKE_BUILD_TYPE=" + config.buildType);
     if (config.developmentBuild) argv.push_back("-DJASPERENGINE_DEVELOPMENT_BUILD=ON");
     if (!config.graphicBackend.empty()) argv.push_back("-DGRAPHIC_BACKEND=" + config.graphicBackend);
+    // S102: the pinned Linux toolchain (R18, R20), and the engine library from the archive (R7)
+    for (const std::string& arg : linuxToolchainArgs()) argv.push_back(toCMakePath(arg));
+    if (prebuiltEngine) argv.push_back("-DJASPERENGINE_PREBUILT_ENGINE=" + toCMakePath(prebuiltEngineDir.string()));
     // the variant's own definitions (a threaded web build), one argument each
     {
         std::istringstream extra(extraCMakeArgs);
@@ -1957,16 +2039,24 @@ bool editor::Exporter::configureBuild() {
     Out::info("Configuring export build (%zu args)...", argv.size());
     bool incompatiblePython = false;
     buildErrors.clear();
-    auto onConfigure = [this, &incompatiblePython](const std::string& line) {
+    std::vector<std::string> prebuiltRefusal;
+    auto onConfigure = [this, &incompatiblePython, &prebuiltRefusal](const std::string& line) {
         if (line.find("TypeError: 'type' object is not subscriptable") != std::string::npos) {
             incompatiblePython = true;
         }
+        // (a refusal's wrapped lines follow it)
+        if (prebuiltEngine && (EngineLibrary::isRefusal(line) || !prebuiltRefusal.empty())) prebuiltRefusal.push_back(line);
         Out::build("%s", line.c_str());
         buildErrors.add(line);
         setDetail(line);
     };
     bool ok = commandRunner.run(argv, config.targetDir, onConfigure, toolEnv.empty() ? nullptr : &toolEnv);
 
+    if (!ok && !isCancelled() && !prebuiltRefusal.empty()) {
+        // R7: the archive is not this engine tree's: the shared tree builds it, as before S102
+        fallBackFromPrebuiltEngine(EngineLibrary::fingerprintMismatch(prebuiltRefusal));
+        return configureBuild();
+    }
     if (!ok) {
         if (isCancelled()) {
             setError("Build cancelled");
@@ -1994,7 +2084,7 @@ bool editor::Exporter::runBuild() {
 
     if (isCancelled()) { setError("Build cancelled"); return false; }
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
 
     const unsigned int jobs = effectiveBuildJobs();
     const unsigned int buildJobs = Generator::buildStepParallelJobs(buildDir, jobs);
@@ -2097,7 +2187,7 @@ void editor::Exporter::abandonOutputStaging() {
 bool editor::Exporter::collectDesktopArtifacts() {
     setProgressRaw("Copying artifacts...", 0.95f);
 
-    const fs::path buildDir = config.targetDir / "build";
+    const fs::path buildDir = buildTreeDir();
     std::string exeName = getAppName();
 #ifdef _WIN32
     exeName += ".exe";
@@ -2474,7 +2564,7 @@ bool editor::Exporter::collectPackedTreeEntries(const fs::path& dir, std::vector
 bool editor::Exporter::collectWebArtifacts() {
     setProgressRaw("Copying artifacts...", 0.95f);
 
-    const fs::path buildDir = config.targetDir / "build";
+    const fs::path buildDir = buildTreeDir();
     const std::string appName = getAppName();
 
     std::error_code ec;
@@ -2542,7 +2632,7 @@ namespace {
 bool editor::Exporter::collectWebThreadsArtifacts() {
     setProgressRaw("Copying multithreaded artifacts...", 0.97f);
 
-    const fs::path buildDir = config.targetDir / buildDirName;
+    const fs::path buildDir = buildTreeDir();
     const std::string appName = getAppName();
     const fs::path threadsDir = config.destinationDir / "threads";
 
@@ -5090,6 +5180,44 @@ bool editor::Exporter::copyNativePlugins() {
 bool editor::Exporter::copyNativePluginFolders(const fs::path& destination, const std::vector<std::string>& platforms) {
     const fs::path source = NativePlugins::root(project->getProjectPath());
     std::error_code ec;
+    // the drop-in plugin folders (S103 R19): their plugin.yaml and the same platform folders, so
+    // the copy is scanned as the project is; a folder the project no longer has goes
+    std::vector<std::string> folders;
+    for (const NativePlugins::Scan::Folder& folder : NativePlugins::scan(project->getProjectPath()).folders) folders.push_back(folder.name);
+    if (fs::is_directory(destination, ec)) {
+        std::vector<fs::path> stale;
+        const auto& reserved = NativePlugins::platformNames();
+        for (fs::directory_iterator it(destination, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = genericUtf8Path(it->path().filename());
+            if (!fs::is_directory(it->symlink_status(ec)) || std::find(reserved.begin(), reserved.end(), name) != reserved.end()) continue;
+            if (std::find(folders.begin(), folders.end(), name) == folders.end()) stale.push_back(it->path());
+        }
+        for (const fs::path& path : stale) removeAllNoFollow(path, ec);
+    }
+    for (const std::string& folder : folders) {
+        const fs::path from = source / FileUtils::pathFromUtf8(folder);
+        const fs::path to = destination / FileUtils::pathFromUtf8(folder);
+        fs::create_directories(to, ec);
+        std::error_code copyError;
+        fs::copy_file(from / NativePlugins::PLUGIN_MANIFEST, to / NativePlugins::PLUGIN_MANIFEST, fs::copy_options::overwrite_existing, copyError);
+        if (copyError) {
+            setError("Failed to copy plugins/native/" + folder + "/plugin.yaml: " + copyError.message());
+            return false;
+        }
+        for (const std::string& platform : platforms) {
+            const fs::path platformFrom = from / platform;
+            const fs::path platformTo = to / platform;
+            if (fs::is_directory(fs::symlink_status(platformFrom, ec))) {
+                std::string error;
+                if (!mirrorNoFollow(source, platformFrom, platformTo, error)) {
+                    setError("Failed to copy the native plugins of " + folder + "/" + platform + ": " + error);
+                    return false;
+                }
+            } else if (fs::exists(fs::symlink_status(platformTo, ec))) {
+                removeAllNoFollow(platformTo, ec);
+            }
+        }
+    }
     for (const std::string& platform : platforms) {
         const fs::path from = source / platform;
         const fs::path to = destination / platform;
@@ -5436,8 +5564,10 @@ bool editor::Exporter::copyEngine() {
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
-            const bool title3D = titleArt && (!moduleUsageKnown || moduleUsage.titleArt3D);
-            const bool mesher = title3D && (!moduleUsageKnown || moduleUsage.titleArtMesher);
+            // (a prebuilt engine library has them as its player does: S102 R7's fingerprint holds them)
+            const bool allSubOptions = !moduleUsageKnown || prebuiltEngine;
+            const bool title3D = titleArt && (allSubOptions || moduleUsage.titleArt3D);
+            const bool mesher = title3D && (allSubOptions || moduleUsage.titleArtMesher);
             projectSettings += indent + "set(JASPERENGINE_TITLE_ART_3D " + std::string(title3D ? "ON" : "OFF") + ")";
             projectSettings += indent + "set(JASPERENGINE_TITLE_ART_MESHER " + std::string(mesher ? "ON" : "OFF") + ")";
         }
@@ -5502,6 +5632,14 @@ std::vector<std::string> editor::Exporter::webNativePluginFiles(const fs::path& 
     return files;
 }
 
+std::vector<std::string> editor::Exporter::webNativeFolderFiles(const fs::path& nativeRoot) {
+    std::vector<std::string> files;
+    for (const NativePlugins::Scan::Folder& folder : NativePlugins::scan(nativeRoot.parent_path().parent_path()).folders) {
+        for (const std::string& file : webNativePluginFiles(nativeRoot / FileUtils::pathFromUtf8(folder.name) / "web")) files.push_back(folder.name + "/" + file);
+    }
+    return files;
+}
+
 std::string editor::Exporter::webNativeScripts(const std::vector<std::string>& scriptUrls, const std::vector<std::string>& files) {
     std::string scripts;
     for (const std::string& url : scriptUrls) {
@@ -5551,7 +5689,12 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
     // (a CMake list holds the file names: none with ';')
     std::vector<std::string> nativeFiles = webNativePluginFiles(getExportProjectRoot() / NativePlugins::relativeRoot() / "web");
     std::erase_if(nativeFiles, [](const std::string& file) { return file.find(';') != std::string::npos; });
-    value("native_scripts", webNativeScripts(web.scriptUrls, nativeFiles));
+    // then each drop-in plugin folder's, in plugin-name order (S103 R22): plugins/<Name>/x.js
+    std::vector<std::string> folderFiles = webNativeFolderFiles(getExportProjectRoot() / NativePlugins::relativeRoot());
+    std::erase_if(folderFiles, [](const std::string& file) { return file.find(';') != std::string::npos; });
+    std::vector<std::string> pageFiles = nativeFiles;
+    pageFiles.insert(pageFiles.end(), folderFiles.begin(), folderFiles.end());
+    value("native_scripts", webNativeScripts(web.scriptUrls, pageFiles));
     // first in <head>, always: web.head_include snippets and plugin scripts may register before
     // the engine starts (it adopts what they queued)
     value("native_stub", webNativeStub());
@@ -5559,6 +5702,9 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
         std::string files;
         for (const std::string& file : nativeFiles) files += (files.empty() ? "" : ";") + file;
         value("native_files", files);
+        std::string pluginFiles;
+        for (const std::string& file : folderFiles) pluginFiles += (pluginFiles.empty() ? "" : ";") + file;
+        value("native_folder_files", pluginFiles);
     }
     script += R"cmake(
 get_filename_component(output "${APP_FILE}" DIRECTORY)
@@ -5600,10 +5746,16 @@ if(WEB)
         string(APPEND extra "${native_scripts}")
     endif()
     # plugins/native/web, next to the page (an earlier build's copies are replaced)
-    if(NOT native_files STREQUAL "")
+    if(NOT native_files STREQUAL "" OR NOT native_folder_files STREQUAL "")
         file(REMOVE_RECURSE "${output}/plugins")
         foreach(native_file IN LISTS native_files)
             file(COPY "${CMAKE_CURRENT_LIST_DIR}/../plugins/native/web/${native_file}" DESTINATION "${output}/plugins")
+        endforeach()
+        # each plugin folder's web/ scripts, in plugins/<Name>/
+        foreach(native_file IN LISTS native_folder_files)
+            string(REGEX REPLACE "/.*" "" native_plugin "${native_file}")
+            string(REGEX REPLACE "^[^/]*/" "" native_name "${native_file}")
+            file(COPY "${CMAKE_CURRENT_LIST_DIR}/../plugins/native/${native_plugin}/web/${native_name}" DESTINATION "${output}/plugins/${native_plugin}")
         endforeach()
     endif()
     if(viewport_cover)
@@ -5927,8 +6079,14 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     NativeExportAndroid::Result nativeExport;
     {
         std::string nativeError;
+        // the drop-in plugin folders: a Gradle module each, their config files in the app module
+        NativeExportAndroid::PluginFolders pluginFolders;
+        if (nativePlugins) {
+            pluginFolders.modules = nativePlugins->androidModules();
+            pluginFolders.configFiles = nativePlugins->androidConfigFiles;
+        }
         if (!NativeExportAndroid::write(config.targetDir / "workspaces" / "androidstudio", getExportProjectRoot(), android, gradle,
-                                        nativeExport, nativeError)) {
+                                        nativeExport, nativeError, pluginFolders)) {
             setError(nativeError);
             return false;
         }
@@ -6913,10 +7071,16 @@ bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const 
     std::error_code ec;
 
     // the files of each Apple folder, relative to plugins/native, sorted; bundles are one entry
+    // (a plugin folder's files, S103 R22: "AdMob/ios/...", under the same kind, so they join the
+    // targets as the flat ones do and the group tree names the plugin)
+    std::vector<std::string> pluginPrefixes = {std::string()};
+    for (const NativePlugins::Scan::Folder& plugin : NativePlugins::scan(nativeRoot.parent_path().parent_path()).folders)
+        pluginPrefixes.push_back(plugin.name + "/");
     std::map<std::string, std::vector<std::string>> folderFiles;
+    for (const std::string& prefix : pluginPrefixes)
     for (const char* folder : {"apple", "ios", "macos"}) {
         if (layout.player && std::string(folder) == "macos") continue;
-        const fs::path dir = nativeRoot / folder;
+        const fs::path dir = nativeRoot / FileUtils::pathFromUtf8(prefix) / folder;
         if (!fs::is_directory(dir, ec)) continue;
         std::vector<std::string>& list = folderFiles[folder];
         for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
@@ -6932,10 +7096,16 @@ bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const 
             const bool bundle = directory && (ext == ".framework" || ext == ".xcframework" || ext == ".bundle");
             if (bundle) it.disable_recursion_pending();
             if (bundle || (!directory && it->is_regular_file(ec))) {
-                list.push_back(std::string(folder) + "/" + genericUtf8Path(it->path().lexically_relative(dir)));
+                list.push_back(prefix + folder + "/" + genericUtf8Path(it->path().lexically_relative(dir)));
             }
         }
-        std::sort(list.begin(), list.end());
+    }
+    // the flat folder's files first, then each plugin folder's, in name order
+    for (auto& [folder, list] : folderFiles) {
+        std::stable_sort(list.begin(), list.end(), [](const std::string& a, const std::string& b) {
+            const bool flatA = NativePlugins::pluginOf(a).empty(), flatB = NativePlugins::pluginOf(b).empty();
+            return flatA != flatB ? flatA : a < b;
+        });
     }
 
     // ios.deployment_target (validated by the settings: at least 15.0)

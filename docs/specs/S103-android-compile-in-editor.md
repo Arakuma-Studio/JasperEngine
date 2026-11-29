@@ -648,3 +648,10 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
     unpacked as `sdkmanager` lays it out, with the `package.xml` `sdkmanager` writes, into a temporary folder renamed
     into place, so `sdkmanager --list_installed` and AGP see it installed.
   - Platforms are pinned for API levels 34, 35 and 36. Another `targetSdk` is refused, naming them.
+- **(g) `native_plugins list` keeps its old per-class listing as `classes`** (R25). R25's `plugins[]` (the plugin folders and the
+  "project" plugin) takes the key that listed the bridge's classes, so those moved to `classes[]`, with the same entries.
+- **(h) The per-project values are stored as `nativePlugins: {<Name>: {<VALUE>: ...}}` and the Gradle plugins as
+  `android.gradlePlugins` in `project.yaml`** (R18, R21), the camelCase of the other stored keys; `native_plugins.<Name>.<VALUE>`
+  and `android.gradle_plugins` are their `set_project_settings` keys.
+- **(i) Gradle plugin config files are the top-level `*.json` files of an `android/` folder** (R7, R22), flat or in a plugin
+  folder, copied into the exported app module. plugin.yaml has no key that declares another file.

@@ -66,6 +66,24 @@ bool editor::parseBuildMethod(const std::string& name, BuildMethod& out) {
     return false;
 }
 
+const char* editor::engineLibraryModeName(EngineLibraryMode mode) {
+    switch (mode) {
+        case EngineLibraryMode::Prebuilt: return "prebuilt";
+        case EngineLibraryMode::Local: return "local";
+        default: return "auto";
+    }
+}
+
+bool editor::parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out) {
+    for (EngineLibraryMode mode : {EngineLibraryMode::Auto, EngineLibraryMode::Prebuilt, EngineLibraryMode::Local}) {
+        if (name == engineLibraryModeName(mode)) {
+            out = mode;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* editor::androidFormatName(AndroidFormat format) {
     switch (format) {
         case AndroidFormat::Aab: return "aab";

@@ -7,6 +7,7 @@
 #include "Exporter.h"
 #include "ScenesWindow.h"
 #include "BuildProfilesPane.h"
+#include "export/EngineLibrary.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"
 #include "publish/Publishing.h"
@@ -178,6 +179,29 @@ namespace jasperengine::editor {
         std::unique_ptr<RuntimeDownload> m_download;
         void startRuntimeDownload(const std::string& id);
         void drawRuntimeDownload();
+
+        // S102 R11, R21: a compiled build's Engine Library row, and its one fix at a time off the UI
+        // thread (the download, a pinned toolchain's install, Update or Install Visual Studio, the
+        // Command Line Tools)
+        EngineLibrarySelection m_engineLibrary;
+        bool m_engineLibraryShown = false;
+        bool m_engineLibraryInstallStarted = false;
+        struct EngineLibraryTask {
+            std::thread thread;
+            std::atomic<bool> running{false};
+            std::atomic<bool> cancel{false};
+            std::atomic<uint64_t> done{0};
+            std::atomic<uint64_t> total{0};
+            bool cancellable = true;
+            std::string label;
+            std::mutex mutex;
+            std::string message;
+            bool failed = false;
+        };
+        std::unique_ptr<EngineLibraryTask> m_engineLibraryTask;
+        void drawEngineLibraryRow();
+        void startEngineLibraryTask(const std::string& label, bool cancellable, std::function<bool(EngineLibraryTask&, std::string&)> work);
+        void setEngineLibraryMode(const char* mode);
         void finishBackgroundWork();
 
         // ---- Build And Run on a device (docs/specs/build-and-run-on-device.md R18) ----

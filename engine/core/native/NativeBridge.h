@@ -195,6 +195,11 @@ namespace jasperengine {
         // editor's Play): a Lua mock answering for a plugin of setPlatformOnlyPlugins logs one
         // warning per plugin, since it stands in for an SDK the platform does not have
         static void setMockWarnings(bool on);
+        // The editor's Play: Lua mocks of the drop-in plugin folders (plugin -> absolute path of
+        // plugins/native/<Name>/mocks/<plugin>.lua), loaded as a native_mocks/<plugin>.lua is when
+        // the Lua folder has none of that name
+        static void setMockFiles(std::map<std::string, std::string> files);
+        static std::string mockFile(const std::string& plugin);
 
         // Engine::runFrame, every frame (paused too), the main thread: pause requests and
         // timeouts

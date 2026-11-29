@@ -62,6 +62,7 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct EngineLibraryRequest;
 
     struct ExportConfig {
         ExportMode mode = ExportMode::SourceCode;
@@ -127,6 +128,10 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
+        // S102: what a compiled build links (Auto: the project's build.engineLibrary), and where a
+        // development editor's local archives are (--engine-libs-dir; else JASPER_ENGINE_LIBS_DIR)
+        EngineLibraryMode engineLibrary = EngineLibraryMode::Auto;
+        fs::path engineLibsDir;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -189,6 +194,12 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // S102 R12, R15: a compiled build's engine library: "prebuilt" or "local" ("" none compiled),
+        // the archive's id, why it is not the prebuilt one, and what an agent runs next (a block's fix)
+        std::string engineLibrary;
+        std::string engineLibraryId;
+        std::vector<std::string> engineLibraryReasons;
+        std::string engineLibraryNext;
     };
 
     struct ExportProgress {
@@ -222,6 +233,8 @@ namespace jasperengine::editor {
 
     struct ExporterTestAccess;
 
+    namespace NativePluginMerge { struct Effective; }
+
     class Exporter {
         friend struct ExporterTestAccess;
 
@@ -242,6 +255,13 @@ namespace jasperengine::editor {
         std::vector<uint32_t> profileListedScenes;
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
+        bool prepareBuildProfileSettings();
+        // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
+        // the main thread): what the plugin folders contribute, their Gradle modules and config files
+        std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
+        bool prepareNativePlugins();
+        // the platform whose native-plugin errors fail this build ("all" for Export as project)
+        std::string nativePluginsPlatform() const;
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
@@ -333,6 +353,8 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
+        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
         // the staging directory the build is written to, and its content root inside it
         fs::path stagingDir;
@@ -478,8 +500,22 @@ namespace jasperengine::editor {
         // service worker, and the page's choice between the two
         bool collectWebThreadsArtifacts();
 
-        // the build tree configureBuild and runBuild work in ("build", or "build-threads")
+        // the build tree configureBuild and runBuild work in ("build", or "build-threads"), with
+        // "-prebuilt" when it links a prebuilt engine library: the engine's own objects stay in the other
         std::string buildDirName = "build";
+        fs::path buildTreeDir() const { return config.targetDir / (buildDirName + (prebuiltEngine ? "-prebuilt" : "")); }
+        // S102: a compiled build's engine library (selectEngineLibrary): linked from prebuiltEngineDir,
+        // with its variant's modules (kept by a fallback: the tree was generated with them); a configure
+        // that refuses its fingerprint falls back (R7)
+        bool prebuiltEngine = false;
+        fs::path prebuiltEngineDir;
+        std::vector<std::string> prebuiltModules;
+        bool selectEngineLibrary();
+        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
+        void fallBackFromPrebuiltEngine(const std::string& reason);
+        // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
+        // Preferences chose a compiler; none before engine/cmake/JasperLinuxClang.cmake exists
+        std::vector<std::string> linuxToolchainArgs() const;
         // CMake options of that tree beyond the export's
         std::string extraCMakeArgs;
         bool collectSourceResourcePack();
@@ -721,6 +757,9 @@ namespace jasperengine::editor {
         static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
+        // S102: what a compiled build of `project` for that target would ask of the engine libraries,
+        // before its scenes are read (the modules Project Settings allow: a C++-script game's)
+        static EngineLibraryRequest engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development);
         bool exportProject(Project* project, const ExportConfig& config);
         bool generateShaders(const ExportConfig& config);
         void cancelExport();
@@ -757,6 +796,9 @@ namespace jasperengine::editor {
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
+        // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdMob/ads.js",
+        // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones
+        static std::vector<std::string> webNativeFolderFiles(const fs::path& nativeRoot);
         static std::string webNativeScripts(const std::vector<std::string>& scriptUrls, const std::vector<std::string>& files);
         // What emcmake.py adds to a CMake configure: the Emscripten toolchain file, node as the
         // cross-compiling emulator, and on Windows a generator (emscriptenWindowsGeneratorArgs).
