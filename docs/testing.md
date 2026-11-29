@@ -1414,6 +1414,29 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   and macOS lanes): its working set lacks what it had not reached. A lane that
   gives its entry up has its prefix in the `caches` job's second list, so its last entry goes at
   once instead of holding the budget for 7 days.
+- **ccache on a Namespace volume**: the caps above fit GitHub's budget; a lane's cache volume shares
+  none, so it takes `volume-max-size` instead: its whole build's working set at zstd level 1 (a cold
+  build's, or the largest seen) and half again, never below `max-size` (`tools/ci/test_plan_lanes.py`
+  `Namespace`). Working sets of main's runs of 2026-11-28 (46169358098 to 46199605386), in decimal GB,
+  with the hits of a run on unchanged sources after the old cap's cut and after an uncut commit:
+
+  | Cache | Compiles | Working set | Cap | Volume cap | Hits after a cut, uncut |
+  |---|---|---|---|---|---|
+  | linux | 5,617 | 0.95 (never cut) | 0.95G | 1.6G | 99-100 % |
+  | unit-core | 2,704 | 0.43 (cut) | 0.4G | 0.7G | 81 %, 100 % |
+  | unit-editor | 4,166 | 0.89 (cut) | 0.85G | 1.4G | 64 %, 99 % |
+  | asan-core | 2,713 | 0.86 (cold, cut) | 0.8G | 1.3G | |
+  | asan-editor | 4,166 | 1.83 (cold) | 2.2G | 2.8G | |
+  | htmlui | 2,305 | 0.87 (cut) | 0.85G | 1.4G | 83 %, 100 % |
+  | smoke | 6,351 | 2.25 (cut) | 0.5G | 3.5G | 17-20 %, 99.8 % |
+  | web | 1,976 | 0.27 (cold) | 0.3G | 0.45G | 99.9 % |
+  | Android | 2,102 | 0.22 | 0.3G | 0.4G | 99.9 % |
+  | macOS | 7,815 | 0.88 (never cut) | 0.9G | 1.4G | 99.4-99.6 % |
+
+  A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
+  build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
+  (smoke's) and that come to 12.4 of its 20 GB. An advisory run on `main` commits its lane's volume too,
+  trimmed to its working set but not cut (it saves nothing), and the commit that ends last wins.
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
 ### Plan inputs
@@ -1773,7 +1796,8 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   (`nscloud-cache-allow-commit-from-main`): the push to `main` and the advisory run write it, pull
   requests and the queue read it, as with the Actions cache. ccache lives there (`ccache-restore`: Linux
   binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS points `CCACHE_DIR`
-  into it), and `ccache-save` trims it and cuts it to the lane's cap as before, uploading nothing. The
+  into it), and `ccache-save` trims it and cuts it to the lane's volume cap (`volume-max-size`, "ccache in
+  CI"), uploading nothing. The
   Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s holds the
   Gradle caches. The second editor unit part commits nothing: the first one trims both parts' objects.
   Windows (Namespace's docs name no cache volume there), `ios` (the nightly's Xcode cache entry) and
