@@ -725,6 +725,23 @@ uint64_t ShaderPool::getVertexColorViewMask(){
     return shaderPropertyBit(56) | shaderPropertyBit(57) | shaderPropertyBit(58) | shaderPropertyBit(59);
 }
 
+// MESH 60-62, after V1's 59 (S104 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
+uint64_t ShaderPool::getBakedLightingProperty(BakedLighting field){
+    return (uint64_t)((int)field & 3) << 60;
+}
+
+ShaderPool::BakedLighting ShaderPool::getBakedLighting(uint64_t properties){
+    return (BakedLighting)((properties >> 60) & 3);
+}
+
+uint64_t ShaderPool::getLightPatternsProperty(){
+    return shaderPropertyBit(62);
+}
+
+uint64_t ShaderPool::getBakedLightingMask(){
+    return shaderPropertyBit(60) | shaderPropertyBit(61) | shaderPropertyBit(62);
+}
+
 uint64_t ShaderPool::getWaterExclusionProperty(){
     return shaderPropertyBit(42);
 }
@@ -975,6 +992,10 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 57: return shortName ? "Vcs" : "Vertex Color View Channel";
             case 58: return shortName ? "Vk1" : "Vertex Color View Channel Bit 1";
             case 59: return shortName ? "Vk2" : "Vertex Color View Channel Bit 2";
+            // S104 R57 (getBakedLightingProperty): the baked lighting field, then light patterns
+            case 60: return shortName ? "Bk1" : "Baked Lighting Bit 1";
+            case 61: return shortName ? "Bk2" : "Baked Lighting Bit 2";
+            case 62: return shortName ? "Lpt" : "Light Patterns";
         }
     } else if (shaderType == ShaderType::DEPTH) {
         switch (bit) {
@@ -1455,8 +1476,10 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
     // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
-    // reads the same block)
-    static const int meshBits[] = {55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
+    // reads the same block. S104's baked lighting first of all: its texture and its members of the
+    // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
+    // 'Bk1' before 'Bk2', so the masks go after the bounce light)
+    static const int meshBits[] = {62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     static const int depthBits[] = {7, 0};                               // Ams Tex
     static const int gbufferBits[] = {16, 17, 8, 0};                     // Occ Uv2 Mrt Bct
 

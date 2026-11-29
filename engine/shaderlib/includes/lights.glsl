@@ -44,6 +44,10 @@
 // scene order; pixelLightCount() is the tile's count. The vertex stage keeps the object's own
 // vertex lights. A shader written against the functions above needs no change.
 //
+// Baked lighting (S104, BAKED_LIGHTING_MASKS: includes/baked_lighting.glsl): on a baked receiver
+// a Mixed light's shadow from static geometry comes from the scene's bake, through lightShadow with
+// USE_SHADOWS and through getLight without it.
+//
 // Capsule and contact shadows (USE_CAPSULE_SHADOWS, USE_CONTACT_SHADOWS, with USE_SHADOWS):
 // lightShadow includes the occlusion of the lights that take them (includes/light_occlusion.glsl).
 //
@@ -118,6 +122,16 @@ uniform u_vs_objectLights {
     #endif
 #endif
 
+// S104's baked receivers (BAKED_LIGHTING_MASKS: includes/baked_lighting.glsl): three members at the
+// end of whichever form the fragment block takes, and in the block form a vector a pixel light
+// (bakedLights); the records and the Tiled forms read those from rows of their textures instead
+#if defined(LIGHTS_FS) && defined(USE_PUNCTUAL) && defined(BAKED_LIGHTING_MASKS)
+    #define LIGHTS_BAKED
+    #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams;
+#else
+    #define LIGHT_DATA_BAKED
+#endif
+
 #if defined(LIGHTS_FS) && !defined(LIGHTS_FS_DECLARED) && defined(USE_TILED_LIGHTS)
 // Light Mode Tiled: the fragment stage's pixel lights are its screen tile's (includes/tiled_lights.glsl)
 #define LIGHTS_FS_DECLARED
@@ -142,6 +156,7 @@ uniform u_fs_objectLights {
     // per pixel light, two a vector (xy, zw): its scene light (the record), its spot_shadow.w
     vec4 records[(LIGHT_CAPACITY + 1) / 2];
     LIGHT_DATA_TAIL
+    LIGHT_DATA_BAKED
 } objectLights;
 
 // a pixel light's two floats: x its scene light, y its packed shadow, mask tile and occlusion
@@ -163,6 +178,10 @@ uniform u_fs_objectLights {
     vec4 shG;
     vec4 shB;
     vec4 spot_shadow[LIGHT_CAPACITY];
+    LIGHT_DATA_BAKED
+    #ifdef LIGHTS_BAKED
+        vec4 bakedLights[LIGHT_CAPACITY];
+    #endif
 } objectLights;
 #endif
 
@@ -380,6 +399,10 @@ vec3 getLightVector(Light light, vec3 worldPosition){
     return -light.direction;
 }
 
+#ifdef LIGHTS_BAKED
+    #include "includes/baked_lighting.glsl"
+#endif
+
 LightSample getLight(int index, vec3 worldPosition){
     Light light = getLightData(index);
     vec3 pointToLight = getLightVector(light, worldPosition);
@@ -390,6 +413,10 @@ LightSample getLight(int index, vec3 worldPosition){
         lightSample.attenuation = getLightAttenuation(light, pointToLight, index);
     #else
         lightSample.attenuation = getLightConeAttenuation(light, pointToLight);
+    #endif
+    // S104 R33: a Mixed light's baked term, which lightShadow applies where there is one (USE_SHADOWS)
+    #if defined(LIGHTS_BAKED) && !defined(USE_SHADOWS)
+        lightSample.attenuation *= lightBakedShadow(index);
     #endif
     lightSample.radiance = lightSample.attenuation * light.intensity * light.color;
     lightSample.index = index;
@@ -469,23 +496,35 @@ vec3 vertexDiffuse(vec3 worldPosition, vec3 worldNormal){
 #if defined(LIGHTS_FS_DECLARED) && defined(USE_SHADOWS)
 // the shadow map's term: 1 = lit, 0 = in shadow; a pixel light without a shadow map is always lit.
 // dpdx and dpdy are the receiver plane's derivatives (dFdx/dFdy of worldPosition), taken in
-// uniform control flow
+// uniform control flow. On a baked receiver (S104 R33) a Mixed light's term is the minimum of its
+// baked term and its shadow map's, the baked term alone without a shadow map
 float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
     Light light = getLightData(index);
     if (!light.shadows){
+    #ifdef LIGHTS_BAKED
+        return lightBakedShadow(index);
+    #else
         return 1.0;
+    #endif
     }
 
     vec3 towardsLight = normalize(getLightVector(light, worldPosition));
+    float shadowMap;
 #ifdef DIRECTIONAL_LIGHTS_ONLY
-    return shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+    shadowMap = shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
 #else
     if (light.type == LightType_Directional){
-        return shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+        shadowMap = shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
     }else if (light.type == LightType_Spot){
-        return shadowSpot(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+        shadowMap = shadowSpot(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+    }else{
+        shadowMap = shadowPoint(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
     }
-    return shadowPoint(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+#endif
+#ifdef LIGHTS_BAKED
+    return min(lightBakedShadow(index), shadowMap);
+#else
+    return shadowMap;
 #endif
 }
 

@@ -1187,7 +1187,8 @@ void setSceneCameraTool(const CallPtr& call) {
             if (it.key() == "draw_mode") {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
-                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw or vertex_color.");
+                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
+                               "lightmap_texel_density or baked_bounce.");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {

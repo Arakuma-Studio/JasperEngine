@@ -78,6 +78,7 @@ namespace jasperengine::pixelart{
 namespace jasperengine{
 
 	struct FoliageViewList;
+	class BakedLightingRuntime;
 	// V1: what painted meshes bind (subsystem/VertexColorRenderer.h)
 	class VertexColorRenderer;
 	// S52 (component/SpriteBatchComponent.h)
@@ -679,6 +680,9 @@ namespace jasperengine{
 		// the shader is the engine's Lit (empty, or a builtin:lit reference; not a fork or a
 		// library shader): the one 'Dlo' applies to
 		bool builtinLit = true;
+		// S104: a baked receiver submesh (BakedLightingRuntime::isReceiver): the field of MESH bits
+		// 60-61 it asks for (ShaderPool::BakedLighting: 0 none, 2 masks, 3 masks and bounce)
+		uint8_t bakedLighting = 0;
 		// mesh
 		bool receiveLights = true;
 		bool receiveIBL = true;
@@ -2036,6 +2040,10 @@ namespace jasperengine{
 			int profileBits = 0;
 			LightShading shading = LightShading::BOTH;
 			bool active = false;      // enabled, on an active entity, giving light
+			// S104: its Mode (a change picks again), and while it samples the scene's bake its first
+			// per-light vector (packBakedLight; zero otherwise)
+			LightBakeMode bakeMode = LightBakeMode::REALTIME;
+			Vector4 baked;
 
 			bool operator==(const SceneLight& other) const;
 		};
@@ -2082,7 +2090,8 @@ namespace jasperengine{
 		object_light_records_t lightRecordsBlock;
 		// a lights' block with the records form's tail, and where the frame's capsules and 2D
 		// lights start among the records (after the scene lights)
-		Vector4 lightBlockScratch[24];
+		// (the block form with a baked receiver's members and vectors: 4 + 4 C + 3 + C at C 16)
+		Vector4 lightBlockScratch[4 + 5 * MAX_LIGHTS_PER_OBJECT + 3];
 		int lightDataCapsuleBase = 0;
 		int lightData2DBase = 0;
 		TextureRender lightRecords;
@@ -2098,6 +2107,20 @@ namespace jasperengine{
 		static constexpr uint8_t LIGHT_RECORDS_LIGHTS = 1;
 		static constexpr uint8_t LIGHT_RECORDS_CAPSULES = 2;
 		static constexpr uint8_t LIGHT_RECORDS_2D = 4;
+		static constexpr uint8_t LIGHT_RECORDS_BAKED = 8;
+		// S104: where the frame's baked per-light rows start among the records (-1: none this frame)
+		int lightDataBakedBase = -1;
+		Entity bakedViewLight = NULL_ENTITY;
+		// S104 (RenderSystemBakedLighting.cpp): the scene's bake as the renderer holds it: its array
+		// texture, the data and state revisions it follows, whether some light samples it this
+		// frame (its per-light rows are written then), and the materials whose variant left it out
+		TextureRender bakedLightingTexture;
+		uint64_t bakedLightingDataRevision = 0;
+		uint64_t bakedLightingStateRevision = 0;
+		bool bakedLightRows = false;
+		std::map<std::pair<Entity, unsigned int>, std::string> bakedLightingFallbacks;
+		// (meshes may load on the scene loading thread)
+		mutable std::mutex bakedLightingFallbacksMutex;
 		light_occlusion_t lightOcclusionBlock;
 		LightingFeatureState lighting;
 		// the camera pass being drawn: its contact mask (null: white), whether it draws OIT
@@ -2654,7 +2677,7 @@ namespace jasperengine{
 		// the object's lights of a variant into its blocks (the Tiled form for 'Til')
 		void applyObjectLights(ObjectRender& render, int slotVS, unsigned int sizeVS, int slotFS, unsigned int sizeFS,
 		                       std::pair<int, int> slotLightRecords, const LightDataTail& tail, const MeshComponent& mesh,
-		                       uint64_t properties, uint32_t& builtLightBits);
+		                       uint64_t properties, uint32_t& builtLightBits, Entity entity = NULL_ENTITY, unsigned int submesh = 0);
 		// the records form's tail of a variant's lights' block (includes/lights.glsl LIGHT_DATA_TAIL)
 		static LightDataTail resolveLightDataTail(ShaderData& shaderData);
 	public:
@@ -2664,6 +2687,33 @@ namespace jasperengine{
 	private:
 		// its values for a draw of the mesh in the pass being drawn, into the block's bytes
 		void writeLightDataTail(const LightDataTail& tail, const MeshComponent& mesh, uint64_t properties, unsigned char* block, size_t size) const;
+
+		//-----S104 baked lighting (RenderSystemBakedLighting.cpp)-----
+		// once a frame after the scene lights: the bake's texture and variants on a new bake, R35's
+		// guards for what changed, each light's per-light vector; nothing without baked data
+		void updateBakedLighting(bool& restructured);
+		void releaseBakedLighting();
+		// the variant field a submesh asks for (SubmeshShaderInputs::bakedLighting)
+		uint8_t bakedLightingInput(Entity entity, unsigned int submesh) const;
+		// a baked receiver variant's members of its lights' block for a draw (the placement, the
+		// layers, the per-light vectors and the Draw Mode view)
+		void writeBakedLightingTail(const LightDataTail& tail, Entity entity, unsigned int submesh, const MeshComponent& mesh,
+		                            uint64_t properties, bool records, unsigned char* block, size_t size) const;
+		void applyBakedLighting(Submesh& submesh, ObjectRender& render);
+	public:
+		// S104 R56: the first per-light vector of a light that samples the bake (zero for every other
+		// light, which then draws as a Realtime light: R13)
+		static Vector4 packBakedLight(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light);
+		// R55: the submeshes whose variant was built without the baked lighting (past the bind
+		// limits), with their material's name, for the variant_without_baked_lighting finding
+		struct BakedLightingFallback {
+			Entity entity = NULL_ENTITY;
+			unsigned int submesh = 0;
+			std::string material;
+		};
+		std::vector<BakedLightingFallback> getBakedLightingFallbacks() const;
+		TextureRender& getBakedLightingTexture() { return bakedLightingTexture; }
+	private:
 		// the records form's block (includes/lights.glsl, LIGHTS_FS_RECORDS): the object's pixel
 		// lights as rows of u_lightRecords
 		void buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block) const;
@@ -4090,6 +4140,9 @@ namespace jasperengine{
 		// the Draw Mode of the frame's view (the Scene view in Edit mode; editor only), and the
 		// channel of its Vertex Color mode
 		void setDrawMode(ViewDrawMode drawMode, ViewVertexColorChannel vertexColorChannel = ViewVertexColorChannel::RGB);
+		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S104 R69;
+		// NULL_ENTITY: every light's)
+		void setBakedViewLight(Entity light){ bakedViewLight = light; }
 		// a mesh drawn in the Vertex Color Draw Mode waits for its view variant (drawn shaded meanwhile)
 		bool isVertexColorViewPending() const;
 		// the scene's Vertex Colors components on their meshes (V1 R11-R16), made on first use;

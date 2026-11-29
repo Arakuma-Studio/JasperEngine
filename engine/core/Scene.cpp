@@ -42,6 +42,7 @@
 #endif
 #include "subsystem/TilemapSystem.h"
 #include "picking/SceneBvh.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/SplineSystem.h"
 #if JASPERENGINE_VOXEL
@@ -1373,6 +1374,13 @@ void Scene::load(){
             pair.second->load();
         }
     }
+}
+
+BakedLightingRuntime& Scene::getBakedLighting(){
+    if (!bakedLighting){
+        bakedLighting = std::make_unique<BakedLightingRuntime>(this);
+    }
+    return *bakedLighting;
 }
 
 SceneBvh& Scene::getPickBvh(){
