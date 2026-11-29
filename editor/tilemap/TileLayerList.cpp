@@ -8,6 +8,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "component/GridComponent.h"
+#include "component/ObjectLayerComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "sceneview/SceneViewVisibility.h"
@@ -27,6 +28,10 @@ void forEachLayer(Scene* scene, const std::function<void(Entity, TileLayerKind)>
     if (!scene) return;
     auto layers = scene->getComponentArray<TilemapLayerComponent>();
     for (size_t i = 0; i < layers->size(); i++) visit(layers->getEntity(i), TileLayerKind::Tiles);
+    // after the tile layers: with no Order in Layer of their own, an Object Layer's row sits above
+    // the tile layers of its order
+    auto objects = scene->getComponentArray<ObjectLayerComponent>();
+    for (size_t i = 0; i < objects->size(); i++) visit(objects->getEntity(i), TileLayerKind::Objects);
 }
 
 bool layerKindOf(Scene* scene, Entity entity, TileLayerKind& kind) {
@@ -43,6 +48,7 @@ bool layerKindOf(Scene* scene, Entity entity, TileLayerKind& kind) {
 const char* kindIcon(TileLayerKind kind) {
     switch (kind) {
         case TileLayerKind::Tiles: return ICON_FA_TABLE_CELLS;
+        case TileLayerKind::Objects: return ICON_FA_CUBES;
     }
     return ICON_FA_TABLE_CELLS;
 }
@@ -50,6 +56,7 @@ const char* kindIcon(TileLayerKind kind) {
 const char* kindName(TileLayerKind kind) {
     switch (kind) {
         case TileLayerKind::Tiles: return "Tile layer";
+        case TileLayerKind::Objects: return "Object Layer";
     }
     return "Tile layer";
 }

@@ -53,10 +53,12 @@ with no terrain yet.
 | `stamp` | `name` (a stamp of the tileset), `at`, `keep_terrain` | stamps its cells at `at` |
 | `add_layer` | `name`, `tileset`, `dual_grid` | adds a layer (next Order in Layer); later ops reach it with `layer` |
 | `convert` | none, first and alone on a Free Tilemap | Grid + layer on the same GameObject; `preview` only checks it |
+| `place` | `grid` + `legend` (char -> prefab path or `{prefab, name, values}`) and `at`, or `prefab`, `name`, `values`, `at`; `layer` | prefab instances on an Object Layer at cells ([Objects](#objects-the-place-op)) |
 
 Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unknown_tile`, `unknown_terrain`,
 `unknown_layer`, `layout_mismatch`, `not_grid_aligned` (convert), `tileset_missing`, `locked_linked`,
-`region_too_large` (over 1,000,000 cells), `parse` (import), `invalid_peering` and `unknown_property` (tilesets).
+`region_too_large` (over 1,000,000 cells), `parse` (import), `invalid_peering` and `unknown_property` (tilesets);
+`place` adds `not_object_layer`, `unknown_prefab`, `unknown_property`, `unresolved_reference` and `limit_reached`.
 
 ## get_tilemap
 
@@ -65,9 +67,42 @@ entity, tileset, sorting, cells, used rect) and, for the chosen `layer` and `reg
 used rect), `grid` (ASCII as in edit_tilemap; `max_cells` caps the lines, `lines_omitted` says so). Options:
 
 - `include_terrain`: `terrain` (a second ASCII grid of terrain names, `.` is none).
-- `include_tiles`: `cells` as `[x, y, tile, flags]`, up to `limit`.
+- `include_tiles`: `cells` as `[x, y, tile, flags]`, up to `limit`, and the Grid's `objects` (`entity`, `name`,
+  `prefab`, `layer`, `cell`, `values`: the script properties that differ from the prefab). A Grid with Object Layers
+  and no Tilemap Layer answers with its objects alone.
 - `missing_tiles`: `missing_tiles` as `[x, y, tile]`, cells whose id the tileset lacks, `missing_count`.
 - `image` with `scale` 1-8: a PNG composite of the region with no GPU (the same arguments give the same bytes).
+
+## Objects: the place op
+
+Gameplay objects are prefab instances under an **Object Layer**, a child of the Grid. Place them with the `place` op
+at cells, never at world positions you compute: the op snaps each one to its cell (Cell Center unless the layer or the
+prefab says Cell Bottom, Cell Corner or None) on every layout.
+
+```json
+{"tool": "edit_tilemap", "entity": "Cave 1", "ops": [
+  {"op": "place", "layer": "Objects", "at": [0, 0],
+   "legend": {"P": "prefabs/player.prefab",
+              "S": {"prefab": "prefabs/switch.prefab", "name": "Switch B", "values": {"door": "Door A", "patrol": {"cells": [[3, 1], [6, 1]]}}},
+              "D": {"prefab": "prefabs/door.prefab", "name": "Door A"}},
+   "grid": ["......S.....", ".P........D."]}]}
+```
+
+- `grid` and `legend` read as paint's (top line first, `.` and space empty, the bottom line at `at`); or one `prefab`
+  at the cell `at`, with `name` and `values`. A legend entry with a `name` is one object.
+- `layer` names the Object Layer; it is made on first use. Default: the Grid's first Object Layer, else "Objects".
+- `values` are script properties as `set_properties` takes them, each one a per-property override of the instance. On
+  a GameObject reference property, a string is the `name` of an object placed in the same call (any op of it) or
+  the path of a GameObject of the scene: place a switch and its door in one call and name the door; do not place,
+  read ids and set them after. `{"cell": [x, y]}` on a vec2 / vec3 property and `{"cells": [[x, y], ...]}` on a list
+  of them become positions relative to the object (the cell's centre minus the object's position).
+- A reference that resolves to nothing fails the call (`unresolved_reference`) and nothing is written, tiles included.
+- A prefab's `placement` block (written by the Tile Palette's Objects tab) adds rules: `maxPerLevel` instances per
+  Level (per scene without one); past it `limit` Move Existing moves the existing one to the new cell (`moved: true`),
+  Prevent fails `limit_reached`. `chain` names a reference property: each new instance of the prefab is set on it of
+  the one placed before it in the call, in reading order.
+- The result lists `objects`: `entity`, `name`, `prefab`, `cell`, `layer`, `moved`. `get_tilemap include_tiles` reads
+  them back with their `values`.
 
 ## Tilesets: edit_tileset
 

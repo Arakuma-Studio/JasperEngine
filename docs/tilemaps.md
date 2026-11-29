@@ -107,6 +107,45 @@ print(layer.cellCount, grid.cellSize, grid.layout)
 
 Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
 
+## Objects
+
+Gameplay objects (the player, coins, doors, switches) are ordinary prefab instances placed on a
+Grid's cells. They live under an **Object Layer**, a child of the Grid: GameObject > 2D Object >
+Object Layer, or **+ Object Layer** in the Tile Palette's layers list. Its Snap says where an object
+stands in its cell: Cell Center (default), Cell Bottom (the middle of the cell's bottom edge, for a
+character standing on a tile), Cell Corner (the cell's anchor) or None (where it was dropped). It
+works the same on rectangle, isometric and hexagon Grids.
+
+Make the Object Layer the active layer (its row in the Tile Palette, or select it in the Hierarchy)
+and the palette shows the **Objects** tab: the prefabs that have a placement block, with a filter
+box, their thumbnails and colours. Drag a prefab from the Project window into the tab to give it a
+block. With a prefab chosen:
+
+- Paint: a click places an instance in the cell under the pointer, and the same press drags it to
+  another cell. A press on a placed object drags it; Ctrl+drag duplicates it.
+- Shift+drag, the Eraser or a right-button drag erase the objects whose cell the drag crosses.
+- The Picker, or Alt+click on any layer, picks an object's prefab (Alt+click also makes its layer
+  the active one).
+- A locked layer refuses all of them. Each gesture is one undo step.
+- A prefab dragged from the Project window into the Scene view while an Object Layer is active (or
+  a Grid with one is selected) snaps the same way and goes under the layer.
+
+The block's settings, under the list (each change is one undo step):
+
+- **Color**: the object's frame in the Scene view when it draws nothing (no sprite or mesh).
+- **Snap**: overrides the layer's.
+- **Max Per Level** and **Limit**: how many instances one Level may hold (the scene, without a
+  Level; 0 is no limit), and what placing one more does: Move Existing moves the one there is to
+  the new cell, Prevent refuses.
+- **Chain**: a GameObject reference property of the prefab's scripts. While you place instances,
+  each new one is set on that property of the one placed before it (a patrol route, a chain of
+  platforms).
+
+The block is stored in the prefab file, for the editor only; a Prefab Variant without one uses its
+base's. Script values you give a placed object are overrides of that object only: its other
+properties keep following the prefab. Nothing here adds a component to your game: a placed object
+is a prefab instance like any other, so Lua sees it as one.
+
 ## Levels and Level Worlds
 
 A **Level** is a GameObject that is one room of a game: a rectangle of the world with its content
