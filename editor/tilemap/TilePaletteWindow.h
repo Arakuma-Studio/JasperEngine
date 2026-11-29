@@ -71,6 +71,7 @@ namespace jasperengine::editor::tilemap {
         void drawToolbar();
         void drawActiveTilemap();
         void drawLayers();
+        void drawBody();
         void drawTiles(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawTerrains(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawRandom(const std::shared_ptr<const TilesetRuntime>& tileset);

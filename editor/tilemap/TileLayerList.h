@@ -6,8 +6,9 @@
 // the Hierarchy's visibility and pick lock; the drag that reorders them; the Alt+click choice of the
 // topmost layer with something under the pointer; the selection that takes the tool keys.
 //
-// A new kind of layer (S104's values, rules and objects) is one more TileLayerKind, answered by
-// layerKindOf and drawn by kindIcon and kindName; gridLayerRows, the pick and the key gate follow.
+// A new kind of layer (S104's values, rules and objects) is one more TileLayerKind, found and told
+// apart in forEachLayer alone, and named by kindIcon and kindName; the rows, the pick and the key
+// gate follow.
 
 #pragma once
 
@@ -16,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -34,6 +36,9 @@ namespace jasperengine::editor::tilemap {
 
     enum class TileLayerKind { Tiles };
 
+    // every GameObject of the scene the layers list shows, with its kind, in the order the scene
+    // stores their components
+    void forEachLayer(Scene* scene, const std::function<void(Entity, TileLayerKind)>& visit);
     // false when `entity` is no layer of the list
     bool layerKindOf(Scene* scene, Entity entity, TileLayerKind& kind);
     const char* kindIcon(TileLayerKind kind);

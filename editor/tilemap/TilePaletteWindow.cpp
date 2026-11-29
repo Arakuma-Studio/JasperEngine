@@ -675,6 +675,42 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
     return true;
 }
 
+// the active layer's tabs (the tile tabs: S104 R96 gives each layer kind its own, chosen here)
+void TilePaletteWindow::drawBody() {
+    TilemapTools& tools = TilemapTools::get();
+    const TileLayerContext context = tools.resolve();
+    if (!context.layer) {
+        ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+    } else if (!context.tileset) {
+        // a set path that does not load says why, rather than "no Tileset"
+        const std::string& path = context.layer->tileset.path;
+        if (path.empty()) ImGui::TextDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
+        else ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TilesetPool::lastError(path).c_str());
+    } else {
+        if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
+        if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+        if (ImGui::BeginTabBar("##TilePaletteTabs")) {
+            if (ImGui::BeginTabItem("Tiles")) {
+                drawTiles(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Terrains")) {
+                drawTerrains(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Random")) {
+                drawRandom(context.tileset);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Stamps")) {
+                drawStamps(context.tileset);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    }
+}
+
 void TilePaletteWindow::show() {
     TilePageTextures::get().beginFrame();
     if (!windowOpen) {
@@ -703,38 +739,7 @@ void TilePaletteWindow::show() {
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("##TilePaletteBody", ImVec2(0.0f, 0.0f));
-        TilemapTools& tools = TilemapTools::get();
-        const TileLayerContext context = tools.resolve();
-        if (!context.layer) {
-            ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
-        } else if (!context.tileset) {
-            // a set path that does not load says why, rather than "no Tileset"
-            const std::string& path = context.layer->tileset.path;
-            if (path.empty()) ImGui::TextDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
-            else ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TilesetPool::lastError(path).c_str());
-        } else {
-            if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
-            if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
-            if (ImGui::BeginTabBar("##TilePaletteTabs")) {
-                if (ImGui::BeginTabItem("Tiles")) {
-                    drawTiles(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Terrains")) {
-                    drawTerrains(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Random")) {
-                    drawRandom(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Stamps")) {
-                    drawStamps(context.tileset);
-                    ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
-            }
-        }
+        drawBody();
         ImGui::EndChild();
     } else {
         focused = false;

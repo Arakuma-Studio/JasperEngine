@@ -23,13 +23,21 @@ using namespace jasperengine::editor;
 
 namespace jasperengine::editor::tilemap {
 
+void forEachLayer(Scene* scene, const std::function<void(Entity, TileLayerKind)>& visit) {
+    if (!scene) return;
+    auto layers = scene->getComponentArray<TilemapLayerComponent>();
+    for (size_t i = 0; i < layers->size(); i++) visit(layers->getEntity(i), TileLayerKind::Tiles);
+}
+
 bool layerKindOf(Scene* scene, Entity entity, TileLayerKind& kind) {
     if (!scene || !scene->isEntityCreated(entity)) return false;
-    if (scene->findComponent<TilemapLayerComponent>(entity)) {
-        kind = TileLayerKind::Tiles;
-        return true;
-    }
-    return false;
+    bool found = false;
+    forEachLayer(scene, [&](Entity layer, TileLayerKind layerKind) {
+        if (found || layer != entity) return;
+        kind = layerKind;
+        found = true;
+    });
+    return found;
 }
 
 const char* kindIcon(TileLayerKind kind) {
@@ -53,21 +61,18 @@ std::vector<TileLayerRow> gridLayerRows(const SceneProject& sceneProject, Entity
     auto system = scene->getSystem<TilemapSystem>();
     std::vector<TileLayerRow> stored;
     std::vector<int32_t> orders;
-    // every entity a kind answers for, in the order the scene stores the layer components
-    auto layers = scene->getComponentArray<TilemapLayerComponent>();
-    for (size_t i = 0; i < layers->size(); i++) {
-        const Entity entity = layers->getEntity(i);
-        if (!system || system->findGrid(entity) != grid) continue;
+    forEachLayer(scene, [&](Entity entity, TileLayerKind kind) {
+        if (!system || system->findGrid(entity) != grid) return;
         TileLayerRow row;
         row.entity = entity;
-        if (!layerKindOf(scene, entity, row.kind)) continue;
+        row.kind = kind;
         row.name = scene->getEntityName(entity);
         row.order = tilemapmesh::sortingOrder(scene, entity);
         row.hidden = sceneview::isHidden(sceneProject, entity);
         row.locked = sceneview::isPickLocked(sceneProject, entity);
         orders.push_back(row.order);
         stored.push_back(std::move(row));
-    }
+    });
     for (size_t index : topFirst(orders)) rows.push_back(std::move(stored[index]));
     return rows;
 }
