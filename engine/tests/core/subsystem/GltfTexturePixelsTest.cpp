@@ -221,12 +221,16 @@ TEST(GltfTexturePixels, ASamplerWithoutFiltersKeepsTheDefaultFilter){
         ASSERT_TRUE(meshSystem->loadGLTF(model.getEntity(), path, false, false, false));
         const std::vector<Texture> textures = baseColorsOfSubmeshes(scene);
         ASSERT_EQ(textures.size(), 2u);
-        const Texture& unset = textures[0];
-        const Texture& nearest = textures[1];
+        // (the submeshes need not keep the primitives' order) the filter-less sampler is the one
+        // that names a clamp: the wrap modes it names are kept
+        const bool firstUnset = textures[0].getWrapU() == TextureWrap::CLAMP_TO_EDGE;
+        const Texture& unset = textures[firstUnset ? 0 : 1];
+        const Texture& nearest = textures[firstUnset ? 1 : 0];
+        ASSERT_EQ(unset.getWrapU(), TextureWrap::CLAMP_TO_EDGE);
+        ASSERT_EQ(nearest.getWrapU(), TextureWrap::REPEAT);
         ASSERT_FALSE(unset.getId().empty());
         EXPECT_EQ(unset.getMinFilter(), defaultFilter);
         EXPECT_EQ(unset.getMagFilter(), defaultFilter);
-        EXPECT_EQ(unset.getWrapU(), TextureWrap::CLAMP_TO_EDGE) << "the wrap modes it names are kept";
         EXPECT_EQ(nearest.getMinFilter(), TextureFilter::NEAREST);
         EXPECT_EQ(nearest.getMagFilter(), TextureFilter::NEAREST);
     }
