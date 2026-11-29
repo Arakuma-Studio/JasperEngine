@@ -421,9 +421,13 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
               "While measuring: the ends snap to the nearest vertex");
     b.gesture("sceneView.flyThrough", "Fly Through (3D)", C::SceneView, "Right Mouse + W/A/S/D/Q/E",
               "Hold Shift to move faster");
-    b.gesture("sceneView.orbit", "Orbit (3D)", C::SceneView, "Alt+Left Drag", "Orbit around the view's pivot");
-    b.gesture("sceneView.pan", "Pan", C::SceneView, "Middle Drag (2D: also Space+Left Drag)", "Move the view");
-    b.gesture("sceneView.zoom", "Zoom", C::SceneView, "Mouse Wheel", "Zoom the view");
+    b.gesture("sceneView.orbit", "Orbit (3D)", C::SceneView, "Alt+Left Drag / Alt+Two-Finger Drag", "Orbit around the view's pivot");
+    b.gesture("sceneView.pan", "Pan", C::SceneView, "Middle Drag / Two-Finger Drag (2D: also Space+Left Drag)",
+              "Move the view (Preferences > Scene View > Two-Finger Drag: Zoom makes a two-finger drag zoom)");
+    b.gesture("sceneView.zoom", "Zoom", C::SceneView, "Mouse Wheel / Pinch / Ctrl+Two-Finger Drag", "Zoom the view");
+    b.gesture("sceneView.turn", "Turn Around the Pivot (3D)", C::SceneView, "Two-Finger Rotate", "Turn the view around its pivot");
+    b.gesture("sceneView.frameTap", "Frame Selected or All", C::SceneView, "Two-Finger Double Tap",
+              "Frame the selection, or everything without one (as F and Home)");
     b.gesture("sceneView.physicsDrop", "Drop (Physics)", C::SceneView, "Hold Space", "Drop the selection under gravity");
     b.gesture("sceneView.physicsSnap", "Snap onto Surfaces (Physics)", C::SceneView, "Shift+Left Drag",
               "Drag a selected object onto what is under the pointer");
@@ -626,7 +630,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("project.selectAll", "Select All Assets", C::Project, "Ctrl+A");
     b.add("project.delete", "Delete Assets", C::Project, "Delete", "Backspace");
     b.add("project.rename", "Rename Asset", C::Project, "F2");
-    b.gesture("project.resizeItems", "Resize Items", C::Project, "Ctrl+Mouse Wheel", "Change the icon size in 16 px steps");
+    b.gesture("project.resizeItems", "Resize Items", C::Project, "Ctrl+Mouse Wheel / Pinch", "Change the icon size in 16 px steps");
 
     // the Title Designer, focused (docs/specs/S82-title-designer.md §6.5): Unity's keys
     b.group = "Title Designer";

@@ -11,6 +11,7 @@
 #include "WglWorkerContext.h"
 #include "renderer/Renderer.h"
 #include "util/ImePreedit.h"
+#include "util/PointerGestures.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -37,6 +38,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cfloat>
 #include <cstdint>
@@ -414,6 +416,24 @@ void paintNativeLoading(HWND window, HDC deviceContext) {
     }
 }
 
+// A precision touchpad scrolls in deltas that are not whole notches (WHEEL_DELTA) where a wheel
+// moves a notch at a time; Windows sends its pinch as such a scroll with Ctrl. The views pan with a
+// precise scroll (widget/CanvasNavigation.h); ImGui still gets every scroll as its wheel. A gesture
+// that showed a partial notch stays precise while it goes on, though some of its deltas land on a
+// whole notch. (A free-spinning high-resolution wheel reads as a touchpad: Preferences > Scene View >
+// Two-Finger Drag = Zoom gives the old wheel meaning back.)
+void addTouchpadScroll(int delta, bool horizontal) {
+    static double lastPreciseSeconds = -1.0;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool partialNotch = delta % WHEEL_DELTA != 0;
+    if (!partialNotch && (lastPreciseSeconds < 0.0 || now - lastPreciseSeconds > editor::PointerGestures::gestureGap())) return;
+    lastPreciseSeconds = now;
+    // points of content movement: + up the wheel (forward) moves the content down, + right moves it left
+    const float points = static_cast<float>(delta) / WHEEL_DELTA * editor::PointerGestures::pointsPerNotch();
+    editor::PointerGestures::addPreciseScroll(horizontal ? -points : 0.0f, horizontal ? 0.0f : points,
+                                              editor::ScrollPhase::None, false, now);
+}
+
 LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (backend) {
         switch (message) {
@@ -512,9 +532,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     setNativePenPressure(-1.0f);
                 backend->redrawRequested = true;
                 break;
-            case WM_NCMOUSEMOVE:
             case WM_MOUSEWHEEL:
             case WM_MOUSEHWHEEL:
+                addTouchpadScroll(GET_WHEEL_DELTA_WPARAM(wParam), message == WM_MOUSEHWHEEL);
+                backend->redrawRequested = true;
+                break;
+            case WM_NCMOUSEMOVE:
             case WM_KEYDOWN:
             case WM_KEYUP:
             case WM_SYSKEYDOWN:

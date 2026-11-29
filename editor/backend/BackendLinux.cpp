@@ -12,6 +12,7 @@
 #include "X11Pen.h"
 #include "GlxWorkerContext.h"
 #include "renderer/Renderer.h"
+#include "util/PointerGestures.h"
 
 #include "Engine.h"
 
@@ -1730,10 +1731,28 @@ void handleClientMessage(NativeWindow* window, XClientMessageEvent& message) {
     }
 }
 
+// A touchpad's smooth scroll and pinch, for the views (widget/CanvasNavigation.h): ImGui keeps
+// getting the core wheel buttons the server makes of the same scroll, for the lists
+void addTouchpadGestures() {
+    X11Pen::TouchpadGestures gestures;
+    if (!X11Pen::takeTouchpadGestures(gestures)) return;
+    backend->redrawRequested = true;
+    if (gestures.scrollX != 0.0f || gestures.scrollY != 0.0f) {
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        // notches down / right move the content up / left
+        const float points = editor::PointerGestures::pointsPerNotch();
+        editor::PointerGestures::addPreciseScroll(-gestures.scrollX * points, -gestures.scrollY * points,
+                                                  editor::ScrollPhase::None, false, now);
+    }
+    if (gestures.magnify != 1.0f) editor::PointerGestures::addMagnify(gestures.magnify - 1.0f);
+    if (gestures.rotate != 0.0f) editor::PointerGestures::addRotate(gestures.rotate);
+}
+
 void processEvent(XEvent& event) {
     if (X11Pen::handleEvent(event)) {
         // a game in Play reads it too
         Input::setPenPressure(X11Pen::pressure());
+        addTouchpadGestures();
         return;
     }
     if (backend->randrEventBase >= 0 &&

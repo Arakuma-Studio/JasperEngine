@@ -79,6 +79,7 @@
 #include "sceneview/SurfacePlacement.h"
 #include "util/FluidEditorTools.h"
 #include "util/UIProbe.h"
+#include "widget/CanvasNavigation.h"
 #include "navigation/NavPathTester.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/CameraFollowComponent.h"
@@ -1313,13 +1314,21 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         const ImVec2 origin = ImGui::GetMainViewport()->Pos;
         viewRect[sceneProject->id] = ImVec4(windowPos.x - origin.x, windowPos.y - origin.y, windowSize.x, windowSize.y);
     }
-    float mouseWheel = io.MouseWheel;
     ImVec2 mousePos = io.MousePos;
     ImVec2 mouseDelta = io.MouseDelta;
 
     // Check if the mouse is within the window bounds
     bool isMouseInWindow = ImGui::IsWindowHovered() && (mousePos.x >= windowPos.x && mousePos.x <= windowPos.x + windowSize.x &&
                             mousePos.y >= windowPos.y && mousePos.y <= windowPos.y + windowSize.y);
+
+    // A wheel zooms; a trackpad's pinch zooms and its two-finger drag pans (Alt/Option orbits a 3D view)
+    CanvasNavOptions navOptions;
+    navOptions.orbit = sceneProject->sceneType == SceneType::SCENE_3D && !viewController->isAxisLocked(*sceneProject);
+    navOptions.stepped = pixelZoomActive(sceneProject);
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##SceneViewNavigation"), isMouseInWindow, navOptions);
+    // the wheel alone: the fly speed, a scene tool's wheel and the zoom read it
+    const float mouseWheel = nav.wheelY;
+    const float zoomNotches = nav.zoomNotches();
 
     // Keep the viewport redrawing while it is used (hover highlight, camera drag/fly,
     // gizmo drag, shortcuts). draggingMouse tracks a drag so it survives the
@@ -1334,7 +1343,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                             ImGui::IsMouseDown(ImGuiMouseButton_Middle);
         bool mouseMoved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
         bool pointerActive = anyMouseDown ||
-                             io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
+                             io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || nav.moved() || nav.frame ||
                              (mouseMoved && sceneProject->sceneRender->hasHoverFeedback());
         for (int key = ImGuiKey_NamedKey_BEGIN; !pointerActive && key < ImGuiKey_GamepadStart; key++) {
             pointerActive = ImGui::IsKeyDown(static_cast<ImGuiKey>(key)) || ImGui::IsKeyReleased(static_cast<ImGuiKey>(key));
@@ -1416,7 +1425,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         event.alt = altHeld;
         event.button = button;
         event.pressure = Backend::penPressure();
-        event.wheel = io.MouseWheel;
+        event.wheel = mouseWheel;
         return event;
     };
     // a captured stroke follows the pointer past the view's edges; its release comes below
@@ -2387,22 +2396,39 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
         }
 
+        // Trackpad: a two-finger drag pans as Shift + middle drag, Alt/Option + two-finger drag orbits as a
+        // middle drag, the rotate gesture turns the view around its pivot (not while flying)
+        if (!walkingMode) {
+            if (nav.panX != 0.0f || nav.panY != 0.0f) {
+                camera->slide(-0.01 * nav.panX * distanceScaleFactor);
+                camera->slideUp(0.01 * nav.panY * distanceScaleFactor);
+            }
+            if (nav.orbitX != 0.0f || nav.orbitY != 0.0f || nav.rotate != 0.0f) {
+                camera->rotatePosition(-0.1 * nav.orbitX - nav.rotate);
+                camera->elevatePosition(0.1 * nav.orbitY);
+                Vector3 dir = camera->getWorldDirection().normalize();
+                if (std::abs(dir.y) < 0.99f && camera->getUp() != Vector3(0, 1, 0)) {
+                    camera->setUp(0, 1, 0);
+                }
+            }
+        }
+
         if (!walkingMode) {
             sceneRender3D->getUILayer()->hideSpeedGauge();
         }
 
         // The zoom speed itself can remain constant
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-            if (isMouseInWindow && mouseWheel != 0.0f) {
+            if (isMouseInWindow && zoomNotches != 0.0f) {
                 if (sceneRender3D->isLatticeDragActive() && LatticeEditorOps::falloff().enabled) {
                     // dragging lattice points: the wheel sizes the proportional falloff
                     LatticeFalloff& falloff = LatticeEditorOps::falloff();
-                    falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, mouseWheel), 0.01f, 10.0f);
+                    falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, zoomNotches), 0.01f, 10.0f);
                 } else if (orthographicView) {
                     // the orthographic half height scales with the wheel (R17)
-                    viewController->orthoZoom(*sceneProject, mouseWheel);
+                    viewController->orthoZoom(*sceneProject, zoomNotches);
                 } else {
-                    sceneRender3D->zoomCamera(2.0f * mouseWheel * distanceScaleFactor);
+                    sceneRender3D->zoomCamera(2.0f * zoomNotches * distanceScaleFactor);
                 }
             }
         }
@@ -2414,17 +2440,21 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             rightClickTravel[sceneId] += std::fabs(mouseDelta.x) + std::fabs(mouseDelta.y);
         }
 
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle) || 
+        const bool dragPan = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
             (draggingMouse[sceneId] && altHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left)) ||
             (ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsKeyDown(ImGuiKey_Space)) ||
-            (isMouseInWindow && ImGui::IsMouseDown(ImGuiMouseButton_Left) && handPanEnabled)){
+            (isMouseInWindow && ImGui::IsMouseDown(ImGuiMouseButton_Left) && handPanEnabled);
+        // a trackpad's two-finger drag moves the view as a middle drag does
+        const bool trackpadPan = nav.panX != 0.0f || nav.panY != 0.0f;
+        if (dragPan || trackpadPan){
+            const ImVec2 panDelta = dragPan ? mouseDelta : ImVec2(nav.panX, nav.panY);
 
             SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject->sceneRender);
             float currentZoom = sceneRender2D->getZoom();
             const ImVec2 scale = canvasEngineScale(sceneId);
 
-            float slideX = -currentZoom * mouseDelta.x * scale.x;
-            float slideY = -currentZoom * mouseDelta.y * scale.y;
+            float slideX = -currentZoom * panDelta.x * scale.x;
+            float slideY = -currentZoom * panDelta.y * scale.y;
 
             if (sceneProject->sceneType == SceneType::SCENE_2D){
                 slideY = -slideY;
@@ -2440,21 +2470,22 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
         }
 
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && isMouseInWindow && mouseWheel != 0.0f &&
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && isMouseInWindow && zoomNotches != 0.0f &&
                 sceneProject->sceneRender->isLatticeDragActive() && LatticeEditorOps::falloff().enabled){
             // dragging lattice points: the wheel sizes the proportional falloff
             LatticeFalloff& falloff = LatticeEditorOps::falloff();
-            falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, mouseWheel), 0.01f, 10.0f);
+            falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, zoomNotches), 0.01f, 10.0f);
         }else if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)){
-            if (isMouseInWindow && mouseWheel != 0.0f){
-                float zoomFactor = 1.0f - (0.1f * mouseWheel);
+            if (isMouseInWindow && zoomNotches != 0.0f){
+                // a notch zooms 10 %; a pinch's fraction of a notch as far (never past the view: the factor stays positive)
+                float zoomFactor = std::max(0.05f, 1.0f - (0.1f * zoomNotches));
                 // Pixel Zoom: 1/8x .. 32x in whole steps, one step per notch (S41 R21)
                 const bool pixelZoom = pixelZoomActive(sceneProject);
                 if (pixelZoom){
                     SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject->sceneRender);
                     const int ppu = project->getPixelsPerUnit();
                     const float current = pixelart::pixelZoomScale(sceneRender2D->getZoom(), ppu);
-                    const float next = pixelart::stepPixelZoom(current, mouseWheel > 0.0f ? 1 : -1);
+                    const float next = pixelart::stepPixelZoom(current, zoomNotches > 0.0f ? 1 : -1);
                     zoomFactor = pixelart::zoomForPixelScale(next, ppu) / sceneRender2D->getZoom();
                 }
 
@@ -2483,6 +2514,12 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
     // frameAll, viewFrom below. What stays here: Esc (it cancels what runs in the view) and the
     // physics drop, a key held (a gesture row of the catalog).
     if (isMouseInWindow) viewHovered = true;
+
+    // a two-finger double tap frames the selection (everything without one), as F and Home do
+    if (isMouseInWindow && nav.frame) {
+        if (hasFrameableSelection((uint32_t)sceneId)) frameSelection((uint32_t)sceneId);
+        else frameAll((uint32_t)sceneId);
+    }
 
     // The Scene view has the keyboard: hovered, or focused (it or its canvas)
     const bool sceneViewInput = isMouseInWindow || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);

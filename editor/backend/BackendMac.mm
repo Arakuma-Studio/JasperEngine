@@ -12,6 +12,7 @@
 #include "window/PlayInput.h"
 #include "Platform.h"
 #include "util/FrameLimiter.h"
+#include "util/PointerGestures.h"
 #include "WindowMac.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/Profile.h"
@@ -312,6 +313,26 @@ void updatePenPressure(NSEvent* event) {
     Input::setPenPressure(nativePenPressure);
 }
 
+editor::ScrollPhase scrollPhase(NSEventPhase phase) {
+    if (phase & NSEventPhaseMayBegin) return editor::ScrollPhase::MayBegin;
+    if (phase & NSEventPhaseBegan) return editor::ScrollPhase::Began;
+    if (phase & NSEventPhaseEnded) return editor::ScrollPhase::Ended;
+    if (phase & NSEventPhaseCancelled) return editor::ScrollPhase::Cancelled;
+    if (phase & (NSEventPhaseChanged | NSEventPhaseStationary)) return editor::ScrollPhase::Changed;
+    return editor::ScrollPhase::None;
+}
+
+// A trackpad's or Magic Mouse's scroll (precise deltas): the views pan with it, where a wheel's
+// notches zoom them (widget/CanvasNavigation.h). imgui_impl_osx still turns both into ImGui's wheel
+// for the lists. scrollingDelta already follows the user's natural scrolling setting.
+void addTrackpadScroll(NSEvent* event) {
+    if (!event.hasPreciseScrollingDeltas) return;
+    const bool momentum = event.momentumPhase != NSEventPhaseNone;
+    editor::PointerGestures::addPreciseScroll(static_cast<float>(event.scrollingDeltaX), static_cast<float>(event.scrollingDeltaY),
+                                              momentum ? editor::ScrollPhase::None : scrollPhase(event.phase), momentum,
+                                              event.timestamp);
+}
+
 void handleBackendEvent(NSEvent* event) {
     if (!backend) return;
     switch (event.type) {
@@ -343,6 +364,21 @@ void handleBackendEvent(NSEvent* event) {
             requestRedraw();
             break;
         case NSEventTypeScrollWheel:
+            addTrackpadScroll(event);
+            requestRedraw();
+            break;
+        case NSEventTypeMagnify:
+            editor::PointerGestures::addMagnify(static_cast<float>(event.magnification));
+            requestRedraw();
+            break;
+        case NSEventTypeRotate:
+            editor::PointerGestures::addRotate(event.rotation);
+            requestRedraw();
+            break;
+        case NSEventTypeSmartMagnify:
+            editor::PointerGestures::addSmartMagnify();
+            requestRedraw();
+            break;
         case NSEventTypeKeyDown:
         case NSEventTypeKeyUp:
         case NSEventTypeFlagsChanged:
@@ -674,6 +710,7 @@ bool renderEditorFrame() {
     editor::App& app = editor::Backend::getApp();
     // the system's CJK and emoji fonts join the editor's fonts between frames, once found
     app.applySystemFonts();
+    editor::PointerGestures::beginFrame();
     ImGui::NewFrame();
 
     app.engineRender();
@@ -980,7 +1017,8 @@ int editor::Backend::init(int argc, char* argv[]) {
             NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown |
             NSEventMaskOtherMouseUp | NSEventMaskScrollWheel |
             NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged |
-            NSEventMaskTabletPoint | NSEventMaskTabletProximity;
+            NSEventMaskTabletPoint | NSEventMaskTabletProximity |
+            NSEventMaskMagnify | NSEventMaskRotate | NSEventMaskSmartMagnify;
         backend->eventMonitor = [NSEvent
             addLocalMonitorForEventsMatchingMask:eventMask
                                          handler:^NSEvent*(NSEvent* event) {
@@ -1114,6 +1152,7 @@ int editor::Backend::init(int argc, char* argv[]) {
                 normalizeMonitorDpiScale();
                 applyRelativeMouseData();
                 app.applySystemFonts();
+                editor::PointerGestures::beginFrame();
                 ImGui::NewFrame();
 
                 if (frameReady) {
@@ -1135,6 +1174,7 @@ int editor::Backend::init(int argc, char* argv[]) {
                 const bool activity =
                     io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f ||
                     io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
+                    editor::PointerGestures::frame().any() ||
                     // a text field stays active while it has the caret, which blinks at the idle
                     // rate (renderRequested keeps those frames), as EditorFrame
                     ImGui::IsAnyMouseDown() || typing ||

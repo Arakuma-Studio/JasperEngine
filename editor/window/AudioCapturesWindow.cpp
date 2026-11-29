@@ -4,6 +4,7 @@
 #include "AudioCapturesWindow.h"
 
 #include "Backend.h"
+#include "widget/CanvasNavigation.h"
 #include "Log.h"
 #include "Project.h"
 #include "Theme.h"
@@ -305,8 +306,15 @@ void AudioCapturesWindow::drawTimeline() {
     const ImVec2 size((float)timelineWidth, (float)timelineHeight);
     ImGui::Image(Backend::getImGuiTexture(render), size);
     UIProbe::item("audioCaptures.timeline");
+    // a wheel or a pinch zooms about the pointer's time, a drag or a sideways two-finger drag pans
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##AudioTimelineNavigation"), ImGui::IsItemHovered());
+    if (nav.panX != 0.0f) {
+        const double span = viewEnd - viewStart;
+        viewStart = std::clamp(viewStart - (double)nav.panX / std::max(1.0f, size.x) * span, 0.0, sessionSeconds - span);
+        viewEnd = viewStart + span;
+    }
     if (ImGui::IsItemHovered()) {
-        const float wheel = ImGui::GetIO().MouseWheel;
+        const float wheel = nav.zoomNotches();
         if (wheel != 0.0f) {
             // about the time under the pointer
             const double share = std::clamp((double)((ImGui::GetIO().MousePos.x - ImGui::GetItemRectMin().x) / std::max(1.0f, size.x)), 0.0, 1.0);
