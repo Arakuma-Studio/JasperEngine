@@ -2138,6 +2138,7 @@ set(JASPERENGINE_SRCS
     core/util/TextShaper.cpp
     core/util/TitleArtBakeInfo.cpp
     core/util/TitleArtLanguage.cpp
+    core/lighting/BakedLightingData.cpp
     core/localization/Localization.cpp
     core/localization/MessageFormat.cpp
     core/localization/PluralRules.cpp

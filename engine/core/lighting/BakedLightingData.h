@@ -38,6 +38,12 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace jasperengine {
@@ -140,6 +146,62 @@ namespace jasperengine {
         int depthTilesPerRow() const { return depthTileSize > 0 ? depthAtlasSize / (depthTileSize + 2) : 0; }
         bool empty() const { return lights.empty() && receivers.empty(); }
     };
+
+    // The .lightbake file (§6.3, R85), little endian, implemented in BakedLightingData.cpp:
+    //   u32 MAGIC, u32 VERSION, u32 flags (bit 0: the editor section follows the receivers;
+    //   bit 1: the payload is zstd), the settings, quality and bake time, the atlas, the lights,
+    //   the receivers, [the editor section: settings hash, contributor hashes, per-light
+    //   statistics], then u64 raw size, u64 stored size and the payload: `layers`, then `depth`.
+    // The bytes are a pure function of the data and the compressor (R24).
+    namespace bakedlighting {
+
+        inline constexpr const char* FILE_EXTENSION = ".lightbake";
+
+        enum class FileForm : uint8_t {
+            Editor,     // everything (what a bake writes)
+            Player      // without the contributor hashes, settings hash and per-light statistics (R86)
+        };
+
+        // Compresses the payload (zstd). The engine links only zstd's decoder, so the editor passes
+        // one in (editor/cook/LightBakeCook.h); without one the payload is stored raw
+        using PayloadCompressor = bool (*)(std::span<const uint8_t> raw, std::vector<uint8_t>& packed);
+
+        // false, with the reason, when the data breaks the layout above (a size or an index out
+        // of range): such data is never written
+        JASPERENGINE_API bool validate(const BakedLightingData& data, std::string& error);
+        JASPERENGINE_API bool encode(const BakedLightingData& data, FileForm form, PayloadCompressor compress,
+                                     std::vector<uint8_t>& out, std::string& error);
+        // Refuses a newer version naming both versions, and truncated or corrupt input; `out` is
+        // left unchanged unless it succeeds
+        JASPERENGINE_API bool decode(std::span<const uint8_t> bytes, BakedLightingData& out, std::string& error);
+        // S03: through io::writeFileAtomic, the file left untouched when it already holds the bytes
+        JASPERENGINE_API bool writeFile(const std::filesystem::path& file, const BakedLightingData& data, FileForm form,
+                                        PayloadCompressor compress, std::string& error);
+        // A player's and the editor's load, by the asset path the scene's reference holds, through
+        // the engine's file IO (packs, the web's preloaded files, Android assets)
+        JASPERENGINE_API bool loadFile(const std::string& path, BakedLightingData& out, std::string& error);
+
+        // R86: the data a bake without these lights would give the runtime: their entries removed and
+        // every receiver's light list re-indexed (a receiver keeps its place in the atlas). Returns
+        // the entities removed, in the data's order
+        JASPERENGINE_API std::vector<Entity> dropLights(BakedLightingData& data, const std::set<Entity>& lights);
+        // R85: every key through `map` (old entity -> new); an entry whose entity the map lacks is
+        // removed, a light's from the receivers' lists too
+        JASPERENGINE_API void remapEntities(BakedLightingData& data, const std::unordered_map<Entity, Entity>& map);
+
+        // R83: a scene's bake settings to the nearest allowed value (what Scene's setters store)
+        JASPERENGINE_API float snapTexelsPerMeter(float value);
+        JASPERENGINE_API int snapMaxAtlasSize(int value);
+        JASPERENGINE_API int snapMaskChannels(int value);
+        JASPERENGINE_API int snapBounceChannels(int value);
+        JASPERENGINE_API int snapBounceSamples(int value);
+        JASPERENGINE_API int snapDepthTileSize(int value);
+        // R83: "" when `value` is allowed for the setting `name` (the scene property name,
+        // "bake_texels_per_meter", or bake_lighting's "texels_per_meter"), else what is allowed
+        // ("512, 1024, 2048 or 4096"); "not a bake setting" for another name
+        JASPERENGINE_API std::string settingProblem(std::string_view name, double value);
+
+    }
 
     namespace bakedlighting {
 
