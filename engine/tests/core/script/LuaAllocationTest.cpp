@@ -31,7 +31,7 @@ using jasperengine::test::makeTransformEntity;
 namespace {
 
     // garbage(f [, n]): the bytes n calls of f (1000) leave, after one warm-up call
-    const char* const kGarbagePrelude = R"(
+    const char* const kGarbagePrelude = R"lua(
         local function garbage(f, n)
             f()
             collectgarbage("collect")
@@ -42,7 +42,7 @@ namespace {
             collectgarbage("restart")
             return (after - before) * 1024
         end
-    )";
+    )lua";
 
     std::string runAllocationLua(lua_State* L, const std::string& code){
         const std::string chunk = std::string(kGarbagePrelude) + code;
@@ -82,7 +82,7 @@ TEST(LuaAllocation, GameObjectNumericGettersMakeNoGarbage){
     setEntityGlobal(L, "CHILD", child);
     setEntityGlobal(L, "BARE", bare);
 
-    EXPECT_EQ(runAllocationLua(L, R"(
+    EXPECT_EQ(runAllocationLua(L, R"lua(
         local parent = GameObject(allocScene, PARENT)
         local go = GameObject(allocScene, CHILD)
         parent:setPosition(10, 0, 0)
@@ -107,7 +107,7 @@ TEST(LuaAllocation, GameObjectNumericGettersMakeNoGarbage){
         assert(garbage(function() go:setScale(2) end) == 0, "setScale(s)")
         assert(garbage(function() go:setScale(1, 2, 3) end) == 0, "setScale(x, y, z): the second overload")
         assert(garbage(function() local p = go.position end) > 0, "the position property makes a Vector3")
-    )"), "");
+    )lua"), "");
 
     clearGlobal(L, "allocScene");
 }
@@ -145,7 +145,7 @@ TEST(LuaAllocation, Rigidbody2DNumbersAndContactsMakeNoGarbage){
     setEntityGlobal(L, "FLOATING", floating);
     setEntityGlobal(L, "SENSOR", sensor);
 
-    EXPECT_EQ(runAllocationLua(L, R"(
+    EXPECT_EQ(runAllocationLua(L, R"lua(
         local rb = Rigidbody2D(allocScene, CRATE)
         local x, y = rb:getPositionXY()
         local p = rb.position
@@ -177,7 +177,7 @@ TEST(LuaAllocation, Rigidbody2DNumbersAndContactsMakeNoGarbage){
         assert(garbage(function() local b = rb:isTouching(0) end) == 0, "isTouching(index)")
         assert(garbage(function() local q = rb.position end) > 0, "the position property makes a Vector2")
         assert(garbage(function() local c = rb:getColliderContacts(0) end) > 0, "the contact list makes a table")
-    )"), "");
+    )lua"), "");
 
     clearGlobal(L, "allocScene");
 }
@@ -201,7 +201,7 @@ TEST(LuaAllocation, RigidbodyNumbersMakeNoGarbage){
     luabridge::setGlobal(L, &scene, "allocScene");
     setEntityGlobal(L, "BODY", entity);
 
-    EXPECT_EQ(runAllocationLua(L, R"(
+    EXPECT_EQ(runAllocationLua(L, R"lua(
         local rb = Rigidbody(allocScene, BODY)
         local x, y, z = rb:getPositionXYZ()
         local p = rb.position
@@ -219,7 +219,7 @@ TEST(LuaAllocation, RigidbodyNumbersMakeNoGarbage){
         assert(garbage(function() rb:applyForceXYZ(0, 1, 0) end) == 0, "applyForceXYZ at the centre")
         assert(garbage(function() rb:applyForceXYZ(0, 1, 0, x, y, z) end) == 0, "applyForceXYZ at a point")
         assert(garbage(function() local q = rb.position end) > 0, "the position property makes a Vector3")
-    )"), "");
+    )lua"), "");
 
     clearGlobal(L, "allocScene");
 }
@@ -242,7 +242,7 @@ TEST(LuaAllocation, SceneBulkTransforms){
     setEntityGlobal(L, "BARE", scene.createEntity());
     luabridge::setGlobal(L, &scene, "allocScene");
 
-    EXPECT_EQ(runAllocationLua(L, R"(
+    EXPECT_EQ(runAllocationLua(L, R"lua(
         local scene, ids = allocScene, ENTITIES
         local values, out = {}, {}
         for i = 1, #ids do
@@ -284,7 +284,7 @@ TEST(LuaAllocation, SceneBulkTransforms){
         assert(garbage(function() scene:setScales(ids, values) end) == 0, "setScales")
         assert(garbage(function() scene:getPositions(ids, out) end) == 0, "getPositions")
         scene:setRotations(ids, values)
-    )"), "");
+    )lua"), "");
 
     // what GameObject:setRotation(x, y, z) and the setters would have done
     for (size_t i = 0; i < entities.size(); i++){
