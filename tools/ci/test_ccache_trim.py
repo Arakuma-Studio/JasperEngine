@@ -109,6 +109,20 @@ class CcacheTrim(unittest.TestCase):
         self.assertIn("nothing new since the restore", self.stdout)
         self.assertFalse([c for c in calls if c.startswith("--cleanup")], calls)
 
+    def test_a_read_only_cache_gets_its_statistics_and_nothing_else(self):
+        # the nightly reading a CI lane's: on a schedule (which saves) and over the cap, on a volume or off it
+        for extra in ({}, {"JASPER_CCACHE_VOLUME": "1", "CCACHE_DIR": str(self.cache)}):
+            calls = self.trim(5 * 1024 * 1024, event="schedule", JASPER_CCACHE_READONLY="1", **extra)
+            self.assertEqual([c.split(" maxsize=")[0] for c in calls], ["--show-stats --verbose"], extra)
+            self.assertIn("read-only, the linux lane's cache", self.stdout)
+            self.assertEqual(self.output.read_text(), "save=false\n")
+            self.log.unlink()
+            self.output.unlink()
+        # (the same run without it: evicted, cut and saved)
+        calls = self.trim(5 * 1024 * 1024, event="schedule")
+        self.assertIn("--cleanup maxsize=0.95G", calls)
+        self.assertEqual(self.output.read_text(), "save=true\n")
+
 
 if __name__ == "__main__":
     unittest.main()
