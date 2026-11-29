@@ -326,9 +326,12 @@ void editor::Project::overrideOutsideReferences(uint32_t sceneId, Entity instanc
             continue;
         }
         for (ComponentType componentType : Catalog::findComponents(sceneProject->scene, object)) {
-            if (componentType != ComponentType::PrefabComponent &&
-                jasperengine::editor::prefabinternal::componentHasExternalEntityRef(sceneProject->scene, object, componentType, inside)) {
-                instance->overrides[object].addWholeComponent(componentType);
+            if (componentType == ComponentType::PrefabComponent) {
+                continue;
+            }
+            // (a script's reference: that property alone, S104 R47)
+            for (const std::string& name : jasperengine::editor::prefabinternal::externalEntityRefOverrides(sceneProject->scene, object, componentType, inside)) {
+                instance->overrides[object].addProperty(componentType, name);
             }
         }
     }

@@ -276,3 +276,49 @@ async def test_create_prefab_overwrite(ed: Editor):
     msg = await ed.call("create_prefab", scene=sid, entity=holder, path="data/notes.json", overwrite=True, expect_error=True)
     ed.check("not a prefab" in msg, f"a non-prefab file is refused: {msg}")
     ed.check_eq((ed.project / "data" / "notes.json").read_text(), "{}", "and stays as it was")
+
+
+MOVER_SCRIPT = """local PrefabMover = {
+    properties = {
+        { name = "speed", type = "float", default = 1.0 },
+        { name = "jump", type = "float", default = 2.0 },
+    }
+}
+return PrefabMover
+"""
+
+
+async def test_script_property_overrides(ed: Editor):
+    """S104 R47 / AC12: set_script_properties on an instance overrides that one property, named by
+    its script's class; get_prefab_info reports it with its values; a later prefab edit of another
+    property reaches the instance; prefab_overrides takes either name of it."""
+    sid = (await ed.call("create_scene", name="ScriptOverrides", type="3D", path="scenes/ScriptOverrides"))["scene"]["id"]
+    source = (await ed.call("create_entity", scene=sid, type="empty", name="Mover"))["entity_id"]
+    await ed.call("create_script", scene=sid, kind="lua", name="PrefabMover", content=MOVER_SCRIPT, entity=source)
+    path = "prefabs/PrefabMover.prefab"
+    await ed.call("create_prefab", scene=sid, entity=source, path=path)
+    other = (await ed.call("instantiate_prefab", scene=sid, prefab=path, name="Other"))["instance"]["id"]
+
+    async def script_values(entity):
+        listed = (await ed.call("list_scripts", scene=sid, entity=entity))["scripts"][0]
+        return {p["name"]: p.get("value") for p in listed["properties"]}
+
+    await ed.call("set_script_properties", scene=sid, entity=other, values={"speed": 9})
+    got = await ed.call("get_prefab_info", scene=sid, entity=other, usage=False, values=True)
+    props = [o for o in got["overrides"] if o["kind"] == "property"]
+    ed.check_eq([o["properties"] for o in props], [["scripts[PrefabMover].speed"]], "one property, named by its script's class")
+    ed.check(not props[0].get("whole_component"), f"not the whole Script component: {props}")
+    ed.check_eq(props[0]["values"]["scripts[PrefabMover].speed"]["value"], 9)
+    ed.check_eq(props[0]["values"]["scripts[PrefabMover].speed"]["source"], 1)
+
+    # a prefab edit of the other property (applied from the source instance) reaches it
+    await ed.call("set_script_properties", scene=sid, entity=source, values={"jump": 7, "speed": 3})
+    await ed.call("prefab_overrides", scene=sid, entity=source, action="apply", component="script")
+    ed.check_eq(await script_values(other), {"speed": 9, "jump": 7}, "jump follows the prefab, speed stays overridden")
+
+    # the index name the Inspector and set_properties use selects it too
+    await ed.call("prefab_overrides", scene=sid, entity=other, action="revert", component="script", properties=["scripts[0].speed"])
+    ed.check_eq(await script_values(other), {"speed": 3, "jump": 7}, "revert gives the prefab's value back")
+    ed.check_eq((await info(ed, sid, other))["overrides"], [], "and drops the override")
+    await ed.call("undo", scene=sid)
+    ed.check_eq((await script_values(other))["speed"], 9, "undo gives the override back")

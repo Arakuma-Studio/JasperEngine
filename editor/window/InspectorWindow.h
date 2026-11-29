@@ -645,9 +645,10 @@ namespace jasperengine::editor{
 
         void beginPrefabComponent(SceneProject* sceneProject, const std::vector<Entity>& entities, ComponentType type, bool readOnly);
         void endPrefabComponent();
-        // The overridden names matching a property row (exact, "*", or nested in it), per entity
-        std::vector<std::string> prefabOverridesOf(SceneProject* sceneProject, Entity entity, ComponentType type, const std::string& property) const;
     public:
+        // The overridden names matching a property row (exact, "*", or nested in it), per entity:
+        // as stored (a script property by class), for the row's name (by index)
+        std::vector<std::string> prefabOverridesOf(SceneProject* sceneProject, Entity entity, ComponentType type, const std::string& property) const;
         // The overridden property names a row's Apply/Revert covers: the row's property, the
         // ones inside it ("clips[0]" covers "clips[0].clip" and its "clips[0].guid") and the one it
         // is part of

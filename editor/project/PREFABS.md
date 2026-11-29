@@ -279,7 +279,7 @@ Everything else on the root is asset data, overridable like on any GameObject.
 
 | field | meaning |
 |---|---|
-| `properties` | `map<ComponentType, set<string>>`: overridden properties by the Catalog property names PropertyCmd uses (`position`, `color`, `submeshes[0].material`, `tiles[3].name`). `"*"` (`WHOLE_COMPONENT`) = every property of the component |
+| `properties` | `map<ComponentType, set<string>>`: overridden properties by the Catalog property names PropertyCmd uses (`position`, `color`, `submeshes[0].material`, `tiles[3].name`; a script property by its script's class, `scripts[Enemy].speed`, below). `"*"` (`WHOLE_COMPONENT`) = every property of the component |
 | `state` | bits `StateName`, `StateActive`, `StateTag`, `StateLayer` |
 | `addedComponents` | components the instance added to the GameObject |
 | `removedComponents` | components of the prefab GameObject the instance removed |
@@ -287,10 +287,40 @@ Everything else on the root is asset data, overridable like on any GameObject.
 - **Granularity**: one Catalog property. An indexed name is one element (applied when the
   element exists); compound properties (`scripts`, `actions`, `foliageLayers`,
   `shaderUniforms`, materials) are whole properties (Catalog::copyPropertyValue copies them
-  whole; a Script property copies the whole ScriptComponent). Array sizes are not property
-  overrides: a change of size goes through a whole-component change (`"*"`). Files written
-  before property overrides, an edit that rewrites a whole component (a mesh changed, a
-  model loaded or cleared) and a reference pointing outside the instance record `"*"`.
+  whole: `scripts`, the list of scripts, copies the whole ScriptComponent). Array sizes are not
+  property overrides: a change of size goes through a whole-component change (`"*"`). Files
+  written before property overrides, an edit that rewrites a whole component (a mesh changed, a
+  model loaded or cleared) and a reference pointing outside the instance record `"*"`, but for a
+  script property (below).
+- **Script properties** (S104 R47, `editor/util/ScriptOverrideNames.*`): one property of one
+  script is one override, `scripts[<script>].<property>` (`enabled` included). `<script>` is the
+  script's class name (`scripts[Enemy].speed`), `Enemy#1` for the second script of that class on
+  the GameObject, `Enemy#2` the third; the index when the class name cannot be one (empty,
+  starting with a digit, holding `[`, `]` or `#`). So reordering the prefab's scripts or adding
+  one keeps each override on its script; a script the prefab no longer has drops it (logged, as
+  any lost property). The Catalog resolves both forms (`scriptExtraProperty`), so values,
+  sources, Apply and Revert take either. A list property is one property (the whole list), a
+  Prefab property too; copyPropertyValue copies that one value (`ScriptProperty::value`), not the
+  component. Adding, removing, reordering or retargeting a script edits `scripts` (a whole
+  override of the list), and a Script component added or removed is an added / removed
+  component as for any other.
+  - Only new edits write the class form: `recordPrefabEdit` turns the index name an edit gives
+    (PropertyCmd, MCP, Reset / Paste values: `diffComponentProperties` leaves `scripts` out when
+    the scripts are the same) into it, unless the instance overrides that property already under
+    another name, which it keeps. `recordPropertyOverride` records names as given. Older
+    overrides (`"*"`, `scripts`, `scripts[0].speed`, the index form overrides written before
+    S104) are read, applied and written as they are: a scene holding them saves byte for byte
+    the same. Comparisons go through `ScriptOverrideNames::sameProperty` / `findIn` (either form
+    on the GameObject): Revert, Apply, the clearing of intermediate levels, the import's reference
+    pass, the Inspector rows (named by index: `InspectorWindow::prefabOverridesOf` maps them) and
+    the `prefab_overrides` selectors.
+  - A reference pointing outside the instance in a script property records that property
+    (class form) instead of `"*"` (`externalEntityRefOverrides`: Create Prefab, Add to Prefab,
+    Create Variant, `overrideExternalRefComponents`), so the script's other properties keep
+    following the prefab, and its value stays the instance's (None in the asset). Apply checks
+    only the applied properties for outside references (`componentReferencesOutside(...,
+    properties)`, `canApplyPrefabOverride`): a script property can be applied while another one
+    of the component refers outside.
 - **Which level owns an override** (`Project::findPrefabObject`, `PrefabObjectRef`): the
   instance the GameObject is a member of, else the instance it is the root of. So a
   nested instance root's overrides belong to the instance holding it (where it is a
@@ -504,7 +534,7 @@ scenes never see an instance edit. There is no "edit shared" path any more
 
 | edit | override recorded (`ProjectPrefabInstanceEdit.cpp`) |
 |---|---|
-| a property (PropertyCmd, MultiPropertyCmd, gizmos: ObjectTransformCmd records only what moved) | the property (`recordPrefabEdit`) |
+| a property (PropertyCmd, MultiPropertyCmd, gizmos: ObjectTransformCmd records only what moved) | the property (`recordPrefabEdit`; a script property by class, section 7) |
 | a whole component rewritten: Reset, Paste Component Values (ComponentValuesCmd) | the properties that now differ (`recordPrefabComponentEdit`, `diffComponentProperties`; `"*"` when no single property holds the change) |
 | mesh changed (MeshChangeCmd), model loaded (ModelLoadCmd) or cleared (ModelClearCmd) | `"*"` on the Mesh / Model; the model's old nodes that are prefab GameObjects become removed GameObject overrides, its new ones added GameObjects |
 | material linked / unlinked, animation track key created, terrain map created or deleted (its path) | that property |
@@ -876,8 +906,8 @@ same), decode it into the registry, then `moveNestedInstancesToAsset` for its ne
    the asset).
 
 Then every reference of X's registry is made X's (`remapReferencesToPrefab`); components of
-X's instance referring outside its tree become whole-component scene overrides
-(`overrideOutsideReferences`). Add to Prefab then re-imports every instance of X
+X's instance referring outside its tree become whole-component scene overrides, a script
+property referring outside an override of that property (`overrideOutsideReferences`, section 7). Add to Prefab then re-imports every instance of X
 (`refreshPrefabInstances`; ids kept). Undo: `CreatePrefabCmd` and `AddEntityToPrefabCmd`
 re-import the nested instances from their nodes taken before.
 
