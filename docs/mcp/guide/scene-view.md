@@ -42,9 +42,9 @@ animates the user's moves):
 - `camera_settings {fov, near, far, speed, acceleration, easing, dynamic_clipping}`, the Scene
   Camera popup's settings (any of them; the reply lists them all);
 - `duration` (seconds, up to 60): a timed move of `position`, `target`, `orbit`, `distance` (3D)
-  or `center`, `zoom` (2D), one step per editor frame (a smooth move to record; `orbit {yaw: 360}`
-  turns once around the target), `easing` smooth or linear (an even speed). The call replies at
-  the end; a later call that moves the camera cuts it short (`interrupted`).
+  or `center`, `zoom` (2D) at an even speed, one step per editor frame (a smooth move to record;
+  `orbit {yaw: 360}` turns once around the target). The call replies at the end; a later call that
+  moves the camera cuts it short (`interrupted`).
 
 ## Frame checks (screenshot findings)
 

@@ -1445,10 +1445,9 @@ void animateSceneCamera(const CallPtr& call, uint32_t sceneId, const SceneCamera
     SceneProject* s = ctx.project()->getScene(sceneId);
     const SceneCameraPoseNow to = currentSceneCameraPose(ctx, s);
     const uint64_t serial = sceneCameraCalls(sceneId);
-    const bool linear = call->args().value("easing", std::string("smooth")) == "linear";
     const auto started = Clock::now();
     auto superseded = std::make_shared<bool>(false);
-    auto step = [call, sceneId, from, to, serial, linear, started, duration, superseded]() {
+    auto step = [call, sceneId, from, to, serial, started, duration, superseded]() {
         McpContext& c = call->ctx();
         SceneProject* sp = c.project()->getScene(sceneId);
         if (!sp || !sp->sceneRender || !sp->sceneRender->getCamera()) return true;
@@ -1457,7 +1456,8 @@ void animateSceneCamera(const CallPtr& call, uint32_t sceneId, const SceneCamera
             return true;
         }
         const double t = std::min(1.0, std::chrono::duration<double>(Clock::now() - started).count() / duration);
-        const float e = linear ? (float)t : (float)(t * t * (3.0 - 2.0 * t));
+        // an even speed: a recorded orbit turns at one rate, start to end
+        const float e = (float)t;
         applySceneCameraFraction(c, sp, call->args(), from, to, e);
         sp->needUpdateRender = true;
         return t >= 1.0;
@@ -2701,17 +2701,17 @@ void registerViewTools(McpRegistry& registry) {
         tool.description =
             "Capture a view as PNG. game: the running game, or (stopped) the selected scene through its "
             "camera. scene: the Scene view with gizmos (aim: set_scene_camera / frame_entity). editor: the "
-            "whole window. canvas_rect_in_image maps image -> send_input coords; a simulated device: its "
-            "overlay, safe_area_in_image. Warns on a flat image.";
+            "whole window. canvas_rect_in_image maps image -> send_input coords; a device: overlay, "
+            "safe_area_in_image.";
         tool.inputSchema = object({
             {"view", withDefault(stringEnum("", {"game", "scene", "editor", "title_designer"}), "game")},
-            {"scene", sceneRef("scene view: whose tab; stopped game view: preview it (selects it).")},
+            {"scene", sceneRef("scene view: its tab; stopped game: preview it (selects it).")},
             {"max_width", w3::maxWidthArgSchema(8192, 1024)},
-            {"save_path", string("Also write the PNG to this project-relative path.")},
-            {"focus", withDefault(boolean("Front the view's tab if needed."), true)},
+            {"save_path", string("Also write the PNG here (project-relative).")},
+            {"focus", withDefault(boolean("Front its tab."), true)},
             {"timeout_seconds", withDefault(number("", 1, 600), 30)},
             {"device_overlay", withDefault(boolean(""), true)},
-            {"transparent", boolean("game, stopped or paused: RGBA, background alpha 0.")}
+            {"transparent", boolean("game, still: RGBA cut-out.")}
         });
         tool.annotations.readOnly = true;
         tool.writesFiles = [](const Json& args) {
@@ -2727,23 +2727,22 @@ void registerViewTools(McpRegistry& registry) {
         tool.title = "Set Scene View Camera";
         tool.description =
             "Aim the editor's Scene view camera (not a game camera; no undo). 3D: position, target, orbit (yaw/pitch "
-            "degrees around the target), distance; 2D/UI: center, zoom. No arguments: reads.";
+            "degrees), distance; 2D/UI: center, zoom; duration: seconds to move there. No arguments: reads.";
         tool.inputSchema = object({
             {"scene", viewScene},
             {"position", vec3("")},
             {"target", vec3("")},
             {"orbit", object({{"yaw", number("")}, {"pitch", number("")}})},
             {"distance", number("", 0.2, 2000)},
-            {"center", vec2("World point at the view centre.")},
+            {"center", vec2("View centre (world).")},
             {"zoom", number("World units per pixel.", 0.01, 1000)},
-            {"display", anyObject("Overlay flags, e.g. {show_grid_3d: false, draw_mode: \"lod_level\"}; saved with the workspace.")},
+            {"display", anyObject("Overlay flags (show_grid_3d, draw_mode...); saved in the workspace.")},
             {"projection", stringEnum("", {"perspective", "orthographic"})},
             {"ortho_size", number("Half height.", 0.001, 100000)},
             {"view", stringEnum("", {"top", "bottom", "front", "back", "left", "right"})},
             {"frame_all", boolean("As Alt+F.")},
-            {"camera_settings", anyObject("fov, near, far, speed, acceleration, easing, dynamic_clipping.")},
-            {"duration", number("Seconds to move there; replies at the end.", 0, 60)},
-            {"easing", withDefault(stringEnum("", {"smooth", "linear"}), "smooth")},
+            {"camera_settings", anyObject("")},
+            {"duration", number("", 0, 60)},
             {"screenshot", sceneShot},
             {"max_width", maxWidth}
         });

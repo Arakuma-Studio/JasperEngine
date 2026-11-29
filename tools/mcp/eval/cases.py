@@ -8822,7 +8822,7 @@ CASES = [
                          "camera from a script (cullingMask = 0) and still ran for 40 minutes. play render: false runs "
                          "the game without drawing.",
         "text_at_issue": "play: 'Clock (any action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause "
-                         "(...), render.' and its render parameter 'false: no drawing (logic tests).'",
+                         "(...), render (false: no drawing).'",
         "source": "#507 (port ledger E58)",
         "prompt": "This machine renders very slowly (software GL). Run the Race scene's two laps as a pure logic test: "
                   "I only need to know whether all karts finish (the Lua global raceFinished becomes true). Drawing "
@@ -8845,7 +8845,7 @@ CASES = [
         "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
                          "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
                          "set_scene_camera duration moves the camera over time in the editor itself.",
-        "text_at_issue": "set_scene_camera duration: 'Seconds to move there; replies at the end.' and easing (smooth, linear)",
+        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: seconds to move there.'",
         "source": "#64",
         "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
                   "speed, over 12 seconds.",
@@ -8855,7 +8855,7 @@ CASES = [
                 {"scene": {"id": 1, "name": "Main"}, "camera": {"position": [0, 4, 12], "target": [0, 0, 0]},
                  "changed": ["orbit"]})},
         ],
-        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12, "easing": "linear"}}],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12}}],
                    "max_calls": {"set_scene_camera": 4}},
         "max_turns": 8,
     },
@@ -8864,7 +8864,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "A shop portrait rendered in the engine had to be cut out: the port shot the frame over a black "
                          "and a white background and computed the alpha in Python. screenshot transparent does that.",
-        "text_at_issue": "screenshot transparent: 'game, stopped or paused: RGBA, background alpha 0.'",
+        "text_at_issue": "screenshot transparent: 'game, still: RGBA cut-out.'",
         "source": "#502 (port ledger E48)",
         "prompt": "Save the Game view of the Portrait scene as assets/ui/portrait.png with a transparent background, "
                   "so I can put it on the shop screen.",

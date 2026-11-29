@@ -3787,12 +3787,11 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "Control Play mode. start: saves modified scenes, builds C++ scripts (minutes), waits until "
-            "running; returns the state + console problems, or isError with compile/script errors. stop: "
-            "restores edit-time state, sums up the session. step: `frames` frames of a paused game. Script "
-            "errors stop play.\nClock (any "
-            "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen between "
-            "calls but in wait / send_input / step), render.";
+            "Play mode. start: saves modified scenes, builds C++ scripts, waits until running; returns "
+            "state + console problems (isError: compile/script errors). stop: restores edit state, sums it "
+            "up. step: `frames` frames of a paused game. Script errors stop play.\nClock (any "
+            "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen but in "
+            "wait / send_input / step), render (false: no drawing).";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
             {"scene", sceneRef("start: default the start scene (else selected).")},
@@ -3802,10 +3801,10 @@ void registerPlayTools(McpRegistry& registry) {
             {"time_scale", withDefault(number("", 0, 100), 1)},
             {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
             {"auto_pause", withDefault(boolean(""), false)},
-            {"render", withDefault(boolean("false: no drawing (logic tests)."), true)},
+            {"render", boolean("")},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or none of the play edits (absent: get_play_changes).",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
             {"data", string("start: project, clean or a Tests/Data snapshot.")}

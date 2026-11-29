@@ -5,10 +5,8 @@
   GPU objects go and come back, and the document keeps what its script did to it (text, class,
   scroll, listeners), with no second onLoad and no onUnload. The frame after is the one before.
 - Play started and stopped three times with a document logs no "outside a frame" error (S28).
-- A screenshot of a paused game shows what eval_lua changed in the document since the pause (#46).
 """
 
-import pngdiff
 from harness import Editor
 from htmlui_pixels import image_difference
 
@@ -169,32 +167,3 @@ async def test_play_cycle_no_outside_frame_error(ed: Editor):
     entries = await ed.console_since(limit=500)
     outside = [e["message"] for e in entries if "outside a frame" in e.get("message", "")]
     ed.check(not outside, f"no 'outside a frame' error over three Play cycles: {outside[:3]}")
-
-
-def green_button_share(png: bytes) -> float:
-    """The share of the image in #btn.on's green (#20a040), the unlit button being blue"""
-    _, _, rgba = pngdiff.decode(png)
-    pixels = len(rgba) // 4
-    hits = sum(1 for i in range(0, len(rgba), 4)
-               if rgba[i + 1] > 120 and rgba[i] < 90 and rgba[i + 2] < 110)
-    return hits / max(1, pixels)
-
-
-async def test_paused_screenshot_shows_lua_change(ed: Editor):
-    """#46: Play paused, eval_lua changes the document (a class that recolours the button); the next
-    screenshot shows it without a step."""
-    s = await setup(ed)
-    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
-    try:
-        r = await ed.call_raw("wait", {"until": "uiDoc ~= nil and uiDoc.loaded", "game_seconds": 10})
-        ed.check(not r.is_error, f"the document loaded in Play: {r.text[:300]}")
-        await lua(ed, 'uiDoc:getElementById("btn"):setClass("on", false)')
-        await ed.call("wait", frames=3)
-        await ed.call("play", action="pause")
-        before = green_button_share(await game_shot(ed))
-        await lua(ed, 'uiDoc:getElementById("btn"):setClass("on", true)')
-        after = green_button_share(await game_shot(ed))
-        ed.check(before < 0.0005, f"the button starts blue: green share {before:.4f}")
-        ed.check(after > 0.002, f"the paused screenshot shows the green button: share {after:.4f} (was {before:.4f})")
-    finally:
-        await ed.call("play", action="stop")

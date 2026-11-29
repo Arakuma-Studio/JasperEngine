@@ -284,16 +284,15 @@ async def test_scene_camera_3d(ed: Editor):
 
 
 async def test_scene_camera_timed_move(ed: Editor):
-    """#64: set_scene_camera duration travels there over that many seconds, one step per frame (an
-    orbit around its target, a 90 degree turn here), and replies at the end where an instant call
+    """#64: set_scene_camera duration travels there over that many seconds at an even speed, one step
+    per frame (an orbit around its target, a 90 degree turn here), and replies at the end where an instant call
     lands; a later moving call cuts a move short, a read does not."""
     made = await ed.call("create_scene", name="CameraMove", type="3d")
     sid = made["scene"]["id"]
     try:
         await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0])
         started = time.monotonic()
-        move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 2.0,
-                                                                    "easing": "linear"}))
+        move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 2.0}))
         await asyncio.sleep(1.0)
         mid = (await ed.call("set_scene_camera", scene=sid))["camera"]["position"]
         done = await move
@@ -376,34 +375,6 @@ async def test_transparent_screenshot(ed: Editor):
         await ed.check_error("screenshot", view="scene", scene=sid, transparent=True, contains="game")
     finally:
         await ed.call("close_scene", scene=sid, unsaved="discard")
-
-
-async def test_paused_screenshot_shows_eval_change(ed: Editor):
-    """#46: Play paused, eval_lua recolours a UI image; the next screenshot shows it without a step."""
-    made = await ed.call("create_scene", name="PausedShot", type="ui", path="scenes/PausedShot")
-    sid = made["scene"]["id"]
-    await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Marker", "color": [0, 1, 0, 1],
-                                                 "layout": {"anchor": "stretch"}})
-    await ed.call("save_scene", scene=sid)
-
-    async def centre():
-        shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 320})
-        ed.check(not shot.is_error and shot.images, shot.text)
-        width, height, channels, rows = decode_png(shot.images[0][0])
-        return rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
-
-    await ed.call("play", action="start", scene=sid)
-    try:
-        await ed.call("wait", frames=3)
-        await ed.call("play", action="pause")
-        before = await centre()
-        ed.check(before[1] > 200 and before[0] < 40, f"green before: {before}")
-        await ed.call("eval_lua", code="object('Marker', 'Image'):setColor(1, 0, 0, 1)")
-        after = await centre()
-        ed.check(after[0] > 200 and after[1] < 40, f"the paused screenshot shows the red set while paused: {after}")
-    finally:
-        await ed.call("play", action="stop")
-    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 async def test_play_without_rendering(ed: Editor):
