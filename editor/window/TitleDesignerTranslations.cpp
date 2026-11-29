@@ -9,6 +9,7 @@
 // layer and shows that language on the canvas.
 
 #include "Project.h"
+#include "Theme.h"
 #include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
@@ -171,7 +172,7 @@ namespace {
         ImGui::TableSetupColumn("Key");
         ImGui::TableSetupColumn("Layer");
         ImGui::TableSetupColumn(("Source (" + ta::titleSourceLanguage(doc.root) + ")").c_str());
-        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, 36.0f);
+        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(36.0f));
         for (const std::string& code : languages) ImGui::TableSetupColumn(code.c_str());
         ImGui::TableHeadersRow();
         for (const Row& row : rows) {

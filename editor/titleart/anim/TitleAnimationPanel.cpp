@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleAnimationPanel.h"
+#include "Theme.h"
 #include "util/TextFit.h"
 
 #include "TitleAnimChecks.h"
@@ -954,7 +955,7 @@ namespace {
     }
 
     void drawAnimationSelector(Panel& p, TitleDesignerState& state, const ta::TitleAnimation* a){
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
         if (ImGui::BeginCombo("##animation", p.animation.empty() ? "No Animation" : p.animation.c_str())){
             for (const ta::TitleAnimation& it : p.set.animations) if (ImGui::Selectable(it.name.c_str(), it.name == p.animation)) p.animation = it.name;
             ImGui::Separator();
@@ -1042,7 +1043,7 @@ namespace {
         step(ICON_FA_CHEVRON_RIGHT "##nextframe", 1.0 / fps);
         step(ICON_FA_FORWARD_STEP "##end", 1e6);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(70.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
         double shown = p.frames ? std::round(p.time * fps) : p.time;
         if (ImGui::InputDouble("##time", &shown, 0.0, 0.0, p.frames ? "%.0f" : "%.3f")){
             p.time = std::max(0.0, p.frames ? shown / fps : shown);
@@ -1080,7 +1081,7 @@ namespace {
         ImGui::SameLine();
         ImGui::Checkbox("Curves", &p.curves);
         flow(150.0f);
-        ImGui::SetNextItemWidth(110.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
         static const char* const modes[] = {"Exact", "Baked", "Realtime", "Glyph Atlas"};
         static const char* const ids[] = {"exact", "baked", "realtime", "glyph_atlas"};
         int current = 0;
@@ -1128,27 +1129,27 @@ namespace {
         ImGui::SameLine();
         if (!autoDuration){
             float d = a.duration;
-            ImGui::SetNextItemWidth(55.0f);
+            ImGui::SetNextItemWidth(Theme::dpi(55.0f));
             if (ImGui::InputFloat("Duration", &d, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("duration", d, "Duration");
             ImGui::SameLine();
         }
-        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
         static const char* const wraps[] = {"Once", "Loop", "Ping Pong"};
         int wrap = (int)a.wrap;
         if (ImGui::Combo("Wrap", &wrap, wraps, 3)) setValue("wrap", ta::animWrapName((ta::AnimWrap)wrap), "Wrap");
         ImGui::SameLine();
         if (a.wrap != ta::AnimWrap::Once){
             float loopStart = a.loopStart;
-            ImGui::SetNextItemWidth(55.0f);
+            ImGui::SetNextItemWidth(Theme::dpi(55.0f));
             if (ImGui::InputFloat("Loop Start", &loopStart, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("loop_start", loopStart, "Loop Start");
             ImGui::SameLine();
         }
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         static const char* const roles[] = {"Custom", "Intro", "Idle", "Emphasis", "Win", "Outro"};
         int role = (int)a.role;
         if (ImGui::Combo("Role", &role, roles, 6)) setValue("role", ta::animRoleName((ta::AnimRole)role), "Role");
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         if (ImGui::BeginCombo("Next", a.next.empty() ? "None" : a.next.c_str())){
             if (ImGui::Selectable("None", a.next.empty())) setValue("next", "", "Next");
             for (const ta::TitleAnimation& other : p.set.animations)
@@ -1160,14 +1161,14 @@ namespace {
         if (ImGui::Checkbox("Overlay", &overlay)) setValue("overlay", overlay, "Overlay");
         ImGui::SameLine();
         float speed = a.speed;
-        ImGui::SetNextItemWidth(50.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
         if (ImGui::InputFloat("Speed", &speed, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("speed", speed, "Speed");
         flow(120.0f);
-        ImGui::SetNextItemWidth(50.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
         float flipFps = a.flipbook.fps;
         if (ImGui::InputFloat("Flip FPS", &flipFps, 0.0f, 0.0f, "%.0f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("flipbook.fps", flipFps, "Flipbook FPS");
         flow(130.0f);
-        ImGui::SetNextItemWidth(50.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
         float flipScale = a.flipbook.scale;
         if (ImGui::InputFloat("Flip Scale", &flipScale, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("flipbook.scale", flipScale, "Flipbook Scale");
         flow(110.0f);

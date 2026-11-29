@@ -3102,7 +3102,7 @@ editor::InspectorWindow::EntityPickerResult editor::InspectorWindow::drawEntityP
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##ep_search", entityPickerSearchBuffer, sizeof(entityPickerSearchBuffer));
 
-    if (ImGui::BeginChild("##ep_list", ImVec2(300.0f, 220.0f), true)) {
+    if (ImGui::BeginChild("##ep_list", Theme::dpi(ImVec2(300.0f, 220.0f)), true)) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y);
 
         std::string searchStr = entityPickerSearchBuffer;

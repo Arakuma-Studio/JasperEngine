@@ -2054,7 +2054,7 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
     // blend that Model::playAnimation produces at runtime.
     ImGui::Text("Blend to:");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(120);
+    ImGui::SetNextItemWidth(editor::Theme::dpi(120.0f));
     std::string targetLabel = "(select)";
     if (transitionTarget == selectedEntity) {
         transitionTarget = NULL_ENTITY; // can't blend a clip into itself
@@ -2121,7 +2121,7 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
     ImGui::Checkbox("Snap", &snapToGrid);
     ImGui::SameLine();
     if (snapToGrid) {
-        ImGui::SetNextItemWidth(50);
+        ImGui::SetNextItemWidth(editor::Theme::dpi(50.0f));
         ImGui::DragFloat("##snap_int", &snapInterval, 0.01f, 0.01f, 1.0f, "%.2f");
     }
 

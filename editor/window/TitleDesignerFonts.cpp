@@ -7,6 +7,7 @@
 // .ttc faces, variable axes, system fonts and Google Fonts.
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
 #include "util/TextFit.h"
 
 #include "Project.h"
@@ -239,7 +240,7 @@ void TitleDesignerWindow::drawFontPicker() {
         ImGui::OpenPopup("Font###fontpicker");
         fontPickerOpen = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(520, 560), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(520, 560)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("Font###fontpicker")) {
         if (!fontHovered.empty()) {
             fontHovered.clear();

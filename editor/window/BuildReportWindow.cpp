@@ -650,7 +650,7 @@ void BuildReportWindow::show() {
         ImGui::SetNextWindowFocus();
         focusRequested = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(900, 620), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(900, 620)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen)) {
         ImGui::End();
         return;

@@ -381,7 +381,7 @@ void editor::ImageViewerWindow::show() {
             ImGui::SetNextWindowFocus();
             instance.focusRequested = false;
         }
-        ImGui::SetNextWindowSize(ImVec2(720.0f, 520.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(editor::Theme::dpi(ImVec2(720.0f, 520.0f)), ImGuiCond_FirstUseEver);
 
         std::string visibleTitle = instance.filepath.filename().string();
         if (visibleTitle.empty()) {

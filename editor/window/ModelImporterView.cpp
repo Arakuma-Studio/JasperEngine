@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ModelImporterView.h"
+#include "Theme.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
@@ -280,7 +281,7 @@ void ModelImporterView::drawPreview(){
     }
     static const char* const modes[] = {"Shaded", "Wireframe"};
     int mode = wireframe ? 1 : 0;
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     if (ImGui::Combo("##preview_mode", &mode, modes, 2))
         wireframe = mode == 1;
     ImGui::SameLine();

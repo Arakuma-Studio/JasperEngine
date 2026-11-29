@@ -2144,7 +2144,7 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
             ImGui::PopID();
         }
         if (remove >= 0) globs.erase(globs.begin() + remove);
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         ImGui::InputTextWithHint((std::string("##") + id).c_str(), "assets/levels/**", input, inputSize);
         ImGui::SameLine();
         std::string error;
@@ -4010,7 +4010,7 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                 }
                 if (remove >= 0) m_localization.languages.erase(m_localization.languages.begin() + remove);
                 if (up > 0) std::swap(m_localization.languages[(size_t)up], m_localization.languages[(size_t)up - 1]);
-                ImGui::SetNextItemWidth(160.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(160.0f));
                 ImGui::InputTextWithHint("##LocalizationAdd", "de, pt-BR, zh-Hant", m_localizationInput, sizeof(m_localizationInput));
                 ImGui::SameLine();
                 std::string error;
@@ -4084,10 +4084,10 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                     ImGui::PopID();
                 }
                 if (!removeLanguage.empty()) m_localization.fonts.erase(removeLanguage);
-                ImGui::SetNextItemWidth(80.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                 ImGui::InputTextWithHint("##LocalizationFontLanguage", "ja", m_localizationFontLanguage, sizeof(m_localizationFontLanguage));
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(200.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(200.0f));
                 ImGui::InputTextWithHint("##LocalizationFontPath", "fonts/NotoSansJP.ttf", m_localizationFontPath, sizeof(m_localizationFontPath));
                 ImGui::SameLine();
                 const bool fontValid = TitleArtLanguage::isValid(m_localizationFontLanguage) && m_localizationFontPath[0];
@@ -4165,7 +4165,7 @@ void ProjectSettingsWindow::drawDialogueSettings() {
                     ImGui::PushID(static_cast<int>(i));
                     dialogueTextField("##name", variable.name, 90.0f, "gold");
                     ImGui::SameLine();
-                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                     if (ImGui::BeginCombo("##type", variable.type.c_str())) {
                         for (const char* type : types) {
                             if (ImGui::Selectable(type, variable.type == type)) variable.type = type;
