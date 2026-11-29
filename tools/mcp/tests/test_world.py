@@ -216,7 +216,8 @@ async def test_collider_fields_are_checked(ed: Editor):
     entity = (await ed.call("create_entity", scene=sid, name="Door", type="box"))["entity_id"]
     msg = await ed.call("edit_colliders", scene=sid, entity=entity, body_type="static",
                         add=[{"shape": "box", "width": 1.6, "height": 2, "depth": 0.2}], expect_error=True)
-    ed.check("unknown field \"width\"" in msg and "size: [width, height, depth]" in msg, f"width names size: {msg}")
+    # (the first of width/height/depth in the arguments' key order)
+    ed.check("unknown field" in msg and "size: [width, height, depth]" in msg, f"width/height/depth name size: {msg}")
     ed.check("rigidbody" not in await components(ed, sid, entity), "nothing was made")
     await ed.call("edit_colliders", scene=sid, entity=entity, body_type="static", add=[{"shape": "box", "size": [1.6, 2, 0.2]}])
     msg = await ed.call("edit_colliders", scene=sid, entity=entity, update=[{"index": 0, "position": [0, 1, 0]}], expect_error=True)
@@ -239,7 +240,7 @@ async def test_tilemap_create_takes_only_its_keys(ed: Editor):
     image_file(ed, texture)
     msg = await ed.call("edit_tilemap", scene=sid, create={"name": "Level", "cell_size": [64, 64]}, texture=texture,
                         tileset={"columns": 2, "rows": 1}, expect_error=True)
-    ed.check("create.cell_size" in msg and "beside create" in msg, f"cell_size is an argument: {msg}")
+    ed.check("cell_size beside create" in msg, f"cell_size is an argument: {msg}")
     ed.check(not await exists(ed, sid, "Level"), "no Grid was made")
 
 
