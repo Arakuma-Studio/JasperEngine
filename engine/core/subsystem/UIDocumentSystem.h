@@ -133,6 +133,13 @@ namespace jasperengine{
         bool hasDocuments() const;      // any UIDocumentComponent with a filename
         bool isAllLoaded() const;       // every enabled document loaded or failed, and (if any visible) a frame rendered
         HtmlUIContext* getContext() const;   // internal/tests
+        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
+        // (Scene::isDocumentScaled), else the canvas
+        void getLayoutSize(int& width, int& height) const;
+        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
+        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
+        // scaled scene, else the layout size
+        void getFrameSize(float& width, float& height) const;
 
         // ---- phase 1. Declared by the wave-0 commit, defined by each package in its own .cpp ----
 
@@ -354,13 +361,6 @@ namespace jasperengine{
         bool ensureContext();
         // unloads every document, then drops the GPU objects, the RmlUi context and RmlUi
         void destroyContext();
-        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
-        // (Scene::isDocumentScaled), else the canvas
-        void getLayoutSize(int& width, int& height) const;
-        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
-        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
-        // scaled scene, else the layout size
-        void getFrameSize(float& width, float& height) const;
         static std::unordered_map<const Rml::Context*, Scene*>& contextScenes();
         // load/unload, z-index and visibility of one component's document
         void applyComponent(Entity entity, UIDocumentComponent& document);
