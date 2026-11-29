@@ -384,6 +384,11 @@ bool editor::Exporter::selectAndroidEngineLibraries() {
         chosen.id = selection.id;
         chosen.dir = selection.dir;
         chosen.reason = chosen.prebuilt || selection.reasons.empty() ? std::string() : selection.reasons.front();
+        if (chosen.prebuilt && !prebuiltEngine) {
+            // the generated tree then writes the archive's option set (every title art sub-option)
+            prebuiltEngine = true;
+            prebuiltEngineDir = chosen.dir;
+        }
         if (chosen.prebuilt && prebuiltModules.empty()) {
             // in the engine's order, as compiledModules() gives them
             for (const std::string& module : player::allModules())
