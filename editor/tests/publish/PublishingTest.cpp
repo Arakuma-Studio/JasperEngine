@@ -265,7 +265,9 @@ TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
         ASSERT_TRUE(zip.open(dir / "game.apk", error)) << error;
         ASSERT_TRUE(zip.add("AndroidManifest.xml", "x", 1, true, error)) << error;
         ASSERT_TRUE(zip.add("assets/content-manifest.json", text.data(), text.size(), false, error)) << error;
-        if (withScene) ASSERT_TRUE(zip.add("assets/scenes/1.jscn", "JSCN", 4, false, error)) << error;
+        if (withScene) {
+            ASSERT_TRUE(zip.add("assets/scenes/1.jscn", "JSCN", 4, false, error)) << error;
+        }
         ASSERT_TRUE(zip.finish(error)) << error;
         std::vector<std::string> findings;
         validatePayload(dir.path(), target, findings);

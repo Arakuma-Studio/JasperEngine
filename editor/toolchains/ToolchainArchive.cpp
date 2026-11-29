@@ -153,10 +153,24 @@ namespace {
                 z.avail_out = static_cast<unsigned>(size);
                 const int status = mz_inflate(&z, MZ_NO_FLUSH);
                 const size_t produced = size - z.avail_out;
+                crc = static_cast<uint32_t>(mz_crc32(crc, out, produced));
+                length += produced;
                 if (status == MZ_STREAM_END) {
                     mz_inflateEnd(&z);
                     open = false;
-                    skipTrailer = 8;   // CRC32 and ISIZE
+                    // the member's CRC32 and ISIZE: a damaged member never passes as whole
+                    uint8_t trailer[8];
+                    for (uint8_t& b : trailer)
+                        if (!byte(b)) {
+                            error = "the gzip stream ends early (a damaged archive)";
+                            return -1;
+                        }
+                    const uint32_t expectedCrc = uint32_t(trailer[0]) | uint32_t(trailer[1]) << 8 | uint32_t(trailer[2]) << 16 | uint32_t(trailer[3]) << 24;
+                    const uint32_t expectedSize = uint32_t(trailer[4]) | uint32_t(trailer[5]) << 8 | uint32_t(trailer[6]) << 16 | uint32_t(trailer[7]) << 24;
+                    if (expectedCrc != crc || expectedSize != static_cast<uint32_t>(length)) {
+                        error = "the gzip stream's CRC does not match (a damaged archive)";
+                        return -1;
+                    }
                 } else if (status != MZ_OK && status != MZ_BUF_ERROR) {
                     error = "the gzip stream is damaged (" + std::string(mz_error(status)) + ")";
                     return -1;
@@ -184,13 +198,6 @@ namespace {
         // false with error empty: the end of the file
         bool startMember(std::string& error) {
             uint8_t b = 0;
-            while (skipTrailer > 0) {
-                if (!byte(b)) {
-                    error = "the gzip stream ends early (a damaged archive)";
-                    return false;
-                }
-                skipTrailer--;
-            }
             uint8_t header[10];
             for (int i = 0; i < 10; i++) {
                 if (!byte(header[i])) {
@@ -229,6 +236,8 @@ namespace {
             }
             if (mz_inflateInit2(&z, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) return error = "cannot start inflating", false;
             open = true;
+            crc = static_cast<uint32_t>(mz_crc32(MZ_CRC32_INIT, nullptr, 0));
+            length = 0;
             members++;
             return true;
         }
@@ -239,7 +248,8 @@ namespace {
         bool open = false;
         bool finished = false;
         int members = 0;
-        int skipTrailer = 0;
+        uint32_t crc = 0;
+        uint64_t length = 0;
     };
 
     class ZstdStream : public Stream {

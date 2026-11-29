@@ -58,7 +58,6 @@ namespace jasperengine::editor::androidnative {
         std::vector<std::string> sharedArgs;   // readCMakeArgs
         std::map<std::string, std::filesystem::path> packageDirs;   // find_package's <name>_DIR
         std::filesystem::path prebuiltEngine;  // S102 R7: the archive's directory ("" the shared tree)
-        unsigned int jobs = 0;                 // a job pool for compiles and links (0: Ninja's default)
     };
     // the configure's argv (argv[0] the pinned CMake)
     std::vector<std::string> configureArguments(const NativeTools& tools, const Configure& configure);
