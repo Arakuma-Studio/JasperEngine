@@ -5241,7 +5241,8 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             if (!perPlatform) node.remove("inferredFrom");
             auto apply = [&edits](YAML::Node target) {
                 for (const auto& [key, value] : edits) {
-                    if (value) target[key] = value;
+                    // (a default YAML::Node is a defined null: tested as one, it is not "removed")
+                    if (value && !value.IsNull()) target[key] = value;
                     else target.remove(key);
                 }
             };
