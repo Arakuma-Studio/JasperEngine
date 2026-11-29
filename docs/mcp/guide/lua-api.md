@@ -1265,7 +1265,9 @@ An engine overlay that covers the screen in an ink colour and reveals it again: 
 loads and covers the HUD's layer scenes and the loading scene (`jasper://docs/pixel-fx` has every
 kind and option). Kinds are names or `TransitionKind` values (`IRIS`, `BLINDS`, `SLASH`,
 `PIXEL_DISSOLVE`, `CRT_OFF`, `BURN_AWAY`, `FADE`); a left-out kind, duration or option comes from
-Project Settings > Graphics > Screen Transitions. Unscaled time.
+Project Settings > Graphics > Screen Transitions (the rim then takes the project's ramp, or the
+built-in orange ember ramp: give `opts.rampColors = {"#1a1a2e", "#ffffff"}`, 1-16 colours inner to
+outer, or `palette` and `ramp` for a matching rim). Unscaled time.
 
 | Member | |
 |---|---|

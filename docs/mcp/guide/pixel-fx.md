@@ -49,7 +49,8 @@ draw, no upload.
 | `fade` | an 8x8 Bayer dither of the ink per art pixel | `throughRamp`: step through the ramp's colours first |
 
 Common options (`TransitionOptions`): `color` (`"#rrggbb"` or an sRGB Vector4), `palette` + `ramp` or
-`ramp = "<palette>.palette#ramp:<name>"` (the built-in ember ramp by default), `rim` (0..8, 2), `glow` (0..1, 0.4: light
+`ramp = "<palette>.palette#ramp:<name>"` (the built-in ember ramp by default) or `rampColors` (1-16 `"#rrggbb"`
+colours inner to outer, over both), `rim` (0..8, 2), `glow` (0..1, 0.4: light
 just outside the edge), `pixelSize` (0: the grid), `seed`, `ease` (`linear`, `in`, `out`, `in_out`), `hold` and
 `onCovered`. What a call leaves out comes from Project Settings > Graphics > Screen Transitions
 (`set_project_settings {"values": {"graphics.screen_transitions.kind": "fade"}}`; keys `kind`, `duration`, `color`,
