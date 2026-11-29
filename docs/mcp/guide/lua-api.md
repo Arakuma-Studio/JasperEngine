@@ -1376,7 +1376,10 @@ loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (
 it, stops when it is destroyed), position = Vector3 (3D, fixed), scene = Scene (the owner: it holds
 and stops with it; default the target's, else the main scene), volume = 1, pitch = 1, group = "SFX"
 (default the event's, else Master), delay = 0 (s), unscaled = false (the delay's time), loop = false
-(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop)}`; an unknown
+(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop), and for a voice with
+`target` or `position` its distance model as an AudioSource's: minDistance = 1, maxDistance = 1000, rolloff = 1,
+attenuation = `AudioSourceAttenuation.INVERSE_DISTANCE` (each replaces that value of the event's `spatial`),
+spatialBlend = 1 (0 plays 2D; between them a 2D voice with that share of its 3D gain and pan)}`; an unknown
 name gives an invalid handle and one warning per name per Play), `Audio.stopAll([group])` -> integer
 (the voices of `Audio.play`, triggers and one-shots, all or those on `group` or below it;
 `AudioSystem.stopAll()` also stops the sources' main voices). Inside a physics callback they run at

@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace SoLoud{
@@ -238,6 +239,8 @@ namespace jasperengine{
 			// place in the frame, S40 R5), and a timeline's speed scale
 			uint32_t delayFrames = 0;
 			float speedScale = 1.0f;
+			// replaces the event's spatial (a free voice's distance options)
+			const SoundEventSpatial* spatial = nullptr;
 		};
 		struct StartedPlay {
 			uint64_t instance = 0;
@@ -279,8 +282,10 @@ namespace jasperengine{
 		void playTrigger(const TriggerEvent& event, Entity entity);
 		// ---- free voices (R13)
 		bool startFree(uint32_t slot);
+		// the 3D gain and pan a voice heard at a position would get from the listener, under a distance model
+		using FreeMix = std::function<std::pair<float, float>(const Vector3&, const SoundEventSpatial&)>;
 		void updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,
-		                      bool doppler, bool& any3D);
+		                      bool doppler, bool& any3D, const FreeMix& mixAt);
 		void forgetFreeVoices();
 		void logReject(const char* reason, Entity entity, const std::string& clip, const SoundEventAsset* event, const std::string& eventName,
 		               const char* owner, const char* cause, const char* trigger, float impactSpeed, int priority, const std::string& group);

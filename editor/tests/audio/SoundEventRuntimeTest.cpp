@@ -947,6 +947,99 @@ TEST_F(SoundEventRuntimeTest, HandleFollowsItsTargetStopsWhenDestroyedAndSetting
     EXPECT_TRUE(follows.isValid());
 }
 
+// #460, #461: a free voice's distance model and Spatial Blend, as an AudioSource's 3D settings
+TEST_F(SoundEventRuntimeTest, AudioPlayDistanceOptionsReachTheVoice) {
+    const Entity cameraEntity = scene->createEntity();
+    scene->addComponent<Transform>(cameraEntity, Transform());
+    CameraComponent camera;
+    camera.autoResize = false;
+    camera.type = CameraType::CAMERA_PERSPECTIVE;
+    scene->addComponent<CameraComponent>(cameraEntity, camera);
+    scene->setCamera(cameraEntity);
+    scene->getComponent<CameraComponent>(cameraEntity).worldTarget = Vector3(0, 0, -1);
+    scene->getComponent<CameraComponent>(cameraEntity).steadyWorldUp = Vector3(0, 1, 0);
+    writeSoundEventTone(root / "assets" / "long.wav", 3.0);
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    auto data = [&soloud](unsigned int handle) {
+        const int voice = soloud.getVoiceFromHandle_internal(handle);
+        EXPECT_GE(voice, 0);
+        return voice >= 0 ? soloud.m3dData[voice] : SoLoud::AudioSourceInstance3dData();
+    };
+
+    // the default: Unity's PlayClipAtPoint (inverse distance from 1 to 1000 units, rolloff 1)
+    PlayOptions plain;
+    plain.position = Vector3(0, 0, -10);
+    ASSERT_TRUE(Audio::play("long.wav", plain).isValid());
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_TRUE(starts()[0].spatial);
+    EXPECT_FLOAT_EQ(data(starts()[0].handle).m3dMinDistance, 1.0f);
+    EXPECT_FLOAT_EQ(data(starts()[0].handle).m3dMaxDistance, 1000.0f);
+    EXPECT_EQ(data(starts()[0].handle).m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::INVERSE_DISTANCE);
+
+    PlayOptions far;
+    far.position = Vector3(0, 0, -10);
+    far.minDistance = 5.0f;
+    far.maxDistance = 50.0f;
+    far.rolloff = 0.5f;
+    far.attenuation = AudioSourceAttenuation::LINEAR_DISTANCE;
+    ASSERT_TRUE(Audio::play("long.wav", far).isValid());
+    ASSERT_EQ(starts().size(), 2u);
+    const SoLoud::AudioSourceInstance3dData given = data(starts()[1].handle);
+    EXPECT_FLOAT_EQ(given.m3dMinDistance, 5.0f);
+    EXPECT_FLOAT_EQ(given.m3dMaxDistance, 50.0f);
+    EXPECT_FLOAT_EQ(given.m3dAttenuationRolloff, 0.5f);
+    EXPECT_EQ(given.m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::LINEAR_DISTANCE);
+
+    // an event's spatial is the base each option replaces
+    SoundEventDef event = def(SoundEventMode::Sequence, 1);
+    event.clips[0].clip.path = "long.wav";
+    SoundEventSpatial spatial;
+    spatial.minDistance = 2.0f;
+    spatial.maxDistance = 30.0f;
+    spatial.attenuation = AudioSourceAttenuation::EXPONENTIAL_DISTANCE;
+    event.spatial = spatial;
+    const std::string name = install(event);
+    PlayOptions wider;
+    wider.position = Vector3(0, 0, -10);
+    wider.maxDistance = 100.0f;
+    ASSERT_TRUE(Audio::play(name, wider).isValid());
+    ASSERT_EQ(starts().size(), 3u);
+    const SoLoud::AudioSourceInstance3dData merged = data(starts()[2].handle);
+    EXPECT_FLOAT_EQ(merged.m3dMinDistance, 2.0f);
+    EXPECT_FLOAT_EQ(merged.m3dMaxDistance, 100.0f);
+    EXPECT_EQ(merged.m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::EXPONENTIAL_DISTANCE);
+
+    // Spatial Blend: 0 plays 2D at full volume; 0.5 a 2D voice at half its 3D attenuation, 1 / (1 + 9) at 10 units
+    PlayOptions flat;
+    flat.position = Vector3(0, 0, -10);
+    flat.spatialBlend = 0.0f;
+    ASSERT_TRUE(Audio::play("long.wav", flat).isValid());
+    ASSERT_EQ(starts().size(), 4u);
+    EXPECT_FALSE(starts()[3].spatial);
+    EXPECT_FLOAT_EQ(starts()[3].gain, 1.0f);
+    PlayOptions half;
+    half.position = Vector3(0, 0, -10);
+    half.spatialBlend = 0.5f;
+    SoundHandle blended = Audio::play("long.wav", half);
+    ASSERT_TRUE(blended.isValid());
+    ASSERT_EQ(starts().size(), 5u);
+    EXPECT_FALSE(starts()[4].spatial);
+    EXPECT_NEAR(starts()[4].gain, 1.0f + (0.1f - 1.0f) * 0.5f, 1e-4);
+    // it follows the listener's distance while it plays
+    blended.setPosition(Vector3(0, 0, -1));
+    step();
+    step();
+    EXPECT_NEAR(soloud.getVolume(starts()[4].handle), 1.0f, 1e-3) << "within minDistance: no attenuation";
+
+    PlayOptions wrong;
+    wrong.position = Vector3(0, 0, -10);
+    wrong.minDistance = 0.0f;
+    EXPECT_FALSE(Audio::play("long.wav", wrong).isValid());
+    wrong.minDistance = 10.0f;
+    wrong.maxDistance = 5.0f;
+    EXPECT_FALSE(Audio::play("long.wav", wrong).isValid());
+}
+
 TEST_F(SoundEventRuntimeTest, DelayedPlayStartsLaterHandleValidMeanwhile) {
     PlayOptions options;
     options.delay = 0.1f;
