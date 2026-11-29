@@ -1,4 +1,4 @@
-# S103 — Android builds with native code, from the editor
+# S103 — Android builds with native code from the editor, and drop-in native plugins
 
 **Status.** Proposal for review, the companion of S102 (draft PR #628). Nothing here is implemented.
 **Decisions.**
@@ -10,6 +10,10 @@
 - **Round 3.** The user approved a refinement: Gradle runs only when the project's Android dependency set changes. It then
   produces a cached, project-specific player template, and every other build repacks that template without Gradle
   (R7-R11, D5). Ready-made bridges for popular SDKs are out of scope.
+- **Round 4.** The user approved drop-in native plugins, like Unity packages. A plugin is one folder with its own
+  `plugin.yaml`: its Android and Apple dependencies, manifest and plist entries, and the per-project values it needs. It is
+  merged with the project-wide settings at build time (R19-R26, D6). It covers every target that has native plugins, not
+  only Android. The mechanism is in scope; wrappers themselves are not.
 
 **Depends on.**
 - S102: the Android engine library archive, the pinned NDK r28c, the fingerprint and the fallback rules.
@@ -38,6 +42,12 @@ routes:
 
 **Export as project** keeps producing the Android Studio project for those who want it.
 
+**Drop-in native plugins.** An SDK wrapper, such as an AdMob wrapper written by a user or a third party, is shared as one
+folder, `plugins/native/<Name>/`. Its sources, its SDK dependencies on Android and Apple, its manifest and Info.plist
+entries, and the values each project fills in (an app ID) all live inside it. Dropping the folder in adds all of it to
+every build; deleting it takes all of it away. Today's flat `plugins/native/` layout and project-wide settings keep working
+unchanged.
+
 ## 2. Scope
 
 **In scope**
@@ -50,12 +60,16 @@ routes:
 - **Managed tools:** the editor installs the Android SDK command-line tools, build-tools, platform, NDK, CMake, a JDK and
   Gradle, each pinned and verified.
 - **Export as project:** today's Android Studio project, unchanged.
+- **Drop-in native plugins** (all targets with native plugins: Android, iOS, macOS, web, C++): the folder layout, the
+  `plugin.yaml` format, per-project values, the build-time merge with its conflict rules, Project Settings, MCP and the
+  native-bridge guide.
 
 **Out of scope**
 - A Gradle or Maven resolver written by us (D1).
 - Ready-made bridges for popular SDKs (Firebase, AdMob, RevenueCat and the like): Lua or C++ bindings that we would write
   and maintain per SDK. The general plugin mechanism (Java/Kotlin plugins, the native bridge, C++ native plugins) stays,
-  and is what a project uses to call an SDK.
+  and is what a project uses to call an SDK. Drop-in plugins (R19-R26) make such wrappers shareable; we ship none.
+- A plugin registry, store or download command. A plugin arrives as a folder, by copy, git submodule or any other means.
 - R8/ProGuard on the fast route. The template's dex is already shrunk; a template build runs R8 as the template
   configures it.
 - A Debug build type for the native library. S102 R5(c) applies: it uses the shared tree, still in the editor.
@@ -76,6 +90,18 @@ routes:
   at ≤ 20 s.
 - S30 R13 asks the user to have a JDK 17+ and Android SDK build-tools 35+ and a platform installed. Nothing installs them
   for the user.
+- **Native plugins today** (`editor/util/NativePlugins.h`, `docs/mcp/guide/native-bridge.md` §8-10):
+  - `plugins/native/` holds flat platform folders: `android/` (`.java`/`.kt` in any layout, `libs/*.aar *.jar`, `res/**`,
+    `AndroidManifest.xml`, `proguard-rules.pro`), `apple/`, `ios/`, `macos/`, `web/`, `cpp/`.
+  - The SDK dependencies and their entries are project-wide Project Settings only: `android.gradle_dependencies`,
+    `gradle_repositories`, `gradle_properties`, `extra_permissions`, `manifest_xml`, `manifest_application_xml`;
+    `ios.cocoapods`, `ios.swift_packages`, `ios/macos.frameworks`, `ios/macos.plist_entries`, `ios.plist_xml`,
+    `ios.entitlements_xml`; `apple.privacy_*`; `web.script_urls`.
+  - So a wrapper cannot be shared as one folder: the AdMob example of guide §10 asks the user to copy its dependencies,
+    its app ID meta-data and its plist entries into Project Settings by hand.
+  - The Android export writes one `nativeplugins` Gradle module (`editor/util/NativeExportAndroid.*`).
+  - `native_plugins {action: list|create|privacy_manifest}` lists the plugins and settings
+    (`editor/mcp/tools/ProjectTools.cpp`).
 - `NativeNeeds.cpp` (lines 89-121) lists the Android reasons: C++ native plugins, Java/Kotlin plugins, plugin libraries,
   resources and R8 rules, Gradle dependencies, repositories and properties, and `tools:` manifest rules.
 
@@ -164,6 +190,8 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - AARs, JARs, Java and Kotlin sources, plugin resources, `proguard-rules.pro` and `AndroidManifest.xml` in the Android
     plugin folder;
   - the extra manifest entries and merge rules (`android.manifest_xml`, `android.manifest_application_xml`);
+  - the drop-in plugins' merged Android result (R23): every plugin folder's Android files, its `plugin.yaml`, and the
+    per-project values it uses;
   - the per-build settings that act inside Gradle (R10): the application id, `minSdk`, `targetSdk`, permissions and
     features, and the build type (release or Development);
   - the pinned toolchain versions (R1: JDK, Gradle, AGP, build-tools, platform);
@@ -248,6 +276,134 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - **Writes:** a template is written to a temporary folder and renamed into place complete (S03 `renameWithRetry`). A
     failed or cancelled template build leaves the previous template in place, and the build fails with Gradle's error.
 
+### Functional — drop-in native plugins (every target)
+
+- **R19. Layout.** A folder directly under `plugins/native/` that holds a `plugin.yaml` is a **plugin folder**:
+
+  ```
+  plugins/native/
+    android/ apple/ ios/ macos/ web/ cpp/     today's flat layout, unchanged (the "project" plugin)
+    AdMob/
+      plugin.yaml                             required: makes the folder a plugin
+      android/ apple/ ios/ macos/ web/ cpp/   the same platform folders, the same rules as the flat ones
+      mocks/*.lua                             optional Lua mocks, used in the editor as lua/native_mocks/ ones are
+  ```
+
+  - The six platform names stay reserved at the top, so no existing project changes meaning.
+  - A folder without `plugin.yaml` is ignored, with one warning naming it. Today it is ignored silently.
+  - Plugin names match `[A-Za-z][A-Za-z0-9_-]*`, and folder names compare case-insensitively, as on Windows and macOS.
+  - The editor's scan (`NativePlugins::scan`) returns the flat root and each plugin folder. Every file it lists keeps its
+    path below `plugins/native/`, so messages name the plugin (`AdMob/android/AdsPlugin.kt`).
+- **R20. `plugin.yaml`** (schema v1; the reader refuses a newer major and names the editor version needed, S30 R34):
+
+  ```yaml
+  schemaVersion: 1
+  name: AdMob                      # must equal the folder name
+  version: 1.2.0                   # the plugin's own version, shown and reported
+  description: Google Mobile Ads interstitials and rewarded ads
+  values:                          # per-project values the project fills in (R21)
+    - {name: ADMOB_ANDROID_APP_ID, required: true, platforms: [android], description: "AdMob app ID (Android)"}
+    - {name: ADMOB_IOS_APP_ID, required: true, platforms: [ios], description: "AdMob app ID (iOS)"}
+  android:
+    gradle_dependencies: ["com.google.android.gms:play-services-ads:24.x.y"]
+    gradle_repositories: []
+    gradle_plugins: []             # S103 R7's android.gradle_plugins, per plugin
+    gradle_properties: []
+    permissions: ["com.google.android.gms.permission.AD_ID"]
+    manifest_xml: ""
+    manifest_application_xml: |
+      <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_ANDROID_APP_ID}"/>
+  ios:
+    cocoapods: [{name: Google-Mobile-Ads-SDK, version: "12.x"}]
+    swift_packages: []
+    frameworks: []
+    plist_entries: {GADApplicationIdentifier: "${ADMOB_IOS_APP_ID}", NSUserTrackingUsageDescription: "..."}
+    plist_xml: ""                  # SKAdNetworkItems and other dictionaries
+    entitlements_xml: ""
+  macos: {frameworks: [], plist_entries: {}}
+  apple:
+    privacy: {tracking: true, tracking_domains: [], collected_data: [], required_reason_apis: []}
+  web:
+    script_urls: []
+  ```
+
+  - Every key is optional, and each has the meaning of the project-wide setting of the same name (guide §9).
+  - An unknown key is a warning that names the file and line, so a newer plugin still loads in an older editor.
+  - XML fragments are checked as the project-wide ones are (`NativePlugins::xmlFragmentError`), and a bad one fails the
+    build naming the plugin.
+- **R21. Per-project values.**
+  - A plugin declares values: a name, `required`, an optional `default`, the platforms it applies to, and a description.
+    Its entries use them as `${NAME}`.
+  - The project fills them in Project Settings > Native Plugins > *<plugin>*. They are stored in `project.yaml` under
+    `native_plugins.<Name>.<VALUE>` (new optional keys, no version bump), and set from MCP with `set_project_settings`.
+  - At build time, every `${NAME}` in that plugin's entries is substituted. `${applicationId}` and other names the plugin
+    does not declare are left for Gradle and the manifest merger.
+  - A required value with no setting and no default fails the build for the platforms it applies to: "Plugin AdMob needs
+    ADMOB_ANDROID_APP_ID: set it in Project Settings > Native Plugins > AdMob". The CLI and MCP give the same text, with
+    the `set_project_settings` call in `next`.
+  - Values are project data, committed with the project. They are not for secrets, and the guide says so.
+  - The values of a plugin that is no longer present stay in `project.yaml`. Project Settings shows them greyed, with
+    Remove, and no build applies them.
+- **R22. Merge.** Each build computes the effective native settings: the project-wide settings (the "project" plugin) united
+  with every plugin folder's entries, in plugin-name order. The result has the shape of today's settings, so every consumer
+  reads it unchanged: `NativeExportAndroid`, the Xcode export, `NativeNeeds`, the prebuilt carry of S30, and S103 R7's
+  fingerprint. Each item records the plugins it came from. The rules:
+  - **Lists of names** (permissions, frameworks, repositories, script URLs, privacy domains and APIs): union, with
+    duplicates removed.
+  - **Maven coordinates** (`group:name:version`), **pods** (by name) and **Swift packages** (by URL):
+    - the same coordinate and version from several plugins is one entry;
+    - **different versions from two plugins are an error that names both plugins and both versions:** "AdMob wants
+      com.google.android.gms:play-services-ads:24.1.0, Mediation wants 23.6.0";
+    - a project-wide entry for the same coordinate wins over every plugin, and resolves the conflict. The build notes the
+      override.
+  - **A non-coordinate dependency line** (a `platform(...)` BOM, free text) is kept verbatim, and duplicates are removed by
+    exact text.
+  - **Keyed entries** (`gradle_properties`, `plist_entries`): equal values merge. Different values from two plugins are an
+    error naming both. A project-wide value wins over every plugin, with a note.
+  - **XML fragments** (`manifest_xml`, `manifest_application_xml`, `plist_xml`, `entitlements_xml`): concatenated in
+    plugin-name order, after the project-wide fragment. Two fragments declaring the same `<meta-data android:name>`,
+    permission or plist key with different values are an error naming both plugins. The manifest merger and Xcode still
+    check everything else, as today.
+  - **Gradle plugin config files** (`google-services.json` and the like): one per file name. The same file name in two
+    plugins, or in a plugin and the flat folder, is an error naming both.
+  - **Sources, resources and libraries:**
+    - On Android, each plugin folder becomes its own Gradle library module, `np-<name>`, with its own manifest, `res/`,
+      `libs/` and consumer keep rules. The flat folder stays the `nativeplugins` module. The manifest merger and Gradle
+      then attribute every conflict to a plugin.
+    - On Apple, each plugin's sources and SDKs join the targets as the flat ones do.
+    - On the web, each plugin's scripts load after the flat ones, in plugin-name order.
+    - In C++, each `cpp/` is a source root.
+    - The bridge's registry spans every plugin. Two classes or plugins of the same name across plugins are an error naming
+      both files, as `collectClasses` already does for one folder.
+  - **Removal is by construction.** Nothing a plugin contributes is ever written into the project's own settings. Deleting
+    its folder removes its contributions from the next build, and changes S103 R7's fingerprint when it had Android
+    entries.
+- **R23. The template fingerprint** (S103 R7) includes the merged Android result: the effective settings after R22, and every
+  plugin folder's Android files, `plugin.yaml` and substituted values. Adding, changing or removing a plugin with Android
+  entries therefore rebuilds the Android template once. A plugin with only Apple or web entries leaves it alone.
+- **R24. Editor UI.** Project Settings > Native Plugins:
+  - lists the "project" plugin and each plugin folder, with its version, description and platforms;
+  - per plugin, shows what it contributes: dependencies, permissions, manifest and plist entries, privacy entries;
+  - edits its per-project values, as undoable settings commands, with required ones marked and missing ones in red;
+  - shows the merged result with each item's source plugins;
+  - shows conflicts, each naming both plugins and the fix (a project-wide pin, or removing a plugin);
+  - **New Plugin Folder…** creates `plugins/native/<Name>/` with a commented `plugin.yaml` and empty platform folders.
+- **R25. MCP and CLI.**
+  - `native_plugins {action: "list"}` adds, in its result:
+    - `plugins[]` with `{name, layout: "folder" | "flat", version, platforms, values[{name, required, set}], contributes}`;
+    - `merged`: the effective settings, each item with `from: [plugin names]`;
+    - `conflicts[]` and `missing_values[]`.
+  - `create` gains a `folder: true` argument for R19's layout. That is a schema change, so it needs an eval case in
+    `tools/mcp/eval/cases.py` and a `tools/mcp/budget.json` check (`docs/mcp/conventions.md`).
+  - `build_project` and `get_build_info` report conflicts and missing values as errors with the fix in their text.
+  - CLI `build` prints the same lines.
+- **R26. Docs.** `docs/mcp/guide/native-bridge.md` gains:
+  - the folder layout in §8;
+  - the `plugin.yaml` reference and the merge rules in §9;
+  - §10's AdMob example rewritten as one drop-in folder with `plugin.yaml` and its two app-ID values.
+
+  The guide is embedded in the editor, so this needs a rebuild to show (AGENTS.md).
+
 ### Functional — Export as project
 
 - **R13. Export as project** (Build Settings, CLI `export`, MCP `build_project mode: source`) keeps writing today's Android
@@ -277,7 +433,9 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
 
 ### Data & compatibility
 
-- **R18.** New keys: `android.gradle_plugins` in `project.yaml` (optional, default empty; no version bump). `tools/toolchains/android.json` (new) and the wrapper's
+- **R18.** New keys: `android.gradle_plugins` and `native_plugins.<Name>.<VALUE>` in `project.yaml` (optional, default
+  empty; no version bump). `plugin.yaml` is a new file kind (schema v1, R20). A project with only the flat layout and
+  project-wide settings loads and builds exactly as before (AC12). `tools/toolchains/android.json` (new) and the wrapper's
   `distributionSha256Sum` are repository files. Old projects build as before, now in the editor.
 
 ## 6. Design constraints & decisions
@@ -312,6 +470,19 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
     - AC7 holds the repack to a full Gradle build, byte for byte where bytes can match.
   - The template is harvested from AGP's task outputs, an internal layout. Pinning AGP (R1) and testing every pin with AC7
     is the price.
+- **D6. Drop-in plugins are merged at build time, never copied into the project's settings** (round 4).
+  - Merging per build is what makes removal complete: there is nothing to undo when a folder goes.
+  - The merged result keeps the shape of today's settings, so the exports, the prebuilt carry, NativeNeeds and the template
+    fingerprint need no second code path.
+  - **The version-conflict rule: an error naming both plugins, resolved by a project-wide pin.** "Highest version with a
+    warning" was considered and rejected:
+    - SDK wrappers are often written against one SDK version (AdMob mediation adapters pin exact SDK versions). Silently
+      raising a dependency under another plugin breaks it at run time, on a device, where nobody connects the failure to
+      the build.
+    - Gradle already picks the highest version for transitive dependencies, so our layer would add nothing there but
+      noise. CocoaPods refuses incompatible requirements anyway, and the error rule matches it.
+    - A project-wide pin is one line, visible in Project Settings, and it is the user's explicit decision.
+  - A per-plugin Gradle module (R22) keeps the manifest merger's and Gradle's own messages pointing at the plugin.
 
 ## 7. Acceptance criteria
 
@@ -324,7 +495,7 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - the game's library is 16 KB aligned on the 64-bit ABIs.
 - **AC2. Prebuilt and local.** The AC1 build runs once with S102's Android archive (Ninja's log shows only the game's units)
   and once with `--engine-library local`. Both pass AC1.
-- **AC3. Behaviour and parity.** For each AC2 build, and for a Gradle-route build of the same fixture, the x86_64 APK passes
+- **AC3. Behaviour and parity.** For each AC2 build, and for a template-route build of the same fixture, the x86_64 APK passes
   the emulator check with `--relaunch` (`tools/android-emulator-test.sh --forbid E/JasperEngine`). Its frames match the
   Export-as-project build of the same commit (built by CI with `gradlew`), at S30 AC5's bar.
 - **AC4. Template route, nothing preinstalled.** The job runs in a container with no system JDK, Gradle, Android Studio or SDK
@@ -375,6 +546,39 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   A sentinel test adds an SDK manifest with `tools:replace="android:label"`. The label then moves into the fingerprint, as
   R10 says, and parity still holds.
 
+- **AC8. Drop in, and it builds.** A fixture plugin folder, `plugins/native/TestAds/`, holds:
+  - a Kotlin class;
+  - a `plugin.yaml` with one Maven dependency, one permission, one `<meta-data>` using `${TEST_APP_ID}`, one CocoaPod and
+    one plist entry;
+  - a value `TEST_APP_ID`.
+
+  Dropped into `tools/fixtures/prefab-runtime` with the value set, the build includes all of it:
+  - the Android APK's merged manifest (`aapt2 dump xmltree`) has the permission and the meta-data with the substituted ID;
+  - the dependency's classes are in the dex;
+  - the exported Xcode project's Podfile and Info.plist have the pod and the entry;
+  - `native_plugins list` shows each item with `from: ["TestAds"]`;
+  - the Android template was rebuilt once (S103 R12).
+- **AC9. Delete, and it is gone.** After the folder is deleted, the next build has none of AC8's items in its manifest, dex,
+  Podfile or Info.plist. The template is rebuilt, and the project's own settings are byte-identical to before AC8 (the
+  value stays, greyed).
+- **AC10. Conflicts.** `NativePluginMerge.*` editor tests:
+  - two plugins with the same Maven coordinate and different versions fail, naming both plugins and versions;
+  - a project-wide entry for that coordinate resolves it, with the override noted;
+  - the same coordinate and version from two plugins gives one entry;
+  - conflicting `gradle_properties`, plist keys, `<meta-data>` names, pods, Swift package versions and a duplicate
+    `google-services.json` each fail naming both plugins;
+  - two plugins declaring the same Android class name fail naming both files.
+- **AC11. A missing value.** With `TEST_APP_ID` unset and no default, an Android build fails with exactly "Plugin TestAds
+  needs TEST_APP_ID: set it in Project Settings > Native Plugins > TestAds" (CLI, MCP error text, Build Settings). A web
+  build, where the value does not apply, passes.
+- **AC12. Old projects unchanged.** `tools/fixtures` projects with the flat layout and project-wide settings, and BF10's
+  upgrade fixture, export byte-identical Android and Xcode projects before and after (the re-export determinism check of
+  guide §8). Their builds pass as before. A folder without `plugin.yaml` under `plugins/native/` gives one warning and
+  changes nothing.
+- **AC13. Visibility.** An MCP test (`tools/mcp/tests/test_native_bridge.py`, extended) checks `native_plugins list` for AC8's fixture:
+  `plugins[]`, `merged` with `from`, `missing_values`, `conflicts`. The `create {folder: true}` eval case passes. Project
+  Settings shows the plugin's contributions and its value (an editor screenshot in the implementation PR).
+
 ## 8. Dependencies & conflicts
 
 - Depends on S102 (the Android archive with the prefab libraries, R4; S102 R5's toolchain rule) and S30 R13.
@@ -384,7 +588,10 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - `editor/util/NativeNeeds.cpp`;
   - `engine/workspaces/androidstudio/` (the wrapper checksum, the shared CMake arguments file);
   - `docker/android.Dockerfile` (reads `android.json`);
-  - `tools/ci/android_ac7.sh` and the Android player jobs.
+  - `tools/ci/android_ac7.sh` and the Android player jobs;
+  - for drop-in plugins: `editor/util/NativePlugins.*` (the scan), `editor/util/NativeExportAndroid.*` (one module per
+    plugin), the Xcode export, `editor/ExporterPrebuilt.cpp` (the carry), `editor/mcp/tools/ProjectTools.cpp`
+    (`native_plugins`), `editor/window/dialog/ProjectSettingsWindow.cpp` and `docs/mcp/guide/native-bridge.md`.
 
 ## 9. Risks & defaults
 
@@ -405,6 +612,11 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - AC7 runs on every nightly;
   - an input found missing is added to R7, which changes every fingerprint and rebuilds every template once;
   - Rebuild Android Template is always available.
+- **A plugin's `plugin.yaml` grows keys faster than editors** (a plugin written for a newer editor). Default: unknown keys warn
+  and are ignored (R20). A newer schema major is refused, naming the editor version needed.
+- **Plugins that bring their own copies of the same AAR or framework** (not as Maven coordinates). Default: Gradle's and
+  Xcode's duplicate-class and duplicate-symbol errors surface, and R22's per-plugin modules make them name the plugin.
+  Plugin authors are told in the guide to declare SDKs as coordinates, not as bundled copies.
 - **Licence acceptance.** The Android SDK licences are accepted by the user in the editor's dialog, never by the editor on
   the user's behalf. CI accepts them in its own image, as it does today.
 - **Tool download size** (estimated): command-line tools about 0.15 GB, the NDK about 0.7 GB, Temurin 21 about 0.2 GB,
@@ -419,3 +631,7 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   route covers it, with Kotlin, Maven and manifest merging, as the user asked in round 2.
 - **(c) Round 2's "Gradle builds every SDK project's APK" becomes a template built once per dependency set** (round 3, D5).
   Gradle produces a template, not the shipped package.
+- **(d) The Android export writes one Gradle module per plugin folder** (R22), beside today's single `nativeplugins` module,
+  which the flat layout keeps.
+- **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
+  ignored silently.
