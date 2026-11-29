@@ -18,6 +18,7 @@ import contextlib
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -168,6 +169,7 @@ def make_tree(root: Path, platform: str, libraries: dict[str, bytes], build: dic
     (manifest / "fingerprint.sha256").write_text("ab" * 32 + "\n", encoding="utf-8")
     (manifest / "compiler.txt").write_text("MSVC 19.44.35211.0\n", encoding="utf-8")
     (manifest / "per-game.txt").write_text("\n".join(PER_GAME) + "\n", encoding="utf-8")
+    (manifest / "game-units.txt").write_text(f"platform/{'win' if platform == 'windows' else platform}/main.cpp\n", encoding="utf-8")
     lines = []
     for target, data in libraries.items():
         path = tree / pe.library_name(platform, target)
@@ -329,13 +331,18 @@ class Packaging(unittest.TestCase):
                     "toolchain", "lto", "fingerprint", "perGameUnits", "files"):
             self.assertIn(key, info)
         self.assertEqual(info["toolchain"]["linkerMin"], "14.44")
-        self.assertEqual(info["perGameUnits"], PER_GAME)
+        # the library's per-game units, then the game executable's own (R6: the platform main)
+        self.assertEqual(info["perGameUnits"], PER_GAME + ["platform/win/main.cpp"])
         self.assertEqual(info["files"]["lib/jasperengine.lib"]["sha256"], pe.sha256(runtime / "lib/jasperengine.lib"))
         # no symbols archive on Windows (R1)
         zips = sorted(p.name for p in (self.temp / "zips").iterdir())
         self.assertEqual(zips, ["jasperengine-enginelib-windows-x64-d3d11-release-v9.9.9.zip"])
         status, output = run_quiet(pe.check_archive, self.temp / "zips" / zips[0], 150)
         self.assertEqual(status, 0, output)
+        # and the release's own checks of it (tools/ci/check_enginelib.py), which read the same fields
+        checked = subprocess.run([sys.executable, "-I", str(pe.REPO / "tools/ci/check_enginelib.py"), str(self.temp / "zips" / zips[0]),
+                                  "--no-coverage"], capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_windows_z7_objects_fail_the_packaging(self):
         lib = install_tool(self.bin, "lib")

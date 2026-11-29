@@ -400,6 +400,10 @@ def read_manifest(tree: Path, config: str | None = None) -> dict:
     if not libraries or libraries[0][0] != "jasperengine":
         fail(f"{lists[0]} does not start with the engine library")
     per_game = [line for line in (directory / "per-game.txt").read_text(encoding="utf-8").splitlines() if line.strip()]
+    # the platform main and launcher sources: the game executable's own, never in a library (R6)
+    game_units = []
+    if (directory / "game-units.txt").is_file():
+        game_units = [line for line in (directory / "game-units.txt").read_text(encoding="utf-8").splitlines() if line.strip()]
     prefab = []
     if (directory / "android-prefab.txt").is_file():
         for line in (directory / "android-prefab.txt").read_text(encoding="utf-8").splitlines():
@@ -407,7 +411,7 @@ def read_manifest(tree: Path, config: str | None = None) -> dict:
                 target, location, includes, links = (line.split("\t") + ["", "", ""])[:4]
                 prefab.append({"target": target, "location": location, "includes": [p for p in includes.split(",") if p],
                                "links": [p for p in links.split(",") if p]})
-    return {"dir": directory, "libraries": libraries, "build": build, "perGame": per_game, "prefab": prefab,
+    return {"dir": directory, "libraries": libraries, "build": build, "perGame": per_game, "gameUnits": game_units, "prefab": prefab,
             "fingerprint": (directory / "fingerprint.sha256").read_text(encoding="utf-8").strip()}
 
 
@@ -668,7 +672,7 @@ def package(args) -> Path:
             "toolchain": toolchain_record(args.platform, build, args.xcode_version or xcode_version(run, args.platform)),
             "lto": lto,
             "fingerprint": manifest["fingerprint"],
-            "perGameUnits": manifest["perGame"],
+            "perGameUnits": manifest["perGame"] + [unit for unit in manifest["gameUnits"] if unit not in manifest["perGame"]],
             "debugInfo": debug_info,
             "cmakeCache": build.get("cmakeCache", {}),
         }

@@ -2902,7 +2902,8 @@ if(JASPERENGINE_PREBUILT_ENGINE)
     jasperengine_enginelib_use_prebuilt(ROOT "${JASPERENGINE_PREBUILT_ENGINE}" TARGET jasperengine ${jasperengineFingerprintUnits}
         PER_GAME ${jasperenginePerGame} KEEP_SOURCES ${jasperengineGeneratedForPerGame})
 elseif(JASPERENGINE_ENGINELIB_MANIFEST)
-    jasperengine_enginelib_write_manifest(ROOT jasperengine ${jasperengineFingerprintUnits} PER_GAME ${jasperenginePerGame})
+    jasperengine_enginelib_write_manifest(ROOT jasperengine ${jasperengineFingerprintUnits} PER_GAME ${jasperenginePerGame}
+        GAME_UNITS ${PLATFORM_SOURCE})
 endif()
 
 # =============================================================
