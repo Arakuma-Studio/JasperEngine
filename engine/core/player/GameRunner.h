@@ -43,4 +43,10 @@ namespace jasperengine::player {
     // (relative to `contentUrl`), then the start scene (--scene, else game.json's)
     JASPERENGINE_API void runGame(const PlayerConfig& game, const ProjectHooks& hooks = {}, const std::string& contentUrl = "content://");
 
+    // The end of what runGame started (Engine::systemShutdown, while the Lua state still exists):
+    // the scenes it made go with their scripts, and what it registered is forgotten. An Android
+    // activity relaunched in the same process (a configuration change) runs the game again from
+    // nothing, not on the last run's scenes, whose scripts held the closed Lua state's references
+    JASPERENGINE_API void endGame();
+
 }
