@@ -4499,6 +4499,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("resetFootIK", &AnimationState::resetFootIK)
         // a humanoid clip, or a generic clip being retargeted
         .addProperty("isHumanoid", &AnimationState::isHumanoid)
+        // the clip's tracks (humanoid tracks aside), and how many found their GameObject: 0 of
+        // several plays and moves nothing (the clip's paths name another hierarchy)
+        .addProperty("trackCount", &AnimationState::getTrackCount)
+        .addProperty("boundTracks", &AnimationState::getBoundTracks)
         .endClass();
 
     // upstream's AnimatorStateInfo of the Animation Player (AnimationPlayer:getCurrentStateInfo):
@@ -4842,7 +4846,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getInteger", &Animator::getInteger)
         .addFunction("setBool", &Animator::setBool)
         .addFunction("getBool", &Animator::getBool)
-        .addFunction("setTrigger", &Animator::setTrigger)
+        // with maxAge: reset when no transition took it within maxAge seconds (else it waits for one)
+        .addFunction("setTrigger",
+            luabridge::overload<const std::string&>(&Animator::setTrigger),
+            luabridge::overload<const std::string&, float>(&Animator::setTrigger))
         .addFunction("resetTrigger", &Animator::resetTrigger)
         .addFunction("getParameterIndex", &Animator::getParameterIndex)
         .addFunction("getParameterCount", &Animator::getParameterCount)
@@ -4884,16 +4891,20 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("crossFadeInLayer", +[](Animator* self, const std::string& name, float seconds, int layer) { self->crossFade(name, seconds, layer); })
         .addFunction("hasController", +[](const Animator* self) -> bool { return !self->getController().empty(); })
         .addFunction("hasParameter", +[](const Animator* self, const std::string& name) -> bool { return self->getParameterIndex(name) >= 0; })
+        // a state name or "Layer.Machine.State", in any layer or in `layer`
+        .addFunction("hasState",
+            luabridge::constOverload<const std::string&>(&Animator::hasState),
+            luabridge::constOverload<const std::string&, int>(&Animator::hasState))
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)
         // a layer by index or by name (upstream's player-controller scripts name it), an optional
-        // fade in seconds
+        // fade in seconds. Before the controller loaded the weight waits for it (by index only)
         .addFunction("setLayerWeight", +[](Animator* self, lua_State* L) {
-            const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);
             const float weight = (float)luaL_checknumber(L, 3);
-            if (lua_isnumber(L, 4)) self->setLayerWeight(layer, weight, (float)lua_tonumber(L, 4));
-            else self->setLayerWeight(layer, weight);
+            const float fade = lua_isnumber(L, 4) ? (float)lua_tonumber(L, 4) : 0.0f;
+            if (lua_type(L, 2) == LUA_TSTRING) self->setLayerWeight(std::string(lua_tostring(L, 2)), weight, fade);
+            else self->setLayerWeight((int)luaL_checkinteger(L, 2), weight, fade);
         })
         .addFunction("getLayerWeight", +[](const Animator* self, lua_State* L) -> float {
             const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);

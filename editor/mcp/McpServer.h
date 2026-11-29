@@ -314,6 +314,7 @@ namespace jasperengine::editor::mcp {
             std::string tool;
             std::chrono::system_clock::time_point start;
             std::function<void()> respond;
+            std::function<void()> releaseWriteHold;   // McpAutoSync::callEnded, unless the call let it go first
         };
         std::mutex settleMutex;
         std::vector<Settle> settles;
