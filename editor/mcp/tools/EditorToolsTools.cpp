@@ -876,7 +876,7 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"exit_play", withDefault(boolean(""), true)},
             {"overwrite", withDefault(boolean(""), false)},
             {"shadows_debug_view", withDefault(stringEnum("", {"none", "shadow_factor", "cascades"}), "none")},
-            {"owner", string("Play's owner, if set.")},
+            {"owner", string("")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number(""), 300)},
         });
