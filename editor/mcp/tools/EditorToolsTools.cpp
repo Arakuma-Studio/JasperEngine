@@ -806,8 +806,8 @@ void registerEditorToolsTools(McpRegistry& registry) {
         tool.title = "Record Game";
         tool.description =
             "The Recorder as a job: enters Play when needed and records the Game view from start_frame at a fixed fps "
-            "(deterministic game time) to a PNG sequence or an MP4 (H.264) / MOV (ProRes) through the user's FFmpeg. "
-            "Returns the sidecar and the files or movie; cancel_job stops and finalises. "
+            "to a PNG sequence or an MP4 (H.264) / MOV (ProRes) via the user's FFmpeg. "
+            "Returns the sidecar and files; cancel_job stops it. "
             "input: replays a .input.json, a new session per run; shots: only its shot steps.";
         tool.inputSchema = object({
             {"frames", integer("Frames to record.", 1, 100000)},
@@ -823,7 +823,7 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"audio", withDefault(boolean("Movies; from Play's start."), false)},
             {"output", string("png: a folder; movie: a file. Default Recordings/.")},
             {"exit_play", withDefault(boolean(""), true)},
-            {"owner", string("The play owner, when one holds Play.")},
+            {"owner", string("Play's owner, if set.")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number(""), 300)},
         });

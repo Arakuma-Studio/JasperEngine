@@ -3784,29 +3784,27 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "Control Play mode. start: saves modified scenes, builds C++ scripts (minutes), waits until "
-            "running; returns the state + console problems, or isError with compile/script errors. stop: "
-            "restores edit-time state, sums up the session. step: `frames` frames of a paused game. Script "
-            "errors stop play.\nClock (any "
-            "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen between "
-            "calls but in wait / send_input / step).";
+            "start: saves modified scenes, builds C++ scripts (minutes), waits until running; returns state + "
+            "problems (isError on build/script errors). stop: restores edit-time state. step: `frames` "
+            "frames while paused. Script errors stop play.\nClock (any action; set = only it; kept): "
+            "time_scale, fixed_fps, auto_pause (runs only in wait / send_input / step).";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
-            {"scene", sceneRef("start: default the start scene (else selected).")},
-            {"wait", withDefault(boolean("start only; false: a job."), true)},
-            {"timeout_seconds", withDefault(number("start/stop: then return a job.", 1, 3600), 120)},
+            {"scene", sceneRef("start: default the start scene.")},
+            {"wait", withDefault(boolean("start; false: a job."), true)},
+            {"timeout_seconds", withDefault(number("start/stop: then a job.", 1, 3600), 120)},
             {"frames", withDefault(integer("", 1, 600), 1)},
             {"time_scale", withDefault(number("", 0, 100), 1)},
             {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
             {"auto_pause", withDefault(boolean(""), false)},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or none of the play edits (else get_play_changes).",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
             {"data", string("start: project, clean or a Tests/Data snapshot.")},
-            {"owner", string("start: claim the session; other callers then need it (or force).")},
-            {"force", boolean("Override another owner.")}
+            {"owner", string("start: claim the session (others then need it, or force).")},
+            {"force", boolean("")}
         }, {"action"});
         tool.handler = playTool;
         registry.addTool(std::move(tool));
