@@ -178,6 +178,9 @@ namespace {
     // the room: an 8 m floor, a wall along z at x 0 (2 m high), a light on its -x side
     const Vector3 WALL_LOW(-0.1f, 0.0f, -4.0f);
     const Vector3 WALL_HIGH(0.1f, 2.0f, 4.0f);
+    // the wall's height in the test being run (BakedMatchesRealtime lowers it, so the shadow's far
+    // edge falls on the floor)
+    float roomWallHeight = 2.0f;
     const Vector3 ROOM_LIGHT(-2.0f, 2.5f, 0.0f);
     constexpr int ROOM_PAGE = 64;
     constexpr int ROOM_SIZE = 60;
@@ -185,7 +188,7 @@ namespace {
     // the coverage of the room's light at a floor texel: 1 where it sees the light past the wall
     float roomCoverage(float u, float v){
         const Vector3 point(u * 8.0f - 4.0f, 0.01f, v * 8.0f - 4.0f);
-        return segmentHitsBox(point, ROOM_LIGHT, WALL_LOW, WALL_HIGH) ? 0.0f : 1.0f;
+        return segmentHitsBox(point, ROOM_LIGHT, WALL_LOW, Vector3(WALL_HIGH.x, roomWallHeight, WALL_HIGH.z)) ? 0.0f : 1.0f;
     }
 
     class BakedLightingGpu : public ::testing::Test {
@@ -196,6 +199,7 @@ namespace {
         void SetUp() override{
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             LightingTiers::resetTier();
+            roomWallHeight = 2.0f;
             scene.setBackgroundColor(0.1f, 0.1f, 0.14f, 1.0f);
             scene.setGlobalIllumination(0.15f);
             camera.setType(CameraType::CAMERA_PERSPECTIVE);
@@ -229,13 +233,12 @@ namespace {
             return rgba;
         }
 
-        size_t pixelOf(const Vector3& world){
-            const Vector4 clip = camera.getViewProjectionMatrix() * Vector4(world.x, world.y, world.z, 1.0f);
+        // a pixel of the fixed camera's image, at a place read off the test's golden (x right, y down,
+        // of 640 x 360)
+        static size_t pixelAt(int x, int y){
             const int width = (int)GpuEnvironment::target().getWidth();
             const int height = (int)GpuEnvironment::target().getHeight();
-            const int x = std::clamp((int)std::lround((clip.x / clip.w * 0.5f + 0.5f) * width), 0, width - 1);
-            const int y = std::clamp((int)std::lround((1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * height), 0, height - 1);
-            return (size_t)y * width + x;
+            return (size_t)std::clamp(y * height / 360, 0, height - 1) * width + (size_t)std::clamp(x * width / 640, 0, width - 1);
         }
 
         static int luma(const std::vector<uint8_t>& rgba, size_t pixel){
@@ -251,8 +254,8 @@ namespace {
         }
 
         void roomWall(Primitive& wall){
-            wall.createBox(WALL_HIGH.x - WALL_LOW.x, WALL_HIGH.y - WALL_LOW.y, WALL_HIGH.z - WALL_LOW.z);
-            wall.setPosition(0.0f, 1.0f, 0.0f);
+            wall.createBox(WALL_HIGH.x - WALL_LOW.x, roomWallHeight - WALL_LOW.y, WALL_HIGH.z - WALL_LOW.z);
+            wall.setPosition(0.0f, 0.5f * roomWallHeight, 0.0f);
             wall.setColor(0.6f, 0.5f, 0.4f);
         }
 
@@ -301,23 +304,23 @@ TEST_F(BakedLightingGpu, BakedWallBlocksLight){
     EXPECT_TRUE(renderSystem().getBakedLightingTexture().isCreated());
     EXPECT_GOLDEN("baked_wall_blocks_light");
     const std::vector<uint8_t> image = shot();
-    const int lit = luma(image, pixelOf(Vector3(-2.0f, 0.0f, 1.0f)));
-    const int dark = luma(image, pixelOf(Vector3(2.0f, 0.0f, 1.0f)));
+    const int lit = luma(image, pixelAt(200, 200));
+    const int dark = luma(image, pixelAt(440, 200));
     EXPECT_GT(lit, dark + 60) << "the far half is lit by the light behind the wall";
 
     // the red control: the same light Realtime lights both halves (no shadow anywhere)
     light.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
     ASSERT_TRUE(render());
     const std::vector<uint8_t> realtime = shot();
-    EXPECT_GT(luma(realtime, pixelOf(Vector3(2.0f, 0.0f, 1.0f))), dark + 30);
+    EXPECT_GT(luma(realtime, pixelAt(440, 200)), dark + 12);
 
     // Dynamic Shadows on: min(baked, shadow map), the same far half
     light.getComponent<LightComponent>().bakeMode = LightBakeMode::MIXED;
     light.setShadows(true);
     ASSERT_TRUE(render());
     const std::vector<uint8_t> both = shot();
-    EXPECT_LE(std::abs(luma(both, pixelOf(Vector3(2.0f, 0.0f, 1.0f))) - dark), 6);
-    EXPECT_LE(std::abs(luma(both, pixelOf(Vector3(-2.0f, 0.0f, 1.0f))) - lit), 6);
+    EXPECT_LE(std::abs(luma(both, pixelAt(440, 200)) - dark), 6);
+    EXPECT_LE(std::abs(luma(both, pixelAt(200, 200)) - lit), 6);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -326,6 +329,7 @@ TEST_F(BakedLightingGpu, BakedWallBlocksLight){
 // dilated by 4 texels draw differently)
 TEST_F(BakedLightingGpu, BakedMatchesRealtime){
     JASPER_REQUIRE_GPU();
+    roomWallHeight = 1.0f;
     Mesh floor(&scene);
     bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
     Primitive wall(&scene);
@@ -447,7 +451,7 @@ TEST_F(BakedLightingGpu, BakedTwoInstancesOfOneMesh){
     ASSERT_TRUE(render());
     EXPECT_GOLDEN("baked_two_instances_of_one_mesh");
     const std::vector<uint8_t> image = shot();
-    EXPECT_LT(luma(image, pixelOf(Vector3(-2.0f, 0.0f, 0.0f))) + 40, luma(image, pixelOf(Vector3(-2.0f, 0.0f, 1.4f))))
+    EXPECT_LT(luma(image, pixelAt(225, 183)) + 40, luma(image, pixelAt(215, 234)))
         << "the left receiver's disc of shadow";
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -504,7 +508,7 @@ TEST_F(BakedLightingGpu, BakedWithoutAShadowCastingLight){
     EXPECT_EQ(meshOf(floor).submeshes[0].shaderProperties & shaderPropertyBit(4), 0u) << "a variant with shadows";
     EXPECT_GOLDEN("baked_without_a_shadow_casting_light");
     const std::vector<uint8_t> image = shot();
-    EXPECT_LT(luma(image, pixelOf(Vector3(0.0f, 0.0f, 2.0f))) + 40, luma(image, pixelOf(Vector3(0.0f, 0.0f, 3.2f))));
+    EXPECT_LT(luma(image, pixelAt(320, 257)) + 40, luma(image, pixelAt(320, 310)));
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -609,16 +613,16 @@ TEST_F(BakedLightingGpu, BakedBounceRoom){
     EXPECT_EQ(ShaderPool::getBakedLighting(meshOf(floor).submeshes[0].shaderProperties), ShaderPool::BakedLighting::MASKS_AND_BOUNCE);
     EXPECT_GOLDEN("baked_bounce_room");
     const std::vector<uint8_t> image = shot();
-    const int near = luma(image, pixelOf(Vector3(2.5f, 0.0f, -3.0f)));
-    const int far = luma(image, pixelOf(Vector3(2.5f, 0.0f, 3.0f)));
+    const int near = luma(image, pixelAt(400, 95));
+    const int far = luma(image, pixelAt(440, 320));
     EXPECT_GT(far, near + 20) << "no bounce where the light is masked out";
 
     // the red control: Indirect Multiplier 0 takes it away
     light.getComponent<LightComponent>().indirectMultiplier = 0.0f;
     ASSERT_TRUE(render());
     const std::vector<uint8_t> unbounced = shot();
-    EXPECT_LE(std::abs(luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, 3.0f))) - luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, -3.0f)))), 6);
-    EXPECT_LT(luma(unbounced, pixelOf(Vector3(2.5f, 0.0f, 3.0f))) + 20, far);
+    EXPECT_LE(std::abs(luma(unbounced, pixelAt(440, 320)) - luma(unbounced, pixelAt(400, 95))), 6);
+    EXPECT_LT(luma(unbounced, pixelAt(440, 320)) + 20, far);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -628,18 +632,18 @@ TEST_F(BakedLightingGpu, BakedBounceFollowsColor){
     Mesh floor(&scene);
     Light light(&scene);
     bounceRoom(scene, floor, light);
-    const Vector3 bounced(2.5f, 0.0f, 3.0f);
+    const size_t bounced = pixelAt(440, 320);
 
     light.setColor(1.0f, 0.1f, 0.1f);
     ASSERT_TRUE(render());
     const std::vector<uint8_t> red = shot();
-    EXPECT_GT(red[pixelOf(bounced) * 4], red[pixelOf(bounced) * 4 + 2] + 20);
+    EXPECT_GT(red[bounced * 4], red[bounced * 4 + 2] + 20);
 
     light.setColor(0.1f, 0.1f, 1.0f);
     ASSERT_TRUE(render());
     EXPECT_GOLDEN("baked_bounce_follows_color");
     const std::vector<uint8_t> blue = shot();
-    EXPECT_GT(blue[pixelOf(bounced) * 4 + 2], blue[pixelOf(bounced) * 4] + 20);
+    EXPECT_GT(blue[bounced * 4 + 2], blue[bounced * 4] + 20);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

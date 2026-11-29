@@ -17,7 +17,9 @@
 // A light's first vector (RenderSystem::packBakedLight): x its mask channel + 1 (bits 0-4), bounce
 // channel + 1 (5-8), pattern (9-12) and depth tile + 1 (13-23), an integer a float holds exactly
 // (0: none); y its shadowStrength; z indirectMultiplier * bounceScale * the tint's largest
-// component; w the tint over that component, 8 bits a channel (r + 256 g + 65536 b)
+// component; w the tint over that component, 8 bits a channel (r + 256 g + 65536 b). Both packed
+// numbers are integers a float holds exactly: read with int(), never rounded (+ 0.5 past 2^23
+// rounds to the next even integer)
 
 #ifndef BAKED_LIGHTING_GLSL
 #define BAKED_LIGHTING_GLSL
@@ -82,7 +84,7 @@ float lightBakedShadow(int index){
         return 1.0;
     }
     vec4 data = bakedLightVector(index);
-    int channel = (int(data.x + 0.5) & 31) - 1;
+    int channel = (int(data.x) & 31) - 1;
     if (channel < 0 || channel >= layers * 4){
         return 1.0;
     }
@@ -94,7 +96,7 @@ float lightBakedShadow(int index){
 
 #ifdef BAKED_LIGHTING_BOUNCE
 vec3 bakedTint(float packedTint){
-    int bits = int(packedTint + 0.5);
+    int bits = int(packedTint);
     return vec3(float(bits & 255), float((bits >> 8) & 255), float((bits >> 16) & 255)) * (1.0 / 255.0);
 }
 
@@ -119,7 +121,7 @@ vec3 bakedBounceLight(){
     for (int i = 0; i < LIGHT_CAPACITY; i++){
         if (i >= pixelLightCount()) break;
         vec4 data = bakedLightVector(i);
-        int channel = ((int(data.x + 0.5) >> 5) & 15) - 1;
+        int channel = ((int(data.x) >> 5) & 15) - 1;
         if (channel < 0 || channel >= bounceLayers * 4){
             continue;
         }
