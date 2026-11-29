@@ -2317,6 +2317,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
+| `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
 | `setShaderUniform(name, float/Vector2/3/4)`, `getShaderUniform(name)`, `removeShaderUniform(name)` | methods: a value under its materials' parameters (a material setting the same name wins, and a warning says so): to win over the material use a `MaterialPropertyBlock` |
 | instancing: `createInstancedMesh()`, `addInstance(...)`, `updateInstance(i, ...)`, `removeInstance(i)`, `getNumInstances()`, `clearInstances()` | methods |
 

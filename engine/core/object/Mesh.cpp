@@ -633,6 +633,15 @@ unsigned int Mesh::getNumSubmeshes() const{
     return count;
 }
 
+bool Mesh::setGeometry(const std::vector<Vector3>& positions, const std::vector<Vector3>& normals, const std::vector<Vector2>& uvs,
+                       const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error){
+    MeshComponent& mesh = getComponent<MeshComponent>();
+    if (!scene->getSystem<MeshSystem>()->createMesh(mesh, positions, normals, uvs, colors, indices, dynamic, error))
+        return false;
+    scene->markChanged<MeshComponent>(entity);
+    return true;
+}
+
 unsigned int Mesh::getVertexCount() const{
     unsigned int count = 0;
     for (const MeshTarget& target : getTargetMeshes())

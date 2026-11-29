@@ -2063,6 +2063,12 @@ _GET_SCRIPT_SIGS = {
     'hasComponent': [([('className', 'string')], 'boolean')],
     'getComponent': [([('className', 'string')], 'any')],
 }
+OVERRIDES[('Mesh', 'setGeometry')] = {
+    'doc': ["Replaces the mesh's geometry with one triangle submesh from per-vertex arrays (Unity's Mesh.vertices,",
+            "normals, uv, colors, triangles); left-out arrays take smooth normals, uv (0, 0), white and the vertices",
+            "in order. An array that does not fit is an error naming it."],
+    'overloads': [([('geometry', 'MeshGeometry')], '')],
+}
 OVERRIDES[('Scene', 'hasComponent')] = {
     'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
             "an unknown name is an error naming the fix."],

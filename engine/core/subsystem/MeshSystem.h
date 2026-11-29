@@ -282,6 +282,15 @@ namespace jasperengine{
         void createCylinder(MeshComponent& mesh, float baseRadius=1, float topRadius=1, float height=2, unsigned int slices=36, unsigned int stacks=18);
         void createCapsule(MeshComponent& mesh, float baseRadius=1, float topRadius=1, float height=2, unsigned int slices=36, unsigned int stacks=18);
         void createTorus(MeshComponent& mesh, float radius=1, float ringRadius=0.5, unsigned int sides=36, unsigned int rings=16);
+        // Unity's Mesh.vertices / normals / uv / colors / triangles: one triangle submesh from
+        // per-vertex arrays. normals: smooth (area weighted) from the triangles when empty; uvs
+        // (0, 0) and colours white when empty; indices: 0-based, three a triangle, the vertices in
+        // order when empty (32-bit past 65536 vertices). dynamic: the GPU buffers are rewritten in
+        // place while the vertex and index counts stay (geometry rebuilt every frame). False, with
+        // `error` naming the fix, when the arrays do not fit together (the mesh is left as it was).
+        bool createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
+                        const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
+                        bool dynamic, std::string& error);
         bool canMergeStaticModel(const ModelComponent& model, std::string* reason = nullptr) const;
         bool canEditModelHierarchy(const ModelComponent& model, std::string* reason = nullptr) const;
         // Whether a part or local group can move without breaking the model's animation.
