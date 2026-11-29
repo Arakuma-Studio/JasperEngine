@@ -545,8 +545,9 @@ TEST_F(TitleArtSchedulerTest, ImageLoadsFreeTheirDecode){
         ASSERT_EQ(copy.rgba.size(), (size_t)side * side * 4);
     }
     uint64_t after = testsupport::heapBytesInUse();
-    if (before || after)
+    if (before || after) {
         EXPECT_LT(grown(before, after), (uint64_t)2 << 20) << "8 image loads of 1 MB each: the heap grew by " << grown(before, after) << " bytes";
+    }
 
     std::unique_ptr<TitleArtLive> live = makeLive();
     TitleArtRuntime::setPrebaked(*live, path, 1u);
@@ -554,8 +555,9 @@ TEST_F(TitleArtSchedulerTest, ImageLoadsFreeTheirDecode){
     for (int i = 0; i < 8; i++)
         TitleArtRuntime::setPrebaked(*live, path, (uint64_t)i + 2u);
     after = testsupport::heapBytesInUse();
-    if (before || after)
+    if (before || after) {
         EXPECT_LT(grown(before, after), (uint64_t)2 << 20) << "8 prebaked probes of 1 MB each: the heap grew by " << grown(before, after) << " bytes";
+    }
 }
 
 }  // namespace TitleArtSchedulerTest_cpp

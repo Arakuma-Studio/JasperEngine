@@ -385,8 +385,9 @@ TEST(PixelFxPlayer, FrameAlphaFromAFileFreesTheDecode){
         ASSERT_TRUE(PixelFxPlayer::frameAlpha(path, (float)i / 64.0f, 0.0f, 1.0f / 64.0f, 1.0f / 64.0f));
     const uint64_t after = testsupport::heapBytesInUse();
     PixelFxPlayer::reset();
-    if (before || after)
-        EXPECT_LT(after > before ? after - before : 0u, (uint64_t)2 << 20) << "8 decodes of 1 MB each: the heap grew by " << (after - before) << " bytes";
+    if (before || after) {
+        EXPECT_LT(after > before ? after - before : 0u, (uint64_t)2 << 20) << "8 decodes of 1 MB each: the heap grew by " << (after > before ? after - before : 0u) << " bytes";
+    }
 }
 
 }  // namespace PixelFxPlayerTest_cpp
