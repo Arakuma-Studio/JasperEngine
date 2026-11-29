@@ -27,7 +27,7 @@ from harness import Editor, build_jobs, skip
 PREBUILT_PLAYERS = ["glcore-release"]
 CI_EXCLUDED = ("long-running (it compiles a real Desktop player); in the full suite (MCP_SUITE=all) on the build servers")
 EDITOR = {"create": True, "name": "Build Parity",
-          "env": {**harness.compile_env("test_build_parity"), **build_cache.player_env("glcore", "release")}}
+          "env": {**harness.compile_env("test_build_parity", local=True), **build_cache.player_env("glcore", "release")}}
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
 
 MOVER = """local Mover = {}
