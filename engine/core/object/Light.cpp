@@ -10,9 +10,13 @@
 #include "subsystem/RenderSystem.h"
 #include "component/Transform.h"
 #include "util/LightPhotometry.h"
+#include "lighting/LightEffects.h"
+#include "lighting/LightPresets.h"
+#include "Log.h"
 #include <algorithm>
 #include <cmath>
 #include <math.h>
+#include <cfloat>
 
 using namespace jasperengine;
 
@@ -38,6 +42,9 @@ void Light::setType(LightType type){
         lightcomp.type = type;
         // a unit the new type cannot take: its neighbour, the same number (lux is candela at 1 m)
         lightcomp.intensityUnit = LightPhotometry::validUnit(lightcomp.intensityUnit, type);
+        // only point and spot lights can be Mixed (S104 R10)
+        if (type != LightType::POINT && type != LightType::SPOT)
+            lightcomp.bakeMode = LightBakeMode::REALTIME;
 
         lightcomp.needUpdateShadowCamera = true;
         lightcomp.needUpdateShadowMap = true;
@@ -593,4 +600,200 @@ float Light::getVolumetricIntensity() const{
 
 LightShading Light::getShading() const{
     return getComponent<LightComponent>().shading;
+}
+
+namespace {
+
+    // v within lo..hi; NaN gives lo
+    float lightFieldClamp(float v, float lo, float hi){
+        return v >= lo ? (v <= hi ? v : hi) : lo;
+    }
+
+}
+
+void Light::setBakeMode(LightBakeMode mode){
+    LightComponent& lightcomp = getComponent<LightComponent>();
+    if (mode != LightBakeMode::REALTIME && mode != LightBakeMode::MIXED){
+        Log::error("Light.bakeMode: %d is not a LightBakeMode (REALTIME, MIXED)", (int)mode);
+        return;
+    }
+    if (mode == LightBakeMode::MIXED && lightcomp.type != LightType::POINT && lightcomp.type != LightType::SPOT){
+        Log::error("Light.bakeMode: MIXED takes a Point or a Spot light; \"%s\" is a %s light",
+                   scene->getEntityName(entity).c_str(), lightcomp.type == LightType::DIRECTIONAL ? "Directional" : "Area");
+        return;
+    }
+    lightcomp.bakeMode = mode;
+}
+
+LightBakeMode Light::getBakeMode() const{
+    return getComponent<LightComponent>().bakeMode;
+}
+
+void Light::setEffect(LightEffect effect){
+    if ((int)effect < 0 || (int)effect >= LIGHT_EFFECT_COUNT){
+        Log::error("Light.effect: %d is not a LightEffect (0..%d)", (int)effect, LIGHT_EFFECT_COUNT - 1);
+        return;
+    }
+    LightComponent& lightcomp = getComponent<LightComponent>();
+    lightcomp.effect = effect;
+    // no effect: the light as authored from now, not at the next frame
+    if (effect == LightEffect::NONE)
+        lightcomp.effectValue = 1.0f;
+}
+
+LightEffect Light::getEffect() const{
+    return getComponent<LightComponent>().effect;
+}
+
+void Light::setEffectSpeed(float speed){
+    // negative is refused (S104 R1): it counts as stopped
+    getComponent<LightComponent>().effectSpeed = (std::isfinite(speed) && speed > 0.0f) ? speed : 0.0f;
+}
+
+float Light::getEffectSpeed() const{
+    return getComponent<LightComponent>().effectSpeed;
+}
+
+void Light::setEffectMinimum(float minimum){
+    getComponent<LightComponent>().effectMinimum = lightFieldClamp(minimum, 0.0f, 1.0f);
+}
+
+float Light::getEffectMinimum() const{
+    return getComponent<LightComponent>().effectMinimum;
+}
+
+void Light::setEffectPhase(float phase){
+    getComponent<LightComponent>().effectPhase = lightFieldClamp(phase, 0.0f, 1.0f);
+}
+
+float Light::getEffectPhase() const{
+    return getComponent<LightComponent>().effectPhase;
+}
+
+void Light::setEffectRate(float rate){
+    getComponent<LightComponent>().effectRate = lightFieldClamp(rate, LightEffects::MIN_RATE, LightEffects::MAX_RATE);
+}
+
+float Light::getEffectRate() const{
+    return getComponent<LightComponent>().effectRate;
+}
+
+void Light::setEffectSeed(uint32_t seed){
+    getComponent<LightComponent>().effectSeed = seed;
+}
+
+uint32_t Light::getEffectSeed() const{
+    return getComponent<LightComponent>().effectSeed;
+}
+
+float Light::getEffectValue() const{
+    return getComponent<LightComponent>().effectValue;
+}
+
+void Light::setPattern(LightPattern pattern){
+    if ((int)pattern < 0 || (int)pattern >= LIGHT_PATTERN_COUNT){
+        Log::error("Light.pattern: %d is not a LightPattern (0..%d)", (int)pattern, LIGHT_PATTERN_COUNT - 1);
+        return;
+    }
+    LightComponent& lightcomp = getComponent<LightComponent>();
+    if (pattern == LightPattern::DISCOBALL && lightcomp.type == LightType::SPOT){
+        Log::error("Light.pattern: DISCOBALL needs a Point light; \"%s\" is a Spot light: use a Point light",
+                   scene->getEntityName(entity).c_str());
+        return;
+    }
+    lightcomp.pattern = pattern;
+}
+
+LightPattern Light::getPattern() const{
+    return getComponent<LightComponent>().pattern;
+}
+
+void Light::setPatternSpeed(float speed){
+    getComponent<LightComponent>().patternSpeed = std::isfinite(speed) ? speed : 0.0f;
+}
+
+float Light::getPatternSpeed() const{
+    return getComponent<LightComponent>().patternSpeed;
+}
+
+void Light::setPatternFrequency(float frequency){
+    getComponent<LightComponent>().patternFrequency = (std::isfinite(frequency) && frequency > 0.0f) ? frequency : 0.0f;
+}
+
+float Light::getPatternFrequency() const{
+    return getComponent<LightComponent>().patternFrequency;
+}
+
+void Light::setPatternPhase(float phase){
+    getComponent<LightComponent>().patternPhase = lightFieldClamp(phase, 0.0f, 1.0f);
+}
+
+float Light::getPatternPhase() const{
+    return getComponent<LightComponent>().patternPhase;
+}
+
+void Light::setRotorCenter(float center){
+    getComponent<LightComponent>().rotorCenter = lightFieldClamp(center, -1.0f, 1.0f);
+}
+
+float Light::getRotorCenter() const{
+    return getComponent<LightComponent>().rotorCenter;
+}
+
+void Light::setDiscoVerticalSpeed(float speed){
+    getComponent<LightComponent>().discoVerticalSpeed = std::isfinite(speed) ? speed : 0.0f;
+}
+
+float Light::getDiscoVerticalSpeed() const{
+    return getComponent<LightComponent>().discoVerticalSpeed;
+}
+
+void Light::setShimmerScale(float scale){
+    // a block of zero size has no shimmer to show
+    getComponent<LightComponent>().shimmerScale = (std::isfinite(scale) && scale > 0.001f) ? scale : 0.001f;
+}
+
+float Light::getShimmerScale() const{
+    return getComponent<LightComponent>().shimmerScale;
+}
+
+void Light::setShimmerMinimum(float minimum){
+    getComponent<LightComponent>().shimmerMinimum = lightFieldClamp(minimum, 0.0f, 1.0f);
+}
+
+float Light::getShimmerMinimum() const{
+    return getComponent<LightComponent>().shimmerMinimum;
+}
+
+bool Light::isBakeBounce() const{
+    return getComponent<LightComponent>().bakeBounce;
+}
+
+void Light::setIndirectMultiplier(float multiplier){
+    getComponent<LightComponent>().indirectMultiplier = (std::isfinite(multiplier) && multiplier > 0.0f) ? multiplier : 0.0f;
+}
+
+float Light::getIndirectMultiplier() const{
+    return getComponent<LightComponent>().indirectMultiplier;
+}
+
+void Light::setBounceTint(Vector3 tint){
+    getComponent<LightComponent>().bounceTint = Vector3(lightFieldClamp(tint.x, 0.0f, FLT_MAX), lightFieldClamp(tint.y, 0.0f, FLT_MAX),
+                                                        lightFieldClamp(tint.z, 0.0f, FLT_MAX));
+}
+
+Vector3 Light::getBounceTint() const{
+    return getComponent<LightComponent>().bounceTint;
+}
+
+bool Light::applyPreset(const std::string& id){
+    LightComponent& lightcomp = getComponent<LightComponent>();
+    std::string error;
+    if (!LightPresets::apply(id, lightcomp, &error)){
+        Log::error("Light:applyPreset: %s", error.c_str());
+        return false;
+    }
+    if (lightcomp.effect == LightEffect::NONE)
+        lightcomp.effectValue = 1.0f;
+    return true;
 }
