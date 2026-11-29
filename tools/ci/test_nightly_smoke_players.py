@@ -210,7 +210,7 @@ class NightlyGraphTest(unittest.TestCase):
         self.assertIn("needs: [runners, decide, release]", smoke)
         # (it runs when the release was skipped too: then the newest published nightly's)
         self.assertIn("if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' }}", smoke)
-        self.assertIn("['nightly-slow'] || 'ubuntu-latest'", smoke)
+        self.assertIn("['nightly-smoke'] || 'ubuntu-latest'", smoke)
         self.assertIn("target: runtime", smoke)
         self.assertIn("actions: read", smoke)
         for build in ("tools/build.sh linux", "tools/build.sh players", "ccache"):

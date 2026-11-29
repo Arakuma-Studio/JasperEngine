@@ -11,6 +11,8 @@
 # A Namespace cache volume (ccache-restore's JASPER_CCACHE_VOLUME) is trimmed and cut the same way, in
 # place, and never uploaded (save=false): Namespace commits the volume as the job ends, from main's jobs
 # only (tools/ci/plan_lanes.py namespace_labels).
+# A read-only cache (ccache-restore's JASPER_CCACHE_READONLY: a CI lane's, which the nightly reads) gets
+# its statistics printed and nothing else: no eviction, cut or save.
 #
 # Run from the repository root after ccache-restore. Writes save=true|false to $GITHUB_OUTPUT.
 set -euo pipefail
@@ -48,6 +50,12 @@ run_ccache() {
         CCACHE_MAXSIZE="$CAP" ccache "$@"
     fi
 }
+
+if [[ "${JASPER_CCACHE_READONLY:-}" == 1 ]]; then
+    echo "ccache-save: read-only, the $LANE lane's cache: restored $JASPER_CCACHE_RESTORED_SIZE, nothing trimmed or saved; this run's statistics:"
+    run_ccache --show-stats --verbose || echo "ccache-save: ccache did not run"
+    out false; exit 0
+fi
 
 save=false
 if [[ "$EVENT" == schedule || ( "$EVENT" == push && "$REF" == refs/heads/main ) ]]; then
