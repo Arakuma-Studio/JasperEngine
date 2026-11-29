@@ -212,7 +212,6 @@ namespace jasperengine::editor {
         int m_androidTargetSdk = 33;
         bool m_androidAbiArmeabiV7a = true;
         bool m_androidAbiArm64V8a = true;
-        bool m_androidAbiX86 = true;
         bool m_androidAbiX86_64 = true;
         std::set<std::string> m_androidPermissions;
         int m_androidInternetAccessIndex = 0;

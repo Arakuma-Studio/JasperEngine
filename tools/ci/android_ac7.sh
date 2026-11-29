@@ -29,7 +29,6 @@ android:
   architectures:
     armeabi-v7a: false
     arm64-v8a: true
-    x86: false
     x86_64: true
 YAML
 for tool in cmake ndk-build; do

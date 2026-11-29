@@ -322,7 +322,9 @@ static bool scriptPropertyValuesEqual(ScriptPropertyType type, const ScriptPrope
     return false;
 }
 
-static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const std::vector<ScriptProperty>& parsedProperties) {
+// followed: the values that took a changed default because they held the old one (property, from, to)
+static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const std::vector<ScriptProperty>& parsedProperties,
+                                  std::vector<editor::FollowedDefault>* followed = nullptr) {
     bool hasChanges = properties.size() != parsedProperties.size();
     std::vector<ScriptProperty> mergedProperties;
     mergedProperties.reserve(parsedProperties.size());
@@ -365,6 +367,16 @@ static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const
 
         if (updateValue) {
             merged.value = parsedProp.defaultValue;
+            // GameObject references (alone or in a list) have no default to follow
+            const bool references = parsedProp.type == ScriptPropertyType::EntityReference ||
+                (parsedProp.type == ScriptPropertyType::List && parsedProp.elementType == ScriptPropertyType::EntityReference);
+            if (sameType && followed && !references) {
+                editor::FollowedDefault item;
+                item.property = parsedProp.name;
+                item.from = editor::DataAssets::toJson(nullptr, *currentIt, currentIt->defaultValue).dump();
+                item.to = editor::DataAssets::toJson(nullptr, parsedProp, parsedProp.defaultValue).dump();
+                followed->push_back(std::move(item));
+            }
         }
 
         mergedProperties.push_back(std::move(merged));
@@ -10809,13 +10821,44 @@ bool editor::Project::scriptEntryUsesFile(const ScriptEntry& entry, const fs::pa
 
 bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
                                              const std::string& inMemoryPath, ScriptPropertyCache* cache) {
+    const bool hasChanges = refreshScriptEntries(sceneProject ? "Scene \"" + sceneProject->name + "\"" : std::string("Scene"), scripts,
+                                                 inMemoryContent, inMemoryPath, cache);
+    if (hasChanges && sceneProject) {
+        sceneProject->isModified = true;
+    }
+
+    return hasChanges;
+}
+
+bool editor::Project::updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache) {
+    if (!registry) return false;
+    bool hasChanges = false;
+    auto components = registry->getComponentArray<ScriptComponent>();
+    for (size_t i = 0; i < components->size(); i++) {
+        hasChanges |= refreshScriptEntries(owner, components->getComponentFromIndex(i).scripts, "", "", cache);
+    }
+    return hasChanges;
+}
+
+bool editor::Project::updatePrefabAssetScriptProperties(ScriptPropertyCache* cache) {
+    bool hasChanges = false;
+    for (auto& [filepath, prefab] : prefabAssets) {
+        hasChanges |= updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", cache);
+    }
+    return hasChanges;
+}
+
+bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
+                                           const std::string& inMemoryPath, ScriptPropertyCache* cache) {
     bool hasChanges = false;
     const fs::path inMemoryFile = inMemoryContent.empty() ? fs::path() : fs::path(inMemoryPath).lexically_normal();
+    std::vector<FollowedDefault> followed;
 
     for (auto& scriptEntry : scripts) {
         const fs::path fullPath = scriptPropertyFile(scriptEntry);
         if (fullPath.empty()) continue;
         const bool edited = !inMemoryFile.empty() && fullPath == inMemoryFile;
+        const size_t followedBefore = followed.size();
 
         if (scriptEntry.type == ScriptType::CPP) {
             std::vector<ScriptProperty> parsedProperties;
@@ -10831,11 +10874,8 @@ bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity 
                 if (!ProjectChecks::readFile(fullPath, code)) continue;
                 parsedProperties = ScriptParser::parseScriptPropertiesFromString(code, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties);
-            continue;
-        }
-
-        if (scriptEntry.type == ScriptType::LUA) {
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties, &followed);
+        } else if (scriptEntry.type == ScriptType::LUA) {
             ScriptEntry parsedEntry = scriptEntry;
             if (edited) {
                 ProjectUtils::loadLuaScriptPropertiesFromString(parsedEntry, inMemoryContent, fullPath.string());
@@ -10844,14 +10884,21 @@ bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity 
             } else {
                 ProjectUtils::loadLuaScriptProperties(parsedEntry, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties);
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties, &followed);
+        }
+        const std::string script = scriptEntry.type == ScriptType::CPP && !scriptEntry.headerPath.empty() ? scriptEntry.headerPath.str()
+                                                                                                : scriptEntry.path.str();
+        for (size_t i = followedBefore; i < followed.size(); i++) {
+            followed[i].owner = owner;
+            followed[i].script = script;
         }
     }
 
-    if (hasChanges) {
-        sceneProject->isModified = true;
+    if (cache) {
+        for (const FollowedDefault& item : followed) cache->addFollowedDefault(item);
+    } else {
+        ScriptPropertyCache::logFollowedDefaults(followed);
     }
-
     return hasChanges;
 }
 
