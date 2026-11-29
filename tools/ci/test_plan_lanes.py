@@ -129,14 +129,15 @@ class Rules(unittest.TestCase):
     def test_merge_group_runs_every_lane_unfiltered_and_plans_mcp(self):
         r = decide("merge_group", plan(["editor/App.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []},
                                        mcp=["test_b.py"]))
-        # (ios: only for an Apple-only input, test_the_queue_builds_ios_only_for_an_apple_only_input)
-        self.assertEqual(runs(r), set(pl.LANES) - {"ios"})
+        # (ios: only for an Apple-only input, test_the_queue_builds_ios_only_for_an_apple_only_input; the path
+        # lanes only for theirs, test_the_path_lanes_run_for_their_inputs)
+        self.assertEqual(runs(r), set(pl.LANES) - {"ios", *pl.PATH_LANES})
         self.assertEqual((r["unit_filter"], r["htmlui_filter"]), ({"core": "", "editor": ""}, ""))
         self.assertEqual(r["unit_run"], {"core": True, "editor": True})
         self.assertEqual(r["mcp"]["files"], ["tools/mcp/tests/test_b.py"])
         # no MCP file planned: the lane stays off, every other runs
         r = decide("merge_group", plan(["editor/App.cpp"]))
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
 
     def test_the_queue_builds_no_editor_tests_binary_on_windows(self):
         # their run is advisory in the queue, and the binary was a quarter of the editor leg's 110 min (run
@@ -172,19 +173,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(r["mcp"], {"mode": "none", "files": [], "not_in_ci": []})
         # it follows the list: a lane taken off it runs in the queue again
         r = decide("merge_group", p, advisory=("unit", "htmlui", "mcp", "smoke"))
-        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"unit", "htmlui", "mcp", "smoke", "ios", *pl.PATH_LANES})
         self.assertEqual((r["advisory_off"], r["build_only"]), (["unit", "htmlui", "mcp", "smoke"], []))
         self.assertEqual(pl.asan_job_names(pl.planned_asan_run(r["lanes"], r["asan_run"])), ["core", "editor"])
         self.assertEqual(decide("merge_group", p, advisory=()), decide("merge_group", p))
-        self.assertEqual(runs(decide("merge_group", p)), set(pl.LANES) - {"ios"})
+        self.assertEqual(runs(decide("merge_group", p)), set(pl.LANES) - {"ios", *pl.PATH_LANES})
         # only the lanes the push to main runs instead: lint and the platform builds stay in the queue
         r = decide("merge_group", p, advisory=("lint", "linux", "windows", "mcp"))
-        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios"})
+        self.assertEqual(runs(r), set(pl.LANES) - {"mcp", "ios", *pl.PATH_LANES})
         self.assertEqual(r["advisory_off"], ["mcp"])
-        # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios too)
+        # however the queue widened: a .github change (no Apple-only input: no ios), no plan (fail open: ios too);
+        # the path lanes too, which are not QUEUE_DEFERRABLE
         for q, ios in ((plan([".github/workflows/ci.yml"], builds=()), False), (None, True)):
             r = decide("merge_group", q, "exit 2", advisory=ADVISORY)
-            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES} - ({"ios"} if not ios else set()), q)
+            self.assertEqual(runs(r), {"changes", "lint", *pl.PLATFORM_LANES, *pl.PATH_LANES} - ({"ios"} if not ios else set()), q)
         # a group nothing reads runs nothing, and leaves nothing out for being advisory
         r = decide("merge_group", plan(["README.md"], builds=()), advisory=ADVISORY)
         self.assertEqual((runs(r), r["advisory_off"], r["build_only"]), ({"changes"}, [], []))
@@ -199,7 +201,8 @@ class Rules(unittest.TestCase):
 
     def test_push_runs_the_builds_only(self):
         r = decide("push", plan(["engine/core/Foo.cpp"], mcp=["test_a.py"]))
-        self.assertEqual(runs(r), {"changes", "unit", "asan", "htmlui", "smoke", *pl.PLATFORM_LANES} - {"ios"})
+        # (linux-clang: an engine change, its volume; test_the_path_lanes_run_for_their_inputs)
+        self.assertEqual(runs(r), {"changes", "unit", "asan", "htmlui", "smoke", "linux-clang", *pl.PLATFORM_LANES} - {"ios"})
         self.assertIn("build only", r["lanes"]["unit"]["why"])
         self.assertEqual(r["mcp"]["mode"], "none")
         # ASan keeps a ccache entry per binary (line tables only fit them in the budget), which only main saves
@@ -358,8 +361,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(keys, ["full", *[f"run_{n}" for n in pl.LANES], "unit_filter_core", "unit_filter_editor",
                                 "unit_run_core", "unit_run_editor", "unit_jobs", "asan_jobs", "asan_filter_core",
                                 "asan_filter_editor", "htmlui_filter", "mcp_shards", "windows_parts",
-                                "build_only", "unbuilt", "macos_full", "dispatch_advisory", "runs_on"])
+                                "build_only", "unbuilt", "macos_full", "dispatch_advisory", "engine_libs_override", "runs_on"])
         self.assertIn("dispatch_advisory=false", lines)
+        self.assertIn("engine_libs_override=false", lines)
+        self.assertIn("engine_libs_override=true", pl.github_output(dict(doc, engine_libs_override={"on": True, "why": "x"}),
+                                                                     r["unit_run"]).splitlines())
         self.assertIn('unbuilt=["windows-editor-tests"]',
                       pl.github_output(dict(doc, unbuilt=["windows-editor-tests"]), r["unit_run"]).splitlines())
         self.assertIn('runs_on={"macos":"je-mac"}', pl.github_output(dict(doc, runs_on={"macos": "je-mac"}), r["unit_run"]).splitlines())
@@ -525,12 +531,12 @@ class Rules(unittest.TestCase):
             r = decide("merge_group", plan(files, unit="all"))
             self.assertFalse(r["lanes"]["ios"]["run"], files)
             self.assertIn("nightly", r["lanes"]["ios"]["why"])
-            self.assertEqual(r["queue_off"], ["ios"])
+            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], ["ios"])
             self.assertTrue(r["lanes"]["macos"]["run"], files)
         for f in ("engine/platform/apple/Renderer.mm", "engine/workspaces/xcode/ios/Info.plist", "tools/ci/macos.sh"):
             r = decide("merge_group", plan([f, "editor/App.cpp"]))
             self.assertTrue(r["lanes"]["ios"]["run"] and r["lanes"]["macos"]["run"], f)
-            self.assertEqual(r["queue_off"], [])
+            self.assertEqual([n for n in r["queue_off"] if n not in pl.PATH_LANES], [])
         # push keeps no ios (no cache); full and nightly build it; the rollback runs everything
         self.assertFalse(decide("push", plan(["editor/App.cpp"]))["lanes"]["ios"]["run"])
         for event in ("full", "nightly"):
@@ -554,7 +560,7 @@ class Rules(unittest.TestCase):
         on = decide("pull_request", p, advisory=ADVISORY)
         self.assertTrue(all(on["lanes"][n]["run"] for n in ("unit", "asan", "htmlui", "mcp", "smoke")))
         off = decide("pull_request", p, advisory=ADVISORY, pr_advisory=False)
-        self.assertEqual(runs(off), {"changes", "lint", *pl.PLATFORM_LANES})
+        self.assertEqual(runs(off), {"changes", "lint", "linux-clang", *pl.PLATFORM_LANES})
         self.assertEqual(off["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
         self.assertEqual(off["build_only"], ["windows-editor-tests"])
         self.assertIn(pl.PR_ADVISORY_VARIABLE, off["lanes"]["unit"]["why"])
@@ -731,6 +737,94 @@ def overflowed(runs_on):
     return {job: label for job, label in runs_on.items() if label not in pl.HOSTED.values()}
 
 
+class PathLanes(unittest.TestCase):
+    """The lanes a path filter plans (docs/specs/S102-prebuilt-engine-library.md R16, AC9, §10): linux-clang for
+    an engine or Linux toolchain change, prebuilt-enginelib-linux for the archive path; neither for the rest."""
+
+    # one change to each R16 input (a CMake module of the archive's, its packaging, the editor's selection code,
+    # the R18 toolchain description); engine/CMakeLists.txt by content: test_the_archive_settings_are_read_from_cmake
+    R16 = ("engine/cmake/JasperEngineLib.cmake", "engine/cmake/JasperPrebuiltEngine.cmake", "tools/players/package_player.py",
+           "tools/players/package_enginelib.py", "editor/ExporterPrebuilt.cpp", "editor/players/EngineLibrary.cpp",
+           "tools/toolchains/linux-clang.json")
+
+    def test_the_path_lanes_run_for_their_inputs(self):
+        for event in ("pull_request", "merge_group", "push", "workflow_dispatch"):
+            for f in self.R16:
+                r = decide(event, plan([f]))
+                self.assertTrue(r["lanes"]["prebuilt-enginelib-linux"]["run"], (event, f))
+                self.assertIn(f, r["lanes"]["prebuilt-enginelib-linux"]["why"])
+            # an unrelated engine change: linux-clang only (and its why names the file)
+            r = decide(event, plan(["engine/core/Foo.cpp"]))
+            self.assertEqual((r["lanes"]["linux-clang"]["run"], r["lanes"]["prebuilt-enginelib-linux"]["run"]), (True, False), event)
+            self.assertIn("engine/core/Foo.cpp", r["lanes"]["linux-clang"]["why"])
+            self.assertIn("ENGINELIB_PATHS", r["lanes"]["prebuilt-enginelib-linux"]["why"])
+            # the toolchain description is both lanes' input; an editor-only change neither's
+            r = decide(event, plan(["tools/toolchains/linux-clang.json"]))
+            self.assertTrue(r["lanes"]["linux-clang"]["run"] and r["lanes"]["prebuilt-enginelib-linux"]["run"], event)
+            r = decide(event, plan(["editor/window/Inspector.cpp"]))
+            self.assertFalse(r["lanes"]["linux-clang"]["run"] or r["lanes"]["prebuilt-enginelib-linux"]["run"], event)
+        # what the plan read of engine/CMakeLists.txt decides there (enginelib_inputs), not its path
+        r = decide("pull_request", plan(["engine/CMakeLists.txt"]), enginelib_inputs="")
+        self.assertEqual((r["lanes"]["linux-clang"]["run"], r["lanes"]["prebuilt-enginelib-linux"]["run"]), (True, False))
+        r = decide("pull_request", plan(["engine/CMakeLists.txt"]), enginelib_inputs="engine/CMakeLists.txt (a change in a "
+                                                                                     "command that names PER_GAME)")
+        self.assertIn("names PER_GAME", r["lanes"]["prebuilt-enginelib-linux"]["why"])
+
+    def test_the_queue_plans_their_skip(self):
+        # Check fails a lane the merge queue skips unless the plan says it meant to (queue_off)
+        r = decide("merge_group", plan(["editor/App.cpp"]), advisory=ADVISORY)
+        self.assertLessEqual(set(pl.PATH_LANES), set(r["queue_off"]))
+        r = decide("merge_group", plan(["engine/core/Foo.cpp", "tools/players/package_player.py"]), advisory=ADVISORY)
+        self.assertFalse(set(pl.PATH_LANES) & set(r["queue_off"]))
+        # advisory while it proves itself (ADVISORY_LANES), but no QUEUE_DEFERRABLE lane: the queue still runs it
+        self.assertTrue(decide("merge_group", plan(["tools/players/package_player.py"]),
+                               advisory=(*ADVISORY, "prebuilt-enginelib-linux"))["lanes"]["prebuilt-enginelib-linux"]["run"])
+        self.assertNotIn("prebuilt-enginelib-linux", pl.QUEUE_DEFERRABLE)
+
+    def test_every_lane_else(self):
+        for event, p in (("full", None), ("nightly", None), ("pull_request", plan([".github/workflows/ci.yml"])),
+                         ("pull_request", None), ("merge_group", None), ("push", None)):
+            r = decide(event, p, "no plan")
+            self.assertTrue(all(r["lanes"][n]["run"] for n in pl.PATH_LANES), (event, p))
+        r = decide("pull_request", plan(["editor/App.cpp"]), full_selection=True)
+        self.assertTrue(all(r["lanes"][n]["run"] for n in pl.PATH_LANES))
+        # a path nothing reads runs neither
+        self.assertFalse(any(decide("pull_request", plan(["docs/specs/S102.md"]))["lanes"][n]["run"] for n in pl.PATH_LANES))
+
+    def test_the_lane_of_a_job(self):
+        self.assertEqual([pl.lane_of(j) for j in ("linux", "linux-clang", "prebuilt-enginelib-linux", "unit-editor-1",
+                                                  "windows-engine-d3d11", "mcp-3")],
+                         ["linux", "linux-clang", "prebuilt-enginelib-linux", "unit", "windows", "mcp"])
+
+    def test_the_archive_settings_are_read_from_cmake(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            sh(root, "git", "init", "-q", "-b", "main")
+            def commit(path, text):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+                sh(root, "git", "add", "-A")
+                sh(root, "git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", path)
+                return sh(root, "git", "rev-parse", "HEAD").strip()
+            units = "".join(f"    core/x/Unit{i}.cpp\n" for i in range(30))
+            cm = ("cmake_minimum_required(VERSION 3.20)\n" + "".join(f"set(A{i} {i})\n" for i in range(40))
+                  + "set(JASPERENGINE_PER_GAME_UNITS\n" + units + ")\n" + "".join(f"set(B{i} {i})\n" for i in range(40))
+                  + "if(JASPERENGINE_PREBUILT_ENGINE)\n  set(IMPORTED_LIBS a b)\nendif()\n")
+            base = commit("engine/CMakeLists.txt", cm)
+            self.assertEqual(pl.enginelib_inputs(root, base, ["engine/CMakeLists.txt"]), "")
+            # an entry deep in the R6 list (no marker within 10 lines of it), and a line inside the prebuilt path's block
+            for old, new in (("core/x/Unit20.cpp", "core/x/Unit20b.cpp"), ("set(IMPORTED_LIBS a b)", "set(IMPORTED_LIBS a c)")):
+                head = commit("engine/CMakeLists.txt", cm.replace(old, new))
+                self.assertIn("engine/CMakeLists.txt (a change in a command that names", pl.enginelib_inputs(root, base, ["engine/CMakeLists.txt"]), new)
+                commit("engine/CMakeLists.txt", cm)
+            # an unrelated line of the same file, and a path of the archive's
+            head = commit("engine/CMakeLists.txt", cm.replace("set(B2 2)", "set(B2 3)"))
+            self.assertEqual(pl.enginelib_inputs(root, base, ["engine/CMakeLists.txt"]), "")
+            self.assertEqual(pl.enginelib_inputs(root, base, ["engine/CMakeLists.txt", "tools/players/package_enginelib.py"]),
+                             "tools/players/package_enginelib.py")
+            self.assertTrue(head)
+
+
 class Routing(unittest.TestCase):
     def test_hosted_first_an_idle_runner_only_when_hosted_is_saturated(self):
         runs_on, notes = route(state(saturated=()))
@@ -847,7 +941,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(set(jobs), {"lint", "linux", "htmlui", "smoke", "web", "android", "unit-core", "unit-editor-1",
                                      "unit-editor-2", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
                                      "windows-engine-glcore", "windows-engine-d3d11", "windows-engine-vulkan",
-                                     "windows-compile", "macos", "ios"})
+                                     "windows-compile", "macos", "ios", "linux-clang"})
         # the windows legs the plan builds (windows_parts), and windows-compile
         jobs_without = pl.planned_jobs(dict(doc, windows_parts=["editor", "engine-glcore"]))
         self.assertEqual(set(jobs) - set(jobs_without), {"windows-engine-d3d11", "windows-engine-vulkan"})
@@ -867,7 +961,7 @@ class Routing(unittest.TestCase):
         for guard in ("github.event_name != 'push'", "github.run_attempt == 1",
                       "github.event.pull_request.head.repo.full_name == github.repository", "|| 'ubuntu-latest'"):
             self.assertIn(guard, changes)
-        for key in ("'linux'", "'macos'", "'ios'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
+        for key in ("'linux'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
                     "format('mcp-{0}', matrix.shard)", "format('windows-{0}', matrix.part)", "'windows-compile'"):
             self.assertIn(f"fromJSON(needs.changes.outputs.runs_on)[{key}] ||", text, key)
         # the windows matrix is the plan's legs
@@ -1467,7 +1561,7 @@ class Runs(unittest.TestCase):
         code, doc, out = self.run_main("--event", "merge_group", "--trigger", "merge_group", *common)
         self.assertEqual(code, 0, out)
         self.assertEqual(overflowed(doc["runs_on"]), {}, doc["routing"])
-        self.assertEqual(doc["queue_off"], ["ios", "macos"])
+        self.assertEqual(doc["queue_off"], ["ios", "macos", *pl.PATH_LANES])
         # with one, macos runs there, on the Mac
         head = self.commit("engine/platform/mac/Window.mm", "// mac\n")
         common = ("--base", self.base, "--head", head, *common[4:])
