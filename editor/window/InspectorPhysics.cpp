@@ -1420,6 +1420,8 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     settingsDetect.help = "A kinematic inner body: rays, triggers and dynamic bodies see it";
     RowSettings settingsCharacters;
     settingsCharacters.help = "Other controllers block it";
+    RowSettings settingsKinematics;
+    settingsKinematics.help = "Kinematic bodies moving into it shove it out of their way (walls stop it); off, they pass through it unless it moves";
     RowSettings settingsEdges;
     settingsEdges.help = "Smoother over the inner edges of meshes, at a cost";
 
@@ -1436,6 +1438,7 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     propertyRow(RowPropertyType::Bool, cpType, "pushBodies", "Push Bodies", sceneProject, entities, settingsFlag);
     propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsFlag);
     propertyRow(RowPropertyType::Bool, cpType, "inheritPlatformYaw", "Inherit Platform Yaw", sceneProject, entities, settingsFlag);
+    propertyRow(RowPropertyType::Bool, cpType, "pushedByKinematics", "Pushed By Kinematics", sceneProject, entities, settingsKinematics);
     propertyRow(RowPropertyType::Bool, cpType, "detectCollisions", "Detect Collisions", sceneProject, entities, settingsDetect);
     propertyRow(RowPropertyType::Bool, cpType, "characterCollisions", "Character Collisions", sceneProject, entities, settingsCharacters);
     propertyRow(RowPropertyType::Bool, cpType, "enhancedEdgeRemoval", "Enhanced Edge Removal", sceneProject, entities, settingsEdges);

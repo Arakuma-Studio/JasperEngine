@@ -34,6 +34,7 @@ namespace jasperengine{
         bool pushBodies = true;
         bool movingPlatforms = true;            // carried by what it stands on
         bool inheritPlatformYaw = true;         // and turned with it
+        bool pushedByKinematics = false;        // shoved out of the way of kinematic bodies moving into it
         bool detectCollisions = true;           // an inner body: ray casts, triggers and bodies see it
         bool characterCollisions = true;        // other controllers block it
         bool enhancedEdgeRemoval = false;       // smoother over the inner edges of meshes (costs more)
