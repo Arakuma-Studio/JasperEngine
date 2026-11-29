@@ -1067,7 +1067,7 @@ NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # nightly's Actions cache entry), nor lint
 NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
-                   "mcp-": "mcp", "macos": "macos", "windows-engine-d3d11": "probe-win"}
+                   "mcp-": "mcp", "macos": "macos", "windows-engine-glcore": "probe-win"}
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
