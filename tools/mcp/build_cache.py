@@ -122,6 +122,31 @@ def players_dir(backend: str, flavour: str) -> Path:
     return cache_root() / runtime_id(backend, flavour) / "players"
 
 
+# The engine library a compiled game links (docs/specs/S102-prebuilt-engine-library.md R5, AC8, R17). A run
+# that has engine library archives names their folder in JASPER_ENGINE_LIBS_DIR (the nightly: its own release's;
+# a pull request under R17's override: the last nightly's, with ENGINE_LIBS_ANY_VERSION lifting the version
+# lock of a dev editor). The editor reads both and JASPER_ENGINE_LIBRARY (auto, prebuilt, local)
+ENGINE_LIBS_DIR = "JASPER_ENGINE_LIBS_DIR"
+ENGINE_LIBS_ANY_VERSION = "JASPER_ENGINE_LIBS_ANY_VERSION"
+ENGINE_LIBRARY = "JASPER_ENGINE_LIBRARY"
+
+
+def engine_library_env(local: bool, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """JASPER_ENGINE_LIBRARY for a compile test's editor (AC8). local: the files that check the compile path
+    itself (test_build.py's LTO game, test_compile_without_modules.py, test_build_parity.py) always compile the
+    engine, whatever archives the run has. The others link the run's archives when it has them: strictly
+    (prebuilt: a fallback fails the build with its reasons, so a nightly cannot pass AC8 by compiling), unless
+    the archives are another version's (R17's override on a pull request), whose fingerprint may not match the
+    change: auto, which falls back to compiling and says why. With no archives the editor's own choice
+    (a dev editor without archives compiles)."""
+    environ = os.environ if environ is None else environ
+    if local:
+        return {ENGINE_LIBRARY: "local"}
+    if not environ.get(ENGINE_LIBS_DIR):
+        return {}
+    return {ENGINE_LIBRARY: "auto" if environ.get(ENGINE_LIBS_ANY_VERSION) == "1" else "prebuilt"}
+
+
 def player_env(backend: str = "glcore", flavour: str = "release") -> dict[str, str]:
     """The environment an Editor needs to find the runtime: Editor(..., env=player_env(...))."""
     return {"JASPER_PLAYERS_DIR": str(players_dir(backend, flavour))}
