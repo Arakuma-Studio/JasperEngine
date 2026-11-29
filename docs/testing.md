@@ -417,7 +417,7 @@ tools/android-emulator-test.sh build/android-render-gate/app-debug.apk \
     --scene lit3d --scene ui2d --scene htmlui --scene htmlui-u27 --scene titleart --golden tools/test-projects/render-gate/golden
 ```
 
-`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a quarter of the build).
+`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a third of the build).
 
 #### The emulator's GPU
 
@@ -1499,6 +1499,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   7.3 GB cap a 20 GB volume allows. The MCP shards, on GitHub's runners, restore nothing: their player
   runtimes, the games of the slow builds and the web project are no CI lane's build (the linux entry
   they restored hit 0 of 2,099 compiles, nightly 46192772195).
+- **ccache in the release build** (`build-release.yml`): the Android players are one job per release
+  variant (`players-android`, `tools/ci/plan_lanes.py` `ANDROID_RELEASE_VARIANTS`; the full variant's also
+  builds the stable channel's development flavour), each with a volume of its own, tag
+  `jasperengine-release-players-android-<variant>` (`RELEASE_OWN_CACHE`), which a release of `main` (the
+  nightly's, a stable one) commits as the nightly's own; off Namespace they build cold and save nothing.
+  The release keeps full debug information, so its objects are no CI lane's. Its cap, 5G for every
+  variant (its `max-size`), comes from lite2d's three ABIs: 2,859 compiles, 1.42 GB at zstd level 1 (1.16
+  at level 9), and 99.9 % hits (2,856) on a second build of the same tree, 305 s against 819 s cold; the
+  full variant, about twice lite2d's compiles by its build time, half again within the cap, and twice the
+  cap and the images within the 20 GB volume as above.
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
 ### Plan inputs
@@ -1850,9 +1860,10 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
 - **The nightly and the release build**: their long jobs are routed the same way, by
   `tools/ci/plan_lanes.py runners` (`WORKFLOW_JOBS`, through `.github/actions/runners` in `nightly.yml`'s
   `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own (one
-  per slow suite and Windows leg of the nightly), so no overflow runner takes one. The release build's have
-  no cache volume: they restore the Actions cache and commit nothing. The nightly's builds read a CI lane's
-  volume without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
+  per slow suite and Windows leg of the nightly, and per Android release variant), so no overflow runner
+  takes one. The release build's have no cache volume (they restore the Actions cache and commit nothing)
+  but the Android players' ("ccache in the release build"). The nightly's builds read a CI lane's volume
+  without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
   Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
