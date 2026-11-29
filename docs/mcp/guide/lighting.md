@@ -4,6 +4,12 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
 
 ## Setting
 
+- Aim: a directional, spot or area `light`'s `direction` is local, the way the light travels; the
+  GameObject's rotation turns it. `create_entity` gives `[0, -1, 0]` (straight down, not Unity's
+  forward +Z), so a rotation such as `{"euler": [-35, 35, 0]}` tilts that down vector:
+  `get_entity` still reads `direction [0, -1, 0]`. Aim with one of them: a slanted key light is
+  `direction [0.4, -0.8, -0.4]` at no rotation.
+
 - Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled on the Medium
   tier and above, Per Object on Low), per_object, tiled. Tiled draws every point and spot light per
   pixel from screen tiles (up to 32 a tile, 256 a view); a scene of directional lights alone stays
