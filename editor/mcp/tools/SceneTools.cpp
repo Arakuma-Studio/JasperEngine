@@ -1915,7 +1915,7 @@ void applyPostProcessingPresetTool(const CallPtr& call) {
 const char* lutEncodingId(LutInputEncoding encoding) {
     const PostProcessingSettings::Field* field = PostProcessingSettings::findField("lutInputEncoding");
     const int index = (int)encoding;
-    return field && field->enumNames && index >= 0 && index <= (int)LutInputEncoding::DAVINCI_INTERMEDIATE ? field->enumNames[index] : "auto";
+    return field && field->enumNames && index >= 0 && index <= (int)LutInputEncoding::GAMMA22 ? field->enumNames[index] : "auto";
 }
 
 void inspectColorLutTool(const CallPtr& call) {

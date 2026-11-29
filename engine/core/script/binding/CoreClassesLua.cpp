@@ -2694,6 +2694,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("ACESCCT", LutInputEncoding::ACESCCT)
         .addVariable("CINEON", LutInputEncoding::CINEON)
         .addVariable("DAVINCI_INTERMEDIATE", LutInputEncoding::DAVINCI_INTERMEDIATE)
+        .addVariable("GAMMA22", LutInputEncoding::GAMMA22)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)

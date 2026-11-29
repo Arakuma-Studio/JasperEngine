@@ -364,6 +364,7 @@ const char* getLutInputEncodingName(LutInputEncoding encoding) {
         case LutInputEncoding::ACESCCT: return "ACEScct";
         case LutInputEncoding::CINEON: return "Cineon";
         case LutInputEncoding::DAVINCI_INTERMEDIATE: return "DaVinci Intermediate";
+        case LutInputEncoding::GAMMA22: return "Gamma 2.2";
     }
     return "Auto";
 }

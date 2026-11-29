@@ -534,7 +534,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
             if (std::strcmp(f.name, "palettePrecision") == 0 && settings.palettePrecision == PalettePrecision::HIGH)
                 ImGui::TextDisabled("Slower to bake: for palettes of many close shades");
             if (std::strcmp(f.name, "lutInputEncoding") == 0) {
-                // what the .cube's encoding resolves to (Auto: the proposal from its title and range)
+                // what the LUT's encoding resolves to (Auto: the proposal from a .cube's title and range, sRGB for a strip)
                 const std::shared_ptr<const CubeLut> lut = getCachedColorLut(settings.lutTexture, settings.lutFlipGreen);
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextDisabled("%s", describeLutInputEncoding(settings.lutInputEncoding, lut.get(),

@@ -68,7 +68,7 @@ async def test_fields_round_trip(ed: Editor):
     ed.check_eq(detail["schema"]["post_processing.film_gate_mask"]["options"],
                 ["none", "rounded", "academy_137", "widescreen_185", "anamorphic_239"])
     ed.check_eq(detail["schema"]["post_processing.lut_input_encoding"]["options"],
-                ["auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate"])
+                ["auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate", "gamma22"])
     ed.check_eq(detail["schema"]["post_processing.cavity_type"]["options"], ["screen", "world", "both"])
 
     # one field at a time (each its own undo step), read back exactly

@@ -152,7 +152,7 @@ Unity's layout, or a `.cube`: see Colour LUTs below).
 
 - Colour: `exposure` (stops), `tonemap`, `color_grading_enabled`, `temperature`, `tint`,
   `contrast`, `saturation`, `lift`, `gamma`, `gain`, `lut_texture` (an image strip or a `.cube`),
-  `lut_input_encoding` (a `.cube`'s input: auto, srgb, linear, logc3, acescct, cineon,
+  `lut_input_encoding` (the LUT's input: auto, srgb, linear, gamma22, logc3, acescct, cineon,
   davinci_intermediate), `lut_contribution`, `lut_size` (16 or 32), `monochrome_enabled`,
   `monochrome_mode` (grayscale, sepia), `monochrome_intensity`, `dither_enabled`.
 - Lens: `vignette_enabled`, `vignette_intensity`, `vignette_smoothness`, `vignette_roundness`,
@@ -198,12 +198,14 @@ Color Grading LUT (one undo step). `inspect_color_lut {path}` reads one without 
 `proposed_encoding`, `reason`, `stage`.
 
 The LUT is baked into the engine's colour LUT on the CPU: no pass, no GPU cost. Where it applies
-depends on what its input is (`lut_input_encoding`; `auto` reads the title, e.g. "ACEScct", "LogC",
-"Cineon", "DaVinci Intermediate", and the input range):
+depends on what its input is (`lut_input_encoding`; for a `.cube`, `auto` reads the title, e.g.
+"ACEScct", "LogC", "Cineon", "DaVinci Intermediate", and the input range; for an image strip `auto`
+is `srgb`, and a set encoding holds for a strip as for a `.cube`):
 
 | Encoding | Stage | What the LUT sees |
 |---|---|---|
 | `srgb` (and `linear` with an input range up to 1) | display, where a strip sits in the grade | the graded display colour, converted to piecewise sRGB around the lookup |
+| `gamma22` | display | the graded display colour in the engine's own encoding (linear^(1/2.2)), used as it comes out: a strip baked for the reading before strips followed sRGB |
 | `logc3`, `acescct`, `cineon`, `davinci_intermediate` (and `linear` above 1) | scene, before the tone mapping | the exposed linear scene colour in the encoding's gamut and curve, decoded back after the lookup |
 
 A scene-stage LUT is part of the in-shader curve (T0). `lut_contribution` mixes either in.
@@ -300,7 +302,7 @@ p.filmGrainEnabled = true
 p.filmGrainType = FilmGrainType.LENS        -- CLASSIC, LENS, FILMIC
 p.filmGateMask = FilmGateMask.ACADEMY_137   -- NONE, ROUNDED, ACADEMY_137, WIDESCREEN_185, ANAMORPHIC_239
 p.lutTexture = "luts/look.cube"
-p.lutInputEncoding = LutInputEncoding.AUTO  -- SRGB, LINEAR, LOGC3, ACESCCT, CINEON, DAVINCI_INTERMEDIATE
+p.lutInputEncoding = LutInputEncoding.AUTO  -- SRGB, LINEAR, GAMMA22, LOGC3, ACESCCT, CINEON, DAVINCI_INTERMEDIATE
 p.dynamicResolutionEnabled = true
 p.cavityEnabled = true
 p.cavityType = CavityType.WORLD             -- SCREEN, WORLD, BOTH

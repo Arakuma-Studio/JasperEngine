@@ -28,8 +28,8 @@ namespace{
     const char* const vignetteFalloffValues[] = {"SMOOTHNESS", "RADII", nullptr};
     const char* const cavityTypeNames[] = {"screen", "world", "both", nullptr};
     const char* const cavityTypeValues[] = {"SCREEN", "WORLD", "BOTH", nullptr};
-    const char* const lutEncodingNames[] = {"auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate", nullptr};
-    const char* const lutEncodingValues[] = {"AUTO", "SRGB", "LINEAR", "LOGC3", "ACESCCT", "CINEON", "DAVINCI_INTERMEDIATE", nullptr};
+    const char* const lutEncodingNames[] = {"auto", "srgb", "linear", "logc3", "acescct", "cineon", "davinci_intermediate", "gamma22", nullptr};
+    const char* const lutEncodingValues[] = {"AUTO", "SRGB", "LINEAR", "LOGC3", "ACESCCT", "CINEON", "DAVINCI_INTERMEDIATE", "GAMMA22", nullptr};
 
     using F = PostProcessingSettings::Field;
     using T = PostProcessingSettings::FieldType;
@@ -60,7 +60,7 @@ const std::vector<PostProcessingSettings::Field>& PostProcessingSettings::getFie
         PP_FIELD(lutTexture, "lut_texture", T::Asset, 0.0f, 0.0f, "project LUT: an image strip (N*N x N, display colour) or a .cube file (\"\" none)"),
         PP_FIELD(lutContribution, "lut_contribution", T::Float, 0.0f, 1.0f, "how much of the LUT applies (0..1)"),
         PP_ENUM(lutInputEncoding, "lut_input_encoding", lutEncodingNames, "LutInputEncoding", lutEncodingValues,
-                "a .cube LUT's input: auto (from its title and range), srgb, linear (display), logc3, acescct, cineon, davinci_intermediate (scene, before the tone mapping)"),
+                "the LUT's input: auto (a strip: srgb, a .cube: from its title and range), srgb, linear, gamma22 (display), logc3, acescct, cineon, davinci_intermediate (scene, before the tone mapping)"),
         PP_FIELD(lutSize, "lut_size", T::Int, 16.0f, 32.0f, "side of the engine's colour LUT: 16 or 32"),
         PP_FIELD(lutFlipGreen, "lut_flip_green", T::Bool, 0.0f, 1.0f, "an image strip LUT with green 0 at the top row (not Unity's layout)"),
         PP_FIELD(monochromeEnabled, "monochrome_enabled", T::Bool, 0.0f, 1.0f, "grayscale or sepia"),
@@ -231,7 +231,7 @@ void PostProcessingSettings::clamp(){
     if ((int)filmGrainType < 0 || (int)filmGrainType > (int)FilmGrainType::FILMIC) filmGrainType = FilmGrainType::CLASSIC;
     if ((int)cavityType < 0 || (int)cavityType > (int)CavityType::BOTH) cavityType = CavityType::BOTH;
     if ((int)filmGateMask < 0 || (int)filmGateMask > (int)FilmGateMask::ANAMORPHIC_239) filmGateMask = FilmGateMask::NONE;
-    if ((int)lutInputEncoding < 0 || (int)lutInputEncoding > (int)LutInputEncoding::DAVINCI_INTERMEDIATE) lutInputEncoding = LutInputEncoding::AUTO;
+    if ((int)lutInputEncoding < 0 || (int)lutInputEncoding > (int)LutInputEncoding::GAMMA22) lutInputEncoding = LutInputEncoding::AUTO;
     if ((int)paletteDither < 0 || (int)paletteDither > (int)PaletteDither::BAYER8) paletteDither = PaletteDither::BAYER4;
     if ((int)paletteDistance < 0 || (int)paletteDistance > (int)PaletteDistance::RGB) paletteDistance = PaletteDistance::OKLAB;
     if ((int)palettePrecision < 0 || (int)palettePrecision > (int)PalettePrecision::HIGH) palettePrecision = PalettePrecision::NORMAL;

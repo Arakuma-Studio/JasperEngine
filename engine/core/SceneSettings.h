@@ -178,7 +178,9 @@ namespace jasperengine{
         LOGC3,                  // scene: ARRI LogC3 (EI 800), ARRI Wide Gamut 3
         ACESCCT,                // scene: ACEScct, AP1
         CINEON,                 // scene: Cineon film log, Rec. 709 primaries
-        DAVINCI_INTERMEDIATE    // scene: DaVinci Intermediate, DaVinci Wide Gamut
+        DAVINCI_INTERMEDIATE,   // scene: DaVinci Intermediate, DaVinci Wide Gamut
+        GAMMA22                 // display: pow 1/2.2, the engine's own encoding (a strip baked for
+                                // the reading before strips followed sRGB)
     };
 
     // How the vignette falls off (PostProcessingSettings::vignetteFalloff, S94 F19): SMOOTHNESS
