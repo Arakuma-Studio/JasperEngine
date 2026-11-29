@@ -8,8 +8,9 @@
 // with the pinned NDK's android.toolchain.cmake and the arguments the Gradle template passes
 // (engine/workspaces/androidstudio/cmake-args.txt, D2), linked on S102's engine library archive of
 // that ABI or in the shared compile tree, then stripped as the Android Gradle plugin strips it.
-// GameActivity and Swappy come as prefab packages (R4): CMake config files written here for their
-// static libraries, which find_package(game-activity) and find_package(games-frame-pacing) read.
+// GameActivity and Swappy (R4): an engine library archive brings them (its configure imports them);
+// in the shared tree they come from the AARs the template pins, as CMake config files written here
+// for their prefab packages, which find_package(game-activity) and find_package(games-frame-pacing) read.
 
 #include "toolchains/Toolchains.h"
 
@@ -101,7 +102,5 @@ namespace jasperengine::editor::androidnative {
     const std::vector<PinnedAar>& pinnedAars();
     // Google's Maven URL of a coordinate's .aar
     std::string mavenAarUrl(const std::string& coordinate);
-    // an engine library archive's prefab packages (prefab/<name>/prefab.json, S103 R4), empty when it has none
-    std::vector<PrefabPackage> archivePrefabPackages(const std::filesystem::path& archiveDir);
 
 }

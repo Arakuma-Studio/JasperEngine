@@ -1053,10 +1053,6 @@ TEST(BuildMethod, AndroidPrefabPackagesImportEachModule) {
     EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
                   .find(std::string("\"") + androidnative::pinnedAars()[1].coordinate + "\""), std::string::npos)
         << "the AAR the template pins";
-    // an engine library archive's own copies come first
-    TestTempDir::write(dir / "lib-archive" / "prefab" / "game-activity" / "prefab.json", R"({"name": "game-activity"})");
-    ASSERT_EQ(androidnative::archivePrefabPackages(dir / "lib-archive").size(), 1u);
-    EXPECT_TRUE(androidnative::archivePrefabPackages(dir / "aar").empty());
 }
 
 #ifndef _WIN32

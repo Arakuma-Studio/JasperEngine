@@ -209,25 +209,23 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
     Out::info("Build completed: %s", config.destinationDir.string().c_str());
 }
 
-bool editor::Exporter::androidPrefabPackages(const std::string& abi, const fs::path& engineLibrary, std::map<std::string, fs::path>& packageDirs) {
-    // R4: the archive's copies of GameActivity and Swappy, else the AARs the template pins
+bool editor::Exporter::androidPrefabPackages(const std::string& abi, std::map<std::string, fs::path>& packageDirs) {
+    // R4: in the shared tree, the AARs the template pins (an engine library archive brings its own
+    // copies, which its prebuilt configure imports)
     std::vector<androidnative::PrefabPackage> packages;
-    if (!engineLibrary.empty()) packages = androidnative::archivePrefabPackages(engineLibrary);
-    if (packages.empty()) {
-        for (const androidnative::PinnedAar& aar : androidnative::pinnedAars()) {
-            fs::path prefab;
-            std::string error;
-            if (!androidAarPrefab(aar, [this]() { return isCancelled(); }, prefab, error)) {
-                setError(isCancelled() ? "Build cancelled" : "GameActivity and Swappy for the native library: " + error);
-                return false;
-            }
-            androidnative::PrefabPackage package;
-            if (!androidnative::readPrefabPackage(prefab, package, error)) {
-                setError(error);
-                return false;
-            }
-            packages.push_back(package);
+    for (const androidnative::PinnedAar& aar : androidnative::pinnedAars()) {
+        fs::path prefab;
+        std::string error;
+        if (!androidAarPrefab(aar, [this]() { return isCancelled(); }, prefab, error)) {
+            setError(isCancelled() ? "Build cancelled" : "GameActivity and Swappy for the native library: " + error);
+            return false;
         }
+        androidnative::PrefabPackage package;
+        if (!androidnative::readPrefabPackage(prefab, package, error)) {
+            setError(error);
+            return false;
+        }
+        packages.push_back(package);
     }
     const fs::path out = config.targetDir / "prefab-config" / abi;
     std::error_code ec;
@@ -254,7 +252,7 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
     configure.sharedArgs = androidnative::readCMakeArgs(config.targetDir / "workspaces" / "androidstudio" / "cmake-args.txt");
     configure.prebuiltEngine = engineLibrary;
     configure.jobs = effectiveBuildJobs();
-    if (!androidPrefabPackages(abi, engineLibrary, configure.packageDirs)) return false;
+    if (engineLibrary.empty() && !androidPrefabPackages(abi, configure.packageDirs)) return false;
 
     // CMake cannot change toolchains in place: a tree of another kit is started again
     std::error_code ec;

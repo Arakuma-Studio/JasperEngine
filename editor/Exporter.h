@@ -377,7 +377,7 @@ namespace jasperengine::editor {
         void runAndroidCompile(const BuildMethodChoice& choice);
         bool buildAndroidLibraries();
         bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::string& configureOutput);
-        bool androidPrefabPackages(const std::string& abi, const fs::path& engineLibrary, std::map<std::string, fs::path>& packageDirs);
+        bool androidPrefabPackages(const std::string& abi, std::map<std::string, fs::path>& packageDirs);
         bool packageAndroidCompile();
         std::string androidNdkRevision() const;
 

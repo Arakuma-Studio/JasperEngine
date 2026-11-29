@@ -240,15 +240,3 @@ std::string androidnative::mavenAarUrl(const std::string& coordinate) {
     const std::string version = coordinate.substr(second + 1);
     return "https://dl.google.com/android/maven2/" + group + "/" + name + "/" + version + "/" + name + "-" + version + ".aar";
 }
-
-std::vector<androidnative::PrefabPackage> androidnative::archivePrefabPackages(const fs::path& archiveDir) {
-    std::vector<PrefabPackage> packages;
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(archiveDir / "prefab", ec)) {
-        PrefabPackage package;
-        std::string error;
-        if (entry.is_directory(ec) && readPrefabPackage(entry.path(), package, error)) packages.push_back(package);
-    }
-    std::sort(packages.begin(), packages.end(), [](const PrefabPackage& a, const PrefabPackage& b) { return a.name < b.name; });
-    return packages;
-}
