@@ -38,6 +38,38 @@ bool hasEntity(SceneProject* scene, Entity entity) {
     return std::find(scene->entities.begin(), scene->entities.end(), entity) != scene->entities.end();
 }
 
+thread_local std::vector<std::string>* resolveNoteSink = nullptr;
+
+// A path names the first of same-named siblings when it has no "#N": "Ctl" also fits "Ctl#1", a
+// GameObject made again under the same name (a rebuilt scene). It resolves as before, and the
+// call's result names the others, so an edit meant for a newer copy is not silently misplaced.
+void noteSameNamedSiblings(SceneProject* scene, Entity entity) {
+    if (!resolveNoteSink) return;
+    Scene* registry = scene->scene;
+    const Transform* transform = registry->findComponent<Transform>(entity);
+    if (!transform) return;
+    const std::string name = registry->getEntityName(entity);
+    auto transforms = registry->getComponentArray<Transform>();
+    std::vector<Entity> siblings;
+    for (size_t i = 0; i < transforms->size(); i++) {
+        const Entity other = transforms->getEntity(i);
+        if (transforms->getComponentFromIndex(i).parent == transform->parent && registry->getEntityName(other) == name &&
+            hasEntity(scene, other)) {
+            siblings.push_back(other);
+        }
+    }
+    if (siblings.size() < 2 || siblings.front() != entity) return;
+    const auto paths = McpRefs::entityPaths(scene);
+    std::string note = "\"" + paths.at(entity) + "\" picked " + std::to_string(entity) + ", the first of " + std::to_string(siblings.size()) +
+                       " GameObjects named \"" + name + "\" there; the others:";
+    for (size_t i = 1; i < siblings.size(); i++) {
+        auto path = paths.find(siblings[i]);
+        note += " " + std::to_string(siblings[i]) + " (" + (path != paths.end() ? path->second : name) + ")";
+    }
+    note += ". Pass an id or a \"#N\" path to pick another.";
+    if (std::find(resolveNoteSink->begin(), resolveNoteSink->end(), note) == resolveNoteSink->end()) resolveNoteSink->push_back(note);
+}
+
 std::string sceneListText(Project* project) {
     std::string text;
     for (SceneProject* scene : project->getScenesAndPrefabStages()) {
@@ -230,7 +262,10 @@ Entity McpRefs::resolveEntity(SceneProject* scene, const Json& ref, std::string&
             std::string text = path->get<std::string>();
             while (!text.empty() && text.front() == '/') text.erase(0, 1);
             const Entity exact = EntityPath::find(*scene, text);
-            if (exact != NULL_ENTITY) return exact;
+            if (exact != NULL_ENTITY) {
+                noteSameNamedSiblings(scene, exact);
+                return exact;
+            }
             error = "No GameObject at path \"" + text + "\" in " + sceneLabel +
                     ". Paths are '/'-joined names from the scene root; see get_scene_tree or find_entities.";
             return NULL_ENTITY;
@@ -288,7 +323,10 @@ Entity McpRefs::resolveEntity(SceneProject* scene, const Json& ref, std::string&
     }
 
     const std::vector<Entity> matches = EntityPath::resolve(*scene, path);
-    if (matches.size() == 1) return matches[0];
+    if (matches.size() == 1) {
+        noteSameNamedSiblings(scene, matches[0]);
+        return matches[0];
+    }
     if (matches.size() > 1) {
         const auto paths = entityPaths(scene);
         error = "\"" + path + "\" matches " + std::to_string(matches.size()) + " GameObjects in " + sceneLabel +
@@ -303,6 +341,14 @@ Entity McpRefs::resolveEntity(SceneProject* scene, const Json& ref, std::string&
     error = "No GameObject \"" + text + "\" in " + sceneLabel +
             ". Paths are '/'-joined names from the scene root; see get_scene_tree or find_entities.";
     return NULL_ENTITY;
+}
+
+McpRefs::NoteScope::NoteScope(std::vector<std::string>& sink) : previous(resolveNoteSink) {
+    resolveNoteSink = &sink;
+}
+
+McpRefs::NoteScope::~NoteScope() {
+    resolveNoteSink = previous;
 }
 
 bool McpRefs::resolveEntities(SceneProject* scene, const Json& refs, std::vector<Entity>& out, std::string& error) {
