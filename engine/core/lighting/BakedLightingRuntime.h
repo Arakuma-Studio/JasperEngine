@@ -92,8 +92,10 @@ namespace jasperengine {
         // a receiver mesh that samples now (one of its submeshes is a receiver and it has not moved)
         bool isSamplingReceiver(Entity mesh) const;
         // R23, R32: on a mesh that samples, a light's mean coverage (0..1, weighted by its
-        // receivers' texels): 0 when the light is not in its lists. -1 when the mesh does not
-        // sample (no restriction)
+        // receivers' texels; 0 for a light listed for its bounce alone); NOT_LISTED when no list of
+        // the mesh holds the light; NO_RESTRICTION when the mesh does not sample
+        static constexpr float NO_RESTRICTION = -1.0f;
+        static constexpr float NOT_LISTED = -2.0f;
         float getReceiverCoverage(Entity mesh, Entity light) const;
 
         // R35's guards, run on change: the renderer reports a light whose position, range or Mode

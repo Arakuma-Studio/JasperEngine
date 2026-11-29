@@ -595,10 +595,11 @@ namespace {
         light.setShadows(false);
         light.getComponent<LightComponent>().bakeBounce = true;
         HandBake bake(ROOM_PAGE, 1, 1);
-        bake.light(light, 0, 0, 0.6f);
+        // (a bounce factor is irradiance per unit intensity divided by pi: BakedLightingData.h)
+        bake.light(light, 0, 0, 0.2f);
         const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
         bake.mask(receiver, 0, [](float u, float){ return u < 0.5f ? 1.0f : 0.0f; });
-        bake.bounce(receiver, 0, 0.6f, [](float u, float v){ return 0.6f * v * (0.5f + 0.5f * u); });
+        bake.bounce(receiver, 0, 0.2f, [](float u, float v){ return 0.2f * v * (0.5f + 0.5f * u); });
         scene.getBakedLightingRuntime().setData(bake.data);
     }
 }

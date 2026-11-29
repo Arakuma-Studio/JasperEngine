@@ -235,21 +235,48 @@ TEST(BakedLightingCore, NoGuardWorkInAStillFrame){
     EXPECT_EQ(room.runtime().getGuardChecks(), checks + 1);
 }
 
-// R23, R32: a sampling receiver lists the lights that reach it; Per Object never selects another
-// (coverage 0), a mesh that does not sample has no restriction (-1)
+// R23, R32: a sampling receiver lists the lights that reach it, by direct light or bounce (a light
+// listed for its bounce alone has mean coverage 0 and stays selectable); Per Object never selects
+// another, and a mesh that does not sample has no restriction
 TEST(BakedLightingCore, PerObjectSkipsUnlistedLights){
     BakedRoom room;
+    room.data->receivers[0].lights = {{0, 255}};
     room.data->receivers[1].lights = {{0, 64}};
     room.runtime().setData(room.data);
     const Entity floor = room.floor.getEntity();
     EXPECT_GT(room.runtime().getReceiverCoverage(floor, room.lightA.getEntity()), 0.0f);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), BakedLightingRuntime::NOT_LISTED);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(room.other.getEntity(), room.lightB.getEntity()), BakedLightingRuntime::NO_RESTRICTION);
+
+    // listed for its bounce alone: mean coverage 0, still in the list
+    room.data->receivers[1].lights = {{0, 64}, {1, 0}};
+    room.runtime().setData(room.data);
     EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), 0.0f);
-    EXPECT_EQ(room.runtime().getReceiverCoverage(room.other.getEntity(), room.lightB.getEntity()), -1.0f);
     // moved off its baked place it takes the moving-object path, with every light
     room.floor.getComponent<Transform>().modelMatrix = Matrix4::translateMatrix(1.0f, 0.0f, 0.0f);
     room.runtime().transformChanged(floor);
     room.runtime().update();
-    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), -1.0f);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), BakedLightingRuntime::NO_RESTRICTION);
+}
+
+// a bake with no receivers (the baker writes pageCount 0 and no layers) is taken: its lights resolve
+TEST(BakedLightingCore, BakeWithoutReceiversAccepted){
+    BakedRoom room;
+    room.data->receivers.clear();
+    room.data->pageCount = 0;
+    room.data->pageSize = 0;
+    room.data->maskLayersPerPage = 0;
+    room.data->bounceLayersPerPage = 0;
+    room.data->layers.clear();
+    for (BakedLight& light : room.data->lights){
+        light.maskChannel = -1;
+        light.bounceChannel = -1;
+    }
+    room.runtime().setData(room.data);
+    ASSERT_TRUE(room.runtime().hasData());
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::BAKED);
+    EXPECT_FALSE(room.samples(room.lightA)) << "no channel: nothing to sample";
+    EXPECT_FALSE(room.runtime().isReceiver(room.floor.getEntity(), 0));
 }
 
 // R32: the coverage a folded light is scaled by is the mesh's mean, weighted by its receivers' texels

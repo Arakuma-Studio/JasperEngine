@@ -101,9 +101,10 @@ vec3 bakedTint(float packedTint){
 }
 
 // R49: the summed bounce light of the pixel lights with a bounce channel, light to multiply by the
-// diffuse albedo (Lambert's 1/PI inside, as every function of includes/lights.glsl): colour *
-// intensity (the effect's multiplier in it) * indirectMultiplier * bounceTint * the bounce factor,
-// no N.L and none of the cone, mask, profile or pattern
+// diffuse albedo: colour * intensity (the effect's multiplier in it) * indirectMultiplier *
+// bounceTint * the bounce factor, no N.L and none of the cone, mask, profile or pattern. The stored
+// factor has Lambert's 1/PI in it already (BakedLightingData.h), as every function of
+// includes/lights.glsl returns light to multiply by the albedo
 vec3 bakedBounceLight(){
     vec3 bounce = vec3(0.0);
     int bounceLayers = int(objectLights.bakedLayers.w + 0.5);
@@ -130,7 +131,7 @@ vec3 bakedBounceLight(){
         float s = bakedComponent(stored[channel >> 2], channel & 3);
         bounce += light.color * light.intensity * (s * s * data.z) * bakedTint(data.w);
     }
-    return bounce * 0.31830988618;
+    return bounce;
 }
 #endif
 

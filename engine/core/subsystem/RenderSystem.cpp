@@ -2395,12 +2395,13 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     picked.foldedDirectional = false;
 
     // S104 R32: on a baked receiver that samples, a light sampling the bake reaches the mesh only
-    // when the bake lists it (its mean coverage over the mesh; -1: no restriction)
+    // when the bake lists it, by direct light or bounce (its mean coverage over the mesh, 0 for a
+    // light listed for its bounce alone)
     const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     const bool bakedReceiver = baked && baked->hasData() && baked->isSamplingReceiver(entity);
     auto bakedCoverage = [&](int index){
         if (!bakedReceiver || sceneLights[index].baked.x == 0.0f)
-            return -1.0f;
+            return BakedLightingRuntime::NO_RESTRICTION;
         return baked->getReceiverCoverage(entity, sceneLightEntities[index]);
     };
 
@@ -2452,7 +2453,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
         if (light.position_type.w >= 2.0f && !spotReachesBounds(light.position_type, light.direction_range, light.cone_shadow.y, bounds))
             continue;
         // a baked light the receiver's lists leave out never lights it (R32)
-        if (bakedCoverage(i) == 0.0f)
+        if (bakedCoverage(i) == BakedLightingRuntime::NOT_LISTED)
             continue;
         if (directionalOnly && !candidate.directional){
             fold(i);

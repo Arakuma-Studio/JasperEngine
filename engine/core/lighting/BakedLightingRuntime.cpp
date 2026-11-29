@@ -149,13 +149,13 @@ bool BakedLightingRuntime::isSamplingReceiver(Entity mesh) const{
 float BakedLightingRuntime::getReceiverCoverage(Entity mesh, Entity light) const{
     auto found = meshes.find(mesh);
     if (found == meshes.end() || found->second.moved)
-        return -1.0f;
+        return NO_RESTRICTION;
     const LightEntry* entry = findLight(light);
     if (!entry)
-        return 0.0f;
+        return NOT_LISTED;
     const std::vector<std::pair<uint32_t, float>>& coverage = found->second.coverage;
     auto it = std::lower_bound(coverage.begin(), coverage.end(), std::make_pair(entry->index, -1.0f));
-    return (it != coverage.end() && it->first == entry->index) ? it->second : 0.0f;
+    return (it != coverage.end() && it->first == entry->index) ? it->second : NOT_LISTED;
 }
 
 void BakedLightingRuntime::lightChanged(Entity light){
