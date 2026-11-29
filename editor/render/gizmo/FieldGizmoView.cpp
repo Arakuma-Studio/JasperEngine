@@ -112,7 +112,7 @@ namespace {
     // the object's frame in its tint: its bounds on screen, or a square at its position without any
     void fieldGizmoFrame(ImDrawList* list, SceneProject& sceneProject, const FieldGizmoFrame& frame, const FieldGizmoProjector& toScreen) {
         const ImU32 color = fieldGizmoImColor(frame.color);
-        const AABB box = sceneProject.sceneRender->getAABB(sceneProject.scene, frame.entity, false);
+        const AABB box = sceneProject.sceneRender->getEntitiesAABB({frame.entity});
         if (!box.isNull() && box.isFinite()) {
             ImVec2 lo(FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX);
             const Vector3* corners = box.getCorners();

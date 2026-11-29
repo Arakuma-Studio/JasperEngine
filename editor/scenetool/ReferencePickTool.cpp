@@ -151,7 +151,7 @@ void ReferencePickTool::drawOverlay(SceneRender& render, ImDrawList& list) {
         // around what the object draws, or its position when it draws nothing
         ImVec2 lo(FLT_MAX, FLT_MAX), hi(-FLT_MAX, -FLT_MAX);
         bool placed = false;
-        const AABB box = render.getAABB(sceneProject->scene, entity, false);
+        const AABB box = render.getEntitiesAABB({entity});
         if (!box.isNull() && box.isFinite()) {
             const Vector3* corners = box.getCorners();
             placed = true;
