@@ -1319,13 +1319,20 @@ void ActionSystem::updatePlayers(double dt){
         anim::AnimationPlayerRuntime& runtime = anim::playerRuntime(player);
         runtime.clock += step;
 
-        // play automatically on the first update in a running scene (R44)
+        // play automatically on the first update in a running scene (R44), unless a script
+        // already played or stopped a state on the default clip's layer (Unity plays the default
+        // clip whatever the script started on the other layers)
         if (!player.started){
             player.started = true;
             if (player.playAutomatically && !runtime.states.empty()){
                 const std::string name = player.defaultClip.empty() ? runtime.states[0].name : player.defaultClip;
-                anim::playState(player, name, 0.0f, scene->getEntityName(entity));
+                const int index = runtime.findState(name);
+                const int layer = index >= 0 ? runtime.stateLayer(runtime.states[(size_t)index]) : -1;
+                if (std::find(runtime.scriptLayers.begin(), runtime.scriptLayers.end(), layer) == runtime.scriptLayers.end()){
+                    anim::playState(player, name, 0.0f, scene->getEntityName(entity));
+                }
             }
+            runtime.scriptLayers.clear();
         }
 
         if (!preparePlayer(entity, player, step, poolChanged)){

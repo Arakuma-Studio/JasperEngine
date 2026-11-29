@@ -133,6 +133,18 @@ namespace {
         }
     }
 
+    // a script decided what plays on `layer` before the player's first update (-1: on every
+    // layer): playAutomatically leaves it alone
+    void claimLayer(AnimationPlayerComponent& player, int layer){
+        if (player.started) return;
+        if (layer < 0){
+            player.started = true;
+            return;
+        }
+        std::vector<int>& claimed = anim::playerRuntime(player).scriptLayers;
+        if (std::find(claimed.begin(), claimed.end(), layer) == claimed.end()) claimed.push_back(layer);
+    }
+
     void warnOnce(anim::AnimationPlayerRuntime& runtime, const std::string& key, const char* format, const std::string& who, const std::string& what){
         if (std::find(runtime.warnedLayers.begin(), runtime.warnedLayers.end(), key) != runtime.warnedLayers.end()) return;
         runtime.warnedLayers.push_back(key);
@@ -257,7 +269,7 @@ void anim::setLayerMeshSpaceRotation(AnimationPlayerComponent& player, int layer
 void anim::stopLayer(AnimationPlayerComponent& player, int layer, float fade){
     AnimationPlayerRuntime& runtime = playerRuntime(player);
     if (layer < 0 || (size_t)layer >= runtime.layers.size()) return;
-    player.started = true;
+    claimLayer(player, layer);
     clearQueue(runtime, layer);
     fade = finiteOr(fade, 0.0f);
     for (PlayerStateRuntime& state : runtime.states){
@@ -650,10 +662,10 @@ void anim::setStateTime(PlayerStateRuntime& state, float time){
 bool anim::playState(AnimationPlayerComponent& player, const std::string& name, float fade, const std::string& who, PlayMode mode){
     PlayerStateRuntime* target = findNamed(player, name, who);
     if (!target) return false;
-    player.started = true;
     AnimationPlayerRuntime& runtime = *player.runtime;
     // StopSameLayer: the target's layer only; StopAll: every layer
     const int layer = mode == PlayMode::StopAll ? -1 : runtime.stateLayer(*target);
+    claimLayer(player, layer);
     auto affected = [&](const PlayerStateRuntime& state){
         return layer < 0 || runtime.stateLayer(state) == layer;
     };
@@ -694,7 +706,7 @@ bool anim::playState(AnimationPlayerComponent& player, const std::string& name, 
 bool anim::blendState(AnimationPlayerComponent& player, const std::string& name, float weight, float fade, const std::string& who){
     PlayerStateRuntime* target = findNamed(player, name, who);
     if (!target) return false;
-    player.started = true;
+    claimLayer(player, player.runtime->stateLayer(*target));
     weight = std::max(0.0f, finiteOr(weight, 0.0f));
     fade = finiteOr(fade, 0.0f);
     if (target->held && weight <= 0.0f){
@@ -719,9 +731,9 @@ bool anim::blendState(AnimationPlayerComponent& player, const std::string& name,
 bool anim::queueState(AnimationPlayerComponent& player, const std::string& name, float fade, const std::string& who){
     PlayerStateRuntime* target = findNamed(player, name, who);
     if (!target) return false;
-    player.started = true;
     AnimationPlayerRuntime& runtime = *player.runtime;
     const int layer = runtime.stateLayer(*target);
+    claimLayer(player, layer);
     bool playing = false;
     for (const PlayerStateRuntime& state : runtime.states){
         if (state.enabled && state.targetWeight > 0.0f && runtime.stateLayer(state) == layer) playing = true;
@@ -742,13 +754,13 @@ void anim::stopStates(AnimationPlayerComponent& player, const std::string* name,
         PlayerStateRuntime* target = findNamed(player, *name, who);
         if (target){
             // R17: stop clears the queue (of the state's layer)
+            claimLayer(player, player.runtime->stateLayer(*target));
             clearQueue(*player.runtime, player.runtime->stateLayer(*target));
             stopState(*target);
-            player.started = true;
         }
         return;
     }
-    player.started = true;
+    claimLayer(player, -1);
     AnimationPlayerRuntime& runtime = playerRuntime(player);
     clearQueue(runtime, -1);
     for (PlayerStateRuntime& state : runtime.states){

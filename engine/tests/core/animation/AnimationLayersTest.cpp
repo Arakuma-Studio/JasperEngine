@@ -580,6 +580,35 @@ TEST_F(Layers, PlayStopsTheSameLayerOrAll){
     EXPECT_TRUE(object.isPlaying("walk"));
 }
 
+// #355: playAutomatically starts the default clip on its layer although a script played a state
+// on another layer before the first update; a play (or stop) on the default clip's own layer
+// before it decides that layer, as before
+TEST_F(Layers, PlayAutomaticallyKeepsTheBaseUnderAnOverlayPlayedFirst){
+    AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")});
+    object.setPlayAutomatically(true);
+    object.play("hold");
+    step(0.1);
+    EXPECT_TRUE(object.isPlaying("walk")) << "the default clip on the base layer";
+    EXPECT_TRUE(object.isPlaying("hold")) << "the overlay the script played";
+
+    const Entity second = child(root, "Second");
+    AnimationPlayer same = player({{"walk2", animationLayersWalk(), 0}, {"run2", animationLayersWalk(), 0}, {"hold2", hold(), 1}},
+                                  {layer(anim::BASE_LAYER_NAME), layer("Holding")}, second);
+    same.setPlayAutomatically(true);
+    same.play("run2");
+    step(0.1);
+    EXPECT_FALSE(same.isPlaying("walk2")) << "the script played the base layer first";
+    EXPECT_TRUE(same.isPlaying("run2"));
+    EXPECT_FALSE(same.isPlaying("hold2"));
+
+    const Entity third = child(root, "Third");
+    AnimationPlayer stopped = player({{"walk3", animationLayersWalk(), 0}, {"hold3", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")}, third);
+    stopped.setPlayAutomatically(true);
+    stopped.stop();
+    step(0.1);
+    EXPECT_FALSE(stopped.isPlaying()) << "stop() before the first update: nothing plays";
+}
+
 // Test 7: a queue per layer: hold2 starts when hold (once, 0.5 s) ends while walk loops on
 TEST_F(Layers, QueuesRunPerLayer){
     AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(ClipWrapMode::Once, 0.5f), 1}, {"hold2", hold(), 1}},

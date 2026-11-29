@@ -173,8 +173,9 @@ The window remembers the label column width and the Dopesheet/Curves choice in t
     such a name;
   - **Wrap**: Default (the clip's own, for example "Default (Loop)"), Once, Loop, Ping Pong or Clamp
     Forever. Use it to loop a model clip, which itself plays once.
-- **Play Automatically**, **Speed** (multiplies every state; negative plays backwards) and **Default
-  Fade** (0.25 s: the crossfade time when none is given, between the 0.15 s of entity Animations and
+- **Play Automatically** (the Default Clip plays when the game starts, unless a script played or
+  stopped a state on its layer first; what a script starts on other layers plays with it), **Speed**
+  (multiplies every state; negative plays backwards) and **Default Fade** (0.25 s: the crossfade time when none is given, between the 0.15 s of entity Animations and
   Unity's 0.3 s). The header checkbox disables the player: time stops and nothing is written.
 - **Bindings**: `Bindings (all bound)`, or `Bindings ⚠ N problems` in yellow, in which case the
   foldout opens by itself. Each clip reports `n/m bound`. Missing paths show a "did you mean"
