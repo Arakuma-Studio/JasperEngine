@@ -511,9 +511,19 @@ copy and delete:
   staleness and Rebake.
 - **`<name>.vat.glb`**: the render mesh and the baked texture, written only by the baker and the
   importers. The Project window marks it "generated": don't edit it. It holds one mesh with the
-  source's materials and textures. Each vertex has a `_VAT_INDEX` attribute: its row in the
-  texture, the same for every LOD. The payload is in the glTF extension
-  `JASPER_vertex_animation`, and the mesh bounds cover every frame, so culling is right.
+  source's materials and textures. Each vertex has a `_VAT_INDEX` attribute: its index in each
+  frame's block of the texture (Vertices mode), the same for every LOD. The payload is in the glTF
+  extension `JASPER_vertex_animation`, and the mesh bounds cover every frame, so culling is right.
+
+The baked texture (RGBA16F or RGBA32F, the preset's width, 2048 texels for Mobile & Web) is one
+run of texels read row by row: texel `t` is at column `t % width`, row `t / width`. In Vertices
+mode a frame is a block of `vertices x texels per sample` texels, so vertex `v` of frame `f` (the
+clip's first frame plus its local frame) starts at `t = (f * vertices + v) * texels per sample`:
+the first texel is the position offset from the rest position (xyz; absolute for a clip baked
+with `rest: none`), the second, when the bake has **Normals**, a tangent-frame quaternion (xyzw)
+taking +X, +Y, +Z to the tangent, bitangent and normal. Bones mode stores two texels per bone and
+frame the same way (a rotation quaternion, then the translation and a uniform scale).
+`engine/shaderlib/includes/vat.glsl` reads it.
 
 The `.vat.glb` names the project's texture files by paths relative to itself. When you move or
 copy the pair to another folder, the editor rewrites those paths, so the mesh still uses the same

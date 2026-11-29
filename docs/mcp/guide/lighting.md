@@ -4,6 +4,13 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
 
 ## Setting
 
+- Which way a light shines: along its `light.direction` (a vector in the GameObject's space) turned
+  by the GameObject's world rotation. A new Directional Light has `direction` (0, -1, 0): straight
+  down at rotation 0; an Euler x rotation of a tilts it to (0, -cos a, -sin a), so x between -90 and
+  90 lights from above. Change one of the two (the other at its default): a rotation that would
+  aim a light with another `direction` (a scene's sun is (-0.2, -0.5, 0.3)) can point it up, and a
+  light from below the floor casts no shadow on it. Lua `Light:getWorldDirection()` reads the result.
+
 - Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled on the Medium
   tier and above, Per Object on Low), per_object, tiled. Tiled draws every point and spot light per
   pixel from screen tiles (up to 32 a tile, 256 a view); a scene of directional lights alone stays
