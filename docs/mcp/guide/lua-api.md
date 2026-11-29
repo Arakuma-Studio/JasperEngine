@@ -3239,8 +3239,10 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
 | `attachToParentBody` | rw bool | its colliders join the nearest parent's Rigidbody 2D (compound body); no body of its own |
 | `attachedRigidbody` | ro `Rigidbody2D` or nil | the body its colliders joined |
-| `linearVelocity` | rw `Vector2` | points per second |
-| `angularVelocity` | rw | |
+| `linearVelocity` | rw `Vector2` | points per second: the centre of mass' velocity |
+| `angularVelocity` | rw number | radians per second (Box2D's unit), counter-clockwise; not the degrees of `angle` |
+| `worldCenterOfMass` | ro `Vector2` | the centre of mass in world points (Unity's `worldCenterOfMass`) |
+| `getPointVelocity(worldPointV2)` | method | points per second of the body's point now at that world point: `linearVelocity` plus the spin about `worldCenterOfMass` (Unity's `GetPointVelocity`) |
 | `linearDamping`, `angularDamping`, `gravityScale` | rw | saved fields too (Unity drag, gravity scale) |
 | `type` | rw | `BodyType.STATIC`, `BodyType.KINEMATIC`, `BodyType.DYNAMIC` |
 | `fixedRotation`, `bullet`, `awake`, `enableSleep`, `enabled` | rw bool | `bullet` = `collisionDetection` CONTINUOUS, `enableSleep` false = NEVER_SLEEP |

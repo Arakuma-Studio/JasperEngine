@@ -5488,6 +5488,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addProperty("linearVelocity", &Rigidbody2D::getLinearVelocity, &Rigidbody2D::setLinearVelocity)
         .addProperty("angularVelocity", &Rigidbody2D::getAngularVelocity, &Rigidbody2D::setAngularVelocity)
+        .addProperty("worldCenterOfMass", &Rigidbody2D::getWorldCenterOfMass)
+        .addFunction("getPointVelocity", &Rigidbody2D::getPointVelocity)
         .addProperty("linearDamping", &Rigidbody2D::getLinearDamping, &Rigidbody2D::setLinearDamping)
         .addProperty("angularDamping", &Rigidbody2D::getAngularDamping, &Rigidbody2D::setAngularDamping)
         .addProperty("enableSleep", &Rigidbody2D::isEnableSleep, &Rigidbody2D::setEnableSleep)

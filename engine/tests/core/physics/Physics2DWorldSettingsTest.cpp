@@ -377,4 +377,44 @@ TEST_F(Physics2DWorldSettingsTest, WorldTuning){
     EXPECT_EQ(scene->getPhysics3DCollisionSteps(), 4);
 }
 
+// #453: Unity's worldCenterOfMass and GetPointVelocity on a plank spinning about a centre of mass
+// away from its origin; angularVelocity is radians per second while angle is in the default unit
+TEST_F(Physics2DWorldSettingsTest, WorldCenterOfMassAndPointVelocity){
+    physics->setGravity2D(0.0f, 0.0f);
+    Collider2D collider;
+    collider.type = Collider2DType::POLYGON;
+    collider.pointA = Vector2(0.0f, 0.0f);
+    collider.pointB = Vector2(2.0f * M, 1.0f * M);
+    const Entity plank = body(Vector2(3.0f * M, 1.0f * M), BodyType::DYNAMIC, collider);
+    steps(1);
+    Rigidbody2D plankBody = rb(plank);
+    plankBody.setLinearDamping(0.0f);
+    plankBody.setAngularDamping(0.0f);
+
+    const Vector2 center = plankBody.getWorldCenterOfMass();
+    EXPECT_NEAR(center.x, 4.0f * M, 0.01f);
+    EXPECT_NEAR(center.y, 1.5f * M, 0.01f);
+
+    plankBody.setAngularVelocity(2.0f);
+    const float angleBefore = plankBody.getAngle();
+    steps(1);
+    EXPECT_NEAR(Angle::defaultToRad(plankBody.getAngle() - angleBefore), 2.0f * step, 1e-4f) << "radians per second";
+
+    // it turns about its centre of mass, which stays where it was
+    const Vector2 spunCenter = plankBody.getWorldCenterOfMass();
+    EXPECT_NEAR(spunCenter.x, center.x, 0.01f);
+    EXPECT_NEAR(spunCenter.y, center.y, 0.01f);
+    const Vector2 atCenter = plankBody.getPointVelocity(spunCenter);
+    EXPECT_NEAR(atCenter.x, 0.0f, 0.01f);
+    EXPECT_NEAR(atCenter.y, 0.0f, 0.01f);
+
+    // the body's origin moves with the spin: Box2D's own point velocity, in points
+    const Vector2 origin = plankBody.getPosition();
+    const Vector2 atOrigin = plankBody.getPointVelocity(origin);
+    const b2Vec2 expected = b2Body_GetWorldPointVelocity(component(plank).body, b2Vec2{origin.x / M, origin.y / M});
+    EXPECT_NEAR(atOrigin.x, expected.x * M, 0.05f);
+    EXPECT_NEAR(atOrigin.y, expected.y * M, 0.05f);
+    EXPECT_GT(std::hypot(atOrigin.x, atOrigin.y), 2.0f * M);   // 2 rad/s at 1.1 m from the centre
+}
+
 }  // namespace Physics2DWorldSettingsTest_cpp
