@@ -3884,6 +3884,9 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
+  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
+  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,

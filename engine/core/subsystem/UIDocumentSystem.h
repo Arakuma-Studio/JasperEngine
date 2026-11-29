@@ -14,6 +14,7 @@
 #include "SubSystem.h"
 #include "UIDocumentInput.h"
 #include "math/Matrix4.h"
+#include "math/Vector3.h"
 #include "math/Rect.h"
 #include "render/PipelineState.h"
 #include "render/Render.h"
@@ -320,6 +321,24 @@ namespace jasperengine{
         // format target (flipY: the pass renders flipped, as drawComposite's)
         void drawWorldDocument(Entity entity, CameraComponent& camera, const RenderTargetFormat& target, bool flipY);
 
+        // --- #258 world anchors (UIDocumentSystem.cpp) ---
+        // `element` of the screen document `entity` follows a world point: target's world
+        // position plus offset (offset itself when target is NULL_ENTITY) in targetScene, seen
+        // through that scene's `camera` (its main camera when NULL_ENTITY). Each frame its left
+        // and top become the point's document px, and it is hidden (visibility) while the point is
+        // behind the camera, the target inactive or gone, or targetScene not running. Resolved
+        // before the layout of the update, and again after the late transform pass when something
+        // moved then. False with `error` for an element of another document or a document drawn
+        // into a texture or the world. A new anchor of the element replaces its old one.
+        bool setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera,
+                            std::string& error);
+        // false when it had none; left, top and visibility keep the last values written
+        bool clearWorldAnchor(const UIElement& element);
+        size_t getWorldAnchorCount(Entity entity) const;
+        // late: Engine::runFrame after the late transform pass (the context is laid out again
+        // when an element moved); nothing to do without anchors
+        void updateWorldAnchors(bool late);
+
         // --- p2-html (UIDocumentSystemCompat.cpp, phase-2 §3.12, hooks H1b/H4) ---
         // the compile of an .html document (the compat layer's RML, source map, diagnostics);
         // null for .rml documents and before the load
@@ -391,6 +410,23 @@ namespace jasperengine{
         float cursorOverlayAt[2] = {0.0f, 0.0f};            // the position applied, context px
         // canvas px to context px and back
         void toCanvas(float& x, float& y) const;
+
+        // #258: an element pinned over a world point, and what was written to it last
+        struct WorldAnchor {
+            std::shared_ptr<UIElement> element;
+            Entity document = NULL_ENTITY;
+            Scene* targetScene = nullptr;
+            Entity target = NULL_ENTITY;
+            Vector3 offset;
+            Entity camera = NULL_ENTITY;
+            float left = 0.0f;
+            float top = 0.0f;
+            bool written = false;
+            bool hidden = false;
+        };
+        std::vector<WorldAnchor> worldAnchors;
+        // the canvas point of an anchor this frame; false when it is not to be shown
+        bool resolveWorldAnchor(const WorldAnchor& anchor, Vector3& canvasPoint) const;
 
         // safe-area spec 6.4: env(safe-area-inset-*) reads the --jasper-safe-area-inset-* custom
         // properties set on each document root; what each document got last

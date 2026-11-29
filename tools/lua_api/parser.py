@@ -2069,6 +2069,13 @@ OVERRIDES[('Mesh', 'setGeometry')] = {
             "in order. An array that does not fit is an error naming it."],
     'overloads': [([('geometry', 'MeshGeometry')], '')],
 }
+OVERRIDES[('UIDocument', 'setWorldAnchor')] = {
+    'doc': ["Pins `element` (of this screen document) over a GameObject, or a fixed world point: each frame, after",
+            "everything moved, its left and top become the document px of the point (+ `offset`, world units) seen",
+            "through `camera` (the target scene's camera by default); hidden while the point is behind the camera",
+            "or the GameObject inactive. Give the element position: absolute."],
+    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera')], '')],
+}
 OVERRIDES[('Scene', 'hasComponent')] = {
     'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
             "an unknown name is an error naming the fix."],

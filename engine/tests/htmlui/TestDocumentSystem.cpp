@@ -14,7 +14,12 @@
 #include "RmlFontEngine.h"
 #include "compat/PerfFixtures.h"
 #include "object/GameObject.h"
+#include "object/ui/UIElementInternal.h"
 #include "registry/EntityCloner.h"
+#include "script/LuaBinding.h"
+
+#include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Property.h>
@@ -781,4 +786,107 @@ TEST_F(UIDocumentSystemTest, ImageCacheLetsGoOfTexturesOnViewLossWithoutDocument
     EXPECT_GT(images.getCounters().decodes, decodes);
     EXPECT_GT(images.getCounters().uploads, uploads);
     EXPECT_EQ(errors(), 0u);
+}
+
+// #258: an element pinned over a GameObject: its left and top follow the GameObject's point as the
+// camera sees it, before the layout and again after the late transform pass; hidden behind the
+// camera, for an inactive GameObject or a scene that is not running; gone with its element; Lua's
+// doc:setWorldAnchor
+TEST_F(UIDocumentTest, WorldAnchorFollowsAGameObject){
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument document = fixture.addDocument("ecs/basic.rml");
+    updateDocuments(scene);
+    UIElement box = document.getElementById("box");
+    ASSERT_TRUE(box.isValid());
+    Rml::Element* rmlBox = UIElementAccess::get(box);
+    ASSERT_NE(rmlBox, nullptr);
+
+    const float canvasWidth = (float)Engine::getCanvasWidth();
+    const float canvasHeight = (float)Engine::getCanvasHeight();
+    const Rml::Vector2i dimensions = documentSystem(scene).getContext()->getDimensions();
+    Camera& eye = fixture.add<Camera>();
+    eye.setUseTarget(false);
+    eye.setAspect(canvasWidth / canvasHeight);
+    eye.setPosition(0.0f, 0.0f, 10.0f);
+    GameObject& target = fixture.add<GameObject>();
+    target.setPosition(0.0f, 0.0f, 0.0f);
+
+    // the document px of a world point through the eye
+    auto expected = [&](const Vector3& world){
+        const Vector3 canvas = eye.worldToScreenPoint(world);
+        return Vector2(canvas.x * (float)dimensions.x / canvasWidth, canvas.y * (float)dimensions.y / canvasHeight);
+    };
+    auto property = [&](Rml::PropertyId id){
+        const Rml::Property* value = rmlBox->GetProperty(id);
+        return value ? value->Get<float>() : -1.0f;
+    };
+
+    ASSERT_TRUE(document.setWorldAnchor(box, &scene, target.getEntity(), Vector3(0.0f, 1.0f, 0.0f), eye.getEntity()));
+    EXPECT_EQ(document.getWorldAnchorCount(), 1u);
+    updateDocuments(scene);
+    Vector2 point = expected(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_NEAR(property(Rml::PropertyId::Left), point.x, 0.01f);
+    EXPECT_NEAR(property(Rml::PropertyId::Top), point.y, 0.01f);
+    EXPECT_NEAR(rmlBox->GetAbsoluteOffset(Rml::BoxArea::Border).x, point.x, 0.01f) << "laid out there";
+    EXPECT_LT(point.y, (float)dimensions.y * 0.5f) << "a point above the centre, up the document";
+
+    // moved after the update: the late pass places it again, laid out without another update
+    target.setPosition(2.0f, 0.0f, 0.0f);
+    documentSystem(scene).updateWorldAnchors(true);
+    point = expected(Vector3(2.0f, 1.0f, 0.0f));
+    EXPECT_NEAR(property(Rml::PropertyId::Left), point.x, 0.01f);
+    EXPECT_NEAR(rmlBox->GetAbsoluteOffset(Rml::BoxArea::Border).x, point.x, 0.01f);
+
+    // behind the camera, inactive: hidden; in view and active again: shown
+    target.setPosition(0.0f, 0.0f, 20.0f);
+    updateDocuments(scene);
+    EXPECT_EQ(rmlBox->GetComputedValues().visibility(), Rml::Style::Visibility::Hidden);
+    target.setPosition(0.0f, 0.0f, 0.0f);
+    updateDocuments(scene);
+    EXPECT_EQ(rmlBox->GetComputedValues().visibility(), Rml::Style::Visibility::Visible);
+    target.setActive(false);
+    updateDocuments(scene);
+    EXPECT_EQ(rmlBox->GetComputedValues().visibility(), Rml::Style::Visibility::Hidden);
+    target.setActive(true);
+
+    // a scene that is not running is not followed
+    {
+        Scene stopped;
+        const Entity elsewhere = stopped.createEntity();
+        ASSERT_TRUE(document.setWorldAnchor(box, &stopped, elsewhere, Vector3(0.0f, 0.0f, 0.0f)));
+        EXPECT_EQ(document.getWorldAnchorCount(), 1u) << "a new anchor of the element replaces its old one";
+        updateDocuments(scene);
+        EXPECT_EQ(rmlBox->GetComputedValues().visibility(), Rml::Style::Visibility::Hidden);
+        EXPECT_TRUE(document.clearWorldAnchor(box));
+    }
+    EXPECT_EQ(document.getWorldAnchorCount(), 0u);
+
+    // an element of another document is refused
+    UIDocument other = fixture.addDocument("ecs/second.rml");
+    updateDocuments(scene);
+    UIElement foreign = other.getElementById("second");
+    ASSERT_TRUE(foreign.isValid());
+    EXPECT_FALSE(document.setWorldAnchor(foreign, &scene, target.getEntity(), Vector3(0.0f, 0.0f, 0.0f)));
+    EXPECT_EQ(errors("not in this document"), 1u);
+
+    // Lua: a GameObject and an offset through a camera, then the element goes and so does its anchor
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    luabridge::setGlobal(L, document, "anchorDoc");
+    luabridge::setGlobal(L, target, "anchorTarget");
+    luabridge::setGlobal(L, eye, "anchorEye");
+    ASSERT_EQ(luaL_dostring(L, R"(
+        local box = anchorDoc:getElementById("box")
+        anchorDoc:setWorldAnchor(box, anchorTarget, Vector3(0, 1, 0), anchorEye)
+        assert(anchorDoc.worldAnchorCount == 1)
+        local ok, message = pcall(function() anchorDoc:setWorldAnchor(box, 5) end)
+        assert(not ok and message:find("target must be a GameObject or a Vector3"), message)
+        anchorDoc = nil; anchorTarget = nil; anchorEye = nil
+    )"), LUA_OK) << lua_tostring(L, -1);
+    updateDocuments(scene);
+    EXPECT_NEAR(property(Rml::PropertyId::Left), expected(Vector3(0.0f, 1.0f, 0.0f)).x, 0.01f);
+    box.remove();
+    updateDocuments(scene);
+    EXPECT_EQ(document.getWorldAnchorCount(), 0u);
 }
