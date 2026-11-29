@@ -712,6 +712,10 @@ void EditorSettingsWindow::drawSceneViewSettings() {
                       "With a terrain or voxel brush armed, Alt held is the tool's alternate and Alt+drag paints it instead of orbiting the view "
                       "(a tool with no alternate keeps orbit and pick).",
                       m_sceneView.altAlternates, defaults.altAlternates);
+            toggleRow("preferences.scene_view.right_drag_erases", "Right Drag Erases While Painting",
+                      "With a tile tool up in a 2D view, dragging the right button erases with the tool's shape; a right click still opens "
+                      "the view's menus.",
+                      m_sceneView.rightDragErases, defaults.rightDragErases);
         }
         if (sectionRow("Animation")) {
             toggleRow("preferences.scene_view.preview_particles", "Preview Particle Systems",

@@ -8,6 +8,7 @@
 #include "pixelart/FontPixelReport.h"
 #include "SceneWindow.h"
 #include "scenetool/SceneTool.h"
+#include "tilemap/CreateTilemap.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -106,6 +107,19 @@ static editor::VoxelAltGesture& sceneToolAltGesture(){
 static bool& sceneToolRightDrag(){
     static bool dragging = false;
     return dragging;
+}
+
+// S104 D10: a plain right press in a 2D view, the tool's once it travels past the click threshold
+struct SceneToolRightGesture {
+    bool pending = false;       // pressed, under the threshold: still a click
+    bool active = false;        // the tool took it
+    float travel = 0.0f;        // view pixels, as the 2D view's rightClickTravel counts them
+    ImVec2 start = ImVec2(0.0f, 0.0f);
+    size_t sceneId = 0;         // the view it began in
+};
+static SceneToolRightGesture& sceneToolPlainRight(){
+    static SceneToolRightGesture gesture;
+    return gesture;
 }
 
 namespace {
@@ -774,6 +788,19 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                             if (!PhysicsMaterialAssets::applyToObject(project, sceneProject->id, selEntity, droppedAssetPath, error)) {
                                 Out::warning("%s", error.c_str());
                             }
+                            focusSceneWindow(*sceneProject);
+                        }
+                    }
+                } else if (sceneProject->sceneType != SceneType::SCENE_3D && insideAssets &&
+                           (Util::isTilesetFile(droppedRelativePath) ||
+                            (isImage && !(selEntity != NULL_ENTITY && (sceneProject->scene->findComponent<MeshComponent>(selEntity) ||
+                                                                       sceneProject->scene->findComponent<UIComponent>(selEntity))) &&
+                             tilemap::isTileSheet(*project, droppedAssetPath)))) {
+                    // S104 R94: a .tileset, or a tile sheet where no Sprite or UI element takes it as its
+                    // texture, opens Create Tilemap (any other image still makes a Sprite below)
+                    if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
+                        if (ImGui::AcceptDragDropPayload("resource_files")) {
+                            tilemap::CreateTilemapDialog::get().open(project, sceneProject->id, droppedAssetPath, NULL_ENTITY);
                             focusSceneWindow(*sceneProject);
                         }
                     }
@@ -2195,9 +2222,49 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 toolRight = false;
             }
         }
+        // S104 D10, R98: a plain right drag in 2D, offered past the click threshold; the press still
+        // starts the camera's look below, so a shorter click opens the menus as before. 3D keeps it.
+        SceneToolRightGesture& plainRight = sceneToolPlainRight();
+        const auto rightEvent = [&](ImVec2 at) {
+            float rx = at.x - windowPos.x;
+            float ry = at.y - windowPos.y;
+            toEngineCanvas(sceneId, rx, ry);
+            return sceneToolEvent(rx, ry, 1);
+        };
+        if (isMouseInWindow && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && sceneProject->sceneType != SceneType::SCENE_3D && !toolRight &&
+                !altHeld && !io.KeyCtrl && !io.KeySuper && !io.KeyShift && AppSettings::getSceneViewSettings().rightDragErases) {
+            plainRight = SceneToolRightGesture();
+            plainRight.pending = true;
+            plainRight.start = mousePos;
+            plainRight.sceneId = sceneId;
+        }
+        // one pointer, several views: only the view it began in follows it
+        const bool rightHere = plainRight.sceneId == sceneId;
+        if (rightHere && plainRight.pending) {
+            plainRight.travel += std::fabs(mouseDelta.x) + std::fabs(mouseDelta.y);
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                plainRight.pending = false;
+            } else if (plainRight.travel >= SceneTool::RIGHT_DRAG_THRESHOLD) {
+                plainRight.pending = false;
+                if (sceneTool->rightPress(rightEvent(plainRight.start)) == SceneToolPress::Captured) {
+                    plainRight.active = true;
+                    // a drag, not a look: no menu on its release, and the pointer stays where it is
+                    lookActive[sceneId] = false;
+                    sceneTool->rightMove(rightEvent(mousePos));
+                }
+            }
+        } else if (rightHere && plainRight.active) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                if (mouseDelta.x != 0.0f || mouseDelta.y != 0.0f) sceneTool->rightMove(rightEvent(mousePos));
+            } else {
+                plainRight.active = false;
+                sceneTool->rightRelease(rightEvent(mousePos));
+            }
+        }
     } else {
         if (toolAlt.isActive()) toolAlt.cancel();
         sceneToolRightDrag() = false;
+        if (sceneToolPlainRight().sceneId == sceneId) sceneToolPlainRight() = SceneToolRightGesture();
     }
     const bool toolRightDrag = sceneTool && sceneToolRightDrag();
 

@@ -12,11 +12,14 @@
 #include "component/Transform.h"
 #include "math/Matrix4.h"
 #include "render/SceneRender.h"
+#include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapCellsCmd.h"
 #include "util/UIProbe.h"
+#include "window/StatusBar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -147,6 +150,14 @@ using namespace jasperengine::editor::tilemap;
         return context.layer && context.entity == layer;
     }
 
+    // R100: the Hierarchy's pick lock keeps the brushes off a layer too
+    std::string lockedLayerMessage(const TileLayerContext& context) {
+        return "Layer \"" + context.scene->getEntityName(context.entity) + "\" is locked: unlock it in the Tile Palette's layers or the Hierarchy";
+    }
+
+    // how long a notice outlives the hover's status
+    constexpr double kNoticeSeconds = 8.0;
+
 }
 
 
@@ -164,6 +175,7 @@ void TilemapTools::setProject(Project* project) {
         // a project switch: nothing of the old one survives
         layerEntity = NULL_ENTITY;
         selectionValid = false;
+        layerMemory.clear();
     }
     projectPtr = project;
 }
@@ -171,28 +183,44 @@ void TilemapTools::setProject(Project* project) {
 void TilemapTools::setActiveLayer(uint32_t sceneId, Entity layer) {
     if (layerScene == sceneId && layerEntity == layer) return;
     if (activeTool) activeTool->cancel();
+    // R101: the layer left keeps its tool and brush; the one taken gets back what it had
+    if (layerEntity != NULL_ENTITY) layerMemory[{layerScene, layerEntity}] = LayerMemory{toolMode, brushState};
     layerScene = sceneId;
     layerEntity = layer;
     selectionValid = false;
+    if (auto it = layerMemory.find({sceneId, layer}); it != layerMemory.end()) {
+        brushState = it->second.brush;
+        switchTool(it->second.tool);
+    }
+}
+
+void TilemapTools::notify(const std::string& text) {
+    statusText = text;
+    StatusBar::setTransientMessage(text, tilemapscenetools::kNoticeSeconds);
+    if (activeTool) activeTool->showNotice(text);
 }
 
 TileLayerContext TilemapTools::resolve() const {
+    return resolveLayer(layerScene, layerEntity);
+}
+
+TileLayerContext TilemapTools::resolveLayer(uint32_t sceneId, Entity entity) const {
     TileLayerContext context;
-    if (!projectPtr || layerEntity == NULL_ENTITY) return context;
-    SceneProject* sceneProject = projectPtr->getScene(layerScene);
-    if (!sceneProject || !sceneProject->scene || !sceneProject->scene->isEntityCreated(layerEntity)) return context;
+    if (!projectPtr || entity == NULL_ENTITY) return context;
+    SceneProject* sceneProject = projectPtr->getScene(sceneId);
+    if (!sceneProject || !sceneProject->scene || !sceneProject->scene->isEntityCreated(entity)) return context;
     Scene* scene = sceneProject->scene;
-    TilemapLayerComponent* layer = scene->findComponent<TilemapLayerComponent>(layerEntity);
-    Transform* transform = scene->findComponent<Transform>(layerEntity);
+    TilemapLayerComponent* layer = scene->findComponent<TilemapLayerComponent>(entity);
+    Transform* transform = scene->findComponent<Transform>(entity);
     if (!layer || !transform) return context;
     context.sceneProject = sceneProject;
     context.scene = scene;
-    context.entity = layerEntity;
+    context.entity = entity;
     context.layer = layer;
     context.transform = transform;
     if (auto system = scene->getSystem<TilemapSystem>()) {
-        context.grid = system->findGrid(layerEntity);
-        context.spec = system->layerSpec(layerEntity, *layer);
+        context.grid = system->findGrid(entity);
+        context.spec = system->layerSpec(entity, *layer);
     }
     if (context.grid != NULL_ENTITY) {
         if (const GridComponent* grid = scene->findComponent<GridComponent>(context.grid)) context.linked = grid->linked;
@@ -206,6 +234,11 @@ void TilemapTools::activate(TileTool tool) {
     const uint32_t sceneId = projectPtr->getSelectedSceneId();
     toolMode = tool;
     SceneTools::activate(sceneId, std::make_unique<TilemapSceneTool>(sceneId, tool));
+}
+
+void TilemapTools::switchTool(TileTool tool) {
+    toolMode = tool;
+    if (activeTool) activeTool->setMode(tool);
 }
 
 void TilemapTools::deactivate() {
@@ -327,6 +360,10 @@ void TilemapTools::deleteSelection() {
         statusText = lockedLinkedError().message;
         return;
     }
+    if (sceneview::isPickLocked(*context.sceneProject, context.entity)) {
+        notify(tilemapscenetools::lockedLayerMessage(context));
+        return;
+    }
     BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
     BrushEdit edit;
     if (!deleteRect(target, selectionRect, edit)) {
@@ -386,7 +423,7 @@ bool TilemapSceneTool::available(const SceneProject& sceneProject) const {
     return !exitRequested && sceneProject.playState == ScenePlayState::STOPPED;
 }
 
-bool TilemapSceneTool::targetFor(TileLayerContext& context, bool refuseLinked) {
+bool TilemapSceneTool::targetFor(TileLayerContext& context, bool forEdit) {
     context = TilemapTools::get().resolve();
     if (!context.layer) {
         statusText = "Choose an Active Tilemap in the Tile Palette";
@@ -397,14 +434,35 @@ bool TilemapSceneTool::targetFor(TileLayerContext& context, bool refuseLinked) {
         statusText = "The Active Tilemap is in another scene: choose one of this scene in the Tile Palette";
         return false;
     }
-    if (refuseLinked && context.linked) {
+    if (forEdit && context.linked) {
         const PixelProblem error = lockedLinkedError();
         // R30: refused in the status and the log, nothing edited
         statusText = error.kind + ": " + error.fix;
         Out::warning("%s", error.message.c_str());
         return false;
     }
+    if (forEdit && sceneview::isPickLocked(*context.sceneProject, context.entity)) {
+        TilemapTools::get().notify(tilemapscenetools::lockedLayerMessage(context));
+        return false;
+    }
     return true;
+}
+
+void TilemapSceneTool::showNotice(const std::string& text) {
+    noticeText = text;
+    noticeUntil = ImGui::GetCurrentContext() ? ImGui::GetTime() + tilemapscenetools::kNoticeSeconds : 0.0;
+}
+
+std::string TilemapSceneTool::status() const {
+    if (!noticeText.empty() && ImGui::GetCurrentContext() && ImGui::GetTime() < noticeUntil) return noticeText;
+    return statusText;
+}
+
+void TilemapSceneTool::setMode(TileTool next) {
+    if (next == mode) return;
+    cancel();
+    mode = next;
+    labelText = CommandCatalog::editor().tooltip(tilemapscenetools::commandIdOf(mode), tilemapscenetools::toolName(mode));
 }
 
 bool TilemapSceneTool::cellsAt(const SceneToolEvent& event, const TileLayerContext& context, CellCoord& logical, CellCoord& display) const {
@@ -590,9 +648,7 @@ SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
     if (mode == TileTool::Picker) {
         pickAt(context, logical, display);
         // the picker hands over to Paint in place: this tool is still the view's while its press runs
-        mode = TileTool::Paint;
-        labelText = CommandCatalog::editor().tooltip(tilemapscenetools::commandIdOf(mode), tilemapscenetools::toolName(mode));
-        tools.toolMode = TileTool::Paint;
+        tools.switchTool(TileTool::Paint);
         return SceneToolPress::Captured;
     }
     if (mode == TileTool::Select) {
@@ -610,7 +666,11 @@ SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
         return SceneToolPress::Captured;
     }
 
-    const bool erase = mode == TileTool::Eraser || event.shift;
+    beginShape(context, cell, mode == TileTool::Eraser || event.shift);
+    return SceneToolPress::Captured;
+}
+
+void TilemapSceneTool::beginShape(const TileLayerContext& context, CellCoord cell, bool erase) {
     strokeSeed = static_cast<uint32_t>(++strokeCounter);
     switch (mode) {
         case TileTool::Box:
@@ -634,7 +694,62 @@ SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
             paintPoint(context, cell, cell);
             break;
     }
+}
+
+SceneToolPress TilemapSceneTool::rightPress(const SceneToolEvent& event) {
+    // R98: the paint tools erase with their own shape; Select and Picker leave the button alone,
+    // and a left stroke in progress keeps it
+    if (mode == TileTool::Select || mode == TileTool::Picker || stroke != StrokeShape::None) return SceneToolPress::NotMine;
+    TileLayerContext context;
+    // refused (linked, locked): the drag is still the tool's, so no menu opens at its release
+    if (!targetFor(context, true)) return SceneToolPress::Captured;
+    CellCoord logical, display;
+    if (!cellsAt(event, context, logical, display)) return SceneToolPress::Captured;
+    hoverValid = true;
+    hoverCell = logical;
+    hoverDisplay = display;
+    beginShape(context, TilemapTools::get().brush().terrainOn ? logical : display, true);
     return SceneToolPress::Captured;
+}
+
+bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
+    TilemapTools& tools = TilemapTools::get();
+    TileLayerContext active;
+    if (!targetFor(active, false)) return true;
+    // R99: the Grid's layers top first, or the active one alone with Focus On Layer
+    std::vector<Entity> candidates;
+    if (tools.focus() == TileFocusMode::Layer) {
+        candidates.push_back(active.entity);
+    } else {
+        for (const TileLayerRow& row : gridLayerRows(*active.sceneProject, active.grid)) candidates.push_back(row.entity);
+    }
+    std::vector<LayerProbe> probes;
+    std::vector<std::pair<CellCoord, CellCoord>> hits;
+    for (Entity candidate : candidates) {
+        const TileLayerContext context = tools.resolveLayer(sceneId, candidate);
+        LayerProbe probe;
+        CellCoord logical, display;
+        if (context.layer && cellsAt(event, context, logical, display)) {
+            probe.hidden = sceneview::isHidden(*context.sceneProject, candidate);
+            probe.locked = sceneview::isPickLocked(*context.sceneProject, candidate);
+            probe.occupied = cellOccupied(context.layer->cells.read(), logical, display);
+        }
+        probes.push_back(probe);
+        hits.emplace_back(logical, display);
+    }
+    const int index = topmostPickable(probes);
+    if (index < 0) {
+        tools.notify("Nothing to pick here on a visible, unlocked layer");
+        return true;
+    }
+    const Entity picked = candidates[(size_t)index];
+    // the layer's remembered brush first, then the picked cell over it
+    tools.setActiveLayer(sceneId, picked);
+    const TileLayerContext context = tools.resolve();
+    if (!context.layer) return true;
+    pickAt(context, hits[(size_t)index].first, hits[(size_t)index].second);
+    tools.notify("Layer: " + context.scene->getEntityName(picked));
+    return true;
 }
 
 void TilemapSceneTool::pickAt(const TileLayerContext& context, CellCoord logical, CellCoord display) {

@@ -10,6 +10,8 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/import/TilemapImportApply.cpp
     ${EDITOR_DIR}/scenetool/SceneTool.cpp
     ${EDITOR_DIR}/tilemap/TilePageTextures.cpp
+    ${EDITOR_DIR}/tilemap/CreateTilemap.cpp
+    ${EDITOR_DIR}/tilemap/TileLayerList.cpp
     ${EDITOR_DIR}/tilemap/TilePaletteWindow.cpp
     ${EDITOR_DIR}/tilemap/TilesetEditorWindow.cpp
     ${EDITOR_DIR}/tilemap/TilemapSceneTools.cpp
