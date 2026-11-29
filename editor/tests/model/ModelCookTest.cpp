@@ -759,6 +759,20 @@ TEST(ModelCook, RecordsOpenEdgesAndFacetedNormals){
     // the smooth tube's soft edges share their normals
     ASSERT_TRUE(cookModel(writeTube(scratch, false, "smooth_tube.glb"), settings, cooked));
     EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+
+    // three lone triangles whose primitives share their index accessor: measured too, as the file has them
+    GltfBuild apart;
+    const size_t shared = apart.addIndices({0, 1, 2}, gltf::UNSIGNED_SHORT);
+    GJson primitives = GJson::array();
+    for (int p = 0; p < 3; p++){
+        const float x = 10.0f * (float)p;
+        primitives.push_back({{"attributes", {{"POSITION", apart.addFloats({x, 0, 0, x + 1, 0, 0, x, 1, 0}, 3, gltf::ARRAY_BUFFER, true)}}},
+                              {"indices", shared}});
+    }
+    apart.json["meshes"].push_back({{"name", "Apart"}, {"primitives", primitives}});
+    apart.json["nodes"] = GJson::array({{{"mesh", 0}}});
+    ASSERT_TRUE(cookModel(writeSource(scratch, apart.glb(), "apart.glb"), settings, cooked));
+    EXPECT_EQ(cooked.record.openMeshes, std::vector<std::string>{"Apart: 9 open edges"});
 }
 
 // ---------------------------------------------------------------- Scale Factor (#95)

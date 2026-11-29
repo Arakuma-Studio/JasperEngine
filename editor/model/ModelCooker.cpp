@@ -387,6 +387,8 @@ namespace {
         bool readGroup(Group& group, std::string& error);
         bool processGroup(Group& group, std::string& error);
         void collectSurface(const Group& group, const std::vector<std::vector<uint32_t>>& lists);
+        // the same for a group the passes leave alone (its triangles as the file has them)
+        void collectLockedSurface(const Group& group);
         void scaleNodes();
         void scaleStream(Stream& stream) const;
         void scaleOther(size_t accessor, std::vector<uint8_t>& data, const GltfAccessorLayout& layout);
@@ -857,6 +859,34 @@ namespace {
             if (!soup.hasNormals)
                 soup.normals.clear();
         }
+    }
+
+    void Cook::collectLockedSurface(const Group& group){
+        std::vector<std::vector<uint32_t>> lists(group.primitives.size());
+        for (size_t i = 0; i < group.primitives.size(); i++){
+            const Primitive& primitive = primitives[group.primitives[i]];
+            std::string ignored;
+            if (primitive.indices){
+                if (!doc.readIndices(*primitive.indices, lists[i], ignored))
+                    lists[i].clear();
+            }else{
+                for (size_t v = 0; v < group.vertexCount; v++)
+                    lists[i].push_back((uint32_t)v);
+            }
+            // what cannot be read as triangles of these vertices is not measured
+            const bool triangles = lists[i].size() % 3 == 0 &&
+                                   std::all_of(lists[i].begin(), lists[i].end(), [&](uint32_t index){ return index < group.vertexCount; });
+            if (!triangles)
+                lists[i].clear();
+        }
+        // the attributes of different counts that locked it: a position each vertex has, at least
+        for (const Stream& stream : group.streams)
+            if (stream.semantic == "POSITION" && stream.target < 0 && stream.layout.count != group.vertexCount)
+                return;
+        for (const Stream& stream : group.streams)
+            if (stream.semantic == "NORMAL" && stream.target < 0 && stream.layout.count != group.vertexCount)
+                return;
+        collectSurface(group, lists);
     }
 
     void Cook::measureSurfaces(){
@@ -2134,6 +2164,8 @@ namespace {
             dropUnwanted(group);
             if (!group.locked && !processGroup(group, error))
                 return false;
+            if (group.locked)
+                collectLockedSurface(group);
             // the smoothing groups were for Normals Calculate: never shipped
             dropStreams(group, kSmoothingGroupSemantic);
             if (isCancelled()){
