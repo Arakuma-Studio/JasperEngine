@@ -894,7 +894,6 @@ namespace jasperengine::editor{
         // the orientation comes from PresentationSettings (Player > Resolution and Presentation)
         bool abiArmeabiV7a = true;
         bool abiArm64V8a = true;
-        bool abiX86 = true;
         bool abiX86_64 = true;
         std::set<std::string> permissions;
         AndroidInternetAccess internetAccess = AndroidInternetAccess::Auto;
