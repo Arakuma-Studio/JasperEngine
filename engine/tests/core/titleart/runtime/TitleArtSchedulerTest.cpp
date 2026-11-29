@@ -18,6 +18,10 @@
 #include "titleart/runtime/TitleArtScheduler.h"
 #include "titleart/runtime/TitleLiveCompose.h"
 
+#include "TempDir.h"
+#include "stb_image_write.h"
+#include "support/AllocationCounter.h"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -509,6 +513,49 @@ TEST_F(TitleArtSchedulerTest, LiveBudgetsByPlatformGroup) {
     EXPECT_DOUBLE_EQ(titleLiveBudgetMs(DevicePlatformGroup::Desktop), 1.0);
     EXPECT_DOUBLE_EQ(titleLiveBudgetMs(DevicePlatformGroup::Mobile), 0.5);
     EXPECT_DOUBLE_EQ(titleLiveBudgetMs(DevicePlatformGroup::Web), 0.5);
+}
+
+// #418: the player's image loads (a title's image layer, a prebaked title's size) decode the file
+// and copy or read what they need; the decode itself stayed allocated (a TextureData owns no
+// pixels by default): 1 MB a load here
+TEST_F(TitleArtSchedulerTest, ImageLoadsFreeTheirDecode){
+    test::TempDir dir;
+    constexpr int side = 512;
+    std::vector<uint8_t> rgba((size_t)side * side * 4, 200);
+    const std::string path = dir.file("layer.png").string();
+    ASSERT_TRUE(stbi_write_png(path.c_str(), side, side, 4, rgba.data(), side * 4));
+    const AssetResolver* assets = TitleArtScheduler::get().assetResolver();
+    ASSERT_TRUE(assets);
+    ResolvedTitleAsset asset;
+    asset.found = true;
+    asset.path = path;
+    asset.assetPath = "layer.png";
+    const auto grown = [](uint64_t before, uint64_t after){ return after > before ? after - before : 0u; };
+
+    // a first load leaves what a first file read keeps (the file system's caches)
+    TitleImageData image;
+    std::string error;
+    ASSERT_TRUE(assets->loadImage(asset, image, &error)) << error;
+    image = TitleImageData();
+    uint64_t before = testsupport::heapBytesInUse();
+    for (int i = 0; i < 8; i++){
+        TitleImageData copy;
+        ASSERT_TRUE(assets->loadImage(asset, copy, &error)) << error;
+        ASSERT_EQ(copy.width, side);
+        ASSERT_EQ(copy.rgba.size(), (size_t)side * side * 4);
+    }
+    uint64_t after = testsupport::heapBytesInUse();
+    if (before || after)
+        EXPECT_LT(grown(before, after), (uint64_t)2 << 20) << "8 image loads of 1 MB each: the heap grew by " << grown(before, after) << " bytes";
+
+    std::unique_ptr<TitleArtLive> live = makeLive();
+    TitleArtRuntime::setPrebaked(*live, path, 1u);
+    before = testsupport::heapBytesInUse();
+    for (int i = 0; i < 8; i++)
+        TitleArtRuntime::setPrebaked(*live, path, (uint64_t)i + 2u);
+    after = testsupport::heapBytesInUse();
+    if (before || after)
+        EXPECT_LT(grown(before, after), (uint64_t)2 << 20) << "8 prebaked probes of 1 MB each: the heap grew by " << grown(before, after) << " bytes";
 }
 
 }  // namespace TitleArtSchedulerTest_cpp
