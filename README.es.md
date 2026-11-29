@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Arakuma-Studio/JasperEngine/releases"><img alt="Descarga la última build nightly" src="https://img.shields.io/github/v/release/Arakuma-Studio/JasperEngine?include_prereleases&sort=date&display_name=tag&label=Descargar&style=for-the-badge&color=2ea44f"></a>
+  <a href="https://github.com/Arakuma-Studio/JasperEngine/releases?q=nightly&expanded=true"><img alt="Descarga la última build nightly" src="https://img.shields.io/github/v/release/Arakuma-Studio/JasperEngine?include_prereleases&sort=date&display_name=tag&filter=nightly-*&label=Descargar&style=for-the-badge&color=2ea44f"></a>
   <br>
   <sub>Windows (.zip) · macOS (.dmg, firmado y notarizado) · Linux (.AppImage o .zip)</sub>
 </p>
@@ -85,7 +85,7 @@ La lista completa, con lo que hace cada función, está en **[docs/features.md](
 
 ## Primeros pasos
 
-[Descarga el editor](https://github.com/Arakuma-Studio/JasperEngine/releases) de la última nightly y ábrelo:
+[Descarga el editor](https://github.com/Arakuma-Studio/JasperEngine/releases?q=nightly&expanded=true) de la última nightly y ábrelo:
 
 - **Windows:** descomprime el `.zip` y ejecuta `jasperengine-editor.exe`. La build todavía no está firmada, así que SmartScreen puede pedirte que confirmes.
 - **macOS:** abre el `.dmg` y arrastra JasperEngine a Aplicaciones.
