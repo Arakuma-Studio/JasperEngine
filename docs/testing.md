@@ -82,7 +82,8 @@ the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
 `JASPER_TEST_RECORDER_FAIL=<list>` forces Recorder failures (`editor/recorder/RecorderSettings.h`): `audio@N`,
 `audio-header`, `video@N`, `encoder-kill@N`, `mux`, `png@N`, `publish` (they read as a full disk),
-`hold-limit=<ms>` (the wait for a frame's loads) and `free=<MB>` (the free space seen); read once per
+`hold-limit=<ms>` (the wait for a frame's loads), `stall-limit=<ms>` (the wait for a game frame) and `free=<MB>`
+(the free space seen); read once per
 recording, nothing when unset (`tools/mcp/tests/test_recorder_integrity.py`).
 `JASPER_MESH_LOAD_HOLD_FILE=<path>` holds the first load (the binding) of the meshes of a scene that
 loaded a model in the background while that file exists, so what else loads the same model meanwhile

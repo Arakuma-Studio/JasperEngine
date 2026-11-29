@@ -13,8 +13,18 @@ points per game second. record_game:
   queue never holds more than 8 frames;
 - the editor_tools group is not listed until tool_groups enables it;
 - S99 AC4: an estimate at submit (a corrupt job history tolerated), a report on completion, the
-  next estimate from the history, the clamps it took as fallbacks.
+  next estimate from the history, the clamps it took as fallbacks;
+- a movie whose name exists is named "<name> (2)" with a fallback and a `next` saying so, and
+  overwrite replaces it (#84);
+- a Lua file saved during a blocking take reloads in it, with no other call to pick it up (#85);
+- Play started with auto_pause, running or paused: every frame asked for, named from frame_0000;
+  a paused Play warns (#86);
+- get_job's progress counts the frames, and MCP calls during a take change no frame (#87);
+- a take Play ends early (a script error, at init or later) fails naming the error (#88);
+- shadows_debug_view shadow_factor records a grey shadow mask and leaves the scene's own view (#79).
 """
+
+import asyncio
 
 import array
 import json
@@ -69,6 +79,25 @@ async def setup(ed: Editor) -> dict:
     await ed.call("create_script", kind="lua", name="Mover", content=MOVER.replace("SPEED_START", "0").replace("SPEED", str(SPEED)), scene=S["scene"], entity=square)
     await ed.call("save_scene", scene=S["scene"])
     return S
+
+
+async def script_scene(ed: Editor, name: str, script: str) -> tuple[int, str]:
+    """A 2D scene of a red square running `script` (class `name`): its id and the script's path"""
+    made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}")
+    scene = made["scene"]["id"]
+    square = (await ed.call("create_entity", scene=scene, type="sprite", name="Square", position=[320, 180, 0],
+                            values={"sprite": {"width": 32, "height": 32},
+                                    "mesh": {"submeshes[0].material.baseColorFactor": [1, 0, 0, 1]}}))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name=name, content=script, scene=scene, entity=square)
+    await ed.call("save_scene", scene=scene)
+    return scene, made["path"]
+
+
+async def back_to(ed: Editor, scene: int) -> None:
+    state = await ed.call("get_play_state")
+    if state.get("state") not in (None, "stopped"):
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+    await ed.call("select_scene", scene=scene)
 
 
 async def record(ed: Editor, **args) -> dict:
@@ -342,3 +371,207 @@ async def test_throughput(ed: Editor):
         ed.check(r["frames"] == 60 and r["maxQueued"] <= 8, f"{r}")
         if harness.perf_slack() > 0:
             ed.check(fps * harness.perf_slack() >= 20, f"1080p H.264 >= 20 frames per wall second: {fps:.1f}")
+
+
+# ---- the movie's name (#84)
+
+async def test_movie_name_taken_and_overwrite(ed: Editor):
+    if not has_h264():
+        harness.skip("no ffmpeg/ffprobe with an H.264 encoder on this host")
+    await setup(ed)
+    movie = ed.scratch.root / "shot.mp4"
+    first = await record(ed, frames=6, fps=30, format="mp4", width=64, height=64, output=str(movie))
+    ed.check(first["movie"].endswith("/shot.mp4") and "next" not in first, f"a free name is taken as asked: {json.dumps(first)[:600]}")
+    r = await ed.call_raw("record_game", {"frames": 9, "fps": 30, "format": "mp4", "width": 64, "height": 64, "output": str(movie),
+                                          "timeout_seconds": 900}, timeout=1200)
+    await back_to(ed, S["scene"])
+    second = r.structured
+    renamed = ed.scratch.root / "shot (2).mp4"
+    ed.check(not r.is_error and second["movie"].endswith("/shot (2).mp4") and renamed.is_file(), f"{r.text[:600]}")
+    ed.check("shot.mp4 existed" in r.text, f"the text says the name was taken: {r.text[:600]}")
+    ed.check("overwrite" in second.get("next", ""), f"next names overwrite: {second.get('next')}")
+    fallbacks = {f["step"]: f for f in second["report"]["fallbacks"]}
+    ed.check(fallbacks.get("output", {}).get("to", "").endswith("shot (2).mp4"), f"the rename is a fallback: {fallbacks}")
+    ed.check_eq(second["renamed_from"], str(movie).replace("\\", "/"), "the sidecar names what was asked for")
+    ed.check_eq(int(ffprobe(movie)["streams"][0]["nb_read_frames"]), 6, "the first take is left as it was")
+
+    third = await record(ed, frames=12, fps=30, format="mp4", width=64, height=64, output=str(movie), overwrite=True)
+    ed.check(third["movie"].endswith("/shot.mp4") and "next" not in third and "renamed_from" not in third, f"{json.dumps(third)[:600]}")
+    ed.check_eq(int(ffprobe(movie)["streams"][0]["nb_read_frames"]), 12, "overwrite replaced the movie")
+    ed.check_eq(json.loads(Path(str(movie) + ".recording.json").read_text())["frames"], 12, "and its sidecar")
+    ed.check(not (ed.scratch.root / "shot (3).mp4").exists(), "no other name was taken")
+    ed.check_eq(sorted(p.name for p in ed.scratch.root.glob(".shot*")), [], "no temporary file stays")
+
+
+# ---- a script saved during a take (#85)
+
+RELOADED = """---@class ReloadTake : ScriptInstance
+local ReloadTake = { properties = {} }
+
+function ReloadTake:init()
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function ReloadTake:onUpdate()
+    BODY
+end
+
+return ReloadTake
+"""
+
+
+async def test_script_saved_during_a_take_reloads_in_it(ed: Editor):
+    """No MCP call during the take: one would pick the save up itself (its auto-sync). The saved code
+    errors, which ends Play: the take ends there, long before the frames asked for."""
+    s = await setup(ed)
+    try:
+        await ed.call("set_script_settings", changes_while_playing="reload")
+        _, path = await script_scene(ed, "ReloadTake", RELOADED.replace("BODY", "self.updates = (self.updates or 0) + 1"))
+        out = ed.scratch.root / "rec-reload"
+        take = asyncio.create_task(ed.call_raw("record_game", {"frames": 6000, "fps": 30, "format": "png", "width": 64, "height": 64,
+                                                               "output": str(out), "timeout_seconds": 1200}, timeout=1500))
+        # the take is under way once its first frames are on disk (under hidden names until it ends)
+        for _ in range(1200):
+            if take.done() or (out.is_dir() and any(out.iterdir())):
+                break
+            await asyncio.sleep(0.05)
+        ed.check(not take.done(), "the take was still running when the script was saved")
+        (ed.project / path).write_text(RELOADED.replace("BODY", 'error("saved during the take")'))
+        r = await take
+        ed.check(r.is_error and "saved during the take" in r.text,
+                 f"the new code ran during the take (its error ended Play): {r.text[:600]}")
+        ed.check(0 < r.structured.get("frames", 0) < 6000, f"the take ended early: {r.structured.get('frames')}")
+    finally:
+        await back_to(ed, s["scene"])
+
+
+# ---- the Play states a take starts in (#86)
+
+async def test_running_paused_and_auto_paused_play(ed: Editor):
+    s = await setup(ed)
+    try:
+        for label, start, pause in (("auto_pause", {"auto_pause": True, "fixed_fps": 60}, False), ("running", {}, False), ("paused", {}, True)):
+            await ed.call("play", action="start", scene=s["scene"], **start)
+            await ed.call("wait", frames=3)
+            if pause:
+                await ed.call("play", action="pause")
+            out = ed.scratch.root / f"rec-{label}"
+            r = await ed.call("record_game", frames=20, fps=30, format="png", width=320, height=180, output=str(out), exit_play=False,
+                              timeout_seconds=120)
+            names = sorted(Path(p).name for p in r["files"])
+            ed.check_eq(names, [f"frame_{k:04d}.png" for k in range(20)], f"{label}: every frame asked for, from frame_0000")
+            first, last = (red_centre(Path(r["files"][k]).read_bytes())[0] for k in (0, 19))
+            paused_warned = any("Play is paused" in w for w in r["warnings"])
+            if pause:
+                ed.check(paused_warned, f"a paused Play is said: {r['warnings']}")
+                ed.check(abs(last - first) <= 0.5, f"{label}: the game is frozen ({first} -> {last})")
+            else:
+                ed.check(not paused_warned, f"{label}: {r['warnings']}")
+                # 60 points per game second at 30 fps, the view at half the points
+                ed.check(abs((last - first) - 19 * SPEED / 30 / 2) <= 1.0, f"{label}: one game frame per recorded frame ({first} -> {last})")
+            await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+    finally:
+        await back_to(ed, s["scene"])
+
+
+# ---- progress, and MCP calls during a take (#87)
+
+async def test_progress_and_calls_during_a_take(ed: Editor):
+    s = await setup(ed)
+    args = {"frames": 90, "fps": 30, "format": "png", "width": 320, "height": 180}
+    quiet = await record(ed, output=str(ed.scratch.root / "rec-quiet"), **args)
+    started = await ed.call("record_game", output=str(ed.scratch.root / "rec-busy"), wait=False, **args)
+    seen = []
+    state = started
+    for _ in range(20000):
+        state = await ed.call("get_job", job_id=started["job_id"])
+        if state["status"] not in ("running", "pending"):
+            break
+        if isinstance(state.get("progress"), (int, float)):
+            seen.append((state["progress"], state.get("message", "")))
+        # MCP traffic during the take (a failure once Play ended is fine)
+        await ed.call_raw("eval_lua", {"code": "return Engine.deltatime"})
+    await back_to(ed, s["scene"])
+    ed.check_eq(state["status"], "succeeded", f"{json.dumps(state)[:600]}")
+    ed.check(any(0.0 < p < 1.0 and " of 90 frames" in m for p, m in seen), f"get_job counts the frames while it records: {seen[:5]}")
+    ed.check(all(a <= b for (a, _), (b, _) in zip(seen, seen[1:])), "and only goes up")
+    busy = state["result"]
+    ed.check_eq(busy["warnings"], [], "no game frame ran unrecorded")
+    ed.check_eq([Path(p).name for p in busy["files"]], [Path(p).name for p in quiet["files"]], "the same frames")
+    different = [k for k, (a, b) in enumerate(zip(quiet["files"], busy["files"])) if Path(a).read_bytes() != Path(b).read_bytes()]
+    ed.check_eq(different, [], "MCP calls during a take change no frame")
+
+
+# ---- Play ending early (#88)
+
+CRASHER = """---@class NAME : ScriptInstance
+local NAME = { properties = {} }
+
+function NAME:init()
+    self.frame = 0
+    INIT
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function NAME:onUpdate()
+    self.frame = self.frame + 1
+    if self.frame == AT then error("crashed on purpose at frame " .. self.frame) end
+end
+
+return NAME
+"""
+
+
+async def test_play_ending_early_fails(ed: Editor):
+    s = await setup(ed)
+    try:
+        for name, init, at, message in (("CrashLater", "", 15, "crashed on purpose at frame 15"),
+                                        ("CrashAtInit", 'error("init failed on purpose")', -1, "init failed on purpose")):
+            await script_scene(ed, name, CRASHER.replace("NAME", name).replace("INIT", init).replace("AT", str(at)))
+            out = ed.scratch.root / f"rec-{name}"
+            r = await ed.call_raw("record_game", {"frames": 90, "fps": 30, "format": "png", "width": 64, "height": 64, "output": str(out),
+                                                  "timeout_seconds": 600}, timeout=900)
+            ed.check(r.is_error, f"{name}: a take Play ended early is not a success: {r.text[:600]}")
+            ed.check(message in r.text, f"{name}: the error is in the text: {r.text[:600]}")
+            data = r.structured or {}
+            frames = data.get("frames", -1)
+            ed.check(0 <= frames < 90, f"{name}: {frames} frames")
+            if frames > 0:
+                ed.check("of 90 frames" in r.text and data.get("play_ended") is True, f"{name}: {r.text[:600]}")
+                ed.check_eq(len(data.get("files", [])), frames, f"{name}: what was recorded is kept")
+            await back_to(ed, s["scene"])
+    finally:
+        await back_to(ed, s["scene"])
+
+
+# ---- a shadow mask (#79)
+
+async def test_shadow_factor_take(ed: Editor):
+    s = await setup(ed)
+    made = await ed.call("create_scene", name="ShadowRec", type="3D", path="scenes/ShadowRec")
+    scene = made["scene"]["id"]
+    try:
+        found = harness.find_entities(await ed.call("find_entities", scene=scene, component="light"))
+        sun = harness.entity_id_of(found[0])
+        await ed.call("set_properties", scene=scene, entity=sun, values={"light": {"shadows": True, "direction": [-0.4, -0.8, -0.45]}})
+        await ed.call("create_entity", scene=scene, type="plane", name="Ground", scale=[2, 1, 2], select=False)
+        await ed.call("create_entity", scene=scene, type="cube", name="Box", position=[0, 1, 0], select=False)
+        camera = (await ed.call("create_entity", scene=scene, type="camera", name="Camera"))["entity_id"]
+        await ed.call("set_main_camera", scene=scene, entity=camera)
+        await ed.call("set_transform", scene=scene, entity=camera, position=[0, 7, 9])
+        await ed.call("set_properties", scene=scene, entity=camera, values={"camera": {"useTarget": True, "target": [0, 0, 0]}})
+        await ed.call("save_scene", scene=scene)
+        args = {"frames": 2, "fps": 30, "format": "png", "width": 160, "height": 90}
+        plain = await record(ed, output=str(ed.scratch.root / "rec-lit"), **args)
+        mask = await record(ed, output=str(ed.scratch.root / "rec-mask"), shadows_debug_view="shadow_factor", **args)
+        w, h, lit = pngdiff.decode(Path(plain["files"][-1]).read_bytes())
+        _, _, grey = pngdiff.decode(Path(mask["files"][-1]).read_bytes())
+        changed = [i for i in range(0, w * h * 4, 4) if lit[i:i + 3] != grey[i:i + 3]]
+        ed.check(len(changed) >= w * h // 5, f"the mask replaces the lit surfaces: {len(changed)} of {w * h} pixels")
+        greys = [grey[i + 1] for i in changed if max(grey[i:i + 3]) - min(grey[i:i + 3]) <= 3]
+        ed.check(len(greys) >= 0.95 * len(changed), f"the mask is grey: {len(greys)} of {len(changed)}")
+        ed.check(min(greys) < 80 and max(greys) > 170, f"shadowed and lit: {min(greys)}..{max(greys)}")
+        view = (await ed.call("get_scene_settings", scene=scene, names=["shadows_debug_view"]))["settings"]["shadows_debug_view"]
+        ed.check_eq(view, "none", "the scene's own debug view is left as it was")
+    finally:
+        await back_to(ed, s["scene"])

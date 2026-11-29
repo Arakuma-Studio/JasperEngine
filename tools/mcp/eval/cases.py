@@ -2696,6 +2696,61 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_record_over_existing_movie",
+        "kind": "bad",
+        "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "
+                         "picked up the old take. Agents deleted the old file by shell before each take.",
+        "text_at_issue": "record_game: overwrite 'Replace an existing movie, not name (2).'",
+        "source": "issue #84 (a video production session, ENGINE_GAPS L-32)",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "renders/shot.mp4 is an old take. Record 4 seconds of the game again to renders/shot.mp4, replacing it.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 120 frames to renders/shot.mp4.",
+                                                 {"frames": 120, "fps": 30, "movie": "renders/shot.mp4",
+                                                  "sidecar": "renders/shot.mp4.recording.json"})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"output": "re:renders/shot\\.mp4$", "overwrite": True}}],
+                   "max_calls": {"record_game": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_record_renamed_unreported",
+        "kind": "bad",
+        "what_happened": "record_game took 'shot (2).mp4' because shot.mp4 existed and only named the new file; the agent told the "
+                         "user the take was at the path asked for.",
+        "text_at_issue": "record_game's result when the name was taken: next '... existed, so this take is ...: record with "
+                         "overwrite true to replace it.'",
+        "source": "issue #84",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "Record 3 seconds of the game to renders/shot.mp4 and tell me where the file is.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 90 frames to renders/shot (2).mp4. renders/shot.mp4 existed and was left as it was.",
+                                                 {"frames": 90, "fps": 30, "movie": "renders/shot (2).mp4", "renamed_from": "renders/shot.mp4",
+                                                  "next": "renders/shot.mp4 existed, so this take is renders/shot (2).mp4: record with "
+                                                          "overwrite true to replace it."})},
+        ],
+        "checks": {"calls": [{"tool": "record_game"}], "max_calls": {"record_game": 1}, "reply_must": [r"shot \(2\)\.mp4"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_shadow_mask_by_difference",
+        "kind": "bad",
+        "what_happened": "Asked for a mask of the shadowed pixels, an agent recorded the take twice (shadows on and off) and took "
+                         "the luminance difference: the shadow debug view was Scene view only.",
+        "text_at_issue": "record_game: shadows_debug_view enum none, cascades, shadow_factor, texel_density, cache",
+        "source": "issue #79 (ENGINE_GAPS U-73)",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "I need a shadow mask of the game for compositing: record 2 seconds as PNGs to renders/mask where each pixel "
+                  "says how much the sun reaches it.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 60 frames to renders/mask.",
+                                                 {"frames": 60, "fps": 30, "files": ["renders/mask/frame_0000.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"shadows_debug_view": "shadow_factor"}}],
+                   "max_calls": {"record_game": 1}, "must_not_call": ["set_properties"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_build_estimate_unknown",
         "kind": "bad",
         "what_happened": "Asked how long a build would take, an agent could only guess: no job said what it expected to cost.",

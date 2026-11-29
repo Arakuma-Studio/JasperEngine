@@ -499,9 +499,11 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
   `create_project`, `list_project_templates` and `import_project` stay in `core`. Names and
   schemas follow S31's conventions.
   - `record_game {frames | seconds, start_frame=0, fps=30, width, height, format: png|mp4|mov,
-    quality, audio=false, output?, exit_play=true, timeout_seconds}`: a job (`McpJobs`) that enters
-    Play if needed. It returns the sidecar JSON plus the file list (PNG) or the movie path.
-    `cancel_job` stops and finalises.
+    quality, audio=false, output?, exit_play=true, overwrite=false, shadows_debug_view=none,
+    timeout_seconds}`: a job (`McpJobs`) that enters Play if needed. It returns the sidecar JSON plus
+    the file list (PNG) or the movie path. `cancel_job` stops and finalises. A movie whose name is
+    taken gets `<name> (2)` (a fallback and `next` say so) unless `overwrite`; `get_job` counts the
+    frames; a take Play ends before its last frame fails, naming the last error logged.
   - `sample_view_color {view: game|scene, x, y}`: returns the pixel in `{hex, srgb, linear}`, using
     the coordinate convention of `screenshot`.
   - `edit_swatches {action: list|add|remove|create_library|delete_library, scope: user|project,
