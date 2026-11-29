@@ -16,6 +16,9 @@ namespace jasperengine::editor {
 
     enum class BuildPlatform { Windows, Linux, MacOS, Android, IOS, Web };
     enum class BuildMethod { Auto, Prebuilt, Compile };
+    // what a compiled build links (docs/specs/S102-prebuilt-engine-library.md R5, R11, R12, R15): the prebuilt engine
+    // library when it fits, always it, or the engine compiled locally
+    enum class EngineLibraryMode { Auto, Prebuilt, Local };
     // an Android build's package: an App Bundle (Google Play serves each device its ABI's split;
     // the default), one APK per selected ABI, or one universal APK of every selected ABI (an
     // explicit choice: it carries every ABI's engine library)
@@ -29,6 +32,9 @@ namespace jasperengine::editor {
 
     const char* buildMethodName(BuildMethod method);
     bool parseBuildMethod(const std::string& name, BuildMethod& out);
+    // "auto" "prebuilt" "local"
+    const char* engineLibraryModeName(EngineLibraryMode mode);
+    bool parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out);
 
     // "aab" "apk-per-abi" "apk" (the universal APK)
     const char* androidFormatName(AndroidFormat format);

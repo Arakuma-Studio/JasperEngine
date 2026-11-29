@@ -127,6 +127,10 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
+        // S102: what a compiled build links (Auto: the project's build.engineLibrary), and where a
+        // development editor's local archives are (--engine-libs-dir; else JASPER_ENGINE_LIBS_DIR)
+        EngineLibraryMode engineLibrary = EngineLibraryMode::Auto;
+        fs::path engineLibsDir;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -189,6 +193,12 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // S102 R12, R15: a compiled build's engine library: "prebuilt" or "local" ("" none compiled),
+        // the archive's id, why it is not the prebuilt one, and what an agent runs next (a block's fix)
+        std::string engineLibrary;
+        std::string engineLibraryId;
+        std::vector<std::string> engineLibraryReasons;
+        std::string engineLibraryNext;
     };
 
     struct ExportProgress {
@@ -478,8 +488,22 @@ namespace jasperengine::editor {
         // service worker, and the page's choice between the two
         bool collectWebThreadsArtifacts();
 
-        // the build tree configureBuild and runBuild work in ("build", or "build-threads")
+        // the build tree configureBuild and runBuild work in ("build", or "build-threads"), with
+        // "-prebuilt" when it links a prebuilt engine library: the engine's own objects stay in the other
         std::string buildDirName = "build";
+        fs::path buildTreeDir() const { return config.targetDir / (buildDirName + (prebuiltEngine ? "-prebuilt" : "")); }
+        // S102: a compiled build's engine library (selectEngineLibrary): linked from prebuiltEngineDir,
+        // with its variant's modules (kept by a fallback: the tree was generated with them); a configure
+        // that refuses its fingerprint falls back (R7)
+        bool prebuiltEngine = false;
+        fs::path prebuiltEngineDir;
+        std::vector<std::string> prebuiltModules;
+        bool selectEngineLibrary();
+        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
+        void fallBackFromPrebuiltEngine(const std::string& reason);
+        // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
+        // Preferences chose a compiler; none before engine/cmake/JasperLinuxClang.cmake exists
+        std::vector<std::string> linuxToolchainArgs() const;
         // CMake options of that tree beyond the export's
         std::string extraCMakeArgs;
         bool collectSourceResourcePack();

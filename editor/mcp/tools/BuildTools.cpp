@@ -715,6 +715,12 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
     }
+    // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
+    if (!r.result.engineLibrary.empty()) {
+        result["engine_library"] = r.result.engineLibrary == "prebuilt" ? "prebuilt " + r.result.engineLibraryId : r.result.engineLibrary;
+        result["engine_library_reasons"] = r.result.engineLibraryReasons;
+        if (!r.result.engineLibraryNext.empty()) result["next"] = r.result.engineLibraryNext;
+    }
     // every mode's warnings (W-..., next to the compiler's: a source export ships the same clips and
     // notices) and notes
     for (const BuildWarning& warning : r.result.warnings) result["warnings"].push_back({{"code", warning.code}, {"message", warning.message}});
@@ -732,7 +738,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["stripped_count"] = r.result.strippedCount;
             result["stripped_bytes"] = r.result.strippedBytes;
             if (r.result.strippedCount > 0)
-                result["next"] = "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
+                result["next"] = (result.contains("next") ? result["next"].get<std::string>() + "; " : std::string()) +
+                                 "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
                                  "player.always_include (set_project_settings)";
         }
         std::string message;

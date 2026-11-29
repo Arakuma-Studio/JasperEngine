@@ -81,24 +81,6 @@ namespace {
 
 }
 
-const char* editor::engineLibraryModeName(EngineLibraryMode mode) {
-    switch (mode) {
-        case EngineLibraryMode::Prebuilt: return "prebuilt";
-        case EngineLibraryMode::Local: return "local";
-        default: return "auto";
-    }
-}
-
-bool editor::parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out) {
-    for (EngineLibraryMode mode : {EngineLibraryMode::Auto, EngineLibraryMode::Prebuilt, EngineLibraryMode::Local}) {
-        if (name == engineLibraryModeName(mode)) {
-            out = mode;
-            return true;
-        }
-    }
-    return false;
-}
-
 // ---------------------------------------------------------------- enginelib-info.json
 
 bool EngineLibraryInfo::fromJson(const std::string& text, EngineLibraryInfo& out, std::string& error) {

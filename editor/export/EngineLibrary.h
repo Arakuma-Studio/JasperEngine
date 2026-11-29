@@ -26,11 +26,6 @@
 
 namespace jasperengine::editor {
 
-    // Build Settings > Engine Library, project.yaml build.engineLibrary, --engine-library (R5, R11, R12, R15)
-    enum class EngineLibraryMode { Auto, Prebuilt, Local };
-    const char* engineLibraryModeName(EngineLibraryMode mode);
-    bool parseEngineLibraryMode(const std::string& name, EngineLibraryMode& out);
-
     // enginelib-info.json (D3)
     struct EngineLibraryInfo {
         static constexpr int SCHEMA_VERSION = 1;

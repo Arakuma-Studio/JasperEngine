@@ -1553,6 +1553,10 @@ std::vector<Setting> mcpSettingsTable() {
         nameChoice("player.build_method", "Build Settings > Build Method: auto (a prebuilt player unless the project needs native code), prebuilt or compile.",
                    {"auto", "prebuilt", "compile"}, [](Project& p) { return p.getBuildMethod(); },
                    [](Project& p, const std::string& v) { p.setBuildMethod(v); });
+        nameChoice("player.engine_library", "Build Settings > Engine Library of a compiled build: auto (the prebuilt engine library when it "
+                   "fits, else the engine compiles), prebuilt (fail when it cannot be used) or local (always compile the engine).",
+                   {"auto", "prebuilt", "local"}, [](Project& p) { return p.getEngineLibrary(); },
+                   [](Project& p, const std::string& v) { p.setEngineLibrary(v); });
         add(boolSetting("player.pack_content", "Prebuilt builds keep their content in one content.jpak (the web always packs it).",
                         [](Project& p) { return p.isPackContent(); }, [](Project& p, bool v) { p.setPackContent(v); }));
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
@@ -4859,6 +4863,7 @@ const Placement placements[] = {
     {"player.include_tests", "Player", "Publishing Settings", "Include Tests", "tests run_tests run-tests development"},
     {"player.pack_native_resources", "Player", "Publishing Settings", "Native Resource Pack", "resources pak"},
     {"player.build_method", "Player", "Publishing Settings", "Build Method", "prebuilt compile player"},
+    {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
