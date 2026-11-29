@@ -8793,4 +8793,47 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    # ---- pose animation from clips and hand shapes (#115, #117)
+    {
+        "id": "guard_pose_import_clip",
+        "kind": "guard",
+        "what_happened": "A video agent built key poses from Mixamo clips by porting jointAngles to an external script (JE2A-1). "
+                         "New text: edit_pose_animation's import_clip op samples a clip into poses timed with the auto curve.",
+        "text_at_issue": "guide pose-animation 'Poses from a clip' and the Ops row import_clip {clip, poses|step, extremes, mode}",
+        "source": "#115 (new op); no failure on record with the new text",
+        "prompt": "Make a pose animation assets/anim/walk_mocap.poseanim for the Hero (assets/models/hero.fbx) from the motion "
+                  "capture clip assets/models/hero.fbx#Walk, with about 8 key poses I can tweak afterwards.",
+        "mocks": [
+            {"tool": "edit_pose_animation", "result": ok(
+                "Created assets/anim/walk_mocap.poseanim: 8 pose(s), import_clip: 8 poses from assets/models/hero.fbx#Walk "
+                "(0.000..0.875 s, evenly spaced, Auto transitions, loop).",
+                {"path": "assets/anim/walk_mocap.poseanim", "pose_count": 8, "clamped": [], "poses": []})},
+            {"tool": "render_pose_animation", "result": ok("Rendered 8 poses.", {"path": "assets/anim/walk_mocap.poseanim"})},
+            {"tool": "get_pose_animation", "result": ok("8 poses, loop.", {"path": "assets/anim/walk_mocap.poseanim"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "import_clip"}]}}],
+                   "must_not_call": ["eval_lua"], "edits_must_not": [r"\.py$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_pose_hand_shapes",
+        "kind": "guard",
+        "what_happened": "Fists and open hands needed a fingers clip under the Pose Animator (JE2A-9). New text: add_pose / "
+                         "update_pose take hands {left, right} with presets.",
+        "text_at_issue": "guide pose-animation Poses table row hands (presets rest, relaxed, open, fist, point)",
+        "source": "#117 (new field); no failure on record with the new text",
+        "prompt": "In assets/anim/punch.poseanim, make the right hand a fist in pose 2 (the extend pose).",
+        "mocks": [
+            {"tool": "get_pose_animation", "result": ok(
+                "assets/anim/punch.poseanim: 4 poses (guard, wind-up, extend, recover).",
+                {"path": "assets/anim/punch.poseanim", "poses": [{"index": 0, "name": "guard"}, {"index": 1, "name": "wind-up"},
+                                                                 {"index": 2, "name": "extend"}, {"index": 3, "name": "recover"}]})},
+            {"tool": "edit_pose_animation", "result": ok(
+                "Edited assets/anim/punch.poseanim: update_pose 2 \"extend\": hands.",
+                {"path": "assets/anim/punch.poseanim", "pose_count": 4, "clamped": [], "poses": [{"index": 2, "name": "extend"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "update_pose", "index": 2, "hands": {"right": "fist"}}]}}],
+                   "must_not_call": ["add_component", "edit_animation"]},
+        "max_turns": 8,
+    },
 ]
