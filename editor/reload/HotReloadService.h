@@ -146,6 +146,9 @@ namespace jasperengine::editor {
         // Reload: the scene (or prefab stage) is read again from its file; asks first when it
         // has unsaved changes. Not an undo step.
         void reloadFromDisk(uint32_t sceneId);
+        // The same without asking (open_scene of a changed scene): false with `error` set when
+        // the file did not load, the open copy then stays
+        bool reloadFromDiskNow(uint32_t sceneId, std::string& error);
         void keepMine(uint32_t sceneId);
         void reloadProjectFile();
         void keepMineProjectFile() { projectFileChanged = false; }

@@ -38,6 +38,7 @@
 #include "util/Util.h"
 #include "shader/ShaderManifest.h"
 #include "window/ProjectWindow.h"
+#include "reload/HotReloadService.h"
 #include "window/SceneWindow.h"
 
 #include <algorithm>
@@ -234,9 +235,45 @@ void openSceneTool(const CallPtr& call) {
         std::string error;
         if (SceneProject* known = McpRefs::resolveScene(project, args["scene"], error)) {
             if (known->opened && known->scene) {
+                const uint32_t knownId = known->id;
+                // its file changed on disk since it opened (a generator, a branch switch): opening it
+                // takes the file, as the Scene view's Reload does; unsaved edits of the open copy
+                // decide with `unsaved` (save writes the open copy over the file)
+                std::string reloadNote;
+                const char* diskChange = nullptr;
+                if (HotReloadService::get().hasExternalChange(knownId) && !project->isPrefabStage(knownId)) {
+                    const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
+                    if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
+                        call->fail("\"" + known->name + "\" changed on disk and its open copy has unsaved changes: pass unsaved: "
+                                   "\"discard\" to reload the file, or \"save\" to write the open copy over it.");
+                        return;
+                    }
+                    std::string reloadError;
+                    if (unsavedEdits && unsaved == UnsavedChoice::Save) {
+                        if (!project->saveSceneNow(knownId, {}, &reloadError)) {
+                            call->fail("Saving the open copy failed: " + reloadError);
+                            return;
+                        }
+                        HotReloadService::get().keepMine(knownId);
+                        reloadNote = " It had changed on disk: saved the open copy over the file.";
+                        diskChange = "saved_over";
+                    } else {
+                        if (!HotReloadService::get().reloadFromDiskNow(knownId, reloadError)) {
+                            call->fail("\"" + known->name + "\" changed on disk but could not be reloaded (the open copy stays): " +
+                                       reloadError);
+                            return;
+                        }
+                        reloadNote = " It had changed on disk: reloaded it from the file.";
+                        diskChange = "reloaded";
+                    }
+                    known = project->getScene(knownId);
+                    if (!known) {
+                        call->fail("The scene is gone.");
+                        return;
+                    }
+                }
                 // open already: its backup can still be restored or discarded now
                 RecoveryOutcome outcome;
-                const uint32_t knownId = known->id;
                 if (!known->filepath.empty()) {
                     outcome.checked = true;
                     outcome.backup = SceneBackups::scan(project->getProjectPath(), project->normalizeToProjectRelative(known->filepath));
@@ -256,9 +293,10 @@ void openSceneTool(const CallPtr& call) {
                     return;
                 }
                 project->setSelectedSceneId(current->id);
-                call->ok("Scene " + std::to_string(current->id) + " \"" + current->name + "\" is open; selected it.",
-                         Json{{"scene", sceneInfo(project, *current)}, {"recovery", recoveryJson(outcome, recoveryName(outcome.applied))},
-                              {"load_report", loadReportSummary(current->loadReport, findPreservedStore(current->scene))}});
+                Json data{{"scene", sceneInfo(project, *current)}, {"recovery", recoveryJson(outcome, recoveryName(outcome.applied))},
+                          {"load_report", loadReportSummary(current->loadReport, findPreservedStore(current->scene))}};
+                if (diskChange) data["disk_change"] = diskChange;
+                call->ok("Scene " + std::to_string(current->id) + " \"" + current->name + "\" is open; selected it." + reloadNote, data);
                 return;
             }
             if (known->filepath.empty()) {
