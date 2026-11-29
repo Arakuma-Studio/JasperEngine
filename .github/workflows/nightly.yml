@@ -1488,8 +1488,18 @@ jobs:
           pattern: enginelib-archives-android*
           path: build/enginelib-archives
           merge-multiple: true
-      - name: Unpack the release editor
-        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      # the release's Android player runtimes, whose template the fast route packages (S103 R6)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: player-archives-android-*
+          path: build/player-archives
+          merge-multiple: true
+      - name: Unpack the release editor; install its Android players
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+          tools/ci/logged.sh android-compile-players "tools/build.sh exec runtime tools/ci/release-players.sh $VERSION build/player-archives build/players android-"
       - name: Fast route, every package format, prebuilt and local (S103 AC1, AC2)
         run: tools/ci/logged.sh android-compile 'tools/build.sh exec runtime tools/ci/android_compile.sh build/enginelib-archives'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1534,8 +1544,18 @@ jobs:
           pattern: enginelib-archives-android*
           path: build/enginelib-archives
           merge-multiple: true
-      - name: Unpack the release editor
-        run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+      # the release's Android player runtimes, whose template the fast route packages (S103 R6)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: player-archives-android-*
+          path: build/player-archives
+          merge-multiple: true
+      - name: Unpack the release editor; install its Android players
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
+          tools/ci/logged.sh android-template-players "tools/build.sh exec runtime tools/ci/release-players.sh $VERSION build/player-archives build/players android-"
       - name: Template route, nothing preinstalled, and its parity with Gradle (S103 AC4, AC7)
         run: tools/ci/logged.sh android-template 'tools/ci/android_template.sh build/enginelib-archives'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

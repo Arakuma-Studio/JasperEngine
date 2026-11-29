@@ -54,8 +54,8 @@ inline const PinnedArchive ARCHIVES[] = {
     {"emsdk", "6.0.10", "python", "macos-x64", "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/python-3.13.3-0-macos-x86_64.tar.gz", "d3f30e1b78354d6f74fae951175dc2bd22b386aafeab13edd6ac7c9613b0d33c", 43704726ull, "python-3.13.3-0", "python-3.13.3-0-macos-x86_64.tar.gz"},
     {"emsdk", "6.0.10", "python", "macos-arm64", "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/python-3.13.3-0-macos-arm64.tar.gz", "2b0899d7ade9463b0c909ef23aeea27546a4f412637998d817a49718bc2bac19", 44280478ull, "python-3.13.3-0", "python-3.13.3-0-macos-arm64.tar.gz"},
     {"emsdk", "6.0.10", "python", "windows-x64", "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/python-3.13.3-0-win-amd64.zip", "6fe7a540c6b8b185780467cf7495e884ee62316ec4abb19e1c735b8a77c62465", 29736374ull, "", "python-3.13.3-0-win-amd64.zip"},
-    {"linux-clang", "linux-x64-clang-23.1.6-r1", "toolchain", "linux-x64", "https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1/linux-x64-clang-23.1.6-r1.tar.zst", "", 0ull, "", ""},
-    {"linux-clang", "linux-x64-clang-23.1.6-r1", "sysroot", "linux-x64", "https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1/linux-x64-sysroot-glibc2.35-r1.tar.zst", "", 0ull, "", ""},
+    {"linux-clang", "linux-x64-clang-23.1.6-r1", "toolchain", "linux-x64", "https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1/linux-x64-clang-23.1.6-r1.tar.zst", "34fcb8e20d5ccf63c6fef32609f9403d67b47b6379b2be4bba9cf83d156045da", 141016679ull, "", ""},
+    {"linux-clang", "linux-x64-clang-23.1.6-r1", "sysroot", "linux-x64", "https://github.com/Arakuma-Studio/JasperEngine/releases/download/toolchain-linux-x64-clang-23.1.6-r1/linux-x64-sysroot-glibc2.35-r1.tar.zst", "cd23a0e2cc2aaad257e0f1c2772586cc0ed74aec870d0521bc428993e4759467", 24174901ull, "", ""},
 };
 
 inline const PinnedSdkPackage SDK_PACKAGES[] = {

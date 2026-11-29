@@ -127,7 +127,7 @@ endfunction()
 
 # Options that change neither the code nor the ABI of an object, left out of the fingerprint: debug
 # information (an archive ships without it, R1: Windows compiles it without /Z7), link-time
-# optimisation (Linux archives are fat objects: a game links them with or without it), warnings
+# optimisation (a Linux or Android archive is machine code: a game links it with or without ThinLTO), warnings
 # (CI's player trees build with them, a game without) and diagnostics.
 function(_jasperengine_fingerprint_option_kept out option)
     set(core "${option}")
