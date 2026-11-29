@@ -3892,6 +3892,9 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   once on the main thread when done; the next frame when already done). Prewarmed images stay
   cached while the `UIPrewarm` lives, then within the image cache's budget. rw
   `HtmlUI.prewarmBudgetMs` (main-thread ms a frame for placing glyphs, default 2).
+  `HtmlUI.releaseImage(path)` frees an image file's decoded texture now (every region of it; a
+  scene's documents otherwise keep each image they drew until the scene ends) and returns how
+  many textures went; an element still showing it decodes it again.
 - `<particle-system>` elements (`jasper://docs/html-ui`): `el:play()`, `el:pause()`, `el:stop()`,
   `el:isPlaying()`, `el:clear()` (its live particles go), `el:getParticleSystem()` (the
   `ParticleSystem` of its hidden entity: every particle API works; `nil` before the element's first

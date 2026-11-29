@@ -1707,6 +1707,10 @@ HtmlUI.prewarmImage({ "ui/power-ups.png", "ui/atlas.png#sprite=star" })
 - The glyphs are made on background jobs and put in the atlas within `HtmlUI.prewarmBudgetMs` a
   frame (default 2); images decode in the background and upload a few a frame. With a fixed clock
   (play's `fixed_fps`, a fixed UI time) a prewarm is done at the next update.
+- A scene's documents keep the texture of every image they drew until the scene ends. A sequence
+  of large pictures (a cutscene's paintings) frees each one it is done with:
+  `HtmlUI.releaseImage("ui/paintings/intro1.png")` (C++ `HtmlUI::releaseImage`). An element still
+  showing it decodes it again.
 
 ### Icons
 
