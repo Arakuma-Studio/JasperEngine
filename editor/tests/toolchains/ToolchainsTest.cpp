@@ -452,6 +452,15 @@ TEST(ToolchainInstall, TheSdkLicenceIsTheUsersToAcceptAndADeclineInstallsNothing
     EXPECT_FALSE(fs::exists(dir / "root" / "android" / "sdk" / "cmake"));
     EXPECT_FALSE(fs::exists(dir / "root" / "android" / "sdk" / "licenses" / "test-license"));
     EXPECT_EQ(server.requests("/file/cmake.zip"), 0) << "nothing is downloaded before the licence is accepted";
+    {
+        // a decline leaves no SDK file at all, and no licence file
+        std::error_code ec;
+        size_t files = 0;
+        for (auto it = fs::recursive_directory_iterator(dir / "root" / "android", ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec))
+            if (!it->is_directory()) files++;
+        EXPECT_EQ(files, 0u);
+    }
 
     // accepted: recorded where sdkmanager records it, then the package installs as sdkmanager lays it out
     options.licences = [](const tc::LicenceText&) { return true; };
