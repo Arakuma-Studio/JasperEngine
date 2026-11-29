@@ -1059,7 +1059,7 @@ TEST_F(SoundEventRuntimeTest, ANestedEventPlaysItsOwnPickUnderTheOuterInstance) 
     SoundHandle first = Audio::play(name);
     ASSERT_TRUE(first.isValid());
     EXPECT_EQ(first.getVoiceCount(), 2);
-    SoundHandle second = Audio::play(name);
+    EXPECT_TRUE(Audio::play(name).isValid());
     ASSERT_EQ(starts().size(), 4u);
     EXPECT_EQ(starts()[0].clip, "c0.wav");
     EXPECT_EQ(starts()[1].clip, "c1.wav") << "the inner sequence's first";
