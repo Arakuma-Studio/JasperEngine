@@ -154,11 +154,15 @@ if (jasperTemplateOutPath) {
                     def apkFile = new File(builtApk.elements.first().outputFile)
                     def slotsSeen = new TreeSet<String>()
                     def storedLibraries = null
+                    // a release APK's resource files under short names (res/<hash>.<ext>: AGP's aapt2 optimize
+                    // --shorten-resource-paths), which the repack does too
+                    def shortenedPaths = false
                     new java.util.zip.ZipFile(apkFile).withCloseable { zip ->
                         zip.entries().each { entry ->
                             if (entry.directory) return
                             def name = entry.name
                             def bytes = zip.getInputStream(entry).bytes
+                            if (name.startsWith("res/") && name.indexOf('/', 4) < 0) shortenedPaths = true
                             if (name == "AndroidManifest.xml" || name == "resources.arsc" || name.startsWith("res/") || jasperSignatureFile(name)) return
                             if (name ==~ /classes\d*\.dex/) jasperWrite(out, "dex/" + name, bytes)
                             else if (name.startsWith("lib/")) {
@@ -198,7 +202,7 @@ if (jasperTemplateOutPath) {
                     }
                     def info = [variant: variantName, slots: jasperSlots, slotAbis: slotsSeen as List,
                                 nativeLibrariesStored: storedLibraries == null ? true : storedLibraries, resourceLayers: layers.size(),
-                                slotDebugSymbols: slotSymbols]
+                                slotDebugSymbols: slotSymbols, resourcePathsShortened: shortenedPaths]
                     jasperWrite(out, "gradle-template.json", groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(info)).getBytes("UTF-8"))
                     logger.lifecycle("JasperEngine: collected the Android template into " + out)
                 }

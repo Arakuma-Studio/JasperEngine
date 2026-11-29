@@ -110,6 +110,20 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     package.contentFolder.clear();
     package.nativeLibraries = androidLibraries;
     package.bundleMetadata = androidDebugMetadata;
+    // a release bundle's native debug metadata of every library the build packages, as AGP extracts it (the engine's
+    // comes with the native build; the C++ runtime's is made here, from the NDK's copy before the strip)
+    if (!androidDebugMetadata.empty()) {
+        for (const std::string& abi : androidAbis) {
+            const fs::path out = config.targetDir / "android-debug-metadata" / abi / "libc++_shared.so.dbg";
+            fs::create_directories(out.parent_path(), ec);
+            if (!commandRunner.run(androidnative::debugMetadataArguments(*androidTools, androidnative::cxxShared(*androidTools, abi), out),
+                                   config.targetDir)) {
+                setError(isCancelled() ? "Build cancelled" : "llvm-objcopy failed on the " + abi + " libc++_shared.so");
+                return false;
+            }
+            package.bundleMetadata[androidnative::debugMetadataPath(abi, "libc++_shared.so")] = out;
+        }
+    }
     package.projectPath = project->getProjectPath();
     package.format = config.androidFormat;
     package.debug = development;

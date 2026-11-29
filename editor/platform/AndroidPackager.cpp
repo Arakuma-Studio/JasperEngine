@@ -847,6 +847,17 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
         link.push_back(flat);
     }
     if (!run(runner, link, package.workDir, error)) return false;
+    // a release APK's resource files under short names, as AGP's optimize step leaves them in the template's
+    if (!bundle && gradle.value("resourcePathsShortened", false)) {
+        const fs::path optimized = package.workDir / "base-optimized.apk";
+        if (!run(runner, {tools.aapt2.path.string(), "optimize", "--shorten-resource-paths", "-o", optimized.string(), linked.string()}, package.workDir,
+                 error))
+            return false;
+        if (!io::renameWithRetry(optimized, linked, ec)) {
+            error = "cannot replace " + linked.string() + ": " + ec.message();
+            return false;
+        }
+    }
     if (cancelled()) {
         error = "Build cancelled";
         return false;
