@@ -14,7 +14,7 @@ import harness
 from harness import Editor, skip
 
 CI = True
-EDITOR = {"create": True, "name": "No Modules", "env": harness.compile_env("test_compile_without_modules")}
+EDITOR = {"create": True, "name": "No Modules", "env": harness.compile_env("test_compile_without_modules", local=True)}
 SWITCHES = ("PHYSICS_2D", "PHYSICS_3D", "NAVIGATION", "RUNTIME_SHADERS", "HTMLUI", "VIDEO")
 
 PLAIN_SCRIPT = """local Plain = {}

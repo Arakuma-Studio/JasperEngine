@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# S103 AC12's export check (docs/specs/S103-android-compile-in-editor.md): old projects export unchanged. Every
+# tools/fixtures project with the flat native-plugin layout (no plugins/native/<Name>/plugin.yaml) and BF10's
+# upgrade fixture (tools/test-projects/upgrade-from-main/project) exported as an Android Studio and an Xcode project
+# (`build_project mode: source`, through `call`):
+#   - twice by this editor: byte-identical (the re-export determinism of the native-bridge guide);
+#   - once by the editor before the change (the previous nightly's): byte-identical to this one's, unless an input
+#     of the exports changed between the two commits (EXPORT_INPUTS), which is then listed and the difference shown,
+#     not failed: a deliberate export change shows once, on the night it lands.
+#
+#   tools/build.sh exec runtime tools/ci/export_parity.sh <this editor> <the editor before> <its commit>
+#   tools/ci/export_parity.sh fetch-previous <this run's version> <dir>
+#
+# fetch-previous downloads the newest published nightly but this run's (its Linux zip, unpacked into <dir>/bin) and
+# prints `commit=<sha>` (for $GITHUB_OUTPUT); GH_TOKEN as `gh` takes it. Results in build/export-parity/.
+# Exit 1 on a difference that is not explained, 2 on usage.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+# what an exported Android or Xcode project is made from: a change here may change an export on purpose
+EXPORT_INPUTS=(editor/Exporter.cpp editor/ExporterPrebuilt.cpp editor/util/NativeExport* editor/util/NativePlugins* engine/workspaces/)
+
+if [[ "${1:-}" == fetch-previous ]]; then
+    [[ $# -eq 3 ]] || usage
+    current="$2" dir="$3"
+    repo=()
+    [[ -n "${GITHUB_REPOSITORY:-}" ]] && repo=(--repo "$GITHUB_REPOSITORY")
+    tag="$(gh release list ${repo[@]+"${repo[@]}"} --limit 100 --exclude-drafts --json tagName --jq '.[].tagName' \
+        | grep -E '^nightly-[0-9]{8}$' | grep -vx "$current" | sort -r | head -n 1)"
+    [[ -n "$tag" ]] || fail "no published nightly before $current"
+    rm -rf "$dir" && mkdir -p "$dir/bin"
+    tools/ci/retry.sh gh release download "$tag" ${repo[@]+"${repo[@]}"} --pattern "JasperEngine-$tag-linux-x86_64.zip" --dir "$dir" >&2
+    unzip -q "$dir/JasperEngine-$tag-linux-x86_64.zip" -d "$dir/bin"
+    chmod +x "$dir/bin/jasperengine-editor"
+    commit="$(gh api ${GITHUB_REPOSITORY:+"repos/$GITHUB_REPOSITORY/commits/$tag"} --jq .sha 2>/dev/null || git rev-parse "$tag^{commit}")"
+    echo "export_parity: the editor before is $tag ($commit)" >&2
+    echo "commit=$commit"
+    exit 0
+fi
+[[ $# -eq 3 ]] || usage
+AFTER="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" BEFORE="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")" BEFORE_COMMIT="$3"
+[[ -x "$AFTER" && -x "$BEFORE" ]] || fail "no editor at $AFTER or $BEFORE"
+OUT="$ROOT/build/export-parity"
+rm -rf "$OUT" && mkdir -p "$OUT"
+
+projects=()
+for p in tools/fixtures/*/; do
+    [[ -f "$p/project.yaml" ]] || continue
+    if compgen -G "$p/plugins/native/*/plugin.yaml" > /dev/null; then continue; fi
+    projects+=("${p%/}")
+done
+[[ -f tools/test-projects/upgrade-from-main/project/project.yaml ]] && projects+=(tools/test-projects/upgrade-from-main/project)
+[[ ${#projects[@]} -gt 0 ]] || fail "no project to export"
+
+export_one() {  # editor, project, platform, output
+    local editor="$1" project="$2" platform="$3" out="$4" copy="$4.project"
+    rm -rf "$copy" "$out" && cp -R "$project" "$copy"
+    HOME="$OUT/home" dbus-run-session -- "$editor" call --project "$copy" --timeout 600 build_project --mode source --platform "$platform" \
+        --output-dir "$out" > "$out.log" 2>&1 || { tail -n 30 "$out.log"; return 1; }
+    rm -rf "$copy"
+}
+explained=""
+if ! git cat-file -e "$BEFORE_COMMIT^{commit}" 2>/dev/null; then
+    explained="the commit before ($BEFORE_COMMIT) is not in this checkout"
+else
+    changed="$(git diff --name-only "$BEFORE_COMMIT" HEAD -- "${EXPORT_INPUTS[@]}" | head -n 20)"
+    [[ -n "$changed" ]] && explained="export inputs changed since $BEFORE_COMMIT: $(echo "$changed" | paste -sd' ')"
+fi
+
+failures=0 differences=0
+for project in "${projects[@]}"; do
+    name="$(basename "$(dirname "$project")")"
+    [[ "$(basename "$project")" != project ]] && name="$(basename "$project")"
+    for platform in android ios; do
+        dir="$OUT/$name-$platform"
+        mkdir -p "$dir"
+        export_one "$AFTER" "$project" "$platform" "$dir/after-1" || { echo "FAIL: $name $platform: this editor's export failed"; failures=$((failures + 1)); continue; }
+        export_one "$AFTER" "$project" "$platform" "$dir/after-2" || { echo "FAIL: $name $platform: the second export failed"; failures=$((failures + 1)); continue; }
+        if ! diff -r "$dir/after-1" "$dir/after-2" > "$dir/determinism.diff"; then
+            echo "FAIL: $name $platform: two exports by one editor differ (determinism):"; head -n 20 "$dir/determinism.diff"
+            failures=$((failures + 1)); continue
+        fi
+        export_one "$BEFORE" "$project" "$platform" "$dir/before" || { echo "FAIL: $name $platform: the editor before failed to export"; failures=$((failures + 1)); continue; }
+        if diff -r "$dir/before" "$dir/after-1" > "$dir/before-after.diff"; then
+            echo "ok: $name $platform: byte-identical twice, and as the editor before exported it"
+        elif [[ -n "$explained" ]]; then
+            differences=$((differences + 1))
+            echo "note: $name $platform differs from the editor before ($explained):"; head -n 20 "$dir/before-after.diff"
+        else
+            echo "FAIL: $name $platform: the export changed though no export input did (S103 AC12):"; head -n 20 "$dir/before-after.diff"
+            failures=$((failures + 1))
+        fi
+    done
+done
+echo "export_parity: ${#projects[@]} project(s) x android, ios: $failures failure(s), $differences explained difference(s)"
+[[ $failures == 0 ]]
