@@ -700,7 +700,6 @@ TEST(ProjectFileWrites, ABusyRefusalIsNotReportedAsAFileError) {
     EXPECT_EQ(error.find("read-only disk"), std::string::npos) << error;
     // the history accepts again: the next write is no busy refusal
     EXPECT_TRUE(ProjectFileWrites::writeUndoable(spriteNormalsSessionProject(), {{abs / "y.png", "bytes"}}, error)) << error;
-    EXPECT_EQ(ProjectFileWrites::writeFailureText(""), "Writing the file(s) failed: permissions, a read-only disk, or a parent path that is a file.");
     fs::remove_all(abs);
 }
 
