@@ -713,3 +713,6 @@ with measurements.
   `engine/CMakeLists.txt`, the options and the library section count: an export patches the rest. For MSVC and Apple
   Clang the toolchain input is the compatibility class (R8); the archive's `compiler.txt` is the floor a game's
   configure checks separately.
+- **(k) The Linux compiler choice is one Preferences row** (R20, D9 finding 5): Preferences > External Tools > Linux
+  Compiler, "Pinned Clang toolchain" (default) or "System compiler" (`preferences.linux_compiler`, stored as
+  `externalTools.linuxCompiler: system` in the editor's settings, so older settings files load unchanged).

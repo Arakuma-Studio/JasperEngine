@@ -9,6 +9,9 @@
 #include "miniz.h"
 #include "zstd.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -308,14 +311,16 @@ namespace {
             for (size_t i = 1; i < length; i++) value = (value << 8) | header[offset + i];
             return true;
         }
+        bool digits = false;
         for (size_t i = 0; i < length; i++) {
             const char c = static_cast<char>(header[offset + i]);
             if (c == '\0' || c == ' ') {
-                if (value != 0 || i > 0) break;
-                continue;
+                if (digits) break;
+                continue;   // leading blanks (old tars)
             }
             if (c < '0' || c > '7') return false;
             value = value * 8 + static_cast<uint64_t>(c - '0');
+            digits = true;
         }
         return true;
     }
