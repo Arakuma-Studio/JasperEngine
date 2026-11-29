@@ -378,7 +378,11 @@ namespace jasperengine::editor {
         bool buildAndroidLibraries();
         bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::string& configureOutput);
         bool androidPrefabPackages(const std::string& abi, std::map<std::string, fs::path>& packageDirs);
+        // the staging folder and the content at the assets root, then the fast route's repack of the
+        // player template (R6) or the template route's of the project's template (R11, WS-E2)
+        bool stageAndroidCompileContent();
         bool packageAndroidCompile();
+        bool repackAndroidTemplate(const BuildMethodChoice& choice);
         std::string androidNdkRevision() const;
 
         // Lua sources copyLua() shipped (where they are on disk: the assets walk may reach them

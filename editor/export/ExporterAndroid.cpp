@@ -144,16 +144,11 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
         setError("Patch And Run needs the prebuilt player, and this project compiles (" + choice.reasons.front() + "): use Build And Run");
         return;
     }
-    if (choice.androidRoute == AndroidRoute::Template) {
-        std::string reasons;
-        for (const std::string& reason : choice.androidTemplateReasons) reasons += "\n  - " + reason;
-        setError("This project's Android SDKs need the template route (S103 R8), which this editor build does not have yet:" + reasons);
-        return;
-    }
     // the managed tools (S103 R1, D4): the pinned NDK and CMake, never another from PATH
     toolchains::ProbeContext context;
     context.androidTargetSdk = settings->getAndroidProjectSettings().targetSdk;
-    const toolchains::AndroidToolset toolset = toolchains::android(context, false);
+    // (the template route builds its template with the pinned Gradle too)
+    const toolchains::AndroidToolset toolset = toolchains::android(context, choice.androidRoute == AndroidRoute::Template);
     if (!toolset.ok()) {
         const std::optional<toolchains::Block> block = toolchains::blockFor(toolset.problems);
         std::string message = "needs the Android tools to compile native code (" + choice.reasons.front() + ")";
@@ -195,7 +190,11 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
     holdFinish = false;
     androidCompile = false;
     if (getProgress().failed) return;
-    if (!packageAndroidCompile()) {
+    // both routes stage the content the same way; the fast route repacks the player template, the
+    // template route the project's (R11, repackAndroidTemplate)
+    const bool packaged = stageAndroidCompileContent() &&
+                          (choice.androidRoute == AndroidRoute::Template ? repackAndroidTemplate(choice) : packageAndroidCompile());
+    if (!packaged) {
         discardStaging();
         return;
     }
@@ -433,7 +432,7 @@ bool editor::Exporter::buildAndroidLibraries() {
     return true;
 }
 
-bool editor::Exporter::packageAndroidCompile() {
+bool editor::Exporter::stageAndroidCompileContent() {
     // R7 of S30: the old build stays as it is until the new one is complete
     config.destinationDir = fs::absolute(config.destinationDir).lexically_normal();
     stagingDir = config.destinationDir.parent_path() / (config.destinationDir.filename().string() + ".staging-" + std::to_string(io::currentProcessId()));
@@ -473,7 +472,12 @@ bool editor::Exporter::packageAndroidCompile() {
         setError("Build cancelled");
         return false;
     }
+    return true;
+}
+
+bool editor::Exporter::packageAndroidCompile() {
     if (!finalizeAndroid()) return false;
+    std::error_code ec;
 
     setProgressRaw("Checking the build...", 0.97f);
     publish::ValidationTarget target;
