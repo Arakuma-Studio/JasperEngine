@@ -10,6 +10,11 @@
 
 #include "AnimatorTestUtil.h"
 
+#include "script/LuaBinding.h"
+
+#include "lua.hpp"
+#include "LuaBridge.h"
+
 #include <cmath>
 
 namespace AnimatorStateMachineTest_cpp {
@@ -148,6 +153,61 @@ TEST_F(AnimatorStateMachine, TriggerPersistsUntilUsed){
     object().setBool("Ready", true);
     step(kAnimatorStateMachineDt);
     EXPECT_EQ(current(), "A");
+}
+
+// #556: a trigger set with a max age that no transition takes in time is reset then (the latch
+// stays the default); a script asks whether the controller has a state
+TEST_F(AnimatorStateMachine, TriggerWithAMaxAgeExpiresUntaken){
+    StateDef sa = state("A", a);
+    sa.transitions.push_back(transition("B", {condition("T", AnimatorConditionMode::If), condition("Ready", AnimatorConditionMode::If)}));
+    start(controller({parameter("T", AnimatorParameterType::Trigger), parameter("Ready", AnimatorParameterType::Bool)}, {sa, state("B", b)}));
+    object().setTrigger("T", 0.25f);
+    step(kAnimatorStateMachineDt, 12);
+    EXPECT_TRUE(object().getBool("T")) << "set 0.2 s ago: still waiting";
+    step(kAnimatorStateMachineDt, 6);
+    EXPECT_FALSE(object().getBool("T")) << "0.3 s untaken: reset";
+    object().setBool("Ready", true);
+    step(kAnimatorStateMachineDt);
+    EXPECT_EQ(current(), "A") << "an expired trigger fires nothing later";
+    // taken within its age: consumed as any trigger
+    object().setTrigger("T", 0.25f);
+    step(kAnimatorStateMachineDt);
+    EXPECT_EQ(current(), "B");
+    EXPECT_FALSE(object().getBool("T"));
+    // a plain setTrigger after one with an age latches again; an age of 0 is no age
+    object().play("A");
+    object().setBool("Ready", false);
+    object().setTrigger("T", 0.1f);
+    object().setTrigger("T");
+    step(kAnimatorStateMachineDt, 30);
+    EXPECT_TRUE(object().getBool("T"));
+    object().resetTrigger("T");
+    object().setTrigger("T", 0.0f);
+    step(kAnimatorStateMachineDt, 30);
+    EXPECT_TRUE(object().getBool("T"));
+
+    EXPECT_TRUE(object().hasState("B"));
+    EXPECT_TRUE(object().hasState("Base Layer.B"));
+    EXPECT_TRUE(object().hasState("B", 0));
+    EXPECT_FALSE(object().hasState("B", 1));
+    EXPECT_FALSE(object().hasState("Nope"));
+
+    // from Lua
+    object().resetTrigger("T");
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_TRUE(L != nullptr);
+    luabridge::setGlobal(L, object(), "smAnimator");
+    ASSERT_EQ(luaL_dostring(L,
+        "smAnimator:setTrigger('T', 0.05)\n"
+        "smResult = tostring(smAnimator:hasState('A')) .. '|' .. tostring(smAnimator:hasState('A', 0)) .. '|' ..\n"
+        "  tostring(smAnimator:hasState('Nope')) .. '|' .. tostring(smAnimator:getBool('T'))"), LUA_OK) << lua_tostring(L, -1);
+    step(kAnimatorStateMachineDt, 6);
+    ASSERT_EQ(luaL_dostring(L, "smResult = smResult .. '|' .. tostring(smAnimator:getBool('T'))"), LUA_OK) << lua_tostring(L, -1);
+    lua_getglobal(L, "smResult");
+    const std::string result = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    EXPECT_EQ(result, "true|true|false|true|false");
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "smAnimator");
 }
 
 TEST_F(AnimatorStateMachine, InterruptionNextThenCurrent){
