@@ -357,8 +357,8 @@ async def test_thumbnails_when_zoomed_out(ed: Editor):
     frame0, builds0 = state.get("frame", 0), state.get("counts", {}).get("levelFrames.thumbnailBuilds", 0)
     # 40 units at 2 units a pixel: 20 pixels wide, under 48
     await ed.call("set_scene_camera", scene=STATE["scene"], center=[120, -10], zoom=2.0)
-    for k in range(6):
-        await probe(ed, f"levelFrames.thumbnail.R{k}")
+    for name in ["A", "B"] + [f"R{k}" for k in range(6)]:
+        await probe(ed, f"levelFrames.thumbnail.{name}")
     state = ed.ui_probe_state()
     built = state.get("counts", {}).get("levelFrames.thumbnailBuilds", 0) - builds0
     ed.check(built >= 8, f"A, B and the six R Levels each got a thumbnail: {built}")
