@@ -10,6 +10,7 @@
 #include "support/TestTempDir.h"
 #include "support/ExporterTestAccess.h"
 
+#include "Exporter.h"
 #include "Project.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "export/EngineLibrary.h"
@@ -568,4 +569,117 @@ TEST(EngineLibrary, TheSharedTreeKeyHoldsTheModules) {
     EXPECT_EQ(ExporterTestAccess::sharedBuildCacheDir(c, &project, {"physics3d"}), without);
 }
 
+// ---------------------------------------------------------------- R9: the iOS Xcode project on the archive
+
+namespace {
+
+    std::string xcodeTemplate() {
+        std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj", std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    // the object of a native target, by name
+    std::string xcodeTargetText(const std::string& pbx, const std::string& name) {
+        const size_t at = pbx.find("\t\t\tname = " + name + ";\n", pbx.find("/* Begin PBXNativeTarget section */"));
+        if (at == std::string::npos) return "";
+        // the object's first line: indented by two tabs, its fields by three
+        size_t objectStart = pbx.rfind("\n\t\t", at);
+        while (objectStart != std::string::npos && pbx[objectStart + 3] == '\t') objectStart = pbx.rfind("\n\t\t", objectStart - 1);
+        return pbx.substr(objectStart, pbx.find("\n\t\t};\n", at) - objectStart);
+    }
+
+    // a phase's object, by the id the target lists first of that kind
+    std::string xcodePhaseText(const std::string& pbx, const std::string& target, const std::string& isa) {
+        size_t line = target.find("buildPhases = (");
+        const size_t listEnd = target.find(");", line);
+        for (line = target.find('\n', line) + 1; line < listEnd; line = target.find('\n', line) + 1) {
+            const size_t idStart = target.find_first_not_of(" \t", line);
+            const std::string id = target.substr(idStart, 24);
+            const size_t object = pbx.find("\n\t\t" + id + " ");
+            if (object == std::string::npos) continue;
+            const std::string text = pbx.substr(object, pbx.find("\n\t\t};\n", object) - object);
+            if (text.find("isa = " + isa + ";") != std::string::npos) return text;
+        }
+        return "";
+    }
+
+    size_t xcodeCount(const std::string& text, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) count++;
+        return count;
+    }
+
 }
+
+TEST(EngineLibrary, TheIosXcodeProjectLinksTheXcframeworkInItsPrebuiltMode) {
+    std::string pbx = xcodeTemplate();
+    ASSERT_FALSE(pbx.empty());
+    const std::string macBefore = xcodeTargetText(pbx, "\"JasperEngine macOS\"");
+    const std::string appBefore = xcodeTargetText(pbx, "\"JasperEngine iOS\"");
+    ASSERT_FALSE(appBefore.empty());
+    // today's mode: the app builds jasperengine-ios and links it
+    EXPECT_NE(xcodePhaseText(pbx, appBefore, "PBXFrameworksBuildPhase").find("libjasperengine-ios.a in Frameworks"), std::string::npos);
+
+    Exporter::XcodeEngineLibrary library;
+    library.framework = "ios/JasperEngine.xcframework";
+    library.perGameUnits = {"core/pool/ShaderPool.cpp", "core/shader/ShaderVariantCompiler.cpp", "platform/apple/ios/main.m"};
+    library.definitions = {"JASPERENGINE_APPLE", "JASPERENGINE_PHYSICS_3D", "JASPERENGINE_TITLE_ART=1", "SOKOL_METAL"};
+    library.includes = {"core", "libs/rmlui/Include", ""};
+    library.xcodeFloor = "26.1.1";
+    std::string error;
+    ASSERT_TRUE(Exporter::applyXcodeEngineLibrary(pbx, library, error)) << error;
+
+    const std::string app = xcodeTargetText(pbx, "\"JasperEngine iOS\"");
+    // no jasperengine-ios to build: the archive is it
+    EXPECT_EQ(app.find("PBXTargetDependency"), std::string::npos) << app;
+    const std::string frameworks = xcodePhaseText(pbx, app, "PBXFrameworksBuildPhase");
+    EXPECT_EQ(frameworks.find("libjasperengine-ios.a"), std::string::npos) << frameworks;
+    EXPECT_NE(frameworks.find("JasperEngine.xcframework in Frameworks"), std::string::npos) << frameworks;
+    EXPECT_NE(pbx.find("lastKnownFileType = wrapper.xcframework; name = JasperEngine.xcframework; path = ios/JasperEngine.xcframework; "
+                       "sourceTree = SOURCE_ROOT;"), std::string::npos);
+    // the per-game units compile in the app, each once (main.m is the app's already)
+    const std::string sources = xcodePhaseText(pbx, app, "PBXSourcesBuildPhase");
+    EXPECT_EQ(xcodeCount(sources, "/* ShaderPool.cpp in Sources */"), 1u) << sources;
+    EXPECT_EQ(xcodeCount(sources, "/* ShaderVariantCompiler.cpp in Sources */"), 1u) << sources;
+    EXPECT_EQ(xcodeCount(sources, "/* main.m in Sources */"), 1u) << sources;
+    EXPECT_NE(pbx.find("path = ../../core/pool/ShaderPool.cpp; sourceTree = SOURCE_ROOT;"), std::string::npos);
+    // the archive's definitions are the app's (the template's module switches are not), its include directories join
+    const size_t settings = pbx.find("INFOPLIST_FILE = ios/Info.plist;");
+    const size_t configurationStart = pbx.rfind("buildSettings = {", settings);
+    const std::string configuration = pbx.substr(configurationStart, pbx.find("\t\t\t};", settings) - configurationStart);
+    EXPECT_NE(configuration.find("\"JASPERENGINE_TITLE_ART=1\","), std::string::npos) << configuration;
+    EXPECT_NE(configuration.find("SOKOL_METAL,"), std::string::npos) << configuration;
+    EXPECT_EQ(configuration.find("JASPERENGINE_RUNTIME_SHADERS"), std::string::npos) << configuration;
+    EXPECT_NE(configuration.find("\"$(SRCROOT)/../../libs/rmlui/Include\","), std::string::npos) << configuration;
+    EXPECT_NE(configuration.find("\"$(SRCROOT)/../..\","), std::string::npos) << configuration;
+    // an Xcode below the archive's floor stops the build first
+    EXPECT_NE(app.find("Check the Xcode of the prebuilt engine library */,\n\t\t\t\t"), std::string::npos) << app;
+    EXPECT_LT(app.find("Check the Xcode of the prebuilt engine library"), app.find("/* Sources */"));
+    EXPECT_NE(pbx.find("XCODE_VERSION_ACTUAL:-0}\\\" -lt 2611 ]"), std::string::npos);
+    // the macOS app is as it was
+    EXPECT_EQ(xcodeTargetText(pbx, "\"JasperEngine macOS\""), macBefore);
+    // every object the edit names exists once
+    for (const char* name : {"/* JasperEngine.xcframework */ = {", "/* ShaderPool.cpp */ = {isa = PBXFileReference",
+                             "/* Check the Xcode of the prebuilt engine library */ = {"})
+        EXPECT_EQ(xcodeCount(pbx, name), 1u) << name;
+
+    // a template without what it edits is refused, naming it
+    std::string broken = xcodeTemplate();
+    const size_t link = broken.find("libjasperengine-ios.a in Frameworks */,");
+    broken.erase(broken.rfind('\n', link) + 1, broken.find('\n', link) - broken.rfind('\n', link));
+    EXPECT_FALSE(Exporter::applyXcodeEngineLibrary(broken, library, error));
+    EXPECT_NE(error.find("libjasperengine-ios.a"), std::string::npos) << error;
+}
+
+TEST(EngineLibrary, TheArchivesCompileInputsComeFromItsFingerprint) {
+    std::vector<std::string> definitions, includes;
+    Exporter::readEngineLibraryCompileInputs("toolchain AppleClang 17.0.0\nformat 1\ncxx-define JASPERENGINE_APPLE\n"
+                                             "cxx-define JASPERENGINE_VOXEL=1\r\ncxx-include engine:core\ncxx-include build:generated\n"
+                                             "cxx-include engine:\ncxx-include external:/usr/include\nc-define LUA_COMPAT\n"
+                                             "file core/Engine.h 00ff\n", definitions, includes);
+    EXPECT_EQ(definitions, (std::vector<std::string>{"JASPERENGINE_APPLE", "JASPERENGINE_VOXEL=1"}));
+    EXPECT_EQ(includes, (std::vector<std::string>{"core", ""}));
+}
+
+}
+

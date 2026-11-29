@@ -63,6 +63,8 @@ namespace jasperengine::editor {
 
     struct PlayerInfo;
     struct EngineLibraryRequest;
+    struct EngineLibrarySelection;
+    struct EngineLibraryEnvironment;
 
     struct ExportConfig {
         ExportMode mode = ExportMode::SourceCode;
@@ -547,6 +549,10 @@ namespace jasperengine::editor {
         fs::path prebuiltEngineDir;
         std::vector<std::string> prebuiltModules;
         bool selectEngineLibrary();
+        // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
+        bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
+        // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
+        bool applyIosEngineLibrary(std::string& xcodeProject, const fs::path& xcodeDir);
         // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
         void fallBackFromPrebuiltEngine(const std::string& reason);
         // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
@@ -805,6 +811,23 @@ namespace jasperengine::editor {
         // Sets every CLANG_CXX_LANGUAGE_STANDARD of an Xcode project to gnu++<standard>;
         // false when the project has none
         static bool applyXcodeCxxStandard(std::string& pbxproj, int standard);
+        // S102 R9: the Xcode workspace's "JasperEngine iOS" app links the prebuilt engine library
+        // (`framework`, SRCROOT-relative) instead of building jasperengine-ios and its libraries: it
+        // compiles the archive's per-game units (engine-relative) itself, with the archive's engine
+        // definitions and include directories (its fingerprint's), and a build phase refuses an
+        // Xcode older than `xcodeFloor`. False with the reason when the template lacks what it edits
+        struct XcodeEngineLibrary {
+            std::string framework;                      // "ios/JasperEngine.xcframework"
+            std::vector<std::string> perGameUnits;      // "core/pool/ShaderPool.cpp"
+            std::vector<std::string> definitions;       // "JASPERENGINE_PHYSICS_3D", "JASPERENGINE_VOXEL=1"
+            std::vector<std::string> includes;          // engine-relative: "core", "libs/rmlui/Include"
+            std::string xcodeFloor = "26.1.1";
+        };
+        static bool applyXcodeEngineLibrary(std::string& pbxproj, const XcodeEngineLibrary& library, std::string& error);
+        // the archive's fingerprint inputs (lib/fingerprint.txt): its engine unit's definitions and
+        // its engine-relative include directories
+        static void readEngineLibraryCompileInputs(const std::string& fingerprintText, std::vector<std::string>& definitions,
+                                                   std::vector<std::string>& includes);
         // The system frameworks the engine links on iOS (true) or macOS: every Apple build path
         // links them (engine/CMakeLists.txt keeps the iOS list too, AppleTemplatesTest)
         static const std::vector<std::string>& appleEngineFrameworks(bool ios);

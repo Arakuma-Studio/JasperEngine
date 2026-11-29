@@ -1133,6 +1133,10 @@ if(DEFINED ENV{JASPERENGINE_RELEASE_LTO})
     set(jasperengineReleaseLtoDefault "$ENV{JASPERENGINE_RELEASE_LTO}")
 endif()
 option(JASPERENGINE_RELEASE_LTO "The release link of a Linux game with link-time optimisation" ${jasperengineReleaseLtoDefault})
+# Android's ThinLTO (below). OFF compiles machine code: the tree an Android engine library archive is
+# made from, whose bitcode passes R14's 150 MB (docs/specs/S102-prebuilt-engine-library.md §9;
+# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off.
+option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ON)
 # A shipped game (a prebuilt player or a Compile build, release or Development) ships stripped:
 # it is built with debug information, which the link's post-build step moves into the build
 # tree's symbols/ (desktop: <exe>.debug with a debug link, <exe>.dSYM, the PDB). Publish prepare
@@ -1170,7 +1174,7 @@ if(JASPERENGINE_RELEASE_LINK)
             # what the Java side and GameActivity look up in libjasperengine-android.so
             add_link_options("LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/platform/android/exports.map")
         endif()
-        if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND JASPERENGINE_ANDROID_THINLTO)
             # the NDK links with lld: ThinLTO (its llvm-ar archives the bitcode objects), its cache
             # for the relinks, and safe identical code folding (Clang emits the address-
             # significance tables it needs by default). Set directly: CMake's check_ipo_supported
@@ -2898,7 +2902,8 @@ if(JASPERENGINE_PREBUILT_ENGINE)
     jasperengine_enginelib_use_prebuilt(ROOT "${JASPERENGINE_PREBUILT_ENGINE}" TARGET jasperengine ${jasperengineFingerprintUnits}
         PER_GAME ${jasperenginePerGame} KEEP_SOURCES ${jasperengineGeneratedForPerGame})
 elseif(JASPERENGINE_ENGINELIB_MANIFEST)
-    jasperengine_enginelib_write_manifest(ROOT jasperengine ${jasperengineFingerprintUnits} PER_GAME ${jasperenginePerGame})
+    jasperengine_enginelib_write_manifest(ROOT jasperengine ${jasperengineFingerprintUnits} PER_GAME ${jasperenginePerGame}
+        GAME_UNITS ${PLATFORM_SOURCE})
 endif()
 
 # =============================================================
