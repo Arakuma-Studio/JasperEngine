@@ -9141,11 +9141,12 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
             inputs.lattice || inputs.vat != VatVariant::NONE || hasExtraPass(submesh, inputs.terrain) ||
             submesh.primitiveType != PrimitiveType::TRIANGLES)
         return batch;
+    // a transparent-queue submesh batches too: only draws that are consecutive in the sorted queue
+    // join one instanced draw, whose instances draw in that order (#361, #370); it draws in no
+    // depth pass, so it has no depth variant
     bool blended = false;
     bool transparentQueue = false;
     resolveSubmeshRenderState(mesh, submesh, inputs.manifest.get(), blended, transparentQueue);
-    if (transparentQueue)
-        return batch;
     // the Water Excluders and the wake tag are chosen per mesh (applyWaterInteraction): a variant
     // reading them ('Wex', 'Wwk': only while the scene has the component) draws alone
     if (variant.properties & (ShaderPool::getWaterExclusionProperty() | ShaderPool::getWaterWakeProperty()))
@@ -9158,7 +9159,10 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
         (!inputs.manifest->usesFrameRect(inputs.features) ||
          (variant.properties & ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::FRAME_RECT)));
     const bool batchedShader = meshShaderSrc.empty() || ShaderReference::isBuiltin(meshShaderSrc) || batchableLibrary;
-    if (batchedShader && mesh.numSubmeshes == 1 && submeshVertexCount(mesh, submesh) <= DYNAMIC_BATCH_MAX_VERTICES)
+    // (geometry dynamic batching bakes: the mesh's own interleaved buffer, not a model's buffers,
+    // meshBatchForm's ineligible_geometry: a small glTF mesh instances instead, #370)
+    const bool batchedGeometry = mesh.numExternalBuffers == 0 && submesh.attributes.empty() && !submesh.vertexColors;
+    if (batchedShader && batchedGeometry && mesh.numSubmeshes == 1 && submeshVertexCount(mesh, submesh) <= DYNAMIC_BATCH_MAX_VERTICES)
         return batch;
     // the most vertex inputs it reads (a library shader's a_smoothNormal counted), with the
     // instance's vectors within sokol's 16
@@ -9170,7 +9174,7 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
     if (colorShader && vertexInputs + 10 <= SG_MAX_VERTEX_ATTRIBUTES)
         batch.properties = variant.properties | ShaderPool::getAutoInstancingProperty(ShaderType::MESH);
     const bool depthShader = depthShaderSrc.empty() || ShaderReference::isLibrary(depthShaderSrc);
-    if (variant.depthPass && variant.depth && depthShader && vertexInputs + 8 <= SG_MAX_VERTEX_ATTRIBUTES)
+    if (variant.depthPass && variant.depth && depthShader && !transparentQueue && vertexInputs + 8 <= SG_MAX_VERTEX_ATTRIBUTES)
         batch.depthProperties = variant.depthProperties | ShaderPool::getAutoInstancingProperty(ShaderType::DEPTH);
     return batch;
 }
@@ -21705,8 +21709,19 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     const bool recopies = !passSceneColor || Engine::getFrameDrawCalls() == drawsAtCopy;
     bool queueCopied = false;
     bool queueDrawnSinceCopy = false;
+    // GPU Instancing over runs of consecutive mesh entries (#361): only draws next to each other in
+    // the sorted queue join, so the order holds; ended before anything else draws or a copy
+    bool queueDrawBatching = false;
+    auto endQueueDrawBatch = [&](){
+        if (queueDrawBatching)
+            SystemRender::endDrawBatch();
+        queueDrawBatching = false;
+    };
     for (const TransparentRenderData& renderData : transparentRenders){
+        if (renderData.type != TransparentRenderType::MESH)
+            endQueueDrawBatch();
         if (copySceneColorPending && colorTarget && readsSceneColor(renderData, camera, instanceView)){
+            endQueueDrawBatch();
             const Vector4 rect = screenBoundsOf(transparentBounds(renderData), readerViewProjection);
             bool copy = sceneColorPending || (recopies && !queueCopied && queueDrawnSinceCopy);
             if (!copy && recopies){
@@ -21737,6 +21752,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // (its TRANSPARENT-order extra passes alone)
             if (renderData.extraPasses)
                 passSubmeshQueue = SubmeshQueue::EXTRA_PASSES;
+            if (!queueDrawBatching){
+                SystemRender::beginDrawBatch();
+                queueDrawBatching = true;
+            }
             // (one priority's submeshes of a mesh that splits by priority)
             passSubmeshMask = renderData.submeshMask;
             passPreCulled = true;
@@ -21758,6 +21777,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             worldDocuments->drawWorldDocument(renderData.entity, camera, targetFormatFor(colorPip, passMsaa), isRenderingFlipped(camera));
         }
     }
+    endQueueDrawBatch();
 
     passQueuesExtraPasses = false;
 
