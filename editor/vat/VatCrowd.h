@@ -15,7 +15,7 @@
 //   none, or where the ray misses, the ground plane y = center.y (no physics query: placement does
 //   not need the physics world running). Minimum spacing is Poisson-disc style rejection: up to
 //   `triesPerInstance` candidates per instance, an instance that finds no free spot is not placed
-//   (`placed` < `count`, said in the message).
+//   (`placed` < `count`, said in the message; planCrowd tells it before anything is created).
 // - Determinism: the same settings (seed included) give the same instances, bit for bit, on every
 //   machine (a fixed 64-bit generator, no std:: distributions).
 
@@ -103,5 +103,8 @@ namespace jasperengine::editor::vat{
 
     // Validates, lays the crowd out and creates the GameObject as one scene undo step (selected)
     CrowdResult createCrowd(Project* project, uint32_t sceneId, const CrowdSettings& settings);
+    // The same checks and layout, nothing created: `placed` of `requested` fit ("Only 480 of 500
+    // fit: ..." when fewer), for the dialog to ask before it creates fewer than Count
+    CrowdResult planCrowd(Project* project, uint32_t sceneId, const CrowdSettings& settings);
 
 }

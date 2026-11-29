@@ -182,77 +182,109 @@ std::string ev::validateCrowd(const CrowdSettings& settings, const std::vector<s
     return std::string();
 }
 
+namespace jasperengine::editor::vat{ namespace{
+
+    // what createCrowd and planCrowd share: the checks, the ground and the layout; false (with
+    // result.message) when nothing would be created
+    bool vatCrowdLayout(Project* project, uint32_t sceneId, const ev::CrowdSettings& settings, ev::CrowdResult& result,
+                        VatObjectSource& source, ev::CrowdLayout& layout){
+        std::string error;
+        if (!resolveVatObjectSource(project, settings.vat, source, &error)){
+            result.message = error;
+            return false;
+        }
+        SceneProject* sceneProject = project->getScene(sceneId);
+        if (!sceneProject || !sceneProject->scene){
+            result.message = "no such scene";
+            return false;
+        }
+        if (sceneProject->sceneType != SceneType::SCENE_3D){
+            result.message = "a crowd is made in a 3D scene";
+            return false;
+        }
+        std::vector<std::string> clipNames;
+        for (const jasperengine::vat::VatClip& clip : source.data.clips) clipNames.push_back(clip.name);
+        const std::string problem = validateCrowd(settings, clipNames);
+        if (!problem.empty()){
+            result.message = problem;
+            return false;
+        }
+
+        // the ground: the surface's triangles (or terrain), else its bounds' top; else none (center.y)
+        Scene* scene = sceneProject->scene;
+        Entity surface = settings.surface;
+        if (surface != NULL_ENTITY && !scene->isEntityCreated(surface)) surface = NULL_ENTITY;
+        std::function<bool(float, float, float&)> ground;
+        if (surface != NULL_ENTITY){
+            ground = [scene, surface](float x, float z, float& y){
+                MeshComponent* mesh = scene->findComponent<MeshComponent>(surface);
+                TerrainComponent* terrain = scene->findComponent<TerrainComponent>(surface);
+                Transform* transform = scene->findComponent<Transform>(surface);
+                float top = 1000.0f, bottom = -1000.0f;
+                const AABB* bounds = mesh && !mesh->worldAABB.isNull() && !mesh->worldAABB.isInfinite() ? &mesh->worldAABB : nullptr;
+                if (bounds){
+                    top = bounds->getMaximum().y;
+                    bottom = bounds->getMinimum().y;
+                }
+                const Ray ray(Vector3(x, top + 1.0f, z), Vector3(0.0f, -(top - bottom + 2.0f), 0.0f));
+                if (terrain && transform){
+                    Vector3 point;
+                    if (scene->getSystem<MeshSystem>()->raycastTerrainSurface(ray, *terrain, *transform, point)){
+                        y = point.y;
+                        return true;
+                    }
+                }
+                if (mesh){
+                    const UIWorldHit hit = raycastMeshUV(scene, surface, ray);
+                    if (hit.hit){
+                        y = top + 1.0f - hit.distance;
+                        return true;
+                    }
+                    if (bounds && x >= bounds->getMinimum().x && x <= bounds->getMaximum().x &&
+                        z >= bounds->getMinimum().z && z <= bounds->getMaximum().z){
+                        y = top;
+                        return true;
+                    }
+                }
+                return false;
+            };
+        }
+
+        layout = layoutCrowd(settings, ground);
+        result.placed = layout.placed;
+        if (layout.placed == 0){
+            result.message = "no instance fits: lower the minimum spacing or make the area larger";
+            return false;
+        }
+        return true;
+    }
+
+    // "the minimum spacing 0.5 m left no room for 20; enlarge the area or lower the spacing"
+    std::string vatCrowdShortfall(const ev::CrowdSettings& settings, const ev::CrowdLayout& layout, const char* verb){
+        return "the minimum spacing " + number(settings.minSpacing) + " m " + verb + " no room for " +
+               std::to_string(layout.requested - layout.placed) + "; enlarge the area or lower the spacing";
+    }
+
+} }
+
+ev::CrowdResult ev::planCrowd(Project* project, uint32_t sceneId, const CrowdSettings& settings){
+    CrowdResult result;
+    result.requested = settings.count;
+    VatObjectSource source;
+    CrowdLayout layout;
+    if (!vatCrowdLayout(project, sceneId, settings, result, source, layout)) return result;
+    result.ok = true;
+    result.message = std::to_string(layout.placed) + " of " + std::to_string(layout.requested) + " fit";
+    if (layout.placed < layout.requested) result.message = "Only " + result.message + ": " + vatCrowdShortfall(settings, layout, "leaves");
+    return result;
+}
+
 ev::CrowdResult ev::createCrowd(Project* project, uint32_t sceneId, const CrowdSettings& settings){
     CrowdResult result;
     result.requested = settings.count;
     VatObjectSource source;
-    std::string error;
-    if (!resolveVatObjectSource(project, settings.vat, source, &error)){
-        result.message = error;
-        return result;
-    }
-    SceneProject* sceneProject = project->getScene(sceneId);
-    if (!sceneProject || !sceneProject->scene){
-        result.message = "no such scene";
-        return result;
-    }
-    if (sceneProject->sceneType != SceneType::SCENE_3D){
-        result.message = "a crowd is made in a 3D scene";
-        return result;
-    }
-    std::vector<std::string> clipNames;
-    for (const jasperengine::vat::VatClip& clip : source.data.clips) clipNames.push_back(clip.name);
-    const std::string problem = validateCrowd(settings, clipNames);
-    if (!problem.empty()){
-        result.message = problem;
-        return result;
-    }
-
-    // the ground: the surface's triangles (or terrain), else its bounds' top; else none (center.y)
-    Scene* scene = sceneProject->scene;
-    Entity surface = settings.surface;
-    if (surface != NULL_ENTITY && !scene->isEntityCreated(surface)) surface = NULL_ENTITY;
-    std::function<bool(float, float, float&)> ground;
-    if (surface != NULL_ENTITY){
-        ground = [scene, surface](float x, float z, float& y){
-            MeshComponent* mesh = scene->findComponent<MeshComponent>(surface);
-            TerrainComponent* terrain = scene->findComponent<TerrainComponent>(surface);
-            Transform* transform = scene->findComponent<Transform>(surface);
-            float top = 1000.0f, bottom = -1000.0f;
-            const AABB* bounds = mesh && !mesh->worldAABB.isNull() && !mesh->worldAABB.isInfinite() ? &mesh->worldAABB : nullptr;
-            if (bounds){
-                top = bounds->getMaximum().y;
-                bottom = bounds->getMinimum().y;
-            }
-            const Ray ray(Vector3(x, top + 1.0f, z), Vector3(0.0f, -(top - bottom + 2.0f), 0.0f));
-            if (terrain && transform){
-                Vector3 point;
-                if (scene->getSystem<MeshSystem>()->raycastTerrainSurface(ray, *terrain, *transform, point)){
-                    y = point.y;
-                    return true;
-                }
-            }
-            if (mesh){
-                const UIWorldHit hit = raycastMeshUV(scene, surface, ray);
-                if (hit.hit){
-                    y = top + 1.0f - hit.distance;
-                    return true;
-                }
-                if (bounds && x >= bounds->getMinimum().x && x <= bounds->getMaximum().x &&
-                    z >= bounds->getMinimum().z && z <= bounds->getMaximum().z){
-                    y = top;
-                    return true;
-                }
-            }
-            return false;
-        };
-    }
-    const CrowdLayout layout = layoutCrowd(settings, ground);
-    result.placed = layout.placed;
-    if (layout.placed == 0){
-        result.message = "no instance fits: lower the minimum spacing or make the area larger";
-        return result;
-    }
+    CrowdLayout layout;
+    if (!vatCrowdLayout(project, sceneId, settings, result, source, layout)) return result;
 
     CreateVatObjectCmd::Spec spec;
     spec.name = settings.name.empty() ? source.stem + " Crowd" : settings.name;
@@ -288,8 +320,7 @@ ev::CrowdResult ev::createCrowd(Project* project, uint32_t sceneId, const CrowdS
     result.entity = command->getEntity();
     result.message = "Placed " + std::to_string(layout.placed) + " of " + std::to_string(layout.requested);
     if (layout.placed < layout.requested){
-        result.message += ": the minimum spacing " + number(settings.minSpacing) + " m left no room for " +
-                          std::to_string(layout.requested - layout.placed) + "; enlarge the area or lower the spacing";
+        result.message += ": " + vatCrowdShortfall(settings, layout, "left");
     }
     return result;
 }

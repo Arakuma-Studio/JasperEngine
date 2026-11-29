@@ -1254,7 +1254,17 @@ TEST_F(VatEditor, CreateCrowdIsOneGameObjectInOneStep) {
     settings.width = 2.0f;
     settings.depth = 2.0f;
     settings.minSpacing = 0.5f;
+    // planned first (the dialog asks before it creates fewer than Count): nothing created, the same count
+    const size_t beforePlan = sceneHistory->position();
+    const ev::CrowdResult plan = ev::planCrowd(p, sceneProject->id, settings);
+    ASSERT_TRUE(plan.ok) << plan.message;
+    EXPECT_EQ(sceneHistory->position(), beforePlan);
+    EXPECT_EQ(plan.requested, 200);
+    EXPECT_LT(plan.placed, 200);
+    EXPECT_EQ(plan.message, "Only " + std::to_string(plan.placed) + " of 200 fit: the minimum spacing 0.5 m leaves no room for " +
+                                std::to_string(200 - plan.placed) + "; enlarge the area or lower the spacing");
     const ev::CrowdResult tight = ev::createCrowd(p, sceneProject->id, settings);
+    EXPECT_EQ(tight.placed, plan.placed);
     ASSERT_TRUE(tight.ok) << tight.message;
     EXPECT_LT(tight.placed, 200);
     EXPECT_EQ(tight.message, "Placed " + std::to_string(tight.placed) + " of 200: the minimum spacing 0.5 m left no room for " +
