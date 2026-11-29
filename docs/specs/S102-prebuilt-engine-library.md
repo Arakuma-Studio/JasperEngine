@@ -702,7 +702,7 @@ with measurements.
   defined (ON when a project does not set them, as `core/Engine.cpp`'s defaults). None of this changes the code.
 - **(h) Archive layouts per platform.** The web archive holds the single-thread build in `lib/` and the pthreads one in
   `lib-mt/`, under the player's one id, with `configurations.mt` in `enginelib-info.json`. An Android archive's id
-  carries the ABI as `arm64`, `armv7`, `x64` or `x86` (an ABI name has dashes), and `abi` names it. The iOS archive is
+  carries the ABI as `arm64`, `armv7` or `x64` (an ABI name has dashes), and `abi` names it. The iOS archive is
   one `lib/JasperEngine.xcframework` of the merged libraries, with a fingerprint per SDK.
 - **(i) AC2's Windows check.** Every MSVC object has a `.debug$S` section, with the object's name and the compiler's
   flags (`S_OBJNAME`, `S_COMPILE3`), with or without `/Z7`. The check refuses `.debug$T`, line tables and any other

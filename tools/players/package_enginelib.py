@@ -9,7 +9,7 @@
 The tree is a player's CMake tree (JASPERENGINE_PLAYER=ON, which writes enginelib/ beside its
 objects: the fingerprint, the per-game units, every static library the engine links). An archive
 is a directory named by its id, the player's id (<platform>-<arch>-<backend>-<flavour>[-<variant>]),
-except that Android has one per ABI (arch arm64, armv7, x64, x86):
+except that Android has one per ABI (arch arm64, armv7, x64):
 
     enginelib-info.json     schema 1 (D3): id, engineVersion, gitSha, flavour, variant, modules,
                             backend, buildType, cxxStandard, toolchain, lto, fingerprint,
@@ -55,7 +55,7 @@ import package_player  # noqa: E402  (the shared id, version and variant helpers
 SCHEMA_VERSION = 1
 SIZE_BUDGET_MB = 150
 ASSET_LIMIT = 1536 * 1024 * 1024
-ANDROID_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "armv7", "x86_64": "x64", "x86": "x86"}
+ANDROID_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "armv7", "x86_64": "x64"}
 GRADLE = REPO / "engine/workspaces/androidstudio/app/build.gradle"
 PREFAB_PACKAGES = {
     "game-activity::game-activity_static": ("game-activity", "game-activity_static", "androidx.games:games-activity"),
@@ -740,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", choices=["windows", "linux", "macos", "android", "ios", "web"])
     parser.add_argument("--arch")
-    parser.add_argument("--abi", help="android: the ABI of the tree (arm64-v8a, armeabi-v7a, x86_64, x86)")
+    parser.add_argument("--abi", help="android: the ABI of the tree (arm64-v8a, armeabi-v7a, x86_64)")
     parser.add_argument("--backend")
     parser.add_argument("--flavour", choices=["release", "development"])
     parser.add_argument("--variant", default="full", help="the release variant the tree was built for (engine/player/variants.json)")
