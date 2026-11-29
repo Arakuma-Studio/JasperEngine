@@ -108,7 +108,9 @@ MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take a
 FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (an argument's size)
 # the unit lane's jobs per test binary: the editor tests' build is most of their lane (110 of 123 min,
 # run 43737549764), so two jobs each compile half its objects, take the other's through the cache and
-# run half its suites (tools/ci/unit_split.py)
+# run half its suites (tools/ci/unit_split.py). Not on a push to main, which runs no test: the first part
+# alone keeps the cache, and the second compiled its half (up to 2,083 objects, 10 min of an 8x16) into a
+# volume it never commits, while the first went on without it (push runs 46205691910, 46210728723)
 UNIT_PARTS = {"core": 1, "editor": 2}
 # the test lanes the merge queue leaves to the advisory run while ADVISORY_LANES names them (and the
 # test runs reported apart from their job, report.TEST_REPORTS)
@@ -1032,8 +1034,9 @@ WINDOWS_PARTS = ("editor", "engine-glcore", "engine-d3d11", "engine-vulkan")
 # Namespace's runners (docs/testing.md "Namespace runners"): the repository variable NAMESPACE_VARIABLE, `on`
 # or the OSes it takes (`linux macos`), puts every job of those OSes on a Namespace machine, labelled here
 # (no dashboard profile): nscloud-<os>-<arch>-<vCPU>x<GB>, sized by the job, and the cache volume of its
-# lane (the ccache lane's: ccache-restore keeps the cache there), committed by jobs of main only (PRs and
-# the queue restore, as from the Actions cache). Unset or `off`: today's labels, exactly
+# lane (the ccache lane's: ccache-restore keeps the cache there), committed by a push's jobs only (PRs and
+# the queue restore, as from the Actions cache; a dispatch on main too: an advisory run, planned hours
+# earlier, committed its older trees over a newer push's). Unset or `off`: today's labels, exactly
 NAMESPACE_VARIABLE = "NAMESPACE_RUNNERS"
 NAMESPACE_OSES = ("linux", "windows", "macos")
 NAMESPACE_MACHINE = {"linux": "nscloud-ubuntu-24.04-amd64", "windows": "nscloud-windows-2022-amd64",
@@ -1066,7 +1069,8 @@ NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
 # not windows-compile (875 compiles, a 0.38 GB entry), nor ios (its Xcode cache is the nightly's Actions
 # cache entry), nor lint
-NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
+NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor": "unit-editor", "unit-editor-": "unit-editor",
+                   "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
                    "mcp-": "mcp", "macos": "macos", "windows-editor": "windows-editor",
                    "windows-engine-glcore": "windows-engine-glcore", "windows-engine-d3d11": "windows-engine-d3d11",
@@ -1106,10 +1110,10 @@ def namespace_oses(text: str) -> set[str]:
     return set(NAMESPACE_OSES) if "on" in words else words & set(NAMESPACE_OSES)
 
 
-def namespace_labels(job: str, os_: str):
+def namespace_labels(job: str, os_: str, commit: bool = True):
     """The job's runs-on on Namespace: its machine label, and its lane's cache volume (Linux: with the
-    container images) that only main's jobs commit; the second editor part commits none (ccache-save
-    trims the first's, the lead's, which holds both parts' objects)."""
+    container images), which Namespace commits from main's jobs only, and from none unless commit (a
+    push's: the one run that saves the caches, one at a time)."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
     tag = by_job(NAMESPACE_CACHE, job)
     if not tag:
@@ -1118,8 +1122,7 @@ def namespace_labels(job: str, os_: str):
               "nscloud-cache-allow-commit-from-main"]
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
-    part = job.rsplit("-", 1)[-1]
-    if job.startswith("unit-") and part.isdigit() and part != "1":
+    if not commit:
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 
@@ -1235,7 +1238,7 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
     on = oses - set(down)
     for job, os_ in jobs.items():
         if os_ in on:
-            runs_on[job] = namespace_labels(job, os_)
+            runs_on[job] = namespace_labels(job, os_, commit=trigger == "push")
     if on:
         notes.append(f"namespace: the {', '.join(o for o in NAMESPACE_OSES if o in on)} jobs on Namespace ({NAMESPACE_VARIABLE})")
     if force:
@@ -1245,7 +1248,7 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
                 notes.append(f"{job}={label} ignored: only a workflow_dispatch forces a runner")
             elif label == NAMESPACE_FORCE:
                 if os_:
-                    runs_on[job] = namespace_labels(job, os_)
+                    runs_on[job] = namespace_labels(job, os_, commit=False)
                     notes.append(f"{job} on Namespace: forced (self_hosted)")
                 else:
                     notes.append(f"{job}={label} ignored: no job {job} in this plan")
@@ -1324,14 +1327,14 @@ def load_state(path: Path | None):
 
 # ---------------------------------------------------------------------------------------- output
 
-def unit_jobs(unit_run: dict) -> list[dict]:
+def unit_jobs(unit_run: dict, split: bool = True) -> list[dict]:
     """The unit lane's matrix: a job per planned test binary, or per part of one (part K/N, other: the
-    part whose compiled objects it waits for; two parts only)."""
+    part whose compiled objects it waits for; two parts only) when split (all but a push: UNIT_PARTS)."""
     jobs = []
     for suite in ("core", "editor"):
         if not unit_run.get(suite):
             continue
-        n = UNIT_PARTS[suite]
+        n = UNIT_PARTS[suite] if split else 1
         if n == 1:
             jobs.append({"job": suite, "suite": suite, "part": "", "other": ""})
             continue
@@ -1340,8 +1343,8 @@ def unit_jobs(unit_run: dict) -> list[dict]:
     return jobs
 
 
-def unit_job_names(unit_run: dict) -> list[str]:
-    return [j["job"] for j in unit_jobs(unit_run)]
+def unit_job_names(unit_run: dict, split: bool = True) -> list[str]:
+    return [j["job"] for j in unit_jobs(unit_run, split)]
 
 
 def asan_jobs(asan_run: dict) -> list[dict]:
@@ -1367,7 +1370,7 @@ def github_output(doc: dict, unit_run: dict) -> str:
               f"unit_run_core={'true' if unit_run['core'] else 'false'}",
               f"unit_run_editor={'true' if unit_run['editor'] else 'false'}",
               # the unit lane's matrix: one job per planned test binary, the editor's in parts, side by side
-              f"unit_jobs={json.dumps(unit_jobs(unit_run), separators=(',', ':'))}",
+              f"unit_jobs={json.dumps(unit_jobs(unit_run, doc.get('event') != 'push'), separators=(',', ':'))}",
               # the asan lane's matrix: one job per test binary it runs
               f"asan_jobs={json.dumps(asan_jobs(planned_asan_run(doc['lanes'], doc['asan_run'])), separators=(',', ':'))}",
               # its filters: the unit lane's, or every test for the lane's own settings and definition
@@ -1511,7 +1514,7 @@ def main(argv: list[str]) -> int:
         doc = {"event": args.event, "full": args.event in ("full", "nightly"),
                "base": None if args.event == "advisory" and not found else resolve(root, base) or base,
                "head": resolve(root, "HEAD") or args.head, "lanes": result["lanes"], "unit_filter": result["unit_filter"],
-               "unit_run": result["unit_run"], "unit_jobs": unit_job_names(result["unit_run"]),
+               "unit_run": result["unit_run"], "unit_jobs": unit_job_names(result["unit_run"], args.event != "push"),
                "asan_run": result["asan_run"], "asan_filter": result["asan_filter"],
                "asan_jobs": asan_job_names(planned_asan_run(result["lanes"], result["asan_run"])),
                "htmlui_filter": result["htmlui_filter"],

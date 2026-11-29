@@ -390,6 +390,11 @@ class Rules(unittest.TestCase):
         doc["asan_run"] = {"core": True, "editor": True}
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("asan_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core"}, {"job": "editor", "suite": "editor"}])
+        # a push: the editor's build in one job (UNIT_PARTS)
+        both = [line for line in pl.github_output(dict(doc, event="push"), {"core": True, "editor": True}).splitlines()
+                if line.startswith("unit_jobs=")]
+        self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core", "part": "", "other": ""},
+                                                                 {"job": "editor", "suite": "editor", "part": "", "other": ""}])
         # a lane that does not run has no jobs
         doc["lanes"] = dict(doc["lanes"], asan={"run": False, "why": "no unit test sees the change"})
         self.assertIn("asan_jobs=[]", pl.github_output(doc, {"core": True, "editor": True}).splitlines())
@@ -668,6 +673,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core", "editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
+        # a push runs no test and the first part alone keeps the cache: one editor job, which commits
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -917,8 +924,8 @@ class Namespace(unittest.TestCase):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
             self.assertEqual(on_namespace(runs_on), EVERY_JOB)
             self.assertTrue(any("NAMESPACE_RUNNERS" in n for n in notes), notes)
-        runs_on = route(state(), namespace="on", jobs=EVERY_JOB)[0]
-        # each job's shape, and its lane's cache volume that only main's jobs commit
+        runs_on = route(state(), trigger="push", namespace="on", jobs=EVERY_JOB)[0]
+        # each job's shape, and its lane's cache volume that only main's jobs commit (a push's: below)
         volume = ["nscloud-cache-size-20gb", "nscloud-cache-allow-commit-from-main"]
         self.assertEqual(runs_on["linux"], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-linux",
                                             *volume, "nscloud-container-image-cache"])
@@ -933,15 +940,31 @@ class Namespace(unittest.TestCase):
             self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
                                                           f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
         self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
-        # both editor parts share the editor's volume; only the first (it trims and holds both parts) commits
+        # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS)
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
-        self.assertNotIn("nscloud-cache-exp-do-not-commit", runs_on["unit-editor-1"])
-        self.assertEqual(runs_on["unit-editor-2"][1:], [*runs_on["unit-editor-1"][1:], "nscloud-cache-exp-do-not-commit"])
+        self.assertEqual(runs_on["unit-editor-2"][1:], runs_on["unit-editor-1"][1:])
+        self.assertEqual(route(state(), trigger="push", namespace="on", jobs={"unit-editor": "linux"})[0]["unit-editor"],
+                         runs_on["unit-editor-1"])
         # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
         runs_on, notes = route(state(), namespace="linux, macos", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
         self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {"windows-engine-d3d11": "je-win"})
         self.assertEqual(set(on_namespace(route(state(), namespace="Windows", jobs=EVERY_JOB)[0]).values()), {"windows"})
+
+    def test_only_a_push_commits_a_volume(self):
+        # a dispatch on main (the advisory run, planned hours before it ends) committed its older trees over
+        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request and the
+        # merge queue are not main, which Namespace already leaves uncommitted
+        no_commit = "nscloud-cache-exp-do-not-commit"
+        for trigger, commits in (("push", True), ("workflow_dispatch", False), ("pull_request", False), ("merge_group", False)):
+            runs_on = route(state(), trigger=trigger, namespace="on", jobs=EVERY_JOB)[0]
+            volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
+            self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
+            for job, labels in volumes.items():
+                self.assertEqual(no_commit not in labels, commits, (trigger, job))
+        # nor a forced dispatch
+        runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
+        self.assertIn(no_commit, runs_on["linux"])
 
     def test_never_a_forks_pull_request_nor_a_rerun_the_watchdog_moved_off(self):
         for trigger, head in (("pull_request", "someone/JasperEngine"), ("pull_request", ""), ("pull_request_target", REPO)):

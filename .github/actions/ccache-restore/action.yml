@@ -8,9 +8,10 @@ description: >
   An overflow runner on macOS or Windows uses its own capped cache in its tool cache instead of the entry.
   A Namespace runner with a cache volume (NSC_CACHE_PATH, the lane's: tools/ci/plan_lanes.py
   NAMESPACE_CACHE) keeps the cache there instead, under volume-max-size: Linux binds build/.cache/ccache
-  onto it (nscloud-cache-action), macOS and Windows point CCACHE_DIR into it, and seed it from the lane's
-  entry while it holds none. ccache-save writes the entry back, or trims the volume's, on push to main only
-  (docs/superpowers/specs/2026-11-12-ci-design.md §10.2): Namespace commits a volume from main's jobs only.
+  onto it (nscloud-cache-action), macOS and Windows point CCACHE_DIR into it, and every OS seeds it from
+  the lane's entry while it holds none. ccache-save writes the entry back, or trims the volume's (and
+  refreshes its seed), on push to main only (docs/superpowers/specs/2026-11-12-ci-design.md §10.2):
+  Namespace commits a volume from a push's jobs only. Prints which run saved the cache it restored.
 inputs:
   lane:
     description: The cache's lane (linux, unit-core, unit-editor, asan-core, asan-editor, htmlui, smoke, web, android, windows-editor, windows-engine-glcore, windows-engine-d3d11, windows-engine-vulkan, windows-compile, macos)
@@ -100,15 +101,11 @@ runs:
             # (Windows: K:\cache, as K:/cache like the workspace's path above)
             [[ "$RUNNER_OS" == Linux ]] || dir="$(cygpath -m "$NSC_CACHE_PATH" 2> /dev/null || echo "$NSC_CACHE_PATH")/ccache/$LANE"
             mkdir -p "$dir"
+            # (the Actions-cache entry's cap: ccache-save uploads the volume's cache as the lane's seed)
+            echo "JASPER_CCACHE_ENTRY_CAP=$MAX_SIZE" >> "$GITHUB_ENV"
             MAX_SIZE="${VOLUME_MAX_SIZE:-$MAX_SIZE}"
             echo "JASPER_CCACHE_VOLUME=1" >> "$GITHUB_ENV"
             echo "ccache-restore: the Namespace cache volume at $NSC_CACHE_PATH (runner $RUNNER_NAME), cap $MAX_SIZE"
-            # an empty one (a lane's first, until main's jobs commit it) starts from the lane's Actions-cache
-            # entry, not cold: a cold Windows editor build takes about 230 min, the engine legs 54-109
-            if [[ "$RUNNER_OS" != Linux && -z "$(ls -A "$dir")" ]]; then
-                echo "JASPER_CCACHE_SEED=1" >> "$GITHUB_ENV"
-                echo "ccache-restore: the volume has no cache of $LANE yet: seeding it from the Actions cache"
-            fi
         fi
         {
             echo "CCACHE_DIR=$dir"
@@ -118,6 +115,7 @@ runs:
             echo "JASPER_CCACHE_CAP=$MAX_SIZE"
             echo "JASPER_CCACHE_LANE=$LANE"
             echo "JASPER_CCACHE_KEY=$prefix$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            echo "JASPER_CCACHE_PREFIX=$prefix"
             echo "JASPER_CCACHE_MARKER=$RUNNER_TEMP/ccache-$LANE.marker"
         } >> "$GITHUB_ENV"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
@@ -130,6 +128,19 @@ runs:
       with:
         path: build/.cache/ccache
 
+    # an empty volume (a lane's first, or one Namespace came up without: 6 of 105 restores of main's runs on
+    # 2026-11-28, each a cold build, asan-editor's 75-102 min, a Windows editor's about 230) starts from the
+    # lane's Actions-cache entry, not cold: Linux's restores into the bound directory, the others' is copied
+    - name: Check the cache volume
+      if: env.JASPER_CCACHE_VOLUME == '1'
+      shell: bash
+      run: |
+        # (ccache's entries live in its 16 subdirectories; its configuration and saved-by.txt at the top)
+        if [[ -z "$(find "$CCACHE_DIR" -mindepth 2 -type f -print -quit 2> /dev/null)" ]]; then
+            echo "JASPER_CCACHE_SEED=1" >> "$GITHUB_ENV"
+            echo "ccache-restore: the volume holds no cache of $JASPER_CCACHE_LANE: seeding it from the Actions cache"
+        fi
+
     - name: Restore
       if: env.JASPER_CCACHE_LOCAL != '1' && (env.JASPER_CCACHE_VOLUME != '1' || env.JASPER_CCACHE_SEED == '1')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -139,7 +150,7 @@ runs:
         restore-keys: ${{ steps.key.outputs.prefix }}
     # (the entry's path is part of its version: restored where it was saved, then copied)
     - name: Seed the cache volume
-      if: env.JASPER_CCACHE_SEED == '1'
+      if: env.JASPER_CCACHE_SEED == '1' && runner.os != 'Linux'
       shell: bash
       run: |
         cp -Rp build/.cache/ccache/. "$CCACHE_DIR"/
@@ -150,7 +161,14 @@ runs:
       shell: bash
       run: |
         touch "$JASPER_CCACHE_MARKER"
+        size="$(du -sh "$CCACHE_DIR" | cut -f1)"
         {
             echo "JASPER_CCACHE_START=$(date +%s)"
-            echo "JASPER_CCACHE_RESTORED_SIZE=$(du -sh "$CCACHE_DIR" | cut -f1)"
+            echo "JASPER_CCACHE_RESTORED_SIZE=$size"
         } >> "$GITHUB_ENV"
+        # (ccache-save writes it on main)
+        if [[ -f "$CCACHE_DIR/saved-by.txt" ]]; then
+            echo "ccache-restore: restored $size, saved by $(cat "$CCACHE_DIR/saved-by.txt")"
+        else
+            echo "ccache-restore: restored $size, saved by no run on record"
+        fi
