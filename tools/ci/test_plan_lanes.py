@@ -495,6 +495,24 @@ class Rules(unittest.TestCase):
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertEqual(text.count("needs.changes.outputs.macos_full == 'true'"), 2)
 
+    def test_a_push_builds_what_the_queue_builds(self):
+        # PRs restore what a push saved and the queue only restores: with a push building what a PR builds,
+        # the queue compiled Android's other three ABIs (6,306 of 8,407 compiles, 18-24 min) and web's two
+        # extra gate projects (3,939 of 5,914, 13-15 min) cold in every run (main's runs of 2026-11-28)
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        android = text[text.index("\n  android:\n"):text.index("\n  # ---", text.index("\n  android:\n"))]
+        self.assertIn("ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}", android)
+        web = text[text.index("\n  web:\n"):text.index("\n  # ---", text.index("\n  web:\n"))]
+        self.assertIn("EXTRA_BUILDS: ${{ github.event_name == 'merge_group' || github.event_name == 'push' "
+                      "|| needs.changes.outputs.full == 'true' }}", web)
+        self.assertIn("EXTRA_GATES: ${{ github.event_name == 'merge_group' || needs.changes.outputs.full == 'true' }}", web)
+        # each extra project builds whenever the queue builds it, its gate runs only where the queue's does
+        for project in ("core-utilities", "texture-formats"):
+            step = web[web.rindex("\n      - name:", 0, web.index(f"web-{project}-build")):]
+            step = step[:step.index("\n      - ", 1)]
+            self.assertIn("if: env.EXTRA_BUILDS == 'true'", step, project)
+            self.assertIn('if [[ "$EXTRA_GATES" == true ]]; then', step[:step.index(f"web-{project}-gate")], project)
+
     def test_the_macos_inputs_are_read_from_the_change(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

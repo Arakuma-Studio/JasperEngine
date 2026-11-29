@@ -174,12 +174,8 @@ android {
                     arguments "-DPROJECT_ROOT="+projectSourceRootAbs
                 }
 
-                // JASPERENGINE_ANDROID_JOBS caps the compiles and links at once (tools/build.sh: as many as
-                // the memory holds, tools/ci/build_jobs.py); the plugin runs Ninja with its default, cores + 2
-                def jobs = System.getenv("JASPERENGINE_ANDROID_JOBS")
-                if (jobs) {
-                    arguments "-DCMAKE_JOB_POOLS=build="+jobs, "-DCMAKE_JOB_POOL_COMPILE=build", "-DCMAKE_JOB_POOL_LINK=build"
-                }
+                // (JASPERENGINE_ANDROID_JOBS, the compiles at once, is read by engine/CMakeLists.txt, not
+                // passed here: the plugin names its build folder by these arguments)
 
                 // CI and tools/build.sh set this to ccache.
                 def launcher = System.getenv("CMAKE_CXX_COMPILER_LAUNCHER")
