@@ -635,6 +635,13 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
+- **(f) `native_plugins list` keeps its old per-class listing as `classes`** (R25). R25's `plugins[]` (the plugin folders and the
+  "project" plugin) takes the key that listed the bridge's classes, so those moved to `classes[]`, with the same entries.
+- **(g) The per-project values are stored as `nativePlugins: {<Name>: {<VALUE>: ...}}` and the Gradle plugins as
+  `android.gradlePlugins` in `project.yaml`** (R18, R21), the camelCase of the other stored keys; `native_plugins.<Name>.<VALUE>`
+  and `android.gradle_plugins` are their `set_project_settings` keys.
+- **(h) Gradle plugin config files are the top-level `*.json` files of an `android/` folder** (R7, R22), flat or in a plugin
+  folder, copied into the exported app module. plugin.yaml has no key that declares another file.
 - **(f) The editor downloads the SDK packages itself, and the licence dialog records the answer itself** (R1, found while
   implementing).
   - The pinned command-line tools (23.0, cmdline-tools;latest on 2026-11-29) deprecate `sdkmanager`: `sdkmanager --licenses`

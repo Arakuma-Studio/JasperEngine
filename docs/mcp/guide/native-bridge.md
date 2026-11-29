@@ -333,13 +333,44 @@ plugins/native/
   cpp/       *.cpp *.h   (a C++ source root everywhere)
 ```
 
-At the project root; never copied as assets. `native_plugins {action: "list"}` lists plugins
-(methods parsed from the sources), Lua mocks and the native settings. Project Settings > Native
-Plugins shows the counts, opens the folder and creates plugins.
+At the project root; never copied as assets. `native_plugins {action: "list"}` lists the plugin
+classes (`classes`, methods parsed from the sources), the plugin folders (`plugins`), Lua mocks,
+the native settings, and the merged result. Project Settings > Native Plugins shows the counts,
+opens the folder and creates plugins.
+
+**Plugin folders (drop-in plugins).** A folder directly under `plugins/native/` that holds a
+`plugin.yaml` is one plugin you can share as a folder, by copy or git submodule:
+
+```
+plugins/native/
+  android/ apple/ ios/ macos/ web/ cpp/     the flat layout above, unchanged (the "project" plugin)
+  AdMob/
+    plugin.yaml                             required: makes the folder a plugin
+    android/ apple/ ios/ macos/ web/ cpp/   the same platform folders, the same rules as the flat ones
+    mocks/*.lua                             Lua mocks, used in editor Play as lua/native_mocks ones are
+```
+
+- The six platform names stay reserved at the top. A folder that is neither a platform folder
+  nor holds a `plugin.yaml` is ignored, with one warning naming it.
+- A plugin name is `[A-Za-z][A-Za-z0-9_-]*`. Folder names compare case-insensitively, as on Windows
+  and macOS.
+- Messages name the plugin by its path (`AdMob/android/AdsPlugin.kt`).
+- Make one with `native_plugins {action: "create", name: "AdMob", platforms: [...], folder: true}`
+  (the plugin's files, a `plugin.yaml` and `mocks/AdMob.lua`), or Project Settings > Native Plugins
+  > New Plugin Folder... (a commented `plugin.yaml` and empty platform folders).
+- Deleting the folder removes everything it added from the next build. Nothing a plugin adds is
+  ever written into the project's settings.
+- Declare an SDK as a coordinate (`gradle_dependencies`, `cocoapods`), not as a bundled copy of
+  its AAR or framework: two plugins bundling the same SDK fail in Gradle or Xcode with
+  duplicate-class or duplicate-symbol errors.
 
 **Export.** Android: a `nativeplugins` Gradle module (the folder's sources, `res`, manifest, the
 generated `JasperNativeRegistry` and keep rules, the dependency settings as `api`), on top of the
-always-present `jasperbridge` module; the app depends on both and links `libs/`. iOS/macOS: the
+always-present `jasperbridge` module; the app depends on both and links `libs/`. Each plugin folder
+with Android sources, resources or libraries is a Gradle library module of its own, `np-<Name>`
+(its manifest, `res/`, `libs/` and keep rules), so Gradle and the manifest merger name the plugin
+in their errors; the registry spans every folder. Gradle plugin config files
+(`google-services.json`, any top-level `*.json` of an `android/` folder) go into the app module. iOS/macOS: the
 sources join the app targets of the Xcode project; SDK frameworks are linked (and embedded
 when they are not static archives), with their search paths; Swift turns on `SWIFT_VERSION 5.0`
 and a generated bridging header. Web: the scripts and the stub that queues registrations. A
@@ -364,6 +395,7 @@ describe: true}` explains each):
 | `android.gradle_dependencies` | `"group:name:version"` -> `api "..."` in the nativeplugins module; other text is a dependencies line as is (`implementation platform('com.google.firebase:firebase-bom:33.0.0')`) |
 | `android.gradle_repositories` | `maven { url "..." }` in `allprojects.repositories` |
 | `android.gradle_properties` | `key=value` lines of `gradle.properties` (replacing a key) |
+| `android.gradle_plugins` | `"plugin.id:version"` (`com.google.gms.google-services:4.4.2`): declared in the root `plugins {}` block, applied to the app module; its config file at the top of an `android/` folder |
 | `android.extra_permissions` | `<uses-permission android:name="...">` by full name |
 | `android.manifest_xml` / `android.manifest_application_xml` | raw XML inside `<manifest>` (before `<application>`) / inside `<application>`; `tools:` is declared when used |
 | `ios.plist_entries` / `macos.plist_entries` | Info.plist keys -> string, boolean, number or string list (replacing) |
@@ -379,6 +411,79 @@ describe: true}` explains each):
 XML fragments are checked when set (MCP refuses, the window shows a red line) and again at export.
 Android's INTERNET permission is not implied by native plugins: set Internet Access to Require if
 an SDK needs the network.
+
+### `plugin.yaml` (schema 1)
+
+A plugin folder's own entries. Every key is optional, and each has the meaning of the project-wide
+setting of the same name above (`permissions` is `android.extra_permissions`).
+
+```yaml
+schemaVersion: 1
+name: AdMob                      # must equal the folder name
+version: 1.2.0                   # the plugin's own version, shown and reported
+description: Google Mobile Ads interstitials
+values:                          # per-project values, used as ${NAME}
+  - {name: ADMOB_ANDROID_APP_ID, required: true, platforms: [android], description: "AdMob app ID (Android)"}
+android:
+  gradle_dependencies: ["com.google.android.gms:play-services-ads:<version>"]
+  gradle_repositories: []
+  gradle_plugins: []
+  gradle_properties: []
+  permissions: ["com.google.android.gms.permission.AD_ID"]
+  manifest_xml: ""
+  manifest_application_xml: |
+    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_ANDROID_APP_ID}"/>
+ios:
+  cocoapods: [{name: Google-Mobile-Ads-SDK, version: "<version>"}]
+  swift_packages: []             # [{url, version, products}]
+  frameworks: []
+  plist_entries: {GADApplicationIdentifier: "${ADMOB_IOS_APP_ID}"}
+  plist_xml: ""
+  entitlements_xml: ""
+macos: {frameworks: [], plist_entries: {}}
+apple:
+  privacy: {tracking: true, tracking_domains: [], collected_data: [], required_reason_apis: []}
+web:
+  script_urls: []
+```
+
+- A newer `schemaVersion` is refused, naming the editor needed. An unknown key is a warning naming
+  the file and line, so a plugin written for a newer editor still loads.
+- XML fragments are checked as the project-wide ones are; a bad one fails the build, naming the
+  plugin.
+
+**Values.** A value has a name, `required`, an optional `default`, the platforms it applies to
+(android, ios, macos, apple, web; none: every platform the plugin adds to) and a description.
+- The project fills them in Project Settings > Native Plugins > *plugin*, or with
+  `set_project_settings {"values": {"native_plugins.AdMob.ADMOB_ANDROID_APP_ID": "ca-app-pub-...~..."}}`
+  (undoable; `null` removes one). They are stored in `project.yaml` under `nativePlugins`.
+- Every `${NAME}` the plugin declares is substituted at build time. Others (`${applicationId}`) are
+  left for Gradle and the manifest merger.
+- A required value with no setting and no default fails each build it applies to: "Plugin AdMob
+  needs ADMOB_ANDROID_APP_ID: set it in Project Settings > Native Plugins > AdMob". A build of
+  another platform goes on.
+- Values are project data, committed with the project: never put a secret in one.
+- The values of a plugin that is gone stay in `project.yaml`, shown greyed with Remove, and are
+  not applied.
+
+**The merge.** Each build merges the project-wide settings (the "project" plugin) with every
+plugin folder, in name order, into settings of the shape above. `native_plugins list` shows the
+result (`merged`, each entry with `from`), the `conflicts` and the `missing_values`; Project
+Settings > Native Plugins shows the same.
+
+| Entries | Rule |
+|---|---|
+| Lists of names (permissions, frameworks, repositories, script URLs, privacy domains and APIs) | union, duplicates removed |
+| Maven coordinates (`group:name:version`), Gradle plugins (`id:version`), pods (by name), Swift packages (by URL) | the same version from several plugins is one entry; **two plugins wanting different versions fail the build**, naming both ("AdMob wants com.google.android.gms:play-services-ads:24.1.0, Mediation wants 23.6.0"); a project-wide entry for the same coordinate wins over every plugin and resolves the conflict, with a note |
+| Other dependency lines (`platform(...)`) | kept as written, exact duplicates removed |
+| `gradle_properties`, `plist_entries` (by key) | equal values merge; different values from two plugins fail; a project-wide value wins, with a note |
+| XML fragments | concatenated after the project's, in plugin order; the same `<meta-data android:name>`, `<uses-permission>` or plist `<key>` with different values fails, naming both; an identical second `<meta-data>` is dropped |
+| Gradle plugin config files | one per file name: the same name in two folders fails, naming both |
+| Android classes | one per simple name across every folder: Lua calls a plugin by that name |
+
+Fix a conflict with a project-wide pin (one line in Project Settings > Native Plugins), or by
+removing one of the plugins. A pin is your explicit decision; the build never picks the higher
+version for you, because an SDK wrapper is often written against one SDK version.
 
 ## 10. Lifecycle, pausing, SDK wrappers (ads, purchases)
 
@@ -396,11 +501,12 @@ A wrapper of an ads or purchases SDK is written on top of this bridge alone:
   so the game's UI keeps clear of it.
 - **Lifecycle**: Android `JasperLifecycleListener` (resume, activity results, Back), Apple
   `JasperLifecycleObserver` (active/background, URLs).
-- **Dependencies**: `android.gradle_dependencies` + `android.gradle_repositories`,
-  `android.manifest_application_xml` for an SDK's `<meta-data>` (an app ID),
-  `android.extra_permissions` (`com.google.android.gms.permission.AD_ID`), `ios.cocoapods` or
-  `ios.swift_packages`, `ios.plist_entries` (`NSUserTrackingUsageDescription`,
-  `GADApplicationIdentifier`), `ios.plist_xml` (`SKAdNetworkItems`), `ios.frameworks`.
+- **Dependencies**: in the plugin folder's `plugin.yaml` (§9), so the wrapper is one folder:
+  `gradle_dependencies` + `gradle_repositories`, `manifest_application_xml` for an SDK's
+  `<meta-data>` (an app ID as a `${VALUE}`), `permissions`
+  (`com.google.android.gms.permission.AD_ID`), `cocoapods` or `swift_packages`, `plist_entries`
+  (`NSUserTrackingUsageDescription`, `GADApplicationIdentifier`), `plist_xml` (`SKAdNetworkItems`),
+  `frameworks`.
 - **Editor**: a Lua mock that answers the same calls (resolve after a delay, emit fake events).
 - **Privacy**: an ads SDK tracks: `apple.privacy_tracking` true, its domains in
   `apple.privacy_tracking_domains`, what it collects in `apple.privacy_collected_data`, and
@@ -409,8 +515,47 @@ A wrapper of an ads or purchases SDK is written on top of this bridge alone:
 
 ### Worked example: interstitial ads with Google Mobile Ads
 
-The engine has no ads SDK of its own; this plugin is all a game needs (take the SDK versions from
-Google's release notes). The same shape fits any ads or purchases SDK.
+The engine has no ads SDK of its own; this plugin folder is all a game needs (take the SDK
+versions from Google's release notes). The same shape fits any ads or purchases SDK:
+
+```
+plugins/native/AdMob/
+  plugin.yaml
+  android/java/com/me/ads/Ads.java
+  ios/Ads.h  ios/Ads.m
+  mocks/Ads.lua
+```
+
+Its `plugin.yaml`, with the two app IDs as per-project values:
+
+```yaml
+schemaVersion: 1
+name: AdMob
+version: 1.0.0
+description: Google Mobile Ads interstitials, with the consent form
+values:
+  - {name: ADMOB_ANDROID_APP_ID, required: true, platforms: [android], description: "App ID from the AdMob console (Android)"}
+  - {name: ADMOB_IOS_APP_ID, required: true, platforms: [ios], description: "App ID from the AdMob console (iOS)"}
+android:
+  gradle_dependencies: ["com.google.android.gms:play-services-ads:<version>", "com.google.android.ump:user-messaging-platform:<version>"]
+  permissions: ["com.google.android.gms.permission.AD_ID"]
+  manifest_application_xml: |
+    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${ADMOB_ANDROID_APP_ID}"/>
+ios:
+  swift_packages:
+    - {url: "https://github.com/googleads/swift-package-manager-google-mobile-ads", version: "<version>", products: [GoogleMobileAds]}
+  plist_entries:
+    GADApplicationIdentifier: "${ADMOB_IOS_APP_ID}"
+    NSUserTrackingUsageDescription: "Your data will be used to deliver personalized ads to you."
+  plist_xml: ""                  # Google's SKAdNetworkItems list
+apple:
+  privacy: {tracking: true}      # plus what the SDK collects, from Google's data disclosure
+```
+
+The project then sets its two app IDs (Google's sample App IDs serve test ads only):
+`set_project_settings {"values": {"native_plugins.AdMob.ADMOB_ANDROID_APP_ID": "ca-app-pub-...~...",
+"native_plugins.AdMob.ADMOB_IOS_APP_ID": "ca-app-pub-...~..."}}`, and sets Internet Access to
+Require.
 
 Lua, the same on both platforms (and in Play, with the mock):
 
@@ -433,7 +578,7 @@ end
 return ads
 ```
 
-Android, `plugins/native/android/java/com/me/ads/Ads.java` (the consent form first, as Google
+Android, `plugins/native/AdMob/android/java/com/me/ads/Ads.java` (the consent form first, as Google
 requires in the EEA and the UK; the engine pauses while the ad covers the game):
 
 ```java
@@ -484,14 +629,9 @@ public class Ads {
 }
 ```
 
-Its settings: `android.gradle_dependencies` `["com.google.android.gms:play-services-ads:<version>"]`,
-`android.manifest_application_xml` `<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID"
-android:value="ca-app-pub-...~..."/>` (the App ID from the AdMob console; Google's sample App ID
-serves test ads only), `android.extra_permissions` `["com.google.android.gms.permission.AD_ID"]`,
-and Internet Access set to Require. Java makes the Android build compile: Export source, then
-Android Studio.
+Java makes the Android build compile (S103's template route, or Export as project).
 
-iOS, `plugins/native/ios/Ads.m` (+ `Ads.h`: `@interface Ads : NSObject <JasperNativePlugin>`):
+iOS, `plugins/native/AdMob/ios/Ads.m` (+ `Ads.h`: `@interface Ads : NSObject <JasperNativePlugin>`):
 
 ```objc
 #import "Ads.h"
@@ -536,15 +676,11 @@ static AdsDelegate* current;
 @end
 ```
 
-Its settings: `ios.swift_packages` `[{url: "https://github.com/googleads/swift-package-manager-google-mobile-ads",
-version: "<version>", products: ["GoogleMobileAds"]}]` (the package brings the consent SDK too),
-`ios.plist_entries` `{"GADApplicationIdentifier": "ca-app-pub-...~...", "NSUserTrackingUsageDescription":
-"..."}`, `ios.plist_xml` with Google's `SKAdNetworkItems` list, and the privacy manifest:
-`apple.privacy_tracking` true plus the data the SDK collects (`apple.privacy_collected_data`,
-from Google's data disclosure). Google's frameworks are dynamic and carry their own manifests. The
-prebuilt iOS build carries all of it.
+The Swift package brings the consent SDK too. Google's frameworks are dynamic and carry their own
+privacy manifests. The prebuilt iOS build carries all of it.
 
-The mock, `lua/native_mocks/Ads.lua`, for Play and desktop builds:
+The mock, `plugins/native/AdMob/mocks/Ads.lua`, for editor Play (a `lua/native_mocks/Ads.lua`
+answers in desktop builds too):
 
 ```lua
 local Ads = {}

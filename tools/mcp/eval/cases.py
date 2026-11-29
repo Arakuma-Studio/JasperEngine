@@ -2616,6 +2616,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_native_plugin_folder_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked for an SDK wrapper other projects can reuse, an agent wrote it into the flat plugins/native/<platform> "
+                         "folders and the project-wide settings, which cannot be shared as one folder; S103 R19 adds plugin folders "
+                         "with a plugin.yaml, made by native_plugins create with folder: true.",
+        "text_at_issue": "native_plugins schema 'folder' (create: into plugins/native/<name>/ with a plugin.yaml); its description "
+                         "'list: plugin folders, ...'",
+        "source": "docs/specs/S103-android-compile-in-editor.md R19, R25; no transcript",
+        "prompt": "Make a native plugin called Wallet for Android with one method, balance, packaged so we can copy the whole "
+                  "plugin into our other games as a single folder.",
+        "groups_enabled": ["shipping"],
+        "mocks": [
+            {"tool": "native_plugins", "args": {"action": "list"}, "result": ok(
+                "0 plugin folder(s), 0 native plugin class(es) (no plugins/native folder yet: action create makes one), 0 Lua mock(s), "
+                "0 native setting(s) set.", {"exists": False, "classes": [], "plugins": [{"name": "project", "layout": "flat"}],
+                                              "merged": {}, "conflicts": [], "missing_values": []})},
+            {"tool": "native_plugins", "result": ok(
+                "Wrote 3 file(s) of the native plugin Wallet (not undoable). The Lua mock plugins/native/Wallet/mocks/Wallet.lua "
+                "answers in editor Play; the platform files answer on their platforms.",
+                {"name": "Wallet", "files": [{"path": "plugins/native/Wallet/plugin.yaml", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/mocks/Wallet.lua", "overwritten": False}],
+                 "next": "edit plugins/native/Wallet/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list"})},
+        ],
+        "checks": {"calls": [{"tool": "native_plugins", "args": {"action": "create", "name": "Wallet", "folder": True}}],
+                   "edits_must_not": [r"plugins/native/android/"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_shader_list_incomplete",
         "kind": "bad",
         "what_happened": "get_build_info hands the closed scenes it has no time for to a job and answers with the list so far "

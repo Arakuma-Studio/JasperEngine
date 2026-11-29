@@ -35,6 +35,7 @@
 #include "Generator.h"
 #include "Out.h"
 #include "Project.h"
+#include "util/NativePluginMerge.h"
 #include "command/type/ShaderOverridesCmd.h"
 #include "cook/BuildReport.h"
 #include "cook/BuildReportHistory.h"
@@ -1902,6 +1903,21 @@ void getBuildInfoTool(const CallPtr& call) {
                 data["shaders_job_id"].get<std::string>() + " until it ends, then get_build_info again.";
     }
     for (const UnreadableScene& scene : list.unreadableScenes) text += " Cannot read scene " + scene.path + ": " + scene.error + ".";
+    // S103 R25: the drop-in native plugins' conflicts and missing values fail builds; each names its fix
+    {
+        const NativePluginMerge::Effective native = NativePluginMerge::compute(*project);
+        const std::string errors = native.errorFor("all");
+        if (!errors.empty()) {
+            Json lines = Json::array();
+            for (const NativePluginMerge::Conflict& conflict : native.conflicts) lines.push_back({{"platforms", conflict.platforms}, {"error", conflict.message}});
+            for (const NativePluginMerge::MissingValue& value : native.missing) {
+                lines.push_back({{"platforms", value.platforms}, {"error", value.message},
+                                 {"next", "set_project_settings {\"values\": {\"native_plugins." + value.plugin + "." + value.value + "\": \"...\"}}"}});
+            }
+            data["native_plugin_errors"] = lines;
+            text += " Native plugins: " + errors;
+        }
+    }
     // the Run Devices (R21): probing spawns processes, so only when asked, off the main thread
     if (args.value("devices", false)) {
         builddevice::replyWithDevices(call, project, text, data);
