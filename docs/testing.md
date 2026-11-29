@@ -993,14 +993,18 @@ The suppression files list third-party code only (Mesa, X11, fontconfig, vendore
 each entry with its reason. Engine and editor code is never suppressed: fix it.
 
 GCC 11's TSan (the Linux image) does not intercept `pthread_cond_clockwait` or
-`pthread_mutex_clocklock`, which `std::condition_variable::wait_for` and `std::timed_mutex` lock
-through on the steady clock: one such wait makes its mutex look held, reports double locks there,
-and, since a `std::mutex` never tells TSan it is gone, breaks the next mutex at its address (reports
-of races under a mutex both sides hold). Core timed waits go through `jobs::detail::timedWait`
-(`jobs/detail/TimedWait.h`), a lock with a deadline is a `try_lock` loop (`Logger.cpp`, `lockUntil`;
-`io/watch/backends/Backends.h`, `lockWithin`; the editor's timed waits are not moved yet), and
-`Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run with
-`halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
+`pthread_mutex_clocklock`, which libstdc++ calls for every steady-clock wait
+(`std::condition_variable::wait_for`, `wait_until` on `steady_clock`, `std::timed_mutex::try_lock_for`):
+it misses the unlock inside the wait, reports double locks there, and, since a `std::mutex` never
+tells TSan it is gone, breaks the next mutex at its address (reports of races under a mutex both sides
+hold). So a GCC TSan build on Linux links `engine/cmake/TsanClockWaits.c` into every executable and
+shared library (`JasperSanitizers.cmake` compiles it at configure time and adds it to the link
+options): its definitions of both come before libc's and call the intercepted
+`pthread_cond_timedwait` and `pthread_mutex_timedlock` with the deadline on the realtime clock.
+`TsanClockWaits.*` fails under TSan without it. Engine and editor code waits as it would anywhere;
+`jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the `try_lock` loops of `Logger.cpp`
+(`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`) predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
+with `halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
 in wall clock is printed under a sanitizer, never enforced there: `perfSlack()`, or the build's
 `JASPERENGINE_SANITIZE_*` where a test's own limit is unconditional.
 
