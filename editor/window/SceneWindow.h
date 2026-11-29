@@ -76,10 +76,6 @@ namespace jasperengine::editor {
         // Prefab Mode: the stage the Prefab Mode tab showed last frame (a new one takes focus,
         // leaving it gives the focus back to the scene)
         uint32_t shownPrefabStage = NULL_PROJECT_SCENE;
-        // a layout applied: the scene tab to bring forward over the one its ini selected, and for
-        // how many more draws (the dock tree it built settles over the next frame)
-        uint32_t layoutFocusScene = NULL_PROJECT_SCENE;
-        int layoutFocusFrames = 0;
 
         // Prefab Mode's bar over its Scene view: breadcrumbs, Save, Auto Save, Context
         // (PrefabStageBar.cpp)
@@ -192,9 +188,6 @@ namespace jasperengine::editor {
         void resetProjectState();
         void clearSceneState(uint32_t sceneId);
         void requestPlayFocus(uint32_t sceneId);
-        // A layout was applied: the selected scene's tab stays the shown one, whichever tab the
-        // layout's ini had selected (a scene of the session it was saved in)
-        void keepSceneTabAfterLayout(uint32_t sceneId);
         void beginStructureVisibilityUpdate(uint32_t sceneId);
         void setStructureSelectionParent(uint32_t sceneId, Entity entity, Entity selectionParent);
 
