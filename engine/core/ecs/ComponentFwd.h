@@ -89,6 +89,10 @@ namespace jasperengine{
     struct GridComponent;
     struct TilemapLayerComponent;
     struct TilemapCollider2DComponent;
+    struct LevelComponent;          // S104
+    struct LevelWorldComponent;     // S104
+    struct ObjectLayerComponent;    // S104
+    struct MapImportComponent;      // S104
     struct SkyboxComponent;
     struct SplineAnimateComponent;
     struct SplineComponent;

@@ -35,6 +35,7 @@ namespace jasperengine{
     class AABB;
     class GameObject;
     class VideoPlayer;
+    class WorldLevel;
     class DialogueRunner;
     namespace dialogue { struct Line; struct Value; }
     namespace nav { enum class PathFailure : uint8_t; }
@@ -110,6 +111,8 @@ namespace jasperengine{
         void push_value(lua_State *vm, const GameObject& o);
         // the Video Player of an event (onPrepareCompleted, ...)
         void push_value(lua_State *vm, const VideoPlayer &o);
+        // a Level World's events (S104 R61): the Level, nil for an empty handle (no previous Level)
+        void push_value(lua_State *vm, const WorldLevel &o);
         // a Dialogue Runner's events (DialogueClassesLua.cpp, with the dialogue module): the runner,
         // a line as a plain table, a variable's value
         void push_value(lua_State *vm, const DialogueRunner &o);

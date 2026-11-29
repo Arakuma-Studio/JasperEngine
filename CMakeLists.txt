@@ -1722,6 +1722,8 @@ include(${EDITOR_DIR}/pixelart/PixelArtEditorSources.cmake)
 
 # grid tilemaps (S50): tileset editing, brushes, importers, the Tile Palette and Tileset Editor
 include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
+# levels (S104): the Level components' reflection and the Level edits
+include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)

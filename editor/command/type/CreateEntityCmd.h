@@ -146,7 +146,12 @@ namespace jasperengine::editor{
         // GameObject > 3D Object > Cone and Quad: a cone 1 across and 1 high, and Unity's Quad
         // (1 x 1, upright, facing +Z)
         CONE,
-        QUAD
+        QUAD,
+        // GameObject > 2D Object > Level, Level World, Object Layer (S104 R117): a Transform and the
+        // component (a Level in the scene's least used palette colour, R108)
+        LEVEL,
+        LEVEL_WORLD,
+        OBJECT_LAYER
     };
 
     class CreateEntityCmd: public Command{
