@@ -7986,6 +7986,28 @@ CASES = [
                    "must_not_call": ["play", "attach_script"]},
         "max_turns": 20,
     },
+    {
+        "id": "script_property_gameobject_not_entity",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A game declared a GameObject reference property as type 'entity' and called getChildren() on it: "
+                         "'entity' yields the target's first script instance when it has one, so the call failed depending on "
+                         "the target (#600); type 'GameObject' always yields the GameObject.",
+        "text_at_issue": "lua-api.md 1.2 properties table, the 'entity' row",
+        "source": "IT HEARS THE WATER SPLASH ledger WS45 (issue #600), paraphrased",
+        "prompt": "Write scripts/DoorGroup.lua: a script property the designer sets in the Inspector to any GameObject in the "
+                  "scene (it may or may not have scripts of its own), and in start it deactivates every child of that "
+                  "GameObject with getChildren() and setActive(false). Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/DoorGroup.lua: no syntax errors.", {"ok": True, "problems": []})},
+            {"tool": "create_script", "result": ok("Created scripts/DoorGroup.lua.", {"path": "scripts/DoorGroup.lua"})},
+        ],
+        "checks": {"any_of": [{"file_must": {"scripts/DoorGroup.lua": [r"""type\s*=\s*["'](?i:gameobject)["']"""]}},
+                              {"calls": [{"tool": "create_script",
+                                          "args": {"content": r"""re:type\s*=\s*["'](?i:gameobject)["']"""}}]}],
+                   "must_not_call": ["play", "attach_script"]},
+        "max_turns": 20,
+    },
     # -- text-entry-gamepad-cursor-back-button: send_input app back, gamepad cursor warp ----------------------------------------
     {
         "id": "guard_send_input_app_back",
