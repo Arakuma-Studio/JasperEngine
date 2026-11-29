@@ -5,6 +5,7 @@
 
 #include "App.h"
 #include "AppSettings.h"
+#include "toolchains/Toolchains.h"
 #include "util/CommandRunner.h"
 
 #include <algorithm>
@@ -56,6 +57,9 @@ fs::path AndroidTools::sdkRoot() {
     const std::string configured = AppSettings::getExternalToolPath("androidSdk");
     std::error_code ec;
     if (!configured.empty() && fs::is_directory(configured, ec)) return configured;
+    // the SDK the editor installed (S103 R1) before one the environment names
+    if (const toolchains::Probe tools = toolchains::probe(toolchains::ANDROID_BUILD_TOOLS); tools.ok() && tools.pinned)
+        return tools.path.parent_path().parent_path();
     for (const char* var : {"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
         const char* value = std::getenv(var);
         if (value && *value && fs::is_directory(value, ec)) return value;
@@ -76,6 +80,7 @@ fs::path AndroidTools::jdkHome() {
     const std::string configured = AppSettings::getExternalToolPath("jdk");
     std::error_code ec;
     if (!configured.empty() && fs::is_directory(configured, ec)) return configured;
+    if (const toolchains::Probe jdk = toolchains::probe(toolchains::JDK); jdk.ok() && jdk.pinned) return jdk.path;
     const char* javaHome = std::getenv("JAVA_HOME");
     if (javaHome && *javaHome && fs::is_directory(javaHome, ec)) return javaHome;
     // java on PATH: its directory's parent (resolving the alternatives links)

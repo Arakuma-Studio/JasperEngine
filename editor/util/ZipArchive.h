@@ -20,6 +20,7 @@ namespace jasperengine::editor {
         bool directory = false;
         bool executable = false;   // a Unix mode with an exec bit
         bool stored = false;       // not compressed
+        bool symlink = false;      // a Unix symbolic link: its data is the link's target
     };
 
     class ZipReader {
@@ -32,6 +33,9 @@ namespace jasperengine::editor {
         bool open(const std::filesystem::path& path, std::string& error);
         const std::vector<ZipEntryInfo>& entries() const { return list; }
         bool read(const std::string& name, std::vector<uint8_t>& out, std::string& error);
+        // the entry at that index of entries(): its bytes, or written to `target` (whose folder exists)
+        bool readEntry(size_t index, std::vector<uint8_t>& out, std::string& error);
+        bool extractEntry(size_t index, const std::filesystem::path& target, std::string& error);
         // every entry below `destination` (made); refuses absolute, "..", "\" and empty-part
         // names before writing anything
         bool extractAll(const std::filesystem::path& destination, std::string& error);

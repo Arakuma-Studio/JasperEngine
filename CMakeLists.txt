@@ -833,6 +833,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/ProceduralMaterialCommand.cpp
     ${EDITOR_DIR}/cli/TestCommand.cpp
     ${EDITOR_DIR}/cli/ShippingCommands.cpp
+    ${EDITOR_DIR}/cli/ToolchainsCommand.cpp
     ${EDITOR_DIR}/cli/TitleArtCli.cpp
     ${EDITOR_DIR}/cook/RuntimeFieldsEmitter.cpp
     ${EDITOR_DIR}/cook/GameConfig.cpp
@@ -860,6 +861,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/toolchains/Toolchains.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainInstallTask.cpp
     ${EDITOR_DIR}/platform/AndroidPackager.cpp
     ${EDITOR_DIR}/platform/AndroidIcons.cpp
     ${EDITOR_DIR}/platform/WindowsResources.cpp
