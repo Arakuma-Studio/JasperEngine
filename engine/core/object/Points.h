@@ -46,7 +46,9 @@ namespace jasperengine{
         void addPoint(Vector3 position, Vector4 color, float size, float rotation);
         void addPoint(Vector3 position, Vector4 color, float size, float rotation, Rect textureRect);
 
-        PointData& getPoint(size_t index);
+        // a copy: a reference into the points would dangle once addPoint grows them (a Lua script
+        // keeps what it gets). A change goes back with updatePoint
+        PointData getPoint(size_t index) const;
 
         void updatePoint(size_t index, PointData point);
         void updatePoint(size_t index, Vector3 position);

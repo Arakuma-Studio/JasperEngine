@@ -2208,12 +2208,19 @@ collector takes it, the entity is destroyed. Keep it (e.g. in `self`) as long as
 should exist, or set `entityOwned = false` to leave the entity to the scene. A wrapper collected
 after its scene ended (play stop, scene change) does nothing: the scene destroyed the entity.
 
+A wrapper kept after its GameObject was destroyed, or after its scene was unloaded (a module
+table across a scene load), raises a Lua error on any call ("GameObject 12 no longer exists: it
+was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
+`exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
+answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+
 ### 4.1 EntityHandle (base of everything)
 
 | Member | Kind |
 |---|---|
 | `scene` | ro, Scene |
 | `entity` | ro, integer |
+| `exists` | ro: false once the GameObject was destroyed or its scene unloaded |
 | `name` | rw |
 | `tag` | rw (tag must exist in Project Settings) |
 | `layer` | rw integer |
@@ -3744,7 +3751,9 @@ makes a GameObject with one.
 ### 4.18 Other wrappers (partial)
 
 - `Points`: `addPoint(...)`, `updatePoint(i, ...)`, `removePoint(i)`, `clearPoints()`,
-  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`.
+  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`. `getPoint(i)` (0-based) gives a
+  copy (`PointData`: rw `position`, `color`, `size`, `rotation`, `textureRect`, `visible`): a change
+  goes back with `updatePoint(i, point)`; `PointData()` makes one for `addPoint`.
   `addSpriteFrame([id,] [name,] rect)` takes the rect in UV units (0..1), not pixels as
   `Sprite:addFrame` does; a rect outside them logs one warning per Points.
 - `LineRenderer` (Unity's LineRenderer, jasper://docs/lines-trails): the polyline:
@@ -4104,6 +4113,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `frame`, `gameTime`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
+
+A misspelled member is nil: given for an enum, nil reads as the enum's first value (0) and logs a
+warning naming the script line (once per line); a string, a boolean or a table raises an error.
 
 | Namespace | Values |
 |---|---|

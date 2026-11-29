@@ -116,7 +116,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AssetRef", 0x0fdd37b1u},
         {"EntityRegistry", 0x6e532592u},
         {"EntityManager", 0x11ab3e29u},
-        {"EntityHandle", 0x51fd7a05u},
+        // (exists reviewed: whether the GameObject and its scene are still there, nothing drawn)
+        {"EntityHandle", 0x6875ac35u},
         {"Action", 0x17f3a2a8u},
         {"Tween", 0x54f157bbu},
         {"PositionTween", 0x65f4ac81u},
