@@ -202,12 +202,13 @@ TEST(TestFontEngine, GlyphsDrawTheSameWhereverTheyArePacked){
 
 namespace {
 
-    // the glyphs of the built-in Roboto in Latin, Greek and Cyrillic ranges, no spaces: some hundred distance glyphs
+    // the glyphs of the built-in Roboto in ASCII and Latin-1/Extended-A letters, no spaces: some 250 distance glyphs, under
+    // the about 350 that one 1024 x 1024 page holds at 140 px, so two such sets do not fit beside each other
     std::string distanceGlyphSet(){
         const std::shared_ptr<FontFace> roboto = FontRegistry::getBuiltInLatin();
         std::string text;
         for (const std::pair<uint32_t, uint32_t>& range : std::vector<std::pair<uint32_t, uint32_t>>{
-                 {0x21, 0x7E}, {0xA1, 0x24F}, {0x391, 0x3C9}, {0x410, 0x44F}}){
+                 {0x21, 0x7E}, {0xC0, 0x15F}}){
             for (uint32_t c = range.first; c <= range.second; c++){
                 if (c == 0xA0 || c == 0xAD || !roboto->hasCodepoint(c))
                     continue;
@@ -275,8 +276,8 @@ TEST(TestFontEngine, AtlasDistancePagesMakeRoomBesideTextDrawnEveryFrame){
         sceneQuads = quads[0];
         boldQuads = quads[1];
     }
-    ASSERT_GT(sceneQuads, 400u);
-    ASSERT_GT(boldQuads, 400u);
+    ASSERT_GT(sceneQuads, 200u);
+    ASSERT_GT(boldQuads, 200u);
 
     // one distance page (4 MiB): the first scene with the HUD
     AtlasBudget onePage(8, 4);

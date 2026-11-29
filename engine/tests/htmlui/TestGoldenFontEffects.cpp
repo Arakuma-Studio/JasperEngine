@@ -216,6 +216,7 @@ TEST_F(TextFeatureGoldenTest, FallbackGlyphGetsEffect){
 TEST_F(TextFeatureGoldenTest, MissingGlyphIsReported){
     // #73: characters no face of the chain has draw the .notdef box; HTMLUI-FONT-0002 names them (a warning, once), and
     // the Ó a fallback face draws stays HTMLUI-FONT-0001
+    expectedWarnings = 1;   // the HTMLUI-FONT-0002 line in the log, once
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("s93/missing_glyph.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
