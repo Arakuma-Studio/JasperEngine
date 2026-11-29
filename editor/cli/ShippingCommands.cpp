@@ -179,6 +179,8 @@ namespace {
             "  --ios-simulator          an unsigned simulator .app instead of an archive\n"
             "  --allow-missing-assets   build even when a scene references a missing asset\n"
             "  --rebuild-android-template  build the project's Android template again with Gradle (Android SDK projects)\n"
+            "  --android-full-gradle    Android SDK projects: a full Gradle build of the template's project instead of\n"
+            "                           the repack (what S103 AC7 compares the repack with)\n"
             "  --run-device d           Build And Run on a device: an adb serial or simulator UDID, auto (the\n"
             "                           only usable one) or web; a Development Build patches the installed app\n"
             "  --no-patch               with --run-device: a full install, never Patch And Run\n"
@@ -206,7 +208,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     bool noPatch = false;
     double runSeconds = 0.0;
     bool development = false, pack = false, json = false, mismatch = false, simulator = false, allowMissing = false;
-    bool rebuildAndroidTemplate = false;
+    bool rebuildAndroidTemplate = false, androidFullGradle = false;
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
         std::string value;
@@ -253,6 +255,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             allowMissing = true;
         } else if (arg == "--rebuild-android-template") {
             rebuildAndroidTemplate = true;
+        } else if (arg == "--android-full-gradle") {
+            androidFullGradle = true;
         } else if (arg == "--run-device") {
             if (!takeValue(argc, argv, i, runDevice, "build")) return 2;
         } else if (arg == "--no-patch") {
@@ -306,6 +310,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     config.iosSimulator = simulator;
     config.allowMissingAssets = allowMissing;
     config.rebuildAndroidTemplate = rebuildAndroidTemplate;
+    config.androidFullGradle = androidFullGradle;
     config.keystorePassword = envOr("JASPER_ANDROID_KS_PASS");
     config.keyPassword = envOr("JASPER_ANDROID_KEY_PASS");
 

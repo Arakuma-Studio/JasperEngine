@@ -20,7 +20,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <set>
-#include <sstream>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -58,10 +57,6 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         return false;
     }
     request.build.tools = tools;
-    if (const char* extra = std::getenv("JASPER_TEST_GRADLE_ARGS")) {
-        std::istringstream words(extra);
-        for (std::string word; words >> word;) request.build.extraGradleArguments.push_back(word);
-    }
     request.root = at::cacheRoot(project->getProjectInternalPath());
     request.rebuild = config.rebuildAndroidTemplate;
     const PresentationSettings presentation = settings->getPresentationSettings();
@@ -75,26 +70,28 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         return false;
     }
 
-    setProgressRaw("Android template...", 0.88f);
-    // R17: what the template route adds to the fast route on a cached template (the fingerprint, the template's check)
-    const auto checkStarted = std::chrono::steady_clock::now();
     at::EnsureResult ensured;
-    if (!at::ensureTemplate(request, commandRunner, [](const std::string& line) { Out::build("%s", line.c_str()); }, ensured, error)) {
-        setError(error);
-        return false;
-    }
-    {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        result.androidTemplate = std::string(ensured.built ? "built " : "cached ") + ensured.fingerprint;
-    }
-    if (ensured.built) {
-        std::string changed;
-        for (size_t i = 0; i < ensured.changed.size() && i < 5; i++) changed += (i ? ", " : "") + ensured.changed[i];
-        Out::info("Android template %s built in %.1f s (%s%s)", ensured.fingerprint.substr(0, 12).c_str(), ensured.gradleSeconds,
-                  ensured.rebuildReason.c_str(), changed.empty() ? "" : (": " + changed).c_str());
-    } else {
-        Out::info("Android template %s: up to date, repacked without Gradle (fingerprint and check: %.2f s)", ensured.fingerprint.substr(0, 12).c_str(),
-                  std::chrono::duration<double>(std::chrono::steady_clock::now() - checkStarted).count());
+    if (!config.androidFullGradle) {
+        setProgressRaw("Android template...", 0.88f);
+        // R17: what the template route adds to the fast route on a cached template (the fingerprint, the template's check)
+        const auto checkStarted = std::chrono::steady_clock::now();
+        if (!at::ensureTemplate(request, commandRunner, [](const std::string& line) { Out::build("%s", line.c_str()); }, ensured, error)) {
+            setError(error);
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(progressMutex);
+            result.androidTemplate = std::string(ensured.built ? "built " : "cached ") + ensured.fingerprint;
+        }
+        if (ensured.built) {
+            std::string changed;
+            for (size_t i = 0; i < ensured.changed.size() && i < 5; i++) changed += (i ? ", " : "") + ensured.changed[i];
+            Out::info("Android template %s built in %.1f s (%s%s)", ensured.fingerprint.substr(0, 12).c_str(), ensured.gradleSeconds,
+                      ensured.rebuildReason.c_str(), changed.empty() ? "" : (": " + changed).c_str());
+        } else {
+            Out::info("Android template %s: up to date, repacked without Gradle (fingerprint and check: %.2f s)",
+                      ensured.fingerprint.substr(0, 12).c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - checkStarted).count());
+        }
     }
     for (const std::string& reason : choice.androidTemplateReasons) Out::info("Android template input: %s", reason.c_str());
 
@@ -130,8 +127,6 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     } else {
         packages.push_back(androidAbis);
     }
-    // S103 AC7: the same build made by a full Gradle build too, for tools/ci/android_template_route.sh to compare
-    const bool reference = std::getenv("JASPER_TEST_ANDROID_GRADLE_REFERENCE") != nullptr;
     const auto repackStarted = std::chrono::steady_clock::now();
     std::vector<fs::path> outputs;
     std::vector<BuildWarning> warnings;
@@ -140,13 +135,16 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         const std::string suffix = config.androidFormat == AndroidFormat::ApkPerAbi || !config.androidRunAbi.empty() ? "-" + abis.front() : "";
         package.workDir = config.targetDir / ("android" + suffix);
         package.output = stagingDir / (getAppName() + suffix + (package.format == AndroidFormat::Aab ? ".aab" : ".apk"));
-        if (!platform::buildAndroidPackageFromTemplate(package, ensured.dir, commandRunner, [this]() { return isCancelled(); }, warnings, error)) {
-            setError(error);
-            return false;
+        if (!config.androidFullGradle) {
+            if (!platform::buildAndroidPackageFromTemplate(package, ensured.dir, commandRunner, [this]() { return isCancelled(); }, warnings, error)) {
+                setError(error);
+                return false;
+            }
+            outputs.push_back(package.output);
+            continue;
         }
-        outputs.push_back(package.output);
-        if (!reference) continue;
-        // the libraries as the native build made them, before the strip (AGP strips them as R5 does)
+        // S103 AC7: a full Gradle build of the template's project instead, signed as the repack is, of the libraries as the
+        // native build made them before the strip (AGP strips them, as R5 does)
         const fs::path unstripped = config.targetDir / ("android-unstripped" + suffix);
         fs::remove_all(unstripped, ec);
         for (const std::string& abi : abis) {
@@ -167,20 +165,23 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         full.abis = abis;
         full.versionCode = package.versionCode;
         full.versionName = package.versionName;
-        if (!at::writeGradleProject(full, error) || !at::runGradle(full, commandRunner, [](const std::string& line) { Out::build("%s", line.c_str()); }, error)) {
+        if (!at::writeGradleProject(full, error) ||
+            !at::runGradle(full, commandRunner, [](const std::string& line) { Out::build("%s", line.c_str()); }, error)) {
             setError(error);
             return false;
         }
         const fs::path made = at::fullBuildOutput(full);
-        const fs::path copy = config.destinationDir.parent_path() / (getAppName() + suffix + ".gradle-unsigned" + (full.format == "aab" ? ".aab" : ".apk"));
-        fs::remove(copy, ec);
-        if (made.empty() || !fs::copy_file(made, copy, ec)) {
-            setError("the full Gradle build made no " + full.format + (ec ? ": " + ec.message() : std::string()));
+        if (made.empty()) {
+            setError("the full Gradle build made no " + full.format);
             return false;
         }
-        Out::info("Android: the full Gradle build of the same inputs is %s (S103 AC7)", copy.string().c_str());
+        if (!platform::signAndroidPackage(package, made, commandRunner, warnings, error)) {
+            setError(error);
+            return false;
+        }
+        outputs.push_back(package.output);
     }
-    if (!reference)
+    if (!config.androidFullGradle)
         Out::info("Android template repack: %.2f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - repackStarted).count());
     std::set<std::string> warned;
     for (const BuildWarning& warning : warnings)

@@ -863,7 +863,6 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
         args.push_back("-PjasperTemplateOut=" + build.templateOut.string());
         args.push_back("jasperTemplate" + variant);
     }
-    args.insert(args.end(), build.extraGradleArguments.begin(), build.extraGradleArguments.end());
 
     CommandRunner::Environment env = CommandRunner::currentEnvironment();
     CommandRunner::setVariable(env, "JAVA_HOME", build.tools.jdk.string());
@@ -877,8 +876,7 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
 #endif
     const std::string path = CommandRunner::variable(env, "PATH");
     CommandRunner::setVariable(env, "PATH", (build.tools.jdk / "bin").string() + (path.empty() ? "" : std::string(1, separator) + path));
-    // a JAVA_OPTS or GRADLE_OPTS of the user's would change the build
-    CommandRunner::setVariable(env, "GRADLE_OPTS", "");
+    // (GRADLE_OPTS passes on: a proxy's settings reach Gradle that way)
 
     std::vector<std::string> diagnostics, wentWrong;
     std::string tail;

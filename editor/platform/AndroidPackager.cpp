@@ -594,6 +594,36 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
 }
 
 
+bool signAndroidPackage(const AndroidPackage& package, const fs::path& unsignedPackage, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+                        std::string& error) {
+    const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
+    if (!tools.ok()) {
+        error = "the Android tools are missing:";
+        for (const std::string& missing : tools.missing) error += "\n  - " + missing;
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(package.workDir, ec);
+    SigningKey key;
+    if (!prepareSigningKey(package, tools, runner, warnings, key, error)) return false;
+    if (package.format == AndroidFormat::Aab)
+        return run(runner, {tools.jarsigner.path.string(), "-keystore", key.keystore.string(), "-storepass:file", key.storeSecret.path.string(),
+                            "-keypass:file", key.keySecret.path.string(), "-digestalg", "SHA-256", "-signedjar", package.output.string(),
+                            unsignedPackage.string(), key.alias},
+                   package.workDir, error);
+    const fs::path aligned = package.workDir / "aligned.apk";
+    if (!run(runner, {tools.zipalign.path.string(), "-P", "16", "-f", "4", unsignedPackage.string(), aligned.string()}, package.workDir, error))
+        return false;
+    if (!run(runner, {tools.apksigner.path.string(), "sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias, "--ks-pass",
+                      "file:" + key.storeSecret.path.string(), "--key-pass", "file:" + key.keySecret.path.string(), "--v2-signing-enabled", "true",
+                      "--v3-signing-enabled", "true", "--v1-signing-enabled", package.settings.minSdk < 24 ? "true" : "false", "--out",
+                      package.output.string(), aligned.string()},
+             package.workDir, error))
+        return false;
+    fs::remove(package.output.string() + ".idsig", ec);
+    return true;
+}
+
 // ---------------------------------------------------------------- the template route (S103 R10, R11)
 
 bool writeTemplateManifest(const AndroidPackage& package, const std::string& merged, const std::vector<std::string>& expected,

@@ -189,7 +189,6 @@ namespace jasperengine::editor::platform::androidtemplate {
         unsigned int versionCode = 1;
         std::string versionName = "1.0";
         PresentationSettings presentation;
-        std::vector<std::string> extraGradleArguments;   // JASPER_TEST_GRADLE_ARGS (tests: --offline)
     };
 
     // Writes the Gradle project; false with error on a problem in the project's settings or files

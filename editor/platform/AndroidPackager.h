@@ -104,6 +104,12 @@ namespace jasperengine::editor::platform {
     bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const std::filesystem::path& templateDir, CommandRunner& runner,
                                          const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings, std::string& error);
 
+    // Signs a package another tool made (S103 AC7's full Gradle build, unsigned) as the editor signs its own: an APK
+    // aligned (zipalign -P 16) and signed with apksigner, a bundle with jarsigner, with the package's key (the
+    // project's keystore, or the debug one), into package.output
+    bool signAndroidPackage(const AndroidPackage& package, const std::filesystem::path& unsignedPackage, CommandRunner& runner,
+                            std::vector<BuildWarning>& warnings, std::string& error);
+
     // A template's merged manifest with the build's repack-applied values (S103 R10) written where its sentinels are:
     // the label, the theme and fullscreen, keep-screen-on, and the orientation; the settings moved into its
     // fingerprint (template.json "moved") are already written in. False with error when a sentinel is not there.

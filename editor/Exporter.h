@@ -135,6 +135,10 @@ namespace jasperengine::editor {
         // S103 R12: build the project's Android template again (Rebuild Android Template, build
         // --rebuild-android-template)
         bool rebuildAndroidTemplate = false;
+        // S103 AC7: the template route's package made by a full Gradle build of the template's project
+        // (the build's libraries, content and per-build values) instead of the repack (build
+        // --android-full-gradle)
+        bool androidFullGradle = false;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
