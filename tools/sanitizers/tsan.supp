@@ -14,3 +14,16 @@ race:swrast_dri.so
 # size in a JPH_DEBUG assert while the main thread appends other bodies to that array, which Jolt
 # reserved at Init so it never moves (VoxelSystem's voxel-add-bodies job): the assert's read only
 race:JPH::BroadPhaseQuadTree::AddBodiesPrepare
+# FFmpeg (the system's libavcodec and libavutil, not instrumented) decodes on threads it starts itself
+# and hands frames between them with its own atomics, which TSan cannot see: a report with a frame in
+# those libraries is about FFmpeg's buffers (the Linux video backend, FFmpegBackendImpl; VideoMp4Test)
+race:libavcodec.so
+race:libavutil.so
+# stb_vorbis (soloud's copy) fills its global CRC table on every decoder it opens, with the same
+# values each time: decoders opened on two threads write it together (AudioFileCheck, AudioAnalysis)
+race:crc32_init
+# astc-encoder fills its global angle tables in every astcenc_context_alloc and picks its preset table
+# in every astcenc_config_init, with the same values each time, while contexts on other threads read
+# them: its documented use is one context per thread (astcenc.h, "Threading"; editor/texture/AstcEncoder.cpp)
+race:prepare_angular_tables
+race:astcenc_config_init
