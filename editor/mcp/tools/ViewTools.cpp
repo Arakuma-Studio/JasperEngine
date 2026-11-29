@@ -2390,8 +2390,8 @@ void registerViewTools(McpRegistry& registry) {
         tool.name = "set_scene_camera";
         tool.title = "Set Scene View Camera";
         tool.description =
-            "Aim the editor's Scene view camera (not a game camera; no undo). 3D: position, target, orbit (yaw/pitch "
-            "degrees added to the view around the target, +pitch up), distance; 2D/UI: center, zoom. No arguments: reads.";
+            "Aim the Scene view camera (not a game camera; no undo). 3D: position, target, orbit (yaw/pitch "
+            "degrees added to the view, +pitch up), distance; 2D/UI: center, zoom. No args: reads.";
         tool.inputSchema = object({
             {"scene", viewScene},
             {"position", vec3("")},
