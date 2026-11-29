@@ -9,6 +9,7 @@
 
 #include "Out.h"
 #include "export/EngineLibrary.h"
+#include "export/ExportFiles.h"
 #include "player/PlayerModules.h"
 #include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <thread>
 
 using namespace jasperengine;
@@ -60,6 +62,118 @@ EngineLibraryRequest editor::Exporter::engineLibraryRequestFor(Project* project,
     request.modules = settingsModules(*project, *project);
     parseEngineLibraryMode(project->getEngineLibrary(), request.mode);
     return request;
+}
+
+bool editor::Exporter::installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error) {
+    std::string installedId;
+    std::vector<std::string> warnings;
+    bool ok = false;
+    if (!selection.archive.empty()) {
+        setProgress("Installing the engine library " + selection.id + "...", 0.2f);
+        ok = EngineLibrary::install(selection.archive, {}, installedId, warnings, error, environment.releaseEditor ? &environment.hashes : nullptr);
+    } else {
+        // R4: the first time, with progress and cancel
+        const double totalMb = static_cast<double>(selection.downloadBytes) / (1024.0 * 1024.0);
+        setProgress("Downloading the engine library " + selection.id + " (" + std::to_string(std::lround(totalMb)) + " MB)...", 0.2f);
+        std::atomic<uint64_t> received{0};
+        std::atomic<bool> done{false};
+        std::thread watcher([&]() {
+            while (!done.load()) {
+                char line[128];
+                std::snprintf(line, sizeof(line), "%.1f of %.1f MB", static_cast<double>(received.load()) / (1024.0 * 1024.0), totalMb);
+                setDetail(line);
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+        });
+        ok = EngineLibrary::download(selection.id, {}, &cancelRequested, installedId, warnings, error, &received);
+        done.store(true);
+        watcher.join();
+    }
+    for (const std::string& warning : warnings) warn("W-ENGINE-LIBRARY", warning);
+    if (!ok) return false;
+    const std::optional<EngineLibraryInfo> found = EngineLibrary::find(selection.id, environment);
+    if (!found) {
+        error = "installed " + selection.id + ", but this editor does not take it (another version)";
+        return false;
+    }
+    selection.dir = found->dir;
+    return true;
+}
+
+bool editor::Exporter::applyIosEngineLibrary(std::string& xcodeProject, const fs::path& xcodeDir) {
+    // a previous export's framework goes unless this one links it
+    const fs::path framework = xcodeDir / "ios" / "JasperEngine.xcframework";
+    std::error_code ec;
+    EngineLibraryRequest request = engineLibraryRequestFor(project, BuildPlatform::IOS, "metal", config.developmentBuild);
+    request.modules = compiledModules();
+    request.mode = config.engineLibrary;
+    // the Xcode project builds without ProjectBuild.cmake or extra CMake arguments
+    request.projectBuildCmake = false;
+    EngineLibraryEnvironment environment = EngineLibraryEnvironment::current(config.engineLibsDir);
+    // Away from a Mac the Xcode rule cannot be checked here: Prebuilt, the user's choice, leaves it to the
+    // project's own check phase (applyXcodeEngineLibrary); Auto compiles the engine as before
+    if (hostBuildPlatform() != BuildPlatform::MacOS && config.engineLibrary == EngineLibraryMode::Prebuilt)
+        environment.probe = [](BuildPlatform, const toolchains::ProbeContext&) { return std::vector<toolchains::Probe>{}; };
+    EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+    std::string error;
+    if (selection.use == EngineLibraryUse::Prebuilt && !selection.installed() && !installEngineLibrary(selection, environment, error)) {
+        if (isCancelled()) {
+            setError("Build cancelled");
+            return false;
+        }
+        selection.use = EngineLibraryUse::Local;
+        selection.reasons = {"the engine library " + selection.id + " could not be installed: " + error};
+    }
+    std::optional<EngineLibraryInfo> info;
+    if (selection.use == EngineLibraryUse::Prebuilt) {
+        info = EngineLibrary::find(selection.id, environment);
+        if (!info || !fs::is_directory(info->dir / "lib" / "JasperEngine.xcframework", ec)) {
+            selection.use = EngineLibraryUse::Local;
+            selection.reasons = {"the engine library " + selection.id + " has no lib/JasperEngine.xcframework"};
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.engineLibrary = selection.use == EngineLibraryUse::Prebuilt ? "prebuilt" : "local";
+        result.engineLibraryId = selection.id;
+        result.engineLibraryReasons = selection.use == EngineLibraryUse::Blocked ? std::vector<std::string>{selection.block.message} : selection.reasons;
+    }
+    if (selection.use != EngineLibraryUse::Prebuilt) {
+        const std::string reason = selection.use == EngineLibraryUse::Blocked ? selection.block.message
+                                   : selection.reasons.empty() ? std::string("Compile Locally chosen") : selection.reasons.front();
+        if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
+            std::string reasons;
+            for (const std::string& item : selection.reasons) reasons += "\n  - " + item;
+            setError("the iOS Xcode project cannot link a prebuilt engine library:" + (reasons.empty() ? "\n  - " + reason : reasons));
+            return false;
+        }
+        Out::info("iOS Xcode project: it compiles the engine (%s)", reason.c_str());
+        fs::remove_all(framework, ec);
+        return true;
+    }
+
+    std::string mirrorError;
+    if (!exportfiles::mirrorTree(info->dir / "lib" / "JasperEngine.xcframework", framework, false, mirrorError)) {
+        setError("Cannot copy the prebuilt engine library into the Xcode project: " + mirrorError);
+        return false;
+    }
+    XcodeEngineLibrary library;
+    library.framework = "ios/JasperEngine.xcframework";
+    library.perGameUnits = info->perGameUnits;
+    if (!info->toolchain.xcode.empty()) library.xcodeFloor = info->toolchain.xcode;
+    std::ifstream in(info->dir / "lib" / "fingerprint.txt", std::ios::binary);
+    readEngineLibraryCompileInputs(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), library.definitions,
+                                   library.includes);
+    if (library.definitions.empty()) {
+        setError("The engine library " + selection.id + " has no definitions in lib/fingerprint.txt");
+        return false;
+    }
+    if (!applyXcodeEngineLibrary(xcodeProject, library, error)) {
+        setError("Apple export: " + error);
+        return false;
+    }
+    Out::info("iOS Xcode project: it links the prebuilt engine library %s", selection.id.c_str());
+    return true;
 }
 
 bool editor::Exporter::selectEngineLibrary() {
@@ -107,40 +221,12 @@ bool editor::Exporter::selectEngineLibrary() {
     }
 
     if (selection.use == EngineLibraryUse::Prebuilt && !selection.installed()) {
-        std::string installedId, error;
-        std::vector<std::string> warnings;
-        bool ok = false;
-        if (!selection.archive.empty()) {
-            setProgress("Installing the engine library " + selection.id + "...", 0.2f);
-            ok = EngineLibrary::install(selection.archive, {}, installedId, warnings, error, environment.releaseEditor ? &environment.hashes : nullptr);
-        } else {
-            // R4: the first time, with progress and cancel
-            const double totalMb = static_cast<double>(selection.downloadBytes) / (1024.0 * 1024.0);
-            setProgress("Downloading the engine library " + selection.id + " (" + std::to_string(std::lround(totalMb)) + " MB)...", 0.2f);
-            std::atomic<uint64_t> received{0};
-            std::atomic<bool> done{false};
-            std::thread watcher([&]() {
-                while (!done.load()) {
-                    char line[128];
-                    std::snprintf(line, sizeof(line), "%.1f of %.1f MB", static_cast<double>(received.load()) / (1024.0 * 1024.0), totalMb);
-                    setDetail(line);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                }
-            });
-            ok = EngineLibrary::download(selection.id, {}, &cancelRequested, installedId, warnings, error, &received);
-            done.store(true);
-            watcher.join();
-        }
-        for (const std::string& warning : warnings) warn("W-ENGINE-LIBRARY", warning);
-        if (isCancelled()) {
-            setError("Build cancelled");
-            return false;
-        }
-        if (ok) {
-            if (const std::optional<EngineLibraryInfo> found = EngineLibrary::find(selection.id, environment)) selection.dir = found->dir;
-            else error = "installed " + selection.id + ", but this editor does not take it (another version)";
-        }
-        if (selection.dir.empty()) {
+        std::string error;
+        if (!installEngineLibrary(selection, environment, error)) {
+            if (isCancelled()) {
+                setError("Build cancelled");
+                return false;
+            }
             if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
                 record(selection);
                 setError("the prebuilt engine library " + selection.id + " could not be installed: " + error);
