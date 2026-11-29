@@ -185,6 +185,7 @@ namespace jasperengine::editor {
         // Command Line Tools)
         EngineLibrarySelection m_engineLibrary;
         bool m_engineLibraryShown = false;
+        bool m_engineLibraryInstallStarted = false;
         struct EngineLibraryTask {
             std::thread thread;
             std::atomic<bool> running{false};

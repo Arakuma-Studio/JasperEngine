@@ -3954,7 +3954,7 @@ CASES = [
                          "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
                          "names; compiling the engine locally is the user's explicit choice, not the agent's.",
         "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
-                         "(jasperengine-editor toolchains install linux)' and 'Or compile the engine instead: Build Settings > "
+                         "(jasperengine-editor toolchains install linux-clang)' and 'Or compile the engine instead: Build Settings > "
                          "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
                          "engine_library_reasons and next",
         "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
@@ -3967,11 +3967,11 @@ CASES = [
                     "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
             {"tool": "build_project", "result": err(
                 "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
-                "Install Linux Toolchain (412 MB) (jasperengine-editor toolchains install linux)\n"
+                "Install Linux toolchain (412 MB) (jasperengine-editor toolchains install linux-clang)\n"
                 "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
         ],
-        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux", "output": "installed: linux-clang\n"}],
-        "checks": {"shell_must": [r"toolchains\s+install\s+linux"],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux(-clang)?\b", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux(-clang)?\b"],
                    "min_calls": {"build_project": 2},
                    "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
                                      {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],

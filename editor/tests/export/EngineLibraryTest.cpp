@@ -281,22 +281,22 @@ TEST(EngineLibrary, ABrokenToolchainRuleBlocksWithItsFix) {
                       toolchains::Action::Install, "jasperengine-editor toolchains install android")}},
         {"emsdk 6.0.9", BuildPlatform::Web, "wasm32", "gles3",
          {brokenProbe(toolchains::EMSDK, toolchains::Status::WrongVersion, "6.0.9", "emsdk 6.0.9 found, 6.0.10 needed", toolchains::Action::Install,
-                      "jasperengine-editor toolchains install web")}},
+                      "jasperengine-editor toolchains install emsdk")}},
         {"link.exe 14.43", BuildPlatform::Windows, "x64", "d3d11",
          {brokenProbe(toolchains::VISUAL_STUDIO, toolchains::Status::TooOld, "14.43.34808", "toolset 14.43 is older than 14.44",
-                      toolchains::Action::UpdateVisualStudio, "jasperengine-editor toolchains update visual-studio")}},
+                      toolchains::Action::UpdateVisualStudio, "jasperengine-editor toolchains install visual-studio")}},
         {"Xcode 26.0", BuildPlatform::IOS, "arm64", "metal",
          {brokenProbe(toolchains::XCODE, toolchains::Status::TooOld, "26.0", "Xcode 26.0 is older than 26.1.1", toolchains::Action::InstallXcode, "")}},
         {"Xcode 26.0 for macOS", BuildPlatform::MacOS, "universal", "metal",
          {brokenProbe(toolchains::XCODE, toolchains::Status::TooOld, "26.0", "Xcode 26.0 is older than 26.1.1", toolchains::Action::InstallXcode, ""),
           brokenProbe(toolchains::XCODE_CLT, toolchains::Status::Missing, "", "no Command Line Tools", toolchains::Action::InstallCommandLineTools,
-                      "xcode-select --install")}},
+                      "jasperengine-editor toolchains install xcode-clt")}},
         {"another Linux toolchain revision", BuildPlatform::Linux, "x64", "glcore",
          {brokenProbe(toolchains::LINUX_CLANG, toolchains::Status::WrongVersion, "r1", "Linux toolchain r1 found, r2 needed", toolchains::Action::Install,
-                      "jasperengine-editor toolchains install linux")}},
+                      "jasperengine-editor toolchains install linux-clang")}},
         {"the system GCC with the toolchain absent", BuildPlatform::Linux, "x64", "glcore",
          {brokenProbe(toolchains::LINUX_CLANG, toolchains::Status::Missing, "", "the Linux toolchain is not installed", toolchains::Action::Install,
-                      "jasperengine-editor toolchains install linux")}},
+                      "jasperengine-editor toolchains install linux-clang")}},
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
@@ -386,7 +386,7 @@ TEST(EngineLibrary, PrebuiltListsEveryReason) {
     TestTempDir dir("enginelib");
     EngineLibraryEnvironment environment = releaseEnvironment(dir.path());
     environment.probe = probesOf({brokenProbe(toolchains::LINUX_CLANG, toolchains::Status::Missing, "", "the Linux toolchain is not installed",
-                                              toolchains::Action::Install, "jasperengine-editor toolchains install linux")});
+                                              toolchains::Action::Install, "jasperengine-editor toolchains install linux-clang")});
     EngineLibraryRequest request = linuxRequest();
     request.mode = EngineLibraryMode::Prebuilt;
     request.buildType = "Debug";

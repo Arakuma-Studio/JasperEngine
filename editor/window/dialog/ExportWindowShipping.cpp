@@ -21,6 +21,7 @@
 #include "platform/ExternalTools.h"
 #include "platform/IosProject.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
+#include "toolchains/ToolchainInstallTask.h"
 #include "toolchains/Toolchains.h"
 #include "util/CommandRunner.h"
 #include "io/AtomicFile.h"
@@ -457,6 +458,18 @@ void ExportWindow::drawEngineLibraryRow() {
         refreshPlayerState();
     }
 
+    // a toolchain install this row started: the row probes again once it ends
+    if (m_engineLibraryInstallStarted) {
+        if (toolchains::ToolchainInstallTask::get().running()) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Installing %s...", m_engineLibrary.block.fixLabel.c_str());
+            Backend::getApp().requestRedraw();
+            return;
+        }
+        m_engineLibraryInstallStarted = false;
+        refreshPlayerState();
+    }
+
     static const char* const labels[] = {"Auto", "Prebuilt", "Compile Locally"};
     static const char* const names[] = {"auto", "prebuilt", "local"};
     int index = 0;
@@ -509,18 +522,10 @@ void ExportWindow::drawEngineLibraryRow() {
             clicked = ImGui::Button((block.fixLabel + "##EngineLibraryFix").c_str());
         }
         if (clicked && (block.fix == toolchains::Action::Install || block.fix == toolchains::Action::AcceptLicences)) {
-            startEngineLibraryTask(block.fixLabel, true, [block](EngineLibraryTask& task, std::string& message) {
-                toolchains::InstallOptions options;
-                options.cancel = &task.cancel;
-                options.progress = [&task](const toolchains::InstallProgress& step) {
-                    task.done.store(step.done);
-                    task.total.store(step.total);
-                };
-                options.output = [](const std::string& line) { Out::build("%s", line.c_str()); };
-                const toolchains::InstallResult installed = toolchains::install(block.tools, options);
-                message = installed.ok ? "installed" : installed.error;
-                return installed.ok;
-            });
+            // the editor's one toolchain install (its progress and the SDK licence the user answers)
+            if (!toolchains::ToolchainInstallTask::get().start(block.tools, {}))
+                Out::warning("Engine Library: another toolchain install is running");
+            m_engineLibraryInstallStarted = true;
         } else if (clicked && block.fix == toolchains::Action::UpdateVisualStudio) {
             startEngineLibraryTask(block.fixLabel, false, [block](EngineLibraryTask&, std::string& message) {
                 // never from the Installer folder (Microsoft's documentation): a folder of the editor's own
