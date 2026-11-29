@@ -70,7 +70,7 @@ in `limit_hits`) unless `humanize.joint_limits` is on (the default, independent 
 The 22 slots: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_/right_` +
 `shoulder`, `upper_arm`, `lower_arm`, `hand`, `upper_leg`, `lower_leg`, `foot`, `toes`. A rig may
 lack the optional ones (`chest`, `upper_chest`, `neck`, shoulders, toes): their angles are ignored.
-Fingers, eyes and jaw keep their rest pose.
+Eyes and jaw keep their rest pose; the fingers too unless the pose has `hands` (Poses).
 
 Useful numbers: a relaxed arm is `upper_arm.raise` 8..15 and `lower_arm.bend` 10..20; a walk
 contact has the front `upper_leg.forward` about 25 and the back one about -15; a crouch is
@@ -92,6 +92,7 @@ standing knees at 2 or more (soft knees) so the frames stay off the 0 limit.
 | `lift` | when `grounded` is false: height above the floor in body units (about metres for a human; 0..3) |
 | `offset` | `{left, forward}`: hips horizontal offset in body units (-5..5), the character's own axes |
 | `angles` | `{dof: degrees}`; only DOFs at least 0.05 degrees away from 0 are listed |
+| `hands` | hand shapes, only for a hand that has one: `{left, right}`, each `{thumb, index, middle, ring, little}` (curl, 0 = the model's rest fingers, 1 = curled into the palm) and `spread` (0..1, fingers fanned). Edit with a preset name (`rest`, `relaxed`, `open`, `fist`, `point`) or a partial object: `hands: {right: "fist", left: {index: 0}}`. They move with the hand's timing; an animation without any leaves the fingers to clips |
 
 `start_time` (read only) is when the pose is reached. Timing: pose 0 at 0; each pose holds `hold`,
 then moves to the next one in its transition's `duration`; a looping animation also moves from the
@@ -105,9 +106,9 @@ last pose back to the first. `length` = all holds + all transitions; a one-pose 
 
 | op | arguments |
 |---|---|
-| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `from_clip` + `time` (instead of `from`: the pose of a clip at that second, see Poses from a clip), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` |
+| `add_pose` | `after` (-1 = first; default last), `name`, `from` (pose to copy; default `after`, neutral when empty), `blend_to` + `blend` (0..1: angles, offset and lift lerped toward that pose: in-betweens), `from_clip` + `time` (instead of `from`: the pose of a clip at that second, see Poses from a clip), `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `hands`, `transition` |
 | `import_clip` | `clip`, `poses` (how many, evenly spaced) or `step` (seconds apart; default 8 poses), `extremes` (true: at the moments the motion turns or pauses, at least `step` (0.1 s) apart, up to `poses`), `start`, `end` (seconds), `mode` (`replace`, the default, or `append`): see Poses from a clip |
-| `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
+| `update_pose` | `index` + any of `name`, `hold`, `grounded`, `lift`, `offset`, `angles`, `add_angles`, `hands`, `transition` (`null` clears the custom one). Metadata never changes angles or offset |
 | `delete_pose` | `index` (the last pose cannot be deleted) |
 | `move_pose` | `index`, `to` |
 | `mirror_pose` | `index`, `as_new` (true: a mirrored copy inserted after it), `name` (default: L and R swapped, `Contact R` -> `Contact L`). Exact: mirroring twice gives the pose back |

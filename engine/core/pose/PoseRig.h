@@ -102,6 +102,18 @@ namespace jasperengine::pose {
         // the canonical world rotation of any skeleton bone in the rest pose (C^-1 * rest world)
         Quatd restWorldCanonical(int skeletonBone) const;
 
+        // Hand shapes (#117): the finger joints of `extra` (the rig's finger bones) with their curl
+        // and spread axes in each joint's local frame, from the rest pose's palm. Call after build
+        // and before the rig is shared; a hand without the index finger and one more finger, or
+        // whose fingers are not under it, takes no shape. FK and localRotationPrecise apply
+        // HumanPose::hands to them.
+        void setFingers(const HumanExtraMap& extra);
+        bool hasHandShape(BodySide side) const;             // setFingers found that hand's fingers
+        int fingerBone(HumanExtraBone joint) const;          // skeleton index of a shaped finger joint, -1
+        // a skeleton bone's local rotation in `pose`: a slot's from the pose, a shaped finger
+        // joint's rest turned by the pose's hand shape, every other bone's rest
+        Quatd localRotationPrecise(int skeletonBone, const HumanPose& pose) const;
+
         void setSkin(std::shared_ptr<PoseSkin> skin);
         const PoseSkin* skin() const;                       // optional exact lowest point
 
@@ -135,6 +147,13 @@ namespace jasperengine::pose {
             Quatd neutral;                      // N_b, canonical
         };
 
+        struct Finger {
+            int bone = -1;                      // skeleton index, -1: no shape
+            Quatd rest;                         // rest local rotation
+            Vec3d curlAxis;                     // local: turns the finger toward the palm
+            Vec3d spreadAxis;                   // local, proximal joints: turns it toward the thumb's side
+        };
+
         bool computeGrounding(std::string* error);
         void fkPrecise(const HumanPose& pose, std::vector<Quatd>& rot, std::vector<Affine3d>& world) const;
         Quatd boneE(HumanBone bone, const Quatd& local) const;
@@ -156,6 +175,9 @@ namespace jasperengine::pose {
         double floor = 0.0;
         double scale = 1.0;
         std::shared_ptr<PoseSkin> skinPtr;
+        std::array<Finger, HUMAN_FINGER_BONE_COUNT> fingers;
+        std::vector<int> boneFinger;            // skeleton index -> finger joint or -1
+        std::array<bool, 2> shapedHands{};      // left, right
     };
 
     // Mirror (4.5): left/right triples swapped, centre U/F-axis DOFs negated, offset.x negated

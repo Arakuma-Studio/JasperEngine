@@ -35,6 +35,7 @@
 #include "window/EditorModal.h"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <cmath>
 #include <cstdio>
@@ -2324,7 +2325,86 @@ void editor::PoseAnimationWindow::drawPoseTab(){
     ImGui::Checkbox("Ghost during preview", &view.ghostDuringPreview);
     ImGui::SetItemTooltip("While previewing, ghost the key pose the playhead is leaving");
 
+    drawHands();
     drawJointAngles();
+}
+
+// #117: the selected poses' hand shapes (docs/specs/pose-hand-shapes.md)
+void editor::PoseAnimationWindow::drawHands(){
+    const std::shared_ptr<const pose::PoseAnimationData> held = view();
+    const pose::PoseAnimationData* animation = held.get();
+    if (!animation) return;
+    ImGui::Spacing();
+    if (!Theme::foldoutHeader("Hands")) return;
+    const std::vector<int> sel = selection();
+    const std::shared_ptr<pose::PoseRig>& rig = session.rig();
+    const float labelWidth = Theme::dpi(110.0f);
+    for (int side = 0; side < 2; side++){
+        const pose::BodySide bodySide = side == 0 ? pose::BodySide::Left : pose::BodySide::Right;
+        ImGui::PushID(side);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(side == 0 ? "Left hand" : "Right hand");
+        if (rig && !rig->hasHandShape(bodySide)){
+            ImGui::SameLine();
+            ImGui::TextColored(Theme::Colors::SubtleText, "(no fingers mapped: Avatar...)");
+        }
+        // the preset the primary pose matches
+        const int primary = session.primary();
+        std::string current = "Custom";
+        if (primary >= 0 && primary < static_cast<int>(animation->poses.size())){
+            for (const std::string& name : pose::handPresetNames()){
+                std::array<float, pose::HAND_VALUES> values{};
+                pose::handPreset(name, values);
+                bool same = true;
+                for (int v = 0; v < pose::HAND_VALUES; v++){
+                    same = same && std::fabs(animation->poses[primary].body.hands[(size_t)(side * pose::HAND_VALUES + v)] - values[(size_t)v]) < 1e-4f;
+                }
+                if (same){
+                    current = name;
+                    current[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(current[0])));
+                    break;
+                }
+            }
+        }
+        ImGui::SameLine(labelWidth);
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        if (ImGui::BeginCombo("##HandPreset", current.c_str())){
+            for (const std::string& name : pose::handPresetNames()){
+                std::string label = name;
+                label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+                if (ImGui::Selectable(label.c_str(), label == current)){
+                    std::array<float, pose::HAND_VALUES> values{};
+                    pose::handPreset(name, values);
+                    pose::PoseAnimationData edited = *animation;
+                    poseui::setOnSelection(edited, sel, [side, values](pose::PoseKey& k){
+                        for (int v = 0; v < pose::HAND_VALUES; v++) k.body.hands[(size_t)(side * pose::HAND_VALUES + v)] = values[(size_t)v];
+                    });
+                    commit(edited, "Hand shape");
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Rest: the model's own fingers. Relaxed, Open, Fist, Point: a hand shape for the selected poses");
+        for (int v = 0; v < pose::HAND_VALUES; v++){
+            const size_t i = static_cast<size_t>(side * pose::HAND_VALUES + v);
+            const char* name = pose::handValueName(static_cast<pose::HandValue>(v));
+            std::string label = name;
+            label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+            fieldLabel(label.c_str(), labelWidth);
+            poseui::MixedValue mixed = poseui::mixedValue(*animation, sel, [i](const pose::PoseKey& k){ return k.body.hands[i]; });
+            float value = mixed.value;
+            const std::string id = std::string("##Hand") + (side == 0 ? "L" : "R") + name;
+            if (mixedSlider(id.c_str(), value, mixed.mixed, pose::ranges::HAND_MIN, pose::ranges::HAND_MAX, "%.2f")){
+                pose::PoseAnimationData edited = *animation;
+                poseui::setOnSelection(edited, sel, [i, value](pose::PoseKey& k){ k.body.hands[i] = value; });
+                commit(edited, "Hand shape", widgetMergeKey(id.c_str()));
+            }
+            finishWidgetEdit();
+            ImGui::SetItemTooltip("%s", v == static_cast<int>(pose::HandValue::Spread) ? "0: the rest pose, 1: the fingers fanned apart"
+                                                                                       : "0: the rest pose, 1: curled into the palm");
+        }
+        ImGui::PopID();
+    }
 }
 
 void editor::PoseAnimationWindow::drawJointAngles(){

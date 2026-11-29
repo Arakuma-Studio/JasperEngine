@@ -351,6 +351,19 @@ Json poseJson(const PoseAnimationData& data, const Timeline& timeline, const Pos
             if (std::fabs(value) >= 0.05f) angles[dofName(dof)] = r1(value);
         }
         pose["angles"] = angles;
+        // hand shapes (#117): only a hand that has one
+        Json hands = Json::object();
+        for (int side = 0; side < 2; side++) {
+            Json hand = Json::object();
+            bool shaped = false;
+            for (int v = 0; v < HAND_VALUES; v++) {
+                const float value = key.body.hands[(size_t)(side * HAND_VALUES + v)];
+                hand[handValueName(static_cast<HandValue>(v))] = r4(value);
+                shaped = shaped || value != 0.0f;
+            }
+            if (shaped) hands[side == 0 ? "left" : "right"] = hand;
+        }
+        if (!hands.empty()) pose["hands"] = hands;
     }
     if (realised && index < realised->metrics.size()) pose["metrics"] = metricsJson(realised->metrics[index]);
     return pose;
@@ -536,9 +549,9 @@ struct EditState {
 const std::map<std::string, std::vector<std::string>>& opArguments() {
     static const std::map<std::string, std::vector<std::string>> table = {
         {"add_pose", {"op", "after", "name", "from", "blend_to", "blend", "from_clip", "time", "hold", "grounded", "lift", "offset",
-                      "angles", "add_angles", "transition"}},
+                      "angles", "add_angles", "hands", "transition"}},
         {"import_clip", {"op", "clip", "poses", "step", "extremes", "start", "end", "mode"}},
-        {"update_pose", {"op", "index", "name", "hold", "grounded", "lift", "offset", "angles", "add_angles", "transition"}},
+        {"update_pose", {"op", "index", "name", "hold", "grounded", "lift", "offset", "angles", "add_angles", "hands", "transition"}},
         {"delete_pose", {"op", "index"}},
         {"move_pose", {"op", "index", "to"}},
         {"mirror_pose", {"op", "index", "as_new", "name"}},
@@ -559,6 +572,39 @@ std::vector<std::string> opNames() {
     std::vector<std::string> names;
     for (const auto& entry : opArguments()) names.push_back(entry.first);
     return names;
+}
+
+// hands (#117): {left, right}, each a preset name or a partial {thumb, index, middle, ring, little,
+// spread} (0..1, clamped later with the other values)
+bool readHands(const Json& value, const std::string& path, HandShapes& hands, std::string& error) {
+    if (!readObject(value, path, error) || !checkKeys(value, path, {"left", "right"}, error)) return false;
+    for (int side = 0; side < 2; side++) {
+        const char* name = side == 0 ? "left" : "right";
+        if (!value.contains(name)) continue;
+        const Json& hand = value[name];
+        const std::string handPath = path + "." + name;
+        float* values = &hands[(size_t)(side * HAND_VALUES)];
+        if (hand.is_string()) {
+            std::array<float, HAND_VALUES> preset{};
+            if (!handPreset(hand.get<std::string>(), preset)) {
+                std::string names;
+                for (const std::string& n : handPresetNames()) names += (names.empty() ? "" : ", ") + n;
+                error = handPath + ": unknown hand shape '" + hand.get<std::string>() + "' (presets: " + names +
+                        "; or an object of thumb, index, middle, ring, little, spread 0..1)";
+                return false;
+            }
+            std::copy(preset.begin(), preset.end(), values);
+            continue;
+        }
+        if (!readObject(hand, handPath, error) ||
+            !checkKeys(hand, handPath, {"thumb", "index", "middle", "ring", "little", "spread"}, error)) return false;
+        for (auto it = hand.begin(); it != hand.end(); ++it) {
+            HandValue v = HandValue::Thumb;
+            handValueFromName(it.key(), v);
+            if (!readNumber(it.value(), handPath + "." + it.key(), values[static_cast<int>(v)], error)) return false;
+        }
+    }
+    return true;
 }
 
 // The fields add_pose and update_pose share: hold, grounded, lift, offset, angles, add_angles,
@@ -617,6 +663,10 @@ bool applyKeyFields(EditState& state, size_t index, const Json& op, const std::s
         if (!readAngles(op["add_angles"], path + ".add_angles", angles, error)) return false;
         for (const auto& [dof, degrees] : angles) key.body.angles[dof] += degrees;
         fields.push_back("add_angles (" + std::to_string(angles.size()) + ")");
+    }
+    if (op.contains("hands")) {
+        if (!readHands(op["hands"], path + ".hands", key.body.hands, error)) return false;
+        fields.push_back("hands");
     }
     return true;
 }
@@ -766,6 +816,7 @@ bool addPose(EditState& state, const Json& op, const std::string& path, std::str
         }
         const PoseKey& target = poses[to];
         for (int dof = 0; dof < DOF_COUNT; dof++) key.body.angles[dof] = lerpDof(key.body.angles[dof], target.body.angles[dof], blend);
+        for (size_t v = 0; v < key.body.hands.size(); v++) key.body.hands[v] += (target.body.hands[v] - key.body.hands[v]) * blend;
         key.body.offset.x += (target.body.offset.x - key.body.offset.x) * blend;
         key.body.offset.z += (target.body.offset.z - key.body.offset.z) * blend;
         key.lift += (target.lift - key.lift) * blend;

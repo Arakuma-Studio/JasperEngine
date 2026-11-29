@@ -270,6 +270,44 @@ TEST(PoseSampler, AutoCurveIsSmoothThroughThePoses){
     EXPECT_LT(bodyRate(heldInput, heldInput.timeline.start[1], 1e-3, boneIndex(H::LeftUpperArm)).length(), 0.05);
 }
 
+// #117 (pose-hand-shapes AC2): a hand's shape moves with its hand's timing, every curve, and
+// mirrors with the hands; the auto curve carries it smoothly too
+TEST(PoseSampler, HandShapesFollowTheHandsTiming){
+    const PoseRig& rig = *tposeRig().rig;
+    std::vector<BodyPose> bodies(3);
+    const size_t index = (size_t)handValueIndex(BodySide::Left, HandValue::Index);
+    const size_t right = (size_t)handValueIndex(BodySide::Right, HandValue::Thumb);
+    bodies[1].hands[index] = 1.0f;
+    bodies[2].hands[index] = 0.5f;
+    bodies[1].hands[right] = 0.4f;
+    PoseAnimationData data = makeAnimation(bodies, false, 0.2f);
+    data.settings.transition.curve = TransitionCurve::Linear;
+    data.settings.transition.duration = 0.4f;
+    data.settings.overlap = 0.0f;
+    SamplerInput input = inputFor(data, rig);
+    HumanPose out;
+    sample(input, static_cast<float>(input.timeline.start[0] + 0.2), out);
+    EXPECT_NEAR(out.hands[index], 0.5f, 1e-5) << "half way, linear";
+    EXPECT_NEAR(out.hands[right], 0.2f, 1e-5);
+    sample(input, static_cast<float>(input.timeline.length), out);
+    EXPECT_NEAR(out.hands[index], 0.5f, 1e-5) << "the last key";
+    // the frames carry them
+    const std::vector<HumanPose> f = frames(input, 30);
+    float most = 0.0f;
+    for (const HumanPose& frame : f) most = std::max(most, frame.hands[index]);
+    EXPECT_NEAR(most, 1.0f, 1e-3);
+    // auto: through the middle key without a stop
+    data.settings.transition.curve = autoCurve();
+    data.poses[1].hold = 0.0f;
+    data.poses[2].body.hands[index] = 1.5f;   // still rising after key 1 (the sampler does not clamp)
+    input = inputFor(data, rig);
+    HumanPose before, after;
+    const double t1 = input.timeline.start[1];
+    sample(input, static_cast<float>(t1 - 0.01), before);
+    sample(input, static_cast<float>(t1 + 0.01), after);
+    EXPECT_GT(after.hands[index] - before.hands[index], 0.01f);
+}
+
 TEST(PoseSampler, FramesCountAndLoopSeam){
     const PoseRig& rig = *tposeRig().rig;
     for (bool loop : {true, false}){

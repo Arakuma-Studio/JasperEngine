@@ -171,8 +171,15 @@ values on both sides are mirror images. The full table with the signs and the li
 [agent guide](mcp/guide/pose-animation.md#angles-degrees-from-a-neutral-standing-pose).
 
 Because the angles are measured from each model's own neutral pose, they mean the same thing on
-every humanoid. Fingers, eyes and the jaw are not part of a pose (they keep their rest pose; humanoid
-clips animate them).
+every humanoid. Eyes and the jaw are not part of a pose (they keep their rest pose; humanoid clips
+animate them).
+
+A pose can also shape each **hand**: the Pose tab's **Hands** section has a preset per hand
+(Rest, Relaxed, Open, Fist, Point) and a slider for the curl of each finger (0 = the model's own
+fingers, 1 = curled into the palm) and for the spread. The curls bend toward the palm on every
+rig (measured from its finger bones, so the hand needs its fingers mapped: Avatar > Mapping), move
+with the hand's timing and mirror with the pose. An animation where every hand is at Rest leaves
+the fingers alone, so a fingers clip on the Animation Player underneath still drives them.
 
 A pose also has: a **hold** (seconds it is held before the transition out), **Grounded** (the
 lowest point of the body touches the floor, automatically; turn it off for airborne poses and set

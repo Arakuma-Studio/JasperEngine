@@ -395,4 +395,55 @@ TEST(PoseRig, NeutralPalmTwistFromTheFingers){
     EXPECT_TRUE(std::isnan(neutralPalmTwist(*t.rig, HumanExtraMap(), BodySide::Left)));
 }
 
+// #117 (docs/specs/pose-hand-shapes.md AC1): a curl turns every finger toward the palm (in the
+// neutral pose the palms face the body), spread fans the index toward the thumb, all 0 is the rest
+TEST(PoseRig, HandShapeCurlsTowardThePalm){
+    const TestRig& t = tposeRig();
+    PoseRig rig = *t.rig;
+    rig.setFingers(autoDetectExtraBones(t.skeleton, autoDetectHumanoid(t.skeleton)));
+    ASSERT_TRUE(rig.hasHandShape(BodySide::Left));
+    ASSERT_TRUE(rig.hasHandShape(BodySide::Right));
+    EXPECT_GE(rig.fingerBone(HumanExtraBone::LeftIndexDistal), 0);
+    EXPECT_LT(rig.fingerBone(HumanExtraBone::LeftRingProximal), 0) << "the test rig has no ring finger";
+
+    const HumanPose rest = rig.neutralPose();
+    const std::vector<Vec3d> restPositions = worldPositions(rig, rest);
+    auto gap = [](const std::vector<Vec3d>& a, const std::vector<Vec3d>& b){
+        double worst = a.size() == b.size() ? 0.0 : 1e9;
+        for (size_t i = 0; i < a.size() && i < b.size(); i++) worst = std::max(worst, (a[i] - b[i]).length());
+        return worst;
+    };
+    HumanPose shaped = rest;
+    // all 0: every bone where it was, bit for bit
+    EXPECT_EQ(gap(worldPositions(rig, shaped), restPositions), 0.0);
+    auto tip = [&](const std::vector<Vec3d>& positions, HumanExtraBone joint){
+        return toCanonical(rig, positions[(size_t)rig.fingerBone(joint)]);
+    };
+    shaped.hands[(size_t)handValueIndex(BodySide::Left, HandValue::Index)] = 1.0f;
+    shaped.hands[(size_t)handValueIndex(BodySide::Right, HandValue::Middle)] = 1.0f;
+    const std::vector<Vec3d> curled = worldPositions(rig, shaped);
+    // the left palm faces -L (toward the body), the right one +L
+    EXPECT_LT(tip(curled, HumanExtraBone::LeftIndexDistal).x - tip(restPositions, HumanExtraBone::LeftIndexDistal).x, -0.02);
+    EXPECT_GT(tip(curled, HumanExtraBone::RightMiddleDistal).x - tip(restPositions, HumanExtraBone::RightMiddleDistal).x, 0.02);
+    EXPECT_LT((tip(curled, HumanExtraBone::LeftMiddleDistal) - tip(restPositions, HumanExtraBone::LeftMiddleDistal)).length(), 1e-9)
+        << "only the curled finger moves";
+    // spread: the index toward the thumb's side (forward with the palms in), the middle stays
+    HumanPose spread = rest;
+    spread.hands[(size_t)handValueIndex(BodySide::Left, HandValue::Spread)] = 1.0f;
+    const std::vector<Vec3d> fanned = worldPositions(rig, spread);
+    EXPECT_GT(tip(fanned, HumanExtraBone::LeftIndexDistal).z - tip(restPositions, HumanExtraBone::LeftIndexDistal).z, 0.005);
+    EXPECT_LT((tip(fanned, HumanExtraBone::LeftMiddleDistal) - tip(restPositions, HumanExtraBone::LeftMiddleDistal)).length(), 1e-9);
+    // the body pose carries them; mirroring swaps the hands
+    BodyPose body;
+    body.hands[(size_t)handValueIndex(BodySide::Left, HandValue::Thumb)] = 0.7f;
+    EXPECT_EQ(rig.fromBodyPose(body, nullptr, true, 0.0f).hands, body.hands);
+    EXPECT_EQ(rig.toBodyPose(rig.fromBodyPose(body, nullptr, true, 0.0f)).hands, body.hands);
+    const BodyPose mirrored = mirrorBodyPose(body);
+    EXPECT_EQ(mirrored.hands[(size_t)handValueIndex(BodySide::Right, HandValue::Thumb)], 0.7f);
+    EXPECT_EQ(mirrored.hands[(size_t)handValueIndex(BodySide::Left, HandValue::Thumb)], 0.0f);
+    // a rig without setFingers: no shape, the fingers at rest
+    EXPECT_FALSE(t.rig->hasHandShape(BodySide::Left));
+    EXPECT_EQ(gap(worldPositions(*t.rig, shaped), worldPositions(*t.rig, rest)), 0.0);
+}
+
 }  // namespace PoseRigTest_cpp

@@ -500,6 +500,29 @@ async def test_poses_from_a_clip(ed: Editor):
     ed.check(not (ed.project / path).exists(), "two undo steps: the import, then the creation")
 
 
+async def test_hand_shapes(ed: Editor):
+    """#117 (docs/specs/pose-hand-shapes.md AC4): hands by preset or partial object, clamped and
+    echoed, read back only for a shaped hand, mirrored with the pose"""
+    path = "assets/anim/hands.poseanim"
+    r = await ed.call("edit_pose_animation", path=path, create={"preview_model": HERO}, ops=[
+        {"op": "add_pose", "name": "Punch R", "hands": {"right": "fist", "left": {"index": 0.5, "spread": 2}}},
+    ])
+    clamped = {c["field"]: (c["requested"], c["applied"]) for c in r["clamped"]}
+    ed.check_eq(clamped.get("poses[0].hands.left.spread"), (2, 1), f"clamped: {r['clamped']}")
+    got = await ed.call("get_pose_animation", path=path)
+    hands = got["poses"][0]["hands"]
+    ed.check_eq(hands["right"], {"thumb": 0.8, "index": 1, "middle": 1, "ring": 1, "little": 1, "spread": 0}, f"the fist: {hands}")
+    ed.check(approx(hands["left"]["index"], 0.5) and approx(hands["left"]["spread"], 1), f"partial: {hands['left']}")
+    r = await ed.call("edit_pose_animation", path=path, ops=[{"op": "mirror_pose", "index": 0},
+                                                            {"op": "update_pose", "index": 0, "hands": {"right": "rest"}}])
+    got = await ed.call("get_pose_animation", path=path)
+    ed.check_eq(got["poses"][0]["name"], "Punch L", "the mirror swaps the name")
+    ed.check_eq(sorted(got["poses"][0]["hands"]), ["left"], f"the fist moved to the left hand, the right is at rest: {got['poses'][0]}")
+    msg = await ed.check_error("edit_pose_animation", path=path, ops=[{"op": "update_pose", "index": 0, "hands": {"left": "claw"}}])
+    ed.check("presets: rest, relaxed, open, fist, point" in msg, msg)
+    await undo_project(ed, 2)
+
+
 # -- mirror, presets, auto timing ----------------------------------------------
 
 async def test_mirror_twice_is_exact(ed: Editor):

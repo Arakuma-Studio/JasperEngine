@@ -227,7 +227,7 @@ namespace jasperengine::pose {
         }
 
         void readPose(const Json& object, PoseKey& key, const std::string& path, std::vector<std::string>& warnings){
-            warnUnknownKeys(object, {"name", "hold", "grounded", "lift", "transition", "offset", "angles"}, path, warnings);
+            warnUnknownKeys(object, {"name", "hold", "grounded", "lift", "transition", "offset", "hands", "angles"}, path, warnings);
             readString(object, "name", key.name, path, warnings);
             readFloat(object, "hold", key.hold, path, warnings);
             readBool(object, "grounded", key.grounded, path, warnings);
@@ -247,6 +247,22 @@ namespace jasperengine::pose {
                 warnUnknownKeys(*offset, {"left", "forward"}, path + ".offset", warnings);
                 readFloat(*offset, "left", key.body.offset.x, path + ".offset", warnings);
                 readFloat(*offset, "forward", key.body.offset.z, path + ".offset", warnings);
+            }
+
+            // hand shapes (#117): optional, per hand {thumb, index, middle, ring, little, spread}
+            if (const Json* hands = objectAt(object, "hands", path, warnings)){
+                warnUnknownKeys(*hands, {"left", "right"}, path + ".hands", warnings);
+                for (int side = 0; side < 2; side++){
+                    const char* sideName = side == 0 ? "left" : "right";
+                    const std::string handPath = path + ".hands." + sideName;
+                    if (const Json* hand = objectAt(*hands, sideName, path + ".hands", warnings)){
+                        warnUnknownKeys(*hand, {"thumb", "index", "middle", "ring", "little", "spread"}, handPath, warnings);
+                        for (int v = 0; v < HAND_VALUES; v++){
+                            readFloat(*hand, handValueName(static_cast<HandValue>(v)), key.body.hands[(size_t)(side * HAND_VALUES + v)],
+                                      handPath, warnings);
+                        }
+                    }
+                }
             }
 
             if (const Json* angles = objectAt(object, "angles", path, warnings)){
@@ -339,6 +355,20 @@ namespace jasperengine::pose {
             text += indent + "\"transition\": " + (key.customTransition ? transitionText(key.transition) : "null") + ",\n";
             text += indent + "\"offset\": {\"left\": " + number(key.body.offset.x) +
                     ", \"forward\": " + number(key.body.offset.z) + "},\n";
+            // only a hand with a shape (#117): a file without one reads as before everywhere
+            std::string hands;
+            for (int side = 0; side < 2; side++){
+                bool shaped = false;
+                for (int v = 0; v < HAND_VALUES; v++) shaped = shaped || key.body.hands[(size_t)(side * HAND_VALUES + v)] != 0.0f;
+                if (!shaped) continue;
+                std::string hand = std::string(hands.empty() ? "" : ", ") + (side == 0 ? "\"left\": {" : "\"right\": {");
+                for (int v = 0; v < HAND_VALUES; v++){
+                    hand += std::string(v == 0 ? "" : ", ") + quote(handValueName(static_cast<HandValue>(v))) + ": " +
+                            number(key.body.hands[(size_t)(side * HAND_VALUES + v)]);
+                }
+                hands += hand + "}";
+            }
+            if (!hands.empty()) text += indent + "\"hands\": {" + hands + "},\n";
             text += indent + "\"angles\": " + anglesText(key, indent) + "}";
             return text;
         }

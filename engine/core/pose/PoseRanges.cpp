@@ -5,6 +5,7 @@
 
 #include "pose/PoseDofs.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -119,6 +120,53 @@ namespace jasperengine::pose {
                 angle = wrapped;
             }
         }
+
+        for (int side = 0; side < 2; side++){
+            for (int v = 0; v < HAND_VALUES; v++){
+                clampValue(key.body.hands[(size_t)(side * HAND_VALUES + v)], ranges::HAND_MIN, ranges::HAND_MAX,
+                           path + ".hands." + (side == 0 ? "left." : "right.") + handValueName(static_cast<HandValue>(v)), reports);
+            }
+        }
+    }
+
+    const char* handValueName(HandValue value){
+        switch (value){
+            case HandValue::Thumb: return "thumb";
+            case HandValue::Index: return "index";
+            case HandValue::Middle: return "middle";
+            case HandValue::Ring: return "ring";
+            case HandValue::Little: return "little";
+            case HandValue::Spread: break;
+        }
+        return "spread";
+    }
+
+    bool handValueFromName(const std::string& name, HandValue& value){
+        for (int v = 0; v < HAND_VALUES; v++){
+            if (name == handValueName(static_cast<HandValue>(v))){
+                value = static_cast<HandValue>(v);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    const std::vector<std::string>& handPresetNames(){
+        static const std::vector<std::string> names = {"rest", "relaxed", "open", "fist", "point"};
+        return names;
+    }
+
+    bool handPreset(const std::string& name, std::array<float, HAND_VALUES>& values){
+        std::string key;
+        for (char c : name) key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        // thumb, index, middle, ring, little, spread
+        if (key == "rest") values = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        else if (key == "relaxed") values = {0.25f, 0.3f, 0.35f, 0.4f, 0.45f, 0.1f};
+        else if (key == "open") values = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.6f};
+        else if (key == "fist") values = {0.8f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+        else if (key == "point") values = {0.8f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+        else return false;
+        return true;
     }
 
     void clampData(PoseAnimationData& data, std::vector<ClampReport>& reports){

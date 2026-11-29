@@ -320,6 +320,7 @@ namespace jasperengine::editor{
         void drawFeelTab();
         void drawHumanizeTab();
         void drawJointAngles();
+        void drawHands();
         void drawCurvePlot(const pose::Transition& transition, const ImVec2& size);
         void drawMappingPopup();
         void drawOpenPopup();

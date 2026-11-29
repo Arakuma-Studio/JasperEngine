@@ -78,6 +78,9 @@ namespace jasperengine::pose {
                         const std::array<float, HUMAN_BONE_COUNT>* twistDegrees){
         built = false;
         twists.fill(0.0f);
+        fingers.fill(Finger());
+        boneFinger.assign(skeleton.bones.size(), -1);
+        shapedHands = {false, false};
         if (twistDegrees){
             for (int s = 0; s < HUMAN_BONE_COUNT; s++){
                 const float value = (*twistDegrees)[(size_t)s];
@@ -306,7 +309,7 @@ namespace jasperengine::pose {
         for (int i : order){
             const SkeletonBone& bone = skel.bones[i];
             const int slot = boneSlot[i];
-            const Quatd localRot = slot >= 0 ? Quatd(pose.rotations[slot]).normalized() : Quatd(bone.rotation).normalized();
+            const Quatd localRot = localRotationPrecise(i, pose);
             const Vec3d localPos = slot == 0 ? Vec3d(pose.hipsPosition) : Vec3d(bone.position);
             const Affine3d local = Affine3d::fromTRS(localPos, localRot, Vec3d(bone.scale));
             if (bone.parent >= 0){
@@ -462,6 +465,7 @@ namespace jasperengine::pose {
         }
         const Vec3d displacement = character.inverse() * (hipsParent.apply(Vec3d(pose.hipsPosition)) - neutralHips);
         body.offset = Vector3(static_cast<float>(displacement.x / scale), 0.0f, static_cast<float>(displacement.z / scale));
+        body.hands = pose.hands;
         return body;
     }
 
@@ -469,6 +473,7 @@ namespace jasperengine::pose {
         for (int s = 0; s < HUMAN_BONE_COUNT; s++){
             pose.rotations[s] = slots[s].bone >= 0 && built ? localFromAngles(boneAt(s), &body.angles[s * DOFS_PER_BONE]) : Quaternion();
         }
+        pose.hands = body.hands;
     }
 
     HumanPose PoseRig::fromBodyPose(const BodyPose& body, const PoseSkin* skinOverride, bool grounded, float lift) const{
@@ -481,6 +486,130 @@ namespace jasperengine::pose {
         setHipsWorldPosition(pose, (neutralHips + horizontal).toVector3());
         groundPose(pose, grounded ? 0.0f : lift, skinOverride ? skinOverride : skinPtr.get());
         return pose;
+    }
+
+    namespace {
+        // spec pose-hand-shapes R2: the most a joint curls (proximal, intermediate, distal) and
+        // how far spread turns a proximal joint toward the thumb's side, degrees
+        const double FINGER_CURL[2][3] = {{80.0, 95.0, 65.0}, {35.0, 45.0, 60.0}};   // fingers, thumb
+        const double FINGER_SPREAD[5] = {15.0, 12.0, 0.0, -8.0, -16.0};               // thumb .. little
+    }
+
+    void PoseRig::setFingers(const HumanExtraMap& extra){
+        fingers.fill(Finger());
+        boneFinger.assign(skel.bones.size(), -1);
+        shapedHands = {false, false};
+        if (!built){
+            return;
+        }
+        std::vector<Quatd> rot;
+        std::vector<Affine3d> world;
+        fkPrecise(rest, rot, world);
+        for (int side = 0; side < 2; side++){
+            const HumanBone hand = side == 0 ? HumanBone::LeftHand : HumanBone::RightHand;
+            if (!has(hand)){
+                continue;
+            }
+            const int handBone = slots[slotIndex(hand)].bone;
+            auto under = [&](int bone){
+                for (int b = skel.bones[bone].parent, guard = 0; b >= 0 && guard < 4096; b = skel.bones[b].parent, guard++){
+                    if (b == handBone) return true;
+                }
+                return false;
+            };
+            // finger 0 thumb .. 4 little, joint 0 proximal .. 2 distal
+            auto boneOf = [&](int finger, int joint){
+                const std::string& name = extra.bones[(size_t)(side * 15 + finger * 3 + joint)];
+                const int bone = name.empty() ? -1 : findSkeletonBone(skel, name);
+                return bone >= 0 && under(bone) ? bone : -1;
+            };
+            // the palm: the finger bases' direction from the hand and the line from the little (else
+            // ring, else middle) finger's base to the index finger's
+            const int index = boneOf(1, 0);
+            int other = -1;
+            for (int finger = 4; finger >= 2 && other < 0; finger--) other = boneOf(finger, 0);
+            if (index < 0 || other < 0){
+                continue;
+            }
+            Vec3d bases;
+            int baseCount = 0;
+            for (int finger = 1; finger <= 4; finger++){
+                const int bone = boneOf(finger, 0);
+                if (bone >= 0){
+                    bases += world[(size_t)bone].t;
+                    baseCount++;
+                }
+            }
+            const Vec3d along = (bases * (1.0 / baseCount) - world[(size_t)handBone].t).normalized();
+            Vec3d across = world[(size_t)index].t - world[(size_t)other].t;
+            across = (across - along * across.dot(along)).normalized();
+            // the palm's side: +L x +F = -U for a left hand palm down with the fingers along +L
+            const Vec3d palm = (side == 0 ? along.cross(across) : across.cross(along)).normalized();
+            if (along.length() < 0.5 || across.length() < 0.5 || palm.length() < 0.5){
+                continue;
+            }
+            for (int finger = 0; finger < 5; finger++){
+                for (int joint = 0; joint < 3; joint++){
+                    const int bone = boneOf(finger, joint);
+                    if (bone < 0){
+                        continue;
+                    }
+                    // the finger's direction at this joint: toward the next joint, else the first
+                    // child bone, else on along the previous joint's
+                    const Vec3d p0 = world[(size_t)bone].t;
+                    int next = joint < 2 ? boneOf(finger, joint + 1) : -1;
+                    for (size_t c = 0; next < 0 && c < skel.bones.size(); c++){
+                        if (skel.bones[c].parent == bone) next = static_cast<int>(c);
+                    }
+                    Vec3d direction = next >= 0 ? world[(size_t)next].t - p0 : p0 - world[(size_t)skel.bones[bone].parent].t;
+                    if (direction.length() < 1e-9) direction = along;
+                    direction = direction.normalized();
+                    Vec3d curl = direction.cross(palm);
+                    if (curl.length() < 1e-6) curl = across.cross(palm);
+                    const Vec3d spread = palm.cross(direction).dot(across) >= 0.0 ? palm : palm * -1.0;
+                    Finger& f = fingers[(size_t)(side * 15 + finger * 3 + joint)];
+                    const Quatd inverse = rot[(size_t)bone].normalized().inverse();
+                    f.bone = bone;
+                    f.rest = Quatd(skel.bones[(size_t)bone].rotation).normalized();
+                    f.curlAxis = (inverse * curl.normalized()).normalized();
+                    f.spreadAxis = (inverse * spread).normalized();
+                    boneFinger[(size_t)bone] = side * 15 + finger * 3 + joint;
+                }
+            }
+            shapedHands[(size_t)side] = true;
+        }
+    }
+
+    bool PoseRig::hasHandShape(BodySide side) const{
+        return side == BodySide::Left ? shapedHands[0] : (side == BodySide::Right ? shapedHands[1] : false);
+    }
+
+    int PoseRig::fingerBone(HumanExtraBone joint) const{
+        const int index = extraIndex(joint);
+        return index >= 0 && index < HUMAN_FINGER_BONE_COUNT ? fingers[(size_t)index].bone : -1;
+    }
+
+    Quatd PoseRig::localRotationPrecise(int skeletonBone, const HumanPose& pose) const{
+        if (skeletonBone < 0 || (size_t)skeletonBone >= skel.bones.size()){
+            return Quatd();
+        }
+        const int slot = boneSlot[(size_t)skeletonBone];
+        if (slot >= 0){
+            return Quatd(pose.rotations[(size_t)slot]).normalized();
+        }
+        const int joint = (size_t)skeletonBone < boneFinger.size() ? boneFinger[(size_t)skeletonBone] : -1;
+        if (joint >= 0){
+            const Finger& f = fingers[(size_t)joint];
+            const int side = joint / 15, finger = (joint % 15) / 3, k = joint % 3;
+            const double curl = pose.hands[(size_t)(side * HAND_VALUES + finger)];
+            const double spread = k == 0 ? pose.hands[(size_t)(side * HAND_VALUES + static_cast<int>(HandValue::Spread))] : 0.0;
+            if (curl == 0.0 && spread == 0.0){
+                return f.rest;
+            }
+            return (f.rest * axisAngleRad(f.spreadAxis, degToRad(spread * FINGER_SPREAD[finger])) *
+                    axisAngleRad(f.curlAxis, degToRad(curl * FINGER_CURL[finger == 0 ? 1 : 0][k]))).normalized();
+        }
+        return Quatd(skel.bones[(size_t)skeletonBone].rotation).normalized();
     }
 
     void PoseRig::setSkin(std::shared_ptr<PoseSkin> skin){
@@ -612,6 +741,10 @@ namespace jasperengine::pose {
             }
         }
         result.offset = Vector3(-body.offset.x, body.offset.y, body.offset.z);
+        for (int v = 0; v < HAND_VALUES; v++){
+            result.hands[(size_t)v] = body.hands[(size_t)(HAND_VALUES + v)];
+            result.hands[(size_t)(HAND_VALUES + v)] = body.hands[(size_t)v];
+        }
         return result;
     }
 

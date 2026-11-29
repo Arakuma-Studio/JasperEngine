@@ -58,12 +58,28 @@ namespace jasperengine::pose {
     constexpr int DOFS_PER_BONE = 3;
     constexpr int DOF_COUNT = HUMAN_BONE_COUNT * DOFS_PER_BONE;
 
-    // Rig-independent pose: joint angles in degrees (0 = neutral standing pose) and the hips
+    // Hand shapes (#117, docs/specs/pose-hand-shapes.md): per hand the curl of each finger (0 = the
+    // rest pose, 1 = curled) and a spread (0 = rest, 1 = fanned); all 0 is the rest pose
+    enum class HandValue : uint8_t { Thumb = 0, Index, Middle, Ring, Little, Spread };
+    constexpr int HAND_VALUES = 6;
+    constexpr int HAND_VALUE_COUNT = 2 * HAND_VALUES;          // left hand, then right
+    inline int handValueIndex(BodySide side, HandValue value){
+        return (side == BodySide::Right ? HAND_VALUES : 0) + static_cast<int>(value);
+    }
+    using HandShapes = std::array<float, HAND_VALUE_COUNT>;
+    // any hand value of `hands` not 0
+    inline bool hasHandShape(const HandShapes& hands){
+        for (float v : hands) if (v != 0.0f) return true;
+        return false;
+    }
+
+    // Rig-independent pose: joint angles in degrees (0 = neutral standing pose), the hips
     // horizontal offset in the canonical character frame, in humanScale units (y is always 0:
-    // the vertical position comes from grounding and PoseKey::lift)
+    // the vertical position comes from grounding and PoseKey::lift), and the hand shapes
     struct BodyPose {
         std::array<float, DOF_COUNT> angles{};
         Vector3 offset = Vector3(0, 0, 0);
+        HandShapes hands{};
     };
 
     // One key pose of a Pose Animation
@@ -88,6 +104,7 @@ namespace jasperengine::pose {
     struct HumanPose {
         std::array<Quaternion, HUMAN_BONE_COUNT> rotations;
         Vector3 hipsPosition = Vector3(0, 0, 0);
+        HandShapes hands{};                // the finger joints' shape (PoseRig::setFingers)
     };
 
     // The transition out of pose `index` (its own when custom, else the animation's)
