@@ -8599,6 +8599,8 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         // its large meshes to .mesh assets (S98 F1)
         MeshAssetFiles::extractScene(*this, *sceneProject, fullPath);
         resolveSceneAssetRefs(*sceneProject, false);
+        // a Button edited since the last update writes the image its transition shows (#615)
+        sceneProject->scene->getSystem<UISystem>()->applyButtonUpdates();
     }
 
     try {
@@ -9062,6 +9064,8 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     // its large meshes to .mesh assets (S98 F1), here: they edit the scene's components
     MeshAssetFiles::extractScene(*this, *sceneProject, path.is_relative() ? getProjectPath() / path : path);
     resolveSceneAssetRefs(*sceneProject, false);
+    // a Button edited since the last update writes the image its transition shows (#615)
+    sceneProject->scene->getSystem<UISystem>()->applyButtonUpdates();
     for (auto& [prefabPath, prefab] : prefabAssets) {
         if (prefab.registry && prefab.instances.count(sceneId) && (prefab.isModified || prefab.needsUpgrade)) {
             resolveRegistryAssetRefs(prefab.registry.get(), false);
