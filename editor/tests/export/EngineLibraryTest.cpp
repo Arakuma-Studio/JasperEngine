@@ -659,7 +659,8 @@ TEST(EngineLibrary, TheIosXcodeProjectLinksTheXcframeworkInItsPrebuiltMode) {
     // the macOS app is as it was
     EXPECT_EQ(xcodeTargetText(pbx, "\"JasperEngine macOS\""), macBefore);
     // every object the edit names exists once
-    for (const char* name : {"/* JasperEngine.xcframework */ = {", "/* ShaderPool.cpp */ = {isa = PBXFileReference",
+    // (the template's own reference to ShaderPool.cpp stays: jasperengine-ios compiles it)
+    for (const char* name : {"/* JasperEngine.xcframework */ = {", "name = ShaderPool.cpp; path = ../../core/pool/ShaderPool.cpp;",
                              "/* Check the Xcode of the prebuilt engine library */ = {"})
         EXPECT_EQ(xcodeCount(pbx, name), 1u) << name;
 
