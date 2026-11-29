@@ -20,7 +20,6 @@
 #include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
-#include "miniz.h"
 #include "zstd.h"
 
 #include <gtest/gtest.h>
@@ -102,13 +101,31 @@ using jaspertest::TestHttpServer;
         return out + std::string(1024, '\0');
     }
 
+    uint32_t crc32Of(const std::string& data) {
+        uint32_t crc = 0xffffffffu;
+        for (unsigned char c : data) {
+            crc ^= c;
+            for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+        return ~crc;
+    }
+
+    // gzip with stored deflate blocks (RFC 1951 BTYPE 00): what the reader inflates, with no compressor here
     std::string gzip(const std::string& data) {
-        size_t size = 0;
-        void* deflated = tdefl_compress_mem_to_heap(data.data(), data.size(), &size, TDEFL_DEFAULT_MAX_PROBES);
         std::string out = std::string("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03", 10);
-        out.append(static_cast<const char*>(deflated), size);
-        mz_free(deflated);
-        const mz_ulong crc = mz_crc32(MZ_CRC32_INIT, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+        size_t pos = 0;
+        do {
+            const size_t n = std::min<size_t>(data.size() - pos, 65535);
+            const bool last = pos + n == data.size();
+            out += char(last ? 1 : 0);
+            out += char(n & 0xff);
+            out += char(n >> 8);
+            out += char(~n & 0xff);
+            out += char((~n >> 8) & 0xff);
+            out.append(data, pos, n);
+            pos += n;
+        } while (pos < data.size());
+        const uint32_t crc = crc32Of(data);
         for (int i = 0; i < 4; i++) out += char((crc >> (8 * i)) & 0xff);
         for (int i = 0; i < 4; i++) out += char((data.size() >> (8 * i)) & 0xff);
         return out;
