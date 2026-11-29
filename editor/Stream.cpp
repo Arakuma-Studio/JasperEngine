@@ -5482,6 +5482,24 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
         sceneNode["waterWakeArea"] = scene->getWaterWakeArea();
     if (scene->getWaterWakeFade() != SceneSettings().waterWakeFade)
         sceneNode["waterWakeFade"] = scene->getWaterWakeFade();
+    // baked lighting (S104 R82, R83): written only away from its defaults (old scenes re-save unchanged)
+    {
+        const SceneSettings defaults;
+        if (scene->getBakedLighting().isSet())
+            encodeAssetRef(sceneNode, "bakedLighting", scene->getBakedLighting());
+        if (scene->getBakeTexelsPerMeter() != defaults.bakeTexelsPerMeter)
+            sceneNode["bakeTexelsPerMeter"] = YamlNumbers::text(scene->getBakeTexelsPerMeter());
+        if (scene->getBakeMaxAtlasSize() != defaults.bakeMaxAtlasSize)
+            sceneNode["bakeMaxAtlasSize"] = scene->getBakeMaxAtlasSize();
+        if (scene->getBakeMaskChannels() != defaults.bakeMaskChannels)
+            sceneNode["bakeMaskChannels"] = scene->getBakeMaskChannels();
+        if (scene->getBakeBounceChannels() != defaults.bakeBounceChannels)
+            sceneNode["bakeBounceChannels"] = scene->getBakeBounceChannels();
+        if (scene->getBakeBounceSamples() != defaults.bakeBounceSamples)
+            sceneNode["bakeBounceSamples"] = scene->getBakeBounceSamples();
+        if (scene->getBakeDepthTileSize() != defaults.bakeDepthTileSize)
+            sceneNode["bakeDepthTileSize"] = scene->getBakeDepthTileSize();
+    }
     sceneNode["lightState"] = lightStateToString(scene->getLightState());
     sceneNode["globalIlluminationIntensity"] = scene->getGlobalIlluminationIntensity();
     sceneNode["globalIlluminationColor"] = encodeVector3(scene->getGlobalIlluminationColor());
@@ -5678,6 +5696,14 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         ? decodeEnum(node, "waterWakeResolution", StreamSchema::waterWakeResolution()) : planarDefaults.waterWakeResolution);
     scene->setWaterWakeArea(node["waterWakeArea"] ? decodeFinite(node["waterWakeArea"], planarDefaults.waterWakeArea) : planarDefaults.waterWakeArea);
     scene->setWaterWakeFade(node["waterWakeFade"] ? decodeFinite(node["waterWakeFade"], planarDefaults.waterWakeFade) : planarDefaults.waterWakeFade);
+    // baked lighting: absent = no bake and the default settings (a reused scene decodes exactly)
+    scene->setBakedLighting(decodeAssetRef(node, "bakedLighting"));
+    scene->setBakeTexelsPerMeter(decodeFinite(node["bakeTexelsPerMeter"], planarDefaults.bakeTexelsPerMeter));
+    scene->setBakeMaxAtlasSize(node["bakeMaxAtlasSize"] ? YamlNumbers::as<int>(node["bakeMaxAtlasSize"]) : planarDefaults.bakeMaxAtlasSize);
+    scene->setBakeMaskChannels(node["bakeMaskChannels"] ? YamlNumbers::as<int>(node["bakeMaskChannels"]) : planarDefaults.bakeMaskChannels);
+    scene->setBakeBounceChannels(node["bakeBounceChannels"] ? YamlNumbers::as<int>(node["bakeBounceChannels"]) : planarDefaults.bakeBounceChannels);
+    scene->setBakeBounceSamples(node["bakeBounceSamples"] ? YamlNumbers::as<int>(node["bakeBounceSamples"]) : planarDefaults.bakeBounceSamples);
+    scene->setBakeDepthTileSize(node["bakeDepthTileSize"] ? YamlNumbers::as<int>(node["bakeDepthTileSize"]) : planarDefaults.bakeDepthTileSize);
 
     if (node["lightState"]) {
         scene->setLightState(decodeEnum(node, "lightState", StreamSchema::lightState()));

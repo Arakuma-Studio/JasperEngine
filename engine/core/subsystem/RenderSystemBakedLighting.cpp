@@ -4,7 +4,7 @@
 // S104's baked lighting in the renderer (docs/specs/S104-baked-dynamic-lighting.md R31-R36, R49,
 // R53-R58, R69): the scene's array texture, each light's per-light vector, a baked receiver's
 // members of its lights' block, and the Scene view's baked Draw Modes. Hooked from RenderSystem.cpp
-// and RenderSystemLighting.cpp; a scene that never had baked data (Scene::findBakedLighting null)
+// and RenderSystemLighting.cpp; a scene that never had baked data (Scene::findBakedLightingRuntime null)
 // does none of it.
 
 #include "RenderSystem.h"
@@ -51,7 +51,7 @@ Vector4 RenderSystem::packBakedLight(const BakedLightingRuntime* baked, Entity e
 }
 
 void RenderSystem::updateBakedLighting(bool& restructured){
-    BakedLightingRuntime* baked = scene->findBakedLighting();
+    BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     bakedLightRows = false;
     if (!baked)
         return;
@@ -120,7 +120,7 @@ void RenderSystem::releaseBakedLighting(){
 }
 
 uint8_t RenderSystem::bakedLightingInput(Entity entity, unsigned int submesh) const{
-    const BakedLightingRuntime* baked = scene->findBakedLighting();
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     if (!baked || !baked->hasData() || !baked->isReceiver(entity, submesh))
         return 0;
     return (uint8_t)(baked->getData()->bounceLayersPerPage > 0 ? ShaderPool::BakedLighting::MASKS_AND_BOUNCE : ShaderPool::BakedLighting::MASKS);
@@ -135,7 +135,7 @@ void RenderSystem::writeBakedLightingTail(const LightDataTail& tail, Entity enti
             std::memcpy(block + offset, values, count * sizeof(Vector4));
     };
     const bool tiled = (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS)) != 0;
-    const BakedLightingRuntime* baked = scene->findBakedLighting();
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     BakedLightingRuntime::ReceiverPlacement placement;
     const bool sampling = baked && baked->hasData() && bakedLightingTexture.getWidth() > 0 && baked->getReceiver(entity, submesh, placement);
 

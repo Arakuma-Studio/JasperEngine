@@ -128,6 +128,7 @@ namespace {
             case K::Dialogue: return AssetType::Dialogue;
             case K::VertexColors: return AssetType::VertexColors;
             case K::FogProfile: return AssetType::FogProfile;
+            case K::LightBake: return AssetType::LightBake;
             case K::None: case K::Any: case K::ModelOrPrefab: break;
         }
         return AssetType::Unknown;
@@ -318,6 +319,8 @@ namespace {
         row(Scope::SceneSettings, "postProcessing.lutTexture", Shape::Asset, AssetType::Texture, Base::Assets, Kind::SceneSettings);
         // Palette Quantize's palette (S43)
         row(Scope::SceneSettings, "postProcessing.palette", Shape::Asset, AssetType::Palette, Base::Assets, Kind::SceneSettings);
+        // the scene's baked lighting (S104 R83)
+        row(Scope::SceneSettings, "bakedLighting", Shape::Asset, AssetType::LightBake, Base::Assets, Kind::SceneSettings);
 
         row(Scope::SceneFile, "prefabs[]", Shape::PrefabRef, AssetType::Prefab, Base::Project, Kind::ScenePrefabList);
         row(Scope::SceneFile, "cppScripts[].path", Shape::Asset, AssetType::Script, Base::Project, Kind::CppScript);
@@ -1257,6 +1260,10 @@ bool AssetRefSchema::forEachSceneSettingsRef(Scene& scene, const AssetRefVisitor
     if (visit.asset(settings.palette, documentRow(Scope::SceneSettings, "postProcessing.palette"), "postProcessing.palette") ||
         settings.palette != scene.getPostProcessing().palette) {
         scene.setPostProcessing(settings);
+    }
+    AssetRef lightBake = scene.getBakedLighting();
+    if (visit.asset(lightBake, documentRow(Scope::SceneSettings, "bakedLighting"), "bakedLighting") || lightBake != scene.getBakedLighting()) {
+        scene.setBakedLighting(lightBake);
     }
     return visit.changed;
 }

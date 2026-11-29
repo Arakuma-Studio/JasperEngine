@@ -92,7 +92,7 @@ namespace {
         }
 
         BakedLightingRuntime& runtime(){
-            return scene.getBakedLighting();
+            return scene.getBakedLightingRuntime();
         }
 
         bool samples(Light& light){

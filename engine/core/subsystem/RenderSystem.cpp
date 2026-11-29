@@ -2396,7 +2396,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
 
     // S104 R32: on a baked receiver that samples, a light sampling the bake reaches the mesh only
     // when the bake lists it (its mean coverage over the mesh; -1: no restriction)
-    const BakedLightingRuntime* baked = scene->findBakedLighting();
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     const bool bakedReceiver = baked && baked->hasData() && baked->isSamplingReceiver(entity);
     auto bakedCoverage = [&](int index){
         if (!bakedReceiver || sceneLights[index].baked.x == 0.0f)
@@ -16292,7 +16292,7 @@ void RenderSystem::updateTransform(Transform& transform, Entity entity){
         mesh->shadowCasterRevision++;
     }
     // a baked receiver checks it is still where the bake saw it (S104 R35)
-    if (BakedLightingRuntime* baked = scene->findBakedLighting())
+    if (BakedLightingRuntime* baked = scene->findBakedLightingRuntime())
         baked->transformChanged(entity);
 }
 

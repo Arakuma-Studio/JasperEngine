@@ -294,7 +294,7 @@ TEST_F(BakedLightingGpu, BakedWallBlocksLight){
     bake.light(light, 0);
     const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
     bake.mask(receiver, 0, roomCoverage);
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     ASSERT_TRUE(render()) << "the scene never finished loading";
     EXPECT_EQ(ShaderPool::getBakedLighting(meshOf(floor).submeshes[0].shaderProperties), ShaderPool::BakedLighting::MASKS);
@@ -356,7 +356,7 @@ TEST_F(BakedLightingGpu, BakedMatchesRealtime){
             }
             return value;
         });
-        scene.getBakedLighting().setData(bake.data);
+        scene.getBakedLightingRuntime().setData(bake.data);
         EXPECT_TRUE(render());
         return shot();
     };
@@ -408,7 +408,7 @@ TEST_F(BakedLightingGpu, BakedEightLights){
             return ((int)std::floor((u + v * (float)(i % 3)) * (float)(i + 2)) % 2) ? 1.0f : 0.15f;
         });
     }
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     LightingTiers::setLightMode(LightMode::TILED);
     ASSERT_TRUE(render());
@@ -442,7 +442,7 @@ TEST_F(BakedLightingGpu, BakedTwoInstancesOfOneMesh){
     const int b = bake.receiver(right, 32, 32, 28);
     bake.mask(a, 0, [](float u, float v){ return (u - 0.5f) * (u - 0.5f) + (v - 0.5f) * (v - 0.5f) < 0.09f ? 0.0f : 1.0f; });
     bake.mask(b, 0, [](float u, float v){ return ((int)(u * 4.0f) + (int)(v * 4.0f)) % 2 ? 1.0f : 0.0f; });
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     ASSERT_TRUE(render());
     EXPECT_GOLDEN("baked_two_instances_of_one_mesh");
@@ -465,7 +465,7 @@ TEST_F(BakedLightingGpu, BakedLod1){
     bake.light(light, 0);
     const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
     bake.mask(receiver, 0, roomCoverage);
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     const MeshComponent& mesh = meshOf(floor);
     ASSERT_TRUE(render());
@@ -498,7 +498,7 @@ TEST_F(BakedLightingGpu, BakedWithoutAShadowCastingLight){
         const float r = std::sqrt((u - 0.5f) * (u - 0.5f) + (v - 0.5f) * (v - 0.5f));
         return (r > 0.2f && r < 0.3f) ? 0.0f : std::clamp((r - 0.08f) * 10.0f, 0.0f, 1.0f);
     });
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     ASSERT_TRUE(render());
     EXPECT_EQ(meshOf(floor).submeshes[0].shaderProperties & shaderPropertyBit(4), 0u) << "a variant with shadows";
@@ -518,7 +518,7 @@ TEST_F(BakedLightingGpu, NoShadowAtlasBoundWithoutShadowCasters){
     HandBake bake(ROOM_PAGE, 1, 0);
     bake.light(light, 0);
     bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
-    scene.getBakedLighting().setData(bake.data);
+    scene.getBakedLightingRuntime().setData(bake.data);
 
     ASSERT_TRUE(render());
     const Submesh& submesh = meshOf(floor).submeshes[0];
@@ -563,13 +563,13 @@ TEST_F(BakedLightingGpu, NoBakeSamePassesAndBindings){
     };
     const std::vector<std::string> before = frame();
     const std::vector<uint8_t> image = shot();
-    EXPECT_EQ(scene.findBakedLighting(), nullptr);
+    EXPECT_EQ(scene.findBakedLightingRuntime(), nullptr);
 
     // the runtime made, given nothing (an empty bake), then cleared
-    scene.getBakedLighting().setData(std::make_shared<BakedLightingData>());
-    EXPECT_FALSE(scene.getBakedLighting().hasData());
+    scene.getBakedLightingRuntime().setData(std::make_shared<BakedLightingData>());
+    EXPECT_FALSE(scene.getBakedLightingRuntime().hasData());
     EXPECT_EQ(frame(), before);
-    scene.getBakedLighting().clear();
+    scene.getBakedLightingRuntime().clear();
     EXPECT_EQ(frame(), before);
     EXPECT_FALSE(renderSystem().getBakedLightingTexture().isCreated());
     for (const std::string& line : before)
@@ -595,7 +595,7 @@ namespace {
         const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
         bake.mask(receiver, 0, [](float u, float){ return u < 0.5f ? 1.0f : 0.0f; });
         bake.bounce(receiver, 0, 0.6f, [](float u, float v){ return 0.6f * v * (0.5f + 0.5f * u); });
-        scene.getBakedLighting().setData(bake.data);
+        scene.getBakedLightingRuntime().setData(bake.data);
     }
 }
 

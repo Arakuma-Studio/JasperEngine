@@ -1129,3 +1129,7 @@ Each milestone is one PR that leaves `main` shippable.
 - **R69's Baked Draw Modes draw meshes that do not receive in a flat slate, not hatched.** A hatch
   would need a variant of every non-receiver's shader; the slate is the material tint the LOD Level
   mode already uses.
+- **A receiver's record in the `.lightbake` holds its page, block origin and size**
+  (`BakedLightingData.h`), not §6.3's "first layer, scale, offset": the runtime derives those from
+  the page and the atlas conventions the header fixes. A cooked scene of this feature is format
+  1.14 (the scene's `bakedLighting` and bake settings after the Fixed Timestep).

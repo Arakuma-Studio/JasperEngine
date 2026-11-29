@@ -74,7 +74,7 @@ namespace jasperengine{
         // cost one pointer test
         std::unique_ptr<SceneBvh> pickBvh;
         // the scene's baked lighting (S104), made when data is first handed to it
-        std::unique_ptr<BakedLightingRuntime> bakedLighting;
+        std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -245,9 +245,9 @@ namespace jasperengine{
         // The scene's baked lighting (docs/specs/S104-baked-dynamic-lighting.md): its loaded
         // .lightbake and each light's and receiver's state at run time. Made on the first call
         // (the loader or the editor handing it data), destroyed with the scene
-        BakedLightingRuntime& getBakedLighting();
+        BakedLightingRuntime& getBakedLightingRuntime();
         // null until then: a scene that never had baked data does no baked work
-        BakedLightingRuntime* findBakedLighting() const { return bakedLighting.get(); }
+        BakedLightingRuntime* findBakedLightingRuntime() const { return bakedLightingRuntime.get(); }
 
         void setMeshLodEnabled(bool enabled);
         bool isMeshLodEnabled() const;
@@ -300,6 +300,24 @@ namespace jasperengine{
         // seconds, 0.1..120 (clamped)
         void setWaterWakeFade(float fade);
         float getWaterWakeFade() const;
+
+        // Baked dynamic lighting (SceneSettings, S104 R83): the scene's .lightbake and the
+        // settings its next bake runs with. The setters store the nearest allowed value
+        // (bakedlighting::snap*); the bake reads them, nothing per frame does
+        void setBakedLighting(const AssetRef& lightBake);
+        const AssetRef& getBakedLighting() const;
+        void setBakeTexelsPerMeter(float texelsPerMeter);
+        float getBakeTexelsPerMeter() const;
+        void setBakeMaxAtlasSize(int size);
+        int getBakeMaxAtlasSize() const;
+        void setBakeMaskChannels(int channels);
+        int getBakeMaskChannels() const;
+        void setBakeBounceChannels(int channels);
+        int getBakeBounceChannels() const;
+        void setBakeBounceSamples(int samples);
+        int getBakeBounceSamples() const;
+        void setBakeDepthTileSize(int size);
+        int getBakeDepthTileSize() const;
 
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene

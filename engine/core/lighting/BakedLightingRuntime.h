@@ -7,8 +7,8 @@
 // A scene's baked lighting at run time (docs/specs/S104-baked-dynamic-lighting.md R12, R13,
 // R31-R36, R85): it owns the scene's BakedLightingData, resolves its entity numbers against the
 // scene, keeps the run-time state of each light and receiver, and answers the renderer. One per
-// Scene (Scene::getBakedLighting); a scene that never had baked data never makes one
-// (Scene::findBakedLighting is null), so nothing here runs for it.
+// Scene (Scene::getBakedLightingRuntime); a scene that never had baked data never makes one
+// (Scene::findBakedLightingRuntime is null), so nothing here runs for it.
 //
 // Who calls what:
 //   - the scene's loader, and the editor after every bake, hand it the data (setData; clear to

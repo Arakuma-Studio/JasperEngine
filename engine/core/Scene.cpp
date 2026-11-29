@@ -10,6 +10,7 @@
 #include "component/ScrollbarComponent.h"
 #include "script/ScriptRuntime.h"
 #include "Scene.h"
+#include "lighting/BakedLightingData.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "script/AsyncOwner.h"
@@ -416,6 +417,62 @@ void Scene::setWaterWakeFade(float fade){
 
 float Scene::getWaterWakeFade() const{
     return settings.waterWakeFade;
+}
+
+void Scene::setBakedLighting(const AssetRef& lightBake){
+    settings.bakedLighting = lightBake;
+}
+
+const AssetRef& Scene::getBakedLighting() const{
+    return settings.bakedLighting;
+}
+
+void Scene::setBakeTexelsPerMeter(float texelsPerMeter){
+    settings.bakeTexelsPerMeter = bakedlighting::snapTexelsPerMeter(texelsPerMeter);
+}
+
+float Scene::getBakeTexelsPerMeter() const{
+    return settings.bakeTexelsPerMeter;
+}
+
+void Scene::setBakeMaxAtlasSize(int size){
+    settings.bakeMaxAtlasSize = bakedlighting::snapMaxAtlasSize(size);
+}
+
+int Scene::getBakeMaxAtlasSize() const{
+    return settings.bakeMaxAtlasSize;
+}
+
+void Scene::setBakeMaskChannels(int channels){
+    settings.bakeMaskChannels = bakedlighting::snapMaskChannels(channels);
+}
+
+int Scene::getBakeMaskChannels() const{
+    return settings.bakeMaskChannels;
+}
+
+void Scene::setBakeBounceChannels(int channels){
+    settings.bakeBounceChannels = bakedlighting::snapBounceChannels(channels);
+}
+
+int Scene::getBakeBounceChannels() const{
+    return settings.bakeBounceChannels;
+}
+
+void Scene::setBakeBounceSamples(int samples){
+    settings.bakeBounceSamples = bakedlighting::snapBounceSamples(samples);
+}
+
+int Scene::getBakeBounceSamples() const{
+    return settings.bakeBounceSamples;
+}
+
+void Scene::setBakeDepthTileSize(int size){
+    settings.bakeDepthTileSize = bakedlighting::snapDepthTileSize(size);
+}
+
+int Scene::getBakeDepthTileSize() const{
+    return settings.bakeDepthTileSize;
 }
 
 double Scene::getSceneTime() const{
@@ -1376,11 +1433,11 @@ void Scene::load(){
     }
 }
 
-BakedLightingRuntime& Scene::getBakedLighting(){
-    if (!bakedLighting){
-        bakedLighting = std::make_unique<BakedLightingRuntime>(this);
+BakedLightingRuntime& Scene::getBakedLightingRuntime(){
+    if (!bakedLightingRuntime){
+        bakedLightingRuntime = std::make_unique<BakedLightingRuntime>(this);
     }
-    return *bakedLighting;
+    return *bakedLightingRuntime;
 }
 
 SceneBvh& Scene::getPickBvh(){
