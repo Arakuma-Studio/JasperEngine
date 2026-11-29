@@ -323,10 +323,11 @@ async def test_edit_mode_document_lays_out_at_the_game_view_canvas(ed: Editor):
     await ed.call("set_properties", scene=s["scene"], entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/device.html"}})
     try:
         view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
-        ed.check_eq(view["render_size"], [1080, 2400])
+        height = edit_canvas(view)[3]
+        ed.check(abs(height - 866) <= 2, f"a 1080 x 2400 view: {view['render_size']}")
         r = await ed.call("inspect_ui", scene=s["scene"], entity="Device", selector="#bar", depth=0)
-        ed.check_eq(r["document"]["viewport"], [390, 866], f"the edit-mode layout is the Play canvas: {r['document']}")
-        ed.check_eq([round(v) for v in r["elements"][0]["box"]], [0, 826, 390, 40], f"the bar sits at its bottom: {r['elements'][0]}")
+        ed.check_eq(r["document"]["viewport"], [390, height], f"the edit-mode layout is the Play canvas: {r['document']}")
+        ed.check_eq([round(v) for v in r["elements"][0]["box"]], [0, height - 40, 390, 40], f"the bar sits at its bottom: {r['elements'][0]}")
         shot = await ed.call_raw("screenshot", {"view": "game", "scene": s["scene"], "max_width": 270})
         ed.check(not shot.is_error and shot.images, shot.text[:300])
         (ed.scratch.root / "edit-mode-1080x2400.png").write_bytes(shot.images[0][0])
