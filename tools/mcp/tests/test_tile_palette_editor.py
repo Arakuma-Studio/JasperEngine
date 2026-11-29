@@ -753,8 +753,10 @@ async def test_layers_list_rows_keys_and_inspector(ed: Editor):
     await ui_input.frames(ed, 4)
     orders = await layer_orders(ed)
     await ui(ed).click_revealed(f"Ground  (Order {orders['Ground']})", "Inspector")
+    ed.check("Layer: Ground" in await status_message(ed), f"the Inspector's row chose Ground: {await status_message(ed)!r}")
     await ui(ed).click(await lcell(ed, 4, 1))
-    ed.check_eq(await tile_on(ed, "Ground", 4, 1), 1, "the Inspector's row made Ground active")
+    landed = {name: await tile_on(ed, name, 4, 1) for name in ("Ground", "Detail", "Top")}
+    ed.check_eq(landed["Ground"], 1, f"the Inspector's row made Ground active (cell (4, 1) on each layer: {landed}, status {await status_message(ed)!r})")
 
     # Ground's row dragged onto Top's: it draws on top now, in one step
     steps = len(await l_undo_names(ed))

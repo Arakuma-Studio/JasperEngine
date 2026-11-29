@@ -296,33 +296,7 @@ void TilePaletteWindow::drawLayers() {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(kindIcon(row.kind));
         ImGui::SetItemTooltip("%s", kindName(row.kind));
-        ImGui::SameLine();
-        // the eye and the lock at the row's right end, the name over the rest
-        const float buttons = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-        const bool active = tools.activeScene() == sceneProject->id && tools.activeLayer() == row.entity;
-        const std::string label = row.name + "##layerRow." + row.name;
-        if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        if (ImGui::Selectable(label.c_str(), active, ImGuiSelectableFlags_AllowOverlap,
-                              ImVec2(std::max(ImGui::GetContentRegionAvail().x - buttons, Theme::dpi(40.0f)), 0.0f))) {
-            tools.setActiveLayer(sceneProject->id, row.entity);
-        }
-        if (row.hidden) ImGui::PopStyleColor();
-        if (i < (size_t)tilepalette::kLayerKeys) {
-            ImGui::SetItemTooltip("%s", catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer").c_str());
-        }
-        if (ImGui::BeginDragDropSource()) {
-            ImGui::SetDragDropPayload(tilepalette::kLayerRowPayload, &row.entity, sizeof(row.entity));
-            ImGui::TextUnformatted(row.name.c_str());
-            ImGui::EndDragDropSource();
-        }
-        if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(tilepalette::kLayerRowPayload)) {
-                moved = *static_cast<const Entity*>(payload->Data);
-                target = row.entity;
-            }
-            ImGui::EndDragDropTarget();
-        }
-        // the Hierarchy's own Scene visibility and pick lock (S26 R23)
+        // the Hierarchy's own Scene visibility and pick lock (S26 R23), then the name over the rest
         ImGui::SameLine();
         const std::string eye = std::string(row.hidden ? ICON_FA_EYE_SLASH : ICON_FA_EYE) + "##layerEye." + row.name;
         if (ImGui::SmallButton(eye.c_str())) {
@@ -340,6 +314,27 @@ void TilePaletteWindow::drawLayers() {
         }
         ImGui::SetItemTooltip("%s", row.locked ? "Locked: not pickable in the Scene view, the brushes refuse it (click: unlock)"
                                                : "Lock against picking and painting");
+        ImGui::SameLine();
+        const bool active = tools.activeScene() == sceneProject->id && tools.activeLayer() == row.entity;
+        const std::string label = row.name + "##layerRow." + row.name;
+        if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        if (ImGui::Selectable(label.c_str(), active)) tools.setActiveLayer(sceneProject->id, row.entity);
+        if (row.hidden) ImGui::PopStyleColor();
+        if (i < (size_t)tilepalette::kLayerKeys) {
+            ImGui::SetItemTooltip("%s", catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer").c_str());
+        }
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload(tilepalette::kLayerRowPayload, &row.entity, sizeof(row.entity));
+            ImGui::TextUnformatted(row.name.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(tilepalette::kLayerRowPayload)) {
+                moved = *static_cast<const Entity*>(payload->Data);
+                target = row.entity;
+            }
+            ImGui::EndDragDropTarget();
+        }
         ImGui::PopID();
     }
     if (moved != NULL_ENTITY && target != NULL_ENTITY) reorderLayers(project, sceneProject->id, rows, moved, target);

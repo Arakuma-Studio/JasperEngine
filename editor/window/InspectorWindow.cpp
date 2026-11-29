@@ -14902,7 +14902,10 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         // makes it the Tile Palette's active layer (S104 R95)
         tilemap::TilemapTools& tileTools = tilemap::TilemapTools::get();
         const bool activeLayer = tileTools.activeScene() == sceneId && tileTools.activeLayer() == layer;
-        if (ImGui::Selectable(label.c_str(), activeLayer, ImGuiSelectableFlags_AllowOverlap)) tileTools.setActiveLayer(sceneId, layer);
+        if (ImGui::Selectable(label.c_str(), activeLayer, ImGuiSelectableFlags_AllowOverlap)) {
+            tileTools.setActiveLayer(sceneId, layer);
+            tileTools.notify("Layer: " + name);
+        }
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(inspectortilemap::kLayerRowPayload, &layer, sizeof(layer));
             ImGui::TextUnformatted(name.c_str());
