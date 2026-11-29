@@ -50,6 +50,7 @@
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
 #include "util/Prefab.h"
+#include "util/ScriptOverrideNames.h"
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
 
@@ -294,7 +295,10 @@ void getEntityTool(const CallPtr& call) {
         ctx.component = type;
         std::set<std::string> overridden;
         auto overrideIt = overrides.properties.find(type);
-        if (hasOverrides && overrideIt != overrides.properties.end()) overridden = overrideIt->second;
+        if (hasOverrides && overrideIt != overrides.properties.end()) {
+            // listed names: a script property overridden by its class name shows on its index
+            for (const std::string& name : overrideIt->second) overridden.insert(ScriptOverrideNames::indexName(registry, entity, type, name));
+        }
         Json props = Json::object();
         for (const auto& [propName, property] : Catalog::findEntityProperties(registry, entity, type)) {
             bool explicitlyAsked = false;

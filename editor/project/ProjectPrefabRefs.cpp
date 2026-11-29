@@ -12,8 +12,10 @@
 #include "util/ProjectUtils.h"
 #include "util/YamlNumbers.h"
 #include "util/CameraTextureLink.h"
+#include "util/ScriptOverrideNames.h"
 #include "texture/Texture.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 
@@ -21,7 +23,6 @@
 #include <unordered_set>
 
 using namespace jasperengine;
-using editor::prefabinternal::componentHasExternalEntityRef;
 
 // Translate a local entity through the supplied map. Prefab-boundary remaps clear values
 // outside the map; recovery remaps leave those unrelated values untouched.
@@ -106,36 +107,77 @@ static bool propertyRequested(const std::string& propertyName, const std::vector
     return false;
 }
 
+// True when a property holds an entity reference pointing outside the prefab instance:
+// a cross-scene reference, or a local entity that is not one of the instance's members.
+static bool pointsOutside(const editor::PropertyData& property, const std::unordered_set<Entity>& memberLocals) {
+    if (!property.ref) {
+        return false;
+    }
+    Entity target = NULL_ENTITY;
+    if (property.type == editor::PropertyType::EntityReference) {
+        const EntityReference* ref = static_cast<const EntityReference*>(property.ref);
+        if (ref->sceneId != 0) {
+            return true; // cross-scene reference
+        }
+        target = ref->entity;
+    } else if (property.type == editor::PropertyType::Entity) {
+        target = *static_cast<const Entity*>(property.ref);
+    } else if (property.type == editor::PropertyType::Texture) {
+        // Render to texture: the texture names its camera
+        target = editor::CameraTextureLink::parseLink(static_cast<const Texture*>(property.ref)->getId());
+    } else {
+        return false;
+    }
+    return target != NULL_ENTITY && !memberLocals.count(target);
+}
+
 namespace jasperengine::editor::prefabinternal {
 
-// True when a component holds an entity reference pointing outside the prefab
-// instance: a cross-scene reference, or a local entity that is not one of the
-// instance's members. Such references cannot be shared through the registry.
+// True when a component holds an entity reference pointing outside the prefab instance.
+// Such references cannot be shared through the registry.
 bool componentHasExternalEntityRef(EntityRegistry* registry, Entity entity, editor::ComponentType componentType, const std::unordered_set<Entity>& memberLocals) {
     for (auto& [propertyName, property] : editor::Catalog::findEntityProperties(registry, entity, componentType)) {
-        if (!property.ref) {
-            continue;
-        }
-        Entity target = NULL_ENTITY;
-        if (property.type == editor::PropertyType::EntityReference) {
-            EntityReference* ref = static_cast<EntityReference*>(property.ref);
-            if (ref->sceneId != 0) {
-                return true; // cross-scene reference
-            }
-            target = ref->entity;
-        } else if (property.type == editor::PropertyType::Entity) {
-            target = *static_cast<Entity*>(property.ref);
-        } else if (property.type == editor::PropertyType::Texture) {
-            // Render to texture: the texture names its camera
-            target = editor::CameraTextureLink::parseLink(static_cast<Texture*>(property.ref)->getId());
-        } else {
-            continue;
-        }
-        if (target != NULL_ENTITY && !memberLocals.count(target)) {
+        if (pointsOutside(property, memberLocals)) {
             return true;
         }
     }
     return false;
+}
+
+bool propertiesHaveExternalEntityRef(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
+        const std::vector<std::string>& properties, const std::unordered_set<Entity>& memberLocals) {
+    if (properties.empty() || std::find(properties.begin(), properties.end(), PrefabObjectOverrides::WHOLE_COMPONENT) != properties.end()) {
+        return componentHasExternalEntityRef(registry, entity, componentType, memberLocals);
+    }
+    const std::vector<std::string> requested = ScriptOverrideNames::indexNames(registry, entity, componentType, properties);
+    for (auto& [propertyName, property] : editor::Catalog::findEntityProperties(registry, entity, componentType)) {
+        if (propertyRequested(propertyName, requested) && pointsOutside(property, memberLocals)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> externalEntityRefOverrides(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
+        const std::unordered_set<Entity>& memberLocals) {
+    std::vector<std::string> names;
+    bool whole = false;
+    for (auto& [propertyName, property] : editor::Catalog::findEntityProperties(registry, entity, componentType)) {
+        if (!pointsOutside(property, memberLocals)) {
+            continue;
+        }
+        std::string script;
+        std::string field;
+        if (componentType != editor::ComponentType::ScriptComponent || !ScriptOverrideNames::split(propertyName, script, field)) {
+            whole = true;
+            break;
+        }
+        names.push_back(ScriptOverrideNames::stableName(registry, entity, componentType, propertyName));
+    }
+    if (whole) {
+        return {PrefabObjectOverrides::WHOLE_COMPONENT};
+    }
+    return names;
 }
 
 }
@@ -165,9 +207,11 @@ void editor::Project::remapEntityProperties(EntityRegistry* registry, const std:
 }
 
 void editor::Project::remapEntityPropertiesInComponent(EntityRegistry* registry, Entity entity, ComponentType componentType, const std::vector<std::string>& properties, const std::unordered_map<Entity, Entity>& entityMap) {
+    // (a script property named by its class is listed by its index)
+    const std::vector<std::string> requested = ScriptOverrideNames::indexNames(registry, entity, componentType, properties);
     for (auto& [propertyName, property] : Catalog::findEntityProperties(registry, entity, componentType)) {
         // If specific properties were requested, only remap those.
-        if (!properties.empty() && !propertyRequested(propertyName, properties)) {
+        if (!requested.empty() && !propertyRequested(propertyName, requested)) {
             continue;
         }
 
@@ -288,8 +332,9 @@ bool editor::Project::remapReferencesToPrefab(uint32_t sceneId, Entity instanceR
     }
     bool inside = true;
     std::unordered_map<Entity, Entity> map;
+    const std::vector<std::string> requested = ScriptOverrideNames::indexNames(registry, entity, type, properties);
     for (auto& [propertyName, property] : Catalog::findEntityProperties(registry, entity, type)) {
-        if (!properties.empty() && !propertyRequested(propertyName, properties)) {
+        if (!requested.empty() && !propertyRequested(propertyName, requested)) {
             continue;
         }
         bool crossScene = false;
@@ -330,12 +375,13 @@ YAML::Node editor::Project::encodeComponentForPrefab(uint32_t sceneId, Entity in
 }
 
 bool editor::Project::componentReferencesOutside(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type,
-        const std::filesystem::path& level) {
+        const std::filesystem::path& level, const std::vector<std::string>& properties) {
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject || !sceneProject->scene) {
         return false;
     }
-    return componentHasExternalEntityRef(sceneProject->scene, entity, type, collectInstanceTreeObjects(sceneId, instanceRoot, level));
+    return prefabinternal::propertiesHaveExternalEntityRef(sceneProject->scene, entity, type, properties,
+        collectInstanceTreeObjects(sceneId, instanceRoot, level));
 }
 
 Entity editor::Project::findHolderInstanceRoot(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& target,
@@ -377,9 +423,12 @@ void editor::Project::overrideExternalRefComponents(EntityRegistry* scene, Prefa
     // per-instance override so the value is kept on this instance and persisted.
     for (Entity object : objects) {
         for (ComponentType componentType : Catalog::findComponents(scene, object)) {
-            if (componentType != ComponentType::PrefabComponent &&
-                componentHasExternalEntityRef(scene, object, componentType, memberLocals)) {
-                instance.overrides[object].addWholeComponent(componentType);
+            if (componentType == ComponentType::PrefabComponent) {
+                continue;
+            }
+            // (a script's reference: that property alone, S104 R47)
+            for (const std::string& name : editor::prefabinternal::externalEntityRefOverrides(scene, object, componentType, memberLocals)) {
+                instance.overrides[object].addProperty(componentType, name);
             }
         }
     }
