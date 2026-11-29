@@ -391,7 +391,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
     and an unsigned archive; a signed `.ipa` has not been made in any test, as that needs an
     Apple developer account.
 - **macOS**: the bundle is signed ad hoc by `codesign` on a Mac, or by `rcodesign` anywhere
-  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon.
+  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon. With
+  `JASPER_MACOS_SIGN_IDENTITY` set to a Developer ID Application identity, `codesign` signs with
+  the hardened runtime and a secure timestamp, which is what notarization checks; then notarize
+  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
 - **Web**: the page runs the pthreads player when the page is cross-origin isolated (COOP/COEP
   headers, `_headers` for hosts that read it). On a host that sends no such headers it installs
   `coi-serviceworker.js` once, reloads, and runs the pthreads player; when the browser does not
