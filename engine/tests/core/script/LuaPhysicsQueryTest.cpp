@@ -145,9 +145,10 @@ TEST(LuaPhysicsQuery, RaycastXYZFillsAResultWithoutGarbage){
         assert(not ok and tostring(err):find("originZ"), tostring(err))
 
         local function garbage(f)
-            f()
             collectgarbage("collect")
             collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
             local before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")
@@ -254,9 +255,10 @@ TEST(LuaPhysicsQuery, NonAlloc2DFillsAndClears){
         assert(not ok and tostring(err):find("result"), tostring(err))
 
         local function garbage(f)
-            f()
             collectgarbage("collect")
             collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
             local before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")

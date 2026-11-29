@@ -33,9 +33,10 @@ namespace {
     // garbage(f [, n]): the bytes n calls of f (1000) leave, after one warm-up call
     const char* const kGarbagePrelude = R"lua(
         local function garbage(f, n)
-            f()
             collectgarbage("collect")
             collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
             local before = collectgarbage("count")
             for _ = 1, n or 1000 do f() end
             local after = collectgarbage("count")

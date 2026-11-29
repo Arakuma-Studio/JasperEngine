@@ -212,9 +212,10 @@ TEST_F(ScriptLuaTest, StyleClassListDatasetMakeNoGarbage){
         assert(rawequal(doc:getElementById("btn").style, btn.style), "every handle of the element")
         assert(not rawequal(outer.style, btn.style), "another element, another style")
         local function garbage(f)
-            f()
             collectgarbage("collect")
             collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
             local before = collectgarbage("count")
             for i = 1, 1000 do f() end
             local after = collectgarbage("count")
