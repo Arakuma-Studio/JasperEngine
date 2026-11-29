@@ -168,7 +168,8 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
         return;
     }
     // the repack's template: the player runtime of the build's flavour (R6)
-    if (!player) {
+    // (the template route repacks the project's own template, R11: it needs no player runtime)
+    if (!player && choice.androidRoute != AndroidRoute::Template) {
         const std::string id = playerIdFor(config, config.developmentBuild);
         setError("an Android build with native code repacks the " + id + " player runtime's template: download it in Build Settings "
                  "(or `jasperengine-editor players download " + id + "`)");

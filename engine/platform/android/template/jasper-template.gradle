@@ -7,15 +7,16 @@
 // game content, no native build). Written against the pinned Android Gradle plugin 9.4.1: an AGP bump changes every
 // template fingerprint and must pass S103 AC7 again.
 //
-//   -PjasperTemplateLibs=<dir>     lib/<abi>/*.so: the stub engine library and libc++_shared.so (a template build), or
-//                                  the game's own (a full build)
+//   -PjasperTemplateLibs=<dir>     <abi>/*.so: stand-ins of the engine library and libc++_shared.so (a template build), or
+//                                  the game's own, unstripped (a full build)
 //   -PjasperTemplateOut=<dir>      jasperTemplate<Variant> collects the template there (R9)
 //   -PjasperTemplateContent=<dir>  a full build (S103 AC7): the game's content, as the package's assets/ holds it
 //   -PjasperTemplateFormat=apk|aab a full build: the package the content goes into (the bundle's asset pack, or the APK)
 //   -PjasperTemplateAbis=a,b       a full build: the ABIs it packages (a template keeps every ABI the SDKs ship)
 //
-// The engine's libraries go in as they are (keepDebugSymbols): the editor strips them as AGP would (S103 R5), and the
-// repack puts the build's own into the slots this records.
+// A template's engine libraries are stand-ins that go in as they are (keepDebugSymbols); the repack puts the build's
+// own, stripped as AGP strips (S103 R5), into the slots this records. A full build packages the game's unstripped
+// libraries, which AGP strips.
 import com.android.build.api.artifact.SingleArtifact
 
 def jasperTemplateLibs = file(project.property("jasperTemplateLibs"))
@@ -39,9 +40,12 @@ android {
             if (jasperTemplateContent && jasperTemplateFormat == "apk") assets.srcDirs = [file(jasperTemplateContent)]
         }
     }
-    packaging {
-        jniLibs {
-            jasperSlots.each { keepDebugSymbols.add("**/" + it) }
+    // a template's stand-ins go in as they are; a full build strips the game's libraries as AGP does
+    if (jasperTemplateOutPath) {
+        packaging {
+            jniLibs {
+                jasperSlots.each { keepDebugSymbols.add("**/" + it) }
+            }
         }
     }
     androidResources {

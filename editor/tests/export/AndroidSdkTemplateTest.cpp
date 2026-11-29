@@ -153,30 +153,6 @@ TEST(AndroidDepsFingerprint, ChangedInputsNameWhatDiffers) {
     EXPECT_TRUE(changedInputs(da, da).empty());
 }
 
-TEST(AndroidDepsFingerprint, TemplateReasonsCoverTheTemplateRouteInputs) {
-    TestTempDir dir("android-deps");
-    Inputs inputs;
-    inputs.projectPath = dir.path();
-    EXPECT_TRUE(templateReasons(inputs).empty()) << "no SDK input: no template";
-    TestTempDir::write(dir / "plugins/native/android/README.md", "notes");
-    EXPECT_TRUE(templateReasons(inputs).empty()) << "a README compiles nothing";
-    TestTempDir::write(dir / "plugins/native/android/Ads.kt", "object Ads");
-    TestTempDir::write(dir / "plugins/native/android/libs/sdk.aar", "aar");
-    TestTempDir::write(dir / "plugins/native/android/google-services.json", "{}");
-    inputs.settings.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
-    const std::vector<std::string> reasons = templateReasons(inputs);
-    ASSERT_EQ(reasons.size(), 4u);
-    for (const std::string& reason : reasons) EXPECT_TRUE(isTemplateReason(reason)) << reason;
-    // NativeNeeds' Android reasons are template-route ones (S103 R2); C++ and a forced Compile are not
-    for (const char* reason : {"Java/Kotlin plugins (A.kt)", "Android plugin libraries (libs/a.aar)", "Gradle dependencies (android.gradle_dependencies) (a:b:1)",
-                               "Maven repositories (android.gradle_repositories) (x)", "Gradle properties (android.gradle_properties) (a=b)",
-                               "android.manifest_xml uses tools: merge rules (Gradle's manifest merger)",
-                               "Android plugin resources, manifest and R8 rules (res/values/a.xml)"})
-        EXPECT_TRUE(isTemplateReason(reason)) << reason;
-    for (const char* reason : {"C++ scripts (scripts/Game.cpp)", "C++ native plugins (cpp/a.cpp)", "ProjectBuild.cmake", "Compile chosen in Build Settings"})
-        EXPECT_FALSE(isTemplateReason(reason)) << reason;
-}
-
 TEST(AndroidTemplateCache, VerifyAcceptsAnIntactTemplateAndRefusesAChangedOne) {
     TestTempDir dir("android-cache");
     const fs::path t = makeTemplate(dir.path(), std::string(64, '1'), "2026-11-29T10:00:00.000Z");

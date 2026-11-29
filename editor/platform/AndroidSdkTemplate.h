@@ -105,15 +105,6 @@ namespace jasperengine::editor::platform::androidtemplate {
     // the inputs whose values differ between two documents ("android.gradle_dependencies", "files/...")
     std::vector<std::string> changedInputs(const nlohmann::json& before, const nlohmann::json& after);
 
-    // Whether the project has anything a template is built for (S103 R2's template-route inputs): Java/Kotlin plugins,
-    // plugin libraries, resources, its manifest and R8 rules, Gradle dependencies, repositories, plugins, properties and
-    // config files, tools: manifest rules, a plugin folder with Android files. The reasons, one per input kind.
-    std::vector<std::string> templateReasons(const Inputs& inputs);
-
-    // Whether a build-method reason (Exporter::chooseBuildMethod, NativeNeeds) is one of S103 R2's template-route
-    // reasons; the others need the game's native library compiled (the fast route's step)
-    bool isTemplateReason(const std::string& reason);
-
     // The sha256 of the files a player template is built from below the editor's engine/: its Java, its resources,
     // the Gradle project and jasper-template.gradle ("" when the folder cannot be read)
     std::string playerSourcesSha256(const fs::path& engineDir);

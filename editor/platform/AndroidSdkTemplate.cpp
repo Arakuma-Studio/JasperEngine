@@ -216,54 +216,6 @@ std::vector<std::string> changedInputs(const nlohmann::json& before, const nlohm
     return changed;
 }
 
-std::vector<std::string> templateReasons(const Inputs& inputs) {
-    std::vector<std::string> reasons;
-    const AndroidProjectSettings& s = inputs.settings;
-    std::vector<std::string> sources, libraries, others, config;
-    for (const std::string& file : templateFilesBelow(inputs.projectPath / NativePlugins::relativeRoot() / "android")) {
-        if (!templateFlatInput(file)) continue;
-        const std::string lower = templateLower(file);
-        const std::string ext = lower.substr(std::min(lower.size(), lower.rfind('.')));
-        if (ext == ".java" || ext == ".kt") sources.push_back(file);
-        else if (ext == ".aar" || ext == ".jar") libraries.push_back(file);
-        else if (ext == ".json") config.push_back(file);
-        else others.push_back(file);
-    }
-    auto named = [](const std::string& what, const std::vector<std::string>& items) {
-        std::string list;
-        for (size_t i = 0; i < items.size() && i < 3; i++) list += (i ? ", " : "") + items[i];
-        if (items.size() > 3) list += ", +" + std::to_string(items.size() - 3) + " more";
-        return what + " (" + list + ")";
-    };
-    if (!sources.empty()) reasons.push_back(named("Java/Kotlin plugins", sources));
-    if (!libraries.empty()) reasons.push_back(named("Android plugin libraries", libraries));
-    if (!others.empty()) reasons.push_back(named("Android plugin resources, manifest and R8 rules", others));
-    if (!config.empty()) reasons.push_back(named("Gradle plugin config files", config));
-    const std::pair<const char*, const std::vector<std::string>*> lists[] = {
-        {"Gradle dependencies (android.gradle_dependencies)", &s.gradleDependencies},
-        {"Maven repositories (android.gradle_repositories)", &s.gradleRepositories},
-        {"Gradle plugins (android.gradle_plugins)", &s.gradlePlugins},
-        {"Gradle properties (android.gradle_properties)", &s.gradleProperties}};
-    for (const auto& [what, list] : lists) {
-        const std::vector<std::string> entries = templateNonEmpty(*list);
-        if (!entries.empty()) reasons.push_back(named(what, entries));
-    }
-    if (s.manifestXml.find("tools:") != std::string::npos) reasons.push_back("android.manifest_xml uses tools: merge rules (Gradle's manifest merger)");
-    if (s.manifestApplicationXml.find("tools:") != std::string::npos)
-        reasons.push_back("android.manifest_application_xml uses tools: merge rules (Gradle's manifest merger)");
-    if (!inputs.pluginModules.empty()) reasons.push_back(named("plugin folders with Android sources, resources or libraries", inputs.pluginModules));
-    return reasons;
-}
-
-bool isTemplateReason(const std::string& reason) {
-    for (const char* prefix : {"Java/Kotlin plugins", "Android plugin libraries", "Android plugin resources", "Gradle plugin config files",
-                               "Gradle dependencies", "Maven repositories", "Gradle plugins", "Gradle properties",
-                               "android.manifest_xml uses tools:", "android.manifest_application_xml uses tools:", "plugin folders with Android"}) {
-        if (reason.rfind(prefix, 0) == 0) return true;
-    }
-    return false;
-}
-
 std::string playerSourcesSha256(const fs::path& engineDir) {
     Sha256 hash;
     const std::pair<fs::path, bool> roots[] = {{engineDir / "platform" / "android" / "java", true},
@@ -275,8 +227,8 @@ std::string playerSourcesSha256(const fs::path& engineDir) {
         const std::vector<std::string> files = templateFilesBelow(root);
         if (files.empty() && required) return "";
         for (const std::string& file : files) {
-            // the wrapper's scripts and jar are Gradle's, pinned by the distribution's version
-            if (file.rfind("gradlew", 0) == 0 || file.rfind("app/build/", 0) == 0) continue;
+            // the wrapper's scripts and jar are Gradle's own (its version and checksum are in gradle-wrapper.properties)
+            if (file.rfind("gradlew", 0) == 0 || file == "gradle/wrapper/gradle-wrapper.jar") continue;
             std::string hex, error;
             if (!sha256File(root / FileUtils::pathFromUtf8(file), hex, &error)) return "";
             hash.update(FileUtils::pathToGenericUtf8(root.filename()) + "/" + file + "\n" + hex + "\n");

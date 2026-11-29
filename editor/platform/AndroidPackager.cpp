@@ -648,8 +648,7 @@ bool writeTemplateManifest(const AndroidPackage& package, const std::string& mer
     return true;
 }
 
-bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::path& templateDir, const fs::path& libsDir, const fs::path& ndkDir,
-                                     CommandRunner& runner, const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings,
+bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::path& templateDir, CommandRunner& runner, const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings,
                                      std::string& error) {
     const bool bundle = package.format == AndroidFormat::Aab;
     const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
@@ -760,23 +759,36 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
         return false;
     }
 
-    // 3. the assets: the SDKs' (the template's), the game's content as assets/game
+    // 3. the assets: the SDKs' (the template's), then the game's content (at the assets root, or below contentFolder),
+    // which may not replace one of them
     const fs::path assets = package.workDir / "assets";
     const fs::path sdkAssets = bundle ? templateDir / "bundle" / "assets" : templateDir / "assets";
     if (fs::is_directory(sdkAssets, ec) && !copyTree(sdkAssets, assets, error)) return false;
     const fs::path gameAssets = bundle ? package.workDir / "pack-assets" : assets;
-    if (!copyTree(package.contentDir, gameAssets / "game", error)) return false;
+    const fs::path contentRoot = package.contentFolder.empty() ? gameAssets : gameAssets / package.contentFolder;
+    const std::string contentPrefix = package.contentFolder.empty() ? "" : package.contentFolder + "/";
     std::vector<std::string> content;
-    for (auto it = fs::recursive_directory_iterator(gameAssets / "game", ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    for (auto it = fs::recursive_directory_iterator(package.contentDir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const std::string relative = FileUtils::pathToGenericUtf8(it->path().lexically_relative(package.contentDir));
         if (isIgnoredAndroidAsset(FileUtils::pathToUtf8(it->path().filename()))) {
-            const fs::path ignored = it->path();
             if (it->is_directory(ec)) it.disable_recursion_pending();
-            warnings.push_back({"W-ANDROID-ASSET-IGNORED", "Android packages leave out hidden and version control files: " +
-                                                               FileUtils::pathToGenericUtf8(ignored.lexically_relative(gameAssets / "game")) +
+            warnings.push_back({"W-ANDROID-ASSET-IGNORED", "Android packages leave out hidden and version control files: " + relative +
                                                                " (rename it if the game reads it)"});
             continue;
         }
-        if (it->is_regular_file(ec)) content.push_back("game/" + FileUtils::pathToGenericUtf8(it->path().lexically_relative(gameAssets / "game")));
+        if (!it->is_regular_file(ec)) continue;
+        const fs::path target = contentRoot / it->path().lexically_relative(package.contentDir);
+        if (fs::exists(target, ec)) {
+            error = "the game's content has assets/" + contentPrefix + relative + ", which an Android SDK of this project ships too";
+            return false;
+        }
+        fs::create_directories(target.parent_path(), ec);
+        fs::copy_file(it->path(), target, ec);
+        if (ec) {
+            error = "cannot copy " + it->path().string() + ": " + ec.message();
+            return false;
+        }
+        content.push_back(contentPrefix + relative);
     }
 
     // 4. the link, with the template's ids
@@ -849,20 +861,16 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
         if (!writer.addFile((bundle ? "root/" : "") + relative, it->path(), false, error)) return false;
     }
     const bool storeLibraries = bundle || gradle.value("nativeLibrariesStored", true);
-    std::vector<std::pair<std::string, fs::path>> buildLibraries;   // lib/<abi>/<name>, for the bundle's debug metadata
     for (const std::string& abi : abis) {
-        std::set<std::string> names;
-        const fs::path ours = libsDir / abi;
-        if (!fs::is_directory(ours, ec)) {
-            error = "the build has no " + abi + " native libraries (" + ours.string() + ")";
+        const auto ours = package.nativeLibraries.find(abi);
+        if (ours == package.nativeLibraries.end() || ours->second.empty()) {
+            error = "the build made no " + abi + " native libraries for the Android template's slots";
             return false;
         }
-        for (const auto& entry : fs::directory_iterator(ours, ec)) {
-            if (entry.path().extension() != ".so") continue;
-            const std::string name = entry.path().filename().string();
-            names.insert(name);
-            if (!writer.addFile("lib/" + abi + "/" + name, entry.path(), storeLibraries, error)) return false;
-            buildLibraries.emplace_back(abi + "/" + name, entry.path());
+        std::set<std::string> names;
+        for (const fs::path& library : ours->second) {
+            names.insert(library.filename().string());
+            if (!writer.addFile("lib/" + abi + "/" + library.filename().string(), library, storeLibraries, error)) return false;
         }
         for (const auto& entry : fs::directory_iterator(templateDir / "lib" / abi, ec)) {
             const std::string name = entry.path().filename().string();
@@ -915,30 +923,8 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
             if (!it->is_regular_file(ec)) continue;
             build.push_back("--metadata-file=" + FileUtils::pathToGenericUtf8(it->path().lexically_relative(metadata)) + ":" + it->path().string());
         }
-        // the build's libraries' native debug metadata, as AGP extracts it (llvm-objcopy --only-keep-debug)
-        const std::string symbols = gradle.value("slotDebugSymbols", "");
-        if (!symbols.empty()) {
-            fs::path objcopy;
-            for (const auto& host : fs::directory_iterator(ndkDir / "toolchains" / "llvm" / "prebuilt", ec)) {
-                for (const char* name : {"llvm-objcopy", "llvm-objcopy.exe"})
-                    if (fs::is_regular_file(host.path() / "bin" / name, ec)) objcopy = host.path() / "bin" / name;
-            }
-            if (objcopy.empty()) {
-                error = "the NDK's llvm-objcopy is missing (" + ndkDir.string() + "): jasperengine-editor toolchains install android";
-                return false;
-            }
-            for (const auto& [relative, path] : buildLibraries) {
-                const fs::path out = package.workDir / "debugsymbols" / (relative + "." + symbols);
-                fs::create_directories(out.parent_path(), ec);
-                std::vector<std::string> extract = {objcopy.string()};
-                if (symbols == "dbg") extract.push_back("--only-keep-debug");
-                else extract.push_back("--strip-debug");
-                extract.push_back(path.string());
-                extract.push_back(out.string());
-                if (!run(runner, extract, package.workDir, error)) return false;
-                build.push_back("--metadata-file=com.android.tools.build.debugsymbols/" + relative + "." + symbols + ":" + out.string());
-            }
-        }
+        // the build's libraries' native debug metadata (S103 R5), in the slots' place
+        for (const auto& [where, file] : package.bundleMetadata) build.push_back("--metadata-file=" + where + ":" + file.string());
         if (!run(runner, build, package.workDir, error)) return false;
         // the config as the template's bundle has it (bundletool writes its own version into the one it makes)
         const fs::path configured = package.workDir / "configured.aab";
