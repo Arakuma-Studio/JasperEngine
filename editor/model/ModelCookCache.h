@@ -32,7 +32,7 @@ namespace jasperengine::editor {
 
     // bumped when the cook's output changes for the same inputs (a pass, the layout it writes,
     // the codec parameters): every model cooks again through the cache key
-    constexpr int kModelCookVersion = 4;
+    constexpr int kModelCookVersion = 5;
 
     // geometry as the GPU holds it
     struct ModelGeometryStats {
@@ -85,6 +85,10 @@ namespace jasperengine::editor {
         std::vector<GltfDiagnostic> diagnostics;
         std::vector<std::string> transcoded;
         int authoredLodPrimitives = 0;                  // primitives whose levels are MSFT_lod's (R4)
+        // per mesh, the quantisation levels of its second UV set as the source holds it, before
+        // Mesh Compression (S104 R17): 65535 for a generated set, ModelCooker::kFloatUvLevels for
+        // floats, 0 when a primitive has none. ModelCooker::secondUvLevels gives a family's.
+        std::vector<uint32_t> secondUvLevels;
         double cookMs = 0.0;
 
         // "None" or "Up to 0.02% of the model's size"

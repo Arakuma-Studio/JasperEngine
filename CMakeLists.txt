@@ -814,7 +814,10 @@ set_source_files_properties(${JASPERENGINE_SPRITENORMALS_NO_FMA_SOURCES} PROPERT
 # The model cook (S53): its normalised normals, their octahedral decode and the LODs they guide
 # are the same bytes on every CPU, so a cooked model and its cache key do not depend on the machine
 set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the charts of Generate Lightmap UVs (S104 R15)
+target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
@@ -1302,6 +1305,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     # S99 W7: the sun of an HDR sky (Remove Sun Disc in the cook, Extract Sun)
     ${EDITOR_DIR}/lighting/HdriSun.cpp
     ${EDITOR_DIR}/lighting/ExtractSun.cpp
+    # S104 R15: whether a mesh's second UV set can hold baked lighting
+    ${EDITOR_DIR}/lighting/LightmapUvCheck.cpp
     ${EDITOR_DIR}/texture/TextureEncoders.cpp
     ${EDITOR_DIR}/texture/TextureExport.cpp
     ${EDITOR_DIR}/texture/TextureFormatSelector.cpp
@@ -1315,6 +1320,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     ${EDITOR_DIR}/model/ModelAudit.cpp
     ${EDITOR_DIR}/model/ModelCookCache.cpp
     ${EDITOR_DIR}/model/ModelCookQueue.cpp
