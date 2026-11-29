@@ -2077,7 +2077,7 @@ void registerPrefabTools(McpRegistry& registry) {
         tool.name = "instantiate_prefab";
         tool.title = "Instantiate Prefab";
         tool.description =
-            "Place a prefab (or variant) instance in a scene or prefab stage and select it; name and local placement "
+            "Place a prefab or variant instance and select it; name and local placement "
             "default to the prefab root's. Under another instance's GameObject it is an added-GameObject override "
             "(nest_in_parent_prefab: part of that prefab).";
         tool.inputSchema = object({
@@ -2085,7 +2085,8 @@ void registerPrefabTools(McpRegistry& registry) {
             {"scene", sceneRef()},
             {"parent", entityRef()},
             {"position", vec3("Local position.")},
-            {"rotation", quat()},
+            // the shapes ([x,y,z,w] or {euler}) are the server instructions' value shapes; the handler checks them
+            {"rotation", {{"type", {"array", "object"}}}},
             {"name", string("")},
             {"nest_in_parent_prefab", withDefault(boolean(""), false)}
         }, {"prefab"});

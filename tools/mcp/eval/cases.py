@@ -8862,7 +8862,7 @@ CASES = [
         "kind": "bad",
         "what_happened": "instantiate_prefab took no rotation: placing a turned prefab needed a second set_properties call per "
                          "instance in a long batch.",
-        "text_at_issue": "instantiate_prefab schema: rotation (quat: [x,y,z,w] or {euler: [x,y,z]})",
+        "text_at_issue": "instantiate_prefab schema: rotation (type array or object; the shapes are the instructions' value shapes)",
         "source": "issue #576 (IT HEARS THE WATER SPLASH ledger WS22)",
         "prompt": "Place prefabs/Door.prefab in scene 1 at [4, 0, 2], turned 90 degrees about Y, named \"Door East\".",
         "mocks": [
