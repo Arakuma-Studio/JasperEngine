@@ -87,7 +87,10 @@ using namespace jasperengine;
 #define PBR_LUA_PROPERTY(name, lobe, Lobe, field) \
     .addProperty(name, &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::get, \
                  &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::set)
-#define PBR_LUA_TEXTURE(name, lobe, Lobe, field) PBR_LUA_PROPERTY(name, lobe, Lobe, field)
+// (its own body, not PBR_LUA_PROPERTY: tools/lua_api reads one level of these macros)
+#define PBR_LUA_TEXTURE(name, lobe, Lobe, field) \
+    .addProperty(name, &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::get, \
+                 &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::set)
 
 namespace {
     // A field of Material::pbr as a flat Lua property of Material (MaterialPbr's table names
