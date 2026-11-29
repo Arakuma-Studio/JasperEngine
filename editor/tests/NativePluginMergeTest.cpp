@@ -60,10 +60,10 @@ namespace {
 }
 
 TEST_F(NativePluginMerge, MavenVersionConflictNamesBothPluginsAndVersions) {
-    const NPM::Effective e = NPM::merge({}, {plugin("AdMob", "android: {gradle_dependencies: [\"com.google.android.gms:play-services-ads:24.1.0\"]}"),
-                                            plugin("Mediation", "android: {gradle_dependencies: [\"com.google.android.gms:play-services-ads:23.6.0\"]}")});
+    const NPM::Effective e = NPM::merge({}, {plugin("AdsKit", "android: {gradle_dependencies: [\"com.example.ads:adskit:24.1.0\"]}"),
+                                            plugin("Mediation", "android: {gradle_dependencies: [\"com.example.ads:adskit:23.6.0\"]}")});
     ASSERT_EQ(e.conflicts.size(), 1u);
-    EXPECT_TRUE(contains(e.conflicts[0].message, "AdMob wants com.google.android.gms:play-services-ads:24.1.0, Mediation wants 23.6.0"))
+    EXPECT_TRUE(contains(e.conflicts[0].message, "AdsKit wants com.example.ads:adskit:24.1.0, Mediation wants 23.6.0"))
         << e.conflicts[0].message;
     EXPECT_TRUE(contains(e.errorFor("android"), "Mediation wants 23.6.0"));
     EXPECT_EQ(e.errorFor("ios"), "") << "an Android conflict fails Android builds only";
@@ -72,13 +72,13 @@ TEST_F(NativePluginMerge, MavenVersionConflictNamesBothPluginsAndVersions) {
 
 TEST_F(NativePluginMerge, ProjectPinResolvesAVersionConflictWithANote) {
     NPM::ProjectInput project;
-    project.android.gradleDependencies = {"com.google.android.gms:play-services-ads:24.2.0"};
-    const NPM::Effective e = NPM::merge(project, {plugin("AdMob", "android: {gradle_dependencies: [\"com.google.android.gms:play-services-ads:24.1.0\"]}"),
-                                                 plugin("Mediation", "android: {gradle_dependencies: [\"com.google.android.gms:play-services-ads:23.6.0\"]}")});
+    project.android.gradleDependencies = {"com.example.ads:adskit:24.2.0"};
+    const NPM::Effective e = NPM::merge(project, {plugin("AdsKit", "android: {gradle_dependencies: [\"com.example.ads:adskit:24.1.0\"]}"),
+                                                 plugin("Mediation", "android: {gradle_dependencies: [\"com.example.ads:adskit:23.6.0\"]}")});
     EXPECT_TRUE(e.conflicts.empty());
-    EXPECT_EQ(e.android.gradleDependencies, (std::vector<std::string>{"com.google.android.gms:play-services-ads:24.2.0"}));
+    EXPECT_EQ(e.android.gradleDependencies, (std::vector<std::string>{"com.example.ads:adskit:24.2.0"}));
     ASSERT_EQ(e.notes.size(), 2u);
-    EXPECT_TRUE(contains(e.notes[0], "overrides AdMob's 24.1.0")) << e.notes[0];
+    EXPECT_TRUE(contains(e.notes[0], "overrides AdsKit's 24.1.0")) << e.notes[0];
     EXPECT_EQ(e.errorFor("android"), "");
 }
 
@@ -105,7 +105,7 @@ TEST_F(NativePluginMerge, KeyedEntriesPodsPackagesAndFragmentsConflictNamingBoth
     const std::vector<Case> cases = {
         {"gradle_properties", "android: {gradle_properties: [\"android.useAndroidX=true\"]}", "android: {gradle_properties: [\"android.useAndroidX=false\"]}",
          "android.gradle_properties"},
-        {"plist key", "ios: {plist_entries: {GADApplicationIdentifier: a}}", "ios: {plist_entries: {GADApplicationIdentifier: b}}", "ios.plist_entries"},
+        {"plist key", "ios: {plist_entries: {AdsKitAppIdentifier: a}}", "ios: {plist_entries: {AdsKitAppIdentifier: b}}", "ios.plist_entries"},
         {"meta-data", "android: {manifest_application_xml: '<meta-data android:name=\"k\" android:value=\"1\"/>'}",
          "android: {manifest_application_xml: '<meta-data android:name=\"k\" android:value=\"2\"/>'}", "android.manifest_application_xml"},
         {"pod", "ios: {cocoapods: [{name: Ads, version: '12.0'}]}", "ios: {cocoapods: [{name: Ads, version: '11.0'}]}", "ios.cocoapods"},
@@ -131,10 +131,10 @@ TEST_F(NativePluginMerge, KeyedEntriesPodsPackagesAndFragmentsConflictNamingBoth
     NPM::ProjectInput project;
     NativePlistValue value;
     value.text = "mine";
-    project.ios.plistEntries["GADApplicationIdentifier"] = value;
+    project.ios.plistEntries["AdsKitAppIdentifier"] = value;
     const NPM::Effective pinned = NPM::merge(project, {plugin("Alpha", cases[1].a), plugin("Beta", cases[1].b)});
     EXPECT_TRUE(pinned.conflicts.empty());
-    EXPECT_EQ(pinned.ios.plistEntries.at("GADApplicationIdentifier").text, "mine");
+    EXPECT_EQ(pinned.ios.plistEntries.at("AdsKitAppIdentifier").text, "mine");
     EXPECT_EQ(pinned.notes.size(), 2u);
 }
 
@@ -197,7 +197,7 @@ TEST_F(NativePluginMerge, ManifestSchemaNameAndUnknownKeys) {
     EXPECT_FALSE(NPM::isPluginName("2x"));
     // the template New Plugin Folder writes reads back
     warnings.clear();
-    EXPECT_TRUE(NPM::parseManifest(NPM::manifestTemplate("AdMob"), "plugin.yaml", "AdMob", m, warnings, error)) << error;
+    EXPECT_TRUE(NPM::parseManifest(NPM::manifestTemplate("AdsKit"), "plugin.yaml", "AdsKit", m, warnings, error)) << error;
     EXPECT_TRUE(warnings.empty());
 }
 

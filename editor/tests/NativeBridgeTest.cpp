@@ -844,7 +844,7 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     android.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
     android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
     // S103 R21: the drop-in plugins' per-project values
-    project.setNativePluginValues({{"AdMob", {{"ADMOB_ANDROID_APP_ID", "ca-app-pub-1~2"}, {"TRUE_LOOKING", "true"}}}});
+    project.setNativePluginValues({{"AdsKit", {{"ADSKIT_ANDROID_APP_ID", "ca-app-pub-1~2"}, {"TRUE_LOOKING", "true"}}}});
     android.manifestXml = "<queries><package android:name=\"com.x\"/></queries>";
     android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
     IOSProjectSettings& ios = project.getIOSProjectSettings();

@@ -295,7 +295,7 @@ NativePlugins::Scan NativePlugins::scan(const fs::path& projectPath){
 std::vector<NativePlugins::PluginInfo> NativePlugins::listPlugins(const Scan& scan){
     std::map<std::string, PluginInfo> plugins;
     std::map<std::string, std::set<std::string>> methods;
-    std::string prefixOfFile;   // the folder being listed: "" or "AdMob/"
+    std::string prefixOfFile;   // the folder being listed: "" or "AdsKit/"
     auto add = [&](const std::string& name, const std::string& platform, const std::string& file, const std::vector<std::string>& found) {
         if (!isIdentifier(name)) return;
         PluginInfo& info = plugins[name];
@@ -316,7 +316,7 @@ std::vector<NativePlugins::PluginInfo> NativePlugins::listPlugins(const Scan& sc
     static const std::regex cppPlugin(R"(JASPERENGINE_NATIVE_PLUGIN\s*\(\s*(\w+)\s*\))");
     static const std::regex cppMethod(R"re(\.\s*(?:method|asyncMethod)\s*\(\s*"(\w+)")re");
 
-    // the flat folders ("" prefix), then each plugin folder's ("AdMob/")
+    // the flat folders ("" prefix), then each plugin folder's ("AdsKit/")
     std::vector<std::pair<std::string, const std::map<std::string, std::vector<std::string>>*>> roots = {{std::string(), &scan.files}};
     for (const Scan::Folder& folder : scan.folders) roots.push_back({folder.name + "/", &folder.files});
     for (const auto& [prefix, folderFiles] : roots)

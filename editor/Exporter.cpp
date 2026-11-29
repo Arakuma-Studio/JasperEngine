@@ -7236,7 +7236,7 @@ bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const 
     std::error_code ec;
 
     // the files of each Apple folder, relative to plugins/native, sorted; bundles are one entry
-    // (a plugin folder's files, S103 R22: "AdMob/ios/...", under the same kind, so they join the
+    // (a plugin folder's files, S103 R22: "AdsKit/ios/...", under the same kind, so they join the
     // targets as the flat ones do and the group tree names the plugin)
     std::vector<std::string> pluginPrefixes = {std::string()};
     for (const NativePlugins::Scan::Folder& plugin : NativePlugins::scan(nativeRoot.parent_path().parent_path()).folders)

@@ -304,7 +304,7 @@ namespace {
             e.conflicts.push_back({platforms, key, {a, b}, message});
         }
 
-        // "AdMob" / "the project-wide settings"
+        // "AdsKit" / "the project-wide settings"
         static std::string sourceName(const std::string& source) {
             return source == NPM::PROJECT ? "the project-wide settings" : source;
         }

@@ -60,20 +60,20 @@ namespace jasperengine::editor::NativePlugins {
         std::vector<std::string> filesWith(const std::string& platform, const std::vector<std::string>& extensions) const;
         size_t count(const std::string& platform) const;
         // the flat folder's and every plugin folder's files of a platform, below plugins/native
-        // ("android/A.kt", then "AdMob/android/B.kt"); with `extensions`, those only
+        // ("android/A.kt", then "AdsKit/android/B.kt"); with `extensions`, those only
         std::vector<std::string> allFiles(const std::string& platform, const std::vector<std::string>& extensions = {}) const;
         // a plugin folder has files of the platform, or the flat folder has
         bool hasAny(const std::string& platform) const;
     };
     Scan scan(const fs::path& projectPath);
 
-    // "AdMob" for "AdMob/android/x.kt", "" for "android/x.kt" (a path below plugins/native)
+    // "AdsKit" for "AdsKit/android/x.kt", "" for "android/x.kt" (a path below plugins/native)
     std::string pluginOf(const std::string& nativePath);
 
     // A plugin as the sources show it (best effort: for listings, not for the build)
     struct PluginInfo {
         std::string name;
-        // platform -> files (relative to plugins/native: "android/A.kt", "AdMob/android/A.kt")
+        // platform -> files (relative to plugins/native: "android/A.kt", "AdsKit/android/A.kt")
         std::map<std::string, std::vector<std::string>> files;
         std::vector<std::string> methods;                        // sorted, unique
     };

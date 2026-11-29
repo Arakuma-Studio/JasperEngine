@@ -34,7 +34,7 @@ namespace jasperengine::editor::NativePluginMerge {
 
     // A per-project value a plugin declares (plugin.yaml values[])
     struct ValueSpec {
-        std::string name;                     // ADMOB_ANDROID_APP_ID: used as ${ADMOB_ANDROID_APP_ID}
+        std::string name;                     // ADSKIT_ANDROID_APP_ID: used as ${ADSKIT_ANDROID_APP_ID}
         bool required = false;
         bool hasDefault = false;
         std::string defaultValue;
@@ -59,7 +59,7 @@ namespace jasperengine::editor::NativePluginMerge {
         std::vector<std::string> scriptUrls;  // web.script_urls
     };
 
-    // Reads plugin.yaml. `file` names it in messages ("plugins/native/AdMob/plugin.yaml"),
+    // Reads plugin.yaml. `file` names it in messages ("plugins/native/AdsKit/plugin.yaml"),
     // `folderName` is the folder it is in (name must equal it, compared case-insensitively).
     // False with `error` for YAML that does not parse, a newer schemaVersion (naming the editor
     // needed), a name that differs from the folder or a value that is not a NAME. An unknown key
@@ -114,7 +114,7 @@ namespace jasperengine::editor::NativePluginMerge {
         std::vector<std::string> platforms;
         std::string key;
         std::vector<std::string> plugins;  // both sources
-        std::string message;               // "AdMob wants a:b:24.1.0, Mediation wants a:b:23.6.0: pin one in ..."
+        std::string message;               // "AdsKit wants a:b:24.1.0, Mediation wants a:b:23.6.0: pin one in ..."
     };
 
     // A required value with no setting and no default
@@ -122,7 +122,7 @@ namespace jasperengine::editor::NativePluginMerge {
         std::string plugin;
         std::string value;
         std::vector<std::string> platforms;   // empty: every platform
-        // "Plugin AdMob needs ADMOB_ANDROID_APP_ID: set it in Project Settings > Native Plugins > AdMob"
+        // "Plugin AdsKit needs ADSKIT_ANDROID_APP_ID: set it in Project Settings > Native Plugins > AdsKit"
         std::string message;
         bool appliesTo(const std::string& platform) const;
     };

@@ -61,7 +61,7 @@ namespace {
     }
 
     // the same of the flat platform folder and of every drop-in plugin folder (S103 R19:
-    // "plugins/native/AdMob/android/AdsPlugin.kt")
+    // "plugins/native/AdsKit/android/AdsPlugin.kt")
     std::vector<std::string> needsInAll(const NativePlugins::Scan& scan, const std::string& platform,
                                         const std::function<bool(const std::string&)>& keep) {
         std::vector<std::string> out = needsInFolder(scan, platform, keep);

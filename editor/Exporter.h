@@ -862,7 +862,7 @@ namespace jasperengine::editor {
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
-        // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdMob/ads.js",
+        // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdsKit/ads.js",
         // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones
         static std::vector<std::string> webNativeFolderFiles(const fs::path& nativeRoot);
         static std::string webNativeScripts(const std::vector<std::string>& scriptUrls, const std::vector<std::string>& files);

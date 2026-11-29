@@ -5942,7 +5942,7 @@ void ProjectSettingsWindow::drawNativePluginFolders() {
         ImGui::TextWrapped("Creates plugins/native/<Name>/ with a commented plugin.yaml and the platform folders. Share the folder to "
                            "share the plugin; delete it to remove everything it adds.");
         ImGui::SetNextItemWidth(Theme::dpi(260.0f));
-        inputString("Name", m_newPluginFolderName, "AdMob");
+        inputString("Name", m_newPluginFolderName, "AdsKit");
         for (const std::string& platform : NativePlugins::platformNames()) {
             bool on = std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end();
             if (ImGui::Checkbox(platform.c_str(), &on)) {

@@ -86,7 +86,7 @@ TEST(AndroidDepsFingerprint, EverySdkInputChangesIt) {
         {"a Gradle property", [](Inputs& i) { i.settings.gradleProperties = {"android.enableJetifier=false"}; }},
         {"the manifest XML", [](Inputs& i) { i.settings.manifestXml = "<uses-feature android:name=\"x\"/>"; }},
         {"the application XML", [](Inputs& i) { i.settings.manifestApplicationXml.clear(); }},
-        {"the plugin folders' merged result", [](Inputs& i) { i.pluginInputs = {{"plugin/AdMob/plugin.yaml", std::string(64, 'b')}}; }},
+        {"the plugin folders' merged result", [](Inputs& i) { i.pluginInputs = {{"plugin/AdsKit/plugin.yaml", std::string(64, 'b')}}; }},
         {"the application id", [](Inputs& i) { i.applicationId = "com.example.other"; }},
         {"minSdk", [](Inputs& i) { i.settings.minSdk = 24; }},
         {"targetSdk", [](Inputs& i) { i.settings.targetSdk = 35; }},
