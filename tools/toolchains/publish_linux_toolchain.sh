@@ -4,6 +4,7 @@
 # source archive of the sysroot's packages (the GPL/LGPL source offer), SHA256SUMS and the build log. It refuses
 # unless every archive matches the description file and the source offer is complete, and never replaces an
 # existing release: a changed toolchain is a new revision. tools/ci/release.sh's prune only touches nightly-*.
+# It is a pre-release and never the repository's "Latest release", which only stable editor releases are.
 #
 #   tools/toolchains/publish_linux_toolchain.sh <dir>       (the --out of build_linux_toolchain.sh)
 #
@@ -54,7 +55,7 @@ headers). Their complete corresponding sources, the exact Ubuntu source packages
 
 This release is permanent: it is never pruned or replaced.
 EOF
-gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --title "Linux toolchain $NAME" --notes-file "$notes" --latest=false \
+gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --title "Linux toolchain $NAME" --notes-file "$notes" --prerelease --latest=false \
     "$DIR/$TOOLCHAIN" "$DIR/$SYSROOT" "$DIR/$SOURCES" "$DIR/SHA256SUMS" "$DIR/build.log" "$manifest"
 # what was published is what was checked
 download="$(mktemp -d)"
@@ -62,4 +63,11 @@ gh release download "$TAG" --repo "$REPO" --dir "$download" --pattern '*.tar*' -
 (cd "$download" && sha256sum -c --strict SHA256SUMS)
 python3 -I "$TOOL" verify "$download"
 rm -rf "$download"
-echo "publish: $TAG published with every asset verified"
+owner="${REPO%%/*}" name="${REPO#*/}"
+flags="$(gh api graphql -f query='query($o: String!, $n: String!, $t: String!) { repository(owner: $o, name: $n) { release(tagName: $t) { isPrerelease isLatest isDraft } } }' \
+    -f o="$owner" -f n="$name" -f t="$TAG" --jq '.data.repository.release | "\(.isPrerelease) \(.isLatest) \(.isDraft)"')"
+if [[ "$flags" != "true false false" ]]; then
+    echo "publish: $TAG is published with isPrerelease isLatest isDraft = $flags, expected true false false: fix it on GitHub" >&2
+    exit 1
+fi
+echo "publish: $TAG published as a pre-release (not Latest) with every asset verified"

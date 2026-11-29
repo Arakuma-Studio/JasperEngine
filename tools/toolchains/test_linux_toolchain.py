@@ -81,7 +81,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_the_image_installs_what_the_description_pins(self):
         dockerfile = (REPO / "docker" / "linux.Dockerfile").read_text()
-        args = dict(re.findall(r"^ARG (JASPER_LINUX_[A-Z_]+)=(.*)$", dockerfile, re.M))
+        args = dict(re.findall(r"^ARG (JASPER_LINUX_[A-Z0-9_]+)=(.*)$", dockerfile, re.M))
         d = self.d
         self.assertEqual(args.get("JASPER_LINUX_TOOLCHAIN"), d["name"])
         self.assertEqual(args.get("JASPER_LINUX_TOOLCHAIN_RELEASE"), d["release_url"].rstrip("/"))
@@ -92,6 +92,16 @@ class DescriptionTest(unittest.TestCase):
         for kind in ("toolchain", "sysroot", "sources"):
             self.assertRegex(d["assets"][kind]["sha256"], r"^[0-9a-f]{64}$", f"{kind}: no published sha256")
             self.assertGreater(d["assets"][kind]["size"], 0)
+
+
+class PublishTest(unittest.TestCase):
+    def test_the_release_is_a_prerelease_never_latest(self):
+        # a toolchain release must not become the repository's "Latest release" (stable editors only)
+        script = (HERE / "publish_linux_toolchain.sh").read_text()
+        create = next(line for line in script.splitlines() if line.startswith("gh release create"))
+        self.assertIn("--prerelease", create)
+        self.assertIn("--latest=false", create)
+        self.assertIn('"true false false"', script, "the script checks isPrerelease, isLatest and isDraft after publishing")
 
 
 class ArchiveTest(TempCase):
