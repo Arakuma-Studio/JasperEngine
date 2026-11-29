@@ -82,9 +82,16 @@ TEST(ModelParts, MeshLevelSettersReachEveryPart) {
 }
 
 TEST(ModelParts, EnabledReachesEveryPart) {
-    // #101: Mesh.enabled on an imported model hid nothing, its meshes being the parts'
+    // #101: enabled on an imported model hid nothing: Model's wrote only its checkbox, which no
+    // system reads, and Mesh's only the root's empty mesh, its meshes being the parts'
     PartsModel m;
+    static_cast<Mesh&>(m.model).setEnabled(false);
+    EXPECT_FALSE(m.mesh(m.body).enabled);
+    EXPECT_FALSE(m.mesh(m.eyes).enabled);
+    static_cast<Mesh&>(m.model).setEnabled(true);
+    EXPECT_TRUE(m.mesh(m.body).enabled);
     m.model.setEnabled(false);
+    EXPECT_FALSE(m.scene.getComponent<ModelComponent>(m.model.getEntity()).enabled);
     EXPECT_FALSE(m.mesh(m.model.getEntity()).enabled);
     EXPECT_FALSE(m.mesh(m.body).enabled);
     EXPECT_FALSE(m.mesh(m.eyes).enabled);
