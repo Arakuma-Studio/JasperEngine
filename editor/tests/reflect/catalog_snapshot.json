@@ -363,7 +363,7 @@
      true
     ],
     "renderOnTop": [
-     8,
+     0,
      0,
      true
     ],
@@ -505,7 +505,7 @@
      true
     ],
     "renderOnTop": [
-     8,
+     0,
      0,
      true
     ],
@@ -17823,6 +17823,7 @@
     "tilesPerMetreU",
     "tilesPerMetreV",
     "tubeSides",
+    "uvOffset",
     "verticalOffset",
     "waterEdgeDrop",
     "width",
@@ -17980,6 +17981,11 @@
      0,
      true
     ],
+    "uvOffset": [
+     4,
+     0,
+     true
+    ],
     "verticalOffset": [
      2,
      0,
@@ -18047,8 +18053,18 @@
      0,
      true
     ],
+    "customProfile[].materialIndex": [
+     8,
+     0,
+     true
+    ],
     "customProfile[].position": [
      4,
+     0,
+     true
+    ],
+    "customProfile[].v": [
+     2,
      0,
      true
     ],
@@ -18169,6 +18185,11 @@
     ],
     "tubeSides": [
      9,
+     0,
+     true
+    ],
+    "uvOffset": [
+     4,
      0,
      true
     ],
@@ -29989,7 +30010,7 @@
     true
    ],
    "renderOnTop": [
-    8,
+    0,
     0,
     true
    ],
@@ -33270,8 +33291,18 @@
     0,
     true
    ],
+   "customProfile[N].materialIndex": [
+    8,
+    0,
+    true
+   ],
    "customProfile[N].position": [
     4,
+    0,
+    true
+   ],
+   "customProfile[N].v": [
+    2,
     0,
     true
    ],
@@ -33392,6 +33423,11 @@
    ],
    "tubeSides": [
     9,
+    0,
+    true
+   ],
+   "uvOffset": [
+    4,
     0,
     true
    ],
