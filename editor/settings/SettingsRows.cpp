@@ -1848,31 +1848,29 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "android.abis";
             s.type = "list";
-            s.values = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"};
-            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86, x86_64).";
+            s.values = {"armeabi-v7a", "arm64-v8a", "x86_64"};
+            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86_64).";
             s.get = [](SettingsContext& ctx) {
                 const auto& a = ctx.project()->getAndroidProjectSettings();
                 Json list = Json::array();
                 if (a.abiArmeabiV7a) list.push_back("armeabi-v7a");
                 if (a.abiArm64V8a) list.push_back("arm64-v8a");
-                if (a.abiX86) list.push_back("x86");
                 if (a.abiX86_64) list.push_back("x86_64");
                 return list;
             };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 if (!value.is_array() || value.empty()) {
-                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86, x86_64";
+                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86_64";
                     return false;
                 }
-                bool v7 = false, v8 = false, x86 = false, x64 = false;
+                bool v7 = false, v8 = false, x64 = false;
                 for (const Json& item : value) {
                     const std::string abi = item.is_string() ? item.get<std::string>() : "";
                     if (abi == "armeabi-v7a") v7 = true;
                     else if (abi == "arm64-v8a") v8 = true;
-                    else if (abi == "x86") x86 = true;
                     else if (abi == "x86_64") x64 = true;
                     else {
-                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86, x86_64";
+                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86_64";
                         return false;
                     }
                 }
@@ -1880,7 +1878,6 @@ std::vector<Setting> mcpSettingsTable() {
                     auto& a = ctx.project()->getAndroidProjectSettings();
                     a.abiArmeabiV7a = v7;
                     a.abiArm64V8a = v8;
-                    a.abiX86 = x86;
                     a.abiX86_64 = x64;
                 }
                 return true;
@@ -4913,7 +4910,7 @@ const Placement placements[] = {
     {"android.min_sdk", "Player", "Android", "Min SDK", "android api level"},
     {"android.target_sdk", "Player", "Android", "Target SDK", "android api level"},
     {"android.internet_access", "Player", "Android", "Internet Access", "android internet permission network http"},
-    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86"},
+    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86_64"},
     {"android.permissions", "Player", "Android", "Permissions", "android"},
     {"android.allow_backup", "Player", "Android", "Application Options", "android allow backup"},
     {"android.fullscreen", "Player", "Android", "Screen Options", "android fullscreen"},

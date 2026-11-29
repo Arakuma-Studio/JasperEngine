@@ -35,11 +35,13 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <mutex>
 #include <string>
 
 namespace jasperengine {
     struct SystemTestAccess {
         static System* swap(System* system) {
+            std::lock_guard<std::mutex> lock(test::TestSystem::instanceMutex());
             System* previous = System::systemInstance;
             System::systemInstance = system;
             return previous;
