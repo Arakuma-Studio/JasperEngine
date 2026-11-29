@@ -1,6 +1,9 @@
 # S102 — Prebuilt engine library for C++-script games
 
-**Status.** Proposal for review. Nothing here is implemented.
+**Status.** Proposal for review (draft PR #628). Nothing here is implemented. The user decided four of the five open
+questions on 2026-11-29, and the last one later the same day; D8 records every decision. No question is open.
+**Companion.** S103 (`docs/specs/S103-android-compile-in-editor.md`): Android builds with native code, made in the editor
+without Android Studio or Gradle, on this spec's Android archive.
 **Supersedes.** S33 D6 ("A shared compile tree, not a relocatable package") and S33 Deviations (g). S33 R8-R11
 (the shared compile tree) stay as written: they become this spec's fallback.
 **Depends on.** S30 (players, runtime archives, the hash table compiled into the editor, `chooseBuildMethod`), S33 R5 (project
@@ -15,26 +18,34 @@ release asset, in the shape S30's player archives already have).
 A game with C++ scripts (S30's Compile method) compiles only its own code and links an engine library that CI built and the
 release ships. Today its first build compiles the whole engine on the user's machine (687 s on 8 cores, 1,630 units, S33 M11).
 That compile happens again for every new kit, every module set and every editor update.
-The library links safely because the toolchain is pinned or bounded per platform. Android and the web pin the exact NDK and
-emsdk, which the editor installs. Windows and Apple use the vendor's documented binary compatibility from the oldest
-toolset we support. Linux uses libstdc++'s backward compatibility, gated by a CI link matrix. When no prebuilt library fits,
-the build uses today's shared compile tree (S33 R8), unchanged.
+The library links safely because the toolchain is pinned or bounded per platform:
+- Android, the web and Linux pin an exact toolchain, which the editor installs: the NDK, the emsdk, and for Linux a Clang
+  toolchain plus a glibc 2.35 sysroot of our own, as Unity does.
+- Windows and Apple use the vendor's documented binary compatibility from a floor toolset: VS 2022 17.14 and Xcode 26.0.
+
+When no prebuilt library fits, the build uses today's shared compile tree (S33 R8), unchanged.
 
 ## 2. Scope
 
 **In scope**
 - One static engine library archive per platform × backend × variant (S34) × flavour, built by the same CI jobs as the players.
 - How the archive is packaged, hashed, downloaded and selected.
-- The per-platform toolchain rule that guarantees a match, and the editor's install of the pinned NDK and emsdk.
+- The per-platform toolchain rule that guarantees a match, and the editor's install of the pinned NDK, emsdk and Linux
+  toolchain.
+- Moving the Linux players and release builds to the pinned Clang toolchain, and the CI images and lanes that follows.
 - The game's CMake configure in "prebuilt engine" mode, a fingerprint that proves headers and flags match, and the fallback.
 - CI tests of both paths on every platform.
 - The nightly MCP suite's compile tests, which then link the run's own archives.
+- Android builds with native code made in the editor: specified in the companion S103.
 
 **Out of scope**
 - A shared-library engine (`UnityPlayer.so` style). Our C++ scripts use the engine's C++ API (classes, `std::` types), not a C
   ABI, so a DLL boundary needs the same toolchain match and also loses `--gc-sections`, LTO and the S34 module stripping.
 - Linking a game on a machine without a compiler. That is still S30's prebuilt-player path; S34 D1 still holds.
-- Raising the toolchain floor of engine contributors (README: GCC 11, Clang 16, Xcode 15, VS 2022).
+- Raising the toolchain floor of engine contributors (README: GCC 11, Clang 16, Xcode 15, VS 2022). The floors here apply
+  only to linking a prebuilt library; a contributor's or user's other compiler keeps the shared tree.
+- The editor's own build and its Play-mode native scripts (S23), which keep the user's toolchain and the GCC-built editor.
+- A Linux toolchain for non-Linux hosts. A Linux game is built on a Linux host, as today.
 - C++20 modules (S33 §2).
 
 ## 3. Current state (read on `main` ca21606a68)
@@ -68,7 +79,7 @@ the build uses today's shared compile tree (S33 R8), unchanged.
   | Platform | Code generation of the players' engine objects | Usable as shipped? |
   |---|---|---|
   | Windows | `/MT`, `/Gy /Gw`, `/OPT:REF,ICF`, no `/GL`, and `/Z7` debug information in every object | Code yes. Size no: `jasperengine.lib` alone is 2,785,170,248 bytes (full) to 1,793,778,932 (lite2d), measured in the nightly log, against lib.exe's 4 GiB limit (LNK1248; `/Zc:inline`, PRs #196, #205) |
-  | Linux | GCC 11 `-flto=auto`: slim GIMPLE objects | No: GCC bytecode links only with the exact GCC version that wrote it (§4) |
+  | Linux | GCC 11 `-flto=auto`: slim GIMPLE objects | No: GCC bytecode links only with the exact GCC version that wrote it (D4) |
   | Android | NDK r28c Clang ThinLTO bitcode | Yes, with the same NDK |
   | macOS, iOS | Apple Clang, no LTO, dSYM split | Yes. iOS already ships a static library: `libJasperEnginePlayer.a` in the iOS player archive, which the user's Xcode links (S30 R14, AC8) |
   | Web | emcc 6.0.10 (`docker/web.Dockerfile`), no LTO | Yes, with the same emsdk |
@@ -113,6 +124,10 @@ the library is static and links with the game's units into one binary, with no C
   - `lib/`: the static engine library without the per-game units (R6), and every vendored static library it links
     (`rmlui`, `joltphysics`, `lexbor` and the rest). The libraries carry no debug information: line tables only where they
     keep the archive within budget (R14). The full debug information is in a `-symbols.zip` beside it, as for the players.
+    Windows is the exception: a static library's debug information is its `/Z7` objects (2.8 GB measured, §3). A zip of
+    those would come close to GitHub's 2 GB per-asset limit, so Windows archives publish no `-symbols.zip`. Engine frames
+    in a Windows C++ game's crash report resolve through the player's symbols of the same version and variant, which are
+    built from the same code.
   - `enginelib-info.json` (D3): the build id, the toolchain that built it, the CMake cache values that shaped it, the
     fingerprint (R7) and the sha256 of every file.
   - No headers. The editor's own engine tree (`FileUtils::getEngineDir()`, which every Compile build already copies) is the
@@ -120,7 +135,8 @@ the library is static and links with the game's units into one binary, with no C
 - **R2. Coverage.** Archives exist for the release players' combinations: every backend; every S34 variant of the release
   flavour; the full Development flavour; build type Release; C++20; the crash handler and hang watchdog as the players build
   them. Apple archives are universal (macOS arm64+x86_64) or an xcframework (iOS device and simulator), as the players are.
-  Android archives hold the four ABIs.
+  Android archives are one per ABI, so a build downloads only the ABIs it packages and each asset stays within R14. Nightlies
+  publish every archive, the same as stable releases (D8).
 - **R3. Integrity.** Each archive's sha256 goes into the table compiled into the editor, `PlayerRuntimeHashes.gen.h` (S30 D5),
   and into the release's `SHA256SUMS`. Install refuses a mismatch and installs atomically to
   `<user-data>/jasperengine/enginelibs/<editorVersion>/<id>/`. This is S30 R9's player-install code, reused.
@@ -159,23 +175,24 @@ the library is static and links with the game's units into one binary, with no C
   |---|---|---|---|
   | Android | NDK r28c (28.2.13676358), as today | exactly that NDK | installs `ndk;28.2.13676358` with the SDK's `sdkmanager` (S30 already requires the SDK) |
   | Web | emsdk 6.0.10, as today | exactly that emsdk version | installs it in `<user-data>/jasperengine/toolchains/emsdk-6.0.10` (`emsdk install/activate 6.0.10`). A user's own emsdk is used for the shared tree only |
-  | Windows | MSVC v143 at the floor toolset CI pins (`vcvars_ver`, D2), no `/GL` | any MSVC v14x whose `link.exe` is that version or newer, `/MT` | checks `cl`/`link` versions; too old falls back with "install VS 2022 17.N or newer" |
-  | macOS | the oldest supported Xcode (D2), deployment target 12.0 | that Xcode or newer | checks `xcodebuild -version` |
-  | iOS | the same, deployment target 15.0 | that Xcode or newer, in the exported Xcode project | as macOS |
-  | Linux | GCC 11.4 (Ubuntu 22.04 image), `-flto=auto -ffat-lto-objects`, glibc 2.35 | the compilers CI's link matrix proves (AC4): GCC ≥ 11 and Clang ≥ 16 with libstdc++ | links with LTO only when the compiler is exactly GCC 11.4; otherwise `-fno-lto` with the fat objects' machine code (D4) |
-- **R9. Android and iOS source projects.** The exported Android Studio and Xcode projects link the archive when the NDK and
-  Xcode rules hold, and compile the engine sources as today when they do not. The in-editor Compile stays host desktop and
-  web (§3). An in-editor Android Compile (pinned NDK plus S30 R13's repack, no Gradle) is a follow-up, not this spec.
+  | Windows | MSVC toolset 14.44 (VS 2022 17.14), today's CI toolset (D8), no `/GL` | any MSVC v14x whose `link.exe` is 14.44 or newer (VS 2022 17.14+, VS 2026), `/MT` | checks `cl`/`link` versions; older falls back with "install Visual Studio 2022 17.14 or newer" |
+  | macOS | Xcode 26.0 (D8, R19), deployment target 12.0 | Xcode 26.0 or newer | checks `xcodebuild -version` |
+  | iOS | Xcode 26.0, deployment target 15.0 | Xcode 26.0 or newer, in the exported Xcode project | as macOS |
+  | Linux | the pinned toolchain (R18): one Clang/lld release with a glibc 2.35 sysroot carrying GCC 11's libstdc++, ThinLTO | exactly that toolchain | installs it in `<user-data>/jasperengine/toolchains/linux-x64-clang-<llvm>-r<N>/`, verified by sha256 (R18) |
+- **R9. Android and iOS.** An Android build with native code is made in the editor on this spec's Android archive (S103,
+  decided by the user, D8). The exported Android Studio and Xcode projects still link the archive when the NDK and Xcode rules
+  hold, and compile the engine sources as today when they do not.
 - **R10. Unchanged outputs.** The game links the same libraries with the same release link (S30) as a shared-tree build of the
-  same commit. Exceptions: Linux without exact GCC 11.4 has no LTO (D4); Windows objects carry no `/Z7` debug information
-  (R1). AC6 checks behaviour and sections.
+  same commit. The one exception: Windows objects carry no `/Z7` debug information (R1). On Linux, the players and the
+  shared tree's builds use the same pinned toolchain (R18, R20), so parity holds there too. AC6 checks behaviour and
+  sections.
 
 ### Editor UX (human)
 
 - **R11.** Build Settings shows an **Engine Library** row. It reads "Prebuilt (downloaded)", "Prebuilt (download NN MB)" or
   "Compiled locally: <reason>", with an override (Auto / Prebuilt / Compile Locally). Preferences > External Tools lists
-  installed engine libraries (size, Remove, Install from file…) and the pinned toolchains (Android NDK r28c, emsdk 6.0.10)
-  with Install. Settings rows go through the existing settings commands, so they have undo. There is no scene edit.
+  installed engine libraries (size, Remove, Install from file…) and the pinned toolchains with Install: Android NDK r28c,
+  emsdk 6.0.10, and the Linux toolchain on Linux hosts. Settings rows go through the existing settings commands, so they have undo. There is no scene edit.
 
 ### Agent UX (MCP, CLI, Lua)
 
@@ -189,8 +206,9 @@ the library is static and links with the game's units into one binary, with no C
 ### Performance
 
 - **R13.** A first C++-script build with an installed archive takes at most 2× a second build in a warm shared tree (S33 M11:
-  38 s on server F, 8 jobs), plus the download. A Linux release build without LTO links in under 30 s. The budgets are checked
-  by `tools/perf/build-bench.sh` (AC7).
+  38 s on server F, 8 jobs), plus the download. On Linux and Android, the first ThinLTO link of the engine is included and is
+  measured separately; a relink from the ThinLTO cache takes under 30 s. The budgets are checked by
+  `tools/perf/build-bench.sh` (AC7).
 - **R14.** An archive is at most 150 MB zipped. The measured reference is the iOS full engine library: 156.7 MB, 45.2 MB
   zipped (M2).
 
@@ -200,13 +218,68 @@ the library is static and links with the game's units into one binary, with no C
   build result's `engineLibrary`. No version bump. Old projects build as before, and a project that cannot use a prebuilt
   library builds exactly as S33 does.
 
+### CI and toolchains
+
+- **R16. PR lane `prebuilt-enginelib-linux`** (decided, D8). The lane is path-filtered. It runs when a pull request or the
+  merge queue changes any of these:
+  - the R6 unit list, the R7 fingerprint or the `JASPERENGINE_PREBUILT_ENGINE` path in `engine/CMakeLists.txt`;
+  - the archive packaging (`tools/players/package_player.py` and its archive step);
+  - the editor's selection code;
+  - the R18 toolchain description.
+
+  It builds the Linux full-variant archive with the pinned toolchain on its own cache volume, then runs AC3 on Linux. It is
+  blocking once it has been green on `main` for a week, and advisory before that.
+- **R17. Editor-only PR override (later phase, gated).** The MCP compile tests of a pull request may link the last nightly's
+  archives instead of compiling the engine, when two things hold:
+  - the PR changes nothing under `engine/` or the toolchain files;
+  - R7's fingerprint matches.
+
+  The harness passes `JASPER_ENGINE_LIBS_DIR` with a CI-only flag that lifts R5(a)'s version lock. That flag is never read by
+  a release editor. A fingerprint mismatch falls back to the shared tree. **Gate:** turned on only after 10 consecutive
+  nightlies in which:
+  - AC3 is green on every platform;
+  - AC8's MCP compile files are green on the archives;
+  - AC6 is green;
+  - no failure was traced to the archive path.
+
+  A later archive-path failure on `main` turns the override off again, until 10 more clean nightlies.
+- **R18. The Linux toolchain** (decided, D8; replaces S102's first Linux design). It is one pinned set for Linux x86_64 hosts:
+  - **Compiler:** Clang, lld and llvm-ar/ranlib from one official LLVM release (`LLVM-<ver>-Linux-X64.tar.xz`), trimmed to
+    the compiler, linker, archiver, compiler-rt builtins and Clang's headers.
+  - **Sysroot:** glibc 2.35 and GCC 11's libstdc++ headers and libraries, plus every `-dev` package the engine's Linux link
+    names (X11, GL, Vulkan loader, ALSA and the rest of `PLATFORM_LIBS`). These come from Ubuntu 22.04's packages, so a game's
+    floor stays S30 R11's glibc 2.35, and its libstdc++ needs are those of today's players.
+  - **One description file,** `tools/toolchains/linux-clang.json`, holds the LLVM version, the Ubuntu package list with
+    versions, and the sha256 of both archives. CMake, the images and the editor read it.
+  - **Build:** `tools/toolchains/build_linux_toolchain.sh` builds the two archives reproducibly.
+    - It checks the LLVM tarball against LLVM's published signature.
+    - It checks each `.deb` against Ubuntu's signed `InRelease` → `Packages` SHA256 chain.
+    - It writes `linux-x64-clang-<llvm>-r<N>.tar.zst` and `linux-x64-sysroot-glibc2.35-r<N>.tar.zst`.
+  - **Hosting:** a dedicated GitHub release of this repository, `toolchain-linux-x64-clang-<llvm>-r<N>`.
+    - It is immutable and never pruned by the nightly's keep-5 job.
+    - Its assets are the two archives, their `SHA256SUMS`, the build log, and the source offer for the sysroot's GPL and
+      LGPL packages (the Ubuntu source package names and versions, mirrored as assets).
+  - **Verification:** the editor compiles in the two sha256 values (`ToolchainHashes.gen.h`, written from the description
+    file). It downloads, verifies and installs atomically, as S30 R9 does. The CI images verify the same sha256 values.
+  - **Revisions:** a new LLVM, a changed package list or a rebuilt sysroot is a new `r<N>`. That changes R7's fingerprint
+    and the build images, and with them every Linux archive, player and ccache key (§10).
+- **R19. Xcode 26.0 on CI** (decided, D8). The Apple archives, the Apple players and AC3's macOS and iOS jobs build with Xcode
+  26.0. They select it per step with `DEVELOPER_DIR`, never globally: the editor and the other Apple jobs keep the image's
+  default. If the image lacks `/Applications/Xcode_26.0*.app`, CI installs it as §10 describes. The job fails, rather than
+  using another Xcode, when 26.0 cannot be selected.
+- **R20. Linux players and release builds use the pinned toolchain.** Every Linux player, the Linux archives, AC3 and AC6,
+  and the release's Linux game builds compile with R18's toolchain. On a user's machine, the Linux shared tree (the
+  fallback) also uses R18's toolchain when it is installed, and the user's compiler as today when it is not; the R10 parity
+  holds only in the first case, and the build says which. The Linux editor release keeps GCC 11: the editor is not linked
+  with games. The CI lanes are covered in §10.
+
 ## 6. Design constraints & decisions
 
 - **D1. Why D6 is superseded.** D6 said a CI-built static engine "links safely only with the exact toolchain that built it". Per
   platform that is either avoidable or untrue:
   - Android and the web: we make the user's toolchain the exact one, by installing it. Unity does the same.
   - Windows and Apple: the vendors document compatibility from an older toolset to a newer one.
-  - Linux: the risky case (D4).
+  - Linux: we pin it too, with our own toolchain and sysroot (D4), as Unity does.
 
   D6's second objection, that a package must re-derive every definition, goes away with R7's design. The game configures the
   same `engine/CMakeLists.txt` of the same commit, so the definitions are equal by construction, and the fingerprint proves it.
@@ -222,8 +295,8 @@ the library is static and links with the game's units into one binary, with no C
       [MSVC's STL completes /std:c++20](https://devblogs.microsoft.com/cppblog/msvcs-stl-completes-stdc20/)).
     - A CRT mismatch (`/MT` against `/MD`, debug against release) or an `_ITERATOR_DEBUG_LEVEL` mismatch fails the link with
       LNK2038 rather than running (inferred: MSVC's `detect_mismatch` records). R7 makes it unreachable anyway.
-    - The floor toolset is the oldest one CI pins and builds the engine warning-free with. The editor then refuses anything
-      older (open question 2).
+    - The floor is toolset 14.44 (VS 2022 17.14), today's CI toolset (D8). The editor refuses anything older for a prebuilt
+      link, and those users get the shared tree.
   - **macOS and iOS.** libc++'s ABI version 1 is "the stable default"
     ([libc++ ABI versioning](https://libcxx.llvm.org/DesignDocs/ABIVersioning.html)). Features behind `-fexperimental-library`
     "are neither API nor ABI stable" ([libc++ user documentation](https://libcxx.llvm.org/UserDocumentation.html)), so the
@@ -231,8 +304,8 @@ the library is static and links with the game's units into one binary, with no C
     ([libc++ availability markup](https://www.llvm.org/releases/9.0.1/projects/libcxx/docs/DesignDocs/AvailabilityMarkup.html)).
     The archive is built with the oldest supported Xcode, so a newer linker reads its objects. Apple requires Xcode 26 for App
     Store uploads since 2026-04-28
-    ([SDK minimum requirements](https://developer.apple.com/news/upcoming-requirements/)), so Xcode 26.0 is the natural iOS
-    floor. Today's precedent: S30's iOS player is a static library that the user's Xcode links.
+    ([SDK minimum requirements](https://developer.apple.com/news/upcoming-requirements/)). Xcode 26.0 is therefore the floor
+    for both macOS and iOS (D8). Today's precedent: S30's iOS player is a static library that the user's Xcode links.
   - **Android.** The NDK: "While we attempt to maintain ABI compatibility across NDK releases, this is not always possible ...
     you should use ... the same version of the NDK whenever possible"
     ([NDK C++ library support](https://developer.android.com/ndk/guides/cpp-support)). Our player objects are ThinLTO bitcode,
@@ -241,7 +314,8 @@ the library is static and links with the game's units into one binary, with no C
     and libraries in your project when you upgrade emscripten"
     ([Emscripten ChangeLog](https://github.com/emscripten-core/emscripten/blob/main/ChangeLog.md)). So the emsdk is pinned
     exactly, as Unity pins it.
-  - **Linux.**
+  - **Linux** (background for D4; with an exact pinned toolchain, these guarantees now matter only for the end player's system
+    libraries).
     - libstdc++ guarantees that "program binaries linked with the initial release of a library binary will still run
       correctly" with later ones, but "the reverse ... is not true"
       ([libstdc++ ABI policy](https://gcc.gnu.org/onlinedocs/libstdc++/manual/abi.html)).
@@ -254,27 +328,41 @@ the library is static and links with the game's units into one binary, with no C
   cxxStandard, toolchain{kind, version, linkerMin, ndk?, emsdk?, xcode?, deploymentTarget?, glibcFloor?}, lto{kind, fat?},
   fingerprint, perGameUnits[], files{path: {sha256, size}}}`. Readers refuse a newer major and name the editor version needed
   (S30 R34).
-- **D4. Linux: the risky platform.** GCC's own status page says C++20 support "was experimental and the ABI of C++20 features
-  was not stable until GCC 16" ([C++ standards support in GCC](https://gcc.gnu.org/projects/cxx-status.html)). Our engine is
-  C++20 built with GCC 11. Also, "bytecode files generated in one version of GCC do not work with an older or newer version
-  of GCC", while objects built with `-flto -ffat-lto-objects` suit "both LTO optimization and usual linkage"
-  ([GCC optimize options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). The decision:
-  - The archive is built with fat LTO objects. An exact GCC 11.4 links with LTO, so its game equals the player's code. Any
-    other allowed compiler links machine code with `-fno-lto`: about 16 % larger (S34 M9), the same behaviour.
-  - A compiler counts as allowed only after CI's link matrix (AC4) builds and runs the fixture with it, against the GCC 11
-    archive. Others fall back to the shared tree.
-  - The alternative, a pinned Clang toolchain plus a glibc 2.35 sysroot downloaded by the editor (Unity's approach, 0.5-2 GB
-    per host), gives an exact match. But the Linux players would have to move to that Clang too, or the parity of R10 breaks.
-    It is open question 1.
+- **D4. Linux: a pinned Clang toolchain and sysroot** (decided by the user, D8).
+  - **Why not the system compiler.** GCC's own status page says C++20 support "was experimental and the ABI of C++20
+    features was not stable until GCC 16" ([C++ standards support in GCC](https://gcc.gnu.org/projects/cxx-status.html)).
+    Our engine is C++20. Also, "bytecode files generated in one version of GCC do not work with an older or newer version of
+    GCC" ([GCC optimize options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)). Linking a CI-built library with
+    whatever GCC a user has is therefore not guaranteed.
+  - **What we do.** We ship the exact toolchain instead, as Unity's "Linux IL2CPP cross-compiler" ships "sysroot and
+    toolchain packages" (§4).
+    - With one Clang and lld everywhere, the archive can carry ThinLTO bitcode, as Android's does.
+    - The players move from GCC LTO to Clang ThinLTO, so a C++ game and a prebuilt player are the same code again (R10).
+    - The sysroot fixes glibc 2.35 and libstdc++ 11, so a game runs wherever today's players run.
+  - **What it costs:**
+    - a download of about 0.3-0.6 GB on the first Linux C++ build (estimated; Unity's Linux-host package is 462 MB);
+    - a re-measure of S34 M9, where GCC LTO took 16 % off the player and ThinLTO is not yet measured (AC7);
+    - the CI changes of §10.
 - **D5. Windows archives are a separate compile, not a repack.** Shipping `/Z7` objects would mean 2.8 GB per full library
   (§3). They need their own objects without `/Z7`, or the player objects stripped with `llvm-objcopy --strip-debug`
-  (supports COFF; to be proven in AC2 before relying on it). Linux needs its own build too, with fat objects instead of the
-  players' slim ones; S34's measured slim-LTO players stay as they are. Apple, Android and web libraries are archive steps
-  over the players' existing objects. So "mostly an archive step" holds for four of six targets.
+  (supports COFF; to be proven in AC2 before relying on it). Linux, Apple, Android and web libraries are archive steps over the
+  players' existing objects, once the Linux players build with the pinned toolchain (R20). So "mostly an archive step" holds
+  for five of six targets.
 - **D6. The per-game units stay compiled per game** (R6). They embed the game's shaders, or read per-project settings, which
   S33 R5 already moved off the library.
 - **D7. The key gains the modules.** For the fallback path too, `getSharedBuildCacheDir()` adds `compiledModules()` and drops
   nothing. This fixes the thrashing of §3. That is a behaviour change of S33 R8, recorded in Deviations.
+- **D8. The user's decisions of 2026-11-29** (from the open questions of the first draft):
+  1. **Linux:** option (b). A pinned Clang toolchain plus a glibc 2.35 sysroot that the editor downloads, as Unity does; the
+     Linux players move to Clang (D4, R18, R20).
+  2. **Windows floor:** VS 2022 17.14, toolset 14.44, today's CI toolset (R8).
+  3. **Asset volume:** option A. Nightlies publish every archive, the same as stable releases: every S34 release variant,
+     plus the full Development flavour, for every platform × backend (R2; storage in §9 and §10).
+  4. **Android in the editor:** in scope. "We need it right from the editor, we need the users to stop relying on android
+     studio." Written as the companion spec S103.
+  5. **Apple floor:** Xcode 26.0 for macOS and iOS. CI must have it and installs it when missing (R19, §10).
+  6. **The path-filtered PR lane** `prebuilt-enginelib-linux`: yes (R16).
+  7. **The editor-only PR override:** yes, after the nightly path is proven (R17, with its gate).
 
 ## 7. Acceptance criteria
 
@@ -286,8 +374,12 @@ the library is static and links with the game's units into one binary, with no C
   - C++23;
   - extra CMake arguments;
   - a module outside every variant;
-  - each R8 toolchain rule broken (NDK r28b, emsdk 6.0.9, `link.exe` older than the floor, Xcode older than the floor, an
-    unlisted GCC);
+  - each R8 toolchain rule broken:
+    - NDK r28b;
+    - emsdk 6.0.9;
+    - `link.exe` 14.43;
+    - Xcode 16.4;
+    - a Linux toolchain of another revision, or the system GCC;
   - a fingerprint mismatch.
 
   A good archive selects the smallest covering variant. `--engine-library prebuilt` fails listing every reason. A sha256
@@ -303,25 +395,40 @@ the library is static and links with the game's units into one binary, with no C
   - web: the browser gate;
   - Android: the emulator check;
   - iOS: the simulator launch to `Engine ready:`.
-- **AC4. Linux link matrix.** The GCC 11 archive links and passes AC3's run with each compiler that R8 lists. Each one runs in
-  its own container: Ubuntu 24.04 GCC 13 and Clang 18 with libstdc++, and the newest GCC on a rolling image. A compiler is
-  added to R8's list only with this job green. A deliberately mismatched case (an old-ABI `_GLIBCXX_USE_CXX11_ABI=0` build)
-  must fail at link, never at run time.
-- **AC5. Windows and Apple floors.** `windows-latest`'s newest MSVC links an archive built with the floor toolset. The newest
-  Xcode on the Mac runner links an archive built with the floor Xcode. Both pass AC3.
+- **AC4. Linux: the pinned toolchain only, plus negatives.**
+  - The Linux archive links and passes AC3's run with R18's toolchain, in a container with no system compiler at all
+    (`! command -v gcc g++ cc c++`). That proves the sysroot is complete.
+  - Negative cases, each falling back to the shared tree with its reason:
+    - the system GCC with the toolchain absent;
+    - the toolchain of another revision;
+    - a toolchain archive with one byte changed, which install refuses with a sha256 error and no partial directory.
+  - `tools/toolchains/build_linux_toolchain.sh` run twice gives byte-identical archives, matching the description file's
+    sha256 values.
+- **AC5. Windows and Apple floors.**
+  - The archive is built with toolset 14.44. The newest MSVC on the Windows runner links it and passes AC3. A link with
+    14.43 is refused with R8's message.
+  - The Apple archives are built with Xcode 26.0. The image's default Xcode (26.1.1 today) links them and passes AC3.
+  - The job checks `xcodebuild -version` under its `DEVELOPER_DIR` and fails if that is not 26.0 (R19).
 - **AC6. Unchanged behaviour.** For each platform, the AC3 build and a shared-tree build of the same commit (`--engine-library
   local`) are compared:
   - the same frames (AC3's bar);
   - the same exported dynamic symbols;
   - the same linker (`readelf -p .comment` on Linux);
-  - section sizes within 1 %, except Linux without LTO (D4: reported, not failed).
+  - section sizes within 1 %.
 - **AC7. Payoff measured.** `tools/perf/build-bench.sh` gains the scenario `compile-prebuilt`. On server F (8 jobs, ccache off)
   it measures prefab-runtime's first build with a fresh cache and an installed archive, against S33 M11's 687 s. It also
-  measures a Linux release rebuild against the LTO link. R13's budgets must hold; the result goes into section M.
+  measures the first ThinLTO link and a cached relink. `player_sizes.py` re-measures the Linux players with Clang ThinLTO
+  against S34 M8/M9's GCC LTO sizes. R13's budgets must hold; the results go into section M.
 - **AC8. Fallback stays tested.** The MCP files that check the compile path itself (`test_build.py` with `lto=True`,
   `test_compile_without_modules`, `test_build_parity`) force `JASPER_ENGINE_LIBRARY=local`. Every other compile test links
   the run's archives (`JASPER_ENGINE_LIBS_DIR` from the run's player jobs). `test_build_method.py` gains the reasons of AC1
   end to end.
+- **AC9. PR lane.** `tools/ci/plan_lanes` tests (`tools/ci/test_plan_lanes.py`) show that `prebuilt-enginelib-linux` is
+  planned for a change to each R16 path, and not planned for an unrelated engine change. One deliberately broken R6 list
+  fails the lane.
+- **AC10. Override gate.** `tools/ci/test_plan_inputs.py` shows R17's flag is set only for a PR without `engine/` or
+  toolchain changes, and only when the gate file (the count of clean nightlies, written by the nightly report) reads 10
+  or more. A release editor started with the flag set ignores it (`EngineLibrary.*`).
 
 ## 8. Dependencies & conflicts
 
@@ -329,97 +436,158 @@ the library is static and links with the game's units into one binary, with no C
   `compiledModules()`).
 - Merge hotspots: `engine/CMakeLists.txt` (the R6 list, `JASPERENGINE_PREBUILT_ENGINE`, the R7 fingerprint),
   `editor/Exporter.cpp`, `editor/ExporterPrebuilt.cpp`, `editor/players/PlayerRuntimes.*`, `build-release.yml`, `nightly.yml`,
-  `tools/ci/players-*.sh`, `tools/players/package_player.py`, `tools/mcp/harness.py`, and the Gradle and Xcode templates.
+  `tools/ci/players-*.sh`, `tools/players/package_player.py`, `tools/mcp/harness.py`, the Gradle and Xcode templates,
+  `docker/linux.Dockerfile`, `tools/toolchains/` (new), `tools/ci/plan_lanes.py` and `.github/actions/ccache-save/trim.sh`.
+- S103 depends on this spec's Android archives (with GameActivity's and Swappy's static libraries, S103 R4).
 - The Xcode template's source lists (S34 Deviations (g)) gain an "engine from the xcframework" mode. The `xcode_sync` checks
   must cover it.
 
 ## 9. Risks & defaults
 
-- **Linux C++20 ABI drift** (D4). Default: only CI-proven compilers use the archive. Everything else, and every failure, falls
-  back to the shared tree.
-- **Release asset volume.** Estimated at 5-8 GB more per release from ~66 archives (R2 combinations × 45-150 MB). The
-  nightly keeps 14 releases. Default: stable releases publish every archive; nightlies publish the full variant only (open
-  question 3).
-- **The first Android link runs ThinLTO code generation for the whole engine.** Estimated at minutes, cached by
-  `--thinlto-cache-dir` in the shared tree. Default: ship the bitcode for parity with the player. The alternative of
-  non-LTO Android objects is measured in AC7.
-- **A pinned toolchain the user must download.** NDK r28c (~0.7 GB download, estimated) and emsdk 6.0.10 (~0.4 GB, estimated).
-  Default: on demand, the first time the platform builds C++, with the size shown.
-- **A user who installed another emsdk or NDK.** That one keeps working, but only through the shared tree, and the fallback
-  reason names the pinned version.
+- **The Linux toolchain is ours to maintain** (D4, R18). Its LLVM, the sysroot's Ubuntu packages and their security updates
+  are a revision we cut. Defaults:
+  - a new `r<N>` only with an engine release, or for a fix that needs one;
+  - the sysroot holds headers and link-time libraries only. A game runs against the end player's own system libraries, so
+    no sysroot library ships inside a game.
+- **GPL and LGPL sources in the sysroot** (glibc, libstdc++). Default: the toolchain release carries the exact Ubuntu source
+  packages as assets beside the binaries (R18). Before the first publication, a licence review confirms that this meets the
+  source offer of every package.
+- **The Linux players change code generation** (GCC LTO to Clang ThinLTO, R20). Defaults:
+  - AC7 re-measures the sizes against S34 M8/M9;
+  - S30's goldens and the player CLI test must hold, as for any player change;
+  - a size regression over 5 % is reported in the PR that moves the players, with S34's budget (R15) still met.
+- **Contributors still build with GCC 11** while the players build with Clang. Default: both are warning-free on every PR
+  (§10, the `linux-clang` lane), so neither can rot.
+- **Archive sizes with bitcode.** Android's and Linux's archives carry ThinLTO bitcode, which S34 D1 estimated at "hundreds
+  of MB" for a whole engine. Default: AC2 checks R14 per archive. An archive over budget ships machine-code objects instead,
+  linked without LTO, and AC6 reports the size difference that causes.
+- **Release asset volume** (D8 option A). The estimate is 84 archives per nightly or release: 18 Windows, 18 Linux,
+  12 macOS, 24 Android (6 × 4 ABIs), 6 iOS and 6 web, at 45-100 MB each, so about 5-8 GB. The current nightly is 107
+  assets and 16.2 GB (nightly-20261129, measured). With 5 nightlies kept (PR #631), the archives add about 25-40 GB, and
+  the nightlies hold about 105-120 GB in total, against about 81 GB today (estimated). Each archive is budgeted at 150 MB
+  zipped (R14), far below GitHub's 2 GB per-asset limit. The largest asset today is 862 MB (the Android full player's
+  symbols). AC2 fails any asset over 1.5 GB, and Windows publishes no engine-library symbols (R1).
+- **The first ThinLTO link on Android and Linux runs code generation for the whole engine.** Estimated at minutes, it is
+  cached by `--thinlto-cache-dir` in the shared tree. Default: ship the bitcode for parity with the player; AC7 measures
+  it.
+- **Pinned toolchains the user must download.** The estimates: NDK r28c about 0.7 GB, emsdk 6.0.10 about 0.4 GB, the Linux
+  toolchain and sysroot about 0.3-0.6 GB. Default: on demand, the first time the platform builds C++, with the size shown.
+- **A user with another emsdk, NDK or system compiler.** It keeps working, but only through the shared tree, and the
+  fallback reason names the pinned toolchain.
+- **Xcode 26.0 is unavailable on CI** (R19, §10). Default: CI installs it. If that cannot be done, the floor becomes the
+  oldest Xcode CI can select, with D8's decision revisited. It never silently builds with another one.
 - **The fingerprint is too strict** (a harmless definition order change in CMake). Default: definitions are sorted before
   hashing. A mismatch only costs today's build time, never correctness.
 - **The archive and the editor disagree after an editor update.** The version lock (S30 R10) applies: an archive of another
   version is never selected, and old ones are removed with the editor version's players.
 
-### Open questions for review
-
-1. **Linux.** Choose between: (a) the GCC 11 archive with the CI-proven compiler list (the default above); (b) a pinned Clang
-   toolchain plus a glibc 2.35 sysroot that the editor downloads, as Unity does, which also moves the Linux players to
-   Clang; or (c) no Linux archive, so Linux keeps the shared tree.
-2. **Windows floor.** The current runner's toolset (14.44, VS 17.14) is easy to keep but asks users for a recent VS 2022. An
-   older pinned toolset (`vcvars_ver=14.3x`) admits more users but must build the engine warning-free.
-3. **Asset volume.** Should nightlies publish every archive, or only the full variant? Should the Development flavour get
-   archives at all?
-4. **Android in the editor.** Should R9's follow-up (pinned NDK plus S30's repack, no Gradle) come next, so a C++ Android game
-   needs no Android Studio?
-5. **Apple floor.** Xcode 26.0 for both macOS and iOS, or an older floor for macOS only?
-
 ## 10. CI impact
 
-Estimates from this spec and the CI of `main` at the time of writing (`ci.yml`, `nightly.yml`, `build-release.yml`, the
-Namespace runner limits); nothing here is measured yet. AC7 and the first nightlies replace them with measurements.
+These are estimates from this spec and the CI of `main` at the time of writing (`ci.yml`, `nightly.yml`,
+`build-release.yml`, the Namespace runner limits), except where marked measured. AC7 and the first nightlies replace them
+with measurements.
 
 **Nightly and release (`build-release.yml`, `nightly.yml`)**
 
-- **Archives (R1, AC2).** Android, iOS and macOS archives repack the player jobs' objects. Windows (no `/Z7`) and Linux (fat
-  LTO objects) need different objects (Deviation (c)). Default: change the player builds so that one compile yields both,
-  rather than compiling the engine twice:
-  - Windows players move from `/Z7` to `/Zi`, so the debug information goes to a PDB and the objects carry none; the
-    `-symbols.zip` is then built from the PDB;
-  - Linux players compile with `-ffat-lto-objects`, which the archive needs and the players' LTO link accepts.
+- **Archives (R1, AC2).** The Android, iOS, macOS, web and Linux archives repack the player jobs' objects. Linux can do so
+  because its players build with the pinned toolchain (R20). Windows needs objects without `/Z7` (D5). The default keeps one
+  compile:
+  - The players keep `/Z7`. Moving them to `/Zi` was considered and rejected: `engine/CMakeLists.txt:1107-1110` records that
+    `/Zi`'s shared compiler PDB "made every object uncacheable" under ccache.
+  - The archive is made from a copy of the objects stripped with `llvm-objcopy --strip-debug`, once AC2 proves that this
+    links and runs.
+  - Until AC2 proves it, each Windows variant compiles a second time without `/Z7` on the same cache volume. The estimate is
+    about 8 min each, so about 2.4 h of Windows runner time per nightly over 18 archives, spread across the three backend
+    jobs.
 
-  Cost: packaging and uploading only, about 5-15 min per nightly.
+  Packaging costs about 5-15 min per nightly.
+- **Publishing (D8 option A).** The publish job uploaded 107 assets, 16.2 GB, in 5 min 8 s in the 2026-11-29 nightly
+  (measured, job timestamps of run 46205781375). That is about 53 MB/s. Adding 5-8 GB adds about 1.5-2.5 min to it
+  (estimated). `SHA256SUMS` and `PlayerRuntimeHashes.gen.h` gain 84 lines.
 - **New jobs:**
   - AC3: one `prebuilt-enginelib-<platform>` job per target. Each compiles about 15 units and links, so a few minutes each.
     The Android emulator and iOS simulator runs are the longest.
-  - AC4: 3+ small Linux link jobs (GCC 13, Clang 18, the newest GCC).
+  - AC4: one Linux job, in a container without a system compiler, plus its negative cases.
   - AC5: one Windows and one macOS job with the newest toolchain.
   - AC6, the largest addition: the shared-tree comparison build compiles the engine once per platform. It reuses the
     nightly's own cache volumes (`jasperengine-nightly-<id>`, PR #625), so it runs mostly warm.
-- **Savings (M4, AC8).** Five of the eight MCP files that compile cold link the run's archives instead, which saves an
-  estimated 100-300 min of compile per nightly. That is more than the jobs above add, so the nightly gets shorter overall.
+  - S103's AC1-AC3: an in-editor Android build in two package formats, plus the emulator run.
+- **Savings (M4, AC8).** Five of the eight MCP files that compile cold link the run's archives instead. That saves an
+  estimated 100-300 min of compile per nightly, more than the jobs above add, so the nightly gets shorter overall.
 - **Ordering.** The MCP shards and AC3-AC6 need the run's archives, so they wait for the player jobs. The player jobs run
   first in the nightly today, so this adds little wall time.
 
+**The Linux toolchain (D4, R18, R20)**
+
+- **Image.**
+  - `docker/linux.Dockerfile` gains the pinned toolchain and sysroot under `/opt/jasper-toolchains/<revision>/`. They come
+    from the toolchain release and are checked against `tools/toolchains/linux-clang.json`'s sha256 values, as the image
+    already checks clangd's.
+  - GCC 11 stays in the image as the default compiler. The toolchain is selected by a CMake toolchain file,
+    `engine/cmake/JasperLinuxClang.cmake`, which sets the compiler, `--sysroot`, lld and llvm-ar.
+  - One image keeps one GHCR pull. A separate `linux-clang` image is the alternative if the layer, estimated at 0.5-1 GB
+    unpacked, slows the other lanes' pulls.
+  - The image's tag changes once, and again with every toolchain revision.
+- **Players and releases.** `tools/players/build_linux_player.sh`, `tools/build.sh players` and the release's Linux player
+  jobs configure with that toolchain file. So do the MCP build cache's runtimes (`tools/mcp/build_cache.py`, whose key
+  already covers the compiler).
+- **ccache.** Objects compiled by Clang are new cache keys, because the compiler is part of every key. The first nightly
+  and the first queue run after the switch compile the Linux players cold. That is estimated at 3,700-4,800 CPU-s per
+  configuration (S33 M11) across 18 players, mostly within the existing jobs' time. Clang's entries live beside GCC's, so
+  the Linux cache volumes need about one engine tree more of space (estimated 2-4 GB). The Linux cap that
+  `.github/actions/ccache-save/trim.sh` applies is raised accordingly.
+- **CI's own lanes: recommendation.** The `linux`, `unit-tests`, `htmlui-tests` and sanitizer lanes stay on GCC 11:
+  - GCC 11 is the documented contributor minimum (README, S01);
+  - the TSan clock-wait shim (PR #619) is GCC-specific;
+  - their caches stay warm.
+
+  A new blocking `linux-clang` lane compiles the engine tree with the pinned toolchain under `WERROR=1`. It covers the
+  player configuration, the full variant and every module ON, and runs on every PR that touches `engine/`, with its own
+  cache volume. Estimated cost: a few minutes warm, about 10 min cold on 8 cores. This is the smallest change that keeps
+  the invariant "warning-free on both", because the players now ship Clang's output and the contributors build with GCC.
+  It is not a second full test run: the shipped behaviour is tested by AC3, AC6 and the player CLI test on the nightly,
+  and by R16's lane on the PRs that touch the archive path.
+
 **Pull requests and the merge queue**
 
-- **Unchanged by default.** A PR that touches the engine cannot use `main`'s archive (R7), so its compile tests keep the
-  shared tree. Only AC1's editor unit tests are added, and they are cheap.
-- **Gap and default.** The prebuilt path is then tested only nightly, so a PR that breaks it is found the next morning.
-  Default: add a path-filtered PR lane, `prebuilt-enginelib-linux`. It runs only when the R6 unit list, the R7 fingerprint or
-  the `JASPERENGINE_PREBUILT_ENGINE` path change in `engine/CMakeLists.txt`, the archive packaging, or the editor's selection
-  code. It builds the Linux archive on its own cache volume and runs AC3 on Linux.
-- **Possible saving (not a requirement).** Most PRs change only the editor. Their MCP compile tests could link the last
-  nightly's archive whenever R7's fingerprint matches, which needs a CI-only override of R5(a)'s version lock (for example
-  `JASPER_ENGINE_LIBS_DIR` plus a flag the harness sets). The fingerprint keeps that safe: a mismatch falls back to the
-  shared tree. This would cut the PR and queue MCP compile lanes considerably. Decide it after the nightly path is proven.
+- **The engine path.** A PR that touches the engine cannot use `main`'s archives (R7), so its compile tests keep the shared
+  tree. It adds the `linux-clang` lane above and AC1's editor unit tests.
+- **R16's lane** `prebuilt-enginelib-linux`: path-filtered, so most PRs never run it.
+- **R17's override, later.** Once its gate holds (10 clean nightlies), editor-only PRs link the last nightly's archives in
+  their MCP compile tests, which cuts the PR and queue MCP compile lanes considerably. Until then they compile as today.
 
 **Costs and constraints**
 
-1. **Release storage.** About 5-8 GB more per release (§9). With 14 nightlies kept, that is 70-110 GB on GitHub Releases.
-   - A public repository has no total release storage limit, but every asset must stay under 2 GB. AC2 must check the
-     Windows archive against that limit.
-   - Publishing only the full variant on nightlies (open question 3) cuts the volume by about 80 %.
+1. **Release storage.** About 5-8 GB more per nightly or release. With 5 nightlies kept (PR #631), that is 25-40 GB more,
+   about 105-120 GB in total (§9).
+   - A public repository has no total release storage limit, but every asset must stay under 2 GB. R14's 150 MB budget and
+     AC2's 1.5 GB guard keep every archive far below that. Windows publishes no engine-library symbols (R1).
+   - The toolchain release adds about 0.3-0.6 GB once per revision, and is never pruned.
 2. **macOS runner capacity.** The Namespace macOS quota is 48 vCPU, six 8x14 jobs at once. The nightly already runs four
    macOS jobs: two players, the macOS editor and iOS. AC3 (macOS, iOS simulator) and AC5 add more. Default: they run after
    the release's Apple jobs, so the nightly queues behind itself instead of starving the merge queue's macOS lane.
-3. **Pinned toolchain floors on the runners.**
-   - **Windows:** a floor older than the runner's MSVC (open question 2) means installing that toolset on the Namespace
-     Windows image, and building warning-free with it.
-   - **Apple:** an Xcode floor (open question 5) must exist on the Namespace macOS images, which run Xcode 26.1.1 today.
-   - **Linux:** the archive builds in the `linux` image, Ubuntu 22.04 with GCC 11.4. That matches R8, so nothing changes.
-4. **Coverage gap.** Until the PR lane above lands, the prebuilt path is covered only by the nightly.
+3. **Xcode 26.0 on the runners (R19).**
+   - **What was found.** The nightly of 2026-11-29 shows only `/Applications/Xcode_26.1.1.app` on its Namespace macOS
+     runners (8x14, arm64). The players-apple and ios job logs of run 46205781375 reference no other Xcode, and the Xcode
+     cache key reads `xcode-cas-Xcode26.1.1-`. The Homebrew cache lists `xcodes` 1.6.2.
+   - **What the docs say.** Namespace's macOS documentation says image selectors (`macos.version=26.x`,
+     `image.with=xcode-26`) "do not select a specific installed patch version", that an image may hold several
+     `/Applications/Xcode_*.app`, and that the runner images page lists them
+     ([Namespace macOS runners](https://namespace.so/docs/architecture/compute/macos)). That page needs the workspace login,
+     and was not checked.
+   - **The install, in order:**
+     1. If `/Applications/Xcode_26.0*.app` exists, select it per step with `DEVELOPER_DIR`.
+     2. Else, a Namespace cache volume, `xcode-26.0`, holds an `Xcode_26.0.app` that a maintainer installed once with
+        `xcodes install 26.0` and an Apple ID. Apple's downloads need a signed-in account, so no credential is stored in CI.
+        The job mounts the volume, checks `xcodebuild -version` reads 26.0, and records its build number in the log.
+     3. Else, the job fails with the instruction to fill the volume.
+
+     Storing an Apple ID session in CI secrets, so that `xcodes` installs on demand, is the alternative. It is not the
+     default, because Apple's two-factor sessions expire.
+4. **Windows floor.** 14.44 is today's runner toolset (VS 2022 17.14; the comment at `engine/CMakeLists.txt:982`
+   names MSVC 14.44). Nothing is installed. If Namespace's image moves to a newer toolset, CI pins 14.44 with
+   `vcvars_ver=14.44` and installs that component when it is missing.
+5. **Coverage gap.** Until R16's lane lands, the prebuilt path is covered only by the nightly.
 
 ## M. Measurements and estimates
 
@@ -433,8 +601,10 @@ Namespace runner limits); nothing here is measured yet. AC7 and the first nightl
   excludes the vendored libraries, so it cannot ship as is (D5).
 - **M3. With a prebuilt library** (estimated):
   - first build: download 45-90 MB (about 10 s at 50 Mbit/s), plus configure, plus the 15 game units, plus the link. That is
-    about 40-60 s on 8 cores, against 687 s: roughly 11-17× faster;
-  - Linux release rebuild without LTO: about 10-30 s, against 4.4-15 min;
+    about 40-60 s on 8 cores, against 687 s: roughly 11-17× faster. On Linux and Android, add the first ThinLTO link of the
+    engine, which runs once per kit;
+  - Linux release relink from the ThinLTO cache: about 10-30 s, against today's GCC LTO link of 4.4-15 min;
+  - the first Linux C++ build also downloads the toolchain once, about 0.3-0.6 GB;
   - nothing to recompile after an editor update, a kit change or a module change, where today's shared tree recompiles the
     engine.
 - **M4. Nightly** (the brief reports 73-116 min per MCP shard; the 2026-11-29 nightly's shards ran 107-142 min, from job
@@ -448,5 +618,11 @@ Namespace runner limits); nothing here is measured yet. AC7 and the first nightl
   build copies. R7's fingerprint proves it equals the archive's, and a second copy would be a second thing to keep in sync.
 - **(b) S33 R8's key gains the S34 modules** (D7). This is a behaviour change of the fallback, which no longer shares one tree
   between projects of different module sets.
-- **(c) Windows and Linux archives are not pure repacks of the player objects** (D5). Windows needs objects without `/Z7`.
-  Linux needs fat LTO objects.
+- **(c) Windows archives are not pure repacks of the player objects** (D5). Windows needs objects without `/Z7`. Linux
+  archives are repacks once the players move to the pinned toolchain (R20).
+- **(d) Linux uses a pinned toolchain instead of the system compiler** (D8, the user's choice). This replaces the first
+  draft's GCC 11 archive with its CI-proven compiler list. The Linux players move from GCC LTO to Clang ThinLTO (R20), which
+  changes S34 R10/D7's Linux link. S34 M9's numbers are re-measured (AC7).
+- **(e) Android native builds move into the editor** (S103). This replaces the route through Android Studio that
+  `runPlayerBuild`'s refusal gives today (`editor/ExporterPrebuilt.cpp:310-322`), for every project whose reasons S103
+  handles.
