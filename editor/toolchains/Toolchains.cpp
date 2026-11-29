@@ -134,7 +134,7 @@ namespace {
         return std::to_string((bytes + 512 * 1024) / (1024 * 1024)) + " MB";
     }
 
-    bool exists(const fs::path& path) {
+    bool present(const fs::path& path) {
         std::error_code ec;
         return fs::exists(path, ec);
     }
@@ -213,7 +213,7 @@ namespace {
 
     fs::path jdkHomeIn(const fs::path& dir) {
 #ifdef __APPLE__
-        if (exists(dir / "Contents" / "Home" / "bin")) return dir / "Contents" / "Home";
+        if (present(dir / "Contents" / "Home" / "bin")) return dir / "Contents" / "Home";
 #endif
         return dir;
     }
@@ -290,7 +290,7 @@ namespace {
         p.pinned = !own;
         const uint64_t bytes = pin ? pin->size : 0;
         if (!pin || !*pin->sha256) {
-            if (exists(keyFile(tool, dir)) && packageXmlPath(dir) == package->path) {
+            if (present(keyFile(tool, dir)) && packageXmlPath(dir) == package->path) {
                 p.status = Status::Ready;
                 p.foundVersion = package->path;
                 return p;
@@ -299,14 +299,14 @@ namespace {
             p.message = p.displayName + " has no download for this computer (" + hostKey() + ")";
             return p;
         }
-        const bool whole = exists(keyFile(tool, dir));
+        const bool whole = present(keyFile(tool, dir));
         if (whole && (markerVersion(dir) == package->path || packageXmlPath(dir) == package->path)) {
             p.status = Status::Ready;
             p.foundVersion = package->path;
             if (own) p.message = "from your own Android SDK (Preferences > External Tools > Android SDK): " + sdk.string();
             return p;
         }
-        if (exists(dir)) {
+        if (present(dir)) {
             p.foundVersion = packageXmlPath(dir);
             needsInstall(p, Status::Damaged, p.displayName + " in " + dir.string() + " is incomplete or not the pinned " + package->path +
                          ": install it again", bytes);
@@ -369,7 +369,7 @@ namespace {
             p.path = home;
             p.pinned = false;
             p.foundVersion = javaVersion(home);
-            if (exists(home / "bin" / exe("java"))) {
+            if (present(home / "bin" / exe("java"))) {
                 p.status = Status::Ready;
                 p.message = "your own JDK " + p.foundVersion + " (Preferences > External Tools > JDK), not the pinned Temurin " +
                             pins::JDK_VERSION;
@@ -388,12 +388,12 @@ namespace {
             p.message = p.displayName + " has no download for this computer (" + hostKey() + ")";
             return p;
         }
-        if (markerVersion(dir) == pins::JDK_VERSION && exists(jdkHomeIn(dir) / "bin" / exe("java"))) {
+        if (markerVersion(dir) == pins::JDK_VERSION && present(jdkHomeIn(dir) / "bin" / exe("java"))) {
             p.status = Status::Ready;
             p.foundVersion = pins::JDK_VERSION;
             return p;
         }
-        if (exists(dir)) needsInstall(p, Status::Damaged, p.displayName + " in " + dir.string() + " is incomplete: install it again", pin->size);
+        if (present(dir)) needsInstall(p, Status::Damaged, p.displayName + " in " + dir.string() + " is incomplete: install it again", pin->size);
         else needsInstall(p, Status::Missing, p.displayName + " is not installed", pin->size);
         return p;
     }
@@ -411,9 +411,9 @@ namespace {
             p.path = home;
             p.pinned = false;
 #ifdef _WIN32
-            const bool found = exists(home / "bin" / "gradle.bat");
+            const bool found = present(home / "bin" / "gradle.bat");
 #else
-            const bool found = exists(home / "bin" / "gradle");
+            const bool found = present(home / "bin" / "gradle");
 #endif
             p.status = found ? Status::Ready : Status::Missing;
             p.message = found ? "your own Gradle (Preferences > External Tools > Gradle), not the pinned " + std::string(pins::GRADLE_VERSION)
@@ -430,7 +430,7 @@ namespace {
         const fs::path zip = gradleZip(context, *pin);
         p.path = gradleUserHome(context);
         std::error_code ec;
-        const bool unpacked = exists(fs::path(zip.string() + ".ok"));
+        const bool unpacked = present(fs::path(zip.string() + ".ok"));
         if (unpacked || (fs::is_regular_file(zip, ec) && fs::file_size(zip, ec) == pin->size)) {
             p.status = Status::Ready;
             p.foundVersion = pins::GRADLE_VERSION;
@@ -483,7 +483,7 @@ namespace {
             return p;
         }
 #endif
-        if (exists(dir)) needsInstall(p, Status::Damaged, p.displayName + " in " + dir.string() + " is incomplete: install it again", bytes);
+        if (present(dir)) needsInstall(p, Status::Damaged, p.displayName + " in " + dir.string() + " is incomplete: install it again", bytes);
         else needsInstall(p, Status::Missing, p.displayName + " is not installed", bytes);
         return p;
     }
@@ -524,7 +524,7 @@ namespace {
         const bool stampsMatch = tool.name == name && tool.llvmVersion == pins::LINUX_LLVM_VERSION &&
                                  tool.revision == pins::LINUX_TOOLCHAIN_REVISION && sys.llvmVersion == tool.llvmVersion &&
                                  sys.revision == tool.revision;
-        if (markerVersion(dir) == name && stampsMatch && exists(dir / "bin" / "clang++")) {
+        if (markerVersion(dir) == name && stampsMatch && present(dir / "bin" / "clang++")) {
             p.status = Status::Ready;
             p.foundVersion = name;
             return p;
@@ -536,7 +536,7 @@ namespace {
             return p;
         }
         const uint64_t bytes = toolchain->size + sysroot->size;
-        if (exists(dir)) {
+        if (present(dir)) {
             needsInstall(p, Status::Damaged, "the Linux toolchain in " + dir.string() + " is incomplete or altered: install it again", bytes);
             return p;
         }
@@ -615,14 +615,14 @@ namespace {
         }
         const fs::path previous = parent / (".previous-" + target.filename().string() + "-" + pid);
         fs::remove_all(previous, ec);
-        if (exists(target) && !io::renameWithRetry(target, previous, ec)) {
+        if (present(target) && !io::renameWithRetry(target, previous, ec)) {
             fs::remove_all(temp, ec);
             error = "cannot replace " + target.string() + ": " + ec.message();
             return false;
         }
         if (!io::renameWithRetry(temp, target, ec)) {
             std::error_code ignored;
-            if (exists(previous)) io::renameWithRetry(previous, target, ignored);
+            if (present(previous)) io::renameWithRetry(previous, target, ignored);
             fs::remove_all(temp, ignored);
             error = "cannot install into " + target.string() + ": " + ec.message();
             return false;
@@ -731,7 +731,7 @@ namespace {
         const PinnedLicence* used = licence(package->licence);
         const bool ok = installDirectory(sdk / FileUtils::pathFromUtf8(package->dir), [&](const fs::path& temp, std::string& why) {
             if (!unpack(*pin, file, temp, tool, options, why)) return false;
-            if (!exists(keyFile(tool, temp))) {
+            if (!present(keyFile(tool, temp))) {
                 why = std::string(package->path) + ": the archive has no " + keyFile(tool, fs::path()).generic_string();
                 return false;
             }
@@ -759,7 +759,7 @@ namespace {
         if (!download(*pin, JDK, root, options, file, error)) return false;
         const bool ok = installDirectory(managedJdk(context), [&](const fs::path& temp, std::string& why) {
             if (!unpack(*pin, file, temp, JDK, options, why)) return false;
-            if (!exists(jdkHomeIn(temp) / "bin" / exe("java"))) {
+            if (!present(jdkHomeIn(temp) / "bin" / exe("java"))) {
                 why = std::string("the Temurin archive has no bin/") + exe("java");
                 return false;
             }
@@ -1163,7 +1163,7 @@ InstallResult install(const std::vector<std::string>& toolsOrGroups, const Insta
         wanted.insert(tools.begin(), tools.end());
     }
     // an SDK package needs the licence first
-    for (const std::string& tool : {ANDROID_CMDLINE_TOOLS, ANDROID_BUILD_TOOLS, ANDROID_PLATFORM, ANDROID_NDK, ANDROID_CMAKE})
+    for (const char* tool : {ANDROID_CMDLINE_TOOLS, ANDROID_BUILD_TOOLS, ANDROID_PLATFORM, ANDROID_NDK, ANDROID_CMAKE})
         if (wanted.count(tool)) wanted.insert(ANDROID_LICENCES);
 
     const ProbeContext& context = options.context;
@@ -1252,7 +1252,7 @@ bool remove(const std::string& tool, const ProbeContext& context, std::string& e
         error = "the editor does not remove " + tool;
         return false;
     }
-    if (!exists(target)) {
+    if (!present(target)) {
         error = p.displayName + " is not installed in " + target.string();
         return false;
     }

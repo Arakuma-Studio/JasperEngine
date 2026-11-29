@@ -173,7 +173,9 @@ int ToolchainsCommand::run(int argc, char** argv, const char* executableName) {
         if (step == lastStep && now - lastPrint < std::chrono::seconds(2)) return;
         lastStep = step;
         lastPrint = now;
-        if (progress.total) std::fprintf(stderr, "%s: %llu / %llu MB\n", step.c_str(), progress.done >> 20, progress.total >> 20);
+        if (progress.total) std::fprintf(stderr, "%s: %llu / %llu MB\n", step.c_str(),
+                                                 static_cast<unsigned long long>(progress.done >> 20),
+                                                 static_cast<unsigned long long>(progress.total >> 20));
         else std::fprintf(stderr, "%s\n", step.c_str());
     };
     options.output = [&](const std::string& line) {
