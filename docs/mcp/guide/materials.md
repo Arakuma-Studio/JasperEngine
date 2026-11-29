@@ -113,15 +113,6 @@ number. A unit the type cannot take draws as its neighbour (lux and candela, the
 a black body; its `color` then filters that (the Inspector labels it Filter). The conversion is
 on the CPU, only when a light or the EV100 changes.
 
-## Tiling and Offset
-
-`uvScale` (Tiling, default `[1, 1]`) and `uvOffset` (Offset, default `[0, 0]`) on a material
-(Inspector, `set_properties` `submeshes[i].material.uvScale`, a `.material` file, Lua) repeat
-and move every map (both UV sets): the UV read is `uv * uvScale + uvOffset`. They work with
-Stochastic Tiling and hex tiling. A submesh away from the defaults draws through its texture
-rect, so its GameObject is left out of GPU instancing batches. A library shader has its own
-`tiling` property.
-
 ## Hex tiling
 
 - On a material (`pbr.hex.enabled`): every texture of UV set 0 is sampled on three randomly

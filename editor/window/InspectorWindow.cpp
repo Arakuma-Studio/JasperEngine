@@ -8104,16 +8104,8 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.occlusionTexture", "Occlusion Texture", sceneProject, entities, settingsMaterial);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.normalTexture", "Normal Texture", sceneProject, entities, settingsNormalTexture);
 
-    // Tiling and Offset of these maps (Unity's), through the submesh's texture rect
-    const std::string materialPrefix = "submeshes[" + std::to_string(s) + "].material.";
-    RowSettings settingsUv = settingsMaterial;
-    settingsUv.help = "How many times the maps repeat across the mesh's UVs (x, y). The textures must repeat. A GameObject "
-                      "whose material is tiled is not drawn in a GPU instancing batch.";
-    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvScale", "Tiling", sceneProject, entities, settingsUv);
-    settingsUv.help = "Moves the maps across the mesh's UVs (x, y), in texture repeats.";
-    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvOffset", "Offset", sceneProject, entities, settingsUv);
-
     // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
+    const std::string materialPrefix = "submeshes[" + std::to_string(s) + "].material.";
     RowSettings settingsStochastic = settingsMaterial;
     settingsStochastic.help = "Hides the repetition of the material's tiled maps: hexagonal cells each read them at a random offset "
                               "and blend at their borders, every map alike (shadows and reflections too). Up to three reads per "

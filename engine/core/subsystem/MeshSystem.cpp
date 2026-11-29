@@ -742,10 +742,6 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
         material.stochasticRotation = savedMaterial.stochasticRotation;
     }
     if (fields & SubmeshOverride_EmissiveStrength) material.emissiveStrength = savedMaterial.emissiveStrength;
-    if (fields & SubmeshOverride_UvTransform) {
-        material.uvScale = savedMaterial.uvScale;
-        material.uvOffset = savedMaterial.uvOffset;
-    }
     if (fields & SubmeshOverride_PbrExtensions)  restorePbrExtensions(savedMaterial.pbr, material.pbr);
 
     if (fields & SubmeshOverride_FaceCulling)   submesh.faceCulling   = saved.faceCulling;
@@ -906,9 +902,7 @@ void MeshSystem::prepareTerrainMesh(MeshComponent& mesh){
 
 bool MeshSystem::usesTextureRect(const Submesh& submesh){
     Rect textureRect = submesh.textureRect; // Rect compares non-const
-    // the material's Tiling and Offset ride in the texture rect (RenderSystem::getDrawnTextureRect)
-    return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f) ||
-           submesh.material.uvScale != Vector2(1.0f, 1.0f) || submesh.material.uvOffset != Vector2(0.0f, 0.0f);
+    return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f);
 }
 
 bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, CameraComponent& camera){

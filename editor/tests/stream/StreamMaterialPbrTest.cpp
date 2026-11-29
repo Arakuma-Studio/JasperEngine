@@ -222,23 +222,4 @@ TEST(StreamMaterialPbr, VertexColorSectionRoundTrips){
     EXPECT_EQ(unknown.pbr->vertexColor.g, VertexColorTarget::METALLIC);
 }
 
-// #592: Tiling and Offset are written only away from their defaults (a file saved before them is
-// written again byte for byte) and read back; a model reload keeps them once edited
-TEST(StreamMaterialPbr, TilingAndOffsetRoundTrip){
-    const YAML::Node defaults = Stream::encodeMaterial(Material());
-    EXPECT_FALSE(defaults["uvScale"]);
-    EXPECT_FALSE(defaults["uvOffset"]);
-    Material material;
-    material.uvScale = Vector2(4.0f, 2.0f);
-    material.uvOffset = Vector2(0.25f, -0.5f);
-    const Material decoded = Stream::decodeMaterial(reread(Stream::encodeMaterial(material)));
-    EXPECT_EQ(decoded.uvScale, Vector2(4.0f, 2.0f));
-    EXPECT_EQ(decoded.uvOffset, Vector2(0.25f, -0.5f));
-    EXPECT_TRUE(decoded == material);
-    // a node without them reads the defaults, whatever it is decoded over
-    const Material over = Stream::decodeMaterial(defaults, &material);
-    EXPECT_EQ(over.uvScale, Vector2(1.0f, 1.0f));
-    EXPECT_EQ(over.uvOffset, Vector2(0.0f, 0.0f));
-}
-
 }  // namespace StreamMaterialPbrTest_cpp

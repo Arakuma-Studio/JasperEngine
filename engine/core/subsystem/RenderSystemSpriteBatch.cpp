@@ -424,7 +424,7 @@ void RenderSystem::packSpriteBatch(Entity entity, SpriteBatchComponent& componen
         if (sprite.numFramesRect == 0){
             SpriteBatchFrame entry;
             entry.x0 = bx0; entry.y0 = by0; entry.x1 = bx1; entry.y1 = by1;
-            entry.rect = getDrawnTextureRect(mesh.submeshes[0]);
+            entry.rect = mesh.submeshes[0].textureRect;
             frames.push_back(entry);
         }
         for (unsigned int f = 0; f < sprite.numFramesRect; f++){

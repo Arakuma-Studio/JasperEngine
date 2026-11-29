@@ -655,9 +655,6 @@ namespace jasperengine{
 		bool vertexColor3 = false;
 		bool vertexColor4 = false;
 		bool textureRect = false;
-		// its own texture rect is part of the texture (a sprite frame, an atlas tile), not only
-		// the material's Tiling and Offset: Stochastic Tiling would read the neighbours
-		bool textureRectFrame = false;
 		bool skinning = false;
 		bool morphTarget = false;
 		bool morphNormal = false;
@@ -4246,9 +4243,6 @@ namespace jasperengine{
 		// apply (a shader reading the base colour texture itself, includes/base_color_fs.glsl)
 		static void resolveOverrideTextures(const MeshComponent& mesh, Submesh& submesh);
 		static std::string getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh);
-		// the texture rect a submesh draws with: its own (a sprite's frame) with its material's
-		// Tiling and Offset over it (Material::uvScale, uvOffset)
-		static Rect getDrawnTextureRect(const Submesh& submesh);
 		// the base colour texture a loaded submesh's main @texture binds is not the one it would
 		// now (one set, changed or cleared since the load: a reload binds it)
 		static bool baseColorMainTextureStale(const MeshComponent& mesh, Submesh& submesh);

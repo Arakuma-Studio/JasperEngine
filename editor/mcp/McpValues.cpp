@@ -2098,9 +2098,6 @@ Json McpValues::materialToJson(Project* project, SceneProject* scene, const Mate
         {"emissiveFactor", toJson(material.emissiveFactor)}
     };
     materialStochasticToJson(material, out);
-    // Tiling and Offset, when set
-    if (material.uvScale != Vector2(1.0f, 1.0f)) out["uvScale"] = toJson(material.uvScale);
-    if (material.uvOffset != Vector2(0.0f, 0.0f)) out["uvOffset"] = toJson(material.uvOffset);
     for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
         const Texture& texture = material.*field.texture;
         Json json = textureToJson(project, scene, texture);
@@ -2169,7 +2166,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         bool known = key == "name" || key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor" ||
                      key == "alphaCutoff" || key == "foliageTransmission" || key == "alphaMode" ||
                      key == "emissiveFactor" || key == "emissiveStrength" || key == "pbr" || key == "file" ||
-                     key == "uvScale" || key == "uvOffset" || isMaterialStochasticKey(key);
+                     isMaterialStochasticKey(key);
         for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
             if (key == field.name || key == field.texCoordName) known = true;
         }
@@ -2177,7 +2174,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         if (!known) {
             error = "unknown material key \"" + key + "\"; valid: name, baseColorFactor, metallicFactor, roughnessFactor, "
                     "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, pbr, baseColorTexture, emissiveTexture, "
-                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, uvScale, uvOffset, stochasticTiling, "
+                    "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, stochasticTiling, "
                     "stochasticCellSize, stochasticBlendSharpness, stochasticContrast, stochasticRotation, shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
                     "depthOffsetUnits, sortPriority, lighting, stencil, colorWrite, extraPass, file.";
@@ -2202,17 +2199,6 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
     if (!number("metallicFactor", out.metallicFactor) || !number("roughnessFactor", out.roughnessFactor) ||
         !number("alphaCutoff", out.alphaCutoff) || !number("foliageTransmission", out.foliageTransmission)) {
         return false;
-    }
-    // Tiling and Offset
-    struct UvField { const char* key; Vector2 Material::*field; };
-    for (const UvField& uv : {UvField{"uvScale", &Material::uvScale}, UvField{"uvOffset", &Material::uvOffset}}) {
-        if (!value.contains(uv.key)) continue;
-        Vector2 parsed;
-        if (!parseVector2(value[uv.key], parsed) || !std::isfinite(parsed.x) || !std::isfinite(parsed.y)) {
-            error = std::string(uv.key) + " must be [x, y] (Tiling: uvScale, default [1, 1]; Offset: uvOffset, default [0, 0]).";
-            return false;
-        }
-        out.*uv.field = parsed;
     }
     if (!materialStochasticFromJson(value, out, error)) {
         return false;

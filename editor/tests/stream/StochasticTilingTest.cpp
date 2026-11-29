@@ -167,21 +167,14 @@ TEST(StochasticTilingVariant, LeftOffWhereItDoesNotApply) {
     inputs = texturedInputs();
     inputs.texCoord1 = false;
     EXPECT_EQ(RenderSystem::getSubmeshShaderVariant(environment, inputs).properties & meshSto, 0u);
-    // a texture rect that is a frame (sprites, tilemaps): the offset taps would read the
-    // neighbouring frames
+    // a texture rect (sprites, tilemaps): the offset taps would read the neighbouring frames
     inputs = texturedInputs();
     inputs.textureRect = true;
-    inputs.textureRectFrame = true;
     inputs.alphaMode = MaterialAlphaMode::MASK;
     SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
     EXPECT_EQ(variant.properties & meshSto, 0u);
     EXPECT_EQ(variant.depthProperties & depthSto, 0u);
     EXPECT_EQ(variant.gbufferProperties & gbufferSto, 0u);
-    // (#592: a rect over the whole texture carries only the material's Tiling and Offset: kept)
-    inputs.textureRectFrame = false;
-    variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
-    EXPECT_NE(variant.properties & meshSto, 0u);
-    EXPECT_NE(variant.depthProperties & depthSto, 0u);
     // a terrain: its layers have their own
     inputs = texturedInputs();
     inputs.terrain = true;

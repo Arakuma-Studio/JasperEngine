@@ -5,7 +5,6 @@
 #define MATERIAL_H
 
 #include "asset/AssetRef.h"
-#include "math/Vector2.h"
 #include "math/Vector3.h"
 #include "pixelart/PaletteBinding.h"
 #include "texture/Texture.h"
@@ -315,7 +314,7 @@ namespace jasperengine{
         // offset (and turn) per hex cell, blended, so a tiled texture shows no repetition. Off by
         // default; the four values above shape it. The colour, depth (alpha clip) and G-buffer
         // passes all sample the same way. Not for terrains (their layers have their own), sprite
-        // atlases (a Texture Rect frame: the offsets would read neighbouring frames) or shaders with a
+        // atlases (Texture Rect: the offsets would read neighbouring frames) or shaders with a
         // manifest (the library shaders' STOCHASTIC feature).
         bool stochasticTiling = false;
 
@@ -327,12 +326,6 @@ namespace jasperengine{
         int occlusionTexCoord = 0;
         int emissiveTexCoord = 0;
         int normalTexCoord = 0;
-
-        // Tiling and Offset (Unity's): the maps sample uv * uvScale + uvOffset (both UV sets),
-        // applied through the submesh's texture rect (RenderSystem::getDrawnTextureRect), so the
-        // defaults draw as before at no cost. A library shader has its own Tiling property
-        Vector2 uvScale = Vector2(1.0f, 1.0f);
-        Vector2 uvOffset = Vector2(0.0f, 0.0f);
 
         // the linked .material file (project-relative), empty when the material is not linked
         AssetRef name;
@@ -405,8 +398,6 @@ namespace jasperengine{
                    occlusionTexCoord == other.occlusionTexCoord &&
                    emissiveTexCoord == other.emissiveTexCoord &&
                    normalTexCoord == other.normalTexCoord &&
-                   uvScale == other.uvScale &&
-                   uvOffset == other.uvOffset &&
                    name == other.name &&
                    shader == other.shader &&
                    shaderParams == other.shaderParams &&
