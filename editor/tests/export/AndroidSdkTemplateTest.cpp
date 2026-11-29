@@ -299,13 +299,13 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     const fs::path workspace = build.workDir / "gradle" / "workspaces" / "androidstudio";
     const std::string app = TestTempDir::read(workspace / "app" / "build.gradle");
     EXPECT_EQ(app.find("path jasperengineRootAbs+\"/CMakeLists.txt\""), std::string::npos) << "no native build: the libraries are jniLibs";
-    EXPECT_NE(app.find("apply from: 'jasper-template.gradle'"), std::string::npos);
+    EXPECT_EQ(app.rfind("import com.android.build.api.artifact.SingleArtifact\n", 0), 0u) << "the template script's imports first";
+    EXPECT_NE(app.find("tasks.register(\"jasperTemplate\""), std::string::npos) << "the template script in the app module";
     EXPECT_NE(app.find("applicationId \"com.example.game\""), std::string::npos);
     EXPECT_NE(app.find("minSdkVersion 24"), std::string::npos);
     EXPECT_NE(app.find("versionCode 1\n"), std::string::npos) << "the version is the repack's";
     EXPECT_NE(app.find("implementation project(':nativeplugins')"), std::string::npos);
     EXPECT_NE(app.find("apply plugin: 'com.google.gms.google-services'"), std::string::npos);
-    EXPECT_TRUE(fs::is_regular_file(workspace / "app" / "jasper-template.gradle"));
     EXPECT_TRUE(fs::is_regular_file(workspace / "app" / "google-services.json")) << "the plugin's config file beside the app module";
     EXPECT_NE(TestTempDir::read(workspace / "build.gradle").find("id 'com.google.gms.google-services' version '4.4.2' apply false"), std::string::npos);
     EXPECT_FALSE(fs::exists(workspace / "gradle" / "gradle-daemon-jvm.properties")) << "the pinned JDK, never a provisioned one";

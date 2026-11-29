@@ -750,8 +750,18 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
             error = "the editor has no engine/platform/android/template/jasper-template.gradle";
             return false;
         }
-        if (!templateWrite(app / "jasper-template.gradle", script, error)) return false;
-        gradle += "\n// the Android template build (S103 R8)\napply from: 'jasper-template.gradle'\n";
+        // written into the app module's script, not applied from a file of its own: an applied script does not see the
+        // Android Gradle plugin's classes, which its imports name (they go to the top)
+        std::string imports, body;
+        size_t start = 0;
+        script.erase(std::remove(script.begin(), script.end(), '\r'), script.end());
+        while (start < script.size()) {
+            const size_t end = std::min(script.find('\n', start), script.size());
+            const std::string line = script.substr(start, end - start) + "\n";
+            (line.rfind("import ", 0) == 0 ? imports : body) += line;
+            start = end + 1;
+        }
+        gradle = imports + gradle + "\n// ---- the Android template build (S103 R8): engine/platform/android/template/jasper-template.gradle\n" + body;
     }
     if (!templateWrite(app / "build.gradle", gradle, error)) return false;
 

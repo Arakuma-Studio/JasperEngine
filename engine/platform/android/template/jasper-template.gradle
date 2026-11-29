@@ -3,8 +3,8 @@
 //
 // The Android template build (docs/specs/S103-android-compile-in-editor.md R8, R9). The editor writes the
 // Export-as-project Gradle project into the build's cache, with the project's SDK inputs as NativeExportAndroid writes
-// them, and applies this file at the end of its app module (run with -PjasperPlayer=true: the player's resources, no
-// game content, no native build). Written against the pinned Android Gradle plugin 9.4.1: an AGP bump changes every
+// them, and this file at the end of its app module's script, the imports at its top (run with -PjasperPlayer=true: the
+// player's resources, no game content, no native build). Written against the pinned Android Gradle plugin 9.4.1: an AGP bump changes every
 // template fingerprint and must pass S103 AC7 again.
 //
 //   -PjasperTemplateLibs=<dir>     <abi>/*.so: stand-ins of the engine library and libc++_shared.so (a template build), or
