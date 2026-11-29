@@ -324,7 +324,7 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
             JASPER_UPDATE_GOLDEN JASPER_PARTICLES_UPDATE_GOLDEN JASPER_POST_FX_UPDATE_GOLDEN JASPER_REFLECTION_UPDATE_GOLDEN \
             JASPER_RENDER_UPDATE_GOLDEN JASPER_SCENE_VIEW_UPDATE_GOLDEN JASPER_SHADOW_UPDATE_GOLDEN \
             JASPERENGINE_VERSION JASPERENGINE_EDITOR_VERSION JASPERENGINE_DEBUG_INFO \
-            JASPER_ENGINE_LIBS_DIR JASPER_ENGINE_LIBS_ANY_VERSION JASPER_ENGINE_LIBRARY; do
+            JASPER_ENGINE_LIBS_DIR JASPER_ENGINE_LIBS_ANY_VERSION JASPER_ENGINE_LIBRARY JASPER_LINUX_TOOLCHAIN_DIR; do
     # (JASPER_HTMLUI_PERF_SLACK: the HTML UI performance tests' tolerance on a loaded host, compat_perf_test.cpp;
     # JASPER_TEST_PERF_SLACK: the core tests' wall-clock budgets are enforced only when it is set;
     # JASPER_PICK_SIMD: the picking BVH's slab test path, scalar|avx2|neon, S26 AC2;
@@ -334,7 +334,8 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
     # JASPERENGINE_VERSION / JASPERENGINE_EDITOR_VERSION: a release's stamp, which package_player.py names archives by;
     # JASPERENGINE_DEBUG_INFO: for the games the editor and the scripts configure in the image, below;
     # JASPER_ENGINE_LIBS_DIR, JASPER_ENGINE_LIBS_ANY_VERSION, JASPER_ENGINE_LIBRARY: the engine library archives a
-    # compiled game links, S102 R4, R17, AC8, a path the image sees)
+    # compiled game links, S102 R4, R17, AC8, a path the image sees;
+    # JASPER_LINUX_TOOLCHAIN_DIR: the pinned Linux toolchain the players build with, when not the image's)
     [[ -n "${!name:-}" ]] && ENV_FLAGS+=(-e "$name=${!name}")
 done
 # Sanitizer runtime options for every run (tools/sanitizers/*.supp: third-party code only)
@@ -644,13 +645,18 @@ players)
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
-                        # one engine library archive per ABI: each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        # one engine library archive per ABI, from each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        # configured again with machine-code objects: the player's ThinLTO bitcode passes R14 (S102 §9)
                         if [[ $ENGINELIB == 1 ]]; then
                             trees=\$(find engine/workspaces/androidstudio/app/.cxx -path '*/enginelib/fingerprint.txt' | sed 's|/enginelib/fingerprint.txt\$||' | sort)
                             [[ -n \"\$trees\" ]] || { echo 'ENGINELIB=1: no Android tree wrote enginelib/' >&2; exit 1; }
                             for tree in \$trees; do
-                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$(basename \$tree) \
-                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$tree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                                abi=\$(basename \$tree)
+                                libtree=build/players-build/enginelib-android-\$abi
+                                JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS tools/players/android_enginelib.sh \$tree \$libtree
+                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$abi \
+                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$libtree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                                rm -rf \$libtree
                             done
                         fi
                         # packaged: the variant's native trees (every ABI's objects with debug information, about

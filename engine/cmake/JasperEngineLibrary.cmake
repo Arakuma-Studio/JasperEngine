@@ -127,7 +127,7 @@ endfunction()
 
 # Options that change neither the code nor the ABI of an object, left out of the fingerprint: debug
 # information (an archive ships without it, R1: Windows compiles it without /Z7), link-time
-# optimisation (Linux archives are fat objects: a game links them with or without it), warnings
+# optimisation (a Linux or Android archive is machine code: a game links it with or without ThinLTO), warnings
 # (CI's player trees build with them, a game without) and diagnostics.
 function(_jasperengine_fingerprint_option_kept out option)
     set(core "${option}")
@@ -509,7 +509,7 @@ endfunction()
 
 # Writes <build>/enginelib/: what tools/players/package_enginelib.py packages (see the top)
 function(jasperengine_enginelib_write_manifest)
-    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "ROOT" "PER_GAME;ENGINE;VENDORED")
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "ROOT" "PER_GAME;GAME_UNITS;ENGINE;VENDORED")
     set(dir "${CMAKE_BINARY_DIR}/enginelib")
     file(MAKE_DIRECTORY "${dir}")
     jasperengine_enginelib_fingerprint(text ENGINE ${ARG_ENGINE} VENDORED ${ARG_VENDORED})
@@ -519,6 +519,17 @@ function(jasperengine_enginelib_write_manifest)
     file(WRITE "${dir}/compiler.txt" "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\n")
     list(JOIN ARG_PER_GAME "\n" perGame)
     file(WRITE "${dir}/per-game.txt" "${perGame}\n")
+    # the engine sources the game executable compiles itself (the platform main and launcher): per-game
+    # units too (R6), never in the engine library
+    set(gameUnits "")
+    foreach(source IN LISTS ARG_GAME_UNITS)
+        if(source MATCHES "\\.(c|cc|cpp|cxx|m|mm)$")
+            file(RELATIVE_PATH source "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+            list(APPEND gameUnits "${source}")
+        endif()
+    endforeach()
+    list(JOIN gameUnits "\n" gameUnits)
+    file(WRITE "${dir}/game-units.txt" "${gameUnits}\n")
 
     jasperengine_enginelib_closure(libraries "${ARG_ROOT}")
     set(content "")
@@ -580,7 +591,7 @@ function(jasperengine_enginelib_write_manifest)
     list(SORT variables)
     foreach(variable IN LISTS variables)
         get_property(type CACHE "${variable}" PROPERTY TYPE)
-        if(variable MATCHES "^(JASPERENGINE_|EMSCRIPTEN_THREAD_SUPPORT$|GRAPHIC_BACKEND$|CMAKE_BUILD_TYPE$|ANDROID_)" AND type MATCHES "^(BOOL|STRING)$"
+        if(variable MATCHES "^(JASPERENGINE_|EMSCRIPTEN_THREAD_SUPPORT$|GRAPHIC_BACKEND$|CMAKE_BUILD_TYPE$|ANDROID_)" AND type MATCHES "^(BOOL|STRING|UNINITIALIZED)$"
            AND NOT variable MATCHES "^JASPERENGINE_(PARALLEL_BUILD_JOBS|PREBUILT_ENGINE|EDITOR_VERSION)$")
             string(REPLACE "\\" "\\\\" value "$CACHE{${variable}}")
             string(REPLACE "\"" "\\\"" value "${value}")

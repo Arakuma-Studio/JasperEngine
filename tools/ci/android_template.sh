@@ -6,6 +6,8 @@
 #
 #   tools/ci/android_template.sh <engine library archive dir> [<fixture>]
 #
+# The Android player runtimes (their template, S103 R6, R11): PLAYERS_DIR (default build/players, as
+# tools/ci/release-players.sh installs them), passed as JASPER_PLAYERS_DIR.
 # The fixture (default tools/fixtures/android-sdk-plugins, S103 AC4's): a Kotlin and a Java plugin class, a local .aar
 # with a resource and a jni/arm64-v8a library, one Maven dependency (android.gradleDependencies), a manifest with a
 # tools:replace rule, a google-services.json with the google-services plugin, and expect-android.txt: the logcat
@@ -27,11 +29,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 [[ $# -ge 1 && $# -le 2 ]] || { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-ARCHIVES="$1" FIXTURE="${2:-tools/fixtures/android-sdk-plugins}"
+ARCHIVES="$1" FIXTURE="${2:-tools/fixtures/android-sdk-plugins}" PLAYERS="${PLAYERS_DIR:-build/players}"
 EDITOR=build/linux/editor-install/bin/jasperengine-editor
 OUT=build/android-template
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -x "$EDITOR" ]] || fail "no editor at $EDITOR"
+compgen -G "$PLAYERS/android-universal-gles3-release*" > /dev/null || fail "no Android player runtime in $PLAYERS (tools/ci/release-players.sh)"
 [[ -f "$FIXTURE/project.yaml" && -f "$FIXTURE/expect-android.txt" ]] || fail "no S103 AC4 fixture at $FIXTURE (project.yaml, expect-android.txt)"
 rm -rf "$OUT" && mkdir -p "$OUT/stubs"
 cp -R "$FIXTURE" "$OUT/project"
@@ -39,7 +42,7 @@ cp -R "$FIXTURE" "$OUT/project"
 # in the no-compiler image, with the run's own user data
 in_image() { tools/build.sh exec runtime bash -euo pipefail -c "
     export HOME=/src/$OUT/home XDG_DATA_HOME=/src/$OUT/home/data XDG_CACHE_HOME=/src/$OUT/home/cache JASPER_ENGINE_LIBS_DIR=/src/$OUT/engine-libs \
-        JASPER_TOOLCHAINS_DIR=/src/$OUT/toolchains
+        JASPER_TOOLCHAINS_DIR=/src/$OUT/toolchains JASPER_PLAYERS_DIR=/src/$PLAYERS
     unset ANDROID_HOME ANDROID_SDK_ROOT JAVA_HOME
     $1"; }
 in_image 'for c in java gradle sdkmanager; do if command -v "$c"; then echo "FAIL: $c is preinstalled"; exit 1; fi; done' \
@@ -154,7 +157,7 @@ parity() {  # label, extra arguments
         a="$(ls "$OUT/parity-$label-$format"/*."$format" | head -n 1)"
         b="$(ls "$OUT/parity-$label-$format-gradle"/*."$format" | head -n 1)"
         in_image "python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
-            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install -name 'bundletool*.jar' | head -n 1) \
+            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install /src/$OUT/home/cache/jasperengine/tools -name 'bundletool*.jar' 2>/dev/null | head -n 1) \
             --keystore /src/$OUT/project/parity.keystore --ks-pass parity1 --ks-alias parity" | tee "$OUT/parity-$label-$format.txt"
         [[ ${PIPESTATUS[0]} == 0 ]] || fail "AC7: $label $format: the repack is not the Gradle build"
     done

@@ -84,6 +84,8 @@ check python3 -I tools/mcp/test_call_profile.py
 check python3 -I tools/mcp/eval/test_grade.py
 check python3 -I tools/players/test_write_hashes.py
 check python3 -I tools/players/test_package_enginelib.py
+# the pinned Linux toolchain's build, source offer, install and CMake toolchain file (S102 R18, AC4)
+check python3 -I tools/toolchains/test_linux_toolchain.py
 # S90's node importer and the Lua API tools (S23 AC19): no other lane runs them
 check python3 -I tools/procmat/test_import_mm_nodes.py
 check bash -c 'cd tools && python3 -m unittest discover -s lua_api/tests -t .'
