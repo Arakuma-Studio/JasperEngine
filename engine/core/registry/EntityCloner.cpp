@@ -738,6 +738,8 @@ void prepare<AudioSourceComponent>(AudioSourceComponent& audio, Entity, CloneCon
     audio.startTrigger = false;
     audio.stopTrigger = false;
     audio.pauseTrigger = false;
+    audio.scheduledDspTime = -1.0;
+    audio.mainDelayStream = 0.0;
     audio.needUpdate = true;
     audio.onStart.clear();
     audio.onPause.clear();

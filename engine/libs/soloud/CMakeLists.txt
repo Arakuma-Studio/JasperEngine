@@ -29,6 +29,10 @@
 # (src/filter/soloud_biquadresonantfilter.cpp: the buffer may alias the members, so the loop reloaded
 # and stored them every sample; the arithmetic and its order are unchanged): a low-pass on each of
 # many source voices (S97 REQ-36).
+# Soloud::mMixedFrames counts the frames mix_internal mixed since the backend's init, under the audio mutex,
+# and Soloud::mBackendLatencyFrames holds the miniaudio device's period x periods (include/soloud.h,
+# src/core/soloud.cpp postinit_internal and mix_internal, src/backend/miniaudio/soloud_miniaudio.cpp):
+# AudioSystem::getDspTime and getOutputLatency, a rhythm game's clock.
 # soloud.h declares OutputDebugStringA, which SOLOUD_ASSERT calls on MSVC, instead of including
 # <windows.h> (include/soloud.h): the engine's public headers include soloud.h, and windows.h's macros
 # (near, far, min, max, ERROR, TRANSPARENT...) broke the engine sources that include them.

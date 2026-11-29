@@ -578,6 +578,9 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addStaticFunction("getLoadState", &luaAudioGetLoadState)
         .addStaticFunction("isOutputAvailable", &AudioSystem::isOutputAvailable)
         .addStaticFunction("getVoiceCount", &AudioSystem::getVoiceCount)
+        // a rhythm game's clock: seconds mixed since the output opened, and from a mix to the speaker
+        .addStaticFunction("getDspTime", &AudioSystem::getDspTime)
+        .addStaticFunction("getOutputLatency", &AudioSystem::getOutputLatency)
         // the sounds of this system's scene only (stopAll: every scene's)
         .addFunction("stopSceneSounds", &AudioSystem::stopSceneSounds)
         .endClass();

@@ -262,7 +262,7 @@ namespace jasperengine{
 		// cooldown, instance limit, pick, voices, in this order
 		StartedPlay startEvent(const SoundEventAsset& event, const EventPlay& play);
 		// the source's event plays as its main voice; false when nothing started
-		bool startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position);
+		bool startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, uint32_t scheduledFrames = 0);
 		// the cap of a source (spec A10): false when no one-shot can give its place
 		bool makeSourceRoom(AudioSourceComponent& audio, uint64_t instance);
 		void stopMainVoices(AudioSourceComponent& audio);
@@ -330,6 +330,17 @@ namespace jasperengine{
 		static void pumpDeterministic(double unscaledSeconds);
 		// The frames mixed since the audio opened, on any null driver
 		static uint64_t getMixedFrames();
+
+		// ---- the DSP clock (a rhythm game's, Unity's AudioSettings.dspTime)
+		// seconds of audio mixed since the output opened, on every driver: the time a voice's first
+		// sample is mixed at; 0 before it opens
+		static double getDspTime();
+		// seconds from the mix of a sample to the speaker: the mixer's path to Master (one sample a
+		// bus, a limiter's lookahead) and the device's buffering as its backend reports it (none
+		// without a device; the OS's own output latency beyond it is not known). 0 before it opens.
+		static double getOutputLatency();
+		// the output frames from the next mix's start to DSP time `dspTime` (0 for a time passed)
+		static uint32_t getFramesUntilDspTime(double dspTime);
 		// the frames between a voice's stamp and its first sample in the mix: one for the voice, one
 		// for each bus on its way out and the limiters' lookahead there, so it depends on the group ("": Master)
 		static unsigned int getDeterministicLatency(const std::string& groupId = "");

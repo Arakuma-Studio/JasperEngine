@@ -5176,6 +5176,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("seek", &AudioSource::seek)
         .addFunction("getLength", &AudioSource::getLength)
         .addFunction("getPlayingTime", &AudioSource::getPlayingTime)
+        .addFunction("getPlaybackTime", &AudioSource::getPlaybackTime)
+        .addFunction("playScheduled", &AudioSource::playScheduled)
         // read-only: the loaded clip's channels as it plays (1 under Force To Mono), 0 with no clip
         .addProperty("channels", &AudioSource::getChannels)
         .addFunction("isPlaying", &AudioSource::isPlaying)

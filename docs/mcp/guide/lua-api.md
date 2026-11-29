@@ -1369,7 +1369,14 @@ bus holds, as in the app pause but apart from it; a source a script paused stays
 `unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
-`getVoiceCount()`.
+`getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
+driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
+its backend reports it; 0 without a device but that path).
+
+```lua run
+assert(AudioSystem.getDspTime() >= 0)
+assert(AudioSystem.getOutputLatency() >= 0)
+```
 
 `Audio` (static, free voices with no AudioSource): `Audio.play(eventOrClip [, opts])` -> `SoundHandle`
 (a Sound Event by GUID or `.soundevent` path, or a clip path; `opts = {target = GameObject (3D, follows
@@ -3184,8 +3191,11 @@ Clips that vary (footsteps, hits: no repeats, random pitch and volume) need no s
 
 Methods: `play()`, `pause()`, `stop()`, `seek(t)`, `loadSound(path)` (the old clip stays cached, so
 switching back decodes nothing), `destroySound()` (stops it and frees its clip when nothing else holds
-it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`,
-`getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
+it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`
+(the mixed position, read once a frame), `getPlaybackTime()` (where the speaker is now: read live, less the start
+delay and `AudioSystem.getOutputLatency()` at its pitch; a rhythm game's clock), `playScheduled(dspTime)` (Unity's
+PlayScheduled: its first sample at that `AudioSystem.getDspTime()`; sample-accurate on the deterministic driver, within
+a mix block on a device; two stems scheduled at one time start together), `getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
 `getAudioSourceComponent()`. `AudioSource(scene)` makes a 2D source on a new GameObject,
 `AudioSource(scene, true)` a 3D one; `getGameObject()` always works (an entity without a Transform
 gets one and stays 2D).

@@ -597,6 +597,9 @@ namespace SoLoud
 		mChannels = aChannels;
 		mSamplerate = aSamplerate;
 		mBufferSize = aBufferSize;
+		// JasperEngine local patch: the mix count and the backend's latency start again with each init
+		mMixedFrames = 0;
+		mBackendLatencyFrames = 0;
 		mScratchSize = (aBufferSize + 15) & (~0xf); // round to the next div by 16
 		if (mScratchSize < SAMPLE_GRANULARITY * 2) mScratchSize = SAMPLE_GRANULARITY * 2;
 		if (mScratchSize < 4096) mScratchSize = 4096;
@@ -2185,6 +2188,8 @@ namespace SoLoud
 		globalVolume[1] = mGlobalVolume;
 
 		lockAudioMutex_internal();
+		// JasperEngine local patch: the DSP clock (mMixedFrames), under the mutex its readers take
+		mMixedFrames += aSamples;
 
 		// Process faders. May change scratch size.
 		int i;

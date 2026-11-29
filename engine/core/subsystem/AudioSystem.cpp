@@ -872,6 +872,32 @@ uint64_t AudioSystem::getMixedFrames(){
     return mixedFrames;
 }
 
+double AudioSystem::getDspTime(){
+    if (!inited) return 0.0;
+    SoLoud::Soloud& soloud = getSoloud();
+    soloud.lockAudioMutex_internal();
+    const unsigned long long frames = soloud.mMixedFrames;
+    soloud.unlockAudioMutex_internal();
+    return (double)frames / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+double AudioSystem::getOutputLatency(){
+    if (!inited) return 0.0;
+    SoLoud::Soloud& soloud = getSoloud();
+    return (double)(soloud.mBackendLatencyFrames + getDeterministicLatency()) / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+uint32_t AudioSystem::getFramesUntilDspTime(double dspTime){
+    if (!inited || !std::isfinite(dspTime)) return 0;
+    SoLoud::Soloud& soloud = getSoloud();
+    soloud.lockAudioMutex_internal();
+    const unsigned long long frames = soloud.mMixedFrames;
+    soloud.unlockAudioMutex_internal();
+    const double target = std::round(dspTime * (double)soloud.getBackendSamplerate());
+    if (!(target > (double)frames)) return 0;
+    return (uint32_t)std::min(target - (double)frames, (double)UINT32_MAX);
+}
+
 unsigned int AudioSystem::getDeterministicLatency(const std::string& groupId){
     return 1u + (unsigned int)AudioMixer::getGroupDepth(groupId) + AudioMixer::getOutputLatencyFrames(groupId);
 }
@@ -1837,7 +1863,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
     return started;
 }
 
-bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position){
+bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, uint32_t scheduledFrames){
     const std::string name = audio.event.guid.isNull() ? audio.event.path : audio.event.guid.str();
     const SoundEventAsset* event = resolveSourceEvent(name, entity, "main", "event", "", -1.0f);
     if (!event) return false;
@@ -1851,6 +1877,7 @@ bool AudioSystem::startMainEvent(AudioSourceComponent& audio, Entity entity, boo
         play.delayFrames = audio.timelineDelayFrames;
         play.speedScale = audio.timelineSpeedScale;
     }
+    play.delayFrames += scheduledFrames;
     const StartedPlay started = startEvent(*event, play);
     if (started.handles.empty()) return false;
     audio.mainEventName = audio.event.path;
@@ -1868,7 +1895,7 @@ void AudioSystem::preloadEvent(AudioSourceComponent&){
 void AudioSystem::clipVariation(AudioSourceComponent&, Entity, float&, float&){
 }
 
-bool AudioSystem::startMainEvent(AudioSourceComponent&, Entity, bool, const Vector3&){
+bool AudioSystem::startMainEvent(AudioSourceComponent&, Entity, bool, const Vector3&, uint32_t){
     return false;
 }
 
@@ -2504,8 +2531,12 @@ void AudioSystem::update(double dt){
                     }
                     audio.state = AudioSourceState::Playing;
                     audio.voicePaused = desiredPause(audio);
+                    // AudioSource.playScheduled: its first sample at that DSP time
+                    const uint32_t scheduledFrames = audio.scheduledDspTime >= 0.0 ? getFramesUntilDspTime(audio.scheduledDspTime) : 0;
+                    audio.scheduledDspTime = -1.0;
+                    const uint32_t delayed = (audio.timelineStart ? audio.timelineDelayFrames : 0u) + scheduledFrames;
                     if (eventMode) {
-                        startMainEvent(audio, entity, use3DAudio, worldPosition);
+                        startMainEvent(audio, entity, use3DAudio, worldPosition, scheduledFrames);
                     } else {
                         audio.mainVolumeScale = 1.0f;
                         audio.mainSpeedScale = 1.0f;
@@ -2513,7 +2544,7 @@ void AudioSystem::update(double dt){
                         if (audio.timelineStart) audio.mainSpeedScale *= audio.timelineSpeedScale;
                         VoiceExtras extras;
                         extras.speedScale = audio.mainSpeedScale;
-                        extras.delayFrames = audio.timelineStart ? audio.timelineDelayFrames : 0;
+                        extras.delayFrames = (audio.timelineStart ? audio.timelineDelayFrames : 0) + scheduledFrames;
                         extras.cause = cause;
                         extras.entity = entity;
                         extras.clip = audio.filename.c_str();
@@ -2528,6 +2559,9 @@ void AudioSystem::update(double dt){
                         audio.playingTime = 0;
                         audio.state = AudioSourceState::Stopped;
                     } else {
+                        // its position runs at its speed through the delay: getPlaybackTime takes it off
+                        audio.mainDelayStream = (double)delayed / (double)std::max(1u, getSoloud().getBackendSamplerate()) *
+                                                (double)audio.speed * (double)audio.mainSpeedScale;
                         audio.lastVolumeApplied = audio.volume;
                         audio.needUpdate = true;
                         events.push_back({entity, EventStart});

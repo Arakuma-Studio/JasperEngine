@@ -237,7 +237,11 @@ lowpass:setParameter("cutoff", 525, 0.9)
   playing (play, play on awake, a resume), onPause on pause, onStop on `stop()`, `fadeOut`, the end
   of a non-looping clip, or a voice stolen by the budget. On the main thread, after the audio update.
 - `isPlaying()` follows the voice: true right after `play()`, for a looping clip forever, at any
-  pitch; one-shots count. `getPlayingTime()` is the position in the clip.
+  pitch; one-shots count. `getPlayingTime()` is the position in the clip, `getPlaybackTime()` where the speaker is in
+  it now (the output latency taken off).
+- **A rhythm game's clock**: `AudioSystem.getDspTime()` (seconds mixed so far) and `AudioSystem.getOutputLatency()`;
+  `src:playScheduled(AudioSystem.getDspTime() + 0.1)` on every stem starts them on the same sample, and
+  `src:getPlaybackTime()` is the song position to judge hits against.
 - `AudioSource.playClipAtPoint(scene, path, position [, volume [, group]])` plays a clip at a world
   position (3D against the scene's camera, logarithmic rolloff) without a GameObject; it belongs to
   `scene` and stops with it.

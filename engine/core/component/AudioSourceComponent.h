@@ -245,6 +245,11 @@ namespace jasperengine{
         float timelineSpeedScale = 1.0f;
         // the next stop fades its voices out over 10 ms (reason cue_exit)
         bool timelineStopFade = false;
+        // AudioSource.playScheduled: the DSP time (AudioSystem::getDspTime) the next start's first
+        // sample is mixed at; < 0: none. The main voice's start delay in stream seconds (its position
+        // runs through the delay too), which AudioSource.getPlaybackTime takes off.
+        double scheduledDspTime = -1.0;
+        double mainDelayStream = 0.0;
         // an audio action without a Transform plays at its animation's target (3D settings only)
         Entity timelineTarget = NULL_ENTITY;
         // Spatial Blend between 0 and 1 (S97 REQ-18): its 2D voices' gain and pan this frame

@@ -204,6 +204,34 @@ TEST_F(DeterministicDriverTest, LatencyIsTheSameForEveryClipRateAndFrame) {
     }
 }
 
+// #462: the DSP clock counts what was mixed, the latency is the path to the output, a scheduled play lands on its
+// sample, and the playback time is the mixed position less both
+TEST_F(DeterministicDriverTest, DspClockScheduledPlayAndPlaybackTime) {
+    writeClick("click.wav", 48000);
+    AudioSource tone = source("click.wav");
+    EXPECT_EQ(AudioSystem::getDspTime(), 0.0) << "before the output opens";
+    frame();
+    frame();
+    EXPECT_DOUBLE_EQ(AudioSystem::getDspTime(), 1600.0 / 48000.0);
+    const unsigned int latency = AudioSystem::getDeterministicLatency();
+    EXPECT_DOUBLE_EQ(AudioSystem::getOutputLatency(), latency / 48000.0) << "no device buffer on this driver";
+
+    tone.playScheduled(AudioSystem::getDspTime() + 0.05);
+    output.clear();
+    for (int k = 0; k < 4; k++) frame();
+    EXPECT_EQ(firstNonZero(), (int)(2400 + latency)) << "its first sample 2400 frames after the DSP time it was asked at";
+    EXPECT_NEAR(tone.getPlaybackTime(), (3200.0 - 2400.0 - latency) / 48000.0, 1e-6);
+    EXPECT_NEAR(tone.getPlayingTime(), 2400.0 / 48000.0, 1e-6) << "read once a frame, before its mix, and running through the delay";
+
+    // a time already passed plays at once
+    tone.stop();
+    frame();
+    output.clear();
+    tone.playScheduled(0.0);
+    frame();
+    EXPECT_EQ(firstNonZero(), (int)latency);
+}
+
 // R8 said one constant: it is measured here to be one sample for the voice and one for each bus
 TEST_F(DeterministicDriverTest, LatencyIsOneSampleForEachBusOnTheWay) {
     const char* const nested = R"({
