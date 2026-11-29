@@ -593,12 +593,12 @@ TEST_F(RenderQueueGpu, RenderOnTopKeepsSelfOcclusion){
     MeshComponent& mesh = item.getComponent<MeshComponent>();
     makeTwoQuadMesh(mesh, 0.3f, 0.5f, 0.8f, 0.0f);
     item.setReceiveLights(false);
-    Material near;
-    near.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
-    Material far = near;
-    far.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
-    item.setMaterial(0, near);
-    item.setMaterial(1, far);
+    Material nearQuad;
+    nearQuad.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    Material farQuad = nearQuad;
+    farQuad.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    item.setMaterial(0, nearQuad);
+    item.setMaterial(1, farQuad);
     Primitive wall(&scene);
     wall.createPlane(8.0f, 8.0f);
     wall.setPosition(0.0f, 2.0f, 0.0f);
