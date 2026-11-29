@@ -79,6 +79,8 @@
 #include "procmat/ProceduralBake.h"
 #include "util/ScriptAttach.h"
 #include "util/ScriptFieldInfo.h"
+#include "scenetool/ReferencePickTool.h"
+#include "window/InspectorReferencedBy.h"
 #include "component/ScriptComponent.h"
 #include "util/ProjectChecks.h"
 #include "search/SearchScorer.h"
@@ -6306,6 +6308,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
         float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x;
         ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
+        // S104 R114: room for Pick in Scene
+        inputSize.x -= ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
 
         // Tint button color to differentiate ExternalEntity from LocalEntity
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ExtEntityButton);
@@ -6386,6 +6390,12 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         if (different || invalidSelection) {
             ImGui::PopStyleColor();
+        }
+
+        // S104 R114: Pick in Scene rings the GameObjects the reference takes, a click assigns one
+        if (!propName.empty()) {
+            ImGui::SameLine();
+            drawPickInSceneButton(project, sceneProject, entities, static_cast<uint32_t>(scriptIdx), propName, -1);
         }
 
         ImGui::SameLine();
@@ -12943,7 +12953,7 @@ static void drawAssetScriptProperty(editor::Project* project, editor::SceneProje
 // or text edit merges into one step until it ends
 static void drawScriptValueProperty(editor::Project* project, editor::SceneProject* sceneProject, const std::vector<Entity>& entities,
         editor::ComponentType cpType, const std::string& propertyId, const ScriptProperty& prop,
-        const std::function<void()>& onValueChanged, editor::Command*& cmd) {
+        const std::function<void()>& onValueChanged, editor::Command*& cmd, size_t scriptIdx) {
     using namespace editor;
 
     PropertyData data = Catalog::findProperty(sceneProject->scene, entities.front(), cpType, propertyId);
@@ -12958,7 +12968,13 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
         case ScriptPropertyType::Enum: value = *static_cast<std::string*>(data.ref); break;
         default: value = *static_cast<AssetRef*>(data.ref); break;
     }
-    const ScriptValueEdit edit = drawScriptValue(project, sceneProject, prop, value, propertyId);
+    // S104 R114: a list of GameObject references picks each element in the Scene view
+    ScriptValuePick pick;
+    pick.referrers = entities;
+    pick.scriptIndex = static_cast<uint32_t>(scriptIdx);
+    pick.property = prop.name;
+    const bool pickable = prop.type == ScriptPropertyType::List && prop.elementType == ScriptPropertyType::EntityReference;
+    const ScriptValueEdit edit = drawScriptValue(project, sceneProject, prop, value, propertyId, pickable ? &pick : nullptr);
     if (edit.changed) {
         for (Entity entity : entities) {
             if (const ScriptPropertyList* list = std::get_if<ScriptPropertyList>(&value)) {
@@ -13627,7 +13643,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                         prefabRowProperty = propertyId;
                         propertyHeader(displayName, -1, false, false);
                         prefabRowProperty.clear();
-                        drawScriptValueProperty(project, sceneProject, entities, cpType, propertyId, prop, propSettings.onValueChanged, cmd);
+                        drawScriptValueProperty(project, sceneProject, entities, cpType, propertyId, prop, propSettings.onValueChanged, cmd, scriptIdx);
                         continue;
                     }
                     if (prop.type == ScriptPropertyType::Asset) {
@@ -14304,6 +14320,11 @@ void editor::InspectorWindow::show(){
 
         if (isPrefab) {
             drawRemovedPrefabComponents(sceneProject, entities, isRuntimeSelection);
+        }
+
+        // S104 R53: the script properties referencing this GameObject (not in Play: runtime objects)
+        if (entities.size() == 1 && !isRuntimeSelection) {
+            drawReferencedBy(project, sceneProject, entities[0]);
         }
 
         drawAddComponentButton(sceneProject, entities, isRuntimeSelection, openAddComponent);

@@ -8,6 +8,7 @@
 #include "pixelart/FontPixelReport.h"
 #include "SceneWindow.h"
 #include "scenetool/SceneTool.h"
+#include "render/gizmo/FieldGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -1426,6 +1427,13 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         toEngineCanvas(sceneId, x, y);
         sceneTool->drag(sceneToolEvent(x, y, 0));
     }
+    // S104 R46: a held point handle follows the pointer, past the view's edges too (Ctrl: no snap)
+    if (FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        float x = mousePos.x - windowPos.x;
+        float y = mousePos.y - windowPos.y;
+        toEngineCanvas(sceneId, x, y);
+        FieldGizmoView::mouseDrag(project, sceneProject, x, y, io.KeyCtrl || io.KeySuper);
+    }
 
     if (isMouseInWindow){
 
@@ -1466,6 +1474,16 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
         }
         if (sceneTool && !sceneToolCapture[sceneId]) sceneTool->hover(sceneToolEvent(x, y, 0));
+
+        // S104 R46: a handle of the selected objects' points takes the press before anything below
+        if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
+                !poseHandleClick && FieldGizmoView::mousePress(project, sceneProject, x, y)) {
+            suppressLeftMouseUntilRelease[sceneId] = true;
+            suppressLeftMouse = true;
+            subSelectionClickConsumesRelease[sceneId] = true;
+            mouseLeftDown = false;
+            mouseLeftDraggedInside = false;
+        }
 
         // the spline tools take the press next: the Draw Spline tool, then the edited spline's
         // knots and handles (SplineSceneTools); a captured press is theirs until its release
@@ -2066,6 +2084,10 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             sceneTool->release(sceneToolEvent(x, y, 0));
             sceneToolCapture[sceneId] = false;
         }
+        // S104 R46: the handle's drag ends with the button, one undo step
+        if (FieldGizmoView::isDragging((uint32_t)sceneId)) {
+            FieldGizmoView::mouseRelease(project, sceneProject);
+        }
 
         if (suppressLeftMouse){
             suppressLeftMouseUntilRelease[sceneId] = false;
@@ -2508,6 +2530,10 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             sceneToolCapture[sceneId] = false;
         }
     }
+    // S104 R46: Esc puts a dragged point handle back
+    if (!escapeTaken && sceneViewInput && !popupOpen && FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        escapeTaken = FieldGizmoView::cancelDrag(project, sceneProject);
+    }
     if (!escapeTaken && physics && sceneViewInput && !popupOpen && project->getSelectedSceneId() == sceneId && !io.WantTextInput &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         escapeTaken = physics->cancelGesture((uint32_t)sceneId);
@@ -2890,6 +2916,11 @@ void editor::SceneWindow::drawGizmosMenu(SceneProject& sceneProject) {
         drawSettingRow(ICON_FA_TRIANGLE_EXCLAMATION " Frame Checks", sceneProject.displaySettings.frameChecks);
         ImGui::SetItemTooltip("Lists what looks wrong in this view at its corner: exposure, nothing in view, the selection "
                               "out of frame or too small, missing textures, z-fighting");
+
+        // S104 R113: every GameObject's script-field gizmos (the selected ones' are always drawn)
+        drawSettingRow(ICON_FA_DRAW_POLYGON " Field Gizmos", sceneProject.displaySettings.fieldGizmos);
+        ImGui::SetItemTooltip("Draw the gizmo hints of every GameObject's script properties (radius, area, points, path, "
+                              "loop, link, label, tint) and their error marks, not only the selected ones'");
 
         ImGui::EndTable();
     }
@@ -3560,6 +3591,9 @@ void editor::SceneWindow::show() {
                             return true;
                         });
                     }
+
+                    // S104 R113: the script fields' gizmos, the selected objects' point handles
+                    FieldGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
 
                     // Physics: the HUD, and the labels at their objects
                     if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {
