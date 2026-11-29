@@ -729,10 +729,22 @@ with measurements.
   `engine/CMakeLists.txt`, the options and the library section count: an export patches the rest. For MSVC and Apple
   Clang the toolchain input is the compatibility class (R8); the archive's `compiler.txt` is the floor a game's
   configure checks separately.
-- **(m) Linux and Android archives are machine code.** The full player's x86_64 ThinLTO bitcode (Android) zipped to
-  200.2 MB, over R14, and fat objects would be larger still, so §9's default applies to both pinned-Clang platforms:
-  the archive is a second configure of the player's own configuration with machine-code objects, building only its
-  libraries (Linux: `JASPERENGINE_RELEASE_LTO=OFF` in `tools/players/build_linux_player.sh --enginelib`; Android:
-  `JASPERENGINE_ANDROID_THINLTO=OFF` from Gradle's tree, `tools/players/android_enginelib.sh`), not a repack of the
-  player's objects. A game links it with ThinLTO on or off; AC6 reports the size difference. Apple, web and Windows
-  archives keep D5's plan (Windows' second compile without `/Z7`).
+- **(m) Linux and Android archives are machine code, so a prebuilt build has no LTO.** The full player's x86_64
+  ThinLTO bitcode (Android) zipped to 200.2 MB, over R14, and fat objects would be larger still, so §9's default applies
+  to both pinned-Clang platforms: the archive is a second configure of the player's own configuration with machine-code
+  objects, building only its libraries (Linux: `JASPERENGINE_RELEASE_LTO=OFF` in `tools/players/build_linux_player.sh
+  --enginelib`; Android: `JASPERENGINE_ANDROID_THINLTO=OFF` from Gradle's tree, `tools/players/android_enginelib.sh`),
+  not a repack of the player's objects. Apple, web and Windows archives keep D5's plan (Windows' second compile without
+  `/Z7`). What follows:
+  - **R10 and D4's parity hold for prebuilt builds only without LTO.** A game linked against the archive is the same
+    code as a shared-tree build without LTO (prefab-runtime, Linux: the same frame, exported symbols and linker,
+    sections within 0.035 %), not the players' ThinLTO code.
+  - **What a user gets** (prefab-runtime, Linux glcore, GCC 11 as a stand-in, since the pinned toolchain was not
+    installable yet; measured): the prebuilt build's binary is 69.3 MB against 57.3 MB for a shared-tree LTO build
+    (21 % larger, about S34 M9's LTO saving), and its link takes 3.5 s against 119.5 s. Frame time showed no
+    measurable difference (1.26 against 1.33 ms per frame, headless on llvmpipe: rough).
+  - **An LTO build for shipping** is the Compile Locally choice (`build.engineLibrary: local`, `--engine-library
+    local`): the shared tree, with the release link's ThinLTO.
+  - **R13's relink budget holds without LTO** (3.5 s, against 30 s). Its ThinLTO-cache clause no longer applies to
+    prebuilt builds. The players keep their ThinLTO for their own size, but a prebuilt game no longer shares their
+    LTO code.
