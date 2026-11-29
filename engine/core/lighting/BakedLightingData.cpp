@@ -23,16 +23,16 @@ using namespace jasperengine;
 namespace jasperengine::bakedlighting {
 namespace {
 
-    constexpr uint32_t FLAG_EDITOR = 1u;
-    constexpr uint32_t FLAG_ZSTD = 2u;
-    constexpr int MAX_PAGE_SIZE = 4096;
-    constexpr int MAX_MASK_LAYERS = bakedlighting::MAX_MASK_CHANNELS / 4;
-    constexpr int MAX_BOUNCE_LAYERS = bakedlighting::MAX_BOUNCE_CHANNELS / 4;
+    constexpr uint32_t LIGHTBAKE_FLAG_EDITOR = 1u;
+    constexpr uint32_t LIGHTBAKE_FLAG_ZSTD = 2u;
+    constexpr int LIGHTBAKE_MAX_PAGE_SIZE = 4096;
+    constexpr int LIGHTBAKE_MAX_MASK_LAYERS = bakedlighting::MAX_MASK_CHANNELS / 4;
+    constexpr int LIGHTBAKE_MAX_BOUNCE_LAYERS = bakedlighting::MAX_BOUNCE_CHANNELS / 4;
     // the smallest records, which bound a count by the bytes left before anything is allocated
-    constexpr size_t LIGHT_BYTES = 4 + 12 + 4 + 4 + 1 + 12 + 4 + 4 + 4 + 4 + 4 + 1;
-    constexpr size_t RECEIVER_BYTES = 4 + 4 + 64 + 16 + 4;
-    constexpr size_t RECEIVER_LIGHT_BYTES = 4 + 1;
-    constexpr size_t CONTRIBUTOR_BYTES = 4 + 8;
+    constexpr size_t LIGHTBAKE_LIGHT_BYTES = 4 + 12 + 4 + 4 + 1 + 12 + 4 + 4 + 4 + 4 + 4 + 1;
+    constexpr size_t LIGHTBAKE_RECEIVER_BYTES = 4 + 4 + 64 + 16 + 4;
+    constexpr size_t LIGHTBAKE_RECEIVER_LIGHT_BYTES = 4 + 1;
+    constexpr size_t LIGHTBAKE_CONTRIBUTOR_BYTES = 4 + 8;
 
     class LightBakeWriter {
     public:
@@ -105,44 +105,44 @@ namespace {
         size_t at = 0;
     };
 
-    bool isPowerOfTwo(int value) { return value > 0 && (value & (value - 1)) == 0; }
+    bool isLightBakePowerOfTwo(int value) { return value > 0 && (value & (value - 1)) == 0; }
 
-    bool fail(std::string& error, const std::string& why) {
+    bool refuseLightBake(std::string& error, const std::string& why) {
         error = why;
         return false;
     }
 
-    uint64_t layerBytes(const BakedLightingData& data) {
+    uint64_t lightBakeLayerBytes(const BakedLightingData& data) {
         return static_cast<uint64_t>(data.layerCount()) * static_cast<uint64_t>(data.pageSize) * static_cast<uint64_t>(data.pageSize) * 4u;
     }
 
-    uint64_t depthTexels(const BakedLightingData& data) {
+    uint64_t lightBakeDepthTexels(const BakedLightingData& data) {
         return static_cast<uint64_t>(data.depthAtlasSize) * static_cast<uint64_t>(data.depthAtlasSize);
     }
 
     // The atlas's numbers alone (what bounds the payload, checked before the payload is read)
-    bool validateAtlas(const BakedLightingData& data, std::string& error) {
+    bool validateLightBakeAtlas(const BakedLightingData& data, std::string& error) {
         if (data.pageCount < 0 || data.pageCount > bakedlighting::MAX_PAGES)
-            return fail(error, "page count " + std::to_string(data.pageCount) + " is outside 0.." + std::to_string(bakedlighting::MAX_PAGES));
-        if (data.pageCount > 0 && (!isPowerOfTwo(data.pageSize) || data.pageSize > MAX_PAGE_SIZE))
-            return fail(error, "page size " + std::to_string(data.pageSize) + " is not a power of two up to " + std::to_string(MAX_PAGE_SIZE));
-        if (data.pageCount == 0 && data.pageSize != 0) return fail(error, "a page size without pages");
-        if (data.maskLayersPerPage < 0 || data.maskLayersPerPage > MAX_MASK_LAYERS)
-            return fail(error, "mask layers per page " + std::to_string(data.maskLayersPerPage) + " is outside 0.." + std::to_string(MAX_MASK_LAYERS));
-        if (data.bounceLayersPerPage < 0 || data.bounceLayersPerPage > MAX_BOUNCE_LAYERS)
-            return fail(error, "bounce layers per page " + std::to_string(data.bounceLayersPerPage) + " is outside 0.." + std::to_string(MAX_BOUNCE_LAYERS));
+            return refuseLightBake(error, "page count " + std::to_string(data.pageCount) + " is outside 0.." + std::to_string(bakedlighting::MAX_PAGES));
+        if (data.pageCount > 0 && (!isLightBakePowerOfTwo(data.pageSize) || data.pageSize > LIGHTBAKE_MAX_PAGE_SIZE))
+            return refuseLightBake(error, "page size " + std::to_string(data.pageSize) + " is not a power of two up to " + std::to_string(LIGHTBAKE_MAX_PAGE_SIZE));
+        if (data.pageCount == 0 && data.pageSize != 0) return refuseLightBake(error, "a page size without pages");
+        if (data.maskLayersPerPage < 0 || data.maskLayersPerPage > LIGHTBAKE_MAX_MASK_LAYERS)
+            return refuseLightBake(error, "mask layers per page " + std::to_string(data.maskLayersPerPage) + " is outside 0.." + std::to_string(LIGHTBAKE_MAX_MASK_LAYERS));
+        if (data.bounceLayersPerPage < 0 || data.bounceLayersPerPage > LIGHTBAKE_MAX_BOUNCE_LAYERS)
+            return refuseLightBake(error, "bounce layers per page " + std::to_string(data.bounceLayersPerPage) + " is outside 0.." + std::to_string(LIGHTBAKE_MAX_BOUNCE_LAYERS));
         if (data.depthAtlasSize < 0 || data.depthAtlasSize > bakedlighting::MAX_DEPTH_ATLAS_SIZE)
-            return fail(error, "depth atlas size " + std::to_string(data.depthAtlasSize) + " is outside 0.." + std::to_string(bakedlighting::MAX_DEPTH_ATLAS_SIZE));
+            return refuseLightBake(error, "depth atlas size " + std::to_string(data.depthAtlasSize) + " is outside 0.." + std::to_string(bakedlighting::MAX_DEPTH_ATLAS_SIZE));
         if (data.depthAtlasSize > 0 && (data.depthTileSize <= 0 || data.depthTileSize + 2 > data.depthAtlasSize))
-            return fail(error, "depth tile size " + std::to_string(data.depthTileSize) + " does not fit the depth atlas");
-        if (data.depthAtlasSize == 0 && data.depthTileSize != 0) return fail(error, "a depth tile size without a depth atlas");
+            return refuseLightBake(error, "depth tile size " + std::to_string(data.depthTileSize) + " does not fit the depth atlas");
+        if (data.depthAtlasSize == 0 && data.depthTileSize != 0) return refuseLightBake(error, "a depth tile size without a depth atlas");
         if (data.quality != LightBakeQuality::PREVIEW && data.quality != LightBakeQuality::FINAL)
-            return fail(error, "unknown quality " + std::to_string(static_cast<int>(data.quality)));
+            return refuseLightBake(error, "unknown quality " + std::to_string(static_cast<int>(data.quality)));
         return true;
     }
 
     // What indexes into the atlas and the light table (checked once the payload is known to fit)
-    bool validateEntries(const BakedLightingData& data, std::string& error) {
+    bool validateLightBakeEntries(const BakedLightingData& data, std::string& error) {
         const int maskChannels = data.maskLayersPerPage * 4;
         const int bounceChannels = data.bounceLayersPerPage * 4;
         const int tilesPerRow = data.depthTilesPerRow();
@@ -150,31 +150,31 @@ namespace {
         for (size_t i = 0; i < data.lights.size(); i++) {
             const BakedLight& light = data.lights[i];
             const std::string what = "light " + std::to_string(i) + " (entity " + std::to_string(light.entity) + ")";
-            if (light.maskChannel < -1 || light.maskChannel >= maskChannels) return fail(error, what + " has mask channel " + std::to_string(light.maskChannel) + " of " + std::to_string(maskChannels));
-            if (light.bounceChannel < -1 || light.bounceChannel >= bounceChannels) return fail(error, what + " has bounce channel " + std::to_string(light.bounceChannel) + " of " + std::to_string(bounceChannels));
-            if (light.depthTile < -1 || light.depthTile >= tiles) return fail(error, what + " has depth tile " + std::to_string(light.depthTile) + " of " + std::to_string(tiles));
+            if (light.maskChannel < -1 || light.maskChannel >= maskChannels) return refuseLightBake(error, what + " has mask channel " + std::to_string(light.maskChannel) + " of " + std::to_string(maskChannels));
+            if (light.bounceChannel < -1 || light.bounceChannel >= bounceChannels) return refuseLightBake(error, what + " has bounce channel " + std::to_string(light.bounceChannel) + " of " + std::to_string(bounceChannels));
+            if (light.depthTile < -1 || light.depthTile >= tiles) return refuseLightBake(error, what + " has depth tile " + std::to_string(light.depthTile) + " of " + std::to_string(tiles));
             if (light.state != LightBakeState::BAKED && light.state != LightBakeState::OVERFLOWED)
-                return fail(error, what + " has state " + std::to_string(static_cast<int>(light.state)) + " (a bake stores BAKED or OVERFLOWED)");
+                return refuseLightBake(error, what + " has state " + std::to_string(static_cast<int>(light.state)) + " (a bake stores BAKED or OVERFLOWED)");
         }
         for (size_t i = 0; i < data.receivers.size(); i++) {
             const BakedReceiver& receiver = data.receivers[i];
             const std::string what = "receiver " + std::to_string(i) + " (entity " + std::to_string(receiver.entity) + ")";
-            if (receiver.page < 0 || receiver.page >= data.pageCount) return fail(error, what + " is on page " + std::to_string(receiver.page) + " of " + std::to_string(data.pageCount));
+            if (receiver.page < 0 || receiver.page >= data.pageCount) return refuseLightBake(error, what + " is on page " + std::to_string(receiver.page) + " of " + std::to_string(data.pageCount));
             const int64_t block = static_cast<int64_t>(receiver.size) + 2 * bakedlighting::RECEIVER_PADDING;
             if (receiver.size < 1 || receiver.x < 0 || receiver.y < 0 || receiver.x + block > data.pageSize || receiver.y + block > data.pageSize)
-                return fail(error, what + " does not fit its page");
+                return refuseLightBake(error, what + " does not fit its page");
             for (const BakedReceiverLight& entry : receiver.lights) {
-                if (entry.light >= data.lights.size()) return fail(error, what + " names light " + std::to_string(entry.light) + " of " + std::to_string(data.lights.size()));
+                if (entry.light >= data.lights.size()) return refuseLightBake(error, what + " names light " + std::to_string(entry.light) + " of " + std::to_string(data.lights.size()));
             }
         }
-        if (data.layers.size() != layerBytes(data))
-            return fail(error, "the layers hold " + std::to_string(data.layers.size()) + " bytes, the atlas needs " + std::to_string(layerBytes(data)));
-        if (data.depth.size() != depthTexels(data))
-            return fail(error, "the depth atlas holds " + std::to_string(data.depth.size()) + " texels, its size needs " + std::to_string(depthTexels(data)));
+        if (data.layers.size() != lightBakeLayerBytes(data))
+            return refuseLightBake(error, "the layers hold " + std::to_string(data.layers.size()) + " bytes, the atlas needs " + std::to_string(lightBakeLayerBytes(data)));
+        if (data.depth.size() != lightBakeDepthTexels(data))
+            return refuseLightBake(error, "the depth atlas holds " + std::to_string(data.depth.size()) + " texels, its size needs " + std::to_string(lightBakeDepthTexels(data)));
         return true;
     }
 
-    void writeLight(LightBakeWriter& w, const BakedLight& light) {
+    void writeBakedLight(LightBakeWriter& w, const BakedLight& light) {
         w.u32(light.entity);
         w.vec3(light.position);
         w.f32(light.range);
@@ -189,7 +189,7 @@ namespace {
         w.u8(static_cast<uint8_t>(light.state));
     }
 
-    void readLight(LightBakeReader& r, BakedLight& light) {
+    void readBakedLight(LightBakeReader& r, BakedLight& light) {
         light.entity = r.u32();
         light.position = r.vec3();
         light.range = r.f32();
@@ -209,7 +209,7 @@ namespace {
 
     // The receivers' lists after a light table change: entries of removed lights go, the rest
     // follow their light's new index (`newIndex[old]`, -1 removed)
-    void reindexReceivers(BakedLightingData& data, const std::vector<int64_t>& newIndex) {
+    void reindexBakedReceivers(BakedLightingData& data, const std::vector<int64_t>& newIndex) {
         for (BakedReceiver& receiver : data.receivers) {
             std::vector<BakedReceiverLight> kept;
             kept.reserve(receiver.lights.size());
@@ -224,7 +224,7 @@ namespace {
 
     // Keeps the lights `keep` says, in order, and re-indexes the receivers; returns the removed
     template<typename Keep>
-    std::vector<Entity> filterLights(BakedLightingData& data, Keep keep) {
+    std::vector<Entity> filterBakedLights(BakedLightingData& data, Keep keep) {
         std::vector<Entity> removed;
         std::vector<int64_t> newIndex(data.lights.size(), -1);
         std::vector<BakedLight> kept;
@@ -239,12 +239,12 @@ namespace {
         }
         if (removed.empty()) return removed;
         data.lights = std::move(kept);
-        reindexReceivers(data, newIndex);
+        reindexBakedReceivers(data, newIndex);
         return removed;
     }
 
     template<size_t N>
-    int snapToSet(int value, const int (&allowed)[N]) {
+    int snapBakeSetting(int value, const int (&allowed)[N]) {
         int best = allowed[0];
         for (int candidate : allowed) {
             const int64_t distance = std::abs(static_cast<int64_t>(candidate) - value);
@@ -254,23 +254,23 @@ namespace {
     }
 
     template<size_t N>
-    bool inSet(double value, const int (&allowed)[N]) {
+    bool isBakeSettingIn(double value, const int (&allowed)[N]) {
         for (int candidate : allowed) if (value == static_cast<double>(candidate)) return true;
         return false;
     }
 
-    constexpr int ATLAS_SIZES[] = {512, 1024, 2048, 4096};
-    constexpr int MASK_CHANNELS[] = {4, 8, 12, 16};
-    constexpr int BOUNCE_CHANNELS[] = {0, 4, 8};
-    constexpr int DEPTH_TILE_SIZES[] = {32, 64, 128};
-    constexpr int MIN_BOUNCE_SAMPLES = 16;
-    constexpr int MAX_BOUNCE_SAMPLES = 256;
+    constexpr int BAKE_ATLAS_SIZES[] = {512, 1024, 2048, 4096};
+    constexpr int BAKE_MASK_CHANNEL_COUNTS[] = {4, 8, 12, 16};
+    constexpr int BAKE_BOUNCE_CHANNEL_COUNTS[] = {0, 4, 8};
+    constexpr int BAKE_DEPTH_TILE_SIZES[] = {32, 64, 128};
+    constexpr int BAKE_MIN_BOUNCE_SAMPLES = 16;
+    constexpr int BAKE_MAX_BOUNCE_SAMPLES = 256;
 
 }
 }
 
 bool bakedlighting::validate(const BakedLightingData& data, std::string& error) {
-    return validateAtlas(data, error) && validateEntries(data, error);
+    return validateLightBakeAtlas(data, error) && validateLightBakeEntries(data, error);
 }
 
 bool bakedlighting::encode(const BakedLightingData& data, FileForm form, PayloadCompressor compress, std::vector<uint8_t>& out, std::string& error) {
@@ -281,7 +281,7 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
     LightBakeWriter w(bytes);
     w.u32(BakedLightingData::MAGIC);
     w.u32(BakedLightingData::VERSION);
-    w.u32((editor ? FLAG_EDITOR : 0u) | (compress ? FLAG_ZSTD : 0u));
+    w.u32((editor ? LIGHTBAKE_FLAG_EDITOR : 0u) | (compress ? LIGHTBAKE_FLAG_ZSTD : 0u));
 
     const BakedLightingSettings& settings = data.settings;
     w.f32(settings.texelsPerMeter);
@@ -301,7 +301,7 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
     w.i32(data.depthTileSize);
 
     w.u32(static_cast<uint32_t>(data.lights.size()));
-    for (const BakedLight& light : data.lights) writeLight(w, light);
+    for (const BakedLight& light : data.lights) writeBakedLight(w, light);
 
     w.u32(static_cast<uint32_t>(data.receivers.size()));
     for (const BakedReceiver& receiver : data.receivers) {
@@ -343,7 +343,7 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
     w.u64(raw.size());
     if (compress) {
         std::vector<uint8_t> packed;
-        if (!compress(std::span<const uint8_t>(raw), packed)) return fail(error, "the payload could not be compressed");
+        if (!compress(std::span<const uint8_t>(raw), packed)) return refuseLightBake(error, "the payload could not be compressed");
         w.u64(packed.size());
         w.bytes(packed.data(), packed.size());
     } else {
@@ -356,16 +356,16 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
 
 bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& out, std::string& error) {
     LightBakeReader r(bytes);
-    if (r.u32() != BakedLightingData::MAGIC || r.failed) return fail(error, "not a .lightbake file (bad magic)");
+    if (r.u32() != BakedLightingData::MAGIC || r.failed) return refuseLightBake(error, "not a .lightbake file (bad magic)");
     const uint32_t version = r.u32();
-    if (r.failed) return fail(error, "the file is truncated");
+    if (r.failed) return refuseLightBake(error, "the file is truncated");
     if (version > BakedLightingData::VERSION) {
-        return fail(error, "the .lightbake is version " + std::to_string(version) + ", newer than version " +
+        return refuseLightBake(error, "the .lightbake is version " + std::to_string(version) + ", newer than version " +
                     std::to_string(BakedLightingData::VERSION) + " this build reads: bake the scene again, or open it in a newer editor");
     }
-    if (version == 0) return fail(error, "the .lightbake has version 0 (corrupt)");
+    if (version == 0) return refuseLightBake(error, "the .lightbake has version 0 (corrupt)");
     const uint32_t flags = r.u32();
-    if ((flags & ~(FLAG_EDITOR | FLAG_ZSTD)) != 0) return fail(error, "unknown flags " + std::to_string(flags));
+    if ((flags & ~(LIGHTBAKE_FLAG_EDITOR | LIGHTBAKE_FLAG_ZSTD)) != 0) return refuseLightBake(error, "unknown flags " + std::to_string(flags));
 
     BakedLightingData data;
     data.settings.texelsPerMeter = r.f32();
@@ -383,16 +383,16 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
     data.bounceLayersPerPage = r.i32();
     data.depthAtlasSize = r.i32();
     data.depthTileSize = r.i32();
-    if (r.failed) return fail(error, "the file is truncated");
-    if (!validateAtlas(data, error)) return false;
+    if (r.failed) return refuseLightBake(error, "the file is truncated");
+    if (!validateLightBakeAtlas(data, error)) return false;
 
     const uint32_t lightCount = r.u32();
-    if (r.failed || lightCount > r.left() / LIGHT_BYTES) return fail(error, "the file is truncated (lights)");
+    if (r.failed || lightCount > r.left() / LIGHTBAKE_LIGHT_BYTES) return refuseLightBake(error, "the file is truncated (lights)");
     data.lights.resize(lightCount);
-    for (BakedLight& light : data.lights) readLight(r, light);
+    for (BakedLight& light : data.lights) readBakedLight(r, light);
 
     const uint32_t receiverCount = r.u32();
-    if (r.failed || receiverCount > r.left() / RECEIVER_BYTES) return fail(error, "the file is truncated (receivers)");
+    if (r.failed || receiverCount > r.left() / LIGHTBAKE_RECEIVER_BYTES) return refuseLightBake(error, "the file is truncated (receivers)");
     data.receivers.resize(receiverCount);
     for (BakedReceiver& receiver : data.receivers) {
         receiver.entity = r.u32();
@@ -403,7 +403,7 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
         receiver.y = r.i32();
         receiver.size = r.i32();
         const uint32_t count = r.u32();
-        if (r.failed || count > r.left() / RECEIVER_LIGHT_BYTES) return fail(error, "the file is truncated (a receiver's lights)");
+        if (r.failed || count > r.left() / LIGHTBAKE_RECEIVER_LIGHT_BYTES) return refuseLightBake(error, "the file is truncated (a receiver's lights)");
         receiver.lights.resize(count);
         for (BakedReceiverLight& entry : receiver.lights) {
             entry.light = r.u32();
@@ -411,10 +411,10 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
         }
     }
 
-    if (flags & FLAG_EDITOR) {
+    if (flags & LIGHTBAKE_FLAG_EDITOR) {
         data.settingsHash = r.u64();
         const uint32_t contributorCount = r.u32();
-        if (r.failed || contributorCount > r.left() / CONTRIBUTOR_BYTES) return fail(error, "the file is truncated (contributors)");
+        if (r.failed || contributorCount > r.left() / LIGHTBAKE_CONTRIBUTOR_BYTES) return refuseLightBake(error, "the file is truncated (contributors)");
         data.contributors.resize(contributorCount);
         for (BakedContributorHash& contributor : data.contributors) {
             contributor.entity = r.u32();
@@ -429,34 +429,34 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
 
     const uint64_t rawSize = r.u64();
     const uint64_t storedSize = r.u64();
-    if (r.failed) return fail(error, "the file is truncated (payload)");
-    const uint64_t expected = layerBytes(data) + depthTexels(data) * 2u;
+    if (r.failed) return refuseLightBake(error, "the file is truncated (payload)");
+    const uint64_t expected = lightBakeLayerBytes(data) + lightBakeDepthTexels(data) * 2u;
     if (rawSize != expected)
-        return fail(error, "the payload holds " + std::to_string(rawSize) + " bytes, the atlas needs " + std::to_string(expected));
-    if (storedSize > r.left()) return fail(error, "the file is truncated (payload)");
+        return refuseLightBake(error, "the payload holds " + std::to_string(rawSize) + " bytes, the atlas needs " + std::to_string(expected));
+    if (storedSize > r.left()) return refuseLightBake(error, "the file is truncated (payload)");
     const std::span<const uint8_t> stored = r.span(static_cast<size_t>(storedSize));
-    if (!r.atEnd()) return fail(error, "unexpected bytes after the payload");
+    if (!r.atEnd()) return refuseLightBake(error, "unexpected bytes after the payload");
 
     std::vector<uint8_t> unpacked;
     std::span<const uint8_t> raw = stored;
-    if (flags & FLAG_ZSTD) {
+    if (flags & LIGHTBAKE_FLAG_ZSTD) {
         const unsigned long long frame = ZSTD_getFrameContentSize(stored.data(), stored.size());
         if (frame == ZSTD_CONTENTSIZE_ERROR || frame == ZSTD_CONTENTSIZE_UNKNOWN || frame != rawSize)
-            return fail(error, "the payload is corrupt (its zstd frame does not hold the atlas)");
+            return refuseLightBake(error, "the payload is corrupt (its zstd frame does not hold the atlas)");
         unpacked.resize(static_cast<size_t>(rawSize));
         const size_t produced = ZSTD_decompress(unpacked.data(), unpacked.size(), stored.data(), stored.size());
-        if (ZSTD_isError(produced) || produced != rawSize) return fail(error, "the payload is corrupt (zstd)");
+        if (ZSTD_isError(produced) || produced != rawSize) return refuseLightBake(error, "the payload is corrupt (zstd)");
         raw = std::span<const uint8_t>(unpacked);
     } else if (storedSize != rawSize) {
-        return fail(error, "the payload holds " + std::to_string(storedSize) + " bytes, the atlas needs " + std::to_string(rawSize));
+        return refuseLightBake(error, "the payload holds " + std::to_string(storedSize) + " bytes, the atlas needs " + std::to_string(rawSize));
     }
-    const size_t layerSize = static_cast<size_t>(layerBytes(data));
+    const size_t layerSize = static_cast<size_t>(lightBakeLayerBytes(data));
     data.layers.assign(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(layerSize));
-    data.depth.resize(static_cast<size_t>(depthTexels(data)));
+    data.depth.resize(static_cast<size_t>(lightBakeDepthTexels(data)));
     for (size_t i = 0; i < data.depth.size(); i++) {
         data.depth[i] = static_cast<uint16_t>(raw[layerSize + 2 * i] | (raw[layerSize + 2 * i + 1] << 8));
     }
-    if (!validateEntries(data, error)) return false;
+    if (!validateLightBakeEntries(data, error)) return false;
     out = std::move(data);
     return true;
 }
@@ -467,7 +467,7 @@ bool bakedlighting::writeFile(const std::filesystem::path& file, const BakedLigh
     io::AtomicWriteOptions options;
     options.skipIfUnchanged = true;     // a rebake with the same result keeps the file's time (and its VCS state)
     const io::WriteResult written = io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
-    if (!written.ok()) return fail(error, io::describeWriteError(written));
+    if (!written.ok()) return refuseLightBake(error, io::describeWriteError(written));
     return true;
 }
 
@@ -479,7 +479,7 @@ bool bakedlighting::loadFile(const std::string& path, BakedLightingData& out, st
         return false;
     }
     Data file;
-    if (file.open(path.c_str()) != FileErrors::FILEDATA_OK) return fail(error, "cannot read '" + path + "'");
+    if (file.open(path.c_str()) != FileErrors::FILEDATA_OK) return refuseLightBake(error, "cannot read '" + path + "'");
     const std::span<const uint8_t> bytes(file.getMemPtr(), file.length());
     if (decode(bytes, out, error)) return true;
     error = "'" + path + "': " + error;
@@ -488,11 +488,11 @@ bool bakedlighting::loadFile(const std::string& path, BakedLightingData& out, st
 
 std::vector<Entity> bakedlighting::dropLights(BakedLightingData& data, const std::set<Entity>& lights) {
     if (lights.empty()) return {};
-    return filterLights(data, [&](const BakedLight& light) { return lights.count(light.entity) == 0; });
+    return filterBakedLights(data, [&](const BakedLight& light) { return lights.count(light.entity) == 0; });
 }
 
 void bakedlighting::remapEntities(BakedLightingData& data, const std::unordered_map<Entity, Entity>& map) {
-    filterLights(data, [&](const BakedLight& light) { return map.count(light.entity) > 0; });
+    filterBakedLights(data, [&](const BakedLight& light) { return map.count(light.entity) > 0; });
     for (BakedLight& light : data.lights) light.entity = map.at(light.entity);
     data.receivers.erase(std::remove_if(data.receivers.begin(), data.receivers.end(),
                                         [&](const BakedReceiver& receiver) { return map.count(receiver.entity) == 0; }),
@@ -509,22 +509,22 @@ float bakedlighting::snapTexelsPerMeter(float value) {
     return std::clamp(value, MIN_TEXELS_PER_METER, MAX_TEXELS_PER_METER);
 }
 
-int bakedlighting::snapMaxAtlasSize(int value) { return snapToSet(value, ATLAS_SIZES); }
-int bakedlighting::snapMaskChannels(int value) { return snapToSet(value, MASK_CHANNELS); }
-int bakedlighting::snapBounceChannels(int value) { return snapToSet(value, BOUNCE_CHANNELS); }
-int bakedlighting::snapBounceSamples(int value) { return std::clamp(value, MIN_BOUNCE_SAMPLES, MAX_BOUNCE_SAMPLES); }
-int bakedlighting::snapDepthTileSize(int value) { return snapToSet(value, DEPTH_TILE_SIZES); }
+int bakedlighting::snapMaxAtlasSize(int value) { return snapBakeSetting(value, BAKE_ATLAS_SIZES); }
+int bakedlighting::snapMaskChannels(int value) { return snapBakeSetting(value, BAKE_MASK_CHANNEL_COUNTS); }
+int bakedlighting::snapBounceChannels(int value) { return snapBakeSetting(value, BAKE_BOUNCE_CHANNEL_COUNTS); }
+int bakedlighting::snapBounceSamples(int value) { return std::clamp(value, BAKE_MIN_BOUNCE_SAMPLES, BAKE_MAX_BOUNCE_SAMPLES); }
+int bakedlighting::snapDepthTileSize(int value) { return snapBakeSetting(value, BAKE_DEPTH_TILE_SIZES); }
 
 std::string bakedlighting::settingProblem(std::string_view name, double value) {
     if (name.substr(0, 5) == "bake_") name.remove_prefix(5);
     const bool integer = std::isfinite(value) && value == std::floor(value);
     if (name == "texels_per_meter")
         return std::isfinite(value) && value >= MIN_TEXELS_PER_METER && value <= MAX_TEXELS_PER_METER ? std::string() : "1 to 256";
-    if (name == "max_atlas_size") return inSet(value, ATLAS_SIZES) ? std::string() : "512, 1024, 2048 or 4096";
-    if (name == "mask_channels") return inSet(value, MASK_CHANNELS) ? std::string() : "4, 8, 12 or 16";
-    if (name == "bounce_channels") return inSet(value, BOUNCE_CHANNELS) ? std::string() : "0, 4 or 8";
+    if (name == "max_atlas_size") return isBakeSettingIn(value, BAKE_ATLAS_SIZES) ? std::string() : "512, 1024, 2048 or 4096";
+    if (name == "mask_channels") return isBakeSettingIn(value, BAKE_MASK_CHANNEL_COUNTS) ? std::string() : "4, 8, 12 or 16";
+    if (name == "bounce_channels") return isBakeSettingIn(value, BAKE_BOUNCE_CHANNEL_COUNTS) ? std::string() : "0, 4 or 8";
     if (name == "bounce_samples")
-        return integer && value >= MIN_BOUNCE_SAMPLES && value <= MAX_BOUNCE_SAMPLES ? std::string() : "an integer from 16 to 256";
-    if (name == "depth_tile_size") return inSet(value, DEPTH_TILE_SIZES) ? std::string() : "32, 64 or 128";
+        return integer && value >= BAKE_MIN_BOUNCE_SAMPLES && value <= BAKE_MAX_BOUNCE_SAMPLES ? std::string() : "an integer from 16 to 256";
+    if (name == "depth_tile_size") return isBakeSettingIn(value, BAKE_DEPTH_TILE_SIZES) ? std::string() : "32, 64 or 128";
     return "not a bake setting";
 }
