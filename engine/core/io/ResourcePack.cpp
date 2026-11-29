@@ -34,7 +34,7 @@ namespace {
     typedef off_t pack_offset_t;
 #endif
 
-    // Still 32-bit on the armeabi-v7a and x86 ABIs, so a larger pack is rejected
+    // Still 32-bit on the armeabi-v7a ABI, so a larger pack is rejected
     constexpr uint64_t MAX_PACK_OFFSET = static_cast<uint64_t>(std::numeric_limits<pack_offset_t>::max());
 
     struct PackEntry {

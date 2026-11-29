@@ -183,7 +183,7 @@ std::vector<gametest::CaseResult> runEditModeCases(const std::shared_ptr<mcp::Mc
     for (const std::string& file : files) {
         EditContext context;
         context.parent = parent;
-        lua_State* L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals());
+        lua_State* L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals(), false);
         if (!L) {
             for (const gametest::CaseSpec* spec : byFile[file]) results.push_back(errorResult(*spec, "could not make the editor test state"));
             continue;

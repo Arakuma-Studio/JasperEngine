@@ -841,8 +841,8 @@ android)
         PROJECT_ENV="JASPERENGINE_PROJECT_ROOT=/src/tools/test-projects/$ANDROID_PROJECT"
     fi
     if [[ -n "${ANDROID_ABIS:-}" ]]; then
-        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86|x86_64)(,(arm64-v8a|armeabi-v7a|x86|x86_64))*$ ]] \
-            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
+        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86_64)(,(arm64-v8a|armeabi-v7a|x86_64))*$ ]] \
+            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
         # app/build.gradle builds only these
         PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_ABIS=$ANDROID_ABIS"
     fi
@@ -861,6 +861,8 @@ android)
             /src/tools/ci/retry.sh bash -c \"sdkmanager --install 'ndk;\$ndk' > /dev/null && test -f '\$ANDROID_HOME/ndk/\$ndk/source.properties'\"
         fi
         env $PROJECT_ENV CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS ./gradlew --no-daemon assembleDebug 2>&1 | tee /src/$APK_DIR/gradle.log
+        # (ccache hashes the build folder into each object: a folder that changes between runs misses them all)
+        echo \"android: $BUILD_JOBS jobs; CMake build folders: \$(cd app && ls -d .cxx/*/*/* 2> /dev/null | tr '\\n' ' ')\"
         cp app/build/outputs/apk/debug/*.apk /src/$APK_DIR/
         python3 /src/tools/ci/check_gradle_warnings.py /src/$APK_DIR/gradle.log
     "
