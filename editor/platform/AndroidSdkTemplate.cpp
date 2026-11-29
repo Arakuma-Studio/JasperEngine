@@ -511,7 +511,7 @@ std::map<std::string, std::string> missingSentinels(const std::string& manifest,
             if (std::string(tool) == "tools:node" || value.find(attribute) != std::string::npos)
                 return std::string(tool) + "=\"" + value + "\"";
         }
-        return std::string("a manifest merge rule of an SDK");
+        return std::string("an SDK's manifest");
     };
     for (const std::string& setting : expected) {
         if (setting == SETTING_LABEL) {
@@ -1086,7 +1086,7 @@ bool ensureTemplate(const EnsureRequest& request, CommandRunner& runner, const s
         if (!missing.empty()) {
             for (const auto& [setting, rule] : missing) {
                 result.moved[setting] = rule;
-                Out::warning("Android: %s moves the %s setting into this project's Android template (S103 R10): changing it rebuilds the template",
+                Out::warning("Android: %s, which moves the %s setting into this project's Android template (S103 R10): changing it rebuilds the template",
                              rule.c_str(), setting.c_str());
             }
             if (attempt == 1) {
