@@ -4,13 +4,14 @@ name: Nightly
 # §7.2, §10.2, §12.1:
 # - the suites too slow or too heavy for every PR (docs/testing.md): the HTML UI suite on Vulkan and
 #   under ASan + UBSan, the unit tests under TSan, the cooked texture formats on lavapipe, the unity
-#   builds, the smoke test of every fixture on OpenGL, GLES3 and Vulkan, the threaded web build
-#   through the browser gate, and the prebuilt player's parity with the Compile path;
+#   builds, the threaded web build through the browser gate, and the prebuilt player's parity with the
+#   Compile path;
 # - the whole MCP suite CI can run (tools/ci/plan_lanes.py --event nightly), sharded, with the slow
 #   opt-ins, and the two export comparisons that need a smoke run first; its per-test seconds become the `mcp-timings` cache PRs plan shards with;
 # - the coverage map, recorded by a coverage-instrumented editor over the same shards and merged,
 #   published on the ci-plan-inputs data branch, where CI's changes job fetches it to select MCP tests;
-# - a nightly release (build-release.yml) when main moved since the newest nightly-*; 14 are kept.
+# - a nightly release (build-release.yml) when main moved since the newest nightly-*; 14 are kept;
+# - the smoke test of every fixture on OpenGL, GLES3 and Vulkan, with that release's editor and players.
 # Every other cache is only restored. A failure opens (or comments on) the issue labelled "nightly".
 # Where each job runs: `runners` routes the long ones as ci.yml's (NAMESPACE_RUNNERS: Namespace's machines,
 # else GitHub's; .github/actions/runners, tools/ci/plan_lanes.py WORKFLOW_JOBS); the rest stay on GitHub's.
@@ -108,22 +109,6 @@ jobs:
             image: linux
             ccache: unit-core
             run: JOBS=3 JASPERENGINE_DEBUG_INFO=lines JASPERENGINE_PCH=OFF UNITY=1 RUN=0 UNIT_SUITE=editor tools/build.sh unit-tests
-          - name: Smoke tests (OpenGL, every fixture)
-            id: smoke-opengl
-            image: linux
-            ccache: linux
-            run: tools/build.sh linux && tools/ci/nightly-smoke.sh opengl
-          # the backends image is FROM the Linux one, so it builds the editor too
-          - name: Smoke tests (GLES3)
-            id: smoke-gles3
-            image: linux-backends
-            ccache: linux
-            run: SKIP_ENGINE=1 tools/build.sh linux && tools/ci/nightly-smoke.sh gles3
-          - name: Smoke tests (Vulkan)
-            id: smoke-vulkan
-            image: linux-backends
-            ccache: linux
-            run: SKIP_ENGINE=1 tools/build.sh linux && tools/ci/nightly-smoke.sh vulkan
     env:
       JASPER_CI_REPRO: ${{ matrix.suite.run }}
     steps:
@@ -157,15 +142,6 @@ jobs:
           RUN: ${{ matrix.suite.run }}
           ID: ${{ matrix.suite.id }}
         run: tools/ci/logged.sh "$ID" "$RUN"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: nightly-evidence-${{ matrix.suite.id }}
-          path: |
-            build/smoke*/*.png
-            build/smoke*/*.log
-          if-no-files-found: ignore
-          retention-days: 14
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -899,10 +875,96 @@ jobs:
           VERSION: ${{ needs.decide.outputs.version }}
         run: tools/ci/release.sh prune 14 "$VERSION"
 
+  # ---------------------------------------------------- smoke, with the release's players ---
+  # Every fixture on OpenGL, and the GLES3 and Vulkan sets (tools/ci/nightly-smoke.sh), each game built
+  # with a prebuilt player by the editor of a release CI built (tools/ci/nightly-smoke-players.sh), in
+  # the no-compiler image: this run's release when it ran (smoke follows it, so publishing never waits
+  # for smoke), else the newest published nightly when it is of this commit (main did not move); else
+  # nothing to smoke with, which the job's summary says
+  smoke:
+    name: Smoke tests (${{ matrix.name }})
+    needs: [runners, decide, release]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-slow'] || 'ubuntu-latest' }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read  # this run's artifacts (gh run download)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: opengl
+            name: OpenGL, every fixture
+          - backend: gles3
+            name: GLES3
+          - backend: vulkan
+            name: Vulkan
+    env:
+      JASPER_CI_REPRO: >-
+        tools/ci/nightly-smoke-players.sh ${{ needs.release.result == 'skipped' && format('published {0} {1}', matrix.backend, github.sha)
+        || format('run {0} {1} {2}', github.run_id, needs.decide.outputs.version, matrix.backend) }} &&
+        tools/ci/nightly-smoke-players.sh install && tools/ci/nightly-smoke.sh ${{ matrix.backend }}
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 30
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: runtime
+      - name: The release's editor and Linux players
+        id: players
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.release.result }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          if [[ "$RELEASE" == skipped ]]; then
+            fetch="tools/ci/nightly-smoke-players.sh published $BACKEND $GITHUB_SHA"
+          else
+            fetch="tools/ci/nightly-smoke-players.sh run $GITHUB_RUN_ID $VERSION $BACKEND"
+          fi
+          status=0
+          tools/ci/logged.sh "smoke-$BACKEND-players" "$fetch" || status=$?
+          # 3: nothing to smoke with (the script said why): the smoke is skipped, not failed
+          if [[ $status == 3 ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ $status == 0 ]] || exit "$status"
+          tools/ci/logged.sh "smoke-$BACKEND-install" 'tools/ci/nightly-smoke-players.sh install'
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Smoke tests (${{ matrix.name }})
+        if: steps.players.outputs.ready == 'true'
+        # under the job's 300: a step past its own timeout fails, where the job's timeout cancels it
+        timeout-minutes: 270
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: tools/ci/logged.sh "smoke-$BACKEND" "tools/ci/nightly-smoke.sh $BACKEND"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-evidence-smoke-${{ matrix.backend }}
+          path: |
+            build/smoke*/*.png
+            build/smoke*/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: smoke-${{ matrix.backend }}
+          status: ${{ job.status }}
+
   # ----------------------------------------------------------------- report ---
   report:
     name: Report failures
-    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune]
+    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune, smoke]
     if: ${{ always() && !inputs.dry_run && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -926,7 +988,7 @@ jobs:
           # reusable ones, whose suites, shards and release jobs report under their own names
           jq . <<< "$NEEDS" > build/nightly-needs.json
           jq --arg sha "$GITHUB_SHA" '{event: "nightly", full: true, base: $sha, head: $sha,
-              lanes: (del(.slow, .mcp, .release, ."windows-engine") | with_entries(select(.value.result != "skipped"))
+              lanes: (del(.slow, .mcp, .release, ."windows-engine", .smoke) | with_entries(select(.value.result != "skipped"))
                       | map_values({run: true, why: "nightly"}))}' \
             build/nightly-needs.json > build/nightly-lanes.json
           if ! python3 tools/ci/report.py render --reports build/ci-reports --lanes build/nightly-lanes.json \
