@@ -17,8 +17,10 @@
 #include "mcp/McpSchema.h"
 #include "mcp/McpValues.h"
 
+#include "DocumentFile.h"
 #include "PostProcessingPresets.h"
 #include "Project.h"
+#include "StreamMigrations.h"
 #include "StreamPreserved.h"
 #include "command/CommandNames.h"
 #include "command/type/AddChildSceneCmd.h"
@@ -29,12 +31,14 @@
 #include "command/type/ScenePropertyCmd.h"
 #include "command/type/SetChildSceneStartActiveCmd.h"
 #include "command/type/SetMainCameraCmd.h"
+#include "asset/AssetFileWrite.h"
 #include "lighting/ExtractSun.h"
 #include "pool/ShaderPool.h"
 #include "render/FogResolve.h"
 #include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/CubeLut.h"
+#include "util/Prefab.h"
 #include "util/Util.h"
 #include "shader/ShaderManifest.h"
 #include "window/ProjectWindow.h"
@@ -45,6 +49,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -156,6 +161,67 @@ void listScenesTool(const CallPtr& call) {
     call->ok(std::to_string(scenes.size()) + " scene(s):" + text, data);
 }
 
+// create_scene overwrite, undoable from the project history: undo writes the file's previous
+// bytes back and puts back the scene it held, or takes the new scene out of a project that did
+// not list the file
+class OverwriteSceneCmd : public Command {
+public:
+    OverwriteSceneCmd(Project* project, fs::path relative, std::string name, SceneType type, std::optional<bool> inBuild):
+        project(project), relative(std::move(relative)), name(std::move(name)), type(type), inBuild(inBuild) {}
+
+    bool execute() override {
+        const fs::path full = project->getProjectPath() / relative;
+        if (!assetio::readFile(full, previousBytes)) return false;
+        const SceneProject* scene = project->getScene(project->findSceneByPath(relative));
+        hadScene = scene != nullptr;
+        wasOpened = scene && scene->opened;
+        wasInBuild = scene && scene->inBuild;
+        previousSelected = project->getSelectedSceneId();
+        std::string error;
+        sceneId = project->overwriteSceneNow(name, type, relative, inBuild, &error);
+        // a save that failed leaves the file as it was and the new scene untitled
+        return sceneId != NULL_PROJECT_SCENE && error.empty();
+    }
+
+    void undo() override {
+        const fs::path full = project->getProjectPath() / relative;
+        const io::WriteResult written = DocumentFiles::write(full, previousBytes);
+        if (!written.ok()) {
+            undoProblem = DocumentFiles::saveFailureMessage(relative, written);
+            return;
+        }
+        if (hadScene) {
+            // the previous content, name and id, in the same place of the project
+            project->reloadSceneFromDisk(sceneId);
+            if (SceneProject* scene = project->getScene(sceneId)) scene->inBuild = wasInBuild;
+        } else {
+            project->removeScene(sceneId);
+        }
+        if (previousSelected != sceneId && project->getScene(previousSelected)) project->setSelectedSceneId(previousSelected);
+        if (hadScene && !wasOpened) project->closeScene(sceneId, true);
+        project->saveProjectFile();
+    }
+
+    std::vector<Touched> touchedPaths(bool) const override { return {{project->getProjectPath() / relative, false}}; }
+    std::string describe() const override { return "Overwrite Scene " + CommandNames::file(relative); }
+    const char* typeName() const override { return "OverwriteSceneCmd"; }
+    size_t memoryBytes() const override { return sizeof(*this) + previousBytes.size(); }
+    uint32_t resultId() const { return sceneId; }
+
+private:
+    Project* project;
+    fs::path relative;
+    std::string name;
+    SceneType type;
+    std::optional<bool> inBuild;
+    std::string previousBytes;
+    bool hadScene = false;
+    bool wasOpened = false;
+    bool wasInBuild = false;
+    uint32_t previousSelected = NULL_PROJECT_SCENE;
+    uint32_t sceneId = NULL_PROJECT_SCENE;
+};
+
 void createSceneTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -173,13 +239,48 @@ void createSceneTool(const CallPtr& call) {
             call->fail(error);
             return;
         }
-        if (fs::exists(project->getProjectPath() / path)) {
-            call->fail("\"" + FileUtils::pathToGenericUtf8(path) + "\" exists already; open it with open_scene, or pick another path.");
+    }
+    const bool overwrite = args.value("overwrite", false);
+    const std::optional<bool> inBuild = args.contains("in_build") ? std::optional<bool>(args["in_build"].get<bool>()) : std::nullopt;
+    std::error_code ec;
+    const bool exists = !path.empty() && fs::exists(project->getProjectPath() / path, ec);
+    if (exists && !overwrite) {
+        const std::string given = FileUtils::pathToGenericUtf8(path);
+        if (const SceneProject* owner = project->getScene(project->findSceneByPath(path))) {
+            call->fail("\"" + given + "\" is scene " + std::to_string(owner->id) + " \"" + owner->name + "\" of the project: open_scene "
+                       "opens it; overwrite: true replaces it with a new scene (same GUID); or pick another path.");
+        } else {
+            call->fail("\"" + given + "\" exists but is not in the project (delete_scene keeps the file): open_scene opens it; "
+                       "overwrite: true replaces it with a new scene (same GUID); delete_asset removes it; or pick another path.");
+        }
+        return;
+    }
+    if (overwrite && path.empty()) {
+        call->fail("overwrite replaces the scene file at path: pass path.");
+        return;
+    }
+    uint32_t id = NULL_PROJECT_SCENE;
+    if (exists) {
+        if (!fs::is_regular_file(project->getProjectPath() / path, ec)) {
+            call->fail("\"" + FileUtils::pathToGenericUtf8(path) + "\" is not a .scene file: overwrite only replaces a scene file.");
             return;
         }
+        const uint32_t previous = project->getSceneBehindPrefabStage(project->getSelectedSceneId());
+        auto* cmd = new OverwriteSceneCmd(project, path, args.value("name", std::string()), type, inBuild);
+        if (!runProjectCommand(project, cmd, error, "The scene file could not be overwritten.")) {
+            call->fail(error);
+            return;
+        }
+        id = project->findSceneByPath(path);
+        error.clear();
+        if (args.value("close_previous", false) && previous != id && project->getScene(previous)) {
+            project->closeSceneNow(previous, unsaved, &error);
+        }
+        if (ProjectWindow* window = call->ctx().projectWindow()) window->refreshCurrentDirectory();
+    } else {
+        id = project->createSceneNow(args.value("name", std::string()), type, path, args.value("close_previous", false), unsaved,
+                                     &error, inBuild.value_or(true));
     }
-    const uint32_t id = project->createSceneNow(args.value("name", std::string()), type, path,
-                                                args.value("close_previous", false), unsaved, &error);
     SceneProject* scene = id != NULL_PROJECT_SCENE ? project->getScene(id) : nullptr;
     if (!scene) {
         call->fail(error.empty() ? "The scene could not be created." : error);
@@ -191,8 +292,12 @@ void createSceneTool(const CallPtr& call) {
         call->ok("Created scene " + std::to_string(id) + " \"" + scene->name + "\" but: " + error, data);
         return;
     }
-    call->ok("Created scene " + std::to_string(id) + " \"" + scene->name + "\" (" + McpRefs::sceneTypeName(type) + ")" +
-             (scene->filepath.empty() ? ", not saved yet (save_scene with a path)." : " at " + data["scene"]["path"].get<std::string>() + "."),
+    data["in_build"] = scene->inBuild;
+    if (exists) data["overwritten"] = true;
+    call->ok(std::string(exists ? "Overwrote" : "Created") + " scene " + std::to_string(id) + " \"" + scene->name + "\" (" +
+             McpRefs::sceneTypeName(type) + ")" +
+             (scene->filepath.empty() ? ", not saved yet (save_scene with a path)" : " at " + data["scene"]["path"].get<std::string>()) +
+             (scene->inBuild ? "" : ", out of the build") + (exists ? "; undo scope=project puts the old file back." : "."),
              data);
 }
 
@@ -355,6 +460,57 @@ void saveSceneTool(const CallPtr& call) {
         Json skipped = Json::array();
         Json failed = Json::array();
         Json refused = Json::array();
+        // migrated: the documents read in an older format are written in the current one too
+        // (a migration happens in memory and marks nothing modified)
+        const bool migrated = args.value("migrated", false);
+        const uint32_t selectedBefore = project->getSelectedSceneId();
+        Json upgradedPrefabs = Json::array();
+        if (migrated) {
+            // closed scenes are opened for their save and closed again
+            std::vector<fs::path> closedOlder;
+            for (const SceneProject& scene : project->getScenes()) {
+                if (scene.scene || scene.filepath.empty()) continue;
+                try {
+                    const YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
+                    if (StreamMigrations::readVersion(DocumentKind::Scene, root) < StreamMigrations::currentVersion(DocumentKind::Scene)) {
+                        closedOlder.push_back(scene.filepath);
+                    }
+                } catch (const std::exception&) {
+                    // unreadable: its open reports it
+                }
+            }
+            for (const fs::path& file : closedOlder) {
+                const uint32_t id = project->openSceneNow(file, false, UnsavedChoice::Cancel, &error);
+                SceneProject* opened = project->getScene(id);
+                if (!opened) {
+                    failed.push_back(Json{{"path", FileUtils::pathToGenericUtf8(file)}, {"error", error}});
+                    continue;
+                }
+                const std::string name = opened->name;
+                SaveResult result = SaveResult::Failed;
+                if (project->saveSceneNow(id, {}, &error, policy, &result)) {
+                    saved.push_back(Json{{"id", id}, {"name", name}, {"migrated", true}});
+                } else if (result == SaveResult::RefusedDegraded) {
+                    Json item = degradedDocumentError(opened->filepath.generic_string(), opened->loadReport);
+                    item["id"] = id;
+                    item["name"] = name;
+                    refused.push_back(item);
+                } else {
+                    failed.push_back(Json{{"id", id}, {"name", name}, {"error", error}});
+                }
+                if (id != selectedBefore && project->getScene(selectedBefore)) project->setSelectedSceneId(selectedBefore);
+                project->closeSceneNow(id, UnsavedChoice::Discard, &error);
+            }
+            for (const fs::path& file : project->findPrefabFiles()) {
+                const fs::path key = project->getPrefabAssetPath(file);
+                const Prefab* prefab = project->loadPrefabAsset(key);
+                if (!prefab || !prefab->needsUpgrade) continue;
+                const SaveResult result = project->savePrefabToDisk(key, policy);
+                if (result == SaveResult::Saved) upgradedPrefabs.push_back(FileUtils::pathToGenericUtf8(key));
+                else if (result == SaveResult::RefusedDegraded) refused.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}});
+                else failed.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}, {"error", "the prefab could not be written (read_console)"}});
+            }
+        }
         for (SceneProject* scene : project->getScenesAndPrefabStages()) {
             if (!scene->scene) continue;
             // listed changed or not: an untitled scene is lost when the editor closes
@@ -362,7 +518,9 @@ void saveSceneTool(const CallPtr& call) {
                 skipped.push_back(Json{{"id", scene->id}, {"name", scene->name}, {"reason", "never saved: save_scene with a path"}});
                 continue;
             }
-            if (!project->hasSceneUnsavedChanges(scene->id)) continue;
+            const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
+                                   scene->loadReport.versionRead < scene->loadReport.versionCurrent;
+            if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;
             SaveResult result = SaveResult::Failed;
@@ -380,7 +538,9 @@ void saveSceneTool(const CallPtr& call) {
             }
         }
         Json data = {{"saved", saved}, {"skipped", skipped}, {"failed", failed}, {"refused", refused}};
+        if (migrated) data["prefabs_upgraded"] = upgradedPrefabs;
         const std::string text = "Saved " + std::to_string(saved.size()) + " scene(s)" +
+            (migrated ? " and " + std::to_string(upgradedPrefabs.size()) + " prefab(s) read in an older format" : std::string()) +
             (skipped.empty() ? std::string() : ", skipped " + std::to_string(skipped.size()) + " untitled") +
             (failed.empty() ? std::string() : ", " + std::to_string(failed.size()) + " failed") +
             (refused.empty() ? std::string() : ", refused " + std::to_string(refused.size()) +
@@ -666,11 +826,14 @@ void deleteSceneTool(const CallPtr& call) {
         history->groupSince(mark);
         if (ProjectWindow* window = call->ctx().projectWindow()) window->refreshCurrentDirectory();
     }
+    Json data{{"removed_scene_id", id}, {"path", FileUtils::pathToGenericUtf8(relative)}, {"file_deleted", deleteFile},
+              {"selected_scene_id", project->getSelectedSceneId()}};
+    if (!deleteFile) {
+        data["next"] = "The file stays: open_scene opens it again; create_scene at its path needs overwrite: true (keeps its GUID).";
+    }
     call->ok("Removed scene " + std::to_string(id) + " \"" + name + "\" from the project" +
              (deleteFile ? " and moved " + FileUtils::pathToGenericUtf8(relative) + " to the project's .trash" : " (file kept)") +
-             ". Undo with undo scope=project.",
-             Json{{"removed_scene_id", id}, {"path", FileUtils::pathToGenericUtf8(relative)}, {"file_deleted", deleteFile},
-                  {"selected_scene_id", project->getSelectedSceneId()}});
+             ". Undo with undo scope=project.", data);
 }
 
 // ------------------------------------------------------------------ child scenes / main camera
@@ -2136,7 +2299,9 @@ void registerSceneTools(McpRegistry& registry) {
             {"type", withDefault(stringEnum("", {"3D", "2D", "UI"}), "3D")},
             {"path", assetPath(".scene path (extension optional).")},
             {"close_previous", withDefault(boolean(""), false)},
-            {"unsaved", unsavedSchema()}
+            {"unsaved", unsavedSchema()},
+            {"in_build", boolean("In Scenes in Build. Default: true (overwrite: as before).")},
+            {"overwrite", boolean("Replace the .scene at path; its GUID and id stay.")}
         });
         tool.allowedWhilePlaying = false;
         tool.handler = createSceneTool;
@@ -2194,6 +2359,7 @@ void registerSceneTools(McpRegistry& registry) {
             {"scene", sceneRef()},
             {"path", assetPath(".scene path.")},
             {"all", withDefault(boolean(""), false)},
+            {"migrated", withDefault(boolean("With all: also every scene and prefab file read in an older format."), false)},
             {"allow_data_loss", boolean("")}
         });
         tool.allowedWhilePlaying = false;
