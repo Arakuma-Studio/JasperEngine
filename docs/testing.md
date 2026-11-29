@@ -54,13 +54,18 @@ GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites 
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
+UNIT_PROCESSES=6 tools/build.sh unit-tests                  # each binary in 6 processes, one after another
 UNIT_BUILD_PART=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # compile part 1 of 2 of the objects, then stop
 ```
 
 `UNIT_SHARD=K/N` runs whole suites, balanced by test count, out of what the filter selects (the filter
 minus the other shards' suites; single tests when there are fewer suites than shards, all of them in
 every shard when there are fewer tests), so no shard runs nothing; an unfiltered shard must reach its
-share of the counts above. `UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
+share of the counts above. `UNIT_PROCESSES=N` runs each binary's tests as N such shards, one process
+after another, each with its own `<result>-<k>.xml` (the nightly's TSan lane: its runtime keeps
+everything a process ever allocated and every stack it recorded, so one process over the whole editor
+suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan).
+`UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
 steps (`ninja -t commands`, sorted), the same part in every tree of one configure, through
 `unit-part.ninja`: `build.ninja` without the libraries and executables CMake makes compiles and code
 generators wait for (order-only), so a part links nothing. CI's editor parts share them through ccache
@@ -968,7 +973,7 @@ tools/build.sh exec linux tools/check-physics-off.sh dialogue-off
 
 ```sh
 SANITIZE=address,undefined tools/build.sh unit-tests   # build/linux/core-tests-address-undefined, Debug
-SANITIZE=thread UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
 SANITIZE=address,undefined tools/build.sh linux        # an instrumented editor: build/linux/editor-address-undefined(-install)
 SANITIZE=address,undefined tools/build.sh mcp-tests tools/mcp/tests/test_protocol.py   # MCP tests on that install
 SANITIZE=address,undefined HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
