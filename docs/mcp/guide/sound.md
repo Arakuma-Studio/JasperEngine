@@ -167,6 +167,10 @@ Make one with `edit_sound_event`, then point an AudioSource at it with `set_prop
 | `spatial` | the source's | `{min_distance, max_distance, attenuation, rolloff, doppler}` |
 | `type` | none | a sound type (`footstep`, `impact`, `ui`...) |
 
+- **Nested containers:** a clip may be another `.soundevent` (a splash = a `layer` of a fixed body and a `random`
+  event of extras): each play takes that event's own pick, its volume, pitch and delay added to the entry's. The outer
+  event's limits, loop, group and spatial apply; the nested one's are not used. Up to 4 levels; one that loops back is
+  skipped and listed in `problems`. Not in a music playlist.
 - **Limits act in order:** cooldown, instance limit (a steal stops the old voices first), the source's
   `maxVoices`, the global `audio.max_voices`.
 - **Same picks every run:** without a device (the null driver, `--headless`) picks use the project's

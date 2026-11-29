@@ -1040,6 +1040,47 @@ TEST_F(SoundEventRuntimeTest, AudioPlayDistanceOptionsReachTheVoice) {
     EXPECT_FALSE(Audio::play("long.wav", wrong).isValid());
 }
 
+// #596: a clip entry that is another Sound Event plays that event's own pick, its draws added to the entry's
+TEST_F(SoundEventRuntimeTest, ANestedEventPlaysItsOwnPickUnderTheOuterInstance) {
+    SoundEventDef inner = def(SoundEventMode::Sequence, 3);
+    inner.clips.erase(inner.clips.begin());
+    inner.volumeMin = inner.volumeMax = -6.0f;
+    install(inner, "inner.soundevent");
+    SoundEventDef outer = def(SoundEventMode::Layer, 1);
+    SoundEventClip nested;
+    nested.clip.path = "inner.soundevent";
+    nested.pitchSemitones = 12.0f;
+    outer.clips.push_back(nested);
+    const std::string name = install(outer, "outer.soundevent");
+
+    SoundHandle first = Audio::play(name);
+    ASSERT_TRUE(first.isValid());
+    EXPECT_EQ(first.getVoiceCount(), 2);
+    SoundHandle second = Audio::play(name);
+    ASSERT_EQ(starts().size(), 4u);
+    EXPECT_EQ(starts()[0].clip, "c0.wav");
+    EXPECT_EQ(starts()[1].clip, "c1.wav") << "the inner sequence's first";
+    EXPECT_EQ(starts()[3].clip, "c2.wav") << "and its next: the nested event keeps its own sequence";
+    EXPECT_EQ(starts()[1].instance, starts()[0].instance) << "one instance of the outer event";
+    EXPECT_EQ(starts()[1].variation, 1) << "the outer entry it came from";
+    EXPECT_NEAR(starts()[1].gain, std::pow(10.0f, -6.0f / 20.0f), 1e-5) << "the inner draw";
+    EXPECT_FLOAT_EQ(starts()[1].pitch, 2.0f) << "the entry's +12 semitones";
+    EXPECT_EQ(rejects("missing_clip"), 0u);
+
+    // an event that names itself: that entry is skipped, the others play
+    SoundEventDef looped = def(SoundEventMode::Layer, 1);
+    SoundEventClip self;
+    self.clip.path = "looped.soundevent";
+    looped.clips.push_back(self);
+    const std::string loopedName = install(looped, "looped.soundevent");
+    lines.clear();
+    SoundHandle once = Audio::play(loopedName);
+    ASSERT_TRUE(once.isValid());
+    EXPECT_EQ(once.getVoiceCount(), 1);
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_EQ(starts()[0].clip, "c0.wav");
+}
+
 TEST_F(SoundEventRuntimeTest, DelayedPlayStartsLaterHandleValidMeanwhile) {
     PlayOptions options;
     options.delay = 0.1f;

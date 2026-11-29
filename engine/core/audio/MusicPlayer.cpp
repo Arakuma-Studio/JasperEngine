@@ -542,6 +542,12 @@ namespace {
                 warnOnce("empty:" + name, "Audio: " + who + ": the event has no clip");
                 return false;
             }
+            for (const SoundEventClip& clip : def.clips) {
+                if (!SoundEventLibrary::nestedName(clip).empty()) {
+                    warnOnce("nested:" + name, "Audio: " + who + ": a music section is an audio clip, not a Sound Event (" + clip.clip.path + ")");
+                    return false;
+                }
+            }
             track.isEvent = true;
             track.event = *event;
             for (const SoundEventClip& clip : def.clips) {

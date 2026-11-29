@@ -356,6 +356,52 @@ namespace {
         return clock;
     }
 
+    // one voice of a play: an audio clip, with every draw on the way to it added (its event's pick,
+    // its entry, and those of the events it is nested in), under the variation the played event picked
+    struct PickedVoice {
+        std::string path;
+        double volumeDb = 0.0;
+        double pitchSemitones = 0.0;
+        double delayMs = 0.0;
+        int variation = -1;
+    };
+
+    // The voices of a pick: an entry naming another Sound Event is that event's own pick (its bag and
+    // sequence advance), down to SoundEventLibrary::MAX_NESTING; one that loops back is skipped with
+    // a warning. `chain`: the keys of the events on the way, the played one first.
+    void expandPick(const SoundEventDef& def, const SoundEventPick& pick, const PickedVoice& base, std::vector<std::string>& chain,
+                    const SoundEventClock& now, std::vector<PickedVoice>& out) {
+        for (const int index : pick.clips) {
+            if (index < 0 || index >= (int)def.clips.size()) continue;
+            const SoundEventClip& clip = def.clips[index];
+            PickedVoice voice;
+            voice.path = clip.clip.path;
+            voice.volumeDb = base.volumeDb + pick.volumeDb + (double)clip.volumeDb;
+            voice.pitchSemitones = base.pitchSemitones + pick.pitchSemitones + (double)clip.pitchSemitones;
+            voice.delayMs = base.delayMs + pick.delayMs + (double)clip.delayMs;
+            voice.variation = base.variation >= 0 ? base.variation : index;
+            const std::string nested = SoundEventLibrary::nestedName(clip);
+            const SoundEventAsset* child = nested.empty() ? nullptr : SoundEventLibrary::find(nested);
+            if (!child) {
+                // an audio clip, or a nested event that does not resolve: its load fails and says so
+                out.push_back(std::move(voice));
+                continue;
+            }
+            if ((int)chain.size() > SoundEventLibrary::MAX_NESTING || std::find(chain.begin(), chain.end(), child->key) != chain.end()) {
+                if (soundEventWarnings().insert("nesting:" + chain.front() + ":" + child->key).second) {
+                    Log::warn("Sound Event '%s': nested Sound Event '%s' loops back or is nested deeper than %d: it is skipped",
+                              chain.front().c_str(), child->path.c_str(), SoundEventLibrary::MAX_NESTING);
+                }
+                continue;
+            }
+            const std::shared_ptr<const SoundEventDef> childDef = child->def;
+            const SoundEventPick childPick = SoundEventLibrary::pick(*child, now);
+            chain.push_back(child->key);
+            expandPick(*childDef, childPick, voice, chain, now, out);
+            chain.pop_back();
+        }
+    }
+
     // what the limit's steal needs: the instance's loudest voice now
     float instanceLoudness(const EventInstance& instance) {
         SoLoud::Soloud& soloud = AudioSystem::getSoloud();
@@ -1724,8 +1770,20 @@ void AudioSystem::preloadEvent(AudioSourceComponent& audio){
     const std::string name = audio.event.guid.isNull() ? audio.event.path : audio.event.guid.str();
     const SoundEventAsset* event = SoundEventLibrary::find(name);
     if (!event) return;
-    for (const SoundEventClip& clip : event->def->clips) {
-        if (!clip.clip.path.empty()) SoundPool::loadClip(clip.clip.path, audio.loadType);
+    // its clips and those of the events nested in it, each event once
+    std::vector<const SoundEventAsset*> events = {event};
+    for (size_t at = 0; at < events.size(); at++) {
+        for (const SoundEventClip& clip : events[at]->def->clips) {
+            const std::string nested = SoundEventLibrary::nestedName(clip);
+            if (nested.empty()) {
+                if (!clip.clip.path.empty()) SoundPool::loadClip(clip.clip.path, audio.loadType);
+                continue;
+            }
+            const SoundEventAsset* child = SoundEventLibrary::find(nested);
+            if (child && std::find(events.begin(), events.end(), child) == events.end()) {
+                events.push_back(child);
+            }
+        }
     }
 }
 
@@ -1775,33 +1833,38 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
         }
     }
 
-    // 3. the pick, with the play's generator: consumed whatever happens to its voices
+    // 3. the pick, with the play's generator: consumed whatever happens to its voices; a nested
+    // event's entry is that event's own pick
     const SoundEventPick pick = SoundEventLibrary::pick(event, now);
+    std::vector<PickedVoice> picked;
+    std::vector<std::string> chain = {event.key};
+    expandPick(def, pick, PickedVoice(), chain, now, picked);
 
     // 4. a voice per clip of the pick, each through the source's cap and the global budget
     const unsigned int rate = getSoloud().getBackendSamplerate();
     const SoundEventSpatial* spatial = play.spatial ? play.spatial : def.spatial ? &*def.spatial : nullptr;
-    for (size_t layer = 0; layer < pick.clips.size(); layer++) {
-        const int index = pick.clips[layer];
-        const SoundEventClip& clip = def.clips[index];
+    for (size_t layer = 0; layer < picked.size(); layer++) {
+        const PickedVoice& voice = picked[layer];
+        const int index = voice.variation;
+        const std::string& clipPath = voice.path;
         // 5. a clip that does not load is skipped; the other picks do not change
-        const SoundLoadResult loaded = SoundPool::loadClipNow(clip.clip.path, audio.loadType);
+        const SoundLoadResult loaded = SoundPool::loadClipNow(clipPath, audio.loadType);
         if (loaded.state != ResourceLoadState::Finished || !loaded.data) {
-            if (soundEventWarnings().insert("clip:" + event.key + ":" + clip.clip.path).second) {
-                Log::warn("Sound Event '%s': clip '%s' does not load", event.path.c_str(), clip.clip.path.c_str());
+            if (soundEventWarnings().insert("clip:" + event.key + ":" + clipPath).second) {
+                Log::warn("Sound Event '%s': clip '%s' does not load", event.path.c_str(), clipPath.c_str());
             }
-            logReject("missing_clip", play.entity, clip.clip.path, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
+            logReject("missing_clip", play.entity, clipPath, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
             continue;
         }
         const bool firstMain = !oneShot && started.handles.empty();
         if (!firstMain && !makeSourceRoom(audio, instance)) {
-            logReject("max_voices", play.entity, clip.clip.path, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
+            logReject("max_voices", play.entity, clipPath, &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
             continue;
         }
 
-        const float volumeScale = (float)(std::pow(10.0, (pick.volumeDb + (double)clip.volumeDb) / 20.0) * (double)play.impactGain * (double)play.volumeScale);
-        const float speedScale = (float)(std::pow(2.0, (pick.pitchSemitones + (double)clip.pitchSemitones) / 12.0) * (double)play.speedScale);
-        const double delayMs = std::max(pick.delayMs + (double)clip.delayMs, 0.0);
+        const float volumeScale = (float)(std::pow(10.0, voice.volumeDb / 20.0) * (double)play.impactGain * (double)play.volumeScale);
+        const float speedScale = (float)(std::pow(2.0, voice.pitchSemitones / 12.0) * (double)play.speedScale);
+        const double delayMs = std::max(voice.delayMs, 0.0);
 
         VoiceExtras extras;
         extras.speedScale = speedScale;
@@ -1815,7 +1878,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
         extras.trigger = play.trigger;
         extras.impactSpeed = play.impactSpeed;
         extras.entity = play.entity;
-        extras.clip = clip.clip.path.c_str();
+        extras.clip = clipPath.c_str();
         extras.event = event.key.c_str();
         extras.eventPath = event.path.c_str();
         extras.variation = index;
