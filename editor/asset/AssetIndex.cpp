@@ -16,6 +16,7 @@
 #include "titleart/TitleArtRefs.h"
 #include "audio/SoundEventIO.h"
 #include "util/Util.h"
+#include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
 #include "voxel/VoxelFile.h"
 #include "voxel/VoxelGenerator.h"
@@ -181,6 +182,8 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::AnimationClip:
         // its source textures, sheets and Aseprite files (S50), so exports keep them
         case AssetType::Tileset:
+        // its rule layers' tilesets (S104 R11)
+        case AssetType::TileRules:
         case AssetType::VoxelVolume:
             return true;
         case AssetType::Script:
@@ -344,6 +347,31 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                                   : AssetType::Texture;
                     edge.target = source.asset.guid;
                     edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, source.asset.path);
+                    if (edge.target.isNull()) {
+                        const AssetDatabase::Resolution resolution = database.resolve(Guid(), edge.targetPath, edge.expected, false);
+                        if (resolution.found()) edge.target = resolution.guid;
+                    }
+                    if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
+                }
+                break;
+            }
+            case AssetType::TileRules: {
+                // its rule layers' default tilesets, by the GUIDs its JSON holds (S104 R11, R25)
+                std::string text;
+                if (!assetio::readFile(full, text)) break;
+                TileRulesData document;
+                std::vector<TilesetProblem> problems;
+                if (!tilerules::parse(text, document, problems)) break;
+                for (size_t l = 0; l < document.layers.size(); l++) {
+                    const AssetRef& tileset = document.layers[l].tileset;
+                    if (tileset.path.empty()) continue;
+                    DepEdge edge;
+                    edge.referrer = referrer;
+                    edge.kind = DepEdgeKind::Other;
+                    edge.field = "layers[" + std::to_string(l) + "].tileset";
+                    edge.expected = AssetType::Tileset;
+                    edge.target = tileset.guid;
+                    edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, tileset.path);
                     if (edge.target.isNull()) {
                         const AssetDatabase::Resolution resolution = database.resolve(Guid(), edge.targetPath, edge.expected, false);
                         if (resolution.found()) edge.target = resolution.guid;

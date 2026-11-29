@@ -418,6 +418,40 @@ namespace jasperengine::editor::tilemap {
         return true;
     }
 
+    bool tileOpacity(const TilesetRuntime& tileset, TilesetPagePixels& pages, std::vector<uint8_t>& opaque, std::string* error) {
+        opaque.assign(tileset.tiles.size(), 0);
+        if (!tileset.data) return true;
+        const TilesetData& data = *tileset.data;
+        for (size_t id = 0; id < tileset.tiles.size(); id++) {
+            const TileRenderInfo& info = tileset.tiles[id];
+            // a tile that does not fill its cell exactly never hides what is under it
+            if (!info.valid || info.width != data.tileWidth || info.height != data.tileHeight || info.offsetX != 0 || info.offsetY != 0 ||
+                info.x0 != 0.0f || info.y0 != 0.0f || info.x1 != (float)info.width || info.y1 != (float)info.height)
+                continue;
+            if (info.page >= tileset.pages.size() || !pages.get(tileset.pages[info.page])) {
+                if (error) *error = "page " + (info.page < tileset.pages.size() ? tileset.pages[info.page] : std::to_string(info.page)) + ": " + pages.lastError();
+                return false;
+            }
+            PixelImage image;
+            if (!tileImage(tileset, (int32_t)id, pages, image)) continue;
+            const std::span<const uint8_t> rgba = image.pixels();
+            bool full = !rgba.empty();
+            for (size_t i = 3; i < rgba.size() && full; i += 4) full = rgba[i] == 255;
+            opaque[id] = full ? 1 : 0;
+        }
+        return true;
+    }
+
+    void installTileOpacityProvider() {
+        TilesetPool::setOpacityProvider([](const TilesetRuntime& runtime, std::vector<uint8_t>& opaque) {
+            TilesetPagePixels pages;
+            std::string error;
+            if (tileOpacity(runtime, pages, opaque, &error)) return true;
+            Out::warning("[Tilemap] %s: tile opacity unknown (%s); the tileset's opaque list is used", runtime.path.c_str(), error.c_str());
+            return false;
+        });
+    }
+
     bool fillAlphaCollisions(TilesetData& data, const TilesetRuntime& tileset, TilesetPagePixels& pages, const std::vector<int32_t>& tiles,
                              size_t& filled, PixelProblem& error) {
         filled = 0;

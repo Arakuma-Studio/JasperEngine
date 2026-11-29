@@ -65,6 +65,7 @@
 #include "util/CubeLut.h"
 #include "pixelart/BitmapFont.h"
 #include "tilemap/Tileset.h"
+#include "tilemap/TilesetPool.h"
 #include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
@@ -4573,6 +4574,12 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
     TilesetData data;
     std::vector<TilesetProblem> problems;
     if (!tileset::parse(text, data, problems)) return false;
+    // S104 R140: a game cannot read pixels, so the tiles the editor finds opaque ship as a list
+    // (resolved before the sources lose their GUIDs; the editor's opacity provider reads the pages)
+    if (const std::shared_ptr<const TilesetRuntime> runtime = TilesetPool::resolve(project->normalizeToAssetsRelative(source).generic_string(),
+                                                                                   std::make_shared<const TilesetData>(data))) {
+        data.opaque = runtime->opaqueIds();
+    }
     for (TilesetSource& tilesetSource : data.sources) {
         if (tilesetSource.asset.guid.isNull()) continue;
         const std::string hint = project->assetHintToProjectPath(tilesetSource.asset.path, AssetPathBase::Assets);

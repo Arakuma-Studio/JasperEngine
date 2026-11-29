@@ -57,10 +57,12 @@ namespace jasperengine {
         Dialogue = 38,              // a .dialogue dialogue graph (dialogue-graphs.md R30; its GUID in its JSON)
         DataAsset = 39,             // a .dataasset Data Asset (S95 REQ-21; its GUID in its .meta)
         VertexColors = 40,          // a .vcolors file of one object's vertex colors (V1 R1; its GUID in its .meta)
-        FogProfile = 41             // a .fogprofile Fog Profile (docs/specs/S101-vapor.md R1; its GUID in its .meta)
+        FogProfile = 41,            // a .fogprofile Fog Profile (docs/specs/S101-vapor.md R1; its GUID in its .meta)
+        TileRules = 42,             // a .tilerules Tile Rules asset (docs/specs/S104-level-design.md R10; its GUID in its .meta)
+        MapSource = 43              // an .ldtk / .tmj / .tmx map an import reads (S104 R143; its GUID and import settings in its .meta)
     };
     // the highest value present (a sibling's reserved value below it may still be missing)
-    inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::FogProfile);
+    inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::MapSource);
 
     // The lowercase names used by Lua (AssetRef.type), MCP and the editor ("texture", "model", ...)
     inline const char* assetTypeName(AssetType type) {
@@ -106,6 +108,8 @@ namespace jasperengine {
             case AssetType::DataAsset: return "data_asset";
             case AssetType::VertexColors: return "vertex_colors";
             case AssetType::FogProfile: return "fog_profile";
+            case AssetType::TileRules: return "tile_rules";
+            case AssetType::MapSource: return "map_source";
             case AssetType::Unknown: break;
         }
         return "unknown";

@@ -111,6 +111,15 @@ namespace jasperengine::editor::tilemap {
     // page is unavailable
     bool tileImage(const TilesetRuntime& tileset, int32_t id, TilesetPagePixels& pages, PixelImage& out);
 
+    // S104 R22, R140: each tile's opaque bit (by id, sized like tileset.tiles): 1 when its image
+    // fills its cell exactly (the tileset's tile size, no offset, an untrimmed frame) and every
+    // pixel has full alpha. False when a page does not load (`error` says which)
+    bool tileOpacity(const TilesetRuntime& tileset, TilesetPagePixels& pages, std::vector<uint8_t>& opaque, std::string* error = nullptr);
+    // makes tileOpacity over the page files the editor's source of the bits for every tileset it
+    // resolves (TilesetPool::setOpacityProvider), in every mode, so a solve and an export see the
+    // same opacity
+    void installTileOpacityProvider();
+
     // R15: the tiles' alpha outlines, written into their collision polygons so the runtime never
     // reads pixels. `tiles` empty: every tile with alpha collision mode; a tile whose image is
     // unavailable fails with tileset_missing, no outline written before it changed

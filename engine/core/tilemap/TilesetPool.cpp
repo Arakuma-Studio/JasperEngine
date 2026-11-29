@@ -45,6 +45,38 @@ namespace {
         return *pool;
     }
 
+    struct TilesetOpacityState{
+        std::mutex mutex;
+        TileOpacityProvider provider;
+    };
+
+    TilesetOpacityState& tilesetOpacityState(){
+        static TilesetOpacityState* state = new TilesetOpacityState();
+        return *state;
+    }
+
+    // S104 R140: the provider's bits (the editor reads pixels), else the document's list
+    void tilesetFillOpacity(TilesetRuntime& runtime){
+        runtime.opaque.assign(runtime.tiles.size(), 0);
+        TileOpacityProvider provider;
+        {
+            TilesetOpacityState& state = tilesetOpacityState();
+            std::lock_guard<std::mutex> lock(state.mutex);
+            provider = state.provider;
+        }
+        if (provider){
+            std::vector<uint8_t> computed(runtime.tiles.size(), 0);
+            if (provider(runtime, computed) && computed.size() == runtime.tiles.size()){
+                runtime.opaque = std::move(computed);
+                return;
+            }
+        }
+        for (int32_t id : runtime.data->opaque){
+            if (id >= 0 && (size_t)id < runtime.tiles.size() && runtime.tiles[(size_t)id].valid)
+                runtime.opaque[(size_t)id] = 1;
+        }
+    }
+
     uint16_t tilesetPageIndex(TilesetRuntime& runtime, const std::string& texture, int width, int height){
         for (size_t i = 0; i < runtime.pages.size(); i++){
             if (runtime.pages[i] == texture)
@@ -213,6 +245,7 @@ namespace {
                 }
             }
         }
+        tilesetFillOpacity(*runtime);
         return runtime;
     }
 
@@ -269,6 +302,25 @@ int32_t TilesetRuntime::animatedTile(int32_t id, int64_t ms) const{
     const int32_t at = (int32_t)(((ms % total) + total) % total);
     const auto it = std::upper_bound(animation.endsMs.begin(), animation.endsMs.end(), at);
     return it == animation.endsMs.end() ? animation.frames.back() : animation.frames[(size_t)(it - animation.endsMs.begin())];
+}
+
+std::vector<int32_t> TilesetRuntime::opaqueIds() const{
+    std::vector<int32_t> ids;
+    for (size_t i = 0; i < opaque.size(); i++){
+        if (opaque[i])
+            ids.push_back((int32_t)i);
+    }
+    return ids;
+}
+
+void TilesetPool::setOpacityProvider(TileOpacityProvider provider){
+    {
+        TilesetOpacityState& state = tilesetOpacityState();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        state.provider = std::move(provider);
+    }
+    // the cached runtimes were resolved with the previous source
+    clear();
 }
 
 std::shared_ptr<const TilesetRuntime> TilesetPool::find(const std::string& path){
