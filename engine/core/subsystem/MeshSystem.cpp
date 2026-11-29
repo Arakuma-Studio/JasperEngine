@@ -4505,7 +4505,7 @@ bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
     // asset paths are project-relative ("assets/..."): an assets-relative one finds them too
     static const std::string assetsFolder = "assets/";
     const std::string other = wanted.compare(0, assetsFolder.size(), assetsFolder) == 0 ? wanted.substr(assetsFolder.size()) : assetsFolder + wanted;
-    for (Scene* scene : Engine::getScenesSnapshot()){
+    for (Scene* scene : Engine::getSceneLayers()){
         if (!scene || !scene->isComponentRegistered<MeshComponent>())
             continue;
         auto meshes = scene->getComponentArray<MeshComponent>();
