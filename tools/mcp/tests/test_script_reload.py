@@ -235,13 +235,13 @@ async def test_a_scene_loaded_after_a_reload_runs_the_new_code(ed: Editor):
     ed.check_eq(started["state"], "playing", "play starts")
     await ed.call("wait", frames=3)
     ed.check_eq(await lua(ed, "return laterVersion"), 1, "Later's first code runs")
-    await lua(ed, "SceneManager.loadScene('Reload')")
+    await ed.call("eval_lua", code="SceneManager.loadScene('Reload')")
     await ed.call("wait", frames=5)
 
     await ed.call("write_file", path=s["later_path"], content=LATER.format(v=2))
     r = await ed.call("reload_scripts", paths=[s["later_path"]], language="lua")
     ed.check(not [x for x in r["kept_old"] if x["path"].endswith("Later.lua")], f"Later.lua is not kept old: {r}")
-    await lua(ed, "SceneManager.loadScene('Later')")
+    await ed.call("eval_lua", code="SceneManager.loadScene('Later')")
     await ed.call("wait", frames=5)
     ed.check_eq(await lua(ed, "return laterVersion"), 2, "the scene loaded after the save runs the saved code")
     await ed.call("play", action="stop")
@@ -253,7 +253,7 @@ async def test_a_play_starts_without_the_globals_of_the_last_play(ed: Editor):
     s = await setup(ed)
     await edit_lua(ed, "editKept = 'edit'; editChanged = 'edit'; playMade = nil")
     await ed.call("play", action="start", scene=s["scene"])
-    await lua(ed, "playMade = { 1 }; editChanged = 'play'; editKept = nil")
+    await ed.call("eval_lua", code="playMade = { 1 }; editChanged = 'play'; editKept = nil")
     await ed.call("play", action="stop")
     ed.check_eq(await edit_lua(ed, "return playMade ~= nil, editChanged, editKept == nil"), [True, "play", True],
                 "after Stop the Play's globals are still readable")
@@ -273,7 +273,8 @@ async def test_play_stop_collects_the_lua_garbage(ed: Editor):
     base = (await edit_lua(ed, "collectgarbage('collect'); collectgarbage('collect'); return collectgarbage('count')"))[0]
     await ed.call("play", action="start", scene=s["scene"])
     await ed.call("wait", frames=3)
-    await lua(ed, "local c = script('Counter', 'Counter', 'Reload'); local t = {}; for i = 1, 2000000 do t[i] = i end; c.ballast = t")
+    await ed.call("eval_lua", code="local c = script('Counter', 'Counter', 'Reload'); local t = {}; "
+                                   "for i = 1, 2000000 do t[i] = i end; c.ballast = t")
     grown = (await ed.call("eval_lua", code="return collectgarbage('count')"))["values"][0]
     ed.check(grown > base + 24 * 1024, f"the ballast is on the heap: {base:.0f} -> {grown:.0f} KiB")
     await ed.call("play", action="stop")
