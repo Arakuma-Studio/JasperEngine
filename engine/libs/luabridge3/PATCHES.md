@@ -125,7 +125,8 @@ a finite value outside the target type (a `1e300` for a `float`) still fails.
 
 - Deliberate change of the dispatch fixture (`engine/tests/core/fixtures/luabridge/overload-dispatch.txt`):
   its 30 calls given `inf` or `nan` now reach the `float` overload (or decode as a float) where stock
-  raised.
+  raised, and in 16 `pickL(inf|nan, ...)` calls Clang's order (arguments decoded first to last) now
+  fails at argument 3 instead of argument 1, as GCC's order did already (the `[clang]` lines).
 - Test: `LuaBridgePatches.NonFiniteFloatsCrossBothWays` (`engine/tests/core/script/LuaBridgePatchesTest.cpp`),
   `LuaOverloadDispatch.CallsMatchStockLuaBridge`.
 
