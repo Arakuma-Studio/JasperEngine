@@ -70,8 +70,10 @@ namespace jasperengine{
         };
 
         Scene* scene;
-        // buoyancy's bodies and gravity: a player variant without 3D physics does not read it
-        [[maybe_unused]] PhysicsSystem* physics;
+#ifdef JASPERENGINE_PHYSICS_3D
+        // buoyancy's bodies and gravity (3D physics only)
+        PhysicsSystem* physics;
+#endif
         // gathered for each use (the storage is kept)
         mutable std::vector<Volume> volumes;
         mutable float time = 0.0f;

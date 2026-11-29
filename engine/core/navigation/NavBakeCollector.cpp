@@ -416,7 +416,11 @@ namespace {
     public:
         Collector(Scene* scene, Entity surface, const NavMeshSurfaceComponent& component, NavCollectStats& stats,
                   const NavCollectOptions& options, NavWorldContext& world)
-            : scene(scene), surfaceEntity(surface), surface(component), stats(stats), options(options), worldContext(world) {
+            : scene(scene), surfaceEntity(surface), surface(component), stats(stats), options(options)
+#if JASPERENGINE_TERRAIN_WORLD
+            , worldContext(world)
+#endif
+        {
 #ifdef JASPERENGINE_EDITOR
             renderSystem = scene->getSystem<RenderSystem>().get();
 #endif
@@ -436,8 +440,10 @@ namespace {
         const NavMeshSurfaceComponent& surface;
         NavCollectStats& stats;
         const NavCollectOptions& options;
-        // only a Terrain World's Follow region reads it (a player variant without the module does not)
-        [[maybe_unused]] NavWorldContext& worldContext;
+#if JASPERENGINE_TERRAIN_WORLD
+        // the Follow region of a Terrain World
+        NavWorldContext& worldContext;
+#endif
         // why the collection waits for a Terrain World's tiles
         std::string pendingError;
         // the GameObject the triangles, terrains and volumes added now come from (recordSources)
