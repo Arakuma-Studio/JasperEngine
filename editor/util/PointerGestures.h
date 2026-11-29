@@ -24,8 +24,8 @@
 
 namespace jasperengine::editor {
 
-    // NSEventPhase's states (the other platforms report None)
-    enum class ScrollPhase : uint8_t { None, MayBegin, Began, Changed, Ended, Cancelled };
+    // NSEventPhase's states (the other platforms report Unphased)
+    enum class ScrollPhase : uint8_t { Unphased, MayBegin, Began, Changed, Ended, Cancelled };
 
     struct PointerGestureFrame {
         // precise scroll, in points of content movement (see the contract)

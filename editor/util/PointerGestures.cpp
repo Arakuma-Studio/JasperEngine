@@ -43,7 +43,7 @@ void PointerGestures::addPreciseScroll(float x, float y, ScrollPhase phase, bool
     if (phase == ScrollPhase::Began) {
         started = true;
         f.touching = true;
-    } else if (phase == ScrollPhase::None && !momentum && !f.touching) {
+    } else if (phase == ScrollPhase::Unphased && !momentum && !f.touching) {
         // no phases (Windows, Linux, older macOS devices): a pause separates gestures
         started = f.lastPreciseSeconds < 0.0 || seconds - f.lastPreciseSeconds > gestureGap();
     }

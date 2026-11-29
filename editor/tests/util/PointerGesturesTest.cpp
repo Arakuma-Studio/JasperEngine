@@ -51,7 +51,7 @@ TEST(PointerGestures, PhasesTellGesturesAndInertiaApart) {
     EXPECT_FALSE(PointerGestures::frame().newGesture);
 
     // fingers lifted: the inertial scroll is the same gesture, marked as momentum
-    PointerGestures::addPreciseScroll(0.0f, 8.0f, ScrollPhase::None, true, 1.04);
+    PointerGestures::addPreciseScroll(0.0f, 8.0f, ScrollPhase::Unphased, true, 1.04);
     PointerGestures::beginFrame();
     EXPECT_TRUE(PointerGestures::frame().momentum);
     EXPECT_FALSE(PointerGestures::frame().newGesture);
@@ -69,7 +69,7 @@ TEST(PointerGestures, PhasesTellGesturesAndInertiaApart) {
 
     // a frame with a finger scroll and inertia is not inertial
     PointerGestures::addPreciseScroll(0.0f, 5.0f, ScrollPhase::Changed, false, 1.62);
-    PointerGestures::addPreciseScroll(0.0f, 5.0f, ScrollPhase::None, true, 1.63);
+    PointerGestures::addPreciseScroll(0.0f, 5.0f, ScrollPhase::Unphased, true, 1.63);
     PointerGestures::beginFrame();
     EXPECT_FALSE(PointerGestures::frame().momentum);
 }
@@ -86,15 +86,15 @@ TEST(PointerGestures, ACancelledScrollIsDropped) {
 TEST(PointerGestures, WithoutPhasesAPauseStartsANewGesture) {
     GestureFeedReset reset;
     // Windows and Linux report no phases
-    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::None, false, 10.0);
+    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::Unphased, false, 10.0);
     PointerGestures::beginFrame();
     EXPECT_TRUE(PointerGestures::frame().newGesture);
     const uint32_t first = PointerGestures::frame().gestureId;
-    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::None, false, 10.0 + PointerGestures::gestureGap() * 0.5);
+    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::Unphased, false, 10.0 + PointerGestures::gestureGap() * 0.5);
     PointerGestures::beginFrame();
     EXPECT_FALSE(PointerGestures::frame().newGesture);
     EXPECT_EQ(PointerGestures::frame().gestureId, first);
-    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::None, false, 11.0 + PointerGestures::gestureGap());
+    PointerGestures::addPreciseScroll(0.0f, 30.0f, ScrollPhase::Unphased, false, 11.0 + PointerGestures::gestureGap());
     PointerGestures::beginFrame();
     EXPECT_TRUE(PointerGestures::frame().newGesture);
     EXPECT_NE(PointerGestures::frame().gestureId, first);

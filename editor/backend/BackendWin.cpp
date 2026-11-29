@@ -431,7 +431,7 @@ void addTouchpadScroll(int delta, bool horizontal) {
     // points of content movement: + up the wheel (forward) moves the content down, + right moves it left
     const float points = static_cast<float>(delta) / WHEEL_DELTA * editor::PointerGestures::pointsPerNotch();
     editor::PointerGestures::addPreciseScroll(horizontal ? -points : 0.0f, horizontal ? 0.0f : points,
-                                              editor::ScrollPhase::None, false, now);
+                                              editor::ScrollPhase::Unphased, false, now);
 }
 
 LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {

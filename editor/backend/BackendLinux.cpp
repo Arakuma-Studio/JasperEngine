@@ -1742,7 +1742,7 @@ void addTouchpadGestures() {
         // notches down / right move the content up / left
         const float points = editor::PointerGestures::pointsPerNotch();
         editor::PointerGestures::addPreciseScroll(-gestures.scrollX * points, -gestures.scrollY * points,
-                                                  editor::ScrollPhase::None, false, now);
+                                                  editor::ScrollPhase::Unphased, false, now);
     }
     if (gestures.magnify != 1.0f) editor::PointerGestures::addMagnify(gestures.magnify - 1.0f);
     if (gestures.rotate != 0.0f) editor::PointerGestures::addRotate(gestures.rotate);
