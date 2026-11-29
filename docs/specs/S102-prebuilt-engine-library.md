@@ -454,7 +454,8 @@ the library is static and links with the game's units into one binary, with no C
 - **AC4. Linux: the pinned toolchain only, plus negatives.**
   - The Linux archive links and passes AC3's run with R18's toolchain, in a container with no system compiler at all
     (`! command -v gcc g++ cc c++`). That proves the sysroot is complete.
-  - Negative cases, each falling back to the shared tree with its reason:
+  - Negative cases, each stopping the build with its reason and the fix (R5, D9: a toolchain reason blocks in Auto and
+    offers the install; only a compiler the user chose in Preferences, or the explicit Compile Locally, uses the shared tree):
     - the system GCC with the toolchain absent;
     - the toolchain of another revision;
     - a toolchain archive with one byte changed, which install refuses with a sha256 error and no partial directory.

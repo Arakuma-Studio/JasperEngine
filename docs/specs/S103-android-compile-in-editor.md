@@ -249,8 +249,10 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
     - **the build type:** R8 against D8, `debuggable`.
   - **Sentinels.** The template build sets each repack-applied manifest value to a sentinel (`@@JE_LABEL@@`, …). After the
     merge, `jasperTemplate` checks that every sentinel is still where the editor writes it. A sentinel that a merge rule
-    replaced or removed (an SDK's `tools:replace="android:label"`, for example) moves that setting into this project's
-    fingerprint. Build Settings names the rule. So no SDK rule is ever silently overridden.
+    replaced or removed (an SDK manifest that sets the game activity's `android:screenOrientation`, for example) moves
+    that setting into this project's fingerprint. Build Settings names the rule. So no SDK rule is ever silently
+    overridden. (A library's `tools:replace` on the app's own `<application>` attributes, such as `android:label`, is not
+    such a case: Gradle's merger rejects it, because a library's rules only act on lower-priority manifests.)
 - **R11. The repack from a template.** Every build of a template-route project runs these steps, without Gradle:
   1. R3's native libraries go into the template's injection slots, per selected ABI.
   2. `aapt2 link` runs with the template's `.flat` files, the per-build icons, `--stable-ids stable-ids.txt`, the manifest
@@ -543,8 +545,9 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   - the module entry lists, the dex, `lib/`, `assets/`, `root/` and every `BUNDLE-METADATA/` file are byte-identical;
   - `bundletool build-apks --mode=universal` of each gives APKs that pass the APK comparison above.
 
-  A sentinel test adds an SDK manifest with `tools:replace="android:label"`. The label then moves into the fingerprint, as
-  R10 says, and parity still holds.
+  A sentinel test adds an SDK manifest that declares the game activity with `android:screenOrientation="portrait"`, with
+  the fixture's own orientation set to portrait. The orientation then moves into the fingerprint, as R10 says, and parity
+  still holds.
 
 - **AC8. Drop in, and it builds.** A fixture plugin folder, `plugins/native/TestAds/`, holds:
   - a Kotlin class;
