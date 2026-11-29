@@ -99,8 +99,8 @@ namespace prefab_materials_test {
     // the warnings logged since `cursor` that contain `text`
     std::vector<std::string> warningsSince(uint64_t cursor, const std::string& text) {
         std::vector<std::string> found;
-        for (const LogEntry& entry : Out::getLogsSince(cursor, 0, true)) {
-            if (entry.type == LogType::Warning && entry.message.find(text) != std::string::npos) found.push_back(entry.message);
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(cursor, 0, true)) {
+            if (entry.type == jasperengine::editor::LogType::Warning && entry.message.find(text) != std::string::npos) found.push_back(entry.message);
         }
         return found;
     }
