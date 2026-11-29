@@ -264,7 +264,9 @@ TEST_F(ContactEvents3DTest, DeactivatingSeveralBodyRootsAtOnceKeepsStepping){
     for (Entity entity : roots) scene->setEntityActive(entity, false);
     steps(30);
     for (Entity entity : bodies){
-        if (entity != post) EXPECT_FALSE(inWorld(entity));
+        if (entity != post){
+            EXPECT_FALSE(inWorld(entity));
+        }
     }
     EXPECT_EQ(scene->getComponent<Joint3DComponent>(joint).joint, nullptr);
 
