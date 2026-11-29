@@ -2718,8 +2718,16 @@ void AudioSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 
 namespace {
 
-    constexpr uint32_t BOUND_HIT_2D = 1, BOUND_BEGIN_2D = 2, BOUND_SENSOR_2D = 4, BOUND_CONTACT_3D = 8;
+    // (each under the physics it binds: a player variant without that physics has no use for it)
+#ifdef JASPERENGINE_PHYSICS_2D
+    constexpr uint32_t BOUND_HIT_2D = 1, BOUND_BEGIN_2D = 2, BOUND_SENSOR_2D = 4;
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    constexpr uint32_t BOUND_CONTACT_3D = 8;
+#endif
+#if defined(JASPERENGINE_PHYSICS_2D) || defined(JASPERENGINE_PHYSICS_3D)
     constexpr const char* PHYSICS_TRIGGER_TAG = "jasperengine:audio:physics;";
+#endif
 
     std::string uiTriggerTag(Entity entity) {
         return "jasperengine:audio:e" + std::to_string(entity) + ";";
