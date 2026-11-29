@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "HierarchyWindow.h"
+#include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
 #include "pixelart/PaletteUse.h"
 #include "pixelart/PixelSnap.h"
@@ -2022,9 +2023,21 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (dimInactive) {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
     }
+    // the scene header's name ends before its ⋮ button (right-aligned below), with an ellipsis in a
+    // narrow panel and the whole name in a tooltip, instead of running under the button
+    bool headerCut = false;
+    const std::string headerName = nodeLabel;
+    if (node.isScene && !renamingNode) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float menuWidth = ImGui::CalcTextSize(ICON_FA_ELLIPSIS_VERTICAL).x + style.FramePadding.x * 2.0f;
+        const float arrowWidth = ImGui::GetFontSize() + style.FramePadding.x * 3.0f;
+        const float room = ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::CalcTextSize((node.icon + "  ").c_str()).x - menuWidth - style.ItemSpacing.x;
+        nodeLabel = textfit::line(nodeLabel, std::max(room, ImGui::GetFontSize()), &headerCut);
+    }
     bool nodeOpen = renamingNode
         ? ImGui::TreeNodeEx("##node", flags, "%s", node.icon.c_str())
         : ImGui::TreeNodeEx("##node", flags, "%s  %s", node.icon.c_str(), nodeLabel.c_str());
+    if (headerCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", headerName.c_str());
     if (!node.isScene && !node.isChildScene) {
         entityRowStep = ImGui::GetItemRectSize().y + ImGui::GetStyle().ItemSpacing.y;
     }

@@ -38,6 +38,10 @@ namespace jasperengine::editor::textfit {
     // labels would not fit it: the caller gives each button a line of its own then
     float equalButtonWidth(const char* const* labels, int count);
 
+    // a row of buttons that flows onto further lines when the room ends: call before every item
+    // but the first, with the item's width and the row's right edge (screen x, taken at its start)
+    void flowNext(float width, float right);
+
     // a message wrapped at the window's edge, in `color` or the disabled text colour: a long path,
     // an error or a hint stays readable in a narrow window instead of running off its side
     void wrappedColored(const ImVec4& color, const char* text);

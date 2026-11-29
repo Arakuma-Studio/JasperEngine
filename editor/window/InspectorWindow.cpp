@@ -3047,9 +3047,11 @@ void editor::InspectorWindow::beginTable(ComponentType cpType, float firstColSiz
         nameAddon += key;
     }
     // Unity keeps one label width (about 40% of the Inspector) so values line up across
-    // components; a longer label still widens its own table
-    const float unityLabelWidth = ImGui::GetContentRegionAvail().x * 0.4f;
-    firstColSize = std::max(firstColSize, std::min(unityLabelWidth, Theme::dpi(180.0f)));
+    // components; a longer label widens its own table up to half the Inspector, and past that
+    // ends with an ellipsis (drawPrefabPropertyLabel), so a narrow Inspector keeps room for values
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float unityLabelWidth = available * 0.4f;
+    firstColSize = std::min(std::max(firstColSize, std::min(unityLabelWidth, Theme::dpi(180.0f))), std::max(unityLabelWidth, available * 0.5f));
     // compact rows, no column divider (the column stays resizable at its edge)
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, Theme::dpi(1.0f)));
     ImGui::BeginTable(("table_"+Catalog::getComponentName(cpType)+nameAddon).c_str(), 2, ImGuiTableFlags_Resizable);
@@ -11391,16 +11393,17 @@ void editor::InspectorWindow::drawPhysicalLightExposureRow(SceneProject* scenePr
     static const ExposurePreset presets[] = {{"Sunny", 15.0f}, {"Overcast", 12.0f}, {"Interior", 7.0f}, {"Night", 2.0f}};
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(1);
+    // the presets flow onto a second line in a narrow Inspector instead of running past it
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     for (const ExposurePreset& preset : presets){
+        if (&preset != presets) textfit::flowNext(ImGui::CalcTextSize(preset.name).x + 2.0f * ImGui::GetStyle().FramePadding.x, right);
         if (ImGui::SmallButton((std::string(preset.name) + "##ev100").c_str())){
             Command* command = new ScenePropertyCmd<float>(project, sceneProject->id, "physical_light_ev100", preset.ev100);
             CommandHandle::get(sceneProject->id)->addCommandNoMerge(command);
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("EV100 %.0f", preset.ev100);
-        ImGui::SameLine();
     }
-    ImGui::NewLine();
 }
 
 void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){

@@ -270,7 +270,9 @@ void editor::InspectorWindow::drawPrefabPropertyLabel(const std::string& label){
     if (overridden){
         ImGui::PushFont(App::getBoldFont(), 0.0f);
     }
-    ImGui::Text("%s", label.c_str());
+    // the label column can be narrower than the label (beginTable caps it): an ellipsis, the whole
+    // label in a tooltip, and room kept for the reset arrow beside it
+    editor::textfit::text(label.c_str(), std::max(ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x - 6.0f));
     if (overridden){
         ImGui::PopFont();
         drawPrefabOverrideBar(cellMin.y, cellMax.y);

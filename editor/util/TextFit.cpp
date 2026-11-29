@@ -135,3 +135,7 @@ float textfit::equalButtonWidth(const char* const* labels, int count) {
     }
     return width;
 }
+
+void textfit::flowNext(float width, float right) {
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
+}
