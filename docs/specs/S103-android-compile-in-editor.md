@@ -635,6 +635,19 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
+- **(f) The editor downloads the SDK packages itself, and the licence dialog records the answer itself** (R1, found while
+  implementing).
+  - The pinned command-line tools (23.0, cmdline-tools;latest on 2026-11-29) deprecate `sdkmanager`: `sdkmanager --licenses`
+    prints "The --licenses option is no longer needed" and asks nothing, and `sdkmanager --install` accepts the licence on
+    its own. Running it could no longer let the user answer.
+  - So the editor shows each licence of the packages (its text from Google's repository XML, compiled in) in its own
+    dialog, or on the terminal for `toolchains install`, and on Accept writes the line `<sdk>/licenses/<id>` holds, the one
+    `sdkmanager` writes. A decline installs nothing of the SDK. The editor never answers.
+  - Each package is downloaded by the editor from the URL in Google's repository XML and checked against the SHA-256
+    compiled into it (`tools/toolchains/android.json` records Google's SHA-1, which the generator checked). It is
+    unpacked as `sdkmanager` lays it out, with the `package.xml` `sdkmanager` writes, into a temporary folder renamed
+    into place, so `sdkmanager --list_installed` and AGP see it installed.
+  - Platforms are pinned for API levels 34, 35 and 36. Another `targetSdk` is refused, naming them.
 - **(f) The template build's engine libraries are the build's own, not a stub from S102's archive** (R8). They only hold
   the injection slots, which the repack fills; AGP packages them as they are (`keepDebugSymbols`), so any valid shared
   library serves, and the archive needs no extra file.

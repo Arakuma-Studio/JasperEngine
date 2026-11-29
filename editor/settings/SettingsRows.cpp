@@ -16,6 +16,7 @@
 #include "SceneBackup.h"
 #include "diag/CrashHandler.h"
 #include "Project.h"
+#include "toolchains/Toolchains.h"
 #include "export/SizeBudget.h"
 #include "util/TitleArtLanguage.h"
 #include "localization/StringTableDocument.h"
@@ -4717,6 +4718,29 @@ std::vector<Setting> mcpSettingsTable() {
         };
         toolPreference("preferences.android_sdk_path", "androidSdk", "External Tools: the Android SDK of prebuilt Android builds (\"\" = ANDROID_HOME / ANDROID_SDK_ROOT).");
         toolPreference("preferences.jdk_path", "jdk", "External Tools: the JDK (keytool, jarsigner, java) of Android builds (\"\" = JAVA_HOME / PATH).");
+        toolPreference("preferences.gradle_path", "gradle", "External Tools: your own Gradle for Android template builds, used unpinned (\"\" = the pinned Gradle the editor installs).");
+        {
+            // S102 R20, finding 5: the pinned Clang toolchain unless the user picks the system's compiler
+            Setting s;
+            s.key = "preferences.linux_compiler";
+            s.type = "enum";
+            s.values = {"pinned", "system"};
+            s.preference = true;
+            s.description = "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain the editor installs, the "
+                            "players' own. system: the system's compiler, which the build reports as unpinned.";
+            s.get = [](SettingsContext&) {
+                return Json(AppSettings::getExternalToolPath("linuxCompiler") == "system" ? "system" : "pinned");
+            };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pinned" && value.get<std::string>() != "system")) {
+                    error = "must be pinned or system";
+                    return false;
+                }
+                if (apply) AppSettings::setExternalToolPath("linuxCompiler", value.get<std::string>() == "system" ? "system" : "");
+                return true;
+            };
+            add(s);
+        }
         toolPreference("preferences.adb_path", "adb", "External Tools: adb of Build And Run on Android devices (\"\" = the Android SDK's platform-tools, then PATH).");
         toolPreference("preferences.steamcmd_path", "steamcmd", "External Tools: SteamCMD for Steam uploads (\"\" = STEAMCMD_HOME / PATH).");
         toolPreference("preferences.rcodesign_path", "rcodesign", "External Tools: rcodesign, which signs macOS builds on any computer (\"\" = PATH).");
@@ -5131,6 +5155,8 @@ const Placement placements[] = {
     {"preferences.ffmpeg_path", "External Tools", "Video Import", "FFmpeg", "video av1"},
     {"preferences.android_sdk_path", "External Tools", "Shipping", "Android SDK", "android sdk aapt2 apksigner build-tools"},
     {"preferences.jdk_path", "External Tools", "Shipping", "JDK", "java keytool jarsigner"},
+    {"preferences.gradle_path", "External Tools", "Shipping", "Gradle", "gradle android template wrapper"},
+    {"preferences.linux_compiler", "External Tools", "Toolchains", "Linux Compiler", "linux clang gcc system compiler toolchain pinned"},
     {"preferences.adb_path", "External Tools", "Shipping", "adb", "android device emulator run device platform-tools"},
     {"preferences.steamcmd_path", "External Tools", "Shipping", "SteamCMD", "steam upload steampipe"},
     {"preferences.rcodesign_path", "External Tools", "Shipping", "rcodesign", "macos signing codesign"},
@@ -5465,6 +5491,18 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             for (const PlayerInfo& info : PlayerRuntimes::list()) players.push_back(Json{{"id", info.id}, {"engine_version", info.engineVersion}});
             return players;
         }, "The installed prebuilt player runtimes: Remove, Install from file... (install_player_runtime installs one)."));
+    // S102 R11, S103 R1: the pinned toolchains and the vendor ones, each with its state and what fixes it
+    addOrAbort(registry, uiRow("preferences.toolchains", "External Tools", "Toolchains", "Toolchains",
+        "android sdk ndk jdk gradle emsdk emscripten clang linux visual studio xcode install licence",
+        [](SettingsContext&) {
+            Json tools = Json::array();
+            for (const toolchains::Probe& p : toolchains::probeAll(toolchains::toolIds())) {
+                Json item{{"tool", p.tool}, {"status", toolchains::statusCode(p.status)}, {"pinned", p.pinned}};
+                if (!p.next.empty()) item["next"] = p.next;
+                tools.push_back(item);
+            }
+            return tools;
+        }, "The toolchains native builds need, installed with Install (the CLI: jasperengine-editor toolchains install <tool>)."));
     const char* general = "General";
     addOrAbort(registry, uiRow("preferences.editor_vsync", general, "", "Editor VSync", "vertical sync refresh",
         [](SettingsContext&) { return Json(AppSettings::getEditorVSyncEnabled()); }));
