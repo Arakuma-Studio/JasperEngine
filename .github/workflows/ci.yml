@@ -862,7 +862,9 @@ jobs:
 
   # ------------------------------------------------------------------ Web ---
   # The engine sample project for Emscripten in headless Chrome (tools/web/browser_gate.py); the queue and
-  # full runs add the core utilities and cooked texture formats gates.
+  # full runs add the core utilities and cooked texture formats gates. A push builds those two projects
+  # too, without their gates: its cache then holds what the queue compiles (cold, 3,939 of the queue's
+  # 5,914 compiles missed, 13-15 min against 1 min warm: main's runs of 2026-11-28)
   web:
     name: web
     needs: changes
@@ -877,6 +879,7 @@ jobs:
         tools/build.sh web
         tools/build.sh web-gate
       EXTRA_GATES: ${{ github.event_name == 'merge_group' || needs.changes.outputs.full == 'true' }}
+      EXTRA_BUILDS: ${{ github.event_name == 'merge_group' || github.event_name == 'push' || needs.changes.outputs.full == 'true' }}
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -891,8 +894,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: web
-          max-size: 0.3G
-          volume-max-size: 0.45G
+          max-size: 0.7G
+          volume-max-size: 0.95G
           toolchain: ${{ steps.image.outputs.tag }}
 
       - name: Web presets and option errors
@@ -907,19 +910,23 @@ jobs:
         run: tools/ci/logged.sh web-gate 'tools/build.sh web-gate'
 
       - name: Core utilities gate project (logger, Lua Timer)
-        if: env.EXTRA_GATES == 'true'
+        if: env.EXTRA_BUILDS == 'true'
         run: |
           tools/ci/logged.sh web-core-utilities-build 'WEB_PROJECT=core-utilities tools/build.sh web'
-          tools/ci/logged.sh web-core-utilities-gate 'GATE=core-utilities tools/build.sh web-gate'
+          if [[ "$EXTRA_GATES" == true ]]; then
+              tools/ci/logged.sh web-core-utilities-gate 'GATE=core-utilities tools/build.sh web-gate'
+          fi
 
       # the R19 web transcode bench in report mode: its budget is gated on the benchmark server only
       # (docs/textures.md)
       - name: Cooked texture formats gate project (Release)
-        if: env.EXTRA_GATES == 'true'
+        if: env.EXTRA_BUILDS == 'true'
         run: |
           tools/ci/logged.sh web-texture-formats-build 'BUILD_TYPE=Release WEB_PROJECT=texture-formats tools/build.sh web'
-          tools/ci/logged.sh web-texture-formats-gate \
-              "GATE=texture-formats GATE_ARGS='--query=transcode_bench=report --expect=transcode_web_budgets=report --seconds 10' tools/build.sh web-gate"
+          if [[ "$EXTRA_GATES" == true ]]; then
+              tools/ci/logged.sh web-texture-formats-gate \
+                  "GATE=texture-formats GATE_ARGS='--query=transcode_bench=report --expect=transcode_web_budgets=report --seconds 10' tools/build.sh web-gate"
+          fi
 
       - name: Cooked-texture runtime size (S14 R21, wasm Release)
         if: env.EXTRA_GATES == 'true'
@@ -941,8 +948,9 @@ jobs:
           status: ${{ job.status }}
 
   # -------------------------------------------------------------- Android ---
-  # The engine sample project's APK in the android image. PRs and pushes build arm64-v8a only (what
-  # the push's cache warms for PRs); the queue and full runs build every ABI an export ships.
+  # The engine sample project's APK in the android image. PRs build arm64-v8a only; a push, the queue and
+  # full runs build every ABI an export ships, the push so its cache holds what the queue compiles (with
+  # arm64-v8a alone, the queue missed the other ABIs' 6,306 of its 8,407 compiles: 18-24 min against 1-2 warm)
   android:
     name: android
     needs: changes
@@ -968,8 +976,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: android
-          max-size: 0.3G
-          volume-max-size: 0.4G
+          max-size: 1.0G
+          volume-max-size: 1.35G
           toolchain: ${{ steps.image.outputs.tag }}
       # Gradle's distribution and dependencies (tools/build.sh sets GRADLE_USER_HOME=build/.cache/gradle):
       # on the lane's Namespace cache volume when it has one (ccache-restore), else the Actions cache
@@ -990,7 +998,7 @@ jobs:
 
       - name: APK
         env:
-          ABIS: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ANDROID_ABIS=arm64-v8a ' || '' }}
+          ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}
         run: tools/ci/logged.sh android-build "${ABIS}tools/build.sh android"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
