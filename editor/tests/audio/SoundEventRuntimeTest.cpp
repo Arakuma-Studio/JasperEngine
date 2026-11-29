@@ -13,6 +13,9 @@
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "audio/AudioMixer.h"
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
@@ -1178,5 +1181,149 @@ TEST_F(SoundEventRuntimeTest, SceneTeardownEndsItsFreeVoices) {
     EXPECT_FALSE(handle.isValid());
     EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
 }
+
+
+// ---- S104 (docs/specs/S104-audio-listener-occlusion-reverb.md): the Audio Listener, Audio Reverb Zones, occlusion
+
+namespace {
+
+    class AudioSpatialTest : public SoundEventRuntimeTest {
+    protected:
+        Entity camera = NULL_ENTITY;
+
+        void SetUp() override {
+            SoundEventRuntimeTest::SetUp();
+            camera = at(Vector3(0, 0, 0));
+            CameraComponent component;
+            component.autoResize = false;
+            component.type = CameraType::CAMERA_PERSPECTIVE;
+            scene->addComponent<CameraComponent>(camera, component);
+            scene->setCamera(camera);
+            scene->getComponent<CameraComponent>(camera).worldTarget = Vector3(0, 0, -1);
+            scene->getComponent<CameraComponent>(camera).steadyWorldUp = Vector3(0, 1, 0);
+            writeSoundEventTone(root / "assets" / "long.wav", 3.0);
+        }
+
+        Entity at(const Vector3& position) {
+            const Entity entity = scene->createEntity();
+            Transform transform;
+            transform.position = position;
+            transform.worldPosition = position;
+            scene->addComponent<Transform>(entity, transform);
+            return entity;
+        }
+
+        Vector3 soloudListener() const {
+            const SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+            return Vector3(soloud.m3dPosition[0], soloud.m3dPosition[1], soloud.m3dPosition[2]);
+        }
+    };
+
+}
+
+// R1: an Audio Listener hears instead of the camera; without it the camera does again
+TEST_F(AudioSpatialTest, AnAudioListenerHearsInsteadOfTheCamera) {
+    const Entity player = at(Vector3(5, 0, 0));
+    scene->addComponent<AudioListenerComponent>(player, AudioListenerComponent());
+    PlayOptions options;
+    options.position = Vector3(5, 0, -3);
+    ASSERT_TRUE(Audio::play("long.wav", options).isValid());
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_TRUE(starts()[0].spatial);
+    step();
+    EXPECT_EQ(soloudListener(), Vector3(5, 0, 0));
+    AudioSystem::ListenerStatus status = AudioSystem::getListenerStatus();
+    EXPECT_TRUE(status.component);
+    EXPECT_EQ(status.entity, player);
+
+    scene->getComponent<AudioListenerComponent>(player).enabled = false;
+    step();
+    EXPECT_EQ(soloudListener(), Vector3(0, 0, 0)) << "a disabled listener: the camera hears";
+    status = AudioSystem::getListenerStatus();
+    EXPECT_FALSE(status.component);
+    EXPECT_EQ(status.entity, camera);
+}
+
+// R3: the strongest zone sets its group's Reverb by the listener's distance; leaving puts the mixer's values back
+TEST_F(AudioSpatialTest, AReverbZoneSetsItsGroupsReverbByTheListenersDistance) {
+    std::string error;
+    ASSERT_TRUE(AudioMixer::loadFromText(R"({"format": "jasperengine.mixer", "version": 1, "groups": [
+        {"id": "00000001", "name": "Master", "parent": null},
+        {"id": "5fx00001", "name": "SFX", "parent": "00000001", "effects": [{"id": "e0000001", "type": "reverb", "wet": 0}]}]})",
+                                          "m.mixer", &error)) << error;
+    ASSERT_TRUE(Audio::play("long.wav").isValid());
+    const Entity cave = at(Vector3(0, 0, -12));
+    AudioReverbZoneComponent zone;
+    zone.minDistance = 10.0f;
+    zone.maxDistance = 15.0f;
+    zone.outputGroup = "SFX";
+    zone.wet = 0.5f;
+    zone.roomSize = 0.9f;
+    scene->addComponent<AudioReverbZoneComponent>(cave, zone);
+    run(0.1);
+    float wet = -1.0f;
+    float room = -1.0f;
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/wet", wet));
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/roomSize", room));
+    EXPECT_NEAR(wet, 0.5f * (1.0f - 2.0f / 5.0f), 1e-4) << "12 units: weight 0.6";
+    EXPECT_NEAR(room, 0.9f, 1e-4);
+    const AudioSystem::ReverbZoneStatus status = AudioSystem::getReverbZoneStatus();
+    EXPECT_EQ(status.entity, cave);
+    EXPECT_NEAR(status.weight, 0.6f, 1e-4);
+    EXPECT_TRUE(status.hasReverb);
+
+    scene->getComponent<Transform>(cave).worldPosition = Vector3(0, 0, -100);
+    run(0.1);
+    EXPECT_FALSE(AudioMixer::isTargetOverridden("e0000001/wet")) << "outside every zone the mixer's value is back";
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/wet", wet));
+    EXPECT_FLOAT_EQ(wet, 0.0f);
+    EXPECT_EQ(AudioSystem::getReverbZoneStatus().entity, NULL_ENTITY);
+}
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// R4, R5: a collider between the listener and the source lowers its volume and its Low Pass cutoff; gone, they come back
+TEST_F(AudioSpatialTest, AColliderBetweenListenerAndSourceOccludesIt) {
+    AudioSource source(scene, true);
+    source.getComponent<Transform>().worldPosition = Vector3(0, 0, -10);
+    AudioSourceComponent& audio = source.getComponent<AudioSourceComponent>();
+    audio.occlusion = true;
+    audio.occlusionVolume = 0.5f;
+    audio.occlusionCutoff = 800.0f;
+    AudioSourceEffectDef lowpass;
+    lowpass.type = "lowpass";
+    lowpass.params["cutoff"] = 22000.0f;
+    audio.effects.push_back(lowpass);
+    source.loadSound("long.wav");
+    source.setLooping(true);
+    source.play();
+    step();
+    const unsigned int handle = source.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), 22000.0f, 1.0f) << "on the effect chain though open";
+
+    const Entity wall = at(Vector3(0, 0, -5));
+    RigidbodyComponent body;
+    body.type = BodyType::STATIC;
+    Collider3D box;
+    box.type = Collider3DType::BOX;
+    box.width = box.height = box.depth = 2.0f;
+    body.colliders = {box};
+    scene->addComponent<RigidbodyComponent>(wall, body);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    const AudioSourceComponent& occluded = source.getComponent<AudioSourceComponent>();
+    EXPECT_FLOAT_EQ(occluded.occlusionAmount, 1.0f);
+    EXPECT_NEAR(soloud.getVolume(handle), 0.5f, 1e-3);
+    EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), 800.0f, 1.0f);
+
+    scene->destroyEntity(wall);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    EXPECT_FLOAT_EQ(source.getComponent<AudioSourceComponent>().occlusionAmount, 0.0f);
+    EXPECT_NEAR(soloud.getVolume(handle), 1.0f, 1e-3);
+    EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), 22000.0f, 1.0f);
+}
+#endif
 
 }  // namespace SoundEventRuntimeTest_cpp

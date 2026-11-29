@@ -10506,7 +10506,40 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         propertyRow(RowPropertyType::FloatPositive, cpType, "attenuationRolloffFactor", "Rolloff", sceneProject, entities, floatSettings);
         propertyRow(RowPropertyType::FloatPositive, cpType, "dopplerFactor", "Doppler", sceneProject, entities, floatSettings);
 
+        // occlusion (S104 R4, R5, R8)
+        RowSettings occlusionSettings = compactSettings;
+        occlusionSettings.help = "A collider between the listener and this source muffles it: a ray a few times a second through the physics world.";
+        propertyRow(RowPropertyType::Bool, cpType, "occlusion", "Occlusion", sceneProject, entities, occlusionSettings);
+        bool occluding = false;
+        bool withoutLowPass = false;
+        for (Entity entity : entities) {
+            const AudioSourceComponent& audio = sceneProject->scene->getComponent<AudioSourceComponent>(entity);
+            if (!audio.occlusion) continue;
+            occluding = true;
+            const bool lowPass = std::any_of(audio.effects.begin(), audio.effects.end(),
+                                             [](const AudioSourceEffectDef& effect) { return effect.type == "lowpass" && !effect.bypass; });
+            withoutLowPass = withoutLowPass || !lowPass;
+        }
+        if (occluding) {
+            RowSettings volumeSettings = floatSettings;
+            volumeSettings.floatMin = 0.0f;
+            volumeSettings.floatMax = 1.0f;
+            volumeSettings.help = "Its volume factor when fully occluded.";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "occlusionVolume", "Occluded Volume", sceneProject, entities, volumeSettings);
+            RowSettings cutoffSettings = compactSettings;
+            cutoffSettings.format = "%.0f Hz";
+            cutoffSettings.stepSize = 10.0f;
+            cutoffSettings.help = "The cutoff its Low Pass effect falls to when fully occluded.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "occlusionCutoff", "Occluded Cutoff", sceneProject, entities, cutoffSettings);
+        }
+
         endTable();
+
+        if (occluding && withoutLowPass) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("Occlusion lowers only the volume: add an Audio Low Pass Filter (Add Component) for it to muffle.");
+        }
     }
 
     // S97 WP-B: the source's own effects (Unity's filter components, below the source)

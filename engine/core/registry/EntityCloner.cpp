@@ -55,6 +55,8 @@
 #include "component/RotationTweenComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
@@ -740,6 +742,11 @@ void prepare<AudioSourceComponent>(AudioSourceComponent& audio, Entity, CloneCon
     audio.pauseTrigger = false;
     audio.scheduledDspTime = -1.0;
     audio.mainDelayStream = 0.0;
+    audio.occlusionAmount = 0.0f;
+    audio.occlusionTarget = 0.0f;
+    audio.occlusionWait = -1.0;
+    audio.occlusionGain = 1.0f;
+    audio.occlusionLowpass = 22000.0f;
     audio.needUpdate = true;
     audio.onStart.clear();
     audio.onPause.clear();
@@ -1484,6 +1491,8 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<CanvasGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SafeAreaComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioSnapshotComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AudioListenerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AudioReverbZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteSkinComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

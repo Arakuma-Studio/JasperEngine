@@ -208,6 +208,13 @@ namespace jasperengine{
         // a further Audio Source of its parent GameObject: 1, 2, ...; 0 = not a slot (REQ-24)
         int slot = 0;
 
+        // ---- occlusion (docs/specs/S104-audio-listener-occlusion-reverb.md R4, R5): a ray from the
+        // listener blocked by a collider lowers the volume to occlusionVolume (linear) and its first
+        // Low Pass effect's cutoff to occlusionCutoff (Hz)
+        bool occlusion = false;
+        float occlusionVolume = 0.5f;
+        float occlusionCutoff = 800.0f;
+
         // setted by system
         double length = 0;
         double playingTime = 0;
@@ -266,6 +273,13 @@ namespace jasperengine{
         // the effects' filters, wrappers and timed changes while voices play through them (S97,
         // audio/SourceEffects.h); null for a source without effects
         std::shared_ptr<SourceEffectRuntime> effectRuntime;
+        // occlusion now: 0 open .. 1 blocked (smoothed toward the last ray's answer), the seconds to
+        // the next ray, and what it makes of the voices: a volume factor and its Low Pass's cutoff cap
+        float occlusionAmount = 0.0f;
+        float occlusionTarget = 0.0f;
+        double occlusionWait = -1.0;
+        float occlusionGain = 1.0f;
+        float occlusionLowpass = 22000.0f;
     };
 
 }

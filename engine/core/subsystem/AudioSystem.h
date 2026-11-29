@@ -341,6 +341,27 @@ namespace jasperengine{
 		static double getOutputLatency();
 		// the output frames from the next mix's start to DSP time `dspTime` (0 for a time passed)
 		static uint32_t getFramesUntilDspTime(double dspTime);
+
+		// ---- who hears (docs/specs/S104-audio-listener-occlusion-reverb.md, get_play_state)
+		struct ListenerStatus {
+			bool valid = false;
+			// an Audio Listener, else the camera
+			bool component = false;
+			Scene* scene = nullptr;
+			Entity entity = NULL_ENTITY;
+			Vector3 position;
+		};
+		static ListenerStatus getListenerStatus();
+		// the Audio Reverb Zone the main scene's last update heard (none: entity NULL_ENTITY)
+		struct ReverbZoneStatus {
+			Scene* scene = nullptr;
+			Entity entity = NULL_ENTITY;
+			float weight = 0.0f;
+			std::string groupId;
+			// its group has a Reverb effect for it to drive
+			bool hasReverb = false;
+		};
+		static ReverbZoneStatus getReverbZoneStatus();
 		// the frames between a voice's stamp and its first sample in the mix: one for the voice, one
 		// for each bus on its way out and the limiters' lookahead there, so it depends on the group ("": Master)
 		static unsigned int getDeterministicLatency(const std::string& groupId = "");

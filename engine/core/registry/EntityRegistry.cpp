@@ -26,6 +26,8 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
@@ -263,6 +265,9 @@ EntityRegistry::EntityRegistry() {
     registerComponent<VertexColorsComponent>(ComponentOrder::Insertion, "VertexColorsComponent");
     // docs/specs/S101-vapor.md R40: appended, so no ComponentType moves
     registerComponent<FogZoneComponent>(ComponentOrder::Insertion, "FogZoneComponent");
+    // docs/specs/S104-audio-listener-occlusion-reverb.md: appended, so no ComponentType moves
+    registerComponent<AudioListenerComponent>(ComponentOrder::Insertion, "AudioListenerComponent");
+    registerComponent<AudioReverbZoneComponent>(ComponentOrder::Insertion, "AudioReverbZoneComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

@@ -597,7 +597,7 @@ Json playInputJson(Project* project) {
 
 // What the game's audio does now (get_play_state while playing): the voices, and the mixer
 // groups that are audible (above -60 dB)
-Json playAudioJson() {
+Json playAudioJson(Project* project) {
     Json meters = Json::object();
     for (const std::string& group : AudioMixer::getGroupNames()) {
         const float db = AudioMixer::getMeterDb(group);
@@ -613,6 +613,36 @@ Json playAudioJson() {
                         {"bar", music.bar}, {"beat", music.beat}, {"bpm", music.bpm},
                         {"volume", std::round(music.volume * 1000.0f) / 1000.0f}, {"pitch", std::round(music.pitch * 1000.0f) / 1000.0f}};
     }
+    // who hears, the reverb zone, the occluded sources (S104 R9)
+    auto entityJson = [](Scene* scene, Entity entity) -> Json {
+        if (!scene || entity == NULL_ENTITY) return nullptr;
+        return {{"id", entity}, {"path", EntityPath::of(scene, entity)}};
+    };
+    const AudioSystem::ListenerStatus listener = AudioSystem::getListenerStatus();
+    if (listener.valid) {
+        out["listener"] = {{"by", listener.component ? "audio_listener" : "camera"}, {"entity", entityJson(listener.scene, listener.entity)},
+                           {"position", {std::round(listener.position.x * 1000.0f) / 1000.0f, std::round(listener.position.y * 1000.0f) / 1000.0f,
+                                         std::round(listener.position.z * 1000.0f) / 1000.0f}}};
+    }
+    const AudioSystem::ReverbZoneStatus zone = AudioSystem::getReverbZoneStatus();
+    if (zone.entity != NULL_ENTITY) {
+        out["reverb_zone"] = {{"entity", entityJson(zone.scene, zone.entity)}, {"weight", std::round(zone.weight * 1000.0f) / 1000.0f},
+                              {"group", zone.groupId.empty() ? std::string("Master") : AudioMixer::getGroupName(zone.groupId)},
+                              {"has_reverb", zone.hasReverb}};
+    }
+    Json occluded = Json::array();
+    for (SceneProject* sp : runningScenes(project)) {
+        if (!sp->scene) continue;
+        auto sources = sp->scene->getComponentArray<AudioSourceComponent>();
+        for (size_t i = 0; i < sources->size() && occluded.size() < 16; i++) {
+            const AudioSourceComponent& source = sources->getComponentFromIndex(i);
+            if (!source.occlusion || !(source.occlusionAmount > 0.0f)) continue;
+            Json item = entityJson(sp->scene, sources->getEntity(i));
+            item["amount"] = std::round(source.occlusionAmount * 1000.0f) / 1000.0f;
+            occluded.push_back(std::move(item));
+        }
+    }
+    if (!occluded.empty()) out["occluded"] = occluded;
     // the clips in memory (S97 REQ-15): what the cache holds, and the biggest five
     {
         std::vector<SoundPoolEntry> entries = SoundPool::getEntries();
@@ -792,7 +822,7 @@ Json playStateJson(McpContext& ctx) {
                                 {"stats", statsMode >= 0 && statsMode < 3 ? statsModes[statsMode] : "off"},
                                 {"commands_enabled", console::commandsEnabled()}, {"cheats_used", console::cheatsUsed()}};
     }
-    if (playId != NULL_PROJECT_SCENE && s.current.active) out["audio"] = playAudioJson();
+    if (playId != NULL_PROJECT_SCENE && s.current.active) out["audio"] = playAudioJson(project);
     // script coroutines and pending timers of the game (get_runtime_entity lists them per script)
     out["coroutines"] = ScriptScheduler::coroutineCount();
     out["timers"] = ScriptScheduler::timerCount();

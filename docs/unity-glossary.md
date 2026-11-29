@@ -461,6 +461,10 @@ through an implicit Master at 0 dB. See [mcp/guide/audio.md](mcp/guide/audio.md)
 | `AudioSource.pitch` | `pitch` (= `speed`) |
 | `AudioSource.priority`, Project Settings Real / Virtual Voices | `priority` (0..256, 128); Project Settings > Audio Max Real Voices (32) and Max Voices (256) |
 | `AudioSource.ignoreListenerPause`, `AudioListener.pause`, `AudioListener.volume` | the same names (`AudioListener.volume` = `AudioSystem.globalVolume`) |
+| Audio Listener (component) | Audio Listener (`audiolistener`): where 3D sounds are heard from; without one the main camera hears |
+| Audio Reverb Zone | Audio Reverb Zone (`audioreverbzone`): drives a mixer group's Reverb effect by the listener's distance (no presets) |
+| An occlusion plugin (Steam Audio, Resonance) | `AudioSource.occlusion`: a ray from the listener lowers the volume and the source's Low Pass cutoff |
+| `AudioSettings.dspTime`, `AudioSource.PlayScheduled`, `AudioSource.time` heard | `AudioSystem.getDspTime()`, `AudioSource:playScheduled(dspTime)`, `AudioSource:getPlaybackTime()`, `AudioSystem.getOutputLatency()` |
 | `AudioSource.spatialBlend` (2D / 3D slider) | `spatialBlend` (Inspector Spatial Blend, 0 = 2D .. 1 = 3D); every new Audio Source is a GameObject, 2D at 0; `sound3D` sets 0 or 1 |
 | A looping `AudioSource` made for one sound (`loop = true`, then `Play`) | `Audio.play(path, {loop = true})` -> `SoundHandle` (`stop()` ends it), or an Audio Source with `looping` |
 | volume fades (tweens, `DOFade`) | `sound:fadeIn(seconds)`, `fadeOut(seconds [, {pause = true}])`, `fadeTo(volume, seconds)` |

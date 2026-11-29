@@ -250,12 +250,24 @@ lowpass:setParameter("cutoff", 525, 0.9)
   `spatialBlend` 0, so it can be parented and made persistent and still plays centred. Audio Source 3D
   (`audio_source_3d`, `AudioSource(scene, true)`) has 1. `sound3D = true` sets 1 (adding a missing
   Transform), `false` sets 0. A change of `spatialBlend` is heard on the playing voices.
-- **3D**: a source with a Transform and `spatialBlend` 1 plays 3D under a camera. One listener hears every scene: the
-  main scene's camera (a perspective camera at its position; an orthographic or UI camera at the
-  centre of its view, so a sound at the centre of the screen is centred). A layer scene's sources
+- **3D**: a source with a Transform and `spatialBlend` 1 plays 3D under a listener. One listener hears every scene: an
+  enabled **Audio Listener** component (`add_component audiolistener`, Lua `go:addAudioListener()`) at its GameObject,
+  facing its -Z (the main scene's first, else the persistent scene's: put it on a third-person character so sounds turn
+  with it, not with the camera); without one the main scene's camera (a perspective camera at its position; an
+  orthographic or UI camera at the centre of its view, so a sound at the centre of the screen is centred). A layer scene's sources
   are heard where they are in its own camera's view. Doppler follows speeds in units a second,
   under perspective cameras only (2D and UI scenes move in pixels); a teleport or a camera cut has
   none. A clocked source (`enableClocked`) starts at the game time it was played.
+- **Occlusion** (a monster behind a wall): `occlusion: true` on the source casts a ray from the listener to it ten
+  times a second through the 3D and 2D physics worlds (triggers and the Ignore Raycast layer do not block). Blocked, it
+  fades in 0.15 s to `occlusionVolume` (0.5) and its first Low Pass effect's cutoff falls to `occlusionCutoff` (800 Hz):
+  give it a Low Pass effect at 22000 Hz for the muffling. `get_play_state` `audio.occluded` lists the occluded sources.
+- **Audio Reverb Zone** (a cave, a hall): `add_component audioreverbzone` on a GameObject, `minDistance` /
+  `maxDistance` round it, `outputGroup` (a mixer group by name, "" = Master) with a Reverb effect (`add_effect` type
+  `reverb`, wet 0). While the listener is within `maxDistance` the zone sets that effect's `wet` (its `wet` x the
+  fade-in weight, full within `minDistance`), `roomSize`, `damp` and `width`; leaving puts the mixer's values back. The
+  strongest zone wins. `get_play_state` `audio.reverb_zone` shows it and its weight; `has_reverb: false` means the group
+  needs a Reverb effect.
 - **Several Audio Sources on one GameObject** (an engine and a horn on a car): the first is the
   GameObject's own; `add_component AudioSource` on a GameObject that has one (Inspector: Add
   Component > Audio Source) adds a further one and returns its entity in `added[].audio_source`.

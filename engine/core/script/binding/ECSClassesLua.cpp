@@ -33,6 +33,8 @@
 #include "component/CanvasGroupComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/OnScreenControlComponents.h"
@@ -872,6 +874,23 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("revertSeconds", &AudioSnapshotComponent::revertSeconds, &AudioSnapshotComponent::revertSeconds)
         .endClass();
 
+    // Unity's Audio Listener and Audio Reverb Zone (docs/specs/S104-audio-listener-occlusion-reverb.md R10)
+    luabridge::getGlobalNamespace(L)
+        .beginClass<AudioListenerComponent>("AudioListenerComponent")
+        .addProperty("enabled", &AudioListenerComponent::enabled, &AudioListenerComponent::enabled)
+        .endClass();
+    luabridge::getGlobalNamespace(L)
+        .beginClass<AudioReverbZoneComponent>("AudioReverbZoneComponent")
+        .addProperty("enabled", &AudioReverbZoneComponent::enabled, &AudioReverbZoneComponent::enabled)
+        .addProperty("minDistance", &AudioReverbZoneComponent::minDistance, &AudioReverbZoneComponent::minDistance)
+        .addProperty("maxDistance", &AudioReverbZoneComponent::maxDistance, &AudioReverbZoneComponent::maxDistance)
+        .addProperty("outputGroup", &AudioReverbZoneComponent::outputGroup, &AudioReverbZoneComponent::outputGroup)
+        .addProperty("wet", &AudioReverbZoneComponent::wet, &AudioReverbZoneComponent::wet)
+        .addProperty("roomSize", &AudioReverbZoneComponent::roomSize, &AudioReverbZoneComponent::roomSize)
+        .addProperty("damp", &AudioReverbZoneComponent::damp, &AudioReverbZoneComponent::damp)
+        .addProperty("width", &AudioReverbZoneComponent::width, &AudioReverbZoneComponent::width)
+        .endClass();
+
     luabridge::getGlobalNamespace(L)
         .beginClass<RectTransformComponent>("RectTransformComponent")
         .addProperty("width", &RectTransformComponent::width, &setTrackedMember<&RectTransformComponent::width>)
@@ -1299,6 +1318,11 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("ignoreListenerPause", &AudioSourceComponent::ignoreListenerPause, &AudioSourceComponent::ignoreListenerPause)
         .addProperty("spatialBlend", &AudioSourceComponent::spatialBlend, &setTrackedMember<&AudioSourceComponent::spatialBlend>)
         .addProperty("slot", &AudioSourceComponent::slot)
+        // S104: occlusion, and how occluded it is now (0 open .. 1 blocked)
+        .addProperty("occlusion", &AudioSourceComponent::occlusion, &AudioSourceComponent::occlusion)
+        .addProperty("occlusionVolume", &AudioSourceComponent::occlusionVolume, &AudioSourceComponent::occlusionVolume)
+        .addProperty("occlusionCutoff", &AudioSourceComponent::occlusionCutoff, &AudioSourceComponent::occlusionCutoff)
+        .addProperty("occlusionAmount", &AudioSourceComponent::occlusionAmount)
         .endClass();
 
     // the raw fields of a Video Player (VideoPlayer's setters clamp; entity fields are entity numbers here)

@@ -1449,7 +1449,12 @@ Audio.stopAll("SFX")
 ```
 
 `AudioListener` (static, Unity's): `pause` (rw: every source but the `ignoreListenerPause` ones
-holds; a pause menu), `volume` (rw, 0..1, everything).
+holds; a pause menu), `volume` (rw, 0..1, everything). Where sounds are heard from is a component:
+`go:addAudioListener()` / `getAudioListener()` / `removeAudioListener()` (an `AudioListenerComponent`, `enabled`);
+without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZone()` / `removeAudioReverbZone()`
+(an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
+`width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
+0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an

@@ -135,6 +135,8 @@ ComponentAddDialog::ComponentAddDialog() {
         }},
         {"Audio", ICON_FA_VOLUME_HIGH, {
             {ComponentType::AudioSourceComponent, "Plays an audio clip"},
+            {ComponentType::AudioListenerComponent, "Where 3D sounds are heard from, instead of the main camera"},
+            {ComponentType::AudioReverbZoneComponent, "A sphere that sets a mixer group's Reverb while the listener is inside it"},
             {ComponentType::AudioSnapshotComponent, "On an Animation's action: moves the mixer to a snapshot while the action plays"},
         }},
         {"Video", ICON_FA_FILM, {
