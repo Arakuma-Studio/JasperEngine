@@ -127,7 +127,9 @@ TEST(UiLayoutAudit, TextCutByItsBoxIsFound) {
     const auto found = ui.frame([] {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::PushClipRect(at, ImVec2(at.x + 60.0f, at.y + 100.0f), true);
-        ImGui::TextUnformatted("A column too narrow for its text");
+        // (wide letters: a cut that falls in the gap between two words leaves no glyph across the
+        // edge, which the audit cannot see; its header says so)
+        ImGui::TextUnformatted("WWWWWWWWWWWWWWWWWWWWWWWW");
         ImGui::PopClipRect();
     });
     const auto clipped = ofKind(found, "clipped");

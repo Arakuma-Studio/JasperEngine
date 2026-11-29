@@ -13,6 +13,10 @@
 // [x0, y0, x1, y1]}]}, in pixels of the editor window, whenever they change: a UI sweep opens each
 // surface at several UI scales and window sizes and reads what is wrong where. Without the variable
 // every call returns at once (one getenv, cached).
+//
+// What it cannot see: a text cut where its box's edge falls between two words (no glyph crosses the
+// edge), and text ImGui cuts on the CPU to a frame (input fields, a button's clipped label: those the
+// label check covers).
 
 #include <string>
 #include <vector>
