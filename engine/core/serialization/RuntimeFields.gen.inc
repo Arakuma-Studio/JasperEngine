@@ -575,8 +575,6 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, stochasticBlendSharpness, 0x10c45665u, Float),
     JE_RF(Material, stochasticContrast, 0xa7711879u, Float),
     JE_RF(Material, stochasticRotation, 0xdc69f011u, Float),
-    JE_RF(Material, uvScale, 0x2fe123b5u, Vector2),
-    JE_RF(Material, uvOffset, 0xb728865eu, Vector2),
     JE_RF(Material, lighting, 0x073f1742u, Enum),
     JE_RF(Material, baseColorTexCoord, 0x4b88bcc8u, Int),
     JE_RF(Material, metallicRoughnessTexCoord, 0x3821e01du, Int),
