@@ -30,7 +30,7 @@ namespace jasperengine::editor {
         const char* typeName() const override { return "PrefabPlacementCmd"; }
         std::vector<Touched> touchedPaths(bool undo) const override;
         // why the last execute or undo failed ("" when it did not)
-        const std::string& failure() const { return lastFailure; }
+        std::string failure() const override { return lastFailure; }
 
     private:
         Project* project;
