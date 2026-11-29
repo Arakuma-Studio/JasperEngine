@@ -124,7 +124,9 @@ namespace {
         const std::string json = info.toJson();
         EXPECT_TRUE(zip.add("enginelib-info.json", json.data(), json.size(), false, error)) << error;
         EXPECT_TRUE(zip.add("lib/libjasperengine.a", library.data(), library.size(), false, error)) << error;
-        if (!extraName.empty()) EXPECT_TRUE(zip.add(extraName, extra.data(), extra.size(), false, error)) << error;
+        if (!extraName.empty()) {
+            EXPECT_TRUE(zip.add(extraName, extra.data(), extra.size(), false, error)) << error;
+        }
         EXPECT_TRUE(zip.finish(error)) << error;
         return path;
     }
