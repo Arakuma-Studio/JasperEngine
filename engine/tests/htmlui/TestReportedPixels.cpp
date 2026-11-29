@@ -190,8 +190,9 @@ TEST_F(ReportedPixelsTest, BlurInsideScaledAncestors){
     EXPECT_GT(blurred.width(), plain.width()) << "and spread wider than the sharp one";
 }
 
-// #67: 128 px text with an outline and a glow, shrinking (scale 1 -> 0.85) and fading out: no
-// frame draws more of its colour than the first (a box smeared over the glyphs would)
+// #67: 128 px text with an outline and a glow, shrinking (scale 1 -> 0.85) and fading out: every
+// frame draws the glyphs smaller and fainter, never a box over them (the gap the letter spacing
+// leaves between I and L stays the background)
 TEST_F(ReportedPixelsTest, LargeEffectTextShrinksAndFades){
     JASPER_REQUIRE_GPU();
     ReportedPinnedClock clock(0.0);
@@ -201,41 +202,33 @@ TEST_F(ReportedPixelsTest, LargeEffectTextShrinksAndFades){
          " letter-spacing: 120px; font-effect: outline(8px #ff0000), glow(3px 22px #ff0000); animation: out 1s linear forwards; }\n",
          "<div id=\"title\">IL</div>");
     const PixelRect region{0, 0, 1280, 720};
-    auto redPixels = [&](const Screen& screen){
-        size_t count = 0;
-        for (int y = region.y0; y < region.y1; y++){
-            for (int x = region.x0; x < region.x1; x++){
-                const uint8_t* p = screen.at(x, y);
-                if (p[0] > goldenBackground + 60 && p[0] > p[1] + 40)
-                    count++;
-            }
-        }
-        return count;
-    };
     Screen screen;
     ASSERT_TRUE(capture(screen, 3));
     const auto keep = [&](double t){
-        const std::string path = getOutputDirectory() + "/reported-effect-fade-" + std::to_string(int(t * 100)) + ".png";
         std::filesystem::create_directories(getOutputDirectory());
+        const std::string path = getOutputDirectory() + "/reported-effect-fade-" + std::to_string(int(t * 100)) + ".png";
         writePng(path, screen.rgba, screen.width, screen.height);
         return path;
     };
     keep(0.0);
-    const size_t first = redPixels(screen);
-    ASSERT_GT(first, 2000u) << "the outlined, glowing glyphs are drawn";
-    const InkBox glyphs = screen.inkOnBackground(region, 60);
-    size_t previous = first;
+    const InkBox first = screen.inkOnBackground(region, 40);
+    ASSERT_GT(first.count, 2000u) << "the outlined, glowing glyphs are drawn";
+    ASSERT_GT(first.width(), 150);
+    size_t previous = first.count;
     for (double t : {0.1, 0.25, 0.4, 0.55, 0.7, 0.85}){
         HtmlUIClock::setFixedTime(t);
         ASSERT_TRUE(capture(screen, 2));
-        const size_t now = redPixels(screen);
         const std::string kept = keep(t);
-        EXPECT_LE(now, previous + previous / 20) << kept << ": at " << t << " s the coloured area grows (" << previous << " -> " << now << ")";
-        const InkBox ink = screen.inkOnBackground(region, 60);
-        EXPECT_TRUE(ink.empty() || (ink.x0 >= glyphs.x0 - 2 && ink.x1 <= glyphs.x1 + 2 && ink.y0 >= glyphs.y0 - 2 && ink.y1 <= glyphs.y1 + 2))
-            << "at " << t << " s the ink [" << ink.x0 << "," << ink.y0 << " - " << ink.x1 << "," << ink.y1 << "] leaves the first frame's ["
-            << glyphs.x0 << "," << glyphs.y0 << " - " << glyphs.x1 << "," << glyphs.y1 << "]";
-        previous = now;
+        const InkBox ink = screen.inkOnBackground(region, 40);
+        EXPECT_LE(ink.count, previous + previous / 50) << kept << ": at " << t << " s more is drawn (" << previous << " -> " << ink.count << ")";
+        EXPECT_LE(ink.width(), first.width() + 2) << kept;
+        EXPECT_LE(ink.height(), first.height() + 2) << kept;
+        if (!ink.empty()){
+            const int x = int(ink.centerX()), y = (ink.y0 + ink.y1) / 2;
+            EXPECT_LE(channelDelta(screen.at(x, y), goldenBackground, goldenBackground, goldenBackground), 30)
+                << kept << ": the gap between the letters at (" << x << ", " << y << ") is filled";
+        }
+        previous = ink.count;
     }
 }
 

@@ -409,9 +409,13 @@ namespace {
 }
 
 TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
-    SceneProject* hud = project->getScene(project->createNewScene("Hud", SceneType::SCENE_UI));
+    // no unsaved-changes question: the new scene is made at once
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
     ASSERT_NE(hud, nullptr);
     ASSERT_NE(hud->scene, nullptr);
+    ASSERT_EQ(hud->name, "Hud");
     UIDocumentSystem* documents = hud->scene->getSystem<UIDocumentSystem>().get();
     ASSERT_EQ(project->getCanvasWidth(), 1280u);
     ASSERT_EQ(project->getCanvasHeight(), 720u);
