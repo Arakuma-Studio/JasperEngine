@@ -267,6 +267,17 @@ class Ids(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pe.archive_id(self.args(platform="android", abi="mips"))
 
+    def test_xcode_library_paths_name_their_sdk(self):
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "iphoneos"}), "-iphoneos")
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "/Applications/Xcode.app/x/iPhoneSimulator26.1.sdk"}), "-iphonesimulator")
+        self.assertEqual(pe.effective_platform_name({"osxSysroot": "/x/MacOSX.sdk"}), "")
+        self.assertEqual(pe.effective_platform_name({}), "")
+        with tempfile.TemporaryDirectory() as temp:
+            tree = make_tree(Path(temp), "ios", {"jasperengine": b""}, build={"osxSysroot": "iphoneos"})
+            listed = tree / "enginelib/libraries-Release.txt"
+            listed.write_text("jasperengine\t/t/Release${EFFECTIVE_PLATFORM_NAME}/libjasperengine.a\n", encoding="utf-8")
+            self.assertEqual(pe.read_manifest(tree)["libraries"], [("jasperengine", Path("/t/Release-iphoneos/libjasperengine.a"))])
+
     def test_toolchain_records(self):
         windows = pe.toolchain_record("windows", {"compilerVersion": "19.44.35211.0", "msvcToolset": "143"}, "")
         self.assertEqual((windows["kind"], windows["linkerMin"], windows["toolset"]), ("msvc", "14.44", "143"))
