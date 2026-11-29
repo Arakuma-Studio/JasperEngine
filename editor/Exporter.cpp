@@ -7952,6 +7952,10 @@ const char* editor::Exporter::openEngineLicensePath() {
     return "licenses/OpenEngine-LICENSE.txt";
 }
 
+const char* editor::Exporter::dynamicLightingLicensePath() {
+    return "licenses/dynamiclighting-LICENSE.txt";
+}
+
 namespace {
 
     // the notice at `relative` (under the export's root) when `ship`, copied from `source`;
@@ -8017,11 +8021,17 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The OpenEngine notice: " + error);
         return false;
     }
+    // every game links the light effects and presets (core/lighting), adapted from Dynamic
+    // Lighting (NOTICE.md, S104 R88)
+    if (!writeNotice(true, config.targetDir, dynamicLightingLicensePath(), engineSourceDir() / "core" / "lighting" / "LICENSE.dynamiclighting.txt", error)) {
+        setError("The Dynamic Lighting notice: " + error);
+        return false;
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
                                  "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
