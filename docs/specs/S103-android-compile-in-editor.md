@@ -635,3 +635,12 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
+- **(f) GameActivity and Swappy in the shared tree** (R4). With no engine library archive (`--engine-library local`, or a fallback),
+  the editor takes their static libraries from the two AARs the template pins, downloaded once from Google's Maven with
+  their sha256 compiled in (`editor/export/AndroidNativeBuild.cpp`), and writes the CMake packages their prefab folders
+  describe. R4 names only the archive, which a local build does not have.
+- **(g) One Android compile tree per NDK revision and `minSdk`, with a build folder per ABI** (R3). The generated sources
+  and the engine copy are the same for every ABI, so they are kept once; each `build-android-<abi>` folder is that ABI's
+  tree, and a change of ABI, NDK or `minSdk` starts its folder again.
+- **(h) The fast route's content sits at the assets root** (R6), where a Gradle-built game's library reads it, not under
+  `assets/game` as the prebuilt player's. The payload validator finds it in either place.
