@@ -1084,7 +1084,6 @@ std::vector<NPM::Plugin> NPM::scanPlugins(const fs::path& projectPath, std::vect
 }
 
 NPM::Effective NPM::compute(const Project& project) {
-    const fs::path projectPath = project.getProjectPath();
     ProjectInput input;
     input.android = project.getAndroidProjectSettings();
     input.ios = project.getIOSProjectSettings();
@@ -1092,8 +1091,13 @@ NPM::Effective NPM::compute(const Project& project) {
     input.web = project.getWebProjectSettings();
     input.privacy = project.getApplePrivacy();
     input.values = project.getNativePluginValues();
+    return compute(project.getProjectPath(), std::move(input));
+}
+
+NPM::Effective NPM::compute(const fs::path& projectPath, ProjectInput input) {
     const NativePlugins::Scan scan = NativePlugins::scan(projectPath);
     auto flatAndroid = scan.files.find("android");
+    input.androidConfigFiles.clear();
     if (flatAndroid != scan.files.end()) input.androidConfigFiles = androidConfigFiles(flatAndroid->second);
     std::vector<std::string> warnings;
     Effective e = merge(input, scanPlugins(projectPath, &warnings));

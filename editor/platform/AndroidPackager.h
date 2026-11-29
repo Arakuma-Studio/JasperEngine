@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,6 +53,16 @@ namespace jasperengine::editor::platform {
         std::string keyPassword;               // else JASPER_ANDROID_KEY_PASS, else the keystore's
         // a bundle's bundletool jar; empty: the pinned one, downloaded once (AndroidTools::bundletoolJar)
         std::filesystem::path bundletool;
+        // where the content goes below assets/: the prebuilt player reads assets/game; an Android
+        // Compile build's library reads the assets root, as the Gradle-built game does ("")
+        std::string contentFolder = "game";
+        // per ABI, the native libraries packaged instead of the runtime's lib/<abi>/ (an Android
+        // Compile build's, docs/specs/S103-android-compile-in-editor.md R6); an ABI not listed
+        // takes the runtime's
+        std::map<std::string, std::vector<std::filesystem::path>> nativeLibraries;
+        // a bundle's BUNDLE-METADATA files: path below BUNDLE-METADATA/ -> the file (native debug
+        // metadata, S103 R5)
+        std::map<std::string, std::filesystem::path> bundleMetadata;
     };
 
     // Android's asset filter (androidResources.ignoreAssetsPattern of the Gradle template): its

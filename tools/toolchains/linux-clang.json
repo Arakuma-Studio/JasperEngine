@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "about": "The pinned Linux Clang toolchain and glibc 2.35 sysroot (docs/specs/S102-prebuilt-engine-library.md R18). tools/toolchains/build_linux_toolchain.sh builds the two archives and the toolchain release publishes them; the editor installs them into one directory, <toolchains>/<name>/, and compiles in these sha256 values (tools/toolchains/gen_toolchain_hashes.py). Empty sha256 values: not published yet, so the editor offers no install.",
+  "llvm_version": "23.1.6",
+  "revision": "r1",
+  "release_tag": "toolchain-linux-x64-clang-23.1.6-r1",
+  "assets": {
+    "toolchain": {"name": "linux-x64-clang-23.1.6-r1.tar.zst", "sha256": "", "size": 0},
+    "sysroot": {"name": "linux-x64-sysroot-glibc2.35-r1.tar.zst", "sha256": "", "size": 0}
+  }
+}

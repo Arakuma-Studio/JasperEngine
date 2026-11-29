@@ -169,6 +169,9 @@ namespace jasperengine::editor::NativePluginMerge {
     // plugins/native and the project's settings; also checks Android class names across folders
     // and the Gradle plugin config files. Main thread or a copy of the project.
     Effective compute(const Project& project);
+    // The same from a project folder and its project-wide settings (the flat android/ folder's
+    // config files are found here, whatever `project` says)
+    Effective compute(const fs::path& projectPath, ProjectInput project);
 
     // The Gradle module of a plugin folder: "np-<name>" (R22)
     std::string androidModuleName(const std::string& plugin);

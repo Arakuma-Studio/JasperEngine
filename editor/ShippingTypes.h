@@ -20,6 +20,10 @@ namespace jasperengine::editor {
     // the default), one APK per selected ABI, or one universal APK of every selected ABI (an
     // explicit choice: it carries every ABI's engine library)
     enum class AndroidFormat { Apk, Aab, ApkPerAbi };
+    // how an Android Compile build packages (docs/specs/S103-android-compile-in-editor.md R2): the
+    // player template repacked with the editor-built native libraries, or a project template that
+    // Gradle builds once per Android dependency set and every build then repacks
+    enum class AndroidRoute { None, Repack, Template };
 
     // "windows" "linux" "macos" "android" "ios" "web"
     const char* buildPlatformName(BuildPlatform platform);
@@ -33,6 +37,8 @@ namespace jasperengine::editor {
     // "aab" "apk-per-abi" "apk" (the universal APK)
     const char* androidFormatName(AndroidFormat format);
     bool parseAndroidFormat(const std::string& name, AndroidFormat& out);
+    // "repack" "template" ("" for None)
+    const char* androidRouteName(AndroidRoute route);
 
     // the backends a platform's players exist for (R11), the first its default; names are the
     // runtime ids' (glcore gles3 vulkan d3d11 metal)

@@ -10,6 +10,7 @@
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"
 #include "publish/Publishing.h"
+#include "toolchains/Toolchains.h"
 #include "imgui.h"
 
 #include <atomic>
@@ -156,6 +157,10 @@ namespace jasperengine::editor {
         std::string m_playerRuntimeId;
         std::string m_playerRuntimeError;
         std::vector<std::string> m_androidMissing;    // the SDK tools a prebuilt Android build lacks
+        // an Android Compile build's managed tools (S103 R14: the checklist, Installed or Install)
+        std::vector<toolchains::Probe> m_androidToolProbes;
+        // Install in that checklist: Preferences > External Tools installs them (licences, progress)
+        bool m_externalToolsRequested = false;
         std::string m_iosXcodeMissing;                // why this computer cannot build the Xcode project
         // the installed Android runtime's native libraries per selected ABI (the package sizes shown)
         std::vector<std::pair<std::string, uint64_t>> m_androidLibrarySizes;
@@ -302,6 +307,7 @@ namespace jasperengine::editor {
         bool isExporting() const { return m_exporter.isRunning(); }
         // Player Settings... closes Build Settings and asks for Project Settings.
         bool consumePlayerSettingsRequest();
+        bool consumeExternalToolsRequest();
     };
 
 }

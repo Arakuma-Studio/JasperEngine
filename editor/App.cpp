@@ -3280,6 +3280,7 @@ void editor::App::show(){
     dataSafetyDialogs.show(project);
     exportWindow.show();
     if (exportWindow.consumePlayerSettingsRequest()) projectSettingsWindow.open(&project, "Player");
+    if (exportWindow.consumeExternalToolsRequest()) editorSettingsWindow.open(&project, "External Tools");
     if (inspectorWindow->consumeTagsAndLayersRequest()) projectSettingsWindow.open(&project, "Tags and Layers");
     if (inspectorWindow->consumeShaderGlobalsRequest()) projectSettingsWindow.open(&project, "Graphics");
     editorSettingsWindow.show();

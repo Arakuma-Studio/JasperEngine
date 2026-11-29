@@ -1333,8 +1333,9 @@ void editor::Exporter::runExport() {
         }
     }
 
-    // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1)
-    if (project && config.mode == ExportMode::Player) {
+    // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
+    // Compile build comes back here for its generation steps (runAndroidCompile)
+    if (project && config.mode == ExportMode::Player && !androidCompile) {
         if (config.method == BuildMethod::Auto) {
             BuildMethod saved = BuildMethod::Auto;
             if (parseBuildMethod(project->getBuildMethod(), saved)) config.method = saved;
@@ -1466,6 +1467,12 @@ void editor::Exporter::runExport() {
         if (!collectSourceResourcePack()) return;
     }
 
+    if (buildMode && androidCompile) {
+        // S103 R3: the native library per ABI; runAndroidCompile packages it
+        if (isCancelled()) { setError("Build cancelled"); return; }
+        buildAndroidLibraries();
+        return;
+    }
     if (buildMode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
         if (!configureBuild()) return;
@@ -1640,6 +1647,7 @@ fs::path editor::Exporter::buildCacheDirFor(Project* project, ExportMode mode) {
 }
 
 fs::path editor::Exporter::getBuildCacheDir() const {
+    if (androidCompile) return project->getProjectInternalPath() / "export" / "android";
     return project->getProjectInternalPath() / "export" / (config.mode == ExportMode::Desktop ? "desktop" : "web");
 }
 
@@ -1673,7 +1681,12 @@ fs::path editor::Exporter::getSharedBuildCacheDir() const {
     // scenes, scripts, shaders) only recompiles its own units in a tree it shares. Another
     // editor's engine sources are synced into the tree like an update's (copyEngine), and Ninja
     // recompiles what changed.
-    std::string key = std::string(config.mode == ExportMode::Desktop ? "desktop" : "web")
+    // an Android tree (S103 R3) is the NDK's: one source tree whose build-android-<abi> folders
+    // are the trees of each ABI, so its key names the NDK revision and minSdk, not a kit
+    const std::string treeKind = androidCompile
+        ? "android\nndk " + androidNdkRevision() + "\nminSdk " + std::to_string(settings->getAndroidProjectSettings().minSdk)
+        : std::string(config.mode == ExportMode::Desktop ? "desktop" : "web");
+    std::string key = treeKind
         + "\n" + getEffectiveGenerator() + "\n" + config.cmakeCCompiler + "\n" + config.cmakeCxxCompiler
         + "\n" + config.emsdkPath + "\n" + config.buildType + "\n" + config.graphicBackend
         + "\n" + (config.developmentBuild ? "development" : "release") + "\n" + extraCMakeArgs

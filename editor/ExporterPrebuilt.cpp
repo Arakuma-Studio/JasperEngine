@@ -196,6 +196,12 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
     // (e) forced
     if (cfg.method == BuildMethod::Compile) choice.reasons.push_back("Compile chosen in Build Settings");
     choice.method = choice.reasons.empty() ? BuildMethod::Prebuilt : BuildMethod::Compile;
+    // S103 R2: an Android Compile build is made in the editor, on the template route when any
+    // reason needs Gradle, else on the fast route (the native library, then the player template)
+    if (cfg.platform == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
+        choice.androidTemplateReasons = native.androidTemplateReasons;
+        choice.androidRoute = choice.androidTemplateReasons.empty() ? AndroidRoute::Repack : AndroidRoute::Template;
+    }
     return choice;
 }
 
@@ -307,13 +313,17 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
 
+    // S103: Android native code is compiled in the editor, whatever needs it
+    if (choice.method == BuildMethod::Compile && config.platform == BuildPlatform::Android) {
+        runAndroidCompile(choice);
+        return;
+    }
     if (choice.method == BuildMethod::Compile) {
         const bool hostDesktop = config.platform == hostBuildPlatform();
         if (!hostDesktop && config.platform != BuildPlatform::Web) {
             setError(std::string("needs to compile native code (") + choice.reasons.front() + "): a " + buildPlatformName(config.platform) +
                      " build with native code is made from the source project (File > Build Settings > Export source, then " +
-                     (config.platform == BuildPlatform::Android ? "Android Studio"
-                      : config.platform == BuildPlatform::IOS ? "Xcode"
+                     (config.platform == BuildPlatform::IOS ? "Xcode"
                       // Objective-C and Swift plugins build in the Xcode project
                       : config.platform == BuildPlatform::MacOS ? "Xcode on a Mac" : "CMake") + ")");
             return;
@@ -1228,6 +1238,13 @@ bool editor::Exporter::finalizeAndroid() {
     package.keystoreAlias = android.keystoreAlias;
     package.keystorePassword = config.keystorePassword;
     package.keyPassword = config.keyPassword;
+    // an Android Compile build (S103 R6): the player template with the editor-built libraries,
+    // the content at the assets root its library reads, a release bundle's debug metadata
+    if (!androidLibraries.empty()) {
+        package.nativeLibraries = androidLibraries;
+        package.contentFolder.clear();
+        package.bundleMetadata = androidDebugMetadata;
+    }
     // an App Bundle (Google Play serves each device its ABI), one APK per selected ABI, or the
     // universal APK of every selected ABI (Project Settings > Android > Package Format)
     std::vector<std::vector<std::string>> packages;

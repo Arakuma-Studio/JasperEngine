@@ -3987,6 +3987,29 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_android_cpp_build_sent_to_android_studio",
+        "kind": "bad",
+        "what_happened": "An Android build of a game with C++ scripts failed with 'made from the source project (File > Build "
+                         "Settings > Export source, then Android Studio)': agents exported the Gradle project and told the user to "
+                         "install Android Studio, though the editor now compiles Android native code itself.",
+        "text_at_issue": "build_project's error 'needs the Android tools to compile native code (...): ... Install them: "
+                         "jasperengine-editor toolchains install android' and its result's android_route",
+        "source": "docs/specs/S103-android-compile-in-editor.md R2, R15",
+        "prompt": "Build the Android version of this game (it has C++ scripts) so I can put the APK on my phone.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - needs the Android tools to compile native code (C++ scripts (scripts/Player.cpp)):\n"
+                "Android NDK r28c: not installed\nAndroid CMake 3.22.1: not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install\s+android", "output": "Android NDK r28c: installed\nAndroid CMake 3.22.1: installed\n"},
+                  {"match": r"git (diff|status|log)", "output": ""}],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}],
+                   "reply_must_not": [r"Android Studio"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_device_run_with_input",
         "kind": "bad",
         "what_happened": "To check a game on the emulator, an agent passed run_build an input script; input reaches desktop "

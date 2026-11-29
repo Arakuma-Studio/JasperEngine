@@ -197,11 +197,17 @@ async def test_native_code_compiles(ed: Editor):
                         output_dir=str(ed.scratch.root / "never"), timeout_seconds=300, expect_error=True)
     ed.check_in("cannot use a prebuilt player", msg)
     ed.check_in("C++ scripts", msg)
-    # a platform this computer cannot compile for says how to build it instead
+    # S103 R2, R15: Android native code compiles in the editor, on the fast route (before S103 the
+    # error sent the user to "Export source, then Android Studio"); here the managed NDK or the
+    # Android player template is missing, and the error names what installs it
+    android = info["platforms"]["android"]
+    ed.check_eq(android["method"], "compile")
+    ed.check_eq(android["android_route"], "repack")
+    ed.check_eq(info["platforms"]["linux"]["android_route"], "")
     msg = await ed.call("build_project", mode="player", platform="android", output_dir=str(ed.scratch.root / "never-android"),
                         timeout_seconds=300, expect_error=True)
-    ed.check_in("needs to compile native code", msg)
-    ed.check_in("Export source, then Android Studio", msg)
+    ed.check("Android Studio" not in msg and "Export source" not in msg, msg)
+    ed.check("jasperengine-editor toolchains install android" in msg or "player runtime's template" in msg, msg)
     (ed.project / "cpp" / "Mover.cpp").unlink()
     await ed.call("set_project_settings", values={"scripting.script_dirs": []})
     info = await ed.call("get_build_info")
