@@ -5304,6 +5304,18 @@
 		4A534E47ED31052A23DA080A /* AtmosphereDiagnostics.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */; };
 		4A534E4796FECB78FCB95090 /* FogProfile.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47030CA5E224EF3132 /* FogProfile.h */; };
 		4A534E47B6BCB09A641FD115 /* FogResolve.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4731DF58B5F2623C02 /* FogResolve.h */; };
+		4A534E5322C00A34240EEAC8 /* LevelLayout.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9F4A35D3936ADAA /* LevelLayout.cpp */; };
+		4A534E53DE88B96579A4C7DC /* LevelQueries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A823695C3CDBE54A /* LevelQueries.cpp */; };
+		4A534E53595ECCF484D94701 /* LevelWorld.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F1F5B94E4908DE93 /* LevelWorld.cpp */; };
+		4A534E53919FCC45547619CD /* WorldLevel.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */; };
+		4A534E53B8786F18B535C6D8 /* LevelClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532E68D926691DD156 /* LevelClassesLua.cpp */; };
+		4A534E535703C916A113D6F5 /* LevelWorldSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */; };
+		4A534E53C9A7DD2F86B9A947 /* LevelLayout.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9F4A35D3936ADAA /* LevelLayout.cpp */; };
+		4A534E536D9166EF2AED7569 /* LevelQueries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A823695C3CDBE54A /* LevelQueries.cpp */; };
+		4A534E53DB64611C6A3A0496 /* LevelWorld.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F1F5B94E4908DE93 /* LevelWorld.cpp */; };
+		4A534E536BA9F6548D15E601 /* WorldLevel.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */; };
+		4A534E53A75621BFA34FF845 /* LevelClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532E68D926691DD156 /* LevelClassesLua.cpp */; };
+		4A534E532A3643BD832CA765 /* LevelWorldSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10123,6 +10135,12 @@
 		4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AtmosphereDiagnostics.h; sourceTree = "<group>"; };
 		4A534E47030CA5E224EF3132 /* FogProfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogProfile.h; sourceTree = "<group>"; };
 		4A534E4731DF58B5F2623C02 /* FogResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogResolve.h; sourceTree = "<group>"; };
+		4A534E53F9F4A35D3936ADAA /* LevelLayout.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelLayout.cpp; sourceTree = "<group>"; };
+		4A534E53A823695C3CDBE54A /* LevelQueries.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelQueries.cpp; sourceTree = "<group>"; };
+		4A534E53F1F5B94E4908DE93 /* LevelWorld.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelWorld.cpp; sourceTree = "<group>"; };
+		4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = WorldLevel.cpp; sourceTree = "<group>"; };
+		4A534E532E68D926691DD156 /* LevelClassesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelClassesLua.cpp; sourceTree = "<group>"; };
+		4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelWorldSystem.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10717,6 +10735,7 @@
 				4A534E47ED1050B5CDC423D4 /* SceneConstructors.h */,
 				4A534E477E17544764F57217 /* DataAssetClassesLua.cpp */,
 				4A534E4782E9DA5FD47037A4 /* FogClassesLua.cpp */,
+				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -12414,6 +12433,7 @@
 				4A534E475737E19B07B9FC33 /* save */,
 				4A534E47651ABB7603E16A3A /* localization */,
 				4A534E53BCC7F910D7911F7F /* dialogue */,
+				4A534E5385156F3FC4B3C137 /* level */,
 			);
 			path = core;
 			sourceTree = "<group>";
@@ -12925,6 +12945,7 @@
 				4A534E47961351BF5630DC7C /* DialogueRunner.h */,
 				4A534E475EE51C3B38637EFB /* SimulationCulling.h */,
 				4A534E53CB8B28243C275A9E /* DialogueRunner.cpp */,
+				4A534E5365D17AA7565D24C2 /* level */,
 			);
 			path = object;
 			sourceTree = "<group>";
@@ -13157,6 +13178,7 @@
 				4A534E47E0D5D6B1D8260B79 /* RenderSystemLightProfiles.cpp */,
 				4A534E4730038C346CB914ED /* UIDocumentSystemStyle.cpp */,
 				4A534E47BDD7A4206548595D /* UIDocumentSystemWorld.cpp */,
+				4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -16840,6 +16862,24 @@
 				4A534E53E74DB844AF1D67EC /* DialogueVariables.cpp */,
 			);
 			path = dialogue;
+			sourceTree = "<group>";
+		};
+		4A534E5385156F3FC4B3C137 /* level */ = {
+			isa = PBXGroup;
+			children = (
+				4A534E53F9F4A35D3936ADAA /* LevelLayout.cpp */,
+				4A534E53A823695C3CDBE54A /* LevelQueries.cpp */,
+			);
+			path = level;
+			sourceTree = "<group>";
+		};
+		4A534E5365D17AA7565D24C2 /* level */ = {
+			isa = PBXGroup;
+			children = (
+				4A534E53F1F5B94E4908DE93 /* LevelWorld.cpp */,
+				4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */,
+			);
+			path = level;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -20679,6 +20719,12 @@
 				4A534E475CE1EF5E649C6D61 /* FogProfile.cpp in Sources */,
 				4A534E47176988312B02A9AE /* FogResolve.cpp in Sources */,
 				4A534E476493011846FA09E3 /* FogClassesLua.cpp in Sources */,
+				4A534E53C9A7DD2F86B9A947 /* LevelLayout.cpp in Sources */,
+				4A534E536D9166EF2AED7569 /* LevelQueries.cpp in Sources */,
+				4A534E53DB64611C6A3A0496 /* LevelWorld.cpp in Sources */,
+				4A534E536BA9F6548D15E601 /* WorldLevel.cpp in Sources */,
+				4A534E53A75621BFA34FF845 /* LevelClassesLua.cpp in Sources */,
+				4A534E532A3643BD832CA765 /* LevelWorldSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21784,6 +21830,12 @@
 				4A534E47A7BC5A4BFC986E2A /* FogProfile.cpp in Sources */,
 				4A534E4792186CD4B2CF5BB8 /* FogResolve.cpp in Sources */,
 				4A534E474D385538BA3AECAC /* FogClassesLua.cpp in Sources */,
+				4A534E5322C00A34240EEAC8 /* LevelLayout.cpp in Sources */,
+				4A534E53DE88B96579A4C7DC /* LevelQueries.cpp in Sources */,
+				4A534E53595ECCF484D94701 /* LevelWorld.cpp in Sources */,
+				4A534E53919FCC45547619CD /* WorldLevel.cpp in Sources */,
+				4A534E53B8786F18B535C6D8 /* LevelClassesLua.cpp in Sources */,
+				4A534E535703C916A113D6F5 /* LevelWorldSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

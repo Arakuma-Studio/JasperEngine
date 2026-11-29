@@ -170,6 +170,11 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kSpriteSkinDesc;
     // VertexColorsReflect.cpp (V1)
     extern const ComponentDesc kVertexColorsDesc;
+    // LevelReflect.cpp (S104)
+    extern const ComponentDesc kLevelDesc;
+    extern const ComponentDesc kLevelWorldDesc;
+    extern const ComponentDesc kObjectLayerDesc;
+    extern const ComponentDesc kMapImportDesc;
 
 }
 

@@ -168,3 +168,50 @@ print(layer.cellCount, grid.cellSize, grid.layout)
 ```
 
 Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
+
+## Levels and Level Worlds
+
+A **Level** is a GameObject that is one room of a game: a rectangle of the world with its content
+below it (Grids, layers, Object Layers, objects). Its rectangle runs from the GameObject's position,
+its bottom-left corner, Size world units right and up. Depth is data for your game and the editor:
+Levels at different depths may share a rectangle (floors of a building). Level data is ordinary
+scripts on the Level's GameObject. Make a Level a prefab to keep each one in a file of its own.
+
+A **Level World** is the parent of Levels: its children with a Level component. Its Layout places
+them: Free (anywhere), Grid (positions and sizes in whole Cell Size steps), Horizontal or Vertical
+(one after the other in Hierarchy order, Spacing apart; moving one reorders them). Two Levels at the
+same depth are neighbours when they share an edge (a side, n e s w, with the span they share) or touch
+at a corner (ne nw se sw); Levels one depth apart that intersect are above or below each other.
+Neighbours are worked out, never saved. Moving or resizing a Level changes its rectangle only: what
+it holds is never deleted.
+
+In Play, a Level World with Streaming set to Neighbours keeps active the Levels that hold a focus and
+those Neighbour Steps side or corner steps from them, and deactivates the others. The focuses are
+the Focus list, else the main camera. A focus belongs to the Level it is a child of, else to the
+Level its position is in. A Level saved inactive is never activated, and a Level holding a focus as
+a descendant is never deactivated. Confine Camera sets the main camera's Camera Follow bounds to the
+Level the first focus enters. None of this is saved, and in Edit mode every Level stays as authored.
+With Streaming Off and nothing listening to its events, a Level World costs nothing per frame.
+
+Create them from GameObject > 2D Object > Level World (a World with its first Level), Level (with a
+World selected, the next Level in it; with a Level selected, one beside it) and Object Layer (under
+the selected Grid, else under a new one). Each is one undo step.
+
+The Lua names are `LevelWorld` and `WorldLevel`, so your own `Level` script class stays free:
+
+```lua
+local world = LevelWorld(scene, scene:findEntity("Level World"))
+world:addFocus(player)
+local level = world:levelAt(player.position)          -- WorldLevel or nil; levelAt(point, depth) too
+for _, nb in ipairs(world:neighbours(level)) do print(nb.level.name, nb.side, nb.from, nb.to) end
+world.onLevelEntered = function(entered, previous) print(entered.name, previous and previous.name) end
+world.onLevelActivated = function(activated) print("on", activated.name) end
+world.onLevelDeactivated = function(deactivated) print("off", deactivated.name) end
+print(level.rect, level.size, level.depth, level.active, world.currentLevel)
+for _, each in ipairs(world.levels) do print(each.name, each:contains(player.position)) end
+local cells = level:cellRect(GameObject(scene, scene:findEntity("Grid")))   -- x, y, width, height in cells
+world.streaming = LevelStreaming.NEIGHBOURS
+world.neighbourSteps = 2
+print(world.layout == LevelLayout.GRID, world.cellSize, world.spacing, world.confineCamera, level.world)
+world:removeFocus(player)
+```

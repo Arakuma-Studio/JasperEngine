@@ -37,6 +37,8 @@
 #include "util/EntityClipboard.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectChecks.h"
+#include "util/ScriptOverrideNames.h"
+#include "component/ScriptComponent.h"
 #include "subsystem/RenderSystem.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/SplineComponent.h"
@@ -321,6 +323,9 @@ ComponentType editor::Catalog::getConflictingComponent(ComponentType type){
         // both draw the Mesh instanced from buffers of their own (S52 R10)
         case ComponentType::SpriteBatchComponent: return ComponentType::InstancedMeshComponent;
         case ComponentType::InstancedMeshComponent: return ComponentType::SpriteBatchComponent;
+        // a GameObject is a Level or the parent laying Levels out, not both (S104 R55, R56)
+        case ComponentType::LevelComponent: return ComponentType::LevelWorldComponent;
+        case ComponentType::LevelWorldComponent: return ComponentType::LevelComponent;
         default: return ComponentType::Transform;
     }
 }
@@ -1699,7 +1704,28 @@ void editor::Catalog::copyPropertyValue(EntityRegistry* sourceRegistry, Entity s
                 auto* target = Catalog::getPropertyRef<std::vector<Vector2>>(targetRegistry, targetEntity, compType, property);
                 if (source && target) *target = *source;
             } else if (compType == ComponentType::ScriptComponent) {
-                copyComponent(sourceRegistry, sourceEntity, targetRegistry, targetEntity, compType);
+                std::string scriptId;
+                std::string field;
+                if (ScriptOverrideNames::split(property, scriptId, field)) {
+                    // one property of one script (a list, a Prefab): its value alone, the script
+                    // found by index or class in each (prefab overrides, S104 R47)
+                    ScriptComponent* source = sourceRegistry->findComponent<ScriptComponent>(sourceEntity);
+                    ScriptComponent* target = targetRegistry->findComponent<ScriptComponent>(targetEntity);
+                    const size_t sourceIndex = source ? ScriptOverrideNames::findScript(source->scripts, scriptId) : 0;
+                    const size_t targetIndex = target ? ScriptOverrideNames::findScript(target->scripts, scriptId) : 0;
+                    if (source && target && sourceIndex < source->scripts.size() && targetIndex < target->scripts.size()) {
+                        const std::vector<ScriptProperty>& from = source->scripts[sourceIndex].properties;
+                        std::vector<ScriptProperty>& to = target->scripts[targetIndex].properties;
+                        auto sourceProp = std::find_if(from.begin(), from.end(), [&](const ScriptProperty& p) { return p.name == field; });
+                        auto targetProp = std::find_if(to.begin(), to.end(), [&](const ScriptProperty& p) { return p.name == field; });
+                        if (sourceProp != from.end() && targetProp != to.end() && sourceProp->type == targetProp->type &&
+                                sourceProp->elementType == targetProp->elementType) {
+                            targetProp->value = sourceProp->value;
+                        }
+                    }
+                } else {
+                    copyComponent(sourceRegistry, sourceEntity, targetRegistry, targetEntity, compType);
+                }
             } else if (compType == ComponentType::TerrainComponent && property == "foliageLayers") {
                 auto* source = Catalog::getPropertyRef<std::vector<TerrainFoliageLayer>>(sourceRegistry, sourceEntity, compType, property);
                 auto* target = Catalog::getPropertyRef<std::vector<TerrainFoliageLayer>>(targetRegistry, targetEntity, compType, property);

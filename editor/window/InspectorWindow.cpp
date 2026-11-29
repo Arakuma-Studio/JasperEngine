@@ -208,10 +208,12 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/CreateTilemap.h"
 #include "tilemap/TilemapMeshAccess.h"
 #include "tilemap/TilemapBrush.h"
 #include "tilemap/TilemapCellsCmd.h"
 #include "tilemap/TilemapConvert.h"
+#include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetPool.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "imgui.h"
@@ -14948,8 +14950,14 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         ImGui::PushID((int)layer);
         const std::string name = scene->getEntityName(layer);
         const std::string label = std::string(ICON_FA_GRIP_LINES " ") + name + "  (Order " + std::to_string(tilemapmesh::sortingOrder(scene, layer)) + ")";
-        // the row spans the width: overlap lets its x button, drawn over it, take the click
-        ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowOverlap);
+        // the row spans the width: overlap lets its x button, drawn over it, take the click; a click
+        // makes it the Tile Palette's active layer (S104 R95)
+        tilemap::TilemapTools& tileTools = tilemap::TilemapTools::get();
+        const bool activeLayer = tileTools.activeScene() == sceneId && tileTools.activeLayer() == layer;
+        if (ImGui::Selectable(label.c_str(), activeLayer, ImGuiSelectableFlags_AllowOverlap)) {
+            tileTools.setActiveLayer(sceneId, layer);
+            tileTools.notify("Layer: " + name);
+        }
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(inspectortilemap::kLayerRowPayload, &layer, sizeof(layer));
             ImGui::TextUnformatted(name.c_str());
@@ -14974,15 +14982,26 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         const Entity entity = create->getEntity();
         auto* properties = new MultiPropertyCmd();
         bool any = false;
+        std::vector<std::string> tilesets;
         if (!layers.empty()) {
-            // the next Order in Layer (R3), the same tileset as the top layer
+            // the next Order in Layer (R3), the active layer's tileset, else the top layer's (S104 R102)
             if (tilemapmesh::hasMesh(scene, layers.back())) {
                 properties->addPropertyCmd<int>(project, sceneId, entity, ComponentType::MeshComponent, "sortingOrder",
                                                 (int)tilemapmesh::sortingOrder(scene, layers.back()) + 1);
                 any = true;
             }
-            if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(layers.back()); sibling && !sibling->tileset.path.empty()) {
+            const Entity active = tilemap::TilemapTools::get().activeLayer();
+            const Entity source = std::find(layers.begin(), layers.end(), active) != layers.end() ? active : layers.back();
+            if (const TilemapLayerComponent* sibling = scene->findComponent<TilemapLayerComponent>(source); sibling && !sibling->tileset.path.empty()) {
                 properties->addPropertyCmd<AssetRef>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "tileset", sibling->tileset);
+                any = true;
+            }
+        } else {
+            // a first layer: the project's only tileset, or a choice of several
+            tilesets = tilemap::projectTilesets(*project);
+            if (tilesets.size() == 1) {
+                properties->addPropertyCmd<AssetRef>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "tileset",
+                                                     project->makeAssetRef(tilesets.front(), AssetPathBase::Assets));
                 any = true;
             }
         }
@@ -14990,6 +15009,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         else delete properties;
         history->groupSince(mark, "Add Tilemap Layer");
         project->setSelectedEntity(sceneId, entity);
+        if (tilesets.size() > 1) tilemap::CreateTilemapDialog::get().chooseTileset(project, sceneId, entity, tilesets);
     }
     if (remove != NULL_ENTITY) {
         history->addCommandNoMerge(new DeleteEntityCmd(project, sceneId, remove));

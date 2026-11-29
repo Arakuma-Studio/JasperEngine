@@ -354,6 +354,13 @@ template<> struct TextureVisit<VehicleAntiRollBar> {
     static void visit(VehicleAntiRollBar& value, const TextureVisitor& f);
 };
 #endif // JASPERENGINE_PHYSICS_3D
+template<> struct Codec<MapImportId> {
+    static void write(Writer& w, const MapImportId& value);
+    static void read(Reader& r, MapImportId& value);
+};
+template<> struct TextureVisit<MapImportId> {
+    static void visit(MapImportId& value, const TextureVisitor& f);
+};
 
 }
 
@@ -1107,6 +1114,15 @@ void Codec<VehicleAntiRollBar>::write(Writer& w, const VehicleAntiRollBar& value
 void Codec<VehicleAntiRollBar>::read(Reader& r, VehicleAntiRollBar& value) { readStruct(r, kStruct_VehicleAntiRollBar, &value); }
 void TextureVisit<VehicleAntiRollBar>::visit(VehicleAntiRollBar& value, const TextureVisitor& f) { visitStructTextures(kStruct_VehicleAntiRollBar, &value, f); }
 #endif // JASPERENGINE_PHYSICS_3D
+
+const FieldEntry kStruct_MapImportId_fields[] = {
+    JE_RF(MapImportId, id, 0xd48b64d4u, String),
+    JE_RF_ENTITY(MapImportId, entity, 0xbfca0c86u, Entity),
+};
+const StructTable kStruct_MapImportId{"MapImportId", kStruct_MapImportId_fields, std::size(kStruct_MapImportId_fields)};
+void Codec<MapImportId>::write(Writer& w, const MapImportId& value) { writeStruct(w, kStruct_MapImportId, &value); }
+void Codec<MapImportId>::read(Reader& r, MapImportId& value) { readStruct(r, kStruct_MapImportId, &value); }
+void TextureVisit<MapImportId>::visit(MapImportId& value, const TextureVisitor& f) { visitStructTextures(kStruct_MapImportId, &value, f); }
 
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
@@ -3029,6 +3045,37 @@ const FieldEntry kBody_FogZoneComponent_fields[] = {
 };
 const StructTable kBody_FogZoneComponent{"fogzone", kBody_FogZoneComponent_fields, std::size(kBody_FogZoneComponent_fields)};
 
+const FieldEntry kBody_LevelComponent_fields[] = {
+    JE_RF(LevelComponent, size, 0x306189b8u, Vector2),
+    JE_RF(LevelComponent, depth, 0x4244e3eeu, Int),
+    JE_RF(LevelComponent, color, 0x3804828cu, Vector4),
+};
+const StructTable kBody_LevelComponent{"level", kBody_LevelComponent_fields, std::size(kBody_LevelComponent_fields)};
+
+const FieldEntry kBody_LevelWorldComponent_fields[] = {
+    JE_RF(LevelWorldComponent, layout, 0x8c5cb5d5u, Enum),
+    JE_RF(LevelWorldComponent, cellSize, 0x7ac7c2b2u, Vector2),
+    JE_RF(LevelWorldComponent, spacing, 0x8fa9797cu, Float),
+    JE_RF(LevelWorldComponent, streaming, 0xc8542729u, Enum),
+    JE_RF(LevelWorldComponent, neighbourSteps, 0x6da78ac1u, Int),
+    JE_RF_ENTITIES(LevelWorldComponent, focus, 0x812d5af1u, Array),
+    JE_RF(LevelWorldComponent, confineCamera, 0xf5ae693eu, Bool),
+};
+const StructTable kBody_LevelWorldComponent{"levelworld", kBody_LevelWorldComponent_fields, std::size(kBody_LevelWorldComponent_fields)};
+
+const FieldEntry kBody_ObjectLayerComponent_fields[] = {
+    JE_RF(ObjectLayerComponent, snap, 0xd14feeabu, Enum),
+};
+const StructTable kBody_ObjectLayerComponent{"objectlayer", kBody_ObjectLayerComponent_fields, std::size(kBody_ObjectLayerComponent_fields)};
+
+const FieldEntry kBody_MapImportComponent_fields[] = {
+    JE_RF(MapImportComponent, source, 0xb978e5cfu, AssetPath),
+    JE_RF(MapImportComponent, linked, 0x9748d2fbu, Bool),
+    JE_RF(MapImportComponent, autoLayers, 0x09f5b3d7u, Enum),
+    JE_RF(MapImportComponent, ids, 0x709ec8e4u, Array),
+};
+const StructTable kBody_MapImportComponent{"mapimport", kBody_MapImportComponent_fields, std::size(kBody_MapImportComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3160,6 +3207,10 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SpriteSkinComponent, "spriteskin", 0x5e8efcadu),
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
+    JE_RF_COMPONENT(LevelComponent, "level", 0x9b99e7ddu),
+    JE_RF_COMPONENT(LevelWorldComponent, "levelworld", 0x4da2735bu),
+    JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
+    JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENTS_END
 };
 
