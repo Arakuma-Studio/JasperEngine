@@ -790,7 +790,7 @@ std::vector<std::string> NPM::Effective::androidModules() const {
         if (!plugin.error.empty()) continue;
         auto files = plugin.files.find("android");
         if (files == plugin.files.end()) continue;
-        const std::vector<std::string> config = androidConfigFiles(files->second);
+        const std::vector<std::string> config = NativePluginMerge::androidConfigFiles(files->second);
         if (files->second.size() > config.size()) out.push_back(plugin.name);
     }
     return out;
