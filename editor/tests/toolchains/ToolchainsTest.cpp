@@ -43,11 +43,13 @@ using jaspertest::TestHttpServer;
     // ---- archives written here
 
     struct Entry {
+        Entry(std::string name, std::string bytes, char type = '0', std::string link = "", unsigned mode = 0644)
+            : name(std::move(name)), bytes(std::move(bytes)), type(type), link(std::move(link)), mode(mode) {}
         std::string name;
         std::string bytes;
-        char type = '0';          // '0' file, '5' folder, '2' symlink, '1' hard link
+        char type;          // '0' file, '5' folder, '2' symlink, '1' hard link
         std::string link;
-        unsigned mode = 0644;
+        unsigned mode;
     };
 
     void octal(char* field, size_t length, uint64_t value) {
@@ -153,13 +155,15 @@ using jaspertest::TestHttpServer;
         explicit Pins(TestHttpServer& server) : server(server) {}
         ~Pins() { tc::pins::overrideTables(nullptr); }
 
-        void archive(const char* tool, const char* version, const char* part, const std::string& fileName, const std::string& bytes,
-                     const char* strip = "", const char* file = "") {
+        void archive(const std::string& tool, const std::string& version, const std::string& part, const std::string& fileName,
+                     const std::string& bytes, const std::string& strip = "", const std::string& file = "") {
             server.addFile(fileName, bytes, "");
-            strings.push_back(server.url("/file/" + fileName));
-            const char* url = strings.back().c_str();
-            strings.push_back(sha256Hex(bytes));
-            tables.archives.push_back({tool, version, part, host(), url, strings.back().c_str(), bytes.size(), strip, file});
+            tables.archives.push_back({keep(tool), keep(version), keep(part), host(), keep(server.url("/file/" + fileName)),
+                                       keep(sha256Hex(bytes)), bytes.size(), keep(strip), keep(file)});
+        }
+        const char* keep(const std::string& text) {
+            strings.push_back(text);
+            return strings.back().c_str();
         }
         void package(const tc::pins::PinnedSdkPackage& package) { tables.sdkPackages.push_back(package); }
         void licence(const char* id, const char* hash, const char* text) { tables.licences.push_back({id, hash, text}); }
@@ -383,6 +387,7 @@ TEST(ToolchainInstall, CancelStopsTheDownloadAndKeepsNoInstall) {
     }
     std::string big = gzip(tar({{top + "/bin/java", JAVA, '0', "", 0755}, {top + "/blob", noise}}));
     pins.archive(tc::JDK, tc::pins::JDK_VERSION, "", "slow.tar.gz", big, top.c_str());
+    pins.apply();
     tc::pins::PinTables slow = tc::pins::tables();
     std::string url = slow.archives[0].url;
     url += "?trickle=50";
@@ -447,6 +452,15 @@ TEST(ToolchainInstall, TheSdkLicenceIsTheUsersToAcceptAndADeclineInstallsNothing
     EXPECT_FALSE(fs::exists(dir / "root" / "android" / "sdk" / "cmake"));
     EXPECT_FALSE(fs::exists(dir / "root" / "android" / "sdk" / "licenses" / "test-license"));
     EXPECT_EQ(server.requests("/file/cmake.zip"), 0) << "nothing is downloaded before the licence is accepted";
+    {
+        // a decline leaves no SDK file at all, and no licence file
+        std::error_code ec;
+        size_t files = 0;
+        for (auto it = fs::recursive_directory_iterator(dir / "root" / "android", ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec))
+            if (!it->is_directory()) files++;
+        EXPECT_EQ(files, 0u);
+    }
 
     // accepted: recorded where sdkmanager records it, then the package installs as sdkmanager lays it out
     options.licences = [](const tc::LicenceText&) { return true; };

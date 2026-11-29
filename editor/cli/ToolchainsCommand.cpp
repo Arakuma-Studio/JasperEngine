@@ -3,6 +3,7 @@
 
 #include "ToolchainsCommand.h"
 
+#include "AppSettings.h"
 #include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
 
@@ -119,6 +120,8 @@ int ToolchainsCommand::run(int argc, char** argv, const char* executableName) {
             operands.push_back(arg);
         }
     }
+    // Preferences > External Tools: the user's own tools and the Linux compiler choice
+    AppSettings::initialize();
     if (action == "list") {
         std::vector<std::string> all = operands;
         if (all.empty()) all = tc::toolIds();
@@ -170,7 +173,9 @@ int ToolchainsCommand::run(int argc, char** argv, const char* executableName) {
         if (step == lastStep && now - lastPrint < std::chrono::seconds(2)) return;
         lastStep = step;
         lastPrint = now;
-        if (progress.total) std::fprintf(stderr, "%s: %llu / %llu MB\n", step.c_str(), progress.done >> 20, progress.total >> 20);
+        if (progress.total) std::fprintf(stderr, "%s: %llu / %llu MB\n", step.c_str(),
+                                                 static_cast<unsigned long long>(progress.done >> 20),
+                                                 static_cast<unsigned long long>(progress.total >> 20));
         else std::fprintf(stderr, "%s\n", step.c_str());
     };
     options.output = [&](const std::string& line) {
