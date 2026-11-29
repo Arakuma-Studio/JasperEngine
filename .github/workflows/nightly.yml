@@ -930,7 +930,7 @@ jobs:
       APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
   prune:
-    name: Keep the newest 14 nightlies
+    name: Keep the newest 5 nightlies
     needs: [decide, release]
     if: ${{ success() && !inputs.dry_run }}
     runs-on: ubuntu-latest
@@ -943,7 +943,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.decide.outputs.version }}
-        run: tools/ci/release.sh prune 14 "$VERSION"
+        run: tools/ci/release.sh prune 5 "$VERSION"
 
   # ---------------------------------------------------- smoke, with the release's players ---
   # Every fixture on OpenGL, and the GLES3 and Vulkan sets (tools/ci/nightly-smoke.sh), each game built
