@@ -7,11 +7,16 @@
 // would each define it
 
 #include "System.h"
+#include "TestSystem.h"
+
+#include <mutex>
 
 namespace jasperengine {
-    // TEST-ONLY seam (System.h befriends it): detach / restore the instance
+    // TEST-ONLY seam (System.h befriends it): detach / restore the instance, under the lock the
+    // log thread reads it with (TestSystem::platformLog)
     struct SystemTestAccess {
         static System* swap(System* system) {
+            std::lock_guard<std::mutex> lock(test::TestSystem::instanceMutex());
             System* previous = System::systemInstance;
             System::systemInstance = system;
             return previous;

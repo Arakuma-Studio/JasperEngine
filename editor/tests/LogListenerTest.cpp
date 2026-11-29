@@ -866,4 +866,20 @@ TEST_F(LogListenerTest, GatedLinesAreNotBuffered) {
     Logger::setCategoryLevel(logCategoryEngine(), previous);
 }
 
+// The log thread forwards a line to a swapped-in System, reading the instance as it does
+// (TestSystem::platformLog); swapping it back waits for that read and forward, where it raced
+// them (TSan, nightly 46142025975: AudioMixerTest's TearDown against the je-log thread). The
+// relaxed load orders nothing, so only the seam's own lock can order the swap after the read
+TEST_F(LogListenerTest, SwappingTheSystemWaitsForTheLogThread) {
+    const int before = system.lines.load(std::memory_order_relaxed);
+    Log::print("%s", "a line for the swapped-in System");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (system.lines.load(std::memory_order_relaxed) == before && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    ASSERT_GT(system.lines.load(std::memory_order_relaxed), before);
+    System* mine = SystemTestAccess::swap(previous);
+    EXPECT_EQ(mine, &system);
+    SystemTestAccess::swap(mine);
+}
+
 }  // namespace LogListenerTest_cpp
