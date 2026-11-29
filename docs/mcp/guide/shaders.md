@@ -499,6 +499,11 @@ out vec4 g_finalColor;
 void main() { g_finalColor = finalizeColor(vec4(v_light, 1.0)); }
 ```
 
+Its own varyings may be `flat` (`flat out` / `flat in`: a per-face value, not interpolated, e.g. a
+palette class from the vertex colour). Which vertex of a triangle gives it differs by backend
+(OpenGL and WebGL the last, D3D11, Metal and Vulkan the first): give the three vertices of a face
+the same value.
+
 ```lua
 -- VertexLightsUpdater.lua: four light GameObjects in `lights`
 function Updater:onUpdate()

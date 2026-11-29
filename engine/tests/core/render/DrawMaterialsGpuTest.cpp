@@ -629,6 +629,49 @@ TEST_F(RenderQueueGpu, RenderOnTopKeepsSelfOcclusion){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+namespace {
+
+    // shaders/FlatClass: a varying of its own declared flat (#330), from the vertex colour
+    bool readFlatClass(const std::string& path, std::string& content){
+        if (path == "shaders/FlatClass.vert"){
+            content = "#version 450\n#define SURFACE_VERTEX\n#include \"includes/surface_vs.glsl\"\n"
+                      "flat out vec3 v_class;\n"
+                      "void surfaceVertex(vec3 worldPosition, vec3 worldNormal, vec4 color, vec2 uv){ v_class = color.rgb; }\n";
+            return true;
+        }
+        if (path == "shaders/FlatClass.frag"){
+            content = "#version 450\n// @shader mesh\n// @require color\n// @state blend=opaque\n"
+                      "in vec4 v_color;\nflat in vec3 v_class;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(vec4(v_class * v_color.a, 1.0)); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #330: the surface path takes a fork's own flat varyings (SURFACE_VERTEX): a quad whose four
+// vertices carry one colour draws that colour, built on every backend's cross-compile
+TEST_F(ShaderVariantGpu, FlatVaryingOfItsOwn){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readFlatClass);
+    ShaderManifests::clearForks();
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    plane.setReceiveLights(false);
+    plane.setColor(0.0f, 1.0f, 0.0f);
+    Material material = plane.getMaterial();
+    material.shader = "shaders/FlatClass";
+    material.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const MeshComponent& mesh = plane.getComponent<MeshComponent>();
+    EXPECT_NE(mesh.submeshes[0].customShaderId, 0u) << "the shader did not build";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // F12, AC12: not ready before its GPU texture is made, ready after load() and an upload
 TEST_F(TextureReadyGpu, ReadyAfterLoad){
     JASPER_REQUIRE_GPU();
