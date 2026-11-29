@@ -176,8 +176,9 @@ async def test_no_project_open_keeps_drawing():
                 await ed.call("editor_status")
             refused = await ed.call("wait", frames=2, expect_error=True)
             check("No project is open" in refused, f"no project, no scene: {refused}")
-            stderr = ed.stderr_text()
-            check("did not load" in stderr, "stderr says the last project did not load:\n" + stderr[-2000:])
+            log = ed.scratch.root / "editor.log"
+            await wait_for(lambda: log.exists() and "did not load" in log.read_text(errors="replace"), 30,
+                           "editor.log saying the last project did not load")
             await ed.call("editor_status")
     finally:
         shutil.rmtree(work, ignore_errors=True)
