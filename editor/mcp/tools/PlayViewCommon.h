@@ -59,7 +59,7 @@ namespace jasperengine::editor::mcp::w3 {
     ConsoleResult queryConsole(const ConsoleQuery& query);
     bool isNoiseLog(const LogEntry& entry);
     bool isProblemLog(const LogEntry& entry);
-    // "[error] message" lines, at most maxChars (then "... N more")
+    // "[error] message" lines, at most maxChars (then "... N more" and the errors among them)
     std::string formatConsoleText(const Json& entries, size_t maxChars = 6000);
     // Parses "info"/"warning"/... ; false for an unknown name
     bool parseLogType(const std::string& name, LogType& out);
@@ -70,6 +70,11 @@ namespace jasperengine::editor::mcp::w3 {
 
     // True when the PNG is one colour, within noise (a blank render); `colour`: its first pixel, "#rrggbb"
     bool isFlatPng(const std::vector<uint8_t>& png, std::string& colour);
+    // The colour and straight alpha of a frame drawn twice, over a black and over a white background
+    // (a difference matte, #502): where the two differ most is background (alpha 0, which also
+    // calibrates a background a tonemapper or fog shifted), where they agree is opaque. `black` and
+    // `white` are RGBA rows of `pixels` pixels; `rgba` gets the result
+    void differenceMatte(const uint8_t* black, const uint8_t* white, size_t pixels, std::vector<uint8_t>& rgba);
 
     struct CaptureRequest {
         std::string view = "game";       // game | scene | editor
@@ -81,6 +86,8 @@ namespace jasperengine::editor::mcp::w3 {
         bool deviceOverlay = true;       // game view with a simulated device: its screen drawn over the image
         // game or scene: the frame checks (S99 R6) in info.findings, their first fix in info.next
         bool findings = false;
+        // game: an RGBA image with a transparent background (a still frame: stopped or paused)
+        bool transparent = false;
         // editor: the part of the editor window to keep (ImGui pixels from the main viewport's
         // corner; empty: the whole window). view "title_designer" sets it to that window's rect
         float cropX = 0.0f, cropY = 0.0f, cropWidth = 0.0f, cropHeight = 0.0f;

@@ -209,6 +209,11 @@ namespace jasperengine::editor::mcp {
         // Recomputes every Transform's world matrix and values now (the transform system only runs
         // between frames, so a GameObject made or moved this frame reads stale world values)
         static void refreshTransforms(SceneProject* scene);
+        // The bounds of the meshes of a GameObject and its children (#510): {local, world}, each
+        // {center, size, min, max}; local in the GameObject's own space, world in the scene's. Null
+        // when none has a mesh with bounds yet (a model still loading). World transforms as of the
+        // last refreshTransforms.
+        static Json meshBoundsJson(Scene* scene, Entity entity);
 
         // A Canvas Scaler as {mode, scale_factor, reference, match_mode, match, physical_unit,
         // fallback_dpi} (enums by snake name). FromJson changes the fields the object names on

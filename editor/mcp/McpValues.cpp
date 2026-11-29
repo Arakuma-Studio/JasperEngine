@@ -88,6 +88,7 @@
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
 
+#include <unordered_set>
 #include <algorithm>
 #include <limits>
 #include <cctype>
@@ -4647,6 +4648,37 @@ void McpValues::refreshTransforms(SceneProject* scene) {
     for (size_t i = 0; i < transforms->size(); i++) {
         render->updateTransform(transforms->getComponentFromIndex(i), transforms->getEntity(i));
     }
+}
+
+Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
+    if (!scene || !scene->isEntityCreated(entity)) return nullptr;
+    auto transforms = scene->getComponentArray<Transform>();
+    const Transform* root = scene->findComponent<Transform>(entity);
+    // the GameObject and every child below it (Transform order has parents first)
+    std::unordered_set<Entity> subtree = {entity};
+    if (transforms) {
+        for (size_t i = 0; i < transforms->size(); i++) {
+            if (subtree.count(transforms->getComponentFromIndex(i).parent)) subtree.insert(transforms->getEntity(i));
+        }
+    }
+    const Matrix4 toLocal = root ? root->modelMatrix.inverse() : Matrix4();
+    AABB local;
+    AABB world;
+    for (Entity member : subtree) {
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(member);
+        // (ZERO: no geometry yet, a model still loading or an empty mesh)
+        if (!mesh || mesh->aabb.isNull() || mesh->aabb.isInfinite() || mesh->aabb == AABB::ZERO) continue;
+        const Transform* transform = scene->findComponent<Transform>(member);
+        const Matrix4 model = transform ? transform->modelMatrix : Matrix4();
+        world.merge(model * mesh->aabb);
+        local.merge(toLocal * model * mesh->aabb);
+    }
+    if (world.isNull()) return nullptr;
+    auto box = [](const AABB& b) {
+        return Json{{"center", toJson(b.getCenter())}, {"size", toJson(b.getSize())},
+                    {"min", toJson(b.getMinimum())}, {"max", toJson(b.getMaximum())}};
+    };
+    return Json{{"local", box(local)}, {"world", box(world)}};
 }
 
 void McpStepsCmd::refresh() {

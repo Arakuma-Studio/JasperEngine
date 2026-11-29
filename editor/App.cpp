@@ -3468,7 +3468,12 @@ void editor::App::reportLoadingProgress(const std::string& status) {
     if (!isMainThread() || !projectLoading || pumpingLoading) return;
     // a load that keeps reporting progress is alive
     diag::heartbeat();
-    if (!status.empty()) loadingStatus = status;
+    if (!status.empty()) {
+        std::lock_guard<std::mutex> lock(loadingStatusMutex);
+        loadingStatus = status;
+    }
+    // calls waiting for the load in the MCP queue hear how far it got
+    mcp::McpServer::get().reportProjectLoading(getLoadingStatus());
     if (!loadingPump) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -4625,9 +4630,9 @@ void editor::App::engineRender(){
             // neither updates nor draws (a phone runs no frame without its window); the Game view
             // keeps its last frame
             if (Platform::isViewLostSimulated()) continue;
-            // send_input app hide: the game updates without drawing, its Game view keeps the
-            // last frame
-            if (Platform::isGameHiddenSimulated() && runningGameScene() == &sceneProject) {
+            // send_input app hide, or play render false: the game updates without drawing, its
+            // Game view keeps the last frame
+            if ((Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene() == &sceneProject) {
                 runHiddenGameFrame();
                 continue;
             }
@@ -4972,7 +4977,7 @@ const editor::SceneProject* editor::App::runningGameScene() const {
 }
 
 bool editor::App::isHiddenGameRunning() const {
-    return (!windowVisible || Platform::isGameHiddenSimulated()) && runningGameScene();
+    return (!windowVisible || Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene();
 }
 
 // An exported game minimized keeps running without drawing (Engine::getHiddenUpdateFps), and so

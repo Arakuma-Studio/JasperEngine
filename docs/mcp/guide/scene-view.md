@@ -40,7 +40,11 @@ animates the user's moves):
   aligned (rotating out of it returns to perspective unless Iso was chosen);
 - `frame_all` (Alt+F: everything but terrains and infinite bounds);
 - `camera_settings {fov, near, far, speed, acceleration, easing, dynamic_clipping}`, the Scene
-  Camera popup's settings (any of them; the reply lists them all).
+  Camera popup's settings (any of them; the reply lists them all);
+- `duration` (seconds, up to 60): a timed move of `position`, `target`, `orbit`, `distance` (3D)
+  or `center`, `zoom` (2D), one step per editor frame (a smooth move to record; `orbit {yaw: 360}`
+  turns once around the target), `easing` smooth or linear (an even speed). The call replies at
+  the end; a later call that moves the camera cuts it short (`interrupted`).
 
 ## Frame checks (screenshot findings)
 

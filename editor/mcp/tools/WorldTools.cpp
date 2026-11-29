@@ -6357,6 +6357,9 @@ void getModelInfoTool(const CallPtr& call) {
     Json info = modelInfoJson(target, target.entity);
     if (!boolOr(call->args(), "include_bones", true)) info.erase("bones");
     addModelFileInfo(target, target.entity, info);
+    // its size in edit mode too (#510): the meshes of the model's GameObjects, null while it loads
+    if (target.scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(target.scene);
+    info["bounds"] = McpValues::meshBoundsJson(scene, target.entity);
     // the model cook of its file (S53 R23)
     {
         Project* project = call->ctx().project();
@@ -6367,8 +6370,11 @@ void getModelInfoTool(const CallPtr& call) {
     }
     // V1 R124: per submesh, what has vertex colors and what is painted (edit_mesh_colors' targets)
     if (Json colors = vertexColorTargetsJson(call->ctx().project(), target.sceneId(), target.entity); !colors.is_null()) info["vertex_colors"] = colors;
+    std::string size;
+    if (info["bounds"].is_object()) size = " World size " + info["bounds"]["world"]["size"].dump() + ".";
     call->ok("Model \"" + scene->getEntityName(target.entity) + "\": " + std::to_string(info["meshes"].size()) + " mesh(es), " +
-             std::to_string(info["bone_count"].get<size_t>()) + " bone(s), " + std::to_string(info["animations"].size()) + " animation(s).", info);
+             std::to_string(info["bone_count"].get<size_t>()) + " bone(s), " + std::to_string(info["animations"].size()) + " animation(s)." +
+             size, info);
 }
 
 void setModelTool(const CallPtr& call) {

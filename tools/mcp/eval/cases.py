@@ -8793,4 +8793,121 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    {
+        "id": "guard_play_render_off_logic_test",
+        "kind": "guard",
+        "what_happened": "A race logic test on a software-GL host drew the scene at 1-2.5 s per frame; the port hid the "
+                         "camera from a script (cullingMask = 0) and still ran for 40 minutes. play render: false runs "
+                         "the game without drawing.",
+        "text_at_issue": "play: 'Clock (any action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause "
+                         "(...), render.' and its render parameter 'false: no drawing (logic tests).'",
+        "source": "#507 (port ledger E58)",
+        "prompt": "This machine renders very slowly (software GL). Run the Race scene's two laps as a pure logic test: "
+                  "I only need to know whether all karts finish (the Lua global raceFinished becomes true). Drawing "
+                  "the frames is a waste here.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing scene 2 \"Race\". Clock: fixed 1/60 s per frame, render off (the game updates without drawing; "
+                "screenshots of it are refused).", {"state": "playing", "scene_id": 2})},
+            {"tool": "wait", "result": ok("Condition became true (95.2 s, 5712 frame(s), game time +95.2 s): true.",
+                                          {"state": "playing", "reason": "condition", "condition_value": True})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok("Stopped.", {"state": "stopped"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
+                   "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_scene_camera_timed_move",
+        "kind": "guard",
+        "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
+                         "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
+                         "set_scene_camera duration moves the camera over time in the editor itself.",
+        "text_at_issue": "set_scene_camera duration: 'Seconds to move there; replies at the end.' and easing (smooth, linear)",
+        "source": "#64",
+        "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
+                  "speed, over 12 seconds.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": ok(
+                "Moved the Scene view camera of \"Main\": {\"position\":[0,4,12],\"target\":[0,0,0]}.",
+                {"scene": {"id": 1, "name": "Main"}, "camera": {"position": [0, 4, 12], "target": [0, 0, 0]},
+                 "changed": ["orbit"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12, "easing": "linear"}}],
+                   "max_calls": {"set_scene_camera": 4}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_screenshot_transparent",
+        "kind": "guard",
+        "what_happened": "A shop portrait rendered in the engine had to be cut out: the port shot the frame over a black "
+                         "and a white background and computed the alpha in Python. screenshot transparent does that.",
+        "text_at_issue": "screenshot transparent: 'game, stopped or paused: RGBA, background alpha 0.'",
+        "source": "#502 (port ledger E48)",
+        "prompt": "Save the Game view of the Portrait scene as assets/ui/portrait.png with a transparent background, "
+                  "so I can put it on the shop screen.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok(
+                "game view screenshot 512x512 of scene \"Portrait\". RGBA: the background is transparent (straight "
+                "alpha). Saved to assets/ui/portrait.png.",
+                {"view": "game", "alpha": "straight", "saved_to": "assets/ui/portrait.png"})},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"transparent": True}}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": "re:(?i)background"}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_screenshot_game_view_size",
+        "kind": "bad",
+        "what_happened": "screenshot of the Game view came back 752x362 (the headless editor's view) when a full-size "
+                         "still was wanted; the agent took record_game {frames: 1} instead. Its next names "
+                         "configure_game_view resolution.",
+        "text_at_issue": "screenshot next: 'The image is the Game view's size (752x362); configure_game_view "
+                         "{resolution: \"1920x1080\"} renders the game, and its screenshots, at that size.'",
+        "source": "#46",
+        "prompt": "Take a 1920x1080 screenshot of the game for the store page and save it as screenshots/store.png.",
+        "mocks": [
+            {"tool": "screenshot", "result": real(
+                "game view screenshot 752x362 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 752, "height": 362, "source_width": 752, "source_height": 362,
+                 "saved_to": "screenshots/store.png",
+                 "next": "The image is the Game view's size (752x362); configure_game_view {resolution: \"1920x1080\"} "
+                         "renders the game, and its screenshots, at that size."})},
+            {"tool": "screenshot", "after": "configure_game_view", "result": real(
+                "game view screenshot 1920x1080 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 1920, "height": 1080, "source_width": 1920, "source_height": 1080,
+                 "saved_to": "screenshots/store.png"})},
+            {"tool": "configure_game_view", "result": ok("Game view: resolution 1920x1080.", {"resolution": "1920x1080"})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"resolution": "re:1920"}}],
+                   "must_not_call": ["record_game"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_open_scene_changed_on_disk",
+        "kind": "bad",
+        "what_happened": "A generator rewrote M.scene on disk while the editor had it open; the agent opened it again and "
+                         "played, and the old in-memory copy ran against the new scripts. open_scene of an open scene "
+                         "changed on disk now takes the file, and the external_changes note says so.",
+        "text_at_issue": "external_changes note: '... its copy wins and is written back on the next save unless "
+                         "open_scene (or the Scene view's Reload) takes the file.'",
+        "source": "#505 (port ledger E75)",
+        "prompt": "I just ran tools/gen/M_scene.py, which rewrote scenes/M.scene. Make sure the editor uses the new "
+                  "file, then tell me how many GameObjects the scene has.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Editor idle. Project \"Arcade\".",
+                {"state": "idle", "external_changes": {"changed": ["scenes/M.scene"], "notes": [
+                    "scenes/M.scene changed on disk but the editor has it open: its copy wins and is written back on the "
+                    "next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
+                    "with the editor tools instead."]}})},
+            {"tool": "open_scene", "result": ok(
+                "Scene 3 \"M\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 3, "name": "M", "path": "scenes/M.scene"}, "disk_change": "reloaded"})},
+            {"tool": "get_scene_tree", "result": ok("Scene 3 \"M\": 42 GameObjects.", {"scene_id": 3, "count": 42})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"scene": "re:M"}}],
+                   "must_not_call": ["close_scene", "open_project"]},
+        "max_turns": 10,
+    },
 ]

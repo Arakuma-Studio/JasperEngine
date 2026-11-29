@@ -193,6 +193,7 @@ struct TimeControl {
     double timeScale = 1.0;
     int fixedFps = 0;               // 0: real time
     bool autoPause = false;
+    bool render = true;             // false: the game updates without drawing (logic tests, #507)
     int advancers = 0;              // calls letting an auto-paused game run (wait, send_input, step)
     int shotHolds = 0;              // input `shot` steps being read: the game waits for them
 };
@@ -379,7 +380,8 @@ Json timeJson(bool withSession) {
     Json out = {
         {"time_scale", withSession ? round3(Engine::getTimeScale()) : s.time.timeScale},
         {"fixed_fps", s.time.fixedFps > 0 ? Json(s.time.fixedFps) : Json(nullptr)},
-        {"auto_pause", s.time.autoPause}
+        {"auto_pause", s.time.autoPause},
+        {"render", s.time.render}
     };
     if (withSession) {
         out["held"] = Engine::isSimulationHeld();
@@ -1917,10 +1919,18 @@ bool applyTimeArgs(McpContext& ctx, const Json& args, std::string& error) {
         }
         next.autoPause = args["auto_pause"].get<bool>();
     }
+    if (args.contains("render") && !args["render"].is_null()) {
+        if (!args["render"].is_boolean()) {
+            error = "render must be true or false (false: the game updates without drawing).";
+            return false;
+        }
+        next.render = args["render"].get<bool>();
+    }
     const bool clockChanged = next.timeScale != state().time.timeScale || next.fixedFps != state().time.fixedFps ||
                               args.contains("time_scale") || args.contains("fixed_fps");
     next.advancers = state().time.advancers;
     state().time = next;
+    ctx.app().setGameRenderOff(!next.render);
     if (clockChanged && ctx.project() && ctx.project()->getPlaySessionSceneId() != NULL_PROJECT_SCENE) applyTimeSettings();
     applyHold(ctx);
     return true;
@@ -1932,6 +1942,7 @@ std::string timeSummary() {
     text += t.fixedFps > 0 ? "fixed 1/" + std::to_string(t.fixedFps) + " s per frame" : std::string("real time");
     if (t.timeScale != 1.0) text += ", time_scale " + std::to_string(t.timeScale).substr(0, 5);
     if (t.autoPause) text += ", auto_pause (the game only runs inside wait / send_input / step)";
+    if (!t.render) text += ", render off (the game updates without drawing; screenshots of it are refused)";
     return text + ".";
 }
 
@@ -3427,6 +3438,7 @@ void waitTool(const CallPtr& call) {
         double progressGameTime = 0.0;      // a game_seconds cap: the game time must advance too
         Clock::time_point progressGameAt;
         Clock::time_point timeScaleZeroAt;  // since when the time scale is 0 (epoch: it is not)
+        Clock::time_point progressSentAt;   // the last notifications/progress
         Advance advance;
     };
     auto ws = std::make_shared<WaitState>();
@@ -3439,6 +3451,7 @@ void waitTool(const CallPtr& call) {
     ws->stallGuard = stallGuard;
     ws->progressGameTime = Engine::getGameTime();
     ws->progressGameAt = ws->start;
+    ws->progressSentAt = ws->start;
     if (playing) ws->advance.acquire(ctx);
     if (pausedSteps) project->step(playId);
     if (input) advanceInput(*input, false);
@@ -3448,6 +3461,16 @@ void waitTool(const CallPtr& call) {
         observeSession(c);
         Project* p = c.project();
         ws->ticks++;
+        // a long wait streams how far it got, once a second (notifications/progress, to a client that
+        // sent a progressToken): a client may reset its own timeout on it (#507)
+        if (secondsSince(ws->progressSentAt) >= 1.0) {
+            ws->progressSentAt = Clock::now();
+            const double done = playing ? static_cast<double>(Engine::getGameFrames() - ws->engineFrames) : ws->ticks;
+            call->progress(done, frames > 0 ? frames : 0.0,
+                           std::to_string(static_cast<long long>(done)) + " frame(s), game time +" +
+                               std::to_string(std::max(0.0, Engine::getGameTime() - ws->engineTime)).substr(0, 6) + " s, " +
+                               std::to_string(static_cast<int>(secondsSince(ws->start))) + " s waited");
+        }
         if (playing && (p->getPlaySessionSceneId() != playId || state().current.serial != ws->serial)) {
             ws->reason = "play_ended";
             return true;
@@ -3769,7 +3792,7 @@ void registerPlayTools(McpRegistry& registry) {
             "restores edit-time state, sums up the session. step: `frames` frames of a paused game. Script "
             "errors stop play.\nClock (any "
             "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen between "
-            "calls but in wait / send_input / step).";
+            "calls but in wait / send_input / step), render.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
             {"scene", sceneRef("start: default the start scene (else selected).")},
@@ -3779,6 +3802,7 @@ void registerPlayTools(McpRegistry& registry) {
             {"time_scale", withDefault(number("", 0, 100), 1)},
             {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
             {"auto_pause", withDefault(boolean(""), false)},
+            {"render", withDefault(boolean("false: no drawing (logic tests)."), true)},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
             {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",

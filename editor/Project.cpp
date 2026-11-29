@@ -81,6 +81,7 @@
 #include "Platform.h"
 #include "Screen.h"
 #include "util/FileUtils.h"
+#include "util/EngineApiSync.h"
 #include "vcs/VcsService.h"
 #include "vcs/SceneDiffTracker.h"
 #include <cstdlib>
@@ -7204,57 +7205,35 @@ void editor::Project::copyEngineApiToProject() {
             FileUtils::createDirectories(getProjectInternalPath(), internalError);
         }
 
-        int updatedFiles = 0;
-
         editor::getEditorHost().reportLoadingProgress("Syncing engine API...");
-
-        // Sync only files whose contents actually changed so reopening the editor
-        // does not touch header timestamps and force a rebuild of game scripts.
-        for (auto it = std::filesystem::recursive_directory_iterator(engineApiSource); it != std::filesystem::recursive_directory_iterator(); ++it) {
-            const auto& dirEntry = *it;
+        // the MCP tests of calls that arrive while a project loads hold the load open here
+        static const int testDelayMs = []() {
+            const char* value = std::getenv("JASPER_TEST_PROJECT_LOAD_DELAY_MS");
+            return value ? std::max(0, std::atoi(value)) : 0;
+        }();
+        for (const auto heldUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(testDelayMs);
+             std::chrono::steady_clock::now() < heldUntil;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             editor::getEditorHost().reportLoadingProgress();
-
-            // a vendored SDK bundle: only the Apple exports use it, and they read the engine folder
-            if (dirEntry.is_directory() && isEngineApiSkippedDir(dirEntry.path())) {
-                it.disable_recursion_pending();
-                continue;
-            }
-
-            if (dirEntry.is_regular_file()) {
-                auto ext = dirEntry.path().extension().string();
-                auto relPath = std::filesystem::relative(dirEntry.path(), engineApiSource);
-
-                // The native application backends are compiled by the project's
-                // own build (see Generator::getPlatformCMakeConfig), so their
-                // implementations travel with the snapshot; everything else is
-                // header-only API.
-                const bool isPlatformSource =
-                    !relPath.empty() && relPath.begin()->string() == "platform" &&
-                    (ext == ".cpp" || ext == ".mm" || ext == ".m");
-
-                if (ext == ".h" || ext == ".hpp" || ext == ".inl" || ext == ".glsl" || ext == ".frag" || ext == ".vert" || isPlatformSource) {
-                    auto destPath = engineApiDest / relPath;
-                    std::error_code folderError;
-                    FileUtils::createDirectories(destPath.parent_path(), folderError);
-
-                    std::ifstream sourceFile(dirEntry.path(), std::ios::in | std::ios::binary);
-                    if (!sourceFile) {
-                        Out::warning("Failed to read engine API source file: %s", dirEntry.path().string().c_str());
-                        continue;
-                    }
-
-                    std::string sourceContent(
-                        (std::istreambuf_iterator<char>(sourceFile)),
-                        std::istreambuf_iterator<char>());
-
-                    if (FileUtils::writeFile(destPath, sourceContent) == FileUtils::WriteResult::Written) {
-                        updatedFiles++;
-                    }
-                }
-            }
         }
 
-        Out::info("Synced engine API in project: %s (%d files updated)", engineApiDest.string().c_str(), updatedFiles);
+        // The native application backends are compiled by the project's own build (see
+        // Generator::getPlatformCMakeConfig), so their implementations travel with the snapshot;
+        // everything else is header-only API.
+        auto wanted = [](const std::filesystem::path& relPath) {
+            const std::string ext = relPath.extension().string();
+            const bool isPlatformSource = !relPath.empty() && relPath.begin()->string() == "platform" &&
+                                          (ext == ".cpp" || ext == ".mm" || ext == ".m");
+            return ext == ".h" || ext == ".hpp" || ext == ".inl" || ext == ".glsl" || ext == ".frag" || ext == ".vert" || isPlatformSource;
+        };
+        // a vendored SDK bundle: only the Apple exports use it, and they read the engine folder
+        const engineapi::SyncStats stats = engineapi::sync(engineApiSource, engineApiDest, getProjectInternalPath() / "engine-api.sync",
+                                                           isEngineApiSkippedDir, wanted,
+                                                           []() { editor::getEditorHost().reportLoadingProgress(); });
+        const int updatedFiles = stats.updated;
+
+        Out::info("Synced engine API in project: %s (%d files updated, %d read, %d unchanged since the last sync)",
+                  engineApiDest.string().c_str(), updatedFiles, stats.read, stats.skipped);
 
     } catch (const std::exception& e) {
         Out::error("Failed to copy engine API: %s", e.what());

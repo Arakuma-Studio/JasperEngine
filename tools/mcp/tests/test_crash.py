@@ -79,6 +79,36 @@ async def test_debug_crash_is_refused_without_the_flag(ed: Editor):
     ed.check(health["watchdog"]["enabled"], "the editor runs the hang watchdog by default")
 
 
+async def test_health_while_the_project_loads():
+    """#503: while the editor opens its project (held 8 s by JASPER_TEST_PROJECT_LOAD_DELAY_MS) the
+    main thread answers nothing: get_editor_health says the project is loading and with what, and a
+    call waiting in the queue hears it as progress before it runs."""
+    env = {"JASPER_TEST_PROJECT_LOAD_DELAY_MS": "8000"}
+    # the harness's device check (JASPER_MCP_EXPECT_DEVICE) is a main-thread call: it would wait out the load
+    expected_device = os.environ.pop("JASPER_MCP_EXPECT_DEVICE", None)
+    try:
+        async with Editor(create=True, name="Crash Loading CI", env=env) as ed:
+            await loading_answers(ed)
+    finally:
+        if expected_device is not None:
+            os.environ["JASPER_MCP_EXPECT_DEVICE"] = expected_device
+
+
+async def loading_answers(ed: Editor) -> None:
+    health = await ed.call("get_editor_health", timeout=10)
+    ed.check(health.get("project_loading"), f"the load shows: {health}")
+    notes: list = []
+
+    async def heard(progress, total, message):
+        notes.append(message or "")
+
+    r = await ed.call_raw("editor_status", progress=heard, timeout=120)
+    ed.check(not r.is_error, r.text)
+    ed.check(any("opening the project" in note for note in notes), f"progress while it waited: {notes}")
+    health = await ed.call("get_editor_health")
+    ed.check("project_loading" not in health, f"the load is over: {health}")
+
+
 async def test_health_off_main():
     async with Editor(create=True, name="Crash Health CI", extra_args=["--allow-debug-crash"]) as ed:
         await ed.call("set_hang_watchdog", threshold_ms=1000)

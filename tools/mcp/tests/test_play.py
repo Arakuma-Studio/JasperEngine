@@ -1,7 +1,10 @@
 """Public console, play-session, Lua evaluation and input contracts on an owned empty project."""
 
+import asyncio
 import hashlib
 import json
+import math
+import time
 
 import harness
 from harness import Editor, skip
@@ -278,6 +281,166 @@ async def test_scene_camera_3d(ed: Editor):
         await ed.check_error("set_scene_camera", scene=sid, zoom=2, contains="2D")
     finally:
         await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_scene_camera_timed_move(ed: Editor):
+    """#64: set_scene_camera duration travels there over that many seconds, one step per frame (an
+    orbit around its target, a 90 degree turn here), and replies at the end where an instant call
+    lands; a later moving call cuts a move short, a read does not."""
+    made = await ed.call("create_scene", name="CameraMove", type="3d")
+    sid = made["scene"]["id"]
+    try:
+        await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0])
+        started = time.monotonic()
+        move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 2.0,
+                                                                    "easing": "linear"}))
+        await asyncio.sleep(1.0)
+        mid = (await ed.call("set_scene_camera", scene=sid))["camera"]["position"]
+        done = await move
+        took = time.monotonic() - started
+        ed.check(not done.is_error, done.text)
+        x, _, z = done.value["camera"]["position"]
+        ed.check(abs(abs(x) - 10) < 0.05 and abs(z) < 0.05, f"a quarter turn at distance 10: {done.value['camera']}")
+        ed.check(took >= 2.0, f"the call took the move's 2 s: {took:.2f}")
+        angle = math.degrees(math.atan2(abs(mid[0]), mid[2]))
+        ed.check(5 < angle < 85, f"midway the camera was on the way, not at an end: {mid} ({angle:.1f} degrees)")
+        ed.check(abs(math.hypot(mid[0], mid[2]) - 10) < 0.1, f"it turned around the target, not across: {mid}")
+
+        move = asyncio.create_task(ed.call_raw("set_scene_camera", {"scene": sid, "orbit": {"yaw": 90}, "duration": 5.0}))
+        await asyncio.sleep(0.5)
+        await ed.call("set_scene_camera", scene=sid, position=[0, 3, 8])
+        cut = await move
+        ed.check(not cut.is_error and cut.value.get("interrupted"), f"the later call cut the move short: {cut.text}")
+        await ed.check_error("set_scene_camera", scene=sid, view="top", duration=1, contains="without duration")
+    finally:
+        await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_screenshot_names_the_resolution_route(ed: Editor):
+    """#46: a Game view screenshot smaller than asked is the view's size, and next names
+    configure_game_view's resolution; with a fixed resolution the image is that size."""
+    made = await ed.call("create_scene", name="ShotSize", type="ui")
+    sid = made["scene"]["id"]
+    try:
+        await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Marker", "color": [0, 1, 0, 1],
+                                                     "layout": {"anchor": "stretch"}})
+        free = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 4096})
+        ed.check(not free.is_error, free.text)
+        ed.check("configure_game_view" in free.value.get("next", ""), f"next names the route: {free.value}")
+        await ed.call("configure_game_view", resolution="1280x720")
+        try:
+            fixed = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 0})
+            ed.check(not fixed.is_error, fixed.text)
+            ed.check_eq((fixed.value["source_width"], fixed.value["source_height"]), (1280, 720), "the fixed resolution")
+            ed.check("next" not in fixed.value or "configure_game_view" not in fixed.value["next"], f"no hint: {fixed.value}")
+        finally:
+            await ed.call("configure_game_view", resolution="free")
+    finally:
+        await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_transparent_screenshot(ed: Editor):
+    """#502: screenshot transparent of the Game view: RGBA, the sky and background transparent, the
+    box opaque; the scene's background and sky are as before afterwards; a running game is refused."""
+    made = await ed.call("create_scene", name="Cutout", type="3D", path="scenes/Cutout")
+    sid = made["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="box", name="Box")
+    camera = (await ed.call("create_entity", scene=sid, type="camera", name="Camera"))["entity_id"]
+    await ed.call("set_main_camera", scene=sid, entity=camera)
+    await ed.call("set_transform", scene=sid, entity=camera, position=[0, 0, 4])
+    await ed.call("set_properties", scene=sid, entity=camera, values={"camera": {"useTarget": True, "target": [0, 0, 0]}})
+    await ed.call("save_scene", scene=sid)
+    try:
+        cut = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "transparent": True, "max_width": 256})
+        ed.check(not cut.is_error and cut.images, cut.text)
+        ed.check_eq(cut.value.get("alpha"), "straight", cut.text)
+        width, height, channels, rows = decode_png(cut.images[0][0])
+        ed.check_eq(channels, 4, "an RGBA image")
+        corner = rows[2][2 * channels + 3]
+        middle = rows[height // 2][(width // 2) * channels + 3]
+        ed.check(corner <= 8, f"the background is transparent: alpha {corner}")
+        ed.check(middle >= 247, f"the box is opaque: alpha {middle}")
+        plain = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 256})
+        width, height, channels, rows = decode_png(plain.images[0][0])
+        ed.check_eq(channels, 3, "a plain screenshot stays RGB")
+        sky = rows[2][0:3]
+        ed.check(min(sky) < 245 and max(sky) > 10, f"the sky is drawn again, not the capture's black or white: {sky}")
+        await ed.call("play", action="start", scene=sid)
+        try:
+            await ed.check_error("screenshot", view="game", transparent=True, contains="pause")
+            await ed.call("play", action="pause")
+            paused = await ed.call_raw("screenshot", {"view": "game", "transparent": True, "max_width": 128})
+            ed.check(not paused.is_error and paused.images, f"a paused game cuts out: {paused.text}")
+        finally:
+            await ed.call("play", action="stop")
+        await ed.check_error("screenshot", view="scene", scene=sid, transparent=True, contains="game")
+    finally:
+        await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_paused_screenshot_shows_eval_change(ed: Editor):
+    """#46: Play paused, eval_lua recolours a UI image; the next screenshot shows it without a step."""
+    made = await ed.call("create_scene", name="PausedShot", type="ui", path="scenes/PausedShot")
+    sid = made["scene"]["id"]
+    await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Marker", "color": [0, 1, 0, 1],
+                                                 "layout": {"anchor": "stretch"}})
+    await ed.call("save_scene", scene=sid)
+
+    async def centre():
+        shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 320})
+        ed.check(not shot.is_error and shot.images, shot.text)
+        width, height, channels, rows = decode_png(shot.images[0][0])
+        return rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
+
+    await ed.call("play", action="start", scene=sid)
+    try:
+        await ed.call("wait", frames=3)
+        await ed.call("play", action="pause")
+        before = await centre()
+        ed.check(before[1] > 200 and before[0] < 40, f"green before: {before}")
+        await ed.call("eval_lua", code="object('Marker', 'Image'):setColor(1, 0, 0, 1)")
+        after = await centre()
+        ed.check(after[0] > 200 and after[1] < 40, f"the paused screenshot shows the red set while paused: {after}")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+
+
+async def test_play_without_rendering(ed: Editor):
+    """#507: play render false runs the game (frames, game time) without drawing it: a screenshot of
+    the running game is refused naming the fix, a paused one draws, render true draws again; a long
+    wait streams notifications/progress."""
+    made = await ed.call("create_scene", name="NoRender", type="ui", path="scenes/NoRender")
+    sid = made["scene"]["id"]
+    await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Marker", "color": [0, 1, 0, 1],
+                                                 "layout": {"anchor": "stretch"}})
+    await ed.call("save_scene", scene=sid)
+    await ed.call("play", action="start", scene=sid, render=False, fixed_fps=60)
+    try:
+        clock = (await ed.call("get_play_state"))["time"]
+        ed.check_eq(clock["render"], False, f"the play state says it: {clock}")
+        ran = await ed.call("wait", frames=60)
+        ed.check_eq((ran["reason"], ran["frames"]), ("frames", 60), "the game runs its frames")
+        ed.check(ran["game_seconds"] >= 0.99, f"game time advanced: {ran}")
+        await ed.check_error("screenshot", view="game", contains="render: true")
+        notes: list = []
+
+        async def heard(progress, total, message):
+            notes.append(message or "")
+
+        streamed = await ed.call_raw("wait", {"seconds": 2.5}, progress=heard)
+        ed.check(not streamed.is_error, streamed.text)
+        ed.check(any("frame(s)" in note for note in notes), f"the wait streamed its progress: {notes}")
+        await ed.call("play", action="pause")
+        paused = await ed.call_raw("screenshot", {"view": "game", "max_width": 128})
+        ed.check(not paused.is_error and paused.images, f"a paused game still draws: {paused.text}")
+        await ed.call("play", action="resume")
+        await ed.call("play", action="set", render=True)
+        drawn = await ed.call_raw("screenshot", {"view": "game", "max_width": 128})
+        ed.check(not drawn.is_error and drawn.images, f"render true draws again: {drawn.text}")
+    finally:
+        await ed.call("play", action="stop", render=True, fixed_fps=0)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 # -- Play Mode Changes (S24 R26-R30, R39; AC13) -----------------------------------------------
