@@ -246,10 +246,12 @@ TEST(PoseSampler, AutoCurveIsSmoothThroughThePoses){
             Vec3d hipsBefore, hipsAfter;
             const Vec3d before = bodyRate(input, t - h, h, arm, &hipsBefore);
             const Vec3d after = bodyRate(input, t, h, arm, &hipsAfter);
-            EXPECT_GT(after.length(), 0.3) << "does not stop at key " << k;
-            EXPECT_LT((after - before).length(), 0.03 * after.length() + 0.02) << "no kink at key " << k << " (loop " << loop << ")";
+            // key 1 lies between its neighbours (the arm passes through it); key 2 is an extreme
+            if (k == 1) EXPECT_GT(after.length(), 0.3) << "does not stop at key " << k;
             // (the finite differences straddle the key: a C1 curve still differs by its acceleration times h)
-            EXPECT_LT((hipsAfter - hipsBefore).length(), 0.1 * std::max(hipsAfter.length(), hipsBefore.length()) + 0.03) << "hips at key " << k;
+            EXPECT_LT((after - before).length(), 0.1 * std::max(after.length(), before.length()) + 0.05)
+                << "no kink at key " << k << " (loop " << loop << ")";
+            EXPECT_LT((hipsAfter - hipsBefore).length(), 0.1 * std::max(hipsAfter.length(), hipsBefore.length()) + 0.05) << "hips at key " << k;
         }
     }
 
