@@ -402,21 +402,23 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
         return false;
     }
 
-    // 3. the game's content as assets/game, without the names Android's asset filter leaves out
+    // 3. the game's content as assets/game (an Android Compile build's: the assets root), without
+    // the names Android's asset filter leaves out
     const fs::path assets = package.workDir / "assets";
-    if (!copyTree(package.contentDir, assets / "game", error)) return false;
+    const fs::path contentRoot = package.contentFolder.empty() ? assets : assets / package.contentFolder;
+    if (!copyTree(package.contentDir, contentRoot, error)) return false;
     std::vector<std::string> content, ignored;
     for (auto it = fs::recursive_directory_iterator(assets, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string relative = FileUtils::pathToGenericUtf8(it->path().lexically_relative(assets));
         if (isIgnoredAndroidAsset(FileUtils::pathToUtf8(it->path().filename()))) {
             // named as the content has it (below assets/game)
-            ignored.push_back(FileUtils::pathToGenericUtf8(it->path().lexically_relative(assets / "game")));
+            ignored.push_back(FileUtils::pathToGenericUtf8(it->path().lexically_relative(contentRoot)));
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;
         }
         if (it->is_regular_file(ec)) content.push_back(relative);
     }
-    for (const std::string& relative : ignored) fs::remove_all(assets / "game" / FileUtils::pathFromUtf8(relative), ec);
+    for (const std::string& relative : ignored) fs::remove_all(contentRoot / FileUtils::pathFromUtf8(relative), ec);
     if (!ignored.empty()) {
         std::string list;
         for (size_t i = 0; i < ignored.size() && i < 5; i++) list += (i ? ", " : "") + ignored[i];
@@ -483,6 +485,14 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
     size_t libraries = 0;
     const bool compressLibraries = compressesNativeLibraries(package);
     for (const std::string& abi : abis) {
+        const auto own = package.nativeLibraries.find(abi);
+        if (own != package.nativeLibraries.end()) {
+            for (const fs::path& library : own->second) {
+                if (!writer.addFile("lib/" + abi + "/" + library.filename().string(), library, !compressLibraries, error)) return false;
+                libraries++;
+            }
+            continue;
+        }
         const fs::path dir = package.runtimeDir / "lib" / abi;
         if (!fs::is_directory(dir, ec)) {
             error = "the Android player runtime has no " + abi + " libraries (lib/" + abi + ")";
@@ -547,10 +557,11 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
         if (!packWriter.open(packModule, error) || !copyLinked(packLinked, packWriter, true) || !packWriter.finish(error)) return false;
 
         const fs::path unsignedBundle = package.workDir / "unsigned.aab";
-        if (!run(runner, {tools.java.path.string(), "-jar", bundletool.string(), "build-bundle",
-                          "--modules=" + assembled.string() + "," + packModule.string(), "--output=" + unsignedBundle.string(), "--overwrite"},
-                 package.workDir, error))
-            return false;
+        std::vector<std::string> build = {tools.java.path.string(), "-jar", bundletool.string(), "build-bundle",
+                                          "--modules=" + assembled.string() + "," + packModule.string(), "--output=" + unsignedBundle.string(),
+                                          "--overwrite"};
+        for (const auto& [where, file] : package.bundleMetadata) build.push_back("--metadata-file=" + where + ":" + file.string());
+        if (!run(runner, build, package.workDir, error)) return false;
         // (no -sigalg: the one that fits the key, which may be EC)
         if (!run(runner, {tools.jarsigner.path.string(), "-keystore", key.keystore.string(), "-storepass:file", key.storeSecret.path.string(),
                           "-keypass:file", key.keySecret.path.string(), "-digestalg", "SHA-256", "-signedjar",

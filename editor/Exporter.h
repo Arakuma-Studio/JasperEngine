@@ -127,6 +127,10 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
+        // S102 R5, R12: the engine library a Compile build links ("auto", "prebuilt" or "local"),
+        // and a folder of locally built archives (--engine-libs-dir; JASPER_ENGINE_LIBS_DIR too)
+        std::string engineLibrary = "auto";
+        fs::path engineLibsDir;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -142,6 +146,10 @@ namespace jasperengine::editor {
         std::vector<std::string> carried;
         // W-NATIVE-MOCK: plugins only a Lua mock answers on the platform
         std::vector<std::string> nativeWarnings;
+        // an Android Compile build's route (docs/specs/S103-android-compile-in-editor.md R2) and the
+        // reasons that send it to the template route (a subset of `reasons`)
+        AndroidRoute androidRoute = AndroidRoute::None;
+        std::vector<std::string> androidTemplateReasons;
     };
 
     // What a Player build produced (the CLI's, MCP's and UI's report)
@@ -189,6 +197,13 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
+        // "built <fingerprint>", the template route's), the ABIs it built, and the engine library
+        // each linked (S102 R12: "prebuilt <id>" or "local (<reason>)")
+        AndroidRoute androidRoute = AndroidRoute::None;
+        std::string androidTemplate;
+        std::vector<std::string> androidAbis;
+        std::string engineLibrary;
     };
 
     struct ExportProgress {
@@ -221,6 +236,10 @@ namespace jasperengine::editor {
     };
 
     struct ExporterTestAccess;
+
+    namespace androidnative {
+        struct NativeTools;
+    }
 
     class Exporter {
         friend struct ExporterTestAccess;
@@ -346,6 +365,21 @@ namespace jasperengine::editor {
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
         bool keepBuildSymbols(const fs::path& executable);
+        // An Android Compile build (docs/specs/S103-android-compile-in-editor.md R3-R6, export/
+        // ExporterAndroid.cpp): runExport's generation into the shared tree, then per ABI the native
+        // library (instead of the desktop configure and build), then the player template repacked
+        bool androidCompile = false;
+        std::shared_ptr<androidnative::NativeTools> androidTools;
+        // per ABI: the stripped libraries the package carries, and a release bundle's debug metadata
+        std::map<std::string, std::vector<fs::path>> androidLibraries;
+        std::map<std::string, fs::path> androidDebugMetadata;
+        std::vector<std::string> androidAbis;
+        void runAndroidCompile(const BuildMethodChoice& choice);
+        bool buildAndroidLibraries();
+        bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::string& configureOutput);
+        bool androidPrefabPackages(const std::string& abi, const fs::path& engineLibrary, std::map<std::string, fs::path>& packageDirs);
+        bool packageAndroidCompile();
+        std::string androidNdkRevision() const;
 
         // Lua sources copyLua() shipped (where they are on disk: the assets walk may reach them
         // through a link), so copyAssets() can skip them

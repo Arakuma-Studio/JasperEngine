@@ -104,21 +104,31 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
             const std::vector<std::string> others = needsInFolder(scan, "android", [](const std::string& file) {
                 return file.rfind("res/", 0) == 0 || file == "AndroidManifest.xml" || file == "proguard-rules.pro";
             });
-            if (!sources.empty()) needs.compileReasons.push_back(needsNamed("Java/Kotlin plugins", sources));
-            if (!libraries.empty()) needs.compileReasons.push_back(needsNamed("Android plugin libraries", libraries));
-            if (!others.empty()) needs.compileReasons.push_back(needsNamed("Android plugin resources, manifest and R8 rules", others));
+            // every Android reason past C++ needs Gradle: the template route (S103 R2)
+            auto templateReason = [&needs](const std::string& reason) {
+                needs.compileReasons.push_back(reason);
+                needs.androidTemplateReasons.push_back(reason);
+            };
+            // the files a Gradle plugin reads from the app module (google-services, AppGallery Connect)
+            const std::vector<std::string> pluginConfigs = needsInFolder(scan, "android", [](const std::string& file) {
+                return file == "google-services.json" || file == "agconnect-services.json";
+            });
+            if (!sources.empty()) templateReason(needsNamed("Java/Kotlin plugins", sources));
+            if (!libraries.empty()) templateReason(needsNamed("Android plugin libraries", libraries));
+            if (!others.empty()) templateReason(needsNamed("Android plugin resources, manifest and R8 rules", others));
+            if (!pluginConfigs.empty()) templateReason(needsNamed("Gradle plugin config files", pluginConfigs));
             const std::vector<std::string> dependencies = needsNonEmpty(android.gradleDependencies);
             const std::vector<std::string> repositories = needsNonEmpty(android.gradleRepositories);
             const std::vector<std::string> properties = needsNonEmpty(android.gradleProperties);
-            if (!dependencies.empty()) needs.compileReasons.push_back(needsNamed("Gradle dependencies (android.gradle_dependencies)", dependencies));
-            if (!repositories.empty()) needs.compileReasons.push_back(needsNamed("Maven repositories (android.gradle_repositories)", repositories));
-            if (!properties.empty()) needs.compileReasons.push_back(needsNamed("Gradle properties (android.gradle_properties)", properties));
+            if (!dependencies.empty()) templateReason(needsNamed("Gradle dependencies (android.gradle_dependencies)", dependencies));
+            if (!repositories.empty()) templateReason(needsNamed("Maven repositories (android.gradle_repositories)", repositories));
+            if (!properties.empty()) templateReason(needsNamed("Gradle properties (android.gradle_properties)", properties));
             // tools: attributes are merge rules for Gradle's manifest merger, which only Gradle runs
             const std::pair<std::string, const std::string*> fragments[] = {{"android.manifest_xml", &android.manifestXml},
                                                                             {"android.manifest_application_xml", &android.manifestApplicationXml}};
             for (const auto& [setting, xml] : fragments) {
                 if (!needsHasText(*xml)) continue;
-                if (xml->find("tools:") != std::string::npos) needs.compileReasons.push_back(setting + " uses tools: merge rules (Gradle's manifest merger)");
+                if (xml->find("tools:") != std::string::npos) templateReason(setting + " uses tools: merge rules (Gradle's manifest merger)");
                 else needs.carried.push_back(setting);
             }
             const std::vector<std::string> permissions = needsNonEmpty(android.extraPermissions);

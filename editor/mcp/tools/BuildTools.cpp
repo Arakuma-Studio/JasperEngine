@@ -45,6 +45,7 @@
 #include "platform/AndroidTools.h"
 #include "platform/IosProject.h"
 #include "platform/ExternalTools.h"
+#include "toolchains/Toolchains.h"
 #include "util/BuiltPlayers.h"
 #include "BuildDevices.h"
 #include "pool/ShaderPool.h"
@@ -705,6 +706,13 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         result["compile_reasons"] = report.compileReasons;
         result["carried"] = report.carried;
         result["player_id"] = report.playerId;
+        // S103 R15: an Android Compile build's route, template, engine library and ABIs
+        if (report.androidRoute != AndroidRoute::None) {
+            result["android_route"] = androidRouteName(report.androidRoute);
+            if (!report.androidTemplate.empty()) result["android_template"] = report.androidTemplate;
+            result["android_abis"] = report.androidAbis;
+        }
+        if (!report.engineLibrary.empty()) result["engine_library"] = report.engineLibrary;
         // S34: the engine modules the build ships, and the first reason of each
         result["modules"] = report.modules;
         for (const std::string& module : report.modules)
@@ -1794,9 +1802,19 @@ void getBuildInfoTool(const CallPtr& call) {
         const std::optional<PlayerInfo> runtime =
             PlayerRuntimes::find(Exporter::playerIdFor(config, project->isDevelopmentBuild()), {}, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        // S103: an Android Compile build's route, and the managed tools it lacks
+        if (target == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
+            toolchains::ProbeContext context;
+            context.androidTargetSdk = project->getAndroidProjectSettings().targetSdk;
+            missingTools = Json::array();
+            for (const toolchains::Probe& probe :
+                 toolchains::probeAll({choice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context))
+                if (!probe.ok()) missingTools.push_back(probe.displayName + ": " + probe.message + (probe.next.empty() ? "" : " (" + probe.next + ")"));
+        }
         platforms[buildPlatformName(target)] = {{"target", project->isTargetPlatform(target)},
                                                 {"method", buildMethodName(choice.method)},
                                                 {"compile_reasons", choice.reasons},
+                                                {"android_route", androidRouteName(choice.androidRoute)},
                                                 {"carried", choice.method == BuildMethod::Prebuilt ? choice.carried : std::vector<std::string>{}},
                                                 {"tools_missing", missingTools},
                                                 {"output_dir", FileUtils::pathToGenericUtf8(defaultPlayerDir(project, target))}};

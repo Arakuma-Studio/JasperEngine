@@ -118,6 +118,13 @@ void ExportWindow::refreshPlayerState() {
         m_androidMissing = platform::AndroidTools::discover(m_project->getAndroidProjectSettings().targetSdk).missing;
     }
     if (config.platform == ShipPlatform::IOS) m_iosXcodeMissing = platform::findXcode().missing;
+    // S103 R14: the managed tools an Android Compile build runs (the template route adds Gradle)
+    m_androidToolProbes.clear();
+    if (config.platform == ShipPlatform::Android && m_methodChoice.method == BuildMethod::Compile) {
+        toolchains::ProbeContext context;
+        context.androidTargetSdk = m_project->getAndroidProjectSettings().targetSdk;
+        m_androidToolProbes = toolchains::probeAll({m_methodChoice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context);
+    }
 }
 
 bool ExportWindow::playerBuildBlocked(std::string& why) const {
@@ -143,6 +150,18 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
         }
         return false;
     }
+    // Compile for Android: in the editor, with its managed tools and the player template (S103)
+    if (platform == ShipPlatform::Android) {
+        if (!m_playerRuntime) {
+            why = "The " + m_playerRuntimeId + " player runtime is not installed: Download it above (the build repacks its template).";
+            return true;
+        }
+        if (const std::optional<toolchains::Block> block = toolchains::blockFor(m_androidToolProbes)) {
+            why = "Android tools are missing: Install them under Tools.\n" + block->message;
+            return true;
+        }
+        return false;
+    }
     // Compile: this computer's platform and the web only
     if (platform == ShipPlatform::Web) {
         if (!m_emsdkInfo.found) {
@@ -153,8 +172,8 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
     }
     if (platform != hostBuildPlatform()) {
         why = std::string("This project compiles from source (") + (m_methodChoice.reasons.empty() ? "Compile chosen" : m_methodChoice.reasons.front()) +
-              "), which builds for this computer and the web only. Choose C++ Source Project and build it with " +
-              (platform == ShipPlatform::Android ? "Android Studio" : platform == ShipPlatform::IOS ? "Xcode" : "that platform's CMake") + ".";
+              "), which builds for this computer, Android and the web only. Choose C++ Source Project and build it with " +
+              (platform == ShipPlatform::IOS ? "Xcode" : "that platform's CMake") + ".";
         return true;
     }
     if (!m_missingBuildTools.empty()) {
@@ -209,6 +228,18 @@ void ExportWindow::drawPlayerRows() {
     ImGui::AlignTextToFramePadding();
     if (m_methodChoice.method == BuildMethod::Prebuilt) {
         ImGui::TextUnformatted("Prebuilt player (no compiler needed)");
+    } else if (target == ShipPlatform::Android) {
+        // S103 R14: both routes compile in the editor; the template route says which SDK input needs it
+        if (m_methodChoice.androidRoute == AndroidRoute::Template && !m_methodChoice.androidTemplateReasons.empty())
+            ImGui::Text("Compile in the editor with Android SDKs: %s", m_methodChoice.androidTemplateReasons.front().c_str());
+        else
+            ImGui::TextUnformatted("Compile in the editor");
+        std::string all;
+        for (const std::string& r : m_methodChoice.reasons) all += "- " + r + "\n";
+        ImGui::SetItemTooltip("%s", all.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Export as project")) selectPlatform(m_platform, false);
+        ImGui::SetItemTooltip("Writes the Android Studio project instead (Build Type: C++ Source Project).");
     } else {
         const std::string reason = m_methodChoice.reasons.empty() ? std::string("Compile chosen") : m_methodChoice.reasons.front();
         ImGui::Text("Compile from source: %s", reason.c_str());
@@ -296,7 +327,23 @@ void ExportWindow::drawPlayerRows() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SetItemTooltip("Project Settings > Android > Keystore; its passwords are asked when you build and never saved.");
-        if (m_methodChoice.method == BuildMethod::Prebuilt) {
+        if (m_methodChoice.method == BuildMethod::Compile) {
+            // S103 R14: each managed tool, Installed or Install (its download size)
+            beginRow("Tools");
+            for (const toolchains::Probe& probe : m_androidToolProbes) {
+                ImGui::PushID(probe.tool.c_str());
+                if (probe.ok()) {
+                    ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " %s: Installed%s", probe.displayName.c_str(), probe.pinned ? "" : " (unpinned)");
+                } else {
+                    ImGui::TextColored(warningColor, ICON_FA_CIRCLE_XMARK " %s", probe.displayName.c_str());
+                    ImGui::SameLine();
+                    const std::string label = probe.downloadBytes ? "Install (" + megabytes(probe.downloadBytes) + ")" : std::string("Install");
+                    if (ImGui::SmallButton(label.c_str())) m_externalToolsRequested = true;
+                    if (!probe.message.empty()) ImGui::SetItemTooltip("%s", probe.message.c_str());
+                }
+                ImGui::PopID();
+            }
+        } else if (m_methodChoice.method == BuildMethod::Prebuilt) {
             beginRow("Tools");
             if (m_androidMissing.empty()) {
                 ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " JDK, build-tools and platform found (no NDK or Gradle needed)");

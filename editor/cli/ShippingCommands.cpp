@@ -170,6 +170,8 @@ namespace {
             "                           universal APK of every ABI). Default: Project Settings > Android\n"
             "  --start-scene s          the scene the game starts with (id or name)\n"
             "  --players-dir D          where the player runtimes are (also JASPER_PLAYERS_DIR)\n"
+            "  --engine-library e       a Compile build's engine library: auto (default), prebuilt or local\n"
+            "  --engine-libs-dir D      locally built engine library archives (also JASPER_ENGINE_LIBS_DIR)\n"
             "  --allow-player-mismatch  a player of another engine version (engine development only)\n"
             "  --ios-simulator          an unsigned simulator .app instead of an archive\n"
             "  --allow-missing-assets   build even when a scene references a missing asset\n"
@@ -179,7 +181,7 @@ namespace {
             "  --run-seconds S          with --run-device: follow its log for S seconds (default 0: return\n"
             "                           once it launched; web: serve the page until interrupted)\n"
             "  --json                   the result as JSON\n"
-            "Prints method, compile_reason, player, modules (the engine modules the build ships), left_out,\n"
+            "Prints method, compile_reason, android_route, android_template, engine_library, abis, player, modules (the engine modules the build ships), left_out,\n"
             "module (why one is needed), output, executable, content_manifest, artifact, warning and note\n"
             "lines (and profile: with --profile; device:, installed: and url: with --run-device); exits 1 when the\n"
             "build or the device run fails, 2 on bad arguments.\n",
@@ -193,8 +195,8 @@ namespace {
 int ShippingCommands::runBuild(int argc, char** argv, const char* executableName) {
     attachConsole();
     EditorHostOverrideGuard hostOverride(nullptr);
-    fs::path projectPath, out, playersDir;
-    std::string platformName, backend, method = "auto", androidFormat, startScene, profileName, runDevice;
+    fs::path projectPath, out, playersDir, engineLibsDir;
+    std::string platformName, backend, method = "auto", androidFormat, startScene, profileName, runDevice, engineLibrary = "auto";
     bool noPatch = false;
     double runSeconds = 0.0;
     bool development = false, pack = false, json = false, mismatch = false, simulator = false, allowMissing = false;
@@ -225,6 +227,11 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         } else if (arg == "--players-dir") {
             if (!takeValue(argc, argv, i, value, "build")) return 2;
             playersDir = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--engine-library") {
+            if (!takeValue(argc, argv, i, engineLibrary, "build")) return 2;
+        } else if (arg == "--engine-libs-dir") {
+            if (!takeValue(argc, argv, i, value, "build")) return 2;
+            engineLibsDir = CommandLine::absoluteArgPath(value);
         } else if (arg == "--development") {
             development = true;
         } else if (arg == "--pack") {
@@ -272,6 +279,10 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         std::fprintf(stderr, "build: --android-format is aab, apk-per-abi or apk (got %s)\n", androidFormat.c_str());
         return 2;
     }
+    if (engineLibrary != "auto" && engineLibrary != "prebuilt" && engineLibrary != "local") {
+        std::fprintf(stderr, "build: --engine-library is auto, prebuilt or local (got %s)\n", engineLibrary.c_str());
+        return 2;
+    }
     if (!backend.empty() && normalizeBackend(backend).empty()) {
         std::fprintf(stderr, "build: unknown backend %s (glcore, gles3, vulkan, d3d11, metal)\n", backend.c_str());
         return 2;
@@ -281,6 +292,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     config.developmentBuild = development;
     config.packNativeResources = pack;
     config.playersDir = playersDir;
+    config.engineLibrary = engineLibrary;
+    config.engineLibsDir = engineLibsDir;
     config.allowPlayerMismatch = mismatch;
     config.iosSimulator = simulator;
     config.allowMissingAssets = allowMissing;
@@ -403,6 +416,13 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["compile_reasons"] = result.compileReasons;
         report["carried"] = result.carried;
         report["player_id"] = result.playerId;
+        // S103 R15: an Android Compile build's route, template, engine library and ABIs
+        if (result.androidRoute != AndroidRoute::None) {
+            report["android_route"] = androidRouteName(result.androidRoute);
+            if (!result.androidTemplate.empty()) report["android_template"] = result.androidTemplate;
+            report["android_abis"] = result.androidAbis;
+        }
+        if (!result.engineLibrary.empty()) report["engine_library"] = result.engineLibrary;
         report["modules"] = result.modules;
         report["modules_left_out"] = result.modulesLeftOut;
         ordered_json evidence = ordered_json::array();
@@ -461,6 +481,14 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         if (!result.buildProfile.empty()) std::printf("profile: %s\n", result.buildProfile.c_str());
         if (result.methodUsed != BuildMethod::Auto) std::printf("method: %s\n", buildMethodName(result.methodUsed));
         for (const std::string& reason : result.compileReasons) std::printf("compile_reason: %s\n", reason.c_str());
+        if (result.androidRoute != AndroidRoute::None) std::printf("android_route: %s\n", androidRouteName(result.androidRoute));
+        if (!result.androidTemplate.empty()) std::printf("android_template: %s\n", result.androidTemplate.c_str());
+        if (!result.engineLibrary.empty()) std::printf("engine_library: %s\n", result.engineLibrary.c_str());
+        if (!result.androidAbis.empty()) {
+            std::string abis;
+            for (const std::string& abi : result.androidAbis) abis += (abis.empty() ? "" : " ") + abi;
+            std::printf("abis: %s\n", abis.c_str());
+        }
         for (const std::string& item : result.carried) std::printf("carried: %s\n", item.c_str());
         if (ok) {
             if (!result.playerId.empty()) std::printf("player: %s\n", result.playerId.c_str());

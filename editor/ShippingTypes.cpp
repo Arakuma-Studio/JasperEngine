@@ -85,6 +85,15 @@ bool editor::parseAndroidFormat(const std::string& name, AndroidFormat& out) {
     return false;
 }
 
+const char* editor::androidRouteName(AndroidRoute route) {
+    switch (route) {
+        case AndroidRoute::Repack: return "repack";
+        case AndroidRoute::Template: return "template";
+        case AndroidRoute::None: break;
+    }
+    return "";
+}
+
 std::vector<std::string> editor::platformBackends(BuildPlatform platform) {
     switch (platform) {
         case BuildPlatform::Windows: return {"d3d11", "glcore", "vulkan"};
