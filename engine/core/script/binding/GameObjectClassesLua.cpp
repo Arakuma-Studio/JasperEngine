@@ -4442,6 +4442,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("resetFootIK", &AnimationState::resetFootIK)
         // a humanoid clip, or a generic clip being retargeted
         .addProperty("isHumanoid", &AnimationState::isHumanoid)
+        // the clip's tracks (humanoid tracks aside), and how many found their GameObject: 0 of
+        // several plays and moves nothing (the clip's paths name another hierarchy)
+        .addProperty("trackCount", &AnimationState::getTrackCount)
+        .addProperty("boundTracks", &AnimationState::getBoundTracks)
         .endClass();
 
     // upstream's AnimatorStateInfo of the Animation Player (AnimationPlayer:getCurrentStateInfo):

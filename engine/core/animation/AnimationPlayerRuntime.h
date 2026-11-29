@@ -218,6 +218,8 @@ namespace jasperengine::anim{
         // humanoid rig" warning was given for
         uint64_t humanoidRevision = 0;
         const AnimationClip* humanoidWarned = nullptr;
+        // the clip a "binds none of its tracks" warning was given for (#360)
+        const AnimationClip* unboundWarned = nullptr;
         bool startAtEnd = false;            // started backwards before its clip loaded: at its length then
         bool stopAtCycleEnd = false;        // a queued state waits for it: stops at its next end (R17)
         // R1b: an ended state (once at its end, or a state a queue stopped at its cycle end) is
