@@ -288,6 +288,10 @@ namespace jasperengine{
         // order when empty (32-bit past 65536 vertices). dynamic: the GPU buffers are rewritten in
         // place while the vertex and index counts stay (geometry rebuilt every frame). False, with
         // `error` naming the fix, when the arrays do not fit together (the mesh is left as it was).
+        // #332 Material.load: a copy of the material of a .material asset ("assets/" optional) as a
+        // mesh of the running scenes uses it (cooked scenes carry each submesh's material with
+        // its asset path); false when no mesh of them links that asset. A linear walk of the meshes
+        static bool findLinkedMaterial(const std::string& path, Material& out);
         bool createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
                         const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
                         bool dynamic, std::string& error);

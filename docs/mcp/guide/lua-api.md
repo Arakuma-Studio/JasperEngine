@@ -2321,6 +2321,11 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setShaderUniform(name, float/Vector2/3/4)`, `getShaderUniform(name)`, `removeShaderUniform(name)` | methods: a value under its materials' parameters (a material setting the same name wins, and a warning says so): to win over the material use a `MaterialPropertyBlock` |
 | instancing: `createInstancedMesh()`, `addInstance(...)`, `updateInstance(i, ...)`, `removeInstance(i)`, `getNumInstances()`, `clearInstances()` | methods |
 
+`Material.load(path)` returns a copy of a `.material` asset's material ("assets/" optional), as a mesh
+of the running scenes uses it: `mesh:setMaterial(Material.load("Models/Coin/Coin.material"))` gives a
+runtime mesh the asset's look, edits of the asset included. Only materials of the build: one no mesh of a
+running scene uses gives nil and an error naming the fix (put it on a mesh of the scene; a hidden
+template works). A walk of the scene's meshes: load once, not every frame.
 `Material` (rw): `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `alphaMode`,
 `alphaCutoff`, `emissiveFactor`, `baseColorTexture`, `emissiveTexture`,
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture`, `lighting`
@@ -2451,6 +2456,11 @@ segments quads, 1..255, for `library:water` WAVES), `createWall(w, h [, tiles])`
 `(baseR, topR, h)` / `(r, h, slices, stacks)` / `(baseR, topR, h, slices, stacks)`,
 `createCapsule(...)` (same overload shapes as cylinder), `createTorus(r, ringR [, sides, rings])`.
 Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)`.
+Axes (local space, every shape centred on the origin): `createPlane` and `createGrid` lie in XZ facing +Y
+(width along X, depth along Z, uv (0, 0) at -X -Z); `createWall` stands in XY facing +Z, the way a camera
+looks at it from +Z (width along X, height along Y, uv (0, 0) at the top left); `createBox` spans width
+on X, height on Y, depth on Z; `createSphere`, `createCylinder` and `createCapsule` stand along Y (a
+capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ around Y.
 
 ### 4.5 Sprite (Mesh)
 

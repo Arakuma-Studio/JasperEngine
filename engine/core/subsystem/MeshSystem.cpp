@@ -4495,6 +4495,34 @@ static void dropMeshAssetLink(MeshComponent& mesh){
     resetPrimitiveIndices(mesh);
 }
 
+bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
+    std::string wanted = path;
+    std::replace(wanted.begin(), wanted.end(), '\\', '/');
+    while (wanted.compare(0, 2, "./") == 0)
+        wanted.erase(0, 2);
+    if (wanted.empty())
+        return false;
+    // asset paths are project-relative ("assets/..."): an assets-relative one finds them too
+    static const std::string assetsFolder = "assets/";
+    const std::string other = wanted.compare(0, assetsFolder.size(), assetsFolder) == 0 ? wanted.substr(assetsFolder.size()) : assetsFolder + wanted;
+    for (Scene* scene : Engine::getScenesSnapshot()){
+        if (!scene || !scene->isComponentRegistered<MeshComponent>())
+            continue;
+        auto meshes = scene->getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                const std::string& linked = mesh.submeshes[s].material.name.path;
+                if (!linked.empty() && (linked == wanted || linked == other)){
+                    out = mesh.submeshes[s].material;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
                             const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
                             bool dynamic, std::string& error){

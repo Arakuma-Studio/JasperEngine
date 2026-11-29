@@ -4,8 +4,10 @@
 // A mesh from per-vertex arrays at runtime (#329, Unity's Mesh.vertices / normals / uv / colors /
 // triangles): MeshSystem::createMesh fills the buffers the primitives use, computes what is left
 // out, refuses arrays that do not fit, goes 32-bit past 65536 vertices and back, rewrites a dynamic
-// mesh in place; Lua's Mesh:setGeometry takes vectors or flat numbers.
+// mesh in place; Lua's Mesh:setGeometry takes vectors or flat numbers. And #332's Material.load: a
+// .material asset's material as a mesh of the running scenes carries it.
 
+#include "Engine.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "object/Mesh.h"
@@ -183,6 +185,35 @@ TEST(MeshGeometry, LuaSetGeometry){
     EXPECT_NE(error.find("call it with a table"), std::string::npos) << error;
 
     ASSERT_EQ(runGeometryLua(L, "geometryMesh = nil; geometryScene = nil"), "");
+}
+
+TEST(MeshGeometry, LuaMaterialLoadCopiesALinkedMaterial){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    Primitive coin(&scene);
+    coin.createBox(1, 1, 1);
+    Material linked;
+    linked.name = AssetRef("assets/Models/Coin/CoinBlinn.material");
+    linked.baseColorFactor = Vector4(1.0f, 0.8f, 0.1f, 1.0f);
+    linked.metallicFactor = 0.9f;
+    coin.setMaterial(linked);
+
+    // only the running scenes are read
+    Material found;
+    EXPECT_FALSE(MeshSystem::findLinkedMaterial("Models/Coin/CoinBlinn.material", found));
+    Engine::setScene(&scene);
+    ASSERT_TRUE(MeshSystem::findLinkedMaterial("assets/Models/Coin/CoinBlinn.material", found));
+    EXPECT_EQ(found.baseColorFactor, linked.baseColorFactor);
+
+    EXPECT_EQ(runGeometryLua(L, R"(
+        local material = Material.load("Models/Coin/CoinBlinn.material")
+        assert(material ~= nil, "an assets-relative path finds it")
+        assert(math.abs(material.metallicFactor - 0.9) < 1e-6)
+        assert(Material.load("Models/Coin/Missing.material") == nil, "nil for a material no mesh carries")
+    )"), "");
+    Engine::removeScene(&scene);
 }
 
 }  // namespace MeshGeometryTest_cpp
