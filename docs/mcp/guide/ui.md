@@ -114,6 +114,10 @@ fires off the button too.
 **A 9-patch Button's label** is clipped by the Button's ancestors (a Panel), never by the Button's
 own patch margins.
 
+**The label is optional**, as Unity's Text child is: `delete_entities` on a Button's `Label` (an
+icon-only On-Screen Button) deletes it alone, one undo step, and the Button keeps no label
+(Lua `button.label = "text"` makes a new one).
+
 **Behaviour changes for existing projects** (intended): a pressed, disabled or non-interactable
 Button without its own state texture keeps its Normal texture (it drew a flat rectangle); a 9-patch
 Button's label is no longer cut to the band between its margins; keys typed into an InputField no
@@ -122,6 +126,17 @@ and `Engine.scalingMode` at runtime update the cameras at once and fire `onCanva
 `button.color` / `button:setTexture` set Normal; a stick held while a menu closes reaches the game;
 Android TV's remote centre key arrives as `KEY_ENTER`. Navigation is opt-in: nothing changes until
 a Button is selected.
+
+## Clipping and anchors
+
+- An Image clips its children to its rect (inside its patch margins), except a Button's label. A
+  child that must reach outside sets `recttransform.ignoreScissor: true` (Ignore Scissor). An
+  On-Screen Stick's `Background` and `Handle` have it from GameObject > UI and `create_entity`, so
+  the knob at full tilt is whole; a stick made before keeps its clipped knob until set.
+- A RectTransform with an `anchorPreset` other than `none` places its anchor points and offsets
+  itself at every layout. `set_properties` writing `anchorPoint*` or `anchorOffset*` turns the preset
+  to `none` in the same undo step, so they hold; with a preset other than `none` in the same call it
+  is refused. `set_rect_layout` (anchor, size, position, margins) sets them together.
 
 ## Keyboard, gamepad and TV navigation
 

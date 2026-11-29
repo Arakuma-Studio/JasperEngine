@@ -6,6 +6,16 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/JasperEnginePaths.cmake)
 # the prebuilt engine library (docs/specs/S102-prebuilt-engine-library.md): its fingerprint, the
 # archive's manifest and a game's configure against an archive
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/JasperEngineLibrary.cmake)
+# Android: JASPERENGINE_ANDROID_JOBS caps the compiles and links at once (tools/build.sh: as many as the
+# memory holds, tools/ci/build_jobs.py), where the Gradle plugin runs Ninja with cores + 2. From the
+# environment, not a CMake argument of app/build.gradle: the plugin names its build folder
+# (.cxx/<type>/<hash>) by its arguments, and ccache hashes that folder into each object with debug
+# information, so 7 jobs on one runner and 8 on the next missed every compile
+if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND "$ENV{JASPERENGINE_ANDROID_JOBS}" MATCHES "^[1-9][0-9]*$")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS "build=$ENV{JASPERENGINE_ANDROID_JOBS}")
+    set(CMAKE_JOB_POOL_COMPILE build)
+    set(CMAKE_JOB_POOL_LINK build)
+endif()
 # the engine's own folder in globs (an export's copy of it may sit below any path)
 jasperengine_glob_escape(JASPERENGINE_SOURCE_GLOB "${CMAKE_CURRENT_LIST_DIR}")
 set(JASPERENGINE_CXX_STANDARDS 20 23)
