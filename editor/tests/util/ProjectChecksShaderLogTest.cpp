@@ -16,7 +16,7 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 
 TEST(ProjectChecksShaderLog, MissingIncludeNamesTheInclude){
-    const Json errors = ProjectChecks::parseShaderLog(
+    const nlohmann::json errors = ProjectChecks::parseShaderLog(
         "ERROR: shaders/toonish.frag:41: 'decodeNormalMap' : no matching overloaded function found\n"
         "ERROR: shaders/toonish.frag:52: 'undefinedThing' : undeclared identifier\n");
     ASSERT_EQ(errors.size(), 2u);
