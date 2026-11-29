@@ -386,7 +386,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                     }
                 }
 
-                const bool alternatives = tiles.size() > 1 || stamps.size() > 1;
+                const bool picks = tiles.size() > 1 || stamps.size() > 1;
                 out["id"] = uid;
                 out["salt"] = ldtkRuleSalt(layerUid, uid);
                 if (!getBool(rule, "active", true, ctx, path)) out["enabled"] = false;
@@ -434,7 +434,7 @@ namespace jasperengine::editor::tilemapimport::detail {
                     out["outside"] = value == 0 ? std::string("empty") : name != valueNames.end() ? name->second : std::string("fail");
                 }
 
-                if (chance < 1.0 || alternatives || jitter) randomRules++;
+                if (chance < 1.0 || picks || jitter) randomRules++;
                 maxId = std::max(maxId, uid);
                 return true;
             }
