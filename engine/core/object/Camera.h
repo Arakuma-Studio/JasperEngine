@@ -78,10 +78,12 @@ namespace jasperengine{
         void setType(CameraType type);
         CameraType getType() const;
 
-        // Target mode is ON by default and setTarget() turns it back on. While it is
-        // on the view matrix is lookAt(worldPosition, worldTarget, worldUp) and the
-        // entity's Transform rotation is ignored, so setRotation() followed by
-        // setTarget() leaves the rotation with no effect on the view.
+        // Target mode is ON for a Camera(scene) (C++ and Lua: old scripts look at the origin) and
+        // OFF for the editor's GameObject > Camera and MCP create_entity, which aim with the
+        // Transform rotation as Unity does; setTarget() turns it back on. While it is on the
+        // view matrix is lookAt(worldPosition, worldTarget, worldUp) and the entity's Transform
+        // rotation is ignored, so setRotation() followed by setTarget() leaves the rotation with
+        // no effect on the view.
         void setTarget(Vector3 target);
         void setTarget(const float x, const float y, const float z);
         Vector3 getTarget() const;
@@ -89,6 +91,8 @@ namespace jasperengine{
         // Orient the camera from its Transform rotation instead of a target point:
         // forward becomes rotation * Vector3(0, 0, -1).
         void disableTarget();
+        // true: a look-at of the target, the rotation ignored (a Camera(scene) starts so); false:
+        // aimed with the Transform rotation (a camera made in the editor or by MCP starts so)
         void setUseTarget(bool useTarget);
         bool isUsingTarget() const;
 
