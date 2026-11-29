@@ -845,11 +845,12 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
         }
     }
 
-    // the asset pack: a placeholder (a pack may not be empty), or a full bundle's content
+    // the asset pack: a placeholder (a pack may not be empty), or a full bundle's content (at the assets root, which an
+    // Android Compile build's library reads)
     const fs::path packAssets = workspace / "game_content" / "src" / "main" / "assets";
     fs::remove_all(packAssets, ec);
     if (build.full && build.format == "aab") {
-        if (!templateCopyTree(build.contentDir, packAssets / "game", error)) return false;
+        if (!templateCopyTree(build.contentDir, packAssets, error)) return false;
     } else if (!templateWrite(packAssets / "jasper-template-placeholder.txt", "the game's content goes here (S103 R11)\n", error)) {
         return false;
     }

@@ -178,7 +178,7 @@ namespace jasperengine::editor::platform::androidtemplate {
         // template, collected into templateOut
         bool full = false;
         fs::path templateOut;
-        fs::path contentDir;           // full: the game's content (assets/game of the package)
+        fs::path contentDir;           // full: the game's content (the package's assets root)
         std::string format;            // full: "apk" or "aab"
         std::vector<std::string> abis; // full: the ABIs packaged
         // full: the repack-applied values

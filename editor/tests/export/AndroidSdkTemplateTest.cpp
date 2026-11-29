@@ -348,7 +348,7 @@ TEST(AndroidTemplateGradle, AFullBuildWritesTheBuildsValues) {
     EXPECT_EQ(manifest.find("JE_SENTINEL"), std::string::npos);
     EXPECT_NE(manifest.find("android:label=\"My Game\""), std::string::npos);
     EXPECT_NE(TestTempDir::read(workspace / "app" / "build.gradle").find("versionCode 7\n"), std::string::npos);
-    EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "game" / "game.json"));
+    EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "game.json"));
 }
 
 TEST(AndroidTemplateGradle, ABadGradlePluginEntryIsRefused) {
