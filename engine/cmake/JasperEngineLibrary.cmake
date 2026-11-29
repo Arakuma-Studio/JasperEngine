@@ -711,6 +711,7 @@ endfunction()
 #                                     PER_GAME <sources>...): R7's comparison, then the swap
 function(jasperengine_enginelib_use_prebuilt)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "ROOT;TARGET" "PER_GAME;ENGINE;VENDORED;KEEP_SOURCES")
+    get_filename_component(ARG_ROOT "${ARG_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
     jasperengine_enginelib_dir(dir "${ARG_ROOT}")
     if(NOT EXISTS "${dir}/fingerprint.txt")
         message(FATAL_ERROR "JASPERENGINE_PREBUILT_ENGINE=${ARG_ROOT}: no ${dir}/fingerprint.txt (not an engine library archive of this configuration)")
