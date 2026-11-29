@@ -18,6 +18,7 @@
 #include "pixelart/ScreenTransition.h"
 #include "util/ScriptPropertyCache.h"
 #include "util/ProjectChecks.h"
+#include "asset/AssetTypes.h"
 #include "asset/ModelSubAssets.h"
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
@@ -6408,9 +6409,11 @@ bool editor::Project::isNonAssetTopLevelDir(const std::string& name) {
 bool editor::Project::isNonAssetDir(const fs::path& dir) const {
     const std::string name = FileUtils::pathToUtf8(dir.filename());
     if (name.empty() || name[0] == '.' || name == "build") return true;
+    std::error_code ec;
+    // another project inside this one (a sample, a test project) holds none of this project's assets
+    if (AssetTypes::isNestedProject(dir) && !fs::equivalent(dir, projectPath, ec)) return true;
     const bool testRootName = name == "Tests" || name == "GameTests";
     if (name != "Recordings" && name != "EditorSettings" && !testRootName) return false;
-    std::error_code ec;
     if (!fs::equivalent(dir.parent_path(), projectPath, ec)) return false;
     // a Tests folder is an asset folder until it holds tests.yaml (old projects keep their assets)
     return !testRootName || gametests::isTestRoot(projectPath, dir);
