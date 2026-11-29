@@ -28,6 +28,8 @@ def jasperSlots = ["libjasperengine-android.so", "libc++_shared.so"]
 // every resource id AGP's link gives (aapt2 --emit-ids): the repack links with them as --stable-ids, so the R constants
 // compiled into the dex stay right
 def jasperIds = layout.buildDirectory.file("jasper-template/stable-ids.txt").get().asFile
+// (aapt2 makes no folder for it)
+jasperIds.parentFile.mkdirs()
 
 android {
     // the install-time asset pack of a bundle (the editor puts a placeholder, or a full build's content, in it)
