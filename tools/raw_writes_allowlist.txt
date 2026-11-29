@@ -61,3 +61,5 @@ engine/core/media/MediaCache.cpp :: handle = std::fopen(temp.c_str(), "wb"); :: 
 
 # "Optimize for streaming": InspectorVideo hands it a temporary it publishes over the file when done
 engine/core/media/Mp4Probe.cpp :: FilePtr out(fopen(outputPath.c_str(), "wb")); :: the output is a temporary its caller publishes
+editor/export/ExporterAndroid.cpp :: fs::copy_file(it->path(), target, fs::copy_options::overwrite_existing, ec); :: export staging (S103 R6): the Android content merged into the build cache, a staging folder rewritten every build
+editor/export/ExporterAndroid.cpp :: fs::copy_file(library, symbols / library.filename(), fs::copy_options::overwrite_existing, ec); :: export staging (S103 R5): the unstripped library copied into the build tree's symbols/, which keepBuildSymbols copies on
