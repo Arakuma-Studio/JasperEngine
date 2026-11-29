@@ -6401,6 +6401,12 @@ void setModelTool(const CallPtr& call) {
         step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Model component.");
         return;
     }
+    // the model loads into the GameObject's Mesh (ModelLoadCmd refuses without one)
+    if (!clear && !scene->findComponent<MeshComponent>(target.entity)) {
+        step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Mesh component for the model to load into: "
+                        "add_component mesh, then set_model again.");
+        return;
+    }
     if (clear) {
         std::string reason;
         if (!ModelClearCmd::canClear(target.project, target.sceneId(), target.entity, &reason)) {
