@@ -49,6 +49,7 @@
 #include "subsystem/MeshSystem.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
+#include "util/Util.h"
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
@@ -57,6 +58,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -553,6 +555,23 @@ std::string profileSetFogFieldError(Project* project, SceneProject* scene, const
     return {};
 }
 
+// The .material file each submesh of `entities` is linked to: the scene's link table, or the name a
+// prefab instance's material takes from its prefab (McpValues::buildPropertyCommand reads both)
+std::map<std::pair<Entity, unsigned int>, std::string> linkedSubmeshes(Project* project, SceneProject* scene,
+                                                                       const std::vector<Entity>& entities) {
+    std::map<std::pair<Entity, unsigned int>, std::string> links;
+    for (Entity entity : entities) {
+        const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity);
+        if (!mesh) continue;
+        for (unsigned int i = 0; i < mesh->numSubmeshes; i++) {
+            std::string file = project->getMaterialFilePath(scene->id, entity, i);
+            if (file.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) file = mesh->submeshes[i].material.name.path;
+            if (!file.empty()) links[{entity, i}] = file;
+        }
+    }
+    return links;
+}
+
 void setPropertiesTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -594,6 +613,10 @@ void setPropertiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    const bool meshChanges = std::any_of(changes.begin(), changes.end(),
+                                         [](const McpValues::Change& c) { return c.component == ComponentType::MeshComponent; });
+    const auto linkedBefore = meshChanges ? linkedSubmeshes(project, scene, entities)
+                                          : std::map<std::pair<Entity, unsigned int>, std::string>();
     auto* multi = new MultiPropertyCmd();
     if (!McpValues::appendChangeCommands(project, scene, entities, changes, *multi, error)) {
         delete multi;
@@ -606,6 +629,17 @@ void setPropertiesTool(const CallPtr& call) {
         return;
     }
     SceneProject* current = project->getScene(sceneId);
+    // a value written into a linked material makes it the GameObject's own copy (#568): said, with
+    // the way that keeps the link
+    std::string unlinked;
+    if (!linkedBefore.empty()) {
+        const auto linkedAfter = linkedSubmeshes(project, current, entities);
+        for (const auto& [key, file] : linkedBefore) {
+            if (linkedAfter.count(key)) continue;
+            unlinked += (unlinked.empty() ? "" : ", ") + std::string("submeshes[") + std::to_string(key.second) + "] of \"" +
+                        McpRefs::entityPath(current, key.first) + "\" (" + file + ")";
+        }
+    }
     Json data = {{"scene_id", sceneId}, {"entities", Json::array()}};
     for (Entity entity : entities) data["entities"].push_back(McpRefs::entityJson(current, entity));
     data["values"] = readBack(project, current, entities[0], changes);
@@ -632,6 +666,12 @@ void setPropertiesTool(const CallPtr& call) {
     if (screenMsaa)
         data["next"] = "msaaSamples applies to Texture-mode documents only; a screen document's MSAA is the scene's: "
                        "set_scene_settings {html_ui_msaa_samples}.";
+    if (!unlinked.empty()) {
+        const std::string next = "Unlinked " + unlinked + ": a value written into a linked material makes it the "
+                                 "GameObject's own copy (undo relinks). To change a colour or a shader parameter on this "
+                                 "object only and keep the link: set_shader_uniform {name, value, submesh, override: true}.";
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+    }
     std::string warningText;
     if (!warnings.empty()) {
         data["warnings"] = warnings;

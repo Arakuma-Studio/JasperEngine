@@ -2683,8 +2683,9 @@ namespace jasperengine::editor{
         // takes the file's current values, as a scene's do when it opens: a prefab follows its
         // linked materials wherever it is read (Prefab Mode, instances, Play's templates, the cook
         // and the export; S98 REQ-29). The prefab file is written only when the prefab is saved.
-        // updateRender: the registry draws (its meshes reload what changed). True when one changed.
-        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false) const;
+        // updateRender: the registry draws (its meshes reload what changed). document: names the
+        // scene or prefab in one warning when values saved in it were replaced. True when one changed.
+        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
