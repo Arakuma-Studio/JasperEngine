@@ -233,24 +233,27 @@ async def test_a_scene_loaded_after_a_reload_runs_the_new_code(ed: Editor):
     await ed.call("write_file", path=s["later_path"], content=LATER.format(v=1))
     started = await ed.call("play", action="start", scene=s["later"])
     ed.check_eq(started["state"], "playing", "play starts")
-    await ed.call("wait", frames=3)
-    ed.check_eq(await lua(ed, "return laterVersion"), 1, "Later's first code runs")
-    await ed.call("eval_lua", code="SceneManager.loadScene('Reload')")
-    await ed.call("wait", frames=5)
+    try:
+        await ed.call("wait", frames=3)
+        ed.check_eq(await lua(ed, "return laterVersion"), 1, "Later's first code runs")
+        await ed.call("eval_lua", code="SceneManager.loadScene('Reload')")
+        await ed.call("wait", frames=5)
 
-    await ed.call("write_file", path=s["later_path"], content=LATER.format(v=2))
-    r = await ed.call("reload_scripts", paths=[s["later_path"]], language="lua")
-    ed.check(not [x for x in r["kept_old"] if x["path"].endswith("Later.lua")], f"Later.lua is not kept old: {r}")
-    await ed.call("eval_lua", code="SceneManager.loadScene('Later')")
-    await ed.call("wait", frames=5)
-    ed.check_eq(await lua(ed, "return laterVersion"), 2, "the scene loaded after the save runs the saved code")
-    await ed.call("play", action="stop")
+        await ed.call("write_file", path=s["later_path"], content=LATER.format(v=2))
+        r = await ed.call("reload_scripts", paths=[s["later_path"]], language="lua")
+        ed.check(not [x for x in r["kept_old"] if x["path"].endswith("Later.lua")], f"Later.lua is not kept old: {r}")
+        await ed.call("eval_lua", code="SceneManager.loadScene('Later')")
+        await ed.call("wait", frames=5)
+        ed.check_eq(await lua(ed, "return laterVersion"), 2, "the scene loaded after the save runs the saved code")
+    finally:
+        await ed.call("play", action="stop")
 
 
 async def test_a_play_starts_without_the_globals_of_the_last_play(ed: Editor):
     """#528: what a Play set, changed or removed in the globals is put back at the next Play's
     start (it stays readable after Stop); what edit mode set is kept."""
     s = await setup(ed)
+    await ed.call("play", action="stop")
     await edit_lua(ed, "editKept = 'edit'; editChanged = 'edit'; playMade = nil")
     await ed.call("play", action="start", scene=s["scene"])
     await ed.call("eval_lua", code="playMade = { 1 }; editChanged = 'play'; editKept = nil")
@@ -270,6 +273,7 @@ async def test_play_stop_collects_the_lua_garbage(ed: Editor):
     """#512: Stop releases the Play's Lua garbage at once (a field of a script instance holding
     32 MB), instead of leaving it to the collector's work during the next Play."""
     s = await setup(ed)
+    await ed.call("play", action="stop")
     base = (await edit_lua(ed, "collectgarbage('collect'); collectgarbage('collect'); return collectgarbage('count')"))[0]
     await ed.call("play", action="start", scene=s["scene"])
     await ed.call("wait", frames=3)
