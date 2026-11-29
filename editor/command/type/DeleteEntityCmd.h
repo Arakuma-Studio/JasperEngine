@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "yaml-cpp/yaml.h"
@@ -80,6 +81,8 @@ namespace jasperengine::editor{
 
         std::vector<DeleteEntityData> entities;
         std::vector<PrefabInstanceSnapshot> prefabInstanceSnapshots;
+        // Buttons whose label was deleted without them (button, label): undo gives the label back
+        std::vector<std::pair<Entity, Entity>> detachedLabels;
 
         bool wasModified;
 
