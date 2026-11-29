@@ -390,6 +390,11 @@ class Rules(unittest.TestCase):
         doc["asan_run"] = {"core": True, "editor": True}
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("asan_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core"}, {"job": "editor", "suite": "editor"}])
+        # a push: the editor's build in one job (UNIT_PARTS)
+        both = [line for line in pl.github_output(dict(doc, event="push"), {"core": True, "editor": True}).splitlines()
+                if line.startswith("unit_jobs=")]
+        self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core", "part": "", "other": ""},
+                                                                 {"job": "editor", "suite": "editor", "part": "", "other": ""}])
         # a lane that does not run has no jobs
         doc["lanes"] = dict(doc["lanes"], asan={"run": False, "why": "no unit test sees the change"})
         self.assertIn("asan_jobs=[]", pl.github_output(doc, {"core": True, "editor": True}).splitlines())
@@ -489,6 +494,24 @@ class Rules(unittest.TestCase):
         # ccache entry holds its objects)
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         self.assertEqual(text.count("needs.changes.outputs.macos_full == 'true'"), 2)
+
+    def test_a_push_builds_what_the_queue_builds(self):
+        # PRs restore what a push saved and the queue only restores: with a push building what a PR builds,
+        # the queue compiled Android's other three ABIs (6,306 of 8,407 compiles, 18-24 min) and web's two
+        # extra gate projects (3,939 of 5,914, 13-15 min) cold in every run (main's runs of 2026-11-28)
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        android = text[text.index("\n  android:\n"):text.index("\n  # ---", text.index("\n  android:\n"))]
+        self.assertIn("ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}", android)
+        web = text[text.index("\n  web:\n"):text.index("\n  # ---", text.index("\n  web:\n"))]
+        self.assertIn("EXTRA_BUILDS: ${{ github.event_name == 'merge_group' || github.event_name == 'push' "
+                      "|| needs.changes.outputs.full == 'true' }}", web)
+        self.assertIn("EXTRA_GATES: ${{ github.event_name == 'merge_group' || needs.changes.outputs.full == 'true' }}", web)
+        # each extra project builds whenever the queue builds it, its gate runs only where the queue's does
+        for project in ("core-utilities", "texture-formats"):
+            step = web[web.rindex("\n      - name:", 0, web.index(f"web-{project}-build")):]
+            step = step[:step.index("\n      - ", 1)]
+            self.assertIn("if: env.EXTRA_BUILDS == 'true'", step, project)
+            self.assertIn('if [[ "$EXTRA_GATES" == true ]]; then', step[:step.index(f"web-{project}-gate")], project)
 
     def test_the_macos_inputs_are_read_from_the_change(self):
         with tempfile.TemporaryDirectory() as d:
@@ -668,6 +691,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core", "editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
+        # a push runs no test and the first part alone keeps the cache: one editor job, which commits
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -917,8 +942,8 @@ class Namespace(unittest.TestCase):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
             self.assertEqual(on_namespace(runs_on), EVERY_JOB)
             self.assertTrue(any("NAMESPACE_RUNNERS" in n for n in notes), notes)
-        runs_on = route(state(), namespace="on", jobs=EVERY_JOB)[0]
-        # each job's shape, and its lane's cache volume that only main's jobs commit
+        runs_on = route(state(), trigger="push", namespace="on", jobs=EVERY_JOB)[0]
+        # each job's shape, and its lane's cache volume that only main's jobs commit (a push's: below)
         volume = ["nscloud-cache-size-20gb", "nscloud-cache-allow-commit-from-main"]
         self.assertEqual(runs_on["linux"], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-linux",
                                             *volume, "nscloud-container-image-cache"])
@@ -933,15 +958,38 @@ class Namespace(unittest.TestCase):
             self.assertEqual(runs_on[f"windows-{part}"], ["nscloud-windows-2022-amd64-8x16-with-cache",
                                                           f"nscloud-cache-tag-jasperengine-windows-{part}", *volume], part)
         self.assertEqual(runs_on["windows-compile"], "nscloud-windows-2022-amd64-8x16")
-        # both editor parts share the editor's volume; only the first (it trims and holds both parts) commits
+        # both editor parts share the editor's volume, as does a push's one editor job (UNIT_PARTS)
         self.assertEqual(runs_on["unit-editor-1"][1], "nscloud-cache-tag-jasperengine-unit-editor")
-        self.assertNotIn("nscloud-cache-exp-do-not-commit", runs_on["unit-editor-1"])
-        self.assertEqual(runs_on["unit-editor-2"][1:], [*runs_on["unit-editor-1"][1:], "nscloud-cache-exp-do-not-commit"])
+        self.assertEqual(runs_on["unit-editor-2"][1:], runs_on["unit-editor-1"][1:])
+        self.assertEqual(route(state(), trigger="push", namespace="on", jobs={"unit-editor": "linux"})[0]["unit-editor"],
+                         runs_on["unit-editor-1"])
         # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
         runs_on, notes = route(state(), namespace="linux, macos", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
         self.assertEqual(overflowed({j: l for j, l in runs_on.items() if not pl.namespace_os(l)}), {"windows-engine-d3d11": "je-win"})
         self.assertEqual(set(on_namespace(route(state(), namespace="Windows", jobs=EVERY_JOB)[0]).values()), {"windows"})
+
+    def test_only_a_push_commits_a_volume(self):
+        # a dispatch on main (the advisory run, planned hours before it ends) committed its older trees over
+        # a newer push's: 2 of 6 empty or stale restores came after one (2026-11-28); a pull request and the
+        # merge queue are not main, which Namespace already leaves uncommitted
+        no_commit = "nscloud-cache-exp-do-not-commit"
+        for trigger, commits in (("push", True), ("workflow_dispatch", False), ("pull_request", False), ("merge_group", False)):
+            runs_on = route(state(), trigger=trigger, namespace="on", jobs=EVERY_JOB)[0]
+            volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
+            self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
+            for job, labels in volumes.items():
+                self.assertEqual(no_commit not in labels, commits, (trigger, job))
+        # nor a forced dispatch
+        runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
+        self.assertIn(no_commit, runs_on["linux"])
+        # the nightly (a schedule, or dispatched) commits its own volumes and never a CI lane's it reads
+        for trigger in ("schedule", "workflow_dispatch"):
+            runs_on = pl.route(pl.WORKFLOW_JOBS["nightly"], state(), NOW, trigger, "", REPO, 1, namespace="on")[0]
+            for job in pl.NIGHTLY_OWN_CACHE:
+                self.assertNotIn(no_commit, runs_on[job], (trigger, job))
+            for job in pl.NIGHTLY_CI_CACHE:
+                self.assertIn(no_commit, runs_on[job], (trigger, job))
 
     def test_never_a_forks_pull_request_nor_a_rerun_the_watchdog_moved_off(self):
         for trigger, head in (("pull_request", "someone/JasperEngine"), ("pull_request", ""), ("pull_request_target", REPO)):
@@ -1091,12 +1139,13 @@ class WorkflowRunners(unittest.TestCase):
                 self.assertEqual(pl.namespace_os(labels), os_)
                 self.assertTrue(pl.by_job(pl.NAMESPACE_SHAPES, job), job)
                 self.assertIn(f"{m.group(2)}x{m.group(3)}", NAMESPACE_LISTED[os_], job)
-                # the release build has no cache volume; a nightly job's is its own or a CI lane's it never commits
+                # a release job has no cache volume but its own (RELEASE_OWN_CACHE); a nightly job's is its own
+                # or a CI lane's it never commits
                 tags = [l for l in labels if l.startswith("nscloud-cache-tag-")]
                 if job in pl.NIGHTLY_CI_CACHE:
                     self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{pl.NIGHTLY_CI_CACHE[job]}"], job)
                     self.assertIn("nscloud-cache-exp-do-not-commit", labels, job)
-                elif job in pl.NIGHTLY_OWN_CACHE:
+                elif job in pl.NIGHTLY_OWN_CACHE + pl.RELEASE_OWN_CACHE:
                     self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{job}"], job)
                     self.assertNotIn("nscloud-cache-exp-do-not-commit", labels, job)
                     self.assertIn("nscloud-cache-allow-commit-from-main", labels, job)
@@ -1107,6 +1156,8 @@ class WorkflowRunners(unittest.TestCase):
         self.assertLessEqual(set(pl.NIGHTLY_CI_CACHE.values()), set(pl.NAMESPACE_CACHE.values()))
         self.assertFalse(set(pl.NIGHTLY_OWN_CACHE) & set(pl.NAMESPACE_CACHE.values()))
         self.assertLessEqual({*pl.NIGHTLY_CI_CACHE, *pl.NIGHTLY_OWN_CACHE}, set(pl.WORKFLOW_JOBS["nightly"]))
+        self.assertFalse(set(pl.RELEASE_OWN_CACHE) & set(pl.NAMESPACE_CACHE.values()))
+        self.assertLessEqual(set(pl.RELEASE_OWN_CACHE), set(pl.WORKFLOW_JOBS["build-release"]))
 
     def test_the_workflows_read_every_key_with_their_hosted_fallback(self):
         root = HERE.parent.parent
@@ -1261,6 +1312,50 @@ class NightlyCaches(unittest.TestCase):
                 continue
             self.assertEqual(inputs is not None, routed, (name, entry["key"]))
         self.assertNotIn("ccache", workflow_jobs(self.nightly)["mcp"][0]["block"].replace("no ccache entry", ""))
+
+
+class ReleaseCaches(unittest.TestCase):
+    """build-release.yml's Android players (tools/ci/plan_lanes.py ANDROID_RELEASE_VARIANTS, RELEASE_OWN_CACHE):
+    one job per release variant, each with a ccache volume of its own that a release of main commits. Before
+    them one runner built the five variants one after another, nearly cold, in 2 h 40 min (nightly
+    46192772195)."""
+
+    root = HERE.parent.parent
+    release = (root / ".github/workflows/build-release.yml").read_text()
+
+    def test_android_variants_are_variants_json_and_the_matrix(self):
+        names = tuple(v["name"] for v in json.loads((self.root / "engine/player/variants.json").read_text())["variants"])
+        self.assertEqual(pl.ANDROID_RELEASE_VARIANTS, names)
+        self.assertEqual([e["key"] for e in workflow_jobs(self.release)["players-android"]],
+                         [f"release-players-android-{v}" for v in names])
+        job = workflow_jobs(self.release)["players-android"][0]["block"]
+        # the development flavour (stable) is the full player: its variant's job alone builds it
+        self.assertIn("PLAYER_FLAVOURS: ${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' "
+                      "|| 'release' }}", job)
+        self.assertIn("name: player-archives-android-${{ matrix.variant }}", job)
+        # every consumer takes every variant's archives
+        self.assertNotIn("name: player-archives-android\n", self.release)
+        self.assertIn("pattern: player-archives-android-*\n          path: build/player-archives\n          merge-multiple: true",
+                      self.release)
+
+    def test_a_release_build_has_its_own_volume_within_the_volume(self):
+        # as the nightly's own (NightlyCaches): its cap is max-size, saved on its volume only, never off it
+        rest_gb = 5.4
+        seen = set()
+        for name, entries in workflow_jobs(self.release).items():
+            for entry in entries:
+                key, inputs = entry["key"], restore_inputs(entry)
+                if key not in pl.RELEASE_OWN_CACHE:
+                    continue
+                seen.add(key)
+                self.assertEqual(inputs["lane"], key)
+                self.assertNotIn("volume-max-size", inputs, key)
+                cap = float(re.fullmatch(r"(\d+(?:\.\d+)?)G", inputs["max-size"]).group(1))
+                self.assertLessEqual(2 * cap + rest_gb, pl.NAMESPACE_CACHE_GB, key)
+                self.assertRegex(entry["block"], r"uses: \./\.github/actions/ccache-save\n        if: \$\{\{ !cancelled\(\) && "
+                                                 r"env\.JASPER_CCACHE_VOLUME == '1' \}\}\n        with:\n          lane: "
+                                                 + re.escape("release-players-android-${{ matrix.variant }}"), key)
+        self.assertEqual(seen, set(pl.RELEASE_OWN_CACHE))
 
 
 class Selection(unittest.TestCase):
