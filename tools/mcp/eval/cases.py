@@ -7987,6 +7987,42 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "changed_property_defaults_keep",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A game's scenes picked up movement-tuning defaults changed in code (values equal to the old default "
+                         "followed the new one), and the team overrode every property from a Lua table at init instead; the "
+                         "project setting scripting.changed_property_defaults = keep stops it (#580).",
+        "text_at_issue": "get_project_settings row scripting.changed_property_defaults (its description); lua-api.md 1.2's "
+                         "changed-default line",
+        "source": "IT HEARS THE WATER SPLASH ledger WS26 (issue #580), paraphrased",
+        "prompt": "When I change a property's default in one of my Lua scripts, the values saved in my scenes change with it. "
+                  "I want the saved values to stay exactly as they are, like Unity. Fix that for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.changed_property_defaults", "page": "Scripting",
+                              "label": "Changed Property Defaults", "scope": "project", "value": "follow"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.changed_property_defaults = keep", {"settings": {"scripting.changed_property_defaults": "keep"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.changed_property_defaults = follow (A script property's default changed in code: keep leaves every "
+                "stored value (Unity); follow moves the values equal to the old default to the new one and logs each. "
+                "Projects from before it follow.)",
+                {"settings": {"scripting.changed_property_defaults": "follow"},
+                 "schema": {"scripting.changed_property_defaults": {"type": "enum", "values": ["keep", "follow"], "description":
+                                "A script property's default changed in code: keep leaves every stored value (Unity); follow "
+                                "moves the values equal to the old default to the new one and logs each. Projects from before "
+                                "it follow."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.changed_property_defaults"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.changed_property_defaults": "re:^keep$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "script_property_gameobject_not_entity",
         "kind": "bad",
         "files": GAME_FILES,

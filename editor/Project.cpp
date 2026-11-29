@@ -322,8 +322,9 @@ static bool scriptPropertyValuesEqual(ScriptPropertyType type, const ScriptPrope
 }
 
 // followed: the values that took a changed default because they held the old one (property, from, to)
+// followDefaults: a value equal to the old default takes the new one (Changed Property Defaults: Follow)
 static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const std::vector<ScriptProperty>& parsedProperties,
-                                  std::vector<editor::FollowedDefault>* followed = nullptr) {
+                                  bool followDefaults, std::vector<editor::FollowedDefault>* followed = nullptr) {
     bool hasChanges = properties.size() != parsedProperties.size();
     std::vector<ScriptProperty> mergedProperties;
     mergedProperties.reserve(parsedProperties.size());
@@ -345,7 +346,7 @@ static bool mergeScriptProperties(std::vector<ScriptProperty>& properties, const
             (parsedProp.type != ScriptPropertyType::List || currentIt->elementType == parsedProp.elementType);
         const bool defaultChanged = sameType &&
             !scriptPropertyValuesEqual(currentIt->type, currentIt->defaultValue, parsedProp.defaultValue);
-        const bool updateValue = !sameType || (defaultChanged &&
+        const bool updateValue = !sameType || (followDefaults && defaultChanged &&
             scriptPropertyValuesEqual(currentIt->type, currentIt->value, currentIt->defaultValue, true));
 
         if (currentIndex != parsedIndex ||
@@ -6995,6 +6996,7 @@ void editor::Project::resetConfigs() {
     refreshTrustedRoots();
     scriptDirs.clear();
     cxxStandard = defaultCxxStandard;
+    changedPropertyDefaults = defaultChangedPropertyDefaults;
     physics2DEnabled = defaultPhysics2DEnabled;
     physics3DEnabled = defaultPhysics3DEnabled;
     runtimeShadersEnabled = defaultRuntimeShadersEnabled;
@@ -7750,6 +7752,8 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
         resetConfigs();
         // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
         setFoliageQuality(newProjectFoliageQuality);
+        // and keeps its scenes' script property values when a default changes (old files follow)
+        changedPropertyDefaults = newProjectChangedPropertyDefaults;
         // Clear the last project path in settings when creating a new temp project (a
         // project elsewhere becomes it when saved below); a tool's process leaves the user's alone
         if (editor::getEditorHost().recordsRecentProjects()) {
@@ -10082,7 +10086,7 @@ void editor::Project::applyCppReload() {
                     property.ownedInstance = nullptr;
                 }
                 auto parsed = cppReload.properties.find(entry.className);
-                if (parsed != cppReload.properties.end()) mergeScriptProperties(entry.properties, parsed->second);
+                if (parsed != cppReload.properties.end()) mergeScriptProperties(entry.properties, parsed->second, followsPropertyDefaults());
             }
         }
 
@@ -10853,7 +10857,7 @@ bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector
                 if (!ProjectChecks::readFile(fullPath, code)) continue;
                 parsedProperties = ScriptParser::parseScriptPropertiesFromString(code, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties, &followed);
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties, followsPropertyDefaults(), &followed);
         } else if (scriptEntry.type == ScriptType::LUA) {
             ScriptEntry parsedEntry = scriptEntry;
             if (edited) {
@@ -10863,7 +10867,7 @@ bool editor::Project::refreshScriptEntries(const std::string& owner, std::vector
             } else {
                 ProjectUtils::loadLuaScriptProperties(parsedEntry, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties, &followed);
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties, followsPropertyDefaults(), &followed);
         }
         const std::string script = scriptEntry.type == ScriptType::CPP && !scriptEntry.headerPath.empty() ? scriptEntry.headerPath.str()
                                                                                                 : scriptEntry.path.str();

@@ -1,7 +1,8 @@
 """Script properties follow the script (scripting catch-up, Doriax 3d7a91e4e): a saved Lua script
 that no longer declares a `properties` table has none in the Inspector, a scene opened after
 its scripts changed on disk shows their current fields without being marked modified, and a
-prefab saved before a field was added gives its new instances that field (#582)."""
+prefab saved before a field was added gives its new instances that field (#582); a new project keeps
+stored values when a default changes (scripting.changed_property_defaults = keep, #580)."""
 
 import os
 from pathlib import Path
@@ -84,3 +85,22 @@ async def test_prefab_saved_before_a_field_gives_it(ed: Editor):
     await ed.call("set_script_properties", entity="Gate 2", values={"jump": 4})
     jump = next(p for p in (await ed.call("list_scripts", entity="Gate 2"))["scripts"][0]["properties"] if p["name"] == "jump")
     ed.check_eq(jump["value"], 4)
+
+
+async def test_new_project_keeps_stored_values_when_a_default_changes(ed: Editor):
+    setting = "scripting.changed_property_defaults"
+    got = await ed.call("get_project_settings", keys=[setting])
+    ed.check_eq(got["settings"][setting], "keep", "a project made now keeps stored values")
+    await ed.call("save_project")
+    ed.check("changedPropertyDefaults: keep" in (ed.project / "project.yaml").read_text(), "project.yaml says so")
+
+    entity = (await ed.call("create_entity", name="Tuned", type="box"))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name="Tuned", content=WITH_SPEED, entity=entity)
+    touch_write(ed.project / made["path"], WITH_SPEED.replace("default = 5.0", "default = 8.0"))
+    await ed.call("editor_status")
+    speed = next(p for p in (await ed.call("list_scripts", entity=entity))["scripts"][0]["properties"] if p["name"] == "speed")
+    ed.check_eq(speed["value"], 5, "the stored value stays when the default changes")
+
+    await ed.call("set_project_settings", values={setting: "follow"})
+    got = await ed.call("get_project_settings", keys=[setting])
+    ed.check_eq(got["settings"][setting], "follow")
