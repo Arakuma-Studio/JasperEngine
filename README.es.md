@@ -25,8 +25,14 @@
   <img src="docs/images/readme/hero.webp" alt="El editor de JasperEngine: Hierarchy, vista Scene, Inspector, Project y Console alrededor de una escena 3D iluminada" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/Arakuma-Studio/JasperEngine/releases"><img alt="Descarga la última build nightly" src="https://img.shields.io/github/v/release/Arakuma-Studio/JasperEngine?include_prereleases&sort=date&display_name=tag&label=Descargar&style=for-the-badge&color=2ea44f"></a>
+  <br>
+  <sub>Windows (.zip) · macOS (.dmg, firmado y notarizado) · Linux (.AppImage o .zip)</sub>
+</p>
+
 > [!NOTE]
-> JasperEngine está en desarrollo activo y todavía no tiene una versión precompilada: compila el editor desde el código fuente (son dos comandos, más abajo). Los formatos están versionados y se migran, así que los proyectos siguen abriéndose a medida que el motor avanza.
+> JasperEngine está en desarrollo activo. Las descargas son builds nightly de `main`: versiones de prueba, no versiones estables. Los formatos están versionados y se migran, así que los proyectos siguen abriéndose a medida que el motor avanza.
 
 ## Por qué JasperEngine
 
@@ -79,7 +85,13 @@ La lista completa, con lo que hace cada función, está en **[docs/features.md](
 
 ## Primeros pasos
 
-En Linux, la compilación solo necesita Docker. Compila el editor y luego ábrelo:
+[Descarga el editor](https://github.com/Arakuma-Studio/JasperEngine/releases) de la última nightly y ábrelo:
+
+- **Windows:** descomprime el `.zip` y ejecuta `jasperengine-editor.exe`. La build todavía no está firmada, así que SmartScreen puede pedirte que confirmes.
+- **macOS:** abre el `.dmg` y arrastra JasperEngine a Aplicaciones.
+- **Linux:** haz ejecutable el `.AppImage` y ábrelo, o descomprime el `.zip`.
+
+O compílalo desde el código fuente. En Linux, la compilación solo necesita Docker. Compila el editor y luego ábrelo:
 
 ```bash
 tools/build.sh linux

@@ -174,6 +174,12 @@ class CcacheTrim(unittest.TestCase):
         self.assertEqual(self.output.read_text(), "save=false\n")
         self.assertFalse(self.gh_log.exists())
         self.assertFalse((volume / "saved-by.txt").exists())
+        # the nightly's own volume, on a schedule: kept and named, but no Actions-cache entry
+        self.output.unlink()
+        self.trim(800 * 1024, event="schedule", FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
+        self.assertEqual(self.output.read_text(), "save=false\n")
+        self.assertFalse(self.gh_log.exists())
+        self.assertTrue((volume / "saved-by.txt").read_text().startswith("run 4242 attempt 1 (CI schedule)"))
 
     def test_what_main_keeps_names_its_run(self):
         # an Actions-cache entry too; not a push that saves nothing
@@ -185,6 +191,20 @@ class CcacheTrim(unittest.TestCase):
         self.trim(828 * 1024)
         self.assertIn("nothing new since the restore", self.stdout)
         self.assertFalse((self.cache / "saved-by.txt").exists())
+
+    def test_a_read_only_cache_gets_its_statistics_and_nothing_else(self):
+        # the nightly reading a CI lane's: on a schedule (which saves) and over the cap, on a volume or off it
+        for extra in ({}, {"JASPER_CCACHE_VOLUME": "1", "CCACHE_DIR": str(self.cache)}):
+            calls = self.trim(5 * 1024 * 1024, event="schedule", JASPER_CCACHE_READONLY="1", **extra)
+            self.assertEqual([c.split(" maxsize=")[0] for c in calls], ["--show-stats --verbose"], extra)
+            self.assertIn("read-only, the linux lane's cache", self.stdout)
+            self.assertEqual(self.output.read_text(), "save=false\n")
+            self.log.unlink()
+            self.output.unlink()
+        # (the same run without it: evicted, cut and saved)
+        calls = self.trim(5 * 1024 * 1024, event="schedule")
+        self.assertIn("--cleanup maxsize=0.95G", calls)
+        self.assertEqual(self.output.read_text(), "save=true\n")
 
 
 if __name__ == "__main__":

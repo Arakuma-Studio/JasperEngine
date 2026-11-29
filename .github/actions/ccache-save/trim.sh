@@ -14,6 +14,8 @@
 # the seed of an empty volume (ccache-restore), is missing or SEED_MAX_AGE old and the cache fits the
 # entry's cap (max-size); `gh` lists the entries. What main keeps names the run that kept it (SAVED_BY,
 # which ccache-restore prints).
+# A read-only cache (ccache-restore's JASPER_CCACHE_READONLY: a CI lane's, which the nightly reads) gets
+# its statistics printed and nothing else: no eviction, cut or save.
 #
 # Run from the repository root after ccache-restore. Writes save=true|false to $GITHUB_OUTPUT.
 set -euo pipefail
@@ -67,6 +69,12 @@ run_ccache() {
         CCACHE_MAXSIZE="$CAP" ccache "$@"
     fi
 }
+
+if [[ "${JASPER_CCACHE_READONLY:-}" == 1 ]]; then
+    echo "ccache-save: read-only, the $LANE lane's cache: restored $JASPER_CCACHE_RESTORED_SIZE, nothing trimmed or saved; this run's statistics:"
+    run_ccache --show-stats --verbose || echo "ccache-save: ccache did not run"
+    out false; exit 0
+fi
 
 save=false
 kept=false   # whether main keeps this run's cache (a volume Namespace commits, or an entry)
@@ -130,7 +138,8 @@ if [[ "$kept" == true && ( "$save" == true || "${JASPER_CCACHE_VOLUME:-}" == 1 )
     echo "ccache-save: kept by $(cat "$DIR/$SAVED_BY")"
 fi
 
-if [[ "$kept" == true && "${JASPER_CCACHE_VOLUME:-}" == 1 ]]; then
+# (a push's only: the nightly's own volumes keep no Actions-cache entry, which would crowd CI's out)
+if [[ "$kept" == true && "$EVENT" == push && "${JASPER_CCACHE_VOLUME:-}" == 1 ]]; then
     seed=false
     # the newest entry's age in seconds, empty when there is none
     age="$(gh cache list --repo "${GITHUB_REPOSITORY:-}" --ref "$REF" --key "${JASPER_CCACHE_PREFIX:-}" --sort created_at \

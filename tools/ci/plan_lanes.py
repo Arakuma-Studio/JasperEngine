@@ -1057,9 +1057,7 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "htmlui": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "4x8",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
                     # the nightly's and the release build's (WORKFLOW_JOBS): the same caps
-                    "nightly-slow": "8x16", "nightly-web-threads": "8x16", "nightly-parity": "8x16",
-                    "nightly-windows-engine": "8x16", "nightly-mcp-editor": "8x16", "nightly-ios": "8x14",
-                    "nightly-export-checks": "8x16", "nightly-coverage-editor": "8x16",
+                    "nightly-": "8x16", "nightly-ios": "8x14",
                     "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
@@ -1078,22 +1076,39 @@ NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor": "u
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
-# `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries share it)
-# and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names ci.yml's jobs: a release is
-# built on clean machines), and none has a cache volume (NAMESPACE_CACHE): they restore the Actions cache
-# as on GitHub's runners and commit nothing, so a nightly on main never writes into a CI lane's volume.
+# `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries each their
+# own where their caches differ) and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names
+# ci.yml's jobs: a release is built on clean machines). The release build's have no cache volume: they
+# restore the Actions cache as on GitHub's runners. The nightly's builds take a cache volume
+# (NIGHTLY_CI_CACHE, NIGHTLY_OWN_CACHE) and never write into a CI lane's.
 # Not routed: their housekeeping jobs (as Check and report), and the nightly's MCP and coverage shards,
 # about 40 jobs of a hosted runner's size, which would take Namespace's vCPU from the merge queue while
 # GitHub's runners, which CI no longer fills, are free
 WORKFLOW_JOBS = {
-    "nightly": {"nightly-slow": "linux", "nightly-web-threads": "linux", "nightly-parity": "linux",
-                "nightly-windows-engine": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
+    "nightly": {"nightly-htmlui-vulkan": "linux", "nightly-htmlui-asan": "linux", "nightly-asan-gpu-slow": "linux",
+                "nightly-tsan": "linux", "nightly-texture-formats-vulkan": "linux", "nightly-unity": "linux",
+                "nightly-unity-core-tests": "linux", "nightly-unity-editor-tests": "linux", "nightly-smoke": "linux",
+                "nightly-web-threads": "linux", "nightly-parity": "linux", "nightly-windows-engine-d3d11": "windows",
+                "nightly-windows-engine-vulkan": "windows", "nightly-mcp-editor": "linux", "nightly-ios": "macos",
                 "nightly-export-checks": "linux", "nightly-coverage-editor": "linux"},
     "build-release": {"release-players-linux": "linux", "release-players-web": "linux", "release-players-android": "linux",
                       "release-players-windows": "windows", "release-players-apple": "macos",
                       "release-editor-linux": "linux", "release-editor-windows": "windows", "release-editor-macos": "macos",
                       "release-prebuilt": "linux", "release-prebuilt-android": "linux"},
 }
+# The nightly's jobs that build what a CI lane builds, with CI's flags (nightly.yml's env, the lane's
+# command): that lane's volume, by its NAMESPACE_CACHE tag, which they read and never commit
+# (nscloud-cache-exp-do-not-commit; ccache-restore's read-only), so a nightly never writes into a CI lane's
+# cache. Of parity's build only the editor is (the linux lane's); its player runtimes stay cold (docs/testing.md)
+NIGHTLY_CI_CACHE = {"nightly-asan-gpu-slow": "asan-core", "nightly-mcp-editor": "linux", "nightly-parity": "linux",
+                    "nightly-windows-engine-d3d11": "windows-engine-d3d11",
+                    "nightly-windows-engine-vulkan": "windows-engine-vulkan"}
+# The nightly's builds no CI lane makes: each a volume of its own, tagged with its key (jasperengine-<key>),
+# which the nightly on main commits as CI's jobs on main commit theirs, for the next night (as Actions-cache
+# entries, about 11 GB together, they would crowd CI's, about 10 GB, out of the repository's 20 GB)
+NIGHTLY_OWN_CACHE = ("nightly-htmlui-vulkan", "nightly-htmlui-asan", "nightly-tsan", "nightly-texture-formats-vulkan",
+                     "nightly-unity", "nightly-unity-core-tests", "nightly-unity-editor-tests", "nightly-web-threads",
+                     "nightly-export-checks", "nightly-coverage-editor")
 
 
 def by_job(table: dict, job: str):
@@ -1113,16 +1128,17 @@ def namespace_oses(text: str) -> set[str]:
 def namespace_labels(job: str, os_: str, commit: bool = True):
     """The job's runs-on on Namespace: its machine label, and its lane's cache volume (Linux: with the
     container images), which Namespace commits from main's jobs only, and from none unless commit (a
-    push's: the one run that saves the caches, one at a time)."""
+    push's, the one run that saves the caches, one at a time; route) nor a nightly job that reads a CI
+    lane's (NIGHTLY_CI_CACHE)."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
-    tag = by_job(NAMESPACE_CACHE, job)
+    tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
         return machine
     labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb",
               "nscloud-cache-allow-commit-from-main"]
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
-    if not commit:
+    if not commit or job in NIGHTLY_CI_CACHE:
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 
@@ -1238,7 +1254,8 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
     on = oses - set(down)
     for job, os_ in jobs.items():
         if os_ in on:
-            runs_on[job] = namespace_labels(job, os_, commit=trigger == "push")
+            # (a ci.yml job's volume: a push's only; the nightly's own: the nightly's, on main)
+            runs_on[job] = namespace_labels(job, os_, commit=trigger == "push" or job in NIGHTLY_OWN_CACHE)
     if on:
         notes.append(f"namespace: the {', '.join(o for o in NAMESPACE_OSES if o in on)} jobs on Namespace ({NAMESPACE_VARIABLE})")
     if force:

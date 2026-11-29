@@ -12,9 +12,11 @@ description: >
   the lane's entry while it holds none. ccache-save writes the entry back, or trims the volume's (and
   refreshes its seed), on push to main only (docs/superpowers/specs/2026-11-12-ci-design.md §10.2):
   Namespace commits a volume from a push's jobs only. Prints which run saved the cache it restored.
+  read-only: the cache is another workflow's (the nightly reading a CI lane's): ccache-save prints the
+  statistics and changes and saves nothing.
 inputs:
   lane:
-    description: The cache's lane (linux, unit-core, unit-editor, asan-core, asan-editor, htmlui, smoke, web, android, windows-editor, windows-engine-glcore, windows-engine-d3d11, windows-engine-vulkan, windows-compile, macos)
+    description: The cache's lane (linux, unit-core, unit-editor, asan-core, asan-editor, htmlui, smoke, web, android, windows-editor, windows-engine-glcore, windows-engine-d3d11, windows-engine-vulkan, windows-compile, macos; the nightly's own, tools/ci/plan_lanes.py NIGHTLY_OWN_CACHE)
     required: true
   max-size:
     description: The lane's cap (§10.2), what ccache-save cuts the saved entry to
@@ -31,6 +33,12 @@ inputs:
       version on Windows, the Xcode version on macOS.
     required: false
     default: ''
+  read-only:
+    description: >
+      true: the lane's cache is a CI lane's, read here and never written: no trim, cut or save, on the lane's
+      Namespace volume (which the job must mount uncommitted, tools/ci/plan_lanes.py NIGHTLY_CI_CACHE) or off it
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -76,6 +84,7 @@ runs:
         GIVEN_TOOLCHAIN: ${{ inputs.toolchain }}
         MAX_SIZE: ${{ inputs.max-size }}
         VOLUME_MAX_SIZE: ${{ inputs.volume-max-size }}
+        READ_ONLY: ${{ inputs.read-only }}
       run: |
         toolchain="$GIVEN_TOOLCHAIN"
         if [[ -z "$toolchain" && "$RUNNER_OS" == Windows ]]; then toolchain="msvc${VCToolsVersion:-unknown}"; fi
@@ -106,6 +115,10 @@ runs:
             MAX_SIZE="${VOLUME_MAX_SIZE:-$MAX_SIZE}"
             echo "JASPER_CCACHE_VOLUME=1" >> "$GITHUB_ENV"
             echo "ccache-restore: the Namespace cache volume at $NSC_CACHE_PATH (runner $RUNNER_NAME), cap $MAX_SIZE"
+        fi
+        if [[ "$READ_ONLY" == true ]]; then
+            echo "JASPER_CCACHE_READONLY=1" >> "$GITHUB_ENV"
+            echo "ccache-restore: $LANE read-only: ccache-save changes and saves nothing"
         fi
         {
             echo "CCACHE_DIR=$dir"
