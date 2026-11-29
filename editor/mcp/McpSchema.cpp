@@ -102,11 +102,12 @@ Json vec2(const std::string& description) { return fixedVector(2, description); 
 Json vec3(const std::string& description) { return fixedVector(3, description); }
 Json vec4(const std::string& description) { return fixedVector(4, description); }
 
-// The two shapes in words (McpValues validates them): an anyOf of both costs ~200 characters more
+// The two shapes in words (McpValues validates them): an anyOf of both costs ~200 characters more.
+// The array's order is said where it is typed: a .scene file stores the same rotation w first
 Json quat(const std::string& description) {
     return described({
         {"anyOf", Json::array({
-            fixedVector(4, ""),
+            fixedVector(4, "[x,y,z,w]; a .scene file stores [w,x,y,z]."),
             {{"type", "object"}, {"properties", {{"euler", fixedVector(3, "")}}}, {"required", {"euler"}},
              {"additionalProperties", false}}
         })}
