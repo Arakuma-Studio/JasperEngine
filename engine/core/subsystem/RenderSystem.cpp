@@ -14760,17 +14760,29 @@ bool RenderSystem::drawUI(UIComponent& ui, Transform& transform, PipelineType pi
         // vertices: then only the alpha here); a batch's vertex colours carry each element's
         Vector4 drawColor = (batch && batch->neutralColor) ? Vector4(1.0f, 1.0f, 1.0f, 1.0f) : uiElementColor(ui, inCanvasLayer);
         render.applyUniformBlock(ui.slotFSParams, sizeof(float) * 4, &drawColor);
+        // an SDF text with a visible outline or shadow: two draws of the whole string (ui.frag's
+        // layers), its shadows and outlines, then its faces, so a glyph's outline or shadow never
+        // covers its neighbour's face; else one
+        const bool textLayers = ui.slotFSTextParams >= 0 && (ui.textParams[0].w > 0.0f || ui.textParams[1].w > 0.0f);
+        Vector4 textParams[4] = {ui.textParams[0], ui.textParams[1], ui.textParams[2], ui.textParams[3]};
         if (ui.slotFSTextParams >= 0){
-            render.applyUniformBlock(ui.slotFSTextParams, sizeof(float) * 16, ui.textParams);
+            textParams[3].z = textLayers ? 1.0f : 0.0f;
+            render.applyUniformBlock(ui.slotFSTextParams, sizeof(float) * 16, textParams);
         }
         applyComponentUniforms(render, ui.customVSParams, ui.customFSParams, ui.shaderUniforms, ui.shaderManifest.get(),
                                scene->getInheritedShaderUniforms(ShaderType::UI, ui.customShader.path), ui.needUpdateShaderUniforms,
                                ui.shaderGlobalBindings, ui.globalsVersionSeen, frameTime, frameSceneTime, passResolution);
         applyFrameBlock(render, ui.libraryBindings);
-        if (batch){
-            drawBatchGeometry(render, ui.buffer, *batch);
-        }else{
-            render.draw(0, ui.vertexCount, 1);
+        for (int layer = 0; layer < (textLayers ? 2 : 1); layer++){
+            if (layer == 1){
+                textParams[3].z = 2.0f;
+                render.applyUniformBlock(ui.slotFSTextParams, sizeof(float) * 16, textParams);
+            }
+            if (batch){
+                drawBatchGeometry(render, ui.buffer, *batch);
+            }else{
+                render.draw(0, ui.vertexCount, 1);
+            }
         }
 
     }

@@ -36,7 +36,7 @@ out vec4 g_finalColor;
         vec4 outlineColor;  // linear, alpha
         vec4 shadowColor;   // linear, alpha
         vec4 params;        // x outline width, y shadow softness, z shadow dilate (atlas pixels), w distance scale
-        vec4 shadowUV;      // xy: the shadow's offset in atlas uv
+        vec4 shadowUV;      // xy: the shadow's offset in atlas uv, z: the layer drawn (below)
     } textParams;
 #endif
 
@@ -72,21 +72,32 @@ float sdfDistance(vec2 uv){
     return (texture(sampler2D(u_uiTexture, u_ui_smp), uv).r - 128.0 / 255.0) * textParams.params.w;
 }
 
-// face, outline and shadow (TMP's underlay) in one pass, antialiased over a screen pixel
+// face, outline and shadow (TMP's underlay), antialiased over a screen pixel. The layer
+// (textParams.shadowUV.z): 0 all three in one pass; a text with a visible outline or shadow is
+// drawn twice over the whole string, 1 the shadow and the outline (under the face too), then 2
+// the faces, so no glyph's outline or shadow covers its neighbour's face (TMP's order)
 vec4 getSdfColor(){
     vec4 vertexColor = getVertexColor();
     vec4 face = uiParams.color * vertexColor;
     // a glyph's fade (Text Effect, typewriter) and the Text's alpha fade its outline and shadow too
     float fade = vertexColor.a * uiParams.color.a;
+    float layer = textParams.shadowUV.z;
 
     float dist = sdfDistance(v_uv1);
     float aa = max(fwidth(dist), 0.0001);
     float faceAlpha = clamp(dist / aa + 0.5, 0.0, 1.0);
     float outlineAlpha = clamp((dist + textParams.params.x) / aa + 0.5, 0.0, 1.0);
 
+    if (layer > 1.5)
+        return vec4(face.rgb, face.a * faceAlpha);
+
     // premultiplied while compositing
-    vec4 color = vec4(face.rgb * face.a, face.a) * faceAlpha;
-    float outline = textParams.outlineColor.a * fade * max(outlineAlpha - faceAlpha, 0.0);
+    vec4 color = vec4(0.0);
+    if (layer < 0.5){
+        color = vec4(face.rgb * face.a, face.a) * faceAlpha;
+        outlineAlpha = max(outlineAlpha - faceAlpha, 0.0);
+    }
+    float outline = textParams.outlineColor.a * fade * outlineAlpha;
     color += vec4(textParams.outlineColor.rgb * outline, outline);
 
     if (textParams.shadowColor.a > 0.0){

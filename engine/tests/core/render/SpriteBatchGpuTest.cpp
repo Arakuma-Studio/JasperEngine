@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "component/TextComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Light2D.h"
@@ -523,6 +524,51 @@ TEST_F(SpriteBatchGpu, APerspectiveCameraAlongZReordersInOnePlane){
     const BatchDifference d = batchCompare(frame(false), batched);
     EXPECT_GT(d.lit, 200u);
     EXPECT_EQ(d.over1, 0u) << "max channel difference " << d.maxDiff;
+}
+
+namespace {
+
+    // the pixels of a frame that are near white (a Text's faces over a dark view)
+    size_t batchWhitePixels(const std::vector<uint8_t>& rgba){
+        size_t count = 0;
+        for (size_t i = 0; i + 3 < rgba.size(); i += 4){
+            if (rgba[i] > 220 && rgba[i + 1] > 220 && rgba[i + 2] > 220)
+                count++;
+        }
+        return count;
+    }
+
+}
+
+// #377: a Text's outline is drawn under every face of the string, not glyph by glyph over the
+// face of the glyph before; a soft shadow gets padding past the old 64 atlas pixels
+TEST_F(SpriteBatchGpu, TextOutlineDrawsUnderEveryFace){
+    JASPER_REQUIRE_GPU();
+    camera2D();
+    Text label(&scene);
+    label.setText("MMMM");
+    label.setFontSize(40);
+    label.setColor(1.0f, 1.0f, 1.0f, 1.0f);
+    label.setPosition(10.0f, 120.0f, 0.0f);
+    label.setOutlineWidth(10.0f);
+    // an invisible outline first: the faces as they are
+    label.setOutlineColor(Vector4(1.0f, 0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(render());
+    const size_t faces = batchWhitePixels(frame(true));
+    ASSERT_GT(faces, 300u) << "the text draws its faces";
+
+    label.setOutlineColor(Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(render());
+    const size_t outlined = batchWhitePixels(frame(true));
+    EXPECT_GE(outlined * 100, faces * 98) << "a glyph's outline covers its neighbour's face: " << outlined << " of " << faces;
+    EXPECT_EQ(batchWhitePixels(frame(false)), outlined) << "batched and alone draw alike";
+
+    label.setOutlineWidth(0.0f);
+    label.setShadowEnabled(true);
+    label.setShadowSoftness(90.0f);
+    ASSERT_TRUE(render());
+    EXPECT_GT(label.getComponent<TextComponent>().sdfPadding, 64) << "the padding stops at 64 atlas pixels";
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 TEST_F(SpriteBatchGpu, SettledSpritesShowDirectWrites){
