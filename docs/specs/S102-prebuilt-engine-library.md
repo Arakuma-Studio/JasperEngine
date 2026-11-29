@@ -582,8 +582,8 @@ with measurements.
   - AC5: one Windows and one macOS job with the newest toolchain.
   - AC6, the largest addition: the shared-tree comparison build compiles the engine once per platform. It reuses the
     nightly's own cache volumes (`jasperengine-nightly-<id>`, PR #625), so it runs mostly warm.
-  - S103's AC1-AC4: the in-editor Android fast route in each package format, the Gradle route in a container with no
-    preinstalled JDK, Gradle or SDK, and the emulator runs.
+  - S103's AC1-AC4: the in-editor Android fast route in each package format, the template route in a container with no
+    preinstalled JDK, Gradle or SDK, the template parity check (S103 AC7), and the emulator runs.
 - **Savings (M4, AC8).** Five of the eight MCP files that compile cold link the run's archives instead. That saves an
   estimated 100-300 min of compile per nightly, more than the jobs above add, so the nightly gets shorter overall.
 - **Ordering.** The MCP shards and AC3-AC6 need the run's archives, so they wait for the player jobs. The player jobs run
