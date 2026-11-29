@@ -13,3 +13,8 @@ race:swrast_dri.so
 # std::thread::id for an assert, and try_lock reads it before it takes the lock: a race on that
 # debug field only, never on what the mutex guards (BuoyancyBench, Jolt/Core/Mutex.h)
 race:JPH::Mutex::try_lock
+# Jolt's BroadPhaseQuadTree::AddBodiesPrepare, the background half of a batch add (BodyInterface.h:
+# "can be done on a background thread"), checks each body index against BodyManager's body array
+# size in a JPH_DEBUG assert while the main thread appends other bodies to that array, which Jolt
+# reserved at Init so it never moves (VoxelSystem's voxel-add-bodies job): the assert's read only
+race:JPH::BroadPhaseQuadTree::AddBodiesPrepare

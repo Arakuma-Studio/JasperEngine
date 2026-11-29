@@ -80,6 +80,13 @@ bool writeIcns(const fs::path& png, std::vector<uint8_t>& icns, std::string& err
     return true;
 }
 
+std::vector<std::string> codesignArguments(const std::string& codesign, const std::string& identity, const fs::path& bundle) {
+    std::vector<std::string> args = {codesign, "--force", "--deep", "--options", "runtime"};
+    if (identity != "-") args.push_back("--timestamp");
+    args.insert(args.end(), {"--sign", identity, bundle.string()});
+    return args;
+}
+
 bool finishMacBundle(const fs::path& bundle, const MacBundleSettings& settings, std::vector<BuildWarning>& warnings,
                                std::string& error) {
     std::error_code ec;
@@ -127,8 +134,7 @@ bool finishMacBundle(const fs::path& bundle, const MacBundleSettings& settings, 
 #ifdef __APPLE__
     const ToolLocation codesign = ExternalTools::codesign();
     if (codesign.found()) {
-        runner.runArgs({codesign.path.string(), "--force", "--deep", "--options", "runtime", "--sign", signIdentity, bundle.string()},
-                       bundle.parent_path(), collect, &code);
+        runner.runArgs(codesignArguments(codesign.path.string(), signIdentity, bundle), bundle.parent_path(), collect, &code);
         if (code != 0) {
             error = "codesign failed:\n" + log;
             return false;

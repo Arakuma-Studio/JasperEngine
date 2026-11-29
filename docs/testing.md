@@ -259,6 +259,15 @@ The cache cannot hide a bug:
   flags and directory; the build's hits and misses go in its `key.json` and in the run's output.
 - A failed build fails every test that needs it, with its log, for the rest of the run. The next
   run tries again.
+- **The nightly's shards build none of a release's runtimes.** When the nightly's `decide` job names a
+  release of the same commit (this run's, or the published one when main did not move), the shards'
+  editor is stamped with its version (`JASPERENGINE_VERSION`). `tools/ci/mcp_shard.sh` with
+  `MCP_RELEASE_PLAYERS` then fetches that release's `linux-x64-glcore-release` archive in the background
+  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux artifact). With
+  `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
+  `players install`, and uses it in place of a build, but only when its `engineVersion` is the
+  editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development
+  flavour) or one that did not come is built as above.
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
