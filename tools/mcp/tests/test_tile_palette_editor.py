@@ -747,7 +747,9 @@ async def test_layers_list_rows_keys_and_inspector(ed: Editor):
     await ui(ed).click(await lcell(ed, 3, 1))
     ed.check(await tile_on(ed, "Detail", 3, 1) is not None and await tile_on(ed, "Ground", 3, 1) is None, "key 2 is Detail")
 
-    # the Grid Inspector's row of Ground makes it the active layer too
+    # the Grid Inspector's row of Ground makes it the active layer too (the palette, which floats
+    # over the Inspector's lower half, closed meanwhile)
+    await close_window(ed, PALETTE)
     await ed.call("select_entities", scene=sid, entities=[L["grid"]])
     await ed.call("focus_window", window="inspector")
     await ui_input.frames(ed, 4)
@@ -757,6 +759,8 @@ async def test_layers_list_rows_keys_and_inspector(ed: Editor):
     await ui(ed).click(await lcell(ed, 4, 1))
     landed = {name: await tile_on(ed, name, 4, 1) for name in ("Ground", "Detail", "Top")}
     ed.check_eq(landed["Ground"], 1, f"the Inspector's row made Ground active (cell (4, 1) on each layer: {landed}, status {await status_message(ed)!r})")
+    await ed.call("run_command", id="window.tilePalette")
+    await ui_input.frames(ed, 4)
 
     # Ground's row dragged onto Top's: it draws on top now, in one step
     steps = len(await l_undo_names(ed))
