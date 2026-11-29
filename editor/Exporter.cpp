@@ -171,7 +171,7 @@ namespace {
     constexpr char RESOURCE_PACK_MAGIC[] = {'D', 'X', 'P', 'K', '1'};
     constexpr const char* RESOURCE_PACK_FILENAME = "resources.pak";
     constexpr const char* RESOURCE_PACK_TEMP_FILENAME = "resources.pak.tmp";
-    // The reader seeks with off_t, still 32-bit on the armeabi-v7a and x86 ABIs
+    // The reader seeks with off_t, still 32-bit on the armeabi-v7a ABI
     constexpr uint64_t MAX_RESOURCE_PACK_SIZE = INT32_MAX;
 
     struct ResourcePackBuildEntry {
@@ -5824,7 +5824,7 @@ std::string editor::Exporter::videoUrlScene() const {
 
 bool editor::Exporter::writeAndroidProjectSettings() {
     const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
-    if (!android.abiArmeabiV7a && !android.abiArm64V8a && !android.abiX86 && !android.abiX86_64) {
+    if (!android.abiArmeabiV7a && !android.abiArm64V8a && !android.abiX86_64) {
         setError("Android export needs at least one selected architecture");
         return false;
     }
@@ -5854,7 +5854,6 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     for (const char* marker : {"compileSdk 36", "applicationId \"com.yourcompany.project\"",
             "minSdkVersion 21", "targetSdkVersion 36", "versionCode 1", "versionName \"1.0\"",
             "                abiFilters \"arm64-v8a\"\n"
-            "                abiFilters \"x86\"\n"
             "                abiFilters \"armeabi-v7a\"\n"
             "                abiFilters \"x86_64\"", "    buildTypes {\n", "        debug {\n", "        release {\n"}) {
         if (gradle.find(marker) == std::string::npos) {
@@ -5874,7 +5873,6 @@ bool editor::Exporter::writeAndroidProjectSettings() {
 
     std::vector<std::string> abis;
     if (android.abiArm64V8a) abis.push_back("\"arm64-v8a\"");
-    if (android.abiX86) abis.push_back("\"x86\"");
     if (android.abiArmeabiV7a) abis.push_back("\"armeabi-v7a\"");
     if (android.abiX86_64) abis.push_back("\"x86_64\"");
     std::string abiLine = "                abiFilters ";
@@ -5884,7 +5882,6 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     }
     replaceAll(gradle,
         "                abiFilters \"arm64-v8a\"\n"
-        "                abiFilters \"x86\"\n"
         "                abiFilters \"armeabi-v7a\"\n"
         "                abiFilters \"x86_64\"",
         abiLine);

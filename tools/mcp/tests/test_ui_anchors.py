@@ -198,6 +198,35 @@ async def test_2d_read_back_is_top_down(ed: Editor):
     await ed.call("set_rect_layout", scene=sid, items=[{"entity": "Abs", "size": [100, 60]}])
 
 
+async def test_anchor_fields_over_a_preset(ed: Editor):
+    """#601: anchor points and offsets written by set_properties while a preset is set hold: the preset
+    goes to none in the same undo step (the preset would place the anchors again every layout). With
+    a preset other than none in the same call the write is refused, naming the fix."""
+    sid = await new_scene(ed, "ui", "AnchorFields")
+    await ed.call("create_ui", scene=sid, root=image_node("Fill", [1, 0, 0], {"anchor": "top_left", "size": [80, 50]}))
+    stretch = {"anchorPointLeft": 0, "anchorPointTop": 0, "anchorPointRight": 1, "anchorPointBottom": 1,
+               "anchorOffsetLeft": 10, "anchorOffsetTop": 20, "anchorOffsetRight": -30, "anchorOffsetBottom": -40}
+    err = await ed.check_error("set_properties", scene=sid, entity="Fill",
+                               values={"recttransform": {"anchorPreset": "center", **stretch}}, contains="anchorPreset")
+    ed.check_in("none", err, "the error names the preset that keeps the fields")
+    done = await ed.call("set_properties", scene=sid, entity="Fill", values={"recttransform": stretch})
+    got = (await ed.call("get_entity", scene=sid, entity="Fill", components=["recttransform"]))["components"]["recttransform"]
+    ed.check_eq(got["anchorPreset"], "none", f"the preset went to none with them: {done}")
+    shot = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 1280})
+    ed.check(not shot.is_error and shot.images, f"no screenshot: {shot.text[:300]}")
+    info = shot.value
+    rect, canvas = info["canvas_rect_in_image"], info["canvas"]
+    sx, sy = rect["width"] / canvas["width"], rect["height"] / canvas["height"]
+    b = color_boxes(shot.images[0][0]).get(color_key([1, 0, 0]))
+    ed.check(b is not None, "the image is drawn")
+    measured = [round((b[0] - rect["x"]) / sx), round((b[1] - rect["y"]) / sy),
+                round((b[2] - b[0] + 1) / sx), round((b[3] - b[1] + 1) / sy)]
+    ed.check(close(measured, [10, 20, 1240, 660]), f"stretched with its margins on screen: {measured}")
+    await ed.call("undo", scene=sid)
+    got = (await ed.call("get_entity", scene=sid, entity="Fill", components=["recttransform"]))["components"]["recttransform"]
+    ed.check_eq(got["anchorPreset"], "top_left", "one undo gives the preset back")
+
+
 async def _exists(ed: Editor, sid, entity) -> bool:
     try:
         await ed.call("get_entity", scene=sid, entity=entity)
