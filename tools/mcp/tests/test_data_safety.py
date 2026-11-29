@@ -174,9 +174,8 @@ async def test_no_project_open_keeps_drawing():
             # each answer is after frames with the Inspector and the other windows drawn
             for _ in range(5):
                 await ed.call("editor_status")
-                await ed.call("wait", frames=2)
-            summary = await ed.call("get_project_summary")
-            check(not summary.get("scenes"), f"no scene is open: {summary}")
+            refused = await ed.call("wait", frames=2, expect_error=True)
+            check("No project is open" in refused, f"no project, no scene: {refused}")
             stderr = ed.stderr_text()
             check("did not load" in stderr, "stderr says the last project did not load:\n" + stderr[-2000:])
             await ed.call("editor_status")
