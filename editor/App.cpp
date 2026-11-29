@@ -787,7 +787,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         // Animation Clip: once the clip asset task set its hook
         if (item.kind == AssetCreateKind::AnimationClip && !animationClipAppHooks().createClipAsset) continue;
         // Sprite Atlas and Palette: in Create > 2D below
-        if (item.kind == AssetCreateKind::SpriteAtlas || item.kind == AssetCreateKind::Palette || item.kind == AssetCreateKind::Tileset) continue;
+        if (item.kind == AssetCreateKind::SpriteAtlas || item.kind == AssetCreateKind::Palette || item.kind == AssetCreateKind::Tileset ||
+            item.kind == AssetCreateKind::TileRules) continue;
         if (item.separatorBefore) assetsCreateItems.push_back(menuSeparator());
         if (item.kind == AssetCreateKind::DataAsset) {
             // Data Asset > <each data class> (S95 REQ-21), the classes looked at once a second
@@ -805,7 +806,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
     assetsCreateItems.push_back(menuSubmenu("2D", {catalogItem("assets.createSpriteAtlas", "Sprite Atlas"),
                                                    catalogItem("assets.createSpriteAtlasFromSelection", "Sprite Atlas from Selection"),
                                                    catalogItem("assets.createPalette", "Palette"),
-                                                   catalogItem("assets.createTileset", "Tileset")}));
+                                                   catalogItem("assets.createTileset", "Tileset"),
+                                                   catalogItem("assets.createTileRules", "Tile Rules")}));
     assetsCreateItems.push_back(menuSubmenu("Scene", newSceneItems(), !isProjectBusy));
     assetsCreateItems.push_back(catalogItem("assets.createNativePlugin", "Native Plugin..."));
 
@@ -1478,6 +1480,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AssetsCreateTileset:
             projectWindow->createAsset(AssetCreateKind::Tileset, projectWindow->createTargetDirectory());
+            break;
+        case AppMenuCommand::AssetsCreateTileRules:
+            projectWindow->createAsset(AssetCreateKind::TileRules, projectWindow->createTargetDirectory());
             break;
         case AppMenuCommand::AssetsCreatePalette:
             projectWindow->createAsset(AssetCreateKind::Palette, projectWindow->createTargetDirectory());

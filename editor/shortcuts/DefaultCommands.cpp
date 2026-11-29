@@ -184,6 +184,9 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "A .procmat graph (a noise on a Material Output), opened in the Procedural Material window";
     b.menu("assets.createTileset", "Create Tileset", AppMenuCommand::AssetsCreateTileset).description =
         "A new .tileset (edit it in the Tileset Editor)";
+    // S104 R117
+    b.menu("assets.createTileRules", "Create Tile Rules", AppMenuCommand::AssetsCreateTileRules).description =
+        "A new .tilerules: a value table (Solid) and one rule layer; values drive art, colliders and navigation";
     // S45
     b.menu("assets.createSpriteAtlas", "Create Sprite Atlas", AppMenuCommand::AssetsCreateSpriteAtlas);
     b.menu("assets.createSpriteAtlasFromSelection", "Create Sprite Atlas from Selection", AppMenuCommand::AssetsCreateSpriteAtlasFromSelection);
