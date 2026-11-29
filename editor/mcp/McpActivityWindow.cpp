@@ -3,6 +3,7 @@
 
 #include "McpActivityWindow.h"
 
+#include "util/TextFit.h"
 #include "McpServer.h"
 
 #include "AppSettings.h"
@@ -144,12 +145,15 @@ void McpActivityWindow::drawStatus() {
         ImGui::TextColored(Theme::Colors::SubtleText, "Token: made when HTTP is first enabled");
     } else {
         const std::string shown = showToken ? token : token.substr(0, 4) + std::string(12, '*');
+        // the buttons flow onto the next line in a narrow panel instead of running past it
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        const float framePadding = 2.0f * ImGui::GetStyle().FramePadding.x;
         ImGui::Text("Token: %s", shown.c_str());
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::CalcTextSize(showToken ? "Hide" : "Show").x + framePadding, right);
         if (ImGui::SmallButton(showToken ? "Hide" : "Show")) showToken = !showToken;
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::CalcTextSize("Copy token").x + framePadding, right);
         if (ImGui::SmallButton("Copy token")) ImGui::SetClipboardText(token.c_str());
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::CalcTextSize("New token").x + framePadding, right);
         if (ImGui::SmallButton("New token")) ImGui::OpenPopup("##McpNewToken");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replaces the token: HTTP clients stop working until they get the new one.");
         if (ImGui::BeginPopup("##McpNewToken")) {
@@ -255,12 +259,19 @@ void McpActivityWindow::drawActivity() {
     ImGui::SameLine();
     ImGui::Checkbox("Auto-scroll", &autoScroll);
 
-    // the session's calls per tool, next to the recent calls
+    // the session's calls per tool, next to the recent calls; above them in a panel too narrow for
+    // both side by side (docked at the edge of a small window, the calls had no room left)
     const float em = ImGui::GetFontSize();
-    ImGui::BeginChild("##McpToolCountsPane", ImVec2(em * 15.0f, 0.0f), ImGuiChildFlags_ResizeX);
-    drawToolCounts();
-    ImGui::EndChild();
-    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x >= em * 36.0f) {
+        ImGui::BeginChild("##McpToolCountsPane", ImVec2(em * 15.0f, 0.0f), ImGuiChildFlags_ResizeX);
+        drawToolCounts();
+        ImGui::EndChild();
+        ImGui::SameLine();
+    } else {
+        ImGui::BeginChild("##McpToolCountsPane", ImVec2(0.0f, em * 7.0f), ImGuiChildFlags_ResizeY);
+        drawToolCounts();
+        ImGui::EndChild();
+    }
     ImGui::BeginChild("##McpCallsPane", ImVec2(0.0f, 0.0f));
     drawCalls();
     ImGui::EndChild();
