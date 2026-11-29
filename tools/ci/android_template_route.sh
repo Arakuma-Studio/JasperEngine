@@ -174,6 +174,22 @@ tools/build.sh exec android bash -euo pipefail -c "
     [[ \$(fingerprint minsdk) != \$(fingerprint appid) ]] || { echo 'FAIL: minSdk kept the fingerprint'; exit 1; }
     \$BT/aapt2 dump badging \$OUT/minsdk/*.apk | grep -q \"minSdkVersion:'26'\" || { echo 'FAIL: minSdk 26 is not in the package'; exit 1; }
     echo 'ok: an applicationId and a minSdk change each build a new template'
+
+    # R8: Rebuild Android Template offline, from Gradle's cache; an unresolvable dependency names its coordinates and
+    # leaves the cached templates as they were
+    JASPER_TEST_GRADLE_ARGS=--offline build offline apk --rebuild-android-template
+    expect offline built
+    [[ \$(fingerprint offline) == \$(fingerprint minsdk) ]] || { echo 'FAIL: the rebuild changed the fingerprint'; exit 1; }
+    cp \$P/project.yaml \$OUT/project.yaml.good
+    sed -i 's/^  gradleDependencies:/  gradleDependencies:\n    - com.jasperengine.missing:nothing:1.0/' \$P/project.yaml
+    before=\$(ls \$P/.jasperengine/android-templates | sort | paste -sd' ')
+    if env -u JAVA_HOME -u ANDROID_HOME PATH=\$BARE dbus-run-session -- \$E build --project \$P --platform android --android-format apk \
+        --out \$OUT/missing > \$OUT/missing.log 2>&1; then echo 'FAIL: a missing dependency built'; exit 1; fi
+    grep -q 'cannot resolve com.jasperengine.missing:nothing:1.0' \$OUT/missing.log || { tail -n 40 \$OUT/missing.log; echo 'FAIL: the error does not name the coordinates'; exit 1; }
+    grep -E 'cannot resolve|searched' \$OUT/missing.log | head -n 5
+    [[ \$(ls \$P/.jasperengine/android-templates | sort | paste -sd' ') == \$before ]] || { echo 'FAIL: the failed build changed the cache'; exit 1; }
+    cp \$OUT/project.yaml.good \$P/project.yaml
+    echo 'ok: an offline rebuild from Gradle cache, an unresolvable dependency named, the cache kept'
     ls \$P/.jasperengine/android-templates/
 
     # 4. AC7, release and Development, APK and bundle
@@ -187,5 +203,9 @@ tools/build.sh exec android bash -euo pipefail -c "
             rm -f \$OUT/*.gradle-unsigned.\$format
         done
     done
+    # R12: three templates kept (first, appid, minsdk, then the Development one evicted the oldest)
+    kept=\$(ls -d \$P/.jasperengine/android-templates/*/ | wc -l)
+    [[ \$kept == 3 ]] || { ls \$P/.jasperengine/android-templates; echo \"FAIL: \$kept templates kept, not 3\"; exit 1; }
+    echo 'ok: the cache keeps the 3 newest templates'
 "
 echo "PASS: S103 template route (template once per dependency set, repack without Gradle, AC7 parity)"
