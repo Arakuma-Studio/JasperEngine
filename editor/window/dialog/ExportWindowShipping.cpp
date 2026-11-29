@@ -17,6 +17,7 @@
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "platform/AndroidPackager.h"
+#include "platform/AndroidSdkTemplate.h"
 #include "platform/AndroidTools.h"
 #include "platform/ExternalTools.h"
 #include "platform/IosProject.h"
