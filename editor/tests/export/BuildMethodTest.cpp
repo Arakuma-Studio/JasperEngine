@@ -1008,7 +1008,7 @@ TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
     EXPECT_TRUE(has("-DANDROID_ABI=x86_64"));
     EXPECT_TRUE(has("-DANDROID_PLATFORM=android-24"));
     EXPECT_TRUE(has("-DANDROID_STL=c++_shared"));
-    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=Release"));
+    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=RelWithDebInfo")) << "the plugin's build type of a release variant";
     EXPECT_TRUE(has("-Dgame-activity_DIR=/tree/prefab-config/x86_64/game-activity"));
     EXPECT_FALSE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
     EXPECT_TRUE(std::none_of(argv.begin(), argv.end(), [](const std::string& a) { return a.rfind("-DJASPERENGINE_PREBUILT_ENGINE", 0) == 0; }));
@@ -1016,7 +1016,6 @@ TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
     configure.development = true;
     configure.prebuiltEngine = "/libs/android-x86_64-gles3-development";
     argv = androidnative::configureArguments(tools, configure);
-    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=RelWithDebInfo"));
     EXPECT_TRUE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
     EXPECT_TRUE(has("-DJASPERENGINE_HTMLUI_DEBUGGER=ON"));
     EXPECT_TRUE(has("-DJASPERENGINE_PREBUILT_ENGINE=/libs/android-x86_64-gles3-development"));

@@ -114,13 +114,12 @@ std::vector<std::string> androidnative::configureArguments(const NativeTools& to
                                      "-DANDROID_PLATFORM=android-" + std::to_string(configure.minSdk),
                                      "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=" + nativeCMakePath(configure.buildDir / "lib")};
     for (const std::string& arg : configure.sharedArgs) argv.push_back(arg);
-    // the template's build types: debug is a Development Build with its symbols, release is Release
+    // the template's build types: RelWithDebInfo both (the plugin's for a release variant, and the
+    // template's debug variant), whose symbols R5 keeps; debug is a Development Build
+    argv.push_back("-DCMAKE_BUILD_TYPE=RelWithDebInfo");
     if (configure.development) {
-        argv.push_back("-DCMAKE_BUILD_TYPE=RelWithDebInfo");
         argv.push_back("-DJASPERENGINE_DEVELOPMENT_BUILD=ON");
         argv.push_back("-DJASPERENGINE_HTMLUI_DEBUGGER=ON");
-    } else {
-        argv.push_back("-DCMAKE_BUILD_TYPE=Release");
     }
     if (!configure.graphicBackend.empty()) argv.push_back("-DGRAPHIC_BACKEND=" + configure.graphicBackend);
     for (const auto& [name, dir] : configure.packageDirs) argv.push_back("-D" + name + "_DIR=" + nativeCMakePath(dir));
