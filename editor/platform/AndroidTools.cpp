@@ -155,9 +155,18 @@ bool AndroidTools::verifyApk(const fs::path& apk, std::string& output, std::stri
     CommandRunner runner;
     int code = -1;
     output.clear();
-    runner.runArgs({tools.apksigner.path.string(), "verify", "--verbose", apk.string()}, apk.parent_path(),
+    std::vector<std::string> verify = apksignerCommand(tools);
+    verify.insert(verify.end(), {"verify", "--verbose", apk.string()});
+    runner.runArgs(verify, apk.parent_path(),
                    [&output](const std::string& line) { output += line + "\n"; }, &code);
     return code == 0;
+}
+
+std::vector<std::string> AndroidTools::apksignerCommand(const AndroidToolchain& tools) {
+    std::error_code ec;
+    const fs::path jar = tools.buildTools / "lib" / "apksigner.jar";
+    if (tools.java.found() && fs::is_regular_file(jar, ec)) return {tools.java.path.string(), "-jar", jar.string()};
+    return {tools.apksigner.path.string()};
 }
 
 bool AndroidTools::dumpBadging(const fs::path& apk, std::string& output, std::string& error) {

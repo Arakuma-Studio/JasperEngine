@@ -48,6 +48,9 @@ namespace jasperengine::editor::platform {
         static std::filesystem::path bundletoolJar(const std::function<bool()>& cancelled, std::string& error);
         // `apksigner verify --verbose`: true when it accepts; its output in `output`
         static bool verifyApk(const std::filesystem::path& apk, std::string& output, std::string& error);
+        // how apksigner runs: its jar with the toolchain's java (the build-tools' apksigner script looks for java on
+        // PATH, which the editor's pinned JDK is not on; on Windows it is a batch file); the script when the jar is missing
+        static std::vector<std::string> apksignerCommand(const AndroidToolchain& tools);
         // `aapt2 dump badging`: true with its output; false with error when aapt2 is missing or fails
         static bool dumpBadging(const std::filesystem::path& apk, std::string& output, std::string& error);
     };

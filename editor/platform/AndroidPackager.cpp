@@ -577,9 +577,9 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
     const fs::path aligned = package.workDir / "aligned.apk";
     if (!run(runner, {tools.zipalign.path.string(), "-P", "16", "-f", "4", assembled.string(), aligned.string()}, package.workDir, error))
         return false;
-    std::vector<std::string> sign = {tools.apksigner.path.string(), "sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias,
-                                     "--ks-pass", "file:" + key.storeSecret.path.string(), "--key-pass", "file:" + key.keySecret.path.string(),
-                                     "--v2-signing-enabled", "true", "--v3-signing-enabled", "true"};
+    std::vector<std::string> sign = AndroidTools::apksignerCommand(tools);
+    sign.insert(sign.end(), {"sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias, "--ks-pass", "file:" + key.storeSecret.path.string(),
+                             "--key-pass", "file:" + key.keySecret.path.string(), "--v2-signing-enabled", "true", "--v3-signing-enabled", "true"});
     // devices before Android 7 (API 24) read only v1 signatures
     sign.push_back("--v1-signing-enabled");
     sign.push_back(settings.minSdk < 24 ? "true" : "false");
@@ -588,7 +588,9 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
     sign.push_back(aligned.string());
     if (!run(runner, sign, package.workDir, error)) return false;
     fs::remove(package.output.string() + ".idsig", ec);
-    if (!run(runner, {tools.apksigner.path.string(), "verify", "--verbose", package.output.string()}, package.workDir, error)) return false;
+    std::vector<std::string> verify = AndroidTools::apksignerCommand(tools);
+    verify.insert(verify.end(), {"verify", "--verbose", package.output.string()});
+    if (!run(runner, verify, package.workDir, error)) return false;
     return checkContent("assets/");
 }
 
@@ -613,12 +615,12 @@ bool signAndroidPackage(const AndroidPackage& package, const fs::path& unsignedP
     const fs::path aligned = package.workDir / "aligned.apk";
     if (!run(runner, {tools.zipalign.path.string(), "-P", "16", "-f", "4", unsignedPackage.string(), aligned.string()}, package.workDir, error))
         return false;
-    if (!run(runner, {tools.apksigner.path.string(), "sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias, "--ks-pass",
-                      "file:" + key.storeSecret.path.string(), "--key-pass", "file:" + key.keySecret.path.string(), "--v2-signing-enabled", "true",
-                      "--v3-signing-enabled", "true", "--v1-signing-enabled", package.settings.minSdk < 24 ? "true" : "false", "--out",
-                      package.output.string(), aligned.string()},
-             package.workDir, error))
-        return false;
+    std::vector<std::string> sign = AndroidTools::apksignerCommand(tools);
+    sign.insert(sign.end(), {"sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias, "--ks-pass", "file:" + key.storeSecret.path.string(),
+                             "--key-pass", "file:" + key.keySecret.path.string(), "--v2-signing-enabled", "true", "--v3-signing-enabled", "true",
+                             "--v1-signing-enabled", package.settings.minSdk < 24 ? "true" : "false", "--out", package.output.string(),
+                             aligned.string()});
+    if (!run(runner, sign, package.workDir, error)) return false;
     fs::remove(package.output.string() + ".idsig", ec);
     return true;
 }
@@ -988,13 +990,16 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
     // 6. an APK: aligned, signed, verified
     const fs::path aligned = package.workDir / "aligned.apk";
     if (!run(runner, {tools.zipalign.path.string(), "-P", "16", "-f", "4", assembled.string(), aligned.string()}, package.workDir, error)) return false;
-    std::vector<std::string> sign = {tools.apksigner.path.string(), "sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias,
-                                     "--ks-pass", "file:" + key.storeSecret.path.string(), "--key-pass", "file:" + key.keySecret.path.string(),
-                                     "--v2-signing-enabled", "true", "--v3-signing-enabled", "true", "--v1-signing-enabled",
-                                     package.settings.minSdk < 24 ? "true" : "false", "--out", package.output.string(), aligned.string()};
+    std::vector<std::string> sign = AndroidTools::apksignerCommand(tools);
+    sign.insert(sign.end(), {"sign", "--ks", key.keystore.string(), "--ks-key-alias", key.alias, "--ks-pass", "file:" + key.storeSecret.path.string(),
+                             "--key-pass", "file:" + key.keySecret.path.string(), "--v2-signing-enabled", "true", "--v3-signing-enabled", "true",
+                             "--v1-signing-enabled", package.settings.minSdk < 24 ? "true" : "false", "--out", package.output.string(),
+                             aligned.string()});
     if (!run(runner, sign, package.workDir, error)) return false;
     fs::remove(package.output.string() + ".idsig", ec);
-    if (!run(runner, {tools.apksigner.path.string(), "verify", "--verbose", package.output.string()}, package.workDir, error)) return false;
+    std::vector<std::string> verify = AndroidTools::apksignerCommand(tools);
+    verify.insert(verify.end(), {"verify", "--verbose", package.output.string()});
+    if (!run(runner, verify, package.workDir, error)) return false;
     return checkContent("assets/");
 }
 
