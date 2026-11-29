@@ -51,8 +51,13 @@ using jaspertest::TestHttpServer;
         unsigned mode;
     };
 
+    // a zero-padded octal field of length - 1 digits and a NUL
     void octal(char* field, size_t length, uint64_t value) {
-        std::snprintf(field, length, "%0*llo", int(length - 1), static_cast<unsigned long long>(value));
+        for (size_t i = length - 1; i-- > 0;) {
+            field[i] = char('0' + (value & 7));
+            value >>= 3;
+        }
+        field[length - 1] = '\0';
     }
 
     std::string header(const std::string& name, uint64_t size, char type, const std::string& link, unsigned mode) {
@@ -69,7 +74,7 @@ using jaspertest::TestHttpServer;
         std::memset(&block[148], ' ', 8);
         unsigned sum = 0;
         for (unsigned char c : block) sum += c;
-        std::snprintf(&block[148], 8, "%06o", sum);
+        octal(&block[148], 7, sum);   // six digits and a NUL, then the blank already there
         return block;
     }
 
