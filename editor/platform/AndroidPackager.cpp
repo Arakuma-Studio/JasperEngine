@@ -755,8 +755,8 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
             iconFlats.push_back(flatZip.string());
         }
     }
-    // the template's compiled resources, layer by layer (AGP's overlay order), the placeholders the build's icons
-    // replace left out
+    // the template's compiled resources, a zip per layer (AGP's overlay order; one argument each, whatever their
+    // count), the placeholders the build's icons replace left out
     std::vector<std::string> flats;
     {
         std::vector<fs::path> layers;
@@ -770,6 +770,9 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
             std::vector<fs::path> files;
             for (const auto& entry : fs::directory_iterator(layer, ec)) files.push_back(entry.path());
             std::sort(files.begin(), files.end());
+            const fs::path zipPath = package.workDir / ("res-layer-" + layer.filename().string() + ".zip");
+            ZipWriter zip;
+            if (!zip.open(zipPath, error)) return false;
             for (const fs::path& file : files) {
                 // <config>_<name>.<ext>.flat
                 const std::string flat = file.filename().string();
@@ -779,8 +782,10 @@ bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const fs::pa
                     name = name.substr(0, name.find('.'));
                     if (provided.count(name)) continue;
                 }
-                flats.push_back(file.string());
+                if (!zip.addFile(flat, file, true, error)) return false;
             }
+            if (!zip.finish(error)) return false;
+            flats.push_back(zipPath.string());
         }
     }
     if (cancelled()) {
