@@ -78,6 +78,8 @@ runs:
         dir="$(pwd -W 2> /dev/null || pwd)/build/.cache/ccache"
         mkdir -p build/.cache/ccache
         maxsize=0
+        # PROBE (removed before merge)
+        if [[ "$RUNNER_OS" == Windows ]]; then echo "probe: NSC_CACHE_PATH=${NSC_CACHE_PATH:-<unset>}"; env | grep -i '^NSC' || true; fi
         if [[ "$RUNNER_ENVIRONMENT" == self-hosted && "$RUNNER_OS" != Linux && "$RUNNER_NAME" == je-* ]]; then
             # an overflow machine of the user's (je-*; not another self-hosted runner of the organization)
             # keeps its own capped cache between jobs, outside the workspace its hook
@@ -87,11 +89,19 @@ runs:
             mkdir -p "$dir"
             maxsize=3G
             echo "JASPER_CCACHE_LOCAL=1" >> "$GITHUB_ENV"
-        elif [[ -n "${NSC_CACHE_PATH:-}" && "$RUNNER_OS" != Windows ]]; then
+        elif [[ -n "${NSC_CACHE_PATH:-}" ]]; then
             # a Namespace runner's cache volume, a fork of what main's jobs last committed: no download;
             # the cap and the trim stay ccache-save's (docs/testing.md "Namespace runners")
-            [[ "$RUNNER_OS" == Linux ]] || dir="$NSC_CACHE_PATH/ccache/$LANE"
+            [[ "$RUNNER_OS" == Linux ]] || dir="$(cygpath -m "$NSC_CACHE_PATH" 2> /dev/null || echo "$NSC_CACHE_PATH")/ccache/$LANE"
             mkdir -p "$dir"
+            # PROBE (removed before merge): what the Windows volume is
+            if [[ "$RUNNER_OS" == Windows ]]; then
+                echo "probe: NSC_CACHE_PATH=$NSC_CACHE_PATH dir=$dir"
+                ls -la "$NSC_CACHE_PATH" || true
+                df -h "$NSC_CACHE_PATH" || true
+                touch "$dir/probe-write" && echo "probe: writable" && rm "$dir/probe-write"
+                du -sh "$dir" || true
+            fi
             echo "JASPER_CCACHE_VOLUME=1" >> "$GITHUB_ENV"
             echo "ccache-restore: the Namespace cache volume at $NSC_CACHE_PATH (runner $RUNNER_NAME)"
         fi

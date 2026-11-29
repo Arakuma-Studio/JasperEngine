@@ -1067,7 +1067,7 @@ NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # nightly's Actions cache entry), nor lint
 NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor-": "unit-editor", "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
-                   "mcp-": "mcp", "macos": "macos"}
+                   "mcp-": "mcp", "macos": "macos", "windows-engine-d3d11": "probe-win"}
 # the smallest volume Namespace makes; the largest lane holds an image (2.3-4.1 GB) and a 2.2 GB ccache
 NAMESPACE_CACHE_GB = 20
 # The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
@@ -1111,8 +1111,10 @@ def namespace_labels(job: str, os_: str):
     tag = by_job(NAMESPACE_CACHE, job)
     if not tag:
         return machine
-    labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb",
-              "nscloud-cache-allow-commit-from-main"]
+    labels = [f"{machine}-with-cache", f"nscloud-cache-tag-jasperengine-{tag}", f"nscloud-cache-size-{NAMESPACE_CACHE_GB}gb"]
+    # PROBE (removed before merge): the Windows probe volume commits from the probe PR's branch too
+    if tag != "probe-win":
+        labels.append("nscloud-cache-allow-commit-from-main")
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
     part = job.rsplit("-", 1)[-1]
