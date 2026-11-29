@@ -575,6 +575,12 @@ TEST_F(SafeAreaTest, EditorReferenceScalesToTheProjectCanvas) {
     // a Game view of another aspect: the same fractions of the canvas
     Screen::setEditorReference(500, 1000, 500, 1000, Scaling::STRETCH);
     safeAreaExpectRect(Screen::getSafeArea(), 0, 100, 500, 850);
+    // #610: a Game view of another aspect under Fit Width: the canvas a Play there has (500 x 900),
+    // which edit mode lays UI out in, the insets at that Play's scale
+    Screen::setEditorReference(500, 1000, 1000, 1800, Scaling::FITWIDTH);
+    EXPECT_EQ(Screen::getSafeAreaCanvasWidth(), 500.0f);
+    EXPECT_EQ(Screen::getSafeAreaCanvasHeight(), 900.0f);
+    safeAreaExpectRect(Screen::getSafeArea(), 0, 50, 500, 825);
     Screen::clearEditorReference();
     EXPECT_FALSE(Screen::hasEditorReference());
 }

@@ -83,11 +83,18 @@ def expected_safe(view: dict, insets: tuple, device: tuple) -> list:
 
 
 def edit_expected(insets: tuple, device: tuple) -> list:
-    """Screen.safeArea in edit mode: the project canvas, each edge the same fraction of it as on the
-    device (whatever size the Game view has now)."""
+    """Screen.safeArea in edit mode: in the canvas a Play on the device has (#610: Fit Width, the
+    project canvas's width at the device's aspect), each edge at that Play's scale."""
     dw, dh = device
-    left, top, right, bottom = insets[0] / dw * CANVAS[0], insets[1] / dh * CANVAS[1], insets[2] / dw * CANVAS[0], insets[3] / dh * CANVAS[1]
-    return [left, top, CANVAS[0] - left - right, CANVAS[1] - top - bottom]
+    k = CANVAS[0] / dw
+    left, top, right, bottom = (v * k for v in insets)
+    return [left, top, CANVAS[0] - left - right, dh * CANVAS[0] // dw - top - bottom]
+
+
+def edit_canvas(view: dict) -> list:
+    """The whole edit-mode canvas of the Game view's render size, as a safe area without insets."""
+    rw, rh = view["render_size"]
+    return [0, 0, CANVAS[0], rh * CANVAS[0] // rw]
 
 
 def near(ed: Editor, got, want, what: str, tolerance: float = 1.0):
@@ -265,7 +272,7 @@ async def test_custom_device_and_none(ed: Editor):
     s = await setup(ed)
     # a resolution preset is a size without insets; a device's screen wins over it
     view = await ed.call("configure_game_view", device="none", resolution="1080x2400")
-    near(ed, view["safe_area"], [0, 0, CANVAS[0], CANVAS[1]], "a resolution preset: no insets", 0.01)
+    near(ed, view["safe_area"], edit_canvas(view), "a resolution preset: no insets", 0.01)
     view = await ed.call("configure_game_view", custom_device={"width": 1000, "height": 2000, "dpi": 420,
                                                               "insets": {"top": 200, "bottom": 100}, "corner_radius": 50})
     ed.check_eq(view["device"], "custom")
@@ -284,7 +291,7 @@ async def test_custom_device_and_none(ed: Editor):
         await ed.call("play", action="stop")
 
     view = await ed.call("configure_game_view", device="none", resolution="free")
-    near(ed, view["safe_area"], [0, 0, CANVAS[0], CANVAS[1]], "no device: the whole canvas", 0.01)
+    near(ed, view["safe_area"], edit_canvas(view), "no device: the whole canvas", 0.01)
     try:
         await ed.call("play", action="start", scene=s["scene"])
         await ed.call("wait", frames=3)

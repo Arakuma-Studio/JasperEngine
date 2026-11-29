@@ -143,8 +143,8 @@ namespace jasperengine {
         static EdgeInsets getDeviceSafeAreaInsets();  // canvas
         static Rect getSafeAreaPixels();              // view pixels, extras included
         static std::vector<Rect> getCutouts();        // canvas; empty when none or unknown
-        // the canvas size the values above are in (the Engine's canvas; the editor's reference
-        // canvas in edit mode)
+        // the canvas size the values above are in (the Engine's canvas; in edit mode the canvas a
+        // Play at the Game view's size has)
         static float getSafeAreaCanvasWidth();
         static float getSafeAreaCanvasHeight();
         // +1 on every change of the values above
@@ -158,9 +158,10 @@ namespace jasperengine {
         // Engine: a quarter turn stopped waiting for its size (timeout or undone): the insets
         // setPlatformSafeArea held meanwhile are applied
         static void releaseHeldSafeArea();
-        // Editor edit mode: UI is laid out for the project canvas (UISystem::setAnchorReferenceSize),
-        // not the Engine's view (the Scene view). The safe area is computed as a Play at that
-        // screen size would, then scaled to the canvas. clear: back to the Engine's view (Play).
+        // Editor edit mode: UI is laid out for the canvas a Play at the Game view's screen size has
+        // (the project canvas through the scaling mode; UISystem::setAnchorReferenceSize), not the
+        // Engine's view (the Scene view). The safe area is computed as that Play would, in that
+        // canvas. clear: back to the Engine's view (Play).
         static void setEditorReference(int canvasWidth, int canvasHeight, int screenWidth, int screenHeight, Scaling scaling);
         static void clearEditorReference();
         static bool hasEditorReference();
