@@ -84,8 +84,8 @@ The take fails when Play ends before its last frame (a script crash): the text n
 error, the frames recorded stay in the output. Recording a paused Play records the frozen game
 with its UI going on (a warning); `play action resume` first to record gameplay. A Lua file saved
 during a take reloads in it (at a frame the sidecar does not record). `shadows_debug_view:
-"shadow_factor"` records the main light's lit fraction as grey (a shadow mask); the other values
-are the Scene view's debug views.
+"shadow_factor"` records the main light's lit fraction as grey (a shadow mask); `"cascades"` tints
+each cascade, as the Scene view's debug view.
 
 Fresh recordings restart the recorded stack's HTML UI documents at the current UI epoch
 before Play initializes scripts. CSS and `anime` begin at their relative time zero, hold

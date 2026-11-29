@@ -2700,7 +2700,7 @@ CASES = [
         "kind": "bad",
         "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "
                          "picked up the old take. Agents deleted the old file by shell before each take.",
-        "text_at_issue": "record_game: overwrite 'Replace an existing movie, not name (2).'",
+        "text_at_issue": "record_game: the overwrite parameter",
         "source": "issue #84 (a video production session, ENGINE_GAPS L-32)",
         "groups_enabled": ["editor_tools"],
         "prompt": "renders/shot.mp4 is an old take. Record 4 seconds of the game again to renders/shot.mp4, replacing it.",
@@ -2737,7 +2737,7 @@ CASES = [
         "kind": "bad",
         "what_happened": "Asked for a mask of the shadowed pixels, an agent recorded the take twice (shadows on and off) and took "
                          "the luminance difference: the shadow debug view was Scene view only.",
-        "text_at_issue": "record_game: shadows_debug_view enum none, cascades, shadow_factor, texel_density, cache",
+        "text_at_issue": "record_game: shadows_debug_view enum none, shadow_factor, cascades",
         "source": "issue #79 (ENGINE_GAPS U-73)",
         "groups_enabled": ["editor_tools"],
         "prompt": "I need a shadow mask of the game for compositing: record 2 seconds as PNGs to renders/mask where each pixel "

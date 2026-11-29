@@ -90,5 +90,5 @@ jasperengine-editor call --project MyGame --wait-job record_game --frames 90 --f
 ```
 
 `record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
-(png, mp4, mov), `quality`, `audio`, `output`, `overwrite`, `shadows_debug_view` and `exit_play`,
+(png, mp4, mov), `quality`, `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
 and returns the sidecar with the files (`jasper://docs/editor-tools`).

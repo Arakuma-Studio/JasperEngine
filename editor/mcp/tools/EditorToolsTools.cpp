@@ -168,7 +168,7 @@ void recordGameTool(const CallPtr& call) {
     if (args.contains("shadows_debug_view") && args["shadows_debug_view"].is_string()) {
         const std::string view = args["shadows_debug_view"].get<std::string>();
         static const std::pair<const char*, ShadowDebugView> kViews[] = {{"none", ShadowDebugView::NONE}, {"cascades", ShadowDebugView::CASCADES},
-            {"shadow_factor", ShadowDebugView::SHADOW_FACTOR}, {"texel_density", ShadowDebugView::TEXEL_DENSITY}, {"cache", ShadowDebugView::CACHE}};
+            {"shadow_factor", ShadowDebugView::SHADOW_FACTOR}};
         bool known = false;
         for (const auto& [name, value] : kViews) {
             if (view == name) {
@@ -177,7 +177,7 @@ void recordGameTool(const CallPtr& call) {
             }
         }
         if (!known) {
-            call->fail("shadows_debug_view must be none, cascades, shadow_factor, texel_density or cache.");
+            call->fail("shadows_debug_view must be none, shadow_factor or cascades.");
             return;
         }
     }
@@ -855,25 +855,24 @@ void registerEditorToolsTools(McpRegistry& registry) {
         tool.title = "Record Game";
         tool.description =
             "The Recorder as a job: enters Play when needed and records the Game view from start_frame at a fixed fps "
-            "(deterministic game time) to a PNG sequence or an MP4 (H.264) / MOV (ProRes) through the user's FFmpeg. "
-            "Returns the sidecar and the files or movie; cancel_job stops and finalises. "
+            "to a PNG sequence or an MP4 (H.264) / MOV (ProRes). cancel_job stops and finalises. "
             "input: replays a .input.json, a new session per run; shots: only its shot steps.";
         tool.inputSchema = object({
             {"frames", integer("Frames to record.", 1, 100000)},
             {"seconds", number("Or game seconds (frames = seconds x fps).")},
             {"start_frame", withDefault(integer("Frame 0: Play's first.", 0, 1000000), 0)},
             {"fps", withDefault(integer("", 1, 240), 30)},
-            {"width", integer("Default: the Recorder's.", 16, 8192)},
+            {"width", integer("", 16, 8192)},
             {"height", integer("", 16, 8192)},
             {"format", withDefault(stringEnum("", {"png", "mp4", "mov", "shots"}), "png")},
             {"input", string("")},
             {"resolutions", array(Json{{"type", "string"}}, "A run per WxH.")},
             {"quality", withDefault(stringEnum("", {"low", "medium", "high"}), "high")},
             {"audio", withDefault(boolean("Movies; from Play's start."), false)},
-            {"output", string("png: a folder; movie: a file. Default Recordings/.")},
+            {"output", string("png: a folder; movie: a file.")},
             {"exit_play", withDefault(boolean(""), true)},
-            {"overwrite", withDefault(boolean("Replace an existing movie, not name (2)."), false)},
-            {"shadows_debug_view", withDefault(stringEnum("", {"none", "cascades", "shadow_factor", "texel_density", "cache"}), "none")},
+            {"overwrite", withDefault(boolean(""), false)},
+            {"shadows_debug_view", withDefault(stringEnum("", {"none", "shadow_factor", "cascades"}), "none")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number(""), 300)},
         });
