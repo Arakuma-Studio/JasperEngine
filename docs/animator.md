@@ -38,7 +38,10 @@ a controller, load the same way (the player's controller moved to an Animator).
    the Project window onto the graph: each becomes a state. The first state is the layer's
    default (orange). Right-click a state > Make Transition, then click the target state.
 4. Add parameters in the Parameters tab, select a transition and give it conditions in the
-   Inspector (Speed Greater 0.1, a trigger Jump...).
+   Inspector (Speed Greater 0.1, a trigger Jump...). A trigger stays set until a transition that
+   tests it is taken, however late (Unity's rule): a Jump set while no transition can take it
+   fires when one first can. `setTrigger(name, maxAge)` from Lua resets it when no transition took
+   it within `maxAge` seconds; `getBool(name)` is true while it waits.
 5. Press **Preview** in the Animator window to run the controller in edit mode (the scene comes
    back when it stops), or press Play. While playing, the window shows the active state's
    progress, the transition's on its arrow, and the parameters: edit them there to test.
