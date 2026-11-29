@@ -1414,6 +1414,66 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   and macOS lanes): its working set lacks what it had not reached. A lane that
   gives its entry up has its prefix in the `caches` job's second list, so its last entry goes at
   once instead of holding the budget for 7 days.
+- **ccache on a Namespace volume**: the caps above fit GitHub's budget; a lane's cache volume shares
+  none, so it takes `volume-max-size` instead: its whole build's working set at zstd level 1 (a cold
+  build's, or the largest seen) and half again, never below `max-size` (`tools/ci/test_plan_lanes.py`
+  `Namespace`). Working sets of main's runs of 2026-11-28 (46169358098 to 46199605386), in decimal GB,
+  with the hits of a run on unchanged sources after the old cap's cut and after an uncut commit:
+
+  | Cache | Compiles | Working set | Cap | Volume cap | Hits after a cut, uncut |
+  |---|---|---|---|---|---|
+  | linux | 5,617 | 0.95 (never cut) | 0.95G | 1.6G | 99-100 % |
+  | unit-core | 2,704 | 0.43 (cut) | 0.4G | 0.7G | 81 %, 100 % |
+  | unit-editor | 4,166 | 0.89 (cut) | 0.85G | 1.4G | 64 %, 99 % |
+  | asan-core | 2,713 | 0.86 (cold, cut) | 0.8G | 1.3G | |
+  | asan-editor | 4,166 | 1.83 (cold) | 2.2G | 2.8G | |
+  | htmlui | 2,305 | 0.87 (cut) | 0.85G | 1.4G | 83 %, 100 % |
+  | smoke | 6,351 | 2.25 (cut) | 0.5G | 3.5G | 17-20 %, 99.8 % |
+  | web | 1,976 | 0.27 (cold) | 0.3G | 0.45G | 99.9 % |
+  | Android | 2,102 | 0.22 | 0.3G | 0.4G | 99.9 % |
+  | macOS | 7,815 | 0.88 (never cut) | 0.9G | 1.4G | 99.4-99.6 % |
+  | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
+  | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
+  | Windows D3D11, Vulkan | | 0.35 each (cold, same run) | 0.4G | 0.55G | |
+
+  A volume holds the committed cache (at most its cap), a build's uncapped growth on top (at most one
+  build) and the images and Gradle (at most 5.4 GB before a job, android's), so twice the largest cap
+  (smoke's) and that come to 12.4 of its 20 GB. An advisory run on `main` commits its lane's volume too,
+  trimmed to its working set but not cut (it saves nothing), and the commit that ends last wins.
+- **ccache in the nightly** (`nightly.yml`): its `env` sets ci.yml's `JASPERENGINE_PCH=OFF`,
+  `JASPERENGINE_DEBUG_INFO=lines` and `KEEP_GOING=1`, which go into ccache's key or keep a failed build's
+  working set whole; the release it calls (`build-release.yml`) inherits none and keeps full debug
+  information. A build that is a CI lane's, with that lane's command (`WERROR=1` where it has it), reads
+  that lane's volume (`tools/ci/plan_lanes.py` `NIGHTLY_CI_CACHE`), mounted with
+  `nscloud-cache-exp-do-not-commit` and restored `read-only`, so `ccache-save` prints its statistics and
+  changes nothing, on the volume or off it: the editor of the MCP shards and of parity (linux), the slow
+  GPU suites under ASan (asan-core), and the Windows engine on D3D11 and Vulkan (windows-engine-d3d11,
+  windows-engine-vulkan). A build no CI lane makes has a volume of its own, tag
+  `jasperengine-nightly-<id>` (`NIGHTLY_OWN_CACHE`), which the nightly on `main` commits for the next night,
+  the schedule's `ccache-save` trimming and cutting it as a push's does; its cap is its `max-size`, since
+  it has no Actions-cache entry. Off Namespace those builds run cold and save nothing: as entries (about
+  11 GB together, by the table below) they would crowd CI's out of the 20 GB. Their working sets are not
+  measured yet, so each cap is the nearest CI lane's whole build and half again, within the volume as
+  above; the first nightly's `ccache-save` lines give the real ones:
+
+  | Cache | Build | Nearest CI lane (working set, GB) | Cap |
+  |---|---|---|---|
+  | nightly-htmlui-vulkan | HTML UI tests on Vulkan | htmlui (0.87) | 1.4G |
+  | nightly-htmlui-asan | HTML UI tests, ASan and UBSan (Debug) | htmlui, twice as asan-core is unit-core (1.7) | 2.7G |
+  | nightly-tsan | both unit-test trees under TSan (Debug) | asan-core and asan-editor (2.69) | 4G |
+  | nightly-texture-formats-vulkan | the core tests on Vulkan | unit-core (0.43) | 0.7G |
+  | nightly-unity | unity build of the editor and the engine | linux (0.95) | 1.6G |
+  | nightly-unity-core-tests | unity build of the core tests | unit-core (0.43) | 0.7G |
+  | nightly-unity-editor-tests | unity build of the editor tests | unit-editor (0.89) | 1.4G |
+  | nightly-web-threads | the pthreads web build | web (0.27) | 0.45G |
+  | nightly-coverage-editor | the editor with `--coverage` | linux's editor, 3,603 of its 5,617 compiles, and the notes files (1.0) | 1.6G |
+  | nightly-export-checks | two Compile builds (pixel fonts, Pixel FX) | smoke's two Compile builds (1.5 of its 2.25) | 2.3G |
+
+  Parity reads the linux lane's cache for its editor; its player runtimes (ten trees of about 2,175
+  compiles each) stay cold: by smoke's working set they and the editor would come to about 8 GB, past the
+  7.3 GB cap a 20 GB volume allows. The MCP shards, on GitHub's runners, restore nothing: their player
+  runtimes, the games of the slow builds and the web project are no CI lane's build (the linux entry
+  they restored hit 0 of 2,099 compiles, nightly 46192772195).
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
 ### Plan inputs
@@ -1493,12 +1553,16 @@ it; the next run's `changes` reads it.
 
 - **Nightly** (`nightly.yml`, 03:17 UTC, or dispatched): the slow configurations (HTML UI on Vulkan
   and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
-  both unit-test trees, every fixture's smoke on OpenGL, GLES3 and Vulkan through
-  `tools/ci/nightly-smoke.sh`, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
+  both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
   labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 14
   are kept); the slow lanes do not hold it back.
+- **Nightly smoke**: every fixture's smoke on OpenGL, GLES3 and Vulkan (`tools/ci/nightly-smoke.sh`), each game built
+  with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
+  and installs that release's Linux editor and players (`tools/ci/nightly-smoke-players.sh run`); when no release was
+  built, the newest published nightly's if it is of the same commit (`published`, checked against its `SHA256SUMS`),
+  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out.
 - **Stable** (`release.yml`, dispatched with a `vX.Y.Z` version, an optional commit that defaults to
   the newest nightly's, and `dry_run`): tags the commit, checks the tag
   (`tools/ci/check-release-tag.sh`) and builds it.
@@ -1760,20 +1824,28 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   overflow runner takes no job that is on Namespace, and the dispatcher counts none of them as GitHub's.
 - **The nightly and the release build**: their long jobs are routed the same way, by
   `tools/ci/plan_lanes.py runners` (`WORKFLOW_JOBS`, through `.github/actions/runners` in `nightly.yml`'s
-  `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own, so
-  no overflow runner takes one, and they have no cache volume: they restore the Actions cache and commit
-  nothing. Their Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The
-  nightly's MCP and coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
-- **Caches**: each Linux lane and `macos` has its own cache volume (tag `jasperengine-<lane>`, 20 GB).
+  `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own (one
+  per slow suite and Windows leg of the nightly), so no overflow runner takes one. The release build's have
+  no cache volume: they restore the Actions cache and commit nothing. The nightly's builds read a CI lane's
+  volume without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
+  Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and
+  coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
+- **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
+  volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
   Namespace forks it for each job and commits it only from `main`'s jobs
   (`nscloud-cache-allow-commit-from-main`): the push to `main` and the advisory run write it, pull
   requests and the queue read it, as with the Actions cache. ccache lives there (`ccache-restore`: Linux
-  binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS points `CCACHE_DIR`
-  into it), and `ccache-save` trims it and cuts it to the lane's cap as before, uploading nothing. The
+  binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`, macOS and Windows point
+  `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's volume cap (`volume-max-size`,
+  "ccache in CI"), uploading nothing. A volume with no cache of its lane yet (macOS, Windows) is seeded
+  from the lane's Actions-cache entry, so a new volume does not start cold. The
   Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s holds the
-  Gradle caches. The second editor unit part commits nothing: the first one trims both parts' objects.
-  Windows (Namespace's docs name no cache volume there), `ios` (the nightly's Xcode cache entry) and
-  `lint` keep the Actions cache.
+  Gradle caches. The second editor unit part commits nothing: the first one trims both parts' objects,
+  nor does a nightly job that reads a CI lane's volume (`nscloud-cache-exp-do-not-commit`).
+  `windows-compile`, `ios` (the nightly's Xcode cache entry) and `lint` keep the Actions cache.
+  Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
+  `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
+  committed.
 - **When Namespace is down**: `tools/ci/runner_dispatch.py` calls an OS down when one of its Namespace
   jobs has waited 10 min (`NAMESPACE_DOWN_WAIT`) while none of that OS runs there: an outage, the app
   uninstalled, or a plan not enabled. A full concurrency limit is not down, since jobs are running. The
