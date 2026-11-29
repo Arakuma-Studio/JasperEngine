@@ -82,7 +82,8 @@ the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
 `JASPER_TEST_RECORDER_FAIL=<list>` forces Recorder failures (`editor/recorder/RecorderSettings.h`): `audio@N`,
 `audio-header`, `video@N`, `encoder-kill@N`, `mux`, `png@N`, `publish` (they read as a full disk),
-`hold-limit=<ms>` (the wait for a frame's loads) and `free=<MB>` (the free space seen); read once per
+`hold-limit=<ms>` (the wait for a frame's loads), `stall-limit=<ms>` (the wait for a game frame) and `free=<MB>`
+(the free space seen); read once per
 recording, nothing when unset (`tools/mcp/tests/test_recorder_integrity.py`).
 `JASPER_MESH_LOAD_HOLD_FILE=<path>` holds the first load (the binding) of the meshes of a scene that
 loaded a model in the background while that file exists, so what else loads the same model meanwhile
@@ -259,6 +260,15 @@ The cache cannot hide a bug:
   flags and directory; the build's hits and misses go in its `key.json` and in the run's output.
 - A failed build fails every test that needs it, with its log, for the rest of the run. The next
   run tries again.
+- **The nightly's shards build none of a release's runtimes.** When the nightly's `decide` job names a
+  release of the same commit (this run's, or the published one when main did not move), the shards'
+  editor is stamped with its version (`JASPERENGINE_VERSION`). `tools/ci/mcp_shard.sh` with
+  `MCP_RELEASE_PLAYERS` then fetches that release's `linux-x64-glcore-release` archive in the background
+  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux artifact). With
+  `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
+  `players install`, and uses it in place of a build, but only when its `engineVersion` is the
+  editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development
+  flavour) or one that did not come is built as above.
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -417,7 +427,7 @@ tools/android-emulator-test.sh build/android-render-gate/app-debug.apk \
     --scene lit3d --scene ui2d --scene htmlui --scene htmlui-u27 --scene titleart --golden tools/test-projects/render-gate/golden
 ```
 
-`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a quarter of the build).
+`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a third of the build).
 
 #### The emulator's GPU
 
@@ -997,13 +1007,18 @@ GCC 11's TSan (the Linux image) does not intercept `pthread_cond_clockwait` or
 (`std::condition_variable::wait_for`, `wait_until` on `steady_clock`, `std::timed_mutex::try_lock_for`):
 it misses the unlock inside the wait, reports double locks there, and, since a `std::mutex` never
 tells TSan it is gone, breaks the next mutex at its address (reports of races under a mutex both sides
-hold). So a GCC TSan build on Linux links `engine/cmake/TsanClockWaits.c` into every executable and
-shared library (`JasperSanitizers.cmake` compiles it at configure time and adds it to the link
-options): its definitions of both come before libc's and call the intercepted
-`pthread_cond_timedwait` and `pthread_mutex_timedlock` with the deadline on the realtime clock.
-`TsanClockWaits.*` fails under TSan without it. Engine and editor code waits as it would anywhere;
-`jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the `try_lock` loops of `Logger.cpp`
-(`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`) predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
+hold). Nor does it intercept `__longjmp_chk`, which `longjmp`, `_longjmp` and `siglongjmp` compile to
+under `_FORTIFY_SOURCE` (Ubuntu's GCC defines it from `-O1`): it never unwinds its shadow stack on a
+jump, so every Lua error and coroutine yield grew the stacks it records (`CoroutineTest`'s 10,000
+suspended coroutines held 15 GB) until the shadow stack ran past its end (a SEGV inside TSan), and a
+handler left by `siglongjmp` (`CrashGuard`) stayed "inside a signal". So a GCC TSan build on Linux links
+`engine/cmake/TsanInterceptors.c` into every executable and shared library (`JasperSanitizers.cmake`
+compiles it at configure time and adds it to the link options): its definitions come before libc's and
+call the intercepted `pthread_cond_timedwait`, `pthread_mutex_timedlock` (the deadline on the realtime
+clock) and `longjmp`. `TsanInterceptors.*` fails under TSan without it. Engine and editor code waits
+and jumps as it would anywhere; `jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the
+`try_lock` loops of `Logger.cpp` (`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`)
+predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
 with `halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
 in wall clock is printed under a sanitizer, never enforced there: `perfSlack()`, or the build's
 `JASPERENGINE_SANITIZE_*` where a test's own limit is unconditional.
@@ -1494,6 +1509,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   7.3 GB cap a 20 GB volume allows. The MCP shards, on GitHub's runners, restore nothing: their player
   runtimes, the games of the slow builds and the web project are no CI lane's build (the linux entry
   they restored hit 0 of 2,099 compiles, nightly 46192772195).
+- **ccache in the release build** (`build-release.yml`): the Android players are one job per release
+  variant (`players-android`, `tools/ci/plan_lanes.py` `ANDROID_RELEASE_VARIANTS`; the full variant's also
+  builds the stable channel's development flavour), each with a volume of its own, tag
+  `jasperengine-release-players-android-<variant>` (`RELEASE_OWN_CACHE`), which a release of `main` (the
+  nightly's, a stable one) commits as the nightly's own; off Namespace they build cold and save nothing.
+  The release keeps full debug information, so its objects are no CI lane's. Its cap, 5G for every
+  variant (its `max-size`), comes from lite2d's three ABIs: 2,859 compiles, 1.42 GB at zstd level 1 (1.16
+  at level 9), and 99.9 % hits (2,856) on a second build of the same tree, 305 s against 819 s cold; the
+  full variant, about twice lite2d's compiles by its build time, half again within the cap, and twice the
+  cap and the images within the 20 GB volume as above.
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
 ### Plan inputs
@@ -1845,9 +1870,10 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
 - **The nightly and the release build**: their long jobs are routed the same way, by
   `tools/ci/plan_lanes.py runners` (`WORKFLOW_JOBS`, through `.github/actions/runners` in `nightly.yml`'s
   `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own (one
-  per slow suite and Windows leg of the nightly), so no overflow runner takes one. The release build's have
-  no cache volume: they restore the Actions cache and commit nothing. The nightly's builds read a CI lane's
-  volume without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
+  per slow suite and Windows leg of the nightly, and per Android release variant), so no overflow runner
+  takes one. The release build's have no cache volume (they restore the Actions cache and commit nothing)
+  but the Android players' ("ccache in the release build"). The nightly's builds read a CI lane's volume
+  without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
   Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache

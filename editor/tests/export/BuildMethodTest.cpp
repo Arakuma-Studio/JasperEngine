@@ -340,7 +340,6 @@ TEST(AndroidPackage, SelectedAbisAndTheirLibrarySizes) {
     AndroidProjectSettings settings;
     settings.abiArm64V8a = true;
     settings.abiArmeabiV7a = true;
-    settings.abiX86 = false;
     settings.abiX86_64 = true;
     EXPECT_EQ(platform::selectedAndroidAbis(settings), (std::vector<std::string>{"arm64-v8a", "armeabi-v7a", "x86_64"}));
 
@@ -426,6 +425,31 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_TRUE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
     TestTempDir::write(dir / "AndroidManifest.template.xml", older);
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
+}
+
+// Android 16 (target API 36) ignores the orientation lock of apps on large screens unless they
+// declare a game (red before: no appCategory, so a portrait game rotated on tablets and foldables).
+// The editor adds it, not the runtime's template, so older runtimes get it; a template that already
+// says it keeps one
+TEST(AndroidPackage, DeclaresAGame) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    std::string manifest, error;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    const size_t application = manifest.find("<application");
+    const size_t category = manifest.find("android:appCategory=\"game\"");
+    ASSERT_NE(category, std::string::npos) << manifest;
+    EXPECT_GT(category, application);
+    EXPECT_LT(category, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+
+    std::string declared = templateText;
+    declared.insert(declared.find("<application") + std::string("<application").size(), " android:appCategory=\"game\"");
+    ASSERT_TRUE(platform::writeAndroidManifest(package, declared, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("appCategory"), manifest.rfind("appCategory")) << manifest;
 }
 
 // native libraries as the Android Gradle plugin packages them: compressed in an APK for devices
@@ -531,7 +555,6 @@ namespace build_method_test {
         FakeAndroid() {
             package.settings.abiArm64V8a = false;
             package.settings.abiArmeabiV7a = false;
-            package.settings.abiX86 = false;
             package.settings.abiX86_64 = true;
             const fs::path buildTools = dir / "sdk" / "build-tools" / "36.0.0";
             writeTool(buildTools / "aapt2", makesAfter("-o"));
@@ -661,6 +684,32 @@ TEST(AndroidSigning, TheDebugKeyByDefaultMadeWhenMissing) {
     fs::remove(android.log);
     ASSERT_TRUE(android.build()) << android.error;
     EXPECT_EQ(android.tools().find("-genkeypair"), std::string::npos) << "the key is kept";
+    EXPECT_TRUE(android.warnings.empty());
+}
+
+// what Google Play refuses, said by a release build (red before: both built without a word): a target
+// API level below Play's minimum, a 32-bit ABI without its 64-bit one; a development build is quiet
+TEST(AndroidPackage, ReleaseWarnsWhatGooglePlayRefuses) {
+    FakeAndroid android;
+    ScopedVariable store("FAKE_STORE", "s3cret-store"), key("FAKE_KEY", "s3cret-key"), alias("FAKE_ALIAS", "game");
+    android.useKeystore("game", "s3cret-store", "s3cret-key");
+    ASSERT_TRUE(android.build()) << android.error;
+    EXPECT_TRUE(android.warnings.empty()) << "the defaults are what Play takes";
+
+    // the project's selection is what Play sees; this package holds the runtime's one ABI
+    android.package.settings.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
+    android.package.settings.abiArmeabiV7a = true;
+    android.package.abis = {"x86_64"};
+    TestTempDir::write(android.dir / "sdk" / "platforms" / ("android-" + std::to_string(android.package.settings.targetSdk)) / "android.jar", "jar");
+    ASSERT_TRUE(android.build()) << android.error;
+    ASSERT_EQ(android.warnings.size(), 2u);
+    EXPECT_EQ(android.warnings[0].code, "W-ANDROID-TARGET-SDK");
+    EXPECT_NE(android.warnings[0].message.find("Target SDK"), std::string::npos) << android.warnings[0].message;
+    EXPECT_EQ(android.warnings[1].code, "W-ANDROID-64-BIT");
+    EXPECT_NE(android.warnings[1].message.find("armeabi-v7a without arm64-v8a"), std::string::npos) << android.warnings[1].message;
+
+    android.package.debug = true;
+    ASSERT_TRUE(android.build()) << android.error;
     EXPECT_TRUE(android.warnings.empty());
 }
 

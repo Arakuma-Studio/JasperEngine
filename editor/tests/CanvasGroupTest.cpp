@@ -849,8 +849,9 @@ TEST_F(CanvasGroupTest, LuaApi){
     ASSERT_EQ(lua("local g = CanvasGroup(scene, panelEntity); g.alpha = 1.5"), "");
     EXPECT_NE(scene.findComponent<CanvasGroupComponent>(panel), nullptr) << "the constructor adds the component";
     EXPECT_DOUBLE_EQ(luaNumber("CanvasGroup(scene, panelEntity).alpha"), 1.0) << "clamped";
-    // a Lua NaN is refused by the binding itself; the setter rejects one from C++
-    EXPECT_NE(lua("CanvasGroup(scene, panelEntity).alpha = 0/0"), "");
+    // a NaN reaches the setter (from Lua too, since LuaBridge's change 7), which rejects it
+    EXPECT_EQ(lua("CanvasGroup(scene, panelEntity).alpha = 0/0"), "");
+    EXPECT_DOUBLE_EQ(luaNumber("CanvasGroup(scene, panelEntity).alpha"), 1.0) << "Lua NaN rejected";
     CanvasGroup(&scene, panel).setAlpha(NAN);
     EXPECT_DOUBLE_EQ(luaNumber("CanvasGroup(scene, panelEntity).alpha"), 1.0) << "NaN rejected";
     ASSERT_EQ(lua("local g = GameObject(scene, panelEntity):getCanvasGroup(); g.alpha = 0.5; g.interactable = false; "
