@@ -906,6 +906,8 @@ namespace jasperengine::editor{
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
         std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
+        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
+        std::vector<std::string> gradlePlugins;
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
