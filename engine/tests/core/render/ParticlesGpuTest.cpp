@@ -963,9 +963,9 @@ TEST_F(ParticlesGpu, ADepthWritingBlendHidesNothingWithItsClearCorners){
         {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square", "sortPriority": 10}]})");
     ASSERT_TRUE(render(0.5));
     EXPECT_NO_ENGINE_ERRORS();
-    const particles::ParticleSystemState* near = scene.getSystem<ParticleSubsystem>()->getState(systems[0]->getEntity());
-    ASSERT_NE(near, nullptr);
-    EXPECT_NE(near->render.properties & shaderPropertyBit(14), 0u) << "the depth-writing system draws with its alpha clip";
+    const particles::ParticleSystemState* nearState = scene.getSystem<ParticleSubsystem>()->getState(systems[0]->getEntity());
+    ASSERT_NE(nearState, nullptr);
+    EXPECT_NE(nearState->render.properties & shaderPropertyBit(14), 0u) << "the depth-writing system draws with its alpha clip";
     Framebuffer& target = GpuEnvironment::target();
     std::vector<uint8_t> rgba;
     ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
@@ -1009,7 +1009,7 @@ TEST_F(ParticlesGpu, AMissingTextureIsReadOnce){
 // particles read past it. It is read per corner then; per instance where the stream is
 TEST_F(ParticlesGpu, ThePixelRecordIsPerInstanceOnlyWithItsStream){
     JASPER_REQUIRE_GPU();
-    ParticleSystem& module = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard")",
+    ParticleSystem& moduleSystem = system(Vector3(-1.5f, 1.0f, 0.0f), burst(R"("renderMode": "billboard")",
         R"(, {"type": "pixelArt", "snap": false, "pixelSizes": false, "integerSize": false, "fade": "alpha"})", 40));
     ParticleSystem& pixel = system(Vector3(1.5f, 1.0f, 0.0f), burst(R"("renderMode": "pixel")", "", 40));
     ASSERT_TRUE(render(0.5));
@@ -1022,8 +1022,8 @@ TEST_F(ParticlesGpu, ThePixelRecordIsPerInstanceOnlyWithItsStream){
         EXPECT_GE(location, 0) << "the pixel variant reads the record";
         return state->render.quads.isInputPerInstance(location) ? 1 : 0;
     };
-    EXPECT_EQ(module.getParticleCount(), 40u);
-    EXPECT_EQ(perInstance(module), 0) << "the Pixel Art module's billboards read the placeholder per instance";
+    EXPECT_EQ(moduleSystem.getParticleCount(), 40u);
+    EXPECT_EQ(perInstance(moduleSystem), 0) << "the Pixel Art module's billboards read the placeholder per instance";
     EXPECT_EQ(perInstance(pixel), 1) << "Render Mode Pixel streams a record per particle";
 }
 
