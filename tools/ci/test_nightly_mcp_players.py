@@ -115,13 +115,16 @@ class NightlyMcpPlayersTest(unittest.TestCase):
         self.assertEqual(self.status()["archives"], {})
         self.assertIn(f"not in run 42 after 0 min: {GLCORE}", self.status()["why"])
 
-    def test_several_ids_each_from_its_backends_artifact(self):
+    def test_several_ids_each_from_its_backends_artifact_downloaded_once(self):
         self.add_artifact("42", "glcore")
         self.set_job("42", "vulkan", "completed", "failure")
-        p = self.run_script("run", "42", VERSION, str(self.out), GLCORE, "linux-x64-vulkan-release")
+        p = self.run_script("run", "42", VERSION, str(self.out), GLCORE, "linux-x64-glcore-development", "linux-x64-vulkan-release")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(list(self.status()["archives"]), [GLCORE])
         self.assertIn("linux-x64-vulkan-release", self.status()["why"])
+        self.assertIn(f"linux-x64-glcore-development: no {archive('linux-x64-glcore-development')}", self.status()["why"])
+        calls = (self.state / "calls.log").read_text()
+        self.assertEqual(calls.count("run download 42 --repo o/r -n player-archives-linux-glcore"), 1, calls)
 
     def publish(self, tamper: bool = False) -> None:
         assets = self.state / "releases" / VERSION

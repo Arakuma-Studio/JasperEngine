@@ -100,15 +100,16 @@ run)
         for id in "${left[@]}"; do
             backend="$(backend_of "$id")" name="player-archives-linux-$(backend_of "$id")"
             if grep -qx "$name" <<< "$have"; then
-                # (a folder of its own, emptied before a retry: gh refuses to overwrite a file)
+                # (once per artifact, which holds every flavour and variant of the backend: 1.5 GB; a folder of
+                # its own, emptied before a retry: gh refuses to overwrite a file)
                 # shellcheck disable=SC2016  # (the inner script's own arguments)
-                if tools/ci/retry.sh bash -c 'rm -rf "$4" && gh run download "$1" --repo "$2" -n "$3" -D "$4"' _ \
+                if [[ -f "$DIR/download/$backend.done" ]] || tools/ci/retry.sh bash -c \
+                        'rm -rf "$4" && gh run download "$1" --repo "$2" -n "$3" -D "$4" && touch "$4.done"' _ \
                         "$RUN" "$REPO" "$name" "$DIR/download/$backend"; then
                     take "$id" "$DIR/download/$backend"
                 else
                     WHY+=("$id: $name did not download")
                 fi
-                rm -rf "$DIR/download/$backend"
             elif awk -F'\t' -v b="Players (Linux $backend)" 'index($1, b) && $2 == "completed" { found = 1 } END { exit !found }' <<< "$jobs"; then
                 WHY+=("$id: the run's Players (Linux $backend) job ended without $name")
             else
