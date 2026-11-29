@@ -5670,13 +5670,14 @@ void ProjectSettingsWindow::refreshNativeSummary() {
     static const char* const labels[] = {"Android", "Apple", "iOS", "macOS", "Web", "C++"};
     const auto& platforms = NativePlugins::platformNames();
     for (size_t i = 0; i < platforms.size(); i++) {
-        const size_t count = scan.count(platforms[i]);
+        const size_t count = scan.allFiles(platforms[i]).size();
         if (count) summary += (summary.empty() ? "" : ", ") + std::string(labels[i]) + " " + std::to_string(count);
     }
     const size_t plugins = NativePlugins::listPlugins(scan).size();
     const size_t mocks = NativePlugins::listMocks(m_project->getLuaPath()).size();
     m_nativeSummary = scan.exists
-        ? "plugins/native: " + std::to_string(plugins) + " plugin(s) (" + (summary.empty() ? std::string("no files") : summary + " files") +
+        ? "plugins/native: " + std::to_string(plugins) + " plugin(s) in " + std::to_string(scan.folders.size()) + " plugin folder(s) and the flat folders (" +
+          (summary.empty() ? std::string("no files") : summary + " files") +
           "), " + std::to_string(mocks) + " Lua mock(s). Lua calls them with Native.call / callAsync."
         : "No plugins/native folder yet. Create Plugin writes one plugin for the chosen platforms and its Lua mock; "
           "Lua calls it with Native.call / callAsync (jasper://docs/native-bridge).";
