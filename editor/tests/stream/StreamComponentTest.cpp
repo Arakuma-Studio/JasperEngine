@@ -830,7 +830,9 @@ chunks:
     EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::TilemapLayerComponent, &s50)), YAML::Dump(oldLayer));
     const char* s50Collider = R"(enabled: false
 source: terrain
-solidTerrains: [Water, Lava]
+solidTerrains:
+  - Water
+  - Lava
 geometry: polygons
 merge: false
 offset: [1.5, 2.5]

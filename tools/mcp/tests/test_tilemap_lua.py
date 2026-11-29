@@ -176,8 +176,9 @@ async def rule_layers(ed: Editor, runtime_rules: bool) -> int:
         path = ed.project / RULES
         path.write_text(json.dumps(document, indent=1), encoding="utf-8")
         await ed.call("create_entity", scene=sid, type="empty", name="Logic", parent="Map", select=False,
-                      components=["tilemaplayer", "tilemapcollider2d"],
-                      values={"tilemaplayer": {"tileRules": RULES, "chunkSize": 8}, "tilemapcollider2d": {"source": "values"}})
+                      components=["tilemaplayer", "rigidbody2d", "tilemapcollider2d"],
+                      values={"tilemaplayer": {"tileRules": RULES, "chunkSize": 8}, "rigidbody2d": {"type": "static"},
+                              "tilemapcollider2d": {"source": "values"}})
         await ed.call("create_entity", scene=sid, type="empty", name="Walls", parent="Map", select=False, components=["tilemaplayer"],
                       values={"tilemaplayer": {"tileset": TILESET, "tileRules": RULES, "ruleLayer": "Walls",
                                                "valueSource": "Logic", "chunkSize": 8}})
@@ -204,7 +205,7 @@ async def test_values_without_runtime_rules(ed: Editor):
     try:
         await ed.call("wait", frames=3)
         before = await layer_counts(ed, sid)
-        ed.check_eq(before["solves"], 1, f"the Rule layer solves once when the scene starts (no cooked tiles in the editor): {before}")
+        ed.check_eq(before["generated"], 0, f"no values yet, no generated tiles: {before}")
         await ed.call("clear_console")
         got = await values_lua(ed, """
 values:setValue(3, 0, 'Solid')
