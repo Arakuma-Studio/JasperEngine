@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# The smoke test of every fixture project: tools/smoke-test.sh on the projects
-# under tools/fixtures/, after tools/build.sh linux. One backend per call:
+# The smoke test of every fixture project: tools/smoke-test.sh on the projects under tools/fixtures/,
+# each built with a prebuilt player (SMOKE_METHOD=prebuilt): the release editor and its player runtimes
+# in build/linux/editor-install and build/players (tools/ci/nightly-smoke-players.sh; or tools/build.sh
+# linux and tools/build.sh players). One backend per call:
 #
-#   tools/ci/nightly-smoke.sh opengl    every fixture project
+#   tools/ci/nightly-smoke.sh opengl    every fixture project but those that need Compile (C++ scripts,
+#                                       ProjectBuild.cmake: tools/ci/parity.sh's rule), which are listed
 #   tools/ci/nightly-smoke.sh gles3     the GLES3 set of docs/html-ui/phase-6-acceptance.md §4.4 and S14's textures fixture
 #   tools/ci/nightly-smoke.sh vulkan    the Vulkan set (the same projects and cases)
 #
@@ -21,7 +24,7 @@ failed=()
 smoke() {
     local name="$1" project="$2"; shift 2
     echo "== nightly smoke: $BACKEND $name"
-    if ! env "$@" SMOKE_BACKEND="$BACKEND" SMOKE_DIR="build/smoke-$BACKEND-$name" \
+    if ! env SMOKE_METHOD=prebuilt "$@" SMOKE_BACKEND="$BACKEND" SMOKE_DIR="build/smoke-$BACKEND-$name" \
             "$ROOT/tools/smoke-test.sh" "$FIXTURES/$project"; then
         failed+=("$BACKEND $name")
     fi
@@ -34,7 +37,15 @@ case "$BACKEND" in
 opengl)
     for project in "$FIXTURES"/*/; do
         project="$(basename "$project")"
-        [[ -f "$FIXTURES/$project/project.yaml" ]] && smoke "$project" "$project"
+        [[ -f "$FIXTURES/$project/project.yaml" ]] || continue
+        # a prebuilt player runs no C++ of the project's (Exporter::chooseBuildMethod), and the smoke
+        # jobs have no compiler
+        if [[ -e "$FIXTURES/$project/ProjectBuild.cmake" ]] \
+                || find "$FIXTURES/$project" -name '*.cpp' -not -path '*/assets/*' | grep -q .; then
+            echo "== nightly smoke: $BACKEND $project left out: it needs Compile"
+            continue
+        fi
+        smoke "$project" "$project"
     done
     ;;
 gles3|vulkan)
