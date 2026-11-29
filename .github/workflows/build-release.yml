@@ -298,6 +298,9 @@ jobs:
       matrix:
         target: [macos-metal, macos-glcore, ios]
     env:
+      # every step's Xcode (docs/specs/S102-prebuilt-engine-library.md R19): the players and the engine library
+      # archives are built with Xcode 26.1.1, the Apple floor; the job fails rather than use another one
+      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
       JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} tools/ci/players-apple.sh ${{ matrix.target }} "${{ inputs.channel == 'stable' && 'release development' || 'release' }}"
     steps:
       - name: Start
@@ -307,6 +310,8 @@ jobs:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
           filter: blob:none
+      - name: Xcode 26.1.1 (R19)
+        run: tools/ci/xcode_pin.sh
       # (nasm: dav1d's x86-64 assembly of the universal and simulator slices)
       - name: Install Ninja, ccache and NASM
         run: |
