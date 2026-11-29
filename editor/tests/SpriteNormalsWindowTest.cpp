@@ -40,6 +40,7 @@
 #include "spritenormals/SpriteNormalsSession.h"
 #include "texsynth/SynthImage.h"
 #include "window/SpriteNormalsWindow.h"
+#include "window/ProjectWindow.h"
 
 #include "imgui.h"
 #include "SymlinkSupport.h"
@@ -1683,6 +1684,10 @@ TEST(SpriteNormalsWindowDeathTest, JobWorkersNeverTouchTheSystem) {
         // the test binary's engine is TestMain's (a second Engine::systemInit would restart its jobs
         // and logger): this System is swapped in
         CountingPlatform counting(w.p);
+        // the editor's thumbnail strand opens the PNGs written above through the System: paused
+        // (it waits for a running step) around the swaps, so none of its reads races them
+        ProjectWindow* projectWindow = Backend::getApp().getProjectWindow();
+        projectWindow->cancelThumbnailWork();
         jasperengine::SystemTestAccess::swap(&counting);
         ASSERT_TRUE(window.startRegenerate(w.file("assets/hero_normal.png"), error)) << error;
         EXPECT_EQ(window.regenerateOutcome(w.file("assets/hero_normal.png")).message, "Regenerating hero_normal.png...");
@@ -1692,6 +1697,7 @@ TEST(SpriteNormalsWindowDeathTest, JobWorkersNeverTouchTheSystem) {
         ASSERT_TRUE(spriteNormalsWindowSettle(window));
         EXPECT_EQ(counting.offMainThread.load(), 0);
         jasperengine::SystemTestAccess::swap(w.platform);
+        projectWindow->resumeThumbnailWork();
         EXPECT_NE(spriteNormalsWindowReadAll(w.file("assets/hero_normal.png")), before);
         EXPECT_TRUE(window.regenerateOutcome(w.file("assets/hero_normal.png")).ok);
         EXPECT_EQ(w.material(w.walker).normalTexture.getPath(), "assets/walk_normal.png");
