@@ -1797,6 +1797,108 @@ namespace {
     }
 }
 
+const char* LuaBinding::scriptClassReservedMember(lua_State* L, int moduleIndex) {
+    moduleIndex = lua_absindex(L, moduleIndex);
+    // a class another instance already holds them in is shared (installScriptClass)
+    lua_pushstring(L, "__scriptInstanceClass");
+    lua_rawget(L, moduleIndex);
+    const bool shared = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (shared) return nullptr;
+    for (const char* reserved : {"enabled", "isActiveAndEnabled", "gameObject"}) {
+        lua_pushstring(L, reserved);
+        lua_rawget(L, moduleIndex);
+        const bool defined = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        if (defined) return reserved;
+    }
+    return nullptr;
+}
+
+int LuaBinding::installScriptClass(lua_State* L, int instanceIndex, int moduleIndex) {
+    instanceIndex = lua_absindex(L, instanceIndex);
+    moduleIndex = lua_absindex(L, moduleIndex);
+    // The engine's members of this instance (enabled, isActiveAndEnabled, gameObject: kept
+    // current by ScriptRuntime, syncScriptMembers) and ScriptInstanceBase's methods. The class
+    // (the module) is one per instance (its chunk runs per instance): a plain one holds them
+    // itself, so every lookup on self stays one table hop (instance -> class), as before. A
+    // class with a metatable of its own (inheritance, a strict __index), or one shared by
+    // several instances, keeps its chain: the members go to a table of their own, asked by a
+    // closure.
+    lua_pushstring(L, "__scriptInstanceClass");
+    lua_rawget(L, moduleIndex);
+    const bool shared = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    const bool plainModule = !shared && !lua_getmetatable(L, moduleIndex);
+    if (!plainModule && !shared) {
+        lua_pop(L, 1);
+    }
+    if (plainModule) {
+        lua_pushvalue(L, moduleIndex);
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_pushboolean(L, 1);
+        lua_rawset(L, moduleIndex);
+        // ScriptInstanceBase's methods the class does not define itself
+        pushScriptInstanceBase(L);
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, moduleIndex);
+            const bool own = !lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (!own) {
+                lua_pushvalue(L, -2);
+                lua_insert(L, -2);
+                lua_rawset(L, moduleIndex);
+            } else {
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    } else {
+        lua_newtable(L);
+    }
+    const int membersIndex = lua_gettop(L);
+
+    // a live instance keeps its metatable (a reload): only the class changes
+    if (!lua_getmetatable(L, instanceIndex)) {
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setmetatable(L, instanceIndex);
+    }
+    if (plainModule) {
+        lua_pushvalue(L, moduleIndex);
+    } else {
+        lua_pushvalue(L, moduleIndex);
+        lua_pushvalue(L, membersIndex);
+        lua_pushcclosure(L, luaInstanceIndex, 2);
+    }
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, luaInstanceNewIndex);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushvalue(L, membersIndex);
+    lua_setfield(L, -2, "__members");
+    lua_pop(L, 1);
+    return membersIndex;
+}
+
+void LuaBinding::rebindScriptClass(lua_State* L, int instanceIndex, int moduleIndex) {
+    instanceIndex = lua_absindex(L, instanceIndex);
+    moduleIndex = lua_absindex(L, moduleIndex);
+    pushMembers(L, instanceIndex);
+    const int oldMembers = lua_gettop(L);
+    const int members = installScriptClass(L, instanceIndex, moduleIndex);
+    if (lua_istable(L, oldMembers)) {
+        for (const char* key : {"enabled", "isActiveAndEnabled", "gameObject"}) {
+            lua_pushstring(L, key);
+            lua_pushstring(L, key);
+            lua_rawget(L, oldMembers);
+            lua_rawset(L, members);
+        }
+    }
+    lua_settop(L, oldMembers - 1);
+}
+
 bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity entity, ScriptEntry& scriptEntry) {
     for (const auto& prop : scriptEntry.properties) {
         if (isReservedMember(prop.name.c_str())) {
@@ -1875,85 +1977,20 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
 
     // the class may not define the engine's members either (a class another instance already
     // holds them in is shared: below)
-    lua_pushstring(L, "__scriptInstanceClass");
-    lua_rawget(L, moduleIndex);
-    const bool sharedClass = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    for (const char* reserved : {"enabled", "isActiveAndEnabled", "gameObject"}) {
-        if (sharedClass) break;
-        lua_pushstring(L, reserved);
-        lua_rawget(L, moduleIndex);
-        const bool defined = !lua_isnil(L, -1);
-        lua_pop(L, 1);
-        if (defined) {
-            Log::error("Lua script '%s': its table defines '%s', a member every script has (enabled, isActiveAndEnabled, "
-                       "gameObject); rename it. The script does not run.", scriptEntry.className.c_str(), reserved);
-            lua_pop(L, 2);
-            return false;
-        }
+    if (const char* reserved = scriptClassReservedMember(L, moduleIndex)) {
+        Log::error("Lua script '%s': its table defines '%s', a member every script has (enabled, isActiveAndEnabled, "
+                   "gameObject); rename it. The script does not run.", scriptEntry.className.c_str(), reserved);
+        lua_pop(L, 2);
+        return false;
     }
 
-    // The engine's members of this instance (enabled, isActiveAndEnabled, gameObject: kept
-    // current by ScriptRuntime, syncScriptMembers) and ScriptInstanceBase's methods. The class
-    // (the module) is one per instance (its chunk runs per instance): a plain one holds them
-    // itself, so every lookup on self stays one table hop (instance -> class), as before. A
-    // class with a metatable of its own (inheritance, a strict __index), or one shared by
-    // several instances, keeps its chain: the members go to a table of their own, asked by a
-    // closure.
-    lua_pushstring(L, "__scriptInstanceClass");
-    lua_rawget(L, moduleIndex);
-    const bool shared = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    const bool plainModule = !shared && !lua_getmetatable(L, moduleIndex);
-    if (!plainModule && !shared) {
-        lua_pop(L, 1);
-    }
-    if (plainModule) {
-        lua_pushvalue(L, moduleIndex);
-        lua_pushstring(L, "__scriptInstanceClass");
-        lua_pushboolean(L, 1);
-        lua_rawset(L, moduleIndex);
-        // ScriptInstanceBase's methods the class does not define itself
-        pushScriptInstanceBase(L);
-        lua_pushnil(L);
-        while (lua_next(L, -2) != 0) {
-            lua_pushvalue(L, -2);
-            lua_rawget(L, moduleIndex);
-            const bool own = !lua_isnil(L, -1);
-            lua_pop(L, 1);
-            if (!own) {
-                lua_pushvalue(L, -2);
-                lua_insert(L, -2);
-                lua_rawset(L, moduleIndex);
-            } else {
-                lua_pop(L, 1);
-            }
-        }
-        lua_pop(L, 1);
-    } else {
-        lua_newtable(L);
-    }
-    const int membersIndex = lua_gettop(L);
+    const int instanceIndex = lua_gettop(L);
+    const int membersIndex = installScriptClass(L, instanceIndex, moduleIndex);
     lua_pushboolean(L, scriptEntry.enabled);
     lua_setfield(L, membersIndex, "enabled");
     lua_pushboolean(L, scriptEntry.enabled && scene->isEntityCreated(entity) && scene->isEntityActiveInHierarchy(entity));
     lua_setfield(L, membersIndex, "isActiveAndEnabled");
     syncGameObject(L, membersIndex, scene, entity);
-
-    lua_newtable(L);
-    if (plainModule) {
-        lua_pushvalue(L, moduleIndex);
-    } else {
-        lua_pushvalue(L, moduleIndex);
-        lua_pushvalue(L, membersIndex);
-        lua_pushcclosure(L, luaInstanceIndex, 2);
-    }
-    lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, luaInstanceNewIndex);
-    lua_setfield(L, -2, "__newindex");
-    lua_pushvalue(L, membersIndex);
-    lua_setfield(L, -2, "__members");
-    lua_setmetatable(L, -3);
     lua_pop(L, 1); // members
 
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -2002,6 +2039,13 @@ void LuaBinding::invalidateScriptChunk(const std::string& path) {
     if (chunk == scriptChunks.end()) return;
     if (luastate) luaL_unref(luastate, LUA_REGISTRYINDEX, chunk->second);
     scriptChunks.erase(chunk);
+}
+
+std::vector<std::string> LuaBinding::scriptChunkPaths() {
+    std::vector<std::string> paths;
+    paths.reserve(scriptChunks.size());
+    for (const auto& [path, ref] : scriptChunks) paths.push_back(path);
+    return paths;
 }
 
 namespace {
