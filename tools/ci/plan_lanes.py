@@ -1157,7 +1157,7 @@ NAMESPACE_SHAPES = {"lint": "4x8", "linux": "8x16", "unit-": "8x16", "asan-core"
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
                     # the nightly's and the release build's (WORKFLOW_JOBS): the same caps
                     "nightly-": "8x16", "nightly-ios": "8x14", "nightly-prebuilt-enginelib-macos": "8x14",
-                    "nightly-prebuilt-enginelib-ios": "8x14",
+                    "nightly-prebuilt-enginelib-ios": "8x14", "nightly-enginelib-floors-macos": "8x14",
                     "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
@@ -1196,7 +1196,8 @@ WORKFLOW_JOBS = {
                 # the engine library archives' jobs (S102 AC3-AC6, S103 AC1, AC2, AC4, AC7), after the release
                 "nightly-prebuilt-enginelib-linux": "linux", "nightly-enginelib-linux-toolchain": "linux",
                 "nightly-prebuilt-enginelib-windows": "windows", "nightly-prebuilt-enginelib-macos": "macos",
-                "nightly-prebuilt-enginelib-ios": "macos", "nightly-prebuilt-enginelib-web": "linux",
+                "nightly-prebuilt-enginelib-ios": "macos", "nightly-enginelib-floors-macos": "macos",
+                "nightly-prebuilt-enginelib-web": "linux",
                 "nightly-prebuilt-enginelib-android": "linux", "nightly-android-compile": "linux",
                 "nightly-android-template": "linux"},
     "build-release": {"release-players-linux": "linux", "release-players-web": "linux", "release-players-android": "linux",

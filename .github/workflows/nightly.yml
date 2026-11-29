@@ -1257,13 +1257,14 @@ jobs:
           lane: prebuilt-enginelib-macos
           status: ${{ job.status }}
 
-  # AC5: the archives (built with Xcode 26.1.1) linked by a newer Xcode, then with only the Command Line Tools (no
-  # Xcode in /Applications). GitHub's macOS 26 image, which has newer Xcodes than Namespace's; never pinned
+  # AC5: the archives (built with Xcode 26.1.1) linked by a newer Xcode (Namespace's macOS 26 image has 26.2 and
+  # 26.3 beside it, seen 2026-11-29), then with only the Command Line Tools (every Xcode moved out of /Applications on
+  # the ephemeral machine); never pinned
   enginelib-floors-macos:
     name: Apple floor (newer Xcode, Command Line Tools only)
     needs: [runners, decide, release]
     if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-enginelib-floors-macos'] || 'macos-latest' }}
     timeout-minutes: 120
     env:
       JASPER_CI_REPRO: tools/ci/enginelib_apple.sh floors build/release-macos build/enginelib-archives

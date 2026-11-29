@@ -1623,8 +1623,8 @@ it; the next run's `changes` reads it.
   `--engine-library local` (the shared tree) and compares them (AC6: the frame at S30 AC5's bar, the exported
   symbols, the linker, sections within 1 %); `enginelib-linux-toolchain` (`tools/ci/enginelib_ac4.sh`) links it
   with the pinned toolchain alone in the no-compiler image, checks the refusals and builds the toolchain twice;
-  `enginelib-floors-macos` links the Apple archive with a newer Xcode and with the Command Line Tools alone
-  (GitHub's macOS 26 image); `android-compile` and `android-template` are S103's routes, `export-parity` its
+  `enginelib-floors-macos` links the Apple archive with a newer Xcode (Namespace's image has 26.2 and 26.3 beside
+  26.1.1) and with the Command Line Tools alone; `android-compile` and `android-template` are S103's routes, `export-parity` its
   old projects' exports; `enginelib-gate` counts R17's clean nightlies. The Apple jobs run after the release's
   Apple jobs, so the nightly queues behind itself within the 48-vCPU macOS quota. **Xcode 26.1.1** (S102 R19):
   every Apple job that builds a player or an archive, or links AC3's game, sets
