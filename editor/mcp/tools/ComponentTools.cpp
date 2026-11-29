@@ -633,9 +633,14 @@ void setPropertiesTool(const CallPtr& call) {
     // the way that keeps the link
     std::string unlinked;
     if (!linkedBefore.empty()) {
+        // (a material set to null is an unlink asked for)
+        std::set<std::string> unlinkAsked;
+        for (const McpValues::Change& change : changes) {
+            if (change.component == ComponentType::MeshComponent && change.value.is_null()) unlinkAsked.insert(change.property);
+        }
         const auto linkedAfter = linkedSubmeshes(project, current, entities);
         for (const auto& [key, file] : linkedBefore) {
-            if (linkedAfter.count(key)) continue;
+            if (linkedAfter.count(key) || unlinkAsked.count("submeshes[" + std::to_string(key.second) + "].material")) continue;
             unlinked += (unlinked.empty() ? "" : ", ") + std::string("submeshes[") + std::to_string(key.second) + "] of \"" +
                         McpRefs::entityPath(current, key.first) + "\" (" + file + ")";
         }
