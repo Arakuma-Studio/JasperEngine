@@ -18,7 +18,7 @@
 
 namespace NativePluginMergeTest_cpp {
 
-using namespace jasperengine::editor;
+using jasperengine::editor::NativePlistValue;
 namespace NPM = jasperengine::editor::NativePluginMerge;
 namespace fs = std::filesystem;
 

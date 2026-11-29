@@ -328,8 +328,8 @@ std::string NativeExportAndroid::gradlePluginLine(const std::string& entry){
 namespace {
 
     // the module of a plugin folder's Android side: plugins/native/<name>/android as a library
-    std::string pluginModuleGradle(const std::string& name, const fs::path& androidDir, const std::string& compileSdk, const std::string& minSdk,
-                                   bool manifest, bool res, bool libs){
+    std::string pluginModuleGradle(const std::string& name, const std::string& compileSdk, const std::string& minSdk, bool manifest, bool res,
+                                   bool libs){
         std::string ns = name;
         for (char& c : ns) c = std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
         std::string g;
@@ -358,7 +358,6 @@ namespace {
         g += "    api project(':nativeplugins')\n";
         if (libs) g += "    compileOnly fileTree(dir: pluginsRootAbs+'/libs', include: ['*.jar', '*.aar'])\n";
         g += "}\n";
-        (void)androidDir;
         return g;
     }
 
@@ -496,7 +495,7 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
             replaceFirst(keep, "# plugins/native/android/proguard-rules.pro", "# plugins/native/" + name + "/android/proguard-rules.pro");
             FileUtils::writeIfChanged(pluginModule / "generated" / "consumer-rules.pro", keep);
             if (!manifest) FileUtils::writeIfChanged(pluginModule / "generated" / "AndroidManifest.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n");
-            FileUtils::writeIfChanged(pluginModule / "build.gradle", pluginModuleGradle(name, androidDir, compileSdk, minSdk, manifest, res, libs));
+            FileUtils::writeIfChanged(pluginModule / "build.gradle", pluginModuleGradle(name, compileSdk, minSdk, manifest, res, libs));
         }
 
         const std::string bridgeLine = "    implementation project(':jasperbridge')\n";
