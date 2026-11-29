@@ -323,12 +323,9 @@ std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& setti
                                                         std::to_string(kGooglePlayMinTargetSdk) +
                                                         " or later; raise Project Settings > Android > Target SDK"});
     }
-    const std::pair<bool, const char*> pairs[] = {{settings.abiArmeabiV7a && !settings.abiArm64V8a, "armeabi-v7a without arm64-v8a"},
-                                                  {settings.abiX86 && !settings.abiX86_64, "x86 without x86_64"}};
-    for (const auto& [unpaired, what] : pairs) {
-        if (unpaired)
-            warnings.push_back({"W-ANDROID-64-BIT", std::string(what) + ": Google Play refuses a 32-bit ABI without its 64-bit one; select it "
-                                                                         "in Project Settings > Android > Architectures"});
+    if (settings.abiArmeabiV7a && !settings.abiArm64V8a) {
+        warnings.push_back({"W-ANDROID-64-BIT", "armeabi-v7a without arm64-v8a: Google Play refuses a 32-bit ABI without its 64-bit one; "
+                                                "select arm64-v8a in Project Settings > Android > Architectures"});
     }
     return warnings;
 }

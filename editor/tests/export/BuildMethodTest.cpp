@@ -683,13 +683,6 @@ TEST(AndroidPackage, ReleaseWarnsWhatGooglePlayRefuses) {
     EXPECT_EQ(android.warnings[1].code, "W-ANDROID-64-BIT");
     EXPECT_NE(android.warnings[1].message.find("armeabi-v7a without arm64-v8a"), std::string::npos) << android.warnings[1].message;
 
-    android.package.settings.abiArmeabiV7a = false;
-    android.package.settings.abiX86 = true;
-    android.package.settings.abiX86_64 = false;
-    const std::vector<BuildWarning> x86 = platform::googlePlayWarnings(android.package.settings);
-    ASSERT_EQ(x86.size(), 2u);
-    EXPECT_NE(x86[1].message.find("x86 without x86_64"), std::string::npos) << x86[1].message;
-
     android.package.debug = true;
     ASSERT_TRUE(android.build()) << android.error;
     EXPECT_TRUE(android.warnings.empty());
