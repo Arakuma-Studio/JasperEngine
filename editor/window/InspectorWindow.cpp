@@ -3904,6 +3904,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
     }else if (type == RowPropertyType::Quat){
         RotationOrder order = RotationOrder::ZYX;
+        auto rotationHintKey = [&](Entity entity) {
+            return std::to_string(sceneProject->id) + ":" + std::to_string(entity) + ":" + std::to_string(static_cast<int>(cpType)) + ":" + id;
+        };
         Vector3* value = nullptr;
         bool difX = false;
         bool difY = false;
@@ -3915,7 +3918,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             PropertyData prop = Catalog::findProperty(sceneProject->scene, entity, cpType, id);
             defArr = static_cast<float*>(prop.def);
             qValue = *static_cast<Quaternion*>(prop.ref);
-            eValue[entity] = getDisplayedEulerAngles(qValue, order, zeroThreshold);
+            // the angles last set here while they still make this rotation (#108)
+            eValue[entity] = rotationHints.display(rotationHintKey(entity), qValue, getDisplayedEulerAngles(qValue, order, zeroThreshold));
             if (value){
                 if (std::fabs(value->x - eValue[entity].x) > compThreshold)
                     difX = true;
@@ -3928,6 +3932,13 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         }
 
         Vector3 newValue = *value;
+
+        // an axis edit keeps the other two as shown: the angles are remembered with the rotation they make
+        auto hintedRotation = [&](Entity entity, const Vector3& euler) {
+            const Quaternion rotation(euler.x, euler.y, euler.z, order);
+            rotationHints.remember(rotationHintKey(entity), rotation, euler);
+            return rotation;
+        };
 
         // using 'qValue' to compare quaternions
         bool defChanged = false;
@@ -3975,9 +3986,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_x[entities[objectIndex]] = perObject_x.empty() ? newValue.x : static_cast<float>(perObject_x[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(value_x[entity], eValue[entity].y, eValue[entity].z, order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(value_x[entity], eValue[entity].y, eValue[entity].z))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(value_x[entity], eValue[entity].y, eValue[entity].z, order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(value_x[entity], eValue[entity].y, eValue[entity].z)), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
@@ -4016,9 +4027,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_y[entities[objectIndex]] = perObject_y.empty() ? newValue.y : static_cast<float>(perObject_y[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(eValue[entity].x, value_y[entity], eValue[entity].z, order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(eValue[entity].x, value_y[entity], eValue[entity].z))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(eValue[entity].x, value_y[entity], eValue[entity].z, order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(eValue[entity].x, value_y[entity], eValue[entity].z)), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
@@ -4057,9 +4068,9 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 value_z[entities[objectIndex]] = perObject_z.empty() ? newValue.z : static_cast<float>(perObject_z[objectIndex]);
             }
             // Record keys a claimed Transform channel instead (animation clips 9.R5)
-            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(Quaternion(eValue[entity].x, eValue[entity].y, value_z[entity], order)); })){
+            if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ return rotationValue(hintedRotation(entity, Vector3(eValue[entity].x, eValue[entity].y, value_z[entity]))); })){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, Quaternion(eValue[entity].x, eValue[entity].y, value_z[entity], order), settings.onValueChanged);
+                    cmd = new PropertyCmd<Quaternion>(project, sceneProject->id, entity, cpType, id, hintedRotation(entity, Vector3(eValue[entity].x, eValue[entity].y, value_z[entity])), settings.onValueChanged);
                     submitRowCommand(sceneProject, cpType, id);
                 }
             }
