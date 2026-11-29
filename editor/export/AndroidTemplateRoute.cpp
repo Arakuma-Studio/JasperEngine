@@ -173,7 +173,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
         }
         const fs::path made = at::fullBuildOutput(full);
         const fs::path copy = config.destinationDir.parent_path() / (getAppName() + suffix + ".gradle-unsigned" + (full.format == "aab" ? ".aab" : ".apk"));
-        if (made.empty() || !fs::copy_file(made, copy, fs::copy_options::overwrite_existing, ec)) {
+        fs::remove(copy, ec);
+        if (made.empty() || !fs::copy_file(made, copy, ec)) {
             setError("the full Gradle build made no " + full.format + (ec ? ": " + ec.message() : std::string()));
             return false;
         }

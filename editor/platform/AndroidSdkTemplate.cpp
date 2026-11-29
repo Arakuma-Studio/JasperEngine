@@ -605,7 +605,7 @@ namespace {
             }
             const fs::path target = to / it->path().lexically_relative(from);
             if (directory) fs::create_directories(target, ec);
-            else if (name != "local.properties") fs::copy_file(it->path(), target, fs::copy_options::overwrite_existing, ec);
+            else if (name != "local.properties") fs::copy_file(it->path(), target, ec);
             if (ec) break;
         }
         if (ec) {
@@ -712,7 +712,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
                 if (!templateCopyTree(from, pluginsTarget / FileUtils::pathFromUtf8(name) / part, error)) return false;
             } else if (fs::is_regular_file(from, ec)) {
                 fs::create_directories(pluginsTarget / FileUtils::pathFromUtf8(name), ec);
-                fs::copy_file(from, pluginsTarget / FileUtils::pathFromUtf8(name) / part, fs::copy_options::overwrite_existing, ec);
+                fs::copy_file(from, pluginsTarget / FileUtils::pathFromUtf8(name) / part, ec);
             }
         }
     }
@@ -788,7 +788,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
     for (const std::string& file : templateFilesBelow(pluginsSource / "android")) {
         if (file.find('/') != std::string::npos || templateLower(file).size() < 5 || templateLower(file).substr(templateLower(file).size() - 5) != ".json")
             continue;
-        fs::copy_file(pluginsSource / "android" / FileUtils::pathFromUtf8(file), app / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(pluginsSource / "android" / FileUtils::pathFromUtf8(file), app / FileUtils::pathFromUtf8(file), ec);
         if (ec) {
             error = "cannot copy plugins/native/android/" + file + " into the Android template build: " + ec.message();
             return false;
@@ -837,7 +837,7 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
         for (const std::string& name : iconResourceNames()) {
             if (provided.count(name)) continue;
             fs::create_directories(res / density.folder, ec);
-            fs::copy_file(source, res / density.folder / (name + ".png"), fs::copy_options::overwrite_existing, ec);
+            fs::copy_file(source, res / density.folder / (name + ".png"), ec);
             if (ec) {
                 error = "cannot write the template's placeholder icon " + name + ": " + ec.message();
                 return false;
