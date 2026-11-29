@@ -24,6 +24,8 @@ reasoning.
 - Growing a collider's height expands it equally up and down about its center: shift its
   position by half the added height to keep the bottom in place.
 - 2D primitives and polygon/chain points are in GameObject-local 2D units (points).
+- To switch a level section on or off in Play, call `setActive(false)` / `setActive(true)` on its
+  root: the bodies under it leave the world and come back, joints to them are removed and remade.
 
 ### `edit_colliders`
 
@@ -572,6 +574,8 @@ Inspector shows the same under each body in Play.
   bodies of one scene): those two bodies never collide, at run time (Unity
   `Physics.IgnoreCollision`); `getIgnoreCollision(a, b)`. Resting pairs are woken. The replacement
   for a Lua `shouldCollide3D` filter.
+- Queries see a scene's colliders from its scripts' `init` on (a collider's model still loading
+  is loaded first).
 - Ray casts: `Physics.raycast(scene, ray [, layerMask [, options]])`,
   `Physics.raycast(scene, origin, direction, maxDistance [, layerMask [, options]])`, `raycastAll`,
   and the `Physics2D` ones with `Vector2`. Masks from `LayerMask.getMask(...)`, `Physics.ALL_LAYERS`;
@@ -644,11 +648,15 @@ and returns `CollisionFlags` (SIDES 1, ABOVE 2, BELOW 4); `cc:simpleMove(speed)`
 adds its own gravity and returns `isGrounded`. Move in `onUpdate` or `onFixedUpdate` (dt is the
 fixed step there), never from a contact callback.
 - It climbs steps up to `stepOffset`, sticks to the floor going down them, slides on walls and
-  treats surfaces steeper than `slopeLimit` as walls. `isGrounded` is Jolt's OnGround: on a too
+  treats surfaces steeper than `slopeLimit` as walls. On ground it can stand on, the part of a move
+  going down does not slide it down the slope: a still player's small move down stays put. `isGrounded` is Jolt's OnGround: on a too
   steep surface it is false and `isOnSteepSlope` is true (Unity's isGrounded is any contact below).
 - After every physics step it rides what it stands on (`movingPlatforms`, turning with it with
   `inheritPlatformYaw`), whether or not a script moved it, and `isGrounded` follows a platform
   that drops away. `move`'s displacement never includes the platform's.
+- A kinematic body moving into it passes through it unless the controller moves (Unity). With
+  `pushedByKinematics` on, after every step it is shoved out of the way of kinematic bodies that
+  moved into it (a crusher, a door), and what is behind it stops it.
 - It pushes dynamic bodies with up to `pushStrength` N (`pushBodies`); with `detectCollisions`
   a kinematic inner body lets rays (`Physics.raycast` returns the controller), triggers and
   dynamic bodies see it. Its contacts with bodies are not in `onContactAdded3D` (no Rigidbody
@@ -657,6 +665,9 @@ fixed step there), never from a contact callback.
 - `onControllerColliderHit(hit)` in its Lua scripts (and `PhysicsSystem.onControllerColliderHit`)
   gets each body or controller a move touched: `hit.entity`, `point`, `normal`, `moveDirection`,
   `moveLength`.
+- A scripted climb or mantle: `cc:move` the path's step each frame (it adds no gravity) with
+  `stepOffset = 0` for the climb, so geometry stops it instead of the Transform teleporting
+  through. Check the path first with `Physics.capsuleCast` (the capsule's sphere centres).
 - Write its Transform to teleport it. A new `height`/`radius`/`center` while playing is tried
   at once (`cc:trySetSize(h, r, c)` returns false and keeps the old one when it would not fit).
 - `PhysicsSystem:setRootMotion(entity, worldVelocity, yawRate)` (S21's Animator) moves and turns

@@ -22,6 +22,7 @@
 #include "util/Angle.h"
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace PhysicsSyncTest_cpp {
@@ -381,6 +382,41 @@ TEST(PhysicsSync, AKinematicBodyKeepsItsVelocityWhenOnlyItsRotationIsAnimated) {
     EXPECT_NEAR(body.getPosition().x, 2.0f * 11 * step, 1e-3f);
     // turned as the Tween has it
     EXPECT_NEAR(std::fabs(body.getRotation().dot(Quaternion(Angle::radToDefault(0.2f), Vector3(0, 1, 0)))), 1.0f, 1e-5f);
+}
+
+TEST(PhysicsSync, AKinematicBodyTurnedOnceByAScriptStaysTurned) {
+    // #614: a door leaf with a kinematic body, under its frame, that a script turns once
+    // (GameObject:setRotation): the body takes the Transform's pose, the Transform keeps it
+    for (bool interpolation : {false, true}) {
+        for (float degrees : {60.0f, 120.0f}) {
+            SCOPED_TRACE(std::string(interpolation ? "interpolated, " : "") + std::to_string(degrees));
+            Scene scene;
+            scene.setGravity3D(Vector3::ZERO);
+            scene.setPhysicsInterpolation(interpolation);
+            const Quaternion frameRotation(Angle::radToDefault(0.3f), Vector3(0, 1, 0));
+            const Entity doorFrame = createEntity(scene, Vector3(2, 0, 0));
+            scene.getComponent<Transform>(doorFrame).rotation = frameRotation;
+            const Entity leaf = createEntity(scene, Vector3(0.5f, 1, 0), doorFrame);
+            RigidbodyComponent component;
+            component.type = BodyType::KINEMATIC;
+            scene.addComponent<RigidbodyComponent>(leaf, component);
+            Rigidbody(&scene, leaf).createBoxCollider(1, 2, 0.1f);
+            std::vector<Entity> entities{doorFrame, leaf};
+            updateTransforms(scene, entities);
+            scene.getSystem<PhysicsSystem>()->load();
+            frame(scene, entities, 1, 0.5);
+
+            const Quaternion open(Angle::degToDefault(degrees), Vector3(0, 1, 0));
+            Transform& transform = scene.getComponent<Transform>(leaf);
+            transform.rotation = open;
+            transform.needUpdate = true;
+            updateTransforms(scene, entities);
+            for (int i = 0; i < 10; i++) frame(scene, entities, 1, 0.5);
+
+            EXPECT_NEAR(std::fabs(scene.getComponent<Transform>(leaf).rotation.dot(open)), 1.0f, 1e-4f);
+            EXPECT_NEAR(std::fabs(Rigidbody(&scene, leaf).getRotation().dot(frameRotation * open)), 1.0f, 1e-4f);
+        }
+    }
 }
 
 TEST(PhysicsSync, AKinematicBodyMovedFarByItsTransformIsTeleported) {
