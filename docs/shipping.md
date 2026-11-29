@@ -161,7 +161,7 @@ the installed ones, with Remove and Install from file.
 | Windows | d3d11, glcore, vulkan | x64 | `<Game>.exe` (its icon and version resource patched in), `content/` |
 | Linux | glcore, gles3, vulkan | x64 | `<Game>` (executable), `<Game>.desktop`, the content |
 | macOS | metal, glcore | universal | `<Game>.app` (Info.plist, icon, signed when `codesign` or `rcodesign` is set up; warning `W-MAC-UNSIGNED` otherwise) |
-| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86, x86_64) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
+| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86_64; no 32-bit x86: an old project's x86 is dropped with a warning) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
 

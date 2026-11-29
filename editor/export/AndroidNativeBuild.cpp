@@ -81,7 +81,6 @@ androidnative::NativeTools androidnative::nativeTools(const toolchains::AndroidT
 std::string androidnative::abiTriple(const std::string& abi) {
     if (abi == "arm64-v8a") return "aarch64-linux-android";
     if (abi == "armeabi-v7a") return "arm-linux-androideabi";
-    if (abi == "x86") return "i686-linux-android";
     if (abi == "x86_64") return "x86_64-linux-android";
     return {};
 }
@@ -124,11 +123,6 @@ std::vector<std::string> androidnative::configureArguments(const NativeTools& to
     if (!configure.graphicBackend.empty()) argv.push_back("-DGRAPHIC_BACKEND=" + configure.graphicBackend);
     for (const auto& [name, dir] : configure.packageDirs) argv.push_back("-D" + name + "_DIR=" + nativeCMakePath(dir));
     if (!configure.prebuiltEngine.empty()) argv.push_back("-DJASPERENGINE_PREBUILT_ENGINE=" + nativeCMakePath(configure.prebuiltEngine));
-    if (configure.jobs > 0) {
-        argv.push_back("-DCMAKE_JOB_POOLS=build=" + std::to_string(configure.jobs));
-        argv.push_back("-DCMAKE_JOB_POOL_COMPILE=build");
-        argv.push_back("-DCMAKE_JOB_POOL_LINK=build");
-    }
     argv.push_back("-S");
     argv.push_back(nativeCMakePath(configure.sourceDir));
     argv.push_back("-B");

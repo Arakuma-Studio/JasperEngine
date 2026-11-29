@@ -203,7 +203,7 @@ android_compile_phase() {
             {
                 echo "android:"
                 echo "  architectures:"
-                for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+                for abi in armeabi-v7a arm64-v8a x86_64; do
                     if [[ ",$abis," == *",$abi,"* ]]; then echo "    $abi: true"; else echo "    $abi: false"; fi
                 done
             } >> "$project/project.yaml" ;;

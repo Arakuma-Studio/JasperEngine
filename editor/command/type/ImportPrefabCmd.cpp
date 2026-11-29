@@ -61,12 +61,12 @@ bool editor::ImportPrefabCmd::execute(){
         Out::error("Failed to read prefab %s", filepath.string().c_str());
         return false;
     }
-    std::string rootName = prefab->registry->getEntityName(prefab->root);
-    if (rootName.empty()) {
-        rootName = filepath.stem().string();
+    std::string name = rootName.empty() ? prefab->registry->getEntityName(prefab->root) : rootName;
+    if (name.empty()) {
+        name = filepath.stem().string();
     }
-    if (rootName.empty()) {
-        rootName = "Prefab";
+    if (name.empty()) {
+        name = "Prefab";
     }
 
     // Create root entity with PrefabComponent (Preserve ID for Undo/Redo); the import gives
@@ -87,7 +87,7 @@ bool editor::ImportPrefabCmd::execute(){
 
     // numbered only when a sibling where it lands (below the drop target, else at the root) has it
     const Entity landingParent = parent != NULL_ENTITY && scene->findComponent<Transform>(parent) ? parent : NULL_ENTITY;
-    scene->setEntityName(rootEntity, ProjectUtils::makeUniqueEntityName(scene, sceneProject->entities, landingParent, rootName));
+    scene->setEntityName(rootEntity, ProjectUtils::makeUniqueEntityName(scene, sceneProject->entities, landingParent, name));
     sceneProject->entities.push_back(rootEntity);
 
     // Import prefab contents
@@ -142,6 +142,12 @@ bool editor::ImportPrefabCmd::execute(){
                 rootTransform->position = position;
                 rootTransform->rotation = rotation;
             }
+            rootTransform->needUpdate = true;
+        }
+    }
+    if (hasDropRotation){
+        if (Transform* rootTransform = scene->findComponent<Transform>(rootEntity)){
+            rootTransform->rotation = dropRotation;
             rootTransform->needUpdate = true;
         }
     }

@@ -230,7 +230,6 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
     configure.graphicBackend = config.graphicBackend;
     configure.sharedArgs = androidnative::readCMakeArgs(config.targetDir / "workspaces" / "androidstudio" / "cmake-args.txt");
     configure.prebuiltEngine = engineLibrary;
-    configure.jobs = effectiveBuildJobs();
     if (engineLibrary.empty() && !androidPrefabPackages(abi, configure.packageDirs)) return false;
 
     // CMake cannot change toolchains in place: a tree of another kit is started again

@@ -51,6 +51,34 @@ async def test_property_override_apply_revert(ed: Editor):
     ed.check_eq(await value(ed, sid, "Other/Child", "scale"), [3, 3, 3], "revert is undoable")
 
 
+async def test_instantiate_name_and_rotation(ed: Editor):
+    """#576: an explicit name is numbered when a sibling has it (as create_entity's), so a re-run batch
+    never makes a second "Gate" that paths cannot tell apart; rotation places it turned in the same
+    undo step."""
+    sid, root, child, other, path = await fixture(ed, "Placed")
+    first = (await ed.call("instantiate_prefab", scene=sid, prefab=path, name="Gate", position=[0, 0, 2],
+                           rotation={"euler": [0, 90, 0]}))["instance"]
+    again = (await ed.call("instantiate_prefab", scene=sid, prefab=path, name="Gate"))["instance"]
+    ed.check_eq((first["name"], again["name"]), ("Gate", "Gate 2"), "the second Gate is numbered")
+    ed.check_eq(again["path"], "Gate 2")
+    expected = [0, 0.70711, 0, 0.70711]
+
+    def turned_90(q) -> bool:
+        return any(all(abs(sign * a - b) < 1e-3 for a, b in zip(q, expected)) for sign in (1, -1))
+
+    turned = await value(ed, sid, first["id"], "rotation")
+    ed.check(turned_90(turned["quat"]), f"rotation applied: {turned}")
+    ed.check_eq(await value(ed, sid, first["id"], "position"), [0, 0, 2], "with its position")
+    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid)
+    found = await ed.call("find_entities", scene=sid, name="Gate*")
+    ed.check_eq(found["count"], 0, "each instance is one undo step")
+    await ed.call("redo", scene=sid)
+    ed.check_eq((await ed.call("get_entity", scene=sid, entity="Gate"))["id"], first["id"], "redo: the same instance")
+    turned = await value(ed, sid, "Gate", "rotation")
+    ed.check(turned_90(turned["quat"]), f"redo keeps the rotation: {turned}")
+
+
 async def test_undo_overrides(ed: Editor):
     """S24 R31 / AC14: each value-changing edit of a prefab instance's GameObject records its
     override; undo gives back the value and the override list exactly, redo the edit's."""
