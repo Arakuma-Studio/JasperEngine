@@ -435,6 +435,17 @@ bool editor::leveloverview::duplicateLevels(Project* project, uint32_t sceneId, 
         const Transform* transform = scene->findComponent<Transform>(copy);
         if (!transform || !scene->findComponent<LevelComponent>(copy)) continue;
         const Entity parent = transform->parent;
+        // R108: a new Level, so the least used colour of the palette (its source's counts as used)
+        std::vector<Vector4> used;
+        auto levelArray = scene->getComponentArray<LevelComponent>();
+        for (size_t k = 0; levelArray && k < levelArray->size(); k++) {
+            if (levelArray->getEntity(k) != copy) used.push_back(levelArray->getComponentFromIndex(k).color);
+        }
+        if (!history->addCommandNoMerge(new PropertyCmd<Vector4>(project, sceneId, copy, ComponentType::LevelComponent, "color",
+                                                                 levels::leastUsedColor(used)))) {
+            rollBack();
+            return true;
+        }
         const levels::LayoutSettings settings = levels::layoutOf(scene, parent);
         if (settings.layout == LevelLayout::Horizontal || settings.layout == LevelLayout::Vertical) {
             // the copy right after its source, then every Level laid out again

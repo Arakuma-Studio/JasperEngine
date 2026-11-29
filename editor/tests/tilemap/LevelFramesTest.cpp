@@ -416,6 +416,8 @@ TEST_F(LevelFramesTest, ADuplicatedFreeLevelLandsBesideItsSourceInOneStep) {
     const levels::LevelBox copy = levels::localBox(scene, copies[0]);
     EXPECT_EQ(copy, (levels::LevelBox{0.0f, -22.0f, 40.0f, 22.0f, 0}));
     EXPECT_EQ(leveloverview::contentOf(scene, copies[0]).grids, 1u) << "the copy holds what its source held";
+    EXPECT_NE(scene->getComponent<LevelComponent>(copies[0]).color, scene->getComponent<LevelComponent>(a).color)
+        << "a new Level takes the least used colour (R108)";
     EXPECT_EQ(project->getSelectedEntities(sceneId), copies) << "the copy is selected";
     EXPECT_EQ(levels::levelsOf(scene, world).size(), 3u);
     ASSERT_TRUE(history->undo());

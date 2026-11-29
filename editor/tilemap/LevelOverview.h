@@ -101,7 +101,7 @@ namespace jasperengine::editor::leveloverview {
     // R116 Ctrl+D: copies of the Levels (DuplicateEntityCmd) placed by their Level World's rule:
     // a linear layout puts each copy right after its source and lays the Levels out again; Free and
     // Grid put it east of its source, else south, west or north, else further east, where it
-    // overlaps no Level of its depth. One undo step ("Duplicate Level"); the copies are selected.
+    // overlaps no Level of its depth. Each copy takes the least used colour (R108). One undo step ("Duplicate Level"); the copies are selected.
     // False (nothing written) unless every entity given is a Level.
     bool duplicateLevels(Project* project, uint32_t sceneId, const std::vector<Entity>& levels, std::vector<Entity>* copies = nullptr);
 
