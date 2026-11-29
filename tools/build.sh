@@ -29,9 +29,9 @@
 # BUILD_TYPE overrides the CMake build type (default Release; Debug for web; RelWithDebInfo for
 # unit-tests; Debug for every sanitizer build). SKIP_ENGINE=1 builds only the editor for linux.
 # JASPERENGINE_DEBUG_INFO=lines (CI) gives every tree line tables only where it has debug information.
-# JOBS caps build parallelism and, with CPUS (default: DOCKER_CPUS, else JOBS), the CPUs the
-# container may use (docker --cpus), which also caps what ignores JOBS: the Android gradle/ninja
-# build and the test binaries. DOCKER_CPUS is the same cap under the name tools/smoke-test.sh
+# JOBS caps build parallelism (default: as many compiles as the memory holds, tools/ci/build_jobs.py)
+# and, with CPUS (default: DOCKER_CPUS, else JOBS), the CPUs the container may use (docker --cpus),
+# which also caps what ignores JOBS: the Android gradle/ninja build and the test binaries. DOCKER_CPUS is the same cap under the name tools/smoke-test.sh
 # passes (e.g. DOCKER_CPUS=4 on a shared host). KEEP_GOING=1 lets Ninja build on past a failure.
 # DOCKER_GPU=1 runs the container with the host's NVIDIA GPU (see below and tools/gpu/env.sh).
 # GRAPHIC_BACKEND=vulkan builds the linux editor for Vulkan (build/linux/editor-vulkan), and
@@ -176,8 +176,11 @@ RESULTS="build/test-results"
 CACHE="build/.cache"
 # The main checkout, even when running from a git worktree.
 MAIN="$(cd "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
+# the compiles at once: JOBS, else as many as the memory holds (tools/ci/build_jobs.py; Ninja's default,
+# cores + 2, ran a 16 GB machine's unity build out of memory). Not CPUS's default: the tests keep the cores
+BUILD_JOBS="${JOBS:-$(python3 -I "$ROOT/tools/ci/build_jobs.py" || true)}"
 JOBS_FLAG=""
-[[ -n "${JOBS:-}" ]] && JOBS_FLAG="-j $JOBS"
+[[ -n "$BUILD_JOBS" ]] && JOBS_FLAG="-j $BUILD_JOBS"
 # KEEP_GOING=1: Ninja builds every target it can after a failure (all the errors of one run)
 [[ "${KEEP_GOING:-0}" == 1 ]] && JOBS_FLAG="$JOBS_FLAG -- -k 0"
 
@@ -567,7 +570,7 @@ players)
         # (one runtime's build and packaging: tools/players/build_linux_player.sh, which the MCP
         # suite's shared build cache runs too)
         BUILD_PLAYER_FLAGS=""
-        [[ -n "${JOBS:-}" ]] && BUILD_PLAYER_FLAGS="--jobs $JOBS"
+        [[ -n "$BUILD_JOBS" ]] && BUILD_PLAYER_FLAGS="--jobs $BUILD_JOBS"
         [[ "${KEEP_GOING:-0}" == 1 ]] && BUILD_PLAYER_FLAGS="$BUILD_PLAYER_FLAGS --keep-going"
         run bash -euo pipefail -c "
             for flavour in $PLAYER_FLAVOURS; do
@@ -575,8 +578,12 @@ players)
                 for pair in \$variants; do
                     variant=\${pair%%:*} suffix=\${pair#*:}
                     for backend in $PLAYER_BACKENDS; do
+                        tree=build/players-build/linux-x64-\$backend-\$flavour\${suffix:+-\$suffix}
                         tools/players/build_linux_player.sh $BUILD_PLAYER_FLAGS $ZIP_FLAG --variant \$variant \$backend \$flavour \
-                            build/players-build/linux-x64-\$backend-\$flavour\${suffix:+-\$suffix} $PLAYERS_OUT -- $OPTION_FLAGS $ENGINE_WARNING_FLAGS $CCACHE_FLAGS
+                            \$tree $PLAYERS_OUT -- $OPTION_FLAGS $ENGINE_WARNING_FLAGS $CCACHE_FLAGS
+                        # packaged: its tree (objects with debug information, about 9 GB) only fills the disk;
+                        # all of them took 87 GB of the nightly parity job's 96 (ccache rebuilds one)
+                        rm -rf \$tree
                     done
                 done
             done
@@ -616,10 +623,14 @@ players)
                     variant=\${pair%%:*} suffix=\${pair#*:}
                     for backend in $PLAYER_BACKENDS; do
                         dir=build/players-build/android-\$backend-\$flavour\${suffix:+-\$suffix}
-                        CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_ABIS=${PLAYER_ANDROID_ABIS:-} \
+                        CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_ABIS=${PLAYER_ANDROID_ABIS:-} JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS \
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
+                        # packaged: the variant's native trees (every ABI's objects with debug information, about
+                        # 35 GB) only fill the disk; the next variant configures trees of its own. All five took 151
+                        # GB, and the linker died of SIGBUS on a full 96 GB disk (nightly 46192772195)
+                        rm -rf engine/workspaces/androidstudio/app/.cxx engine/workspaces/androidstudio/app/build/intermediates/cxx \$dir
                     done
                 done
             done
@@ -660,7 +671,7 @@ unit-tests)
     for part in "$UNIT_SHARD" "$UNIT_BUILD_PART"; do
         [[ -z "$part" || "$part" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "UNIT_SHARD and UNIT_BUILD_PART are K/N, e.g. 1/2" >&2; exit 1; }
     done
-    PART_NINJA_FLAGS="${JOBS:+-j $JOBS}"
+    PART_NINJA_FLAGS="${BUILD_JOBS:+-j $BUILD_JOBS}"
     [[ "${KEEP_GOING:-0}" == 1 ]] && PART_NINJA_FLAGS="$PART_NINJA_FLAGS -k 0"
     # a shard of an unfiltered run has its share of AC7's counts
     if [[ -n "$UNIT_SHARD" ]]; then
@@ -849,7 +860,7 @@ android)
         if [[ ! -f \"\$ANDROID_HOME/ndk/\$ndk/source.properties\" ]]; then
             /src/tools/ci/retry.sh bash -c \"sdkmanager --install 'ndk;\$ndk' > /dev/null && test -f '\$ANDROID_HOME/ndk/\$ndk/source.properties'\"
         fi
-        env $PROJECT_ENV CMAKE_CXX_COMPILER_LAUNCHER=ccache ./gradlew --no-daemon assembleDebug 2>&1 | tee /src/$APK_DIR/gradle.log
+        env $PROJECT_ENV CMAKE_CXX_COMPILER_LAUNCHER=ccache JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS ./gradlew --no-daemon assembleDebug 2>&1 | tee /src/$APK_DIR/gradle.log
         cp app/build/outputs/apk/debug/*.apk /src/$APK_DIR/
         python3 /src/tools/ci/check_gradle_warnings.py /src/$APK_DIR/gradle.log
     "

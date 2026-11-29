@@ -1497,12 +1497,16 @@ it; the next run's `changes` reads it.
 
 - **Nightly** (`nightly.yml`, 03:17 UTC, or dispatched): the slow configurations (HTML UI on Vulkan
   and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
-  both unit-test trees, every fixture's smoke on OpenGL, GLES3 and Vulkan through
-  `tools/ci/nightly-smoke.sh`, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
+  both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). A failure opens or updates the issue
   labelled `nightly`. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 14
   are kept); the slow lanes do not hold it back.
+- **Nightly smoke**: every fixture's smoke on OpenGL, GLES3 and Vulkan (`tools/ci/nightly-smoke.sh`), each game built
+  with a prebuilt player in the no-compiler image. It builds no editor or player: it waits for the nightly's release
+  and installs that release's Linux editor and players (`tools/ci/nightly-smoke-players.sh run`); when no release was
+  built, the newest published nightly's if it is of the same commit (`published`, checked against its `SHA256SUMS`),
+  else it skips and says why. Fixtures with C++ scripts or `ProjectBuild.cmake` need Compile and are left out.
 - **Stable** (`release.yml`, dispatched with a `vX.Y.Z` version, an optional commit that defaults to
   the newest nightly's, and `dry_run`): tags the commit, checks the tag
   (`tools/ci/check-release-tag.sh`) and builds it.
@@ -1756,7 +1760,9 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   `smoke`, `web`, `android`, every Windows leg), 4x8 for each MCP shard, `lint` and `changes`, and 8x14
   for `macos` and `ios`. The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
   whichever is more: 96 GB at 8x16), and `free-disk` does nothing there, so each Linux shape holds its
-  job's measured use (Job setup). Namespace queues a job past the concurrency limit, so a larger shape
+  job's measured use (Job setup). A build without `JOBS` runs as many compiles as the memory holds, 4 GB
+  a unity or sanitizer unit and 2 another (`tools/ci/build_jobs.py`, read by `tools/build.sh` and
+  `tools/ci/platform-common.sh`): Ninja's default, cores + 2, ran an 8x16 unity build out of memory. Namespace queues a job past the concurrency limit, so a larger shape
   costs parallelism, not failures. A fork's pull request stays on GitHub's runners. `Check`, `report`
   and the housekeeping jobs always do, so a Namespace outage cannot hold the required status. An
   overflow runner takes no job that is on Namespace, and the dispatcher counts none of them as GitHub's.
