@@ -9,3 +9,8 @@ race:stbi__err
 # TSan half sees (a pthread_mutex_destroy in swrast_dri.so against its threads). A report whose stack
 # has a frame in the driver is about the driver's memory: one in our code alone still stops the run
 race:swrast_dri.so
+# Jolt's BroadPhaseQuadTree::AddBodiesPrepare, the background half of a batch add (BodyInterface.h:
+# "can be done on a background thread"), checks each body index against BodyManager's body array
+# size in a JPH_DEBUG assert while the main thread appends other bodies to that array, which Jolt
+# reserved at Init so it never moves (VoxelSystem's voxel-add-bodies job): the assert's read only
+race:JPH::BroadPhaseQuadTree::AddBodiesPrepare
