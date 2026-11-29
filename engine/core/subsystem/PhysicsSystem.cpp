@@ -4397,6 +4397,14 @@ void PhysicsSystem::restartWorlds(){
             Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
             destroyRigidbody2D(body);
             body.needReloadBody = true;
+            // what the last run's steps left on the component starts again too
+            body.newBody = true;
+            body.followingPosition = body.followingRotation = body.followReached = false;
+            body.hasSyncedPose = false;
+            body.hasPendingVelocity = false;
+            body.hasMovePosition = body.hasMoveRotation = body.moveFromFixedStep = false;
+            body.moveStepsLeft = 0;
+            body.movingToTarget = body.moveSnap = false;
         }
         b2DestroyWorld(world2D);
         world2D = b2_nullWorldId;
@@ -4426,6 +4434,14 @@ void PhysicsSystem::restartWorlds(){
             RigidbodyComponent& body = bodies3d->getComponentFromIndex(i);
             destroyRigidbody(body);
             body.needReloadBody = true;
+            body.newBody = true;
+            body.followingPosition = body.followingRotation = body.followReached = false;
+            body.hasSyncedPose = false;
+            body.hasPendingVelocity = false;
+            body.hasPendingType = false;
+            body.hasMovePosition = body.hasMoveRotation = body.moveFromFixedStep = false;
+            body.moveStepsLeft = 0;
+            body.movingToTarget = body.moveSnap = false;
         }
         flushPendingDestroys3D();
         if (world3D.GetNumBodies() == 0){

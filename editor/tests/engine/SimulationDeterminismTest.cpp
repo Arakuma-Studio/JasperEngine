@@ -9,8 +9,8 @@
 // fall in frames. Each run hashes every body's pose and velocity after every frame.
 // - the same run twice in fresh scenes;
 // - one step per frame against several (a frame delta of N steps): equal after the same steps;
-// - a scene whose worlds already ran a level (its GameObjects destroyed, the worlds restarted as
-//   the editor's Play does, the level made again) against fresh worlds: Box2D and Jolt repeat a run
+// - a scene whose worlds already ran the level (its GameObjects put back, their scripts made again
+//   and the worlds restarted, as the editor's Play does) against fresh worlds: Box2D and Jolt repeat a run
 //   only from the same history, so without PhysicsSystem::restartWorlds the level leaves the
 //   fresh run at its first frame (#44, #463).
 
@@ -21,10 +21,12 @@
 #include "object/physics/Rigidbody.h"
 #include "object/physics/Rigidbody2D.h"
 #include "subsystem/PhysicsSystem.h"
+#include "subsystem/RenderSystem.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -93,6 +95,8 @@ namespace {
     struct Trace {
         std::vector<uint64_t> hashes;
         std::vector<uint64_t> steps;
+        // after the first frame: each body's pose and velocity, for the report of a difference
+        std::vector<std::string> firstFrame;
 
         // the hash after `step` fixed steps (0 when no frame ended there)
         uint64_t atStep(uint64_t step) const {
@@ -216,24 +220,45 @@ namespace {
             addScript(scene, ball, "Pusher2D");
         }
 
+        // a body's pose and velocity, as floats
+        std::vector<float> bodyState(Scene* scene, Entity e) {
+            if (scene->findComponent<RigidbodyComponent>(e)) {
+                Rigidbody rb(scene, e);
+                const Vector3 p = rb.getPosition();
+                const Quaternion q = rb.getRotation();
+                const Vector3 v = rb.getLinearVelocity();
+                const Vector3 w = rb.getAngularVelocity();
+                return {p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z};
+            }
+            if (scene->findComponent<Rigidbody2DComponent>(e)) {
+                Rigidbody2D rb(scene, e);
+                const Vector2 p = rb.getPosition();
+                const Vector2 v = rb.getLinearVelocity();
+                return {p.x, p.y, rb.getAngle(), v.x, v.y, rb.getAngularVelocity()};
+            }
+            return {};
+        }
+
         uint64_t hashBodies(Scene* scene) {
             Fnv fnv;
             for (Entity e : bodies) {
-                if (scene->findComponent<RigidbodyComponent>(e)) {
-                    Rigidbody rb(scene, e);
-                    const Vector3 p = rb.getPosition();
-                    const Quaternion q = rb.getRotation();
-                    const Vector3 v = rb.getLinearVelocity();
-                    const Vector3 w = rb.getAngularVelocity();
-                    for (float f : {p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z}) fnv.add(f);
-                } else if (scene->findComponent<Rigidbody2DComponent>(e)) {
-                    Rigidbody2D rb(scene, e);
-                    const Vector2 p = rb.getPosition();
-                    const Vector2 v = rb.getLinearVelocity();
-                    for (float f : {p.x, p.y, rb.getAngle(), v.x, v.y, rb.getAngularVelocity()}) fnv.add(f);
-                }
+                for (float f : bodyState(scene, e)) fnv.add(f);
             }
             return fnv.value;
+        }
+
+        std::vector<std::string> describeBodies(Scene* scene) {
+            std::vector<std::string> out;
+            for (Entity e : bodies) {
+                std::string line = scene->getEntityName(e);
+                char number[32];
+                for (float f : bodyState(scene, e)) {
+                    std::snprintf(number, sizeof(number), " %.9g", f);
+                    line += number;
+                }
+                out.push_back(line);
+            }
+            return out;
         }
 
         // `frames` frames of `stepsPerFrame` fixed steps each
@@ -242,6 +267,7 @@ namespace {
             for (int i = 0; i < frames; i++) {
                 frame();
                 trace.hashes.push_back(hashBodies(scene));
+                if (trace.firstFrame.empty()) trace.firstFrame = describeBodies(scene);
                 trace.steps.push_back(stepsRun);
             }
         }
@@ -262,8 +288,8 @@ namespace {
             return trace;
         }
 
-        // the same level in a scene whose worlds ran it once already: its GameObjects destroyed
-        // (with their scripts), the worlds restarted, the level made again
+        // the same level again in the same scene, as the editor's Play stop and start do it: the
+        // GameObjects put back where they were, their scripts made again, the worlds restarted
         template <typename Level>
         Trace runAfterRestart(Level level, int steps) {
             Engine::removeAllScenes();
@@ -271,22 +297,36 @@ namespace {
             stepsRun = 0;
             Scene* scene = newScene();
             level(scene);
+            std::vector<Transform> initial;
+            for (Entity e : bodies) initial.push_back(scene->getComponent<Transform>(e));
             LuaBinding::initializeLuaScripts(scene);
             Engine::setScene(scene);
             Trace before;
             runFrames(scene, before, 1, steps / 2);
-            setScene("historyScene", scene);
-            for (Entity e : bodies) lua("GameObject.destroy(GameObject(historyScene, " + std::to_string(e) + "))");
-            lua("historyScene = nil");
-            bodies.clear();
-            frame();
+            LuaBinding::cleanupLuaScripts(scene);
+            for (size_t i = 0; i < bodies.size(); i++) {
+                Transform& transform = scene->getComponent<Transform>(bodies[i]);
+                transform.position = initial[i].position;
+                transform.rotation = initial[i].rotation;
+                transform.needUpdate = true;
+                // the editor's frames between a Play's stop and the next start resolve them
+                scene->getSystem<RenderSystem>()->updateTransform(transform, bodies[i]);
+                transform.needUpdate = false;
+            }
             scene->getSystem<PhysicsSystem>()->restartWorlds();
-            level(scene);
             LuaBinding::initializeLuaScripts(scene);
             stepsRun = 0;
             Trace trace;
             runFrames(scene, trace, 1, steps);
             return trace;
+        }
+
+        // the first body whose state after the first frame differs
+        static std::string firstBodyDifference(const Trace& a, const Trace& b) {
+            for (size_t i = 0; i < a.firstFrame.size() && i < b.firstFrame.size(); i++) {
+                if (a.firstFrame[i] != b.firstFrame[i]) return a.firstFrame[i] + "  vs  " + b.firstFrame[i];
+            }
+            return "";
         }
 
         static size_t firstDifference(const Trace& a, const Trace& b) {
@@ -353,7 +393,8 @@ TEST_F(SimulationDeterminism, ARestarted3DWorldRunsALevelAsAFreshOne) {
     const Trace fresh = run(level, 1, STEPS);
     const Trace reused = runAfterRestart(level, STEPS);
     EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in restarted worlds left the fresh run at frame "
-                                                          << firstDifference(fresh, reused);
+                                                          << firstDifference(fresh, reused) << "; after frame 0: "
+                                                          << firstBodyDifference(fresh, reused);
 }
 
 TEST_F(SimulationDeterminism, ARestarted2DWorldRunsALevelAsAFreshOne) {
@@ -361,7 +402,8 @@ TEST_F(SimulationDeterminism, ARestarted2DWorldRunsALevelAsAFreshOne) {
     const Trace fresh = run(level, 1, STEPS);
     const Trace reused = runAfterRestart(level, STEPS);
     EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in restarted worlds left the fresh run at frame "
-                                                          << firstDifference(fresh, reused);
+                                                          << firstDifference(fresh, reused) << "; after frame 0: "
+                                                          << firstBodyDifference(fresh, reused);
 }
 
 }  // namespace SimulationDeterminismTest_cpp
