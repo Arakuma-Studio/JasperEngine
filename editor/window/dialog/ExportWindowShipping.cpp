@@ -20,11 +20,17 @@
 #include "platform/AndroidTools.h"
 #include "platform/ExternalTools.h"
 #include "platform/IosProject.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
+#include "toolchains/ToolchainInstallTask.h"
+#include "toolchains/Toolchains.h"
+#include "util/CommandRunner.h"
+#include "io/AtomicFile.h"
 #include "window/EditorModal.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iterator>
 
 namespace jasperengine::editor {
@@ -67,6 +73,10 @@ void ExportWindow::finishBackgroundWork() {
     if (m_download) {
         m_download->cancel.store(true);
         if (m_download->thread.joinable()) m_download->thread.join();
+    }
+    if (m_engineLibraryTask) {
+        m_engineLibraryTask->cancel.store(true);
+        if (m_engineLibraryTask->thread.joinable()) m_engineLibraryTask->thread.join();
     }
     if (m_publishJob) {
         m_publishJob->cancel.store(true);
@@ -138,6 +148,19 @@ void ExportWindow::refreshPlayerState() {
         m_androidTemplateChanged = state.changed;
         m_androidTemplateError = state.error;
     }
+    // S102 R11: what a compiled build here would link (the toolchain probes read files, and vswhere on Windows)
+    m_engineLibraryShown = m_methodChoice.method == BuildMethod::Compile &&
+                           (config.platform == ShipPlatform::Web || config.platform == ShipPlatform::Android ||
+                            config.platform == hostBuildPlatform());
+    if (m_engineLibraryShown) {
+        EngineLibraryRequest request = Exporter::engineLibraryRequestFor(m_project, config.platform, config.graphicBackend, m_project->isDevelopmentBuild());
+        // Android: one archive per ABI (S103 R3); the row shows the first selected ABI's
+        if (config.platform == ShipPlatform::Android) {
+            const std::vector<std::string> abis = platform::selectedAndroidAbis(m_project->getAndroidProjectSettings());
+            if (!abis.empty()) request.arch = EngineLibrary::androidArch(abis.front());
+        }
+        m_engineLibrary = EngineLibrary::select(request, EngineLibraryEnvironment::current());
+    }
 }
 
 bool ExportWindow::playerBuildBlocked(std::string& why) const {
@@ -162,6 +185,16 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
             return true;
         }
         return false;
+    }
+    // S102 R5(e), R21: a toolchain that cannot link the prebuilt engine library stops the build with its fix
+    if (m_engineLibraryShown && m_engineLibrary.use == EngineLibraryUse::Blocked) {
+        why = m_engineLibrary.block.message + "\nEngine Library above: " + m_engineLibrary.block.fixLabel + ", or Compile Locally.";
+        return true;
+    }
+    if (m_engineLibraryShown && m_engineLibrary.use != EngineLibraryUse::Prebuilt && m_project->getEngineLibrary() == "prebuilt") {
+        why = "Engine Library is Prebuilt, which this build cannot use:";
+        for (const std::string& reason : m_engineLibrary.reasons) why += "\n  - " + reason;
+        return true;
     }
     // Compile for Android: in the editor, with its managed tools and the player template (S103)
     if (platform == ShipPlatform::Android) {
@@ -263,6 +296,9 @@ void ExportWindow::drawPlayerRows() {
         }
     }
 
+    // ---- S102 R11: the engine library a compiled build links
+    if (m_engineLibraryShown) drawEngineLibraryRow();
+
     // ---- what of plugins/native the prebuilt build carries, and what only a mock answers
     if (m_methodChoice.method == BuildMethod::Prebuilt && !m_methodChoice.carried.empty()) {
         beginRow("Native Plugins");
@@ -341,7 +377,12 @@ void ExportWindow::drawPlayerRows() {
         }
         ImGui::SetItemTooltip("Project Settings > Android > Keystore; its passwords are asked when you build and never saved.");
         if (m_methodChoice.method == BuildMethod::Compile) {
-            // S103 R14: each managed tool, Installed or Install (its download size)
+            // S103 R14: each managed tool, Installed or Install (its download size); probed again once an
+            // install this row started ends
+            if (m_androidToolsInstallStarted && !toolchains::ToolchainInstallTask::get().running()) {
+                m_androidToolsInstallStarted = false;
+                refreshPlayerState();
+            }
             beginRow("Tools");
             for (const toolchains::Probe& probe : m_androidToolProbes) {
                 ImGui::PushID(probe.tool.c_str());
@@ -351,7 +392,14 @@ void ExportWindow::drawPlayerRows() {
                     ImGui::TextColored(warningColor, ICON_FA_CIRCLE_XMARK " %s", probe.displayName.c_str());
                     ImGui::SameLine();
                     const std::string label = probe.downloadBytes ? "Install (" + megabytes(probe.downloadBytes) + ")" : std::string("Install");
-                    if (ImGui::SmallButton(label.c_str())) m_externalToolsRequested = true;
+                    ImGui::BeginDisabled(toolchains::ToolchainInstallTask::get().running());
+                    if (ImGui::SmallButton(label.c_str())) {
+                        // the editor's one install (its licence dialog and progress), then the checklist again
+                        toolchains::ProbeContext context;
+                        context.androidTargetSdk = android.targetSdk;
+                        m_androidToolsInstallStarted = toolchains::ToolchainInstallTask::get().start({probe.tool}, context);
+                    }
+                    ImGui::EndDisabled();
                     if (!probe.message.empty()) ImGui::SetItemTooltip("%s", probe.message.c_str());
                 }
                 ImGui::PopID();
@@ -433,6 +481,182 @@ void ExportWindow::drawRuntimeDownload() {
         if (m_download->failed) {
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(warningColor, "%s", m_download->message.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+}
+
+void ExportWindow::setEngineLibraryMode(const char* mode) {
+    // a setting: one project undo step (the Build Method row's neighbour is not a scene edit)
+    auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.engine_library", mode}}, "Set Engine Library");
+    command->setNoMerge();
+    m_project->getProjectCommandHistory()->addCommand(command);
+    refreshPlayerState();
+}
+
+void ExportWindow::startEngineLibraryTask(const std::string& label, bool cancellable, std::function<bool(EngineLibraryTask&, std::string&)> work) {
+    if (m_engineLibraryTask && m_engineLibraryTask->thread.joinable()) m_engineLibraryTask->thread.join();
+    m_engineLibraryTask = std::make_unique<EngineLibraryTask>();
+    EngineLibraryTask* task = m_engineLibraryTask.get();
+    task->label = label;
+    task->cancellable = cancellable;
+    task->running.store(true);
+    task->thread = std::thread([task, work = std::move(work)]() {
+        std::string message;
+        const bool ok = work(*task, message);
+        {
+            std::lock_guard<std::mutex> lock(task->mutex);
+            task->failed = !ok;
+            task->message = message;
+        }
+        task->running.store(false);
+    });
+}
+
+void ExportWindow::drawEngineLibraryRow() {
+    beginRow("Engine Library");
+    if (m_engineLibraryTask && m_engineLibraryTask->running.load()) {
+        const uint64_t done = m_engineLibraryTask->done.load(), total = m_engineLibraryTask->total.load();
+        const std::string overlay = m_engineLibraryTask->label + (done ? " " + megabytes(done) + (total ? " / " + megabytes(total) : std::string()) : std::string());
+        ImGui::ProgressBar(total ? std::min(1.0f, float(double(done) / double(total))) : -1.0f * float(ImGui::GetTime()),
+                           ImVec2(m_engineLibraryTask->cancellable ? -Theme::dpi(80.0f) : -1.0f, 0), overlay.c_str());
+        if (m_engineLibraryTask->cancellable) {
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel##EngineLibraryTask")) m_engineLibraryTask->cancel.store(true);
+        }
+        Backend::getApp().requestRedraw();
+        return;
+    }
+    if (m_engineLibraryTask && m_engineLibraryTask->thread.joinable()) {
+        m_engineLibraryTask->thread.join();
+        {
+            std::lock_guard<std::mutex> lock(m_engineLibraryTask->mutex);
+            if (m_engineLibraryTask->failed) Out::error("Engine Library: %s: %s", m_engineLibraryTask->label.c_str(), m_engineLibraryTask->message.c_str());
+            else Out::info("Engine Library: %s: %s", m_engineLibraryTask->label.c_str(), m_engineLibraryTask->message.c_str());
+        }
+        refreshPlayerState();
+    }
+
+    // a toolchain install this row started: the row probes again once it ends
+    if (m_engineLibraryInstallStarted) {
+        if (toolchains::ToolchainInstallTask::get().running()) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Installing %s...", m_engineLibrary.block.fixLabel.c_str());
+            Backend::getApp().requestRedraw();
+            return;
+        }
+        m_engineLibraryInstallStarted = false;
+        refreshPlayerState();
+    }
+
+    static const char* const labels[] = {"Auto", "Prebuilt", "Compile Locally"};
+    static const char* const names[] = {"auto", "prebuilt", "local"};
+    int index = 0;
+    for (int i = 0; i < 3; i++)
+        if (m_project->getEngineLibrary() == names[i]) index = i;
+    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    if (ImGui::Combo("##EngineLibrary", &index, labels, 3)) setEngineLibraryMode(names[index]);
+    ImGui::SetItemTooltip("Auto: the prebuilt engine library of this editor's release when it fits (downloaded once), so only the game's "
+                          "code compiles. Prebuilt: fail when it cannot be used. Compile Locally: compile the engine too.");
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    const EngineLibrarySelection& chosen = m_engineLibrary;
+    ImGui::TextColored(chosen.use == EngineLibraryUse::Prebuilt ? okColor : warningColor, "%s",
+                       chosen.use == EngineLibraryUse::Blocked ? "Blocked: the toolchain cannot link it" : chosen.rowText().c_str());
+    if (chosen.reasons.size() > 1) {
+        std::string all;
+        for (const std::string& reason : chosen.reasons) all += "- " + reason + "\n";
+        ImGui::SetItemTooltip("%s", all.c_str());
+    }
+    if (chosen.use == EngineLibraryUse::Prebuilt && chosen.downloadBytes > 0 && !chosen.installed() && chosen.archive.empty()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Download##EngineLibrary")) {
+            const std::string id = chosen.id;
+            const uint64_t size = chosen.downloadBytes;
+            startEngineLibraryTask("Downloading " + id, true, [id, size](EngineLibraryTask& task, std::string& message) {
+                task.total.store(size);
+                std::string installed;
+                std::vector<std::string> warnings;
+                const bool ok = EngineLibrary::download(id, {}, &task.cancel, installed, warnings, message, &task.done);
+                for (const std::string& warning : warnings) Out::warning("%s", warning.c_str());
+                if (ok) message = "installed " + installed;
+                return ok;
+            });
+        }
+    }
+
+    // R5(e), R21: the toolchain's fix, and the explicit opt-in beside it
+    if (chosen.use == EngineLibraryUse::Blocked) {
+        beginRow("");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(warningColor, "%s", chosen.block.message.c_str());
+        ImGui::PopTextWrapPos();
+        beginRow("");
+        const EngineToolchainBlock block = chosen.block;
+        bool clicked = false;
+        if (block.fix == toolchains::Action::InstallXcode) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s (App Store)", block.fixLabel.c_str());
+        } else if (block.fix != toolchains::Action::None) {
+            clicked = ImGui::Button((block.fixLabel + "##EngineLibraryFix").c_str());
+        }
+        if (clicked && (block.fix == toolchains::Action::Install || block.fix == toolchains::Action::AcceptLicences)) {
+            // the editor's one toolchain install (its progress and the SDK licence the user answers)
+            if (!toolchains::ToolchainInstallTask::get().start(block.tools, {}))
+                Out::warning("Engine Library: another toolchain install is running");
+            m_engineLibraryInstallStarted = true;
+        } else if (clicked && block.fix == toolchains::Action::UpdateVisualStudio) {
+            startEngineLibraryTask(block.fixLabel, false, [block](EngineLibraryTask&, std::string& message) {
+                // never from the Installer folder (Microsoft's documentation): a folder of the editor's own
+                std::error_code ec;
+                const fs::path workingDirectory = fs::temp_directory_path(ec) / "jasperengine-vs-update";
+                fs::create_directories(workingDirectory, ec);
+                std::string error;
+                const int code = toolchains::vs::run(toolchains::vs::updateCommand(toolchains::vs::installerPath(), block.fixPath, workingDirectory), error);
+                message = code < 0 ? error : toolchains::vs::exitCodeMessage(code);
+                return code >= 0 && toolchains::vs::exitCodeSucceeded(code);
+            });
+        } else if (clicked && block.fix == toolchains::Action::InstallVisualStudio) {
+            startEngineLibraryTask(block.fixLabel, true, [](EngineLibraryTask& task, std::string& message) {
+                std::error_code ec;
+                const fs::path workingDirectory = fs::temp_directory_path(ec) / "jasperengine-vs-install";
+                fs::create_directories(workingDirectory, ec);
+                const fs::path bootstrapper = workingDirectory / "vs_community.exe";
+                const bool fetched = PlayerRuntimes::fetch(toolchains::vs::bootstrapperUrl(), &task.cancel, &task.done,
+                                                           [&](const fs::path& file, std::string& why) {
+                                                               // (a few MB: kept whole, written atomically)
+                                                               std::ifstream in(file, std::ios::binary);
+                                                               const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                                                               const io::WriteResult written = io::writeFileAtomic(bootstrapper, bytes);
+                                                               if (!written.ok()) why = "cannot keep the Visual Studio installer: " + io::describeWriteError(written);
+                                                               return written.ok();
+                                                           }, message);
+                if (!fetched) return false;
+                std::string error;
+                const int code = toolchains::vs::run(toolchains::vs::installCommand(bootstrapper, workingDirectory), error);
+                message = code < 0 ? error : toolchains::vs::exitCodeMessage(code);
+                return code >= 0 && toolchains::vs::exitCodeSucceeded(code);
+            });
+        } else if (clicked && block.fix == toolchains::Action::InstallCommandLineTools) {
+            startEngineLibraryTask(block.fixLabel, false, [](EngineLibraryTask&, std::string& message) {
+                // macOS shows its own installer dialog; the row probes again when it is closed
+                CommandRunner runner;
+                const bool ok = runner.run(toolchains::xcode::installCommandLineToolsCommand(), fs::temp_directory_path(),
+                                           [](const std::string& line) { Out::build("%s", line.c_str()); });
+                message = ok ? "the Command Line Tools installer is open: build again once it is done" : "xcode-select --install did not start";
+                return ok;
+            });
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Compile Locally##EngineLibrary")) setEngineLibraryMode("local");
+        ImGui::SetItemTooltip("Compile the engine on this computer instead (minutes the first time): Engine Library > Compile Locally.");
+    }
+    if (m_engineLibraryTask) {
+        std::lock_guard<std::mutex> lock(m_engineLibraryTask->mutex);
+        if (m_engineLibraryTask->failed) {
+            beginRow("");
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(warningColor, "%s", m_engineLibraryTask->message.c_str());
             ImGui::PopTextWrapPos();
         }
     }

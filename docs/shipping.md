@@ -187,6 +187,39 @@ and an older runtime is refused for it even with the player-mismatch option. A p
 without what is newer, with one warning ("content ... was made by a newer editor; features newer
 than ... are skipped"), and refuses another major at start (exit 5).
 
+## Prebuilt engine library
+
+A compiled build (C++ scripts, a native plugin, Build Method Compile) compiles only the game's own code
+and links the **prebuilt engine library** of the editor's release, instead of compiling the engine
+(docs/specs/S102-prebuilt-engine-library.md). Each one is named like a player runtime, `enginelib-<id>`
+(`enginelib-linux-x64-glcore-release-ui`); a build downloads the one it needs the first time, the
+smallest variant that holds the modules it compiles, checked against the SHA-256 values built into the
+editor, into `<user cache>/jasperengine/enginelibs/<editor version>/`.
+
+The **Engine Library** row of Build Settings says what the build links: "Prebuilt (downloaded)",
+"Prebuilt (download NN MB)", or "Compiled locally: <reason>". Its combo (Project Settings > Player,
+`player.engine_library`, `build.engineLibrary` in project.yaml) is Auto, Prebuilt (fail, listing every
+reason, when it cannot be used) or Compile Locally. Auto compiles the engine, and says why, when the
+editor is not a release, the project has a `ProjectBuild.cmake`, the build is not Release C++20, no
+variant holds its modules, or the archive's fingerprint is not this engine's.
+
+A toolchain that cannot link the library stops the build instead: Android needs NDK r28c, the web the
+editor's emsdk 6.0.10, Linux the pinned Clang toolchain, Windows Visual Studio 2022 17.14 or newer,
+macOS and iOS Xcode 26.1.1 or newer (a macOS game: or its Command Line Tools). The row offers the fix
+(Install, Update Visual Studio, Install Command Line Tools) beside **Compile Locally**, the explicit
+choice to compile the engine with the tools you have.
+
+```
+jasperengine-editor build --project P --platform linux --out D [--engine-library auto|prebuilt|local]
+jasperengine-editor players download enginelib-linux-x64-glcore-release
+jasperengine-editor players install jasperengine-enginelib-<id>-<version>.zip
+```
+
+`build` prints `engine_library: prebuilt <id>` or `engine_library: local (<reason>)`; MCP `build_project`
+returns `engine_library` and `engine_library_reasons`, with `next` naming the fix. An engine checkout
+points the editor at its own archives with `--engine-libs-dir` or `JASPER_ENGINE_LIBS_DIR`;
+`JASPER_ENGINE_LIBRARY=local` forces the engine's compile (the MCP tests of the compile path).
+
 ## Player size: Strip Engine Code
 
 A game ships only the engine modules it can use (docs/specs/S34-player-size.md). The optional

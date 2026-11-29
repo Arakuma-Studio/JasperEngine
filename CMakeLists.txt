@@ -969,6 +969,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/HierarchyVisibilityGutter.cpp
     ${EDITOR_DIR}/Exporter.cpp
     ${EDITOR_DIR}/ExporterPrebuilt.cpp
+    ${EDITOR_DIR}/ExporterEngineLibrary.cpp
     ${EDITOR_DIR}/ShippingTypes.cpp
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp

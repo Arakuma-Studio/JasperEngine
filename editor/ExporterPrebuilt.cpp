@@ -828,7 +828,7 @@ bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     // a release build's link split them off (JASPERENGINE_SPLIT_SYMBOLS); a Debug build keeps
     // its own in the binary
     buildSymbolsDir.clear();
-    const fs::path built = config.targetDir / "build" / "symbols";
+    const fs::path built = buildTreeDir() / "symbols";
     std::error_code ec;
     if (!fs::is_directory(built, ec) || !fs::is_regular_file(executable, ec)) return true;
     // under the executable's hash: a later build cannot replace the symbols a release of this one

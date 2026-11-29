@@ -10,11 +10,13 @@
 #include "Generator.h"
 #include "Project.h"
 #include "export/AndroidNativeBuild.h"
+#include "export/EngineLibrary.h"
 #include "platform/AndroidPackager.h"
 #include "platform/IosProject.h"
 #include "players/PlayerRuntimes.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
 #include <gtest/gtest.h>
@@ -1006,7 +1008,7 @@ TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
     EXPECT_TRUE(has("-DANDROID_ABI=x86_64"));
     EXPECT_TRUE(has("-DANDROID_PLATFORM=android-24"));
     EXPECT_TRUE(has("-DANDROID_STL=c++_shared"));
-    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=Release"));
+    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=RelWithDebInfo")) << "the plugin's build type of a release variant";
     EXPECT_TRUE(has("-Dgame-activity_DIR=/tree/prefab-config/x86_64/game-activity"));
     EXPECT_FALSE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
     EXPECT_TRUE(std::none_of(argv.begin(), argv.end(), [](const std::string& a) { return a.rfind("-DJASPERENGINE_PREBUILT_ENGINE", 0) == 0; }));
@@ -1014,7 +1016,6 @@ TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
     configure.development = true;
     configure.prebuiltEngine = "/libs/android-x86_64-gles3-development";
     argv = androidnative::configureArguments(tools, configure);
-    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=RelWithDebInfo"));
     EXPECT_TRUE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
     EXPECT_TRUE(has("-DJASPERENGINE_HTMLUI_DEBUGGER=ON"));
     EXPECT_TRUE(has("-DJASPERENGINE_PREBUILT_ENGINE=/libs/android-x86_64-gles3-development"));
@@ -1027,6 +1028,76 @@ TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
     EXPECT_EQ(androidnative::abiTriple("armeabi-v7a"), "arm-linux-androideabi");
     EXPECT_EQ(androidnative::abiTriple("x86_64"), "x86_64-linux-android");
     EXPECT_EQ(androidnative::builtLibrary("/b").generic_string(), "/b/lib/libjasperengine-android.so");
+}
+
+// S102 R2, R5 for Android: each ABI finds its own archive by the archive's arch name (arm64-v8a ->
+// arm64), and the build reports the ABIs together (S102 R12)
+TEST(BuildMethod, AndroidAbisFindTheirArchivesAndReportTogether) {
+    TestTempDir dir("android-enginelib");
+    EngineLibraryEnvironment environment;
+    environment.editorVersion = "v9.9.9";
+    environment.releaseEditor = true;
+    environment.variants = {{"full", "", {"physics3d", "physics2d", "htmlui"}}};
+    static const char* const sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    environment.hashes = {{"enginelib-android-arm64-gles3-release", sha, 80ull << 20},
+                          {"enginelib-android-x64-gles3-release", sha, 85ull << 20}};
+    environment.installRoot = dir / "enginelibs";
+    environment.probe = [](BuildPlatform platform, const toolchains::ProbeContext&) {
+        std::vector<toolchains::Probe> probes;
+        for (const std::string& tool : EngineLibrary::toolsFor(platform)) {
+            toolchains::Probe probe;
+            probe.tool = tool;
+            probe.status = toolchains::Status::Ready;
+            probes.push_back(probe);
+        }
+        return probes;
+    };
+    EngineLibraryInfo info;
+    info.id = "android-arm64-gles3-release";
+    info.engineVersion = "v9.9.9";
+    info.flavour = "release";
+    info.modules = {"physics3d", "physics2d", "htmlui"};
+    info.backend = "gles3";
+    info.buildType = "Release";
+    info.cxxStandard = 20;
+    info.toolchain.kind = "ndk";
+    info.files["lib/libjasperengine.a"] = {sha256Hex(std::string("objects")), 7};
+    TestTempDir::write(dir / "enginelibs" / info.id / "enginelib-info.json", info.toJson());
+    TestTempDir::write(dir / "enginelibs" / info.id / "lib" / "libjasperengine.a", "objects");
+
+    EngineLibraryRequest request;
+    request.platform = BuildPlatform::Android;
+    request.backend = "gles3";
+    request.modules = {"physics3d"};
+    request.arch = EngineLibrary::androidArch("arm64-v8a");
+    EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+    EXPECT_EQ(selection.use, EngineLibraryUse::Prebuilt) << selection.summary();
+    EXPECT_EQ(selection.id, "android-arm64-gles3-release");
+    EXPECT_TRUE(selection.installed());
+    // the ABI's own name names no archive (the mistake this guards)
+    request.arch = "arm64-v8a";
+    EXPECT_NE(EngineLibrary::select(request, environment).use, EngineLibraryUse::Prebuilt);
+    // x86_64's is in the release, not installed: downloaded by the build
+    request.arch = EngineLibrary::androidArch("x86_64");
+    selection = EngineLibrary::select(request, environment);
+    EXPECT_EQ(selection.id, "android-x64-gles3-release");
+    EXPECT_EQ(selection.downloadBytes, 85ull << 20);
+
+    std::string state, id;
+    std::vector<std::string> reasons;
+    androidEngineLibraryResult({{"arm64-v8a", true, "android-arm64-gles3-release", {}, ""}, {"x86_64", true, "android-x64-gles3-release", {}, ""}},
+                               state, id, reasons);
+    EXPECT_EQ(state, "prebuilt");
+    EXPECT_EQ(id, "android-arm64-gles3-release, android-x64-gles3-release");
+    EXPECT_TRUE(reasons.empty());
+    androidEngineLibraryResult({{"arm64-v8a", true, "android-arm64-gles3-release", {}, ""}, {"x86_64", false, "", {}, "fingerprint mismatch: x"}},
+                               state, id, reasons);
+    EXPECT_EQ(state, "local");
+    EXPECT_TRUE(id.empty());
+    EXPECT_EQ(reasons, std::vector<std::string>{"x86_64: fingerprint mismatch: x"});
+    androidEngineLibraryResult({{"x86_64", false, "", {}, ""}}, state, id, reasons);
+    EXPECT_EQ(state, "local");
+    EXPECT_EQ(reasons, std::vector<std::string>{"Compile Locally chosen"});
 }
 
 // R5: stripped with the flags of AGP's strip task; a release bundle's debug metadata where Play reads it

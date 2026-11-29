@@ -635,23 +635,7 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
   which the flat layout keeps.
 - **(e) A folder under `plugins/native/` that is neither a platform folder nor a plugin now warns** (R19). Before, it was
   ignored silently.
-- **(f) GameActivity and Swappy in the shared tree** (R4). With no engine library archive (`--engine-library local`, or a fallback),
-  the editor takes their static libraries from the two AARs the template pins, downloaded once from Google's Maven with
-  their sha256 compiled in (`editor/export/AndroidNativeBuild.cpp`), and writes the CMake packages their prefab folders
-  describe. R4 names only the archive, which a local build does not have.
-- **(g) One Android compile tree per NDK revision and `minSdk`, with a build folder per ABI** (R3). The generated sources
-  and the engine copy are the same for every ABI, so they are kept once; each `build-android-<abi>` folder is that ABI's
-  tree, and a change of ABI, NDK or `minSdk` starts its folder again.
-- **(h) The fast route's content sits at the assets root** (R6), where a Gradle-built game's library reads it, not under
-  `assets/game` as the prebuilt player's. The payload validator finds it in either place.
-- **(i) `native_plugins list` keeps its old per-class listing as `classes`** (R25). R25's `plugins[]` (the plugin folders and the
-  "project" plugin) takes the key that listed the bridge's classes, so those moved to `classes[]`, with the same entries.
-- **(j) The per-project values are stored as `nativePlugins: {<Name>: {<VALUE>: ...}}` and the Gradle plugins as
-  `android.gradlePlugins` in `project.yaml`** (R18, R21), the camelCase of the other stored keys; `native_plugins.<Name>.<VALUE>`
-  and `android.gradle_plugins` are their `set_project_settings` keys.
-- **(k) Gradle plugin config files are the top-level `*.json` files of an `android/` folder** (R7, R22), flat or in a plugin
-  folder, copied into the exported app module. plugin.yaml has no key that declares another file.
-- **(l) The editor downloads the SDK packages itself, and the licence dialog records the answer itself** (R1, found while
+- **(f) The editor downloads the SDK packages itself, and the licence dialog records the answer itself** (R1, found while
   implementing).
   - The pinned command-line tools (23.0, cmdline-tools;latest on 2026-11-29) deprecate `sdkmanager`: `sdkmanager --licenses`
     prints "The --licenses option is no longer needed" and asks nothing, and `sdkmanager --install` accepts the licence on
@@ -664,6 +648,22 @@ Project; it resolves dependencies through Gradle. **What we take:** the editor-m
     unpacked as `sdkmanager` lays it out, with the `package.xml` `sdkmanager` writes, into a temporary folder renamed
     into place, so `sdkmanager --list_installed` and AGP see it installed.
   - Platforms are pinned for API levels 34, 35 and 36. Another `targetSdk` is refused, naming them.
+- **(g) GameActivity and Swappy in the shared tree** (R4). With no engine library archive (`--engine-library local`, or a fallback),
+  the editor takes their static libraries from the two AARs the template pins, downloaded once from Google's Maven with
+  their sha256 compiled in (`editor/export/AndroidNativeBuild.cpp`), and writes the CMake packages their prefab folders
+  describe. R4 names only the archive, which a local build does not have.
+- **(h) One Android compile tree per NDK revision and `minSdk`, with a build folder per ABI** (R3). The generated sources
+  and the engine copy are the same for every ABI, so they are kept once; each `build-android-<abi>` folder is that ABI's
+  tree, and a change of ABI, NDK or `minSdk` starts its folder again.
+- **(i) The fast route's content sits at the assets root** (R6), where a Gradle-built game's library reads it, not under
+  `assets/game` as the prebuilt player's. The payload validator finds it in either place.
+- **(j) `native_plugins list` keeps its old per-class listing as `classes`** (R25). R25's `plugins[]` (the plugin folders and the
+  "project" plugin) takes the key that listed the bridge's classes, so those moved to `classes[]`, with the same entries.
+- **(k) The per-project values are stored as `nativePlugins: {<Name>: {<VALUE>: ...}}` and the Gradle plugins as
+  `android.gradlePlugins` in `project.yaml`** (R18, R21), the camelCase of the other stored keys; `native_plugins.<Name>.<VALUE>`
+  and `android.gradle_plugins` are their `set_project_settings` keys.
+- **(l) Gradle plugin config files are the top-level `*.json` files of an `android/` folder** (R7, R22), flat or in a plugin
+  folder, copied into the exported app module. plugin.yaml has no key that declares another file.
 - **(m) The template build's engine libraries are the build's own, not a stub from S102's archive** (R8). They only hold
   the injection slots, which the repack fills; AGP packages them as they are (`keepDebugSymbols`), so any valid shared
   library serves, and the archive needs no extra file.

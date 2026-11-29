@@ -62,6 +62,7 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct EngineLibraryRequest;
 
     struct ExportConfig {
         ExportMode mode = ExportMode::SourceCode;
@@ -127,9 +128,9 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
-        // S102 R5, R12: the engine library a Compile build links ("auto", "prebuilt" or "local"),
-        // and a folder of locally built archives (--engine-libs-dir; JASPER_ENGINE_LIBS_DIR too)
-        std::string engineLibrary = "auto";
+        // S102: what a compiled build links (Auto: the project's build.engineLibrary), and where a
+        // development editor's local archives are (--engine-libs-dir; else JASPER_ENGINE_LIBS_DIR)
+        EngineLibraryMode engineLibrary = EngineLibraryMode::Auto;
         fs::path engineLibsDir;
         // S103 R12: build the project's Android template again (Rebuild Android Template, build
         // --rebuild-android-template)
@@ -201,12 +202,16 @@ namespace jasperengine::editor {
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
-        // "built <fingerprint>", the template route's), the ABIs it built, and the engine library
-        // each linked (S102 R12: "prebuilt <id>" or "local (<reason>)")
+        // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
         std::string androidTemplate;
         std::vector<std::string> androidAbis;
+        // S102 R12, R15: a compiled build's engine library: "prebuilt" or "local" ("" none compiled),
+        // the archive's id, why it is not the prebuilt one, and what an agent runs next (a block's fix)
         std::string engineLibrary;
+        std::string engineLibraryId;
+        std::vector<std::string> engineLibraryReasons;
+        std::string engineLibraryNext;
     };
 
     struct ExportProgress {
@@ -363,6 +368,8 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
+        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
         // the staging directory the build is written to, and its content root inside it
         fs::path stagingDir;
@@ -385,9 +392,14 @@ namespace jasperengine::editor {
         std::map<std::string, std::vector<fs::path>> androidLibraries;
         std::map<std::string, fs::path> androidDebugMetadata;
         std::vector<std::string> androidAbis;
+        // per ABI, its engine library archive or the shared tree (S102 R5)
+        std::vector<AndroidAbiEngineLibrary> androidEngineLibraries;
         void runAndroidCompile(const BuildMethodChoice& choice);
+        bool selectAndroidEngineLibraries();
+        void recordAndroidEngineLibraries();
         bool buildAndroidLibraries();
-        bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::string& configureOutput);
+        // false with `refusal` holding configure's lines when the archive was refused (R7)
+        bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::vector<std::string>& refusal);
         bool androidPrefabPackages(const std::string& abi, std::map<std::string, fs::path>& packageDirs);
         // the staging folder and the content at the assets root, then the fast route's repack of the
         // player template (R6) or the template route's of the project's template (R11, WS-E2)
@@ -527,8 +539,22 @@ namespace jasperengine::editor {
         // service worker, and the page's choice between the two
         bool collectWebThreadsArtifacts();
 
-        // the build tree configureBuild and runBuild work in ("build", or "build-threads")
+        // the build tree configureBuild and runBuild work in ("build", or "build-threads"), with
+        // "-prebuilt" when it links a prebuilt engine library: the engine's own objects stay in the other
         std::string buildDirName = "build";
+        fs::path buildTreeDir() const { return config.targetDir / (buildDirName + (prebuiltEngine ? "-prebuilt" : "")); }
+        // S102: a compiled build's engine library (selectEngineLibrary): linked from prebuiltEngineDir,
+        // with its variant's modules (kept by a fallback: the tree was generated with them); a configure
+        // that refuses its fingerprint falls back (R7)
+        bool prebuiltEngine = false;
+        fs::path prebuiltEngineDir;
+        std::vector<std::string> prebuiltModules;
+        bool selectEngineLibrary();
+        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
+        void fallBackFromPrebuiltEngine(const std::string& reason);
+        // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
+        // Preferences chose a compiler; none before engine/cmake/JasperLinuxClang.cmake exists
+        std::vector<std::string> linuxToolchainArgs() const;
         // CMake options of that tree beyond the export's
         std::string extraCMakeArgs;
         bool collectSourceResourcePack();
@@ -770,6 +796,9 @@ namespace jasperengine::editor {
         static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
+        // S102: what a compiled build of `project` for that target would ask of the engine libraries,
+        // before its scenes are read (the modules Project Settings allow: a C++-script game's)
+        static EngineLibraryRequest engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development);
         bool exportProject(Project* project, const ExportConfig& config);
         bool generateShaders(const ExportConfig& config);
         void cancelExport();

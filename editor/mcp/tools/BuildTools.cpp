@@ -707,13 +707,12 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         result["compile_reasons"] = report.compileReasons;
         result["carried"] = report.carried;
         result["player_id"] = report.playerId;
-        // S103 R15: an Android Compile build's route, template, engine library and ABIs
+        // S103 R15: an Android Compile build's route, template and ABIs
         if (report.androidRoute != AndroidRoute::None) {
             result["android_route"] = androidRouteName(report.androidRoute);
             if (!report.androidTemplate.empty()) result["android_template"] = report.androidTemplate;
             result["android_abis"] = report.androidAbis;
         }
-        if (!report.engineLibrary.empty()) result["engine_library"] = report.engineLibrary;
         // S34: the engine modules the build ships, and the first reason of each
         result["modules"] = report.modules;
         for (const std::string& module : report.modules)
@@ -723,6 +722,12 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
+    }
+    // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
+    if (!r.result.engineLibrary.empty()) {
+        result["engine_library"] = r.result.engineLibrary == "prebuilt" ? "prebuilt " + r.result.engineLibraryId : r.result.engineLibrary;
+        result["engine_library_reasons"] = r.result.engineLibraryReasons;
+        if (!r.result.engineLibraryNext.empty()) result["next"] = r.result.engineLibraryNext;
     }
     // every mode's warnings (W-..., next to the compiler's: a source export ships the same clips and
     // notices) and notes
@@ -741,7 +746,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["stripped_count"] = r.result.strippedCount;
             result["stripped_bytes"] = r.result.strippedBytes;
             if (r.result.strippedCount > 0)
-                result["next"] = "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
+                result["next"] = (result.contains("next") ? result["next"].get<std::string>() + "; " : std::string()) +
+                                 "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
                                  "player.always_include (set_project_settings)";
         }
         std::string message;

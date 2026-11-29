@@ -692,6 +692,27 @@ with measurements.
 - **(e) Android native builds move into the editor** (S103). This replaces the route through Android Studio that
   `runPlayerBuild`'s refusal gives today (`editor/ExporterPrebuilt.cpp:310-322`), for every project whose reasons S103
   handles.
-- **(f) The Linux compiler choice is one Preferences row** (R20, D9 finding 5): Preferences > External Tools > Linux
+- **(f) R6's list has five more units.** `core/player/ContentManifest.cpp` reads the player's id, and `core/net/Http.cpp`,
+  `core/audio/AudioCapture.cpp`, `core/save/SaveGameStore.cpp` and `core/script/ToolchainFingerprint.cpp` read the
+  editor version. As per-game units they keep an archive independent of the version string, which R17's override needs
+  (a pull request's editor links the last nightly's archive).
+- **(g) A player's engine objects equal a game's.** So that R1's archives repack the player objects, the player's id
+  definitions moved from the whole tree to the player's own sources and `ContentManifest.cpp`, the project's folders
+  from every target's include path to the game executable's, and the crash handler and hang watchdog switches are always
+  defined (ON when a project does not set them, as `core/Engine.cpp`'s defaults). None of this changes the code.
+- **(h) Archive layouts per platform.** The web archive holds the single-thread build in `lib/` and the pthreads one in
+  `lib-mt/`, under the player's one id, with `configurations.mt` in `enginelib-info.json`. An Android archive's id
+  carries the ABI as `arm64`, `armv7`, `x64` or `x86` (an ABI name has dashes), and `abi` names it. The iOS archive is
+  one `lib/JasperEngine.xcframework` of the merged libraries, with a fingerprint per SDK.
+- **(i) AC2's Windows check.** Every MSVC object has a `.debug$S` section, with the object's name and the compiler's
+  flags (`S_OBJNAME`, `S_COMPILE3`), with or without `/Z7`. The check refuses `.debug$T`, line tables and any other
+  symbol record in `.debug$S`, and `/GL`'s anonymous objects.
+- **(j) What R7 hashes.** Debug-information, link-time-optimisation, warning and diagnostic flags are left out: they
+  change neither code nor ABI, and the archive and a game differ there by design (a Windows archive compiles without
+  `/Z7`, a Linux archive's fat objects link with or without LTO, CI's player trees build with warnings). Of
+  `engine/CMakeLists.txt`, the options and the library section count: an export patches the rest. For MSVC and Apple
+  Clang the toolchain input is the compatibility class (R8); the archive's `compiler.txt` is the floor a game's
+  configure checks separately.
+- **(k) The Linux compiler choice is one Preferences row** (R20, D9 finding 5): Preferences > External Tools > Linux
   Compiler, "Pinned Clang toolchain" (default) or "System compiler" (`preferences.linux_compiler`, stored as
   `externalTools.linuxCompiler: system` in the editor's settings, so older settings files load unchanged).

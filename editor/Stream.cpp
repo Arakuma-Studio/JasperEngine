@@ -3203,6 +3203,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             root["export"] = exportNode;
         }
     }
+    // S102 R15: optional, written only when it is not auto
+    if (project->getEngineLibrary() != "auto") root["build"]["engineLibrary"] = project->getEngineLibrary();
 
     {
         // Player > Resolution and Presentation (non-defaults only)
@@ -4304,6 +4306,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             targets = Project::allTargetPlatforms;
         }
         project->setTargetPlatforms(targets);
+    }
+
+    if (node["build"] && node["build"].IsMap() && node["build"]["engineLibrary"] && node["build"]["engineLibrary"].IsScalar()) {
+        const std::string mode = node["build"]["engineLibrary"].as<std::string>();
+        project->setEngineLibrary(mode == "prebuilt" || mode == "local" ? mode : "auto");
     }
 
     if (node["export"] && node["export"].IsMap()) {

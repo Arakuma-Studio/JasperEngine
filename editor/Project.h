@@ -1146,6 +1146,9 @@ namespace jasperengine::editor{
         // test root as tests/ (export: includeTests, default off; release builds leave it out)
         bool includeTests = false;
         std::string buildMethod = "auto";
+        // Build Settings > Engine Library (docs/specs/S102-prebuilt-engine-library.md R11, R15): auto, prebuilt or local
+        // (build.engineLibrary, default auto)
+        std::string engineLibrary = "auto";
         bool packContent = false;
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
@@ -2314,6 +2317,8 @@ namespace jasperengine::editor{
         // Build Settings > Build Method (S30 R29): auto, prebuilt or compile; Pack Content
         const std::string& getBuildMethod() const { return buildMethod; }
         void setBuildMethod(const std::string& method) { buildMethod = method; }
+        const std::string& getEngineLibrary() const { return engineLibrary; }
+        void setEngineLibrary(const std::string& mode) { engineLibrary = mode; }
         bool isPackContent() const { return packContent; }
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }

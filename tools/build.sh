@@ -17,7 +17,10 @@
 #                                      PLAYER_ZIP=1 also writes the archives into build/players/archives/;
 #                                      PLAYER_VARIANTS="full lite3d" the release variants (default: every one of
 #                                      engine/player/variants.json; the development flavour is the full player);
-#                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's)
+#                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's);
+#                                      ENGINELIB=1 also packages each tree's engine library archive (S102 R1;
+#                                      Android one per ABI) into build/enginelibs/<id>/, its zips with PLAYER_ZIP=1
+#                                      into build/enginelibs/archives/
 #   tools/build.sh shell <target>      interactive shell in that target's image
 #   tools/build.sh exec <target> <command...>  that command in the image (e.g. exec linux tools/ci/check-presets.sh)
 #                                      (target runtime: the no-compiler image, docker/runtime.Dockerfile:
@@ -549,6 +552,11 @@ players)
     PLAYERS_OUT=build/players
     ZIP_FLAG=""
     [[ "${PLAYER_ZIP:-0}" == 1 ]] && ZIP_FLAG="--zip $PLAYERS_OUT/archives"
+    # the engine library archives (docs/specs/S102-prebuilt-engine-library.md R1) of the same trees
+    ENGINELIBS_OUT=build/enginelibs
+    ENGINELIB_ZIP=""
+    [[ "${PLAYER_ZIP:-0}" == 1 ]] && ENGINELIB_ZIP="--zip $ENGINELIBS_OUT/archives"
+    ENGINELIB="${ENGINELIB:-0}"
     for flavour in $PLAYER_FLAVOURS; do
         [[ "$flavour" =~ ^(release|development)$ ]] || { echo "PLAYER_FLAVOURS lists release and development (got $flavour)" >&2; exit 1; }
     done
@@ -572,6 +580,7 @@ players)
         BUILD_PLAYER_FLAGS=""
         [[ -n "$BUILD_JOBS" ]] && BUILD_PLAYER_FLAGS="--jobs $BUILD_JOBS"
         [[ "${KEEP_GOING:-0}" == 1 ]] && BUILD_PLAYER_FLAGS="$BUILD_PLAYER_FLAGS --keep-going"
+        [[ "$ENGINELIB" == 1 ]] && BUILD_PLAYER_FLAGS="$BUILD_PLAYER_FLAGS --enginelib $ENGINELIBS_OUT"
         run bash -euo pipefail -c "
             for flavour in $PLAYER_FLAVOURS; do
                 variants='$RELEASE_VARIANTS'; [[ \$flavour == development ]] && variants='full:'
@@ -607,6 +616,11 @@ players)
                     python3 tools/players/package_player.py --platform web --arch wasm32 --backend gles3 --flavour \$flavour \
                         --variant \$variant --build build/players-build/\$id-threadsOFF --build-mt build/players-build/\$id-threadsON \
                         --out $PLAYERS_OUT $ZIP_FLAG
+                    if [[ $ENGINELIB == 1 ]]; then
+                        python3 tools/players/package_enginelib.py --platform web --arch wasm32 --backend gles3 --flavour \$flavour \
+                            --variant \$variant --build build/players-build/\$id-threadsOFF --build-mt build/players-build/\$id-threadsON \
+                            --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                    fi
                 done
             done
         "
@@ -627,6 +641,15 @@ players)
                             tools/players/android_player.sh \$flavour \$dir \$backend \$variant
                         python3 tools/players/package_player.py --platform android --arch universal --backend \$backend --flavour \$flavour \
                             --variant \$variant --android-dir \$dir --symbols \$dir/symbols --out $PLAYERS_OUT $ZIP_FLAG
+                        # one engine library archive per ABI: each of Gradle's native trees (.cxx/<type>/<hash>/<abi>)
+                        if [[ $ENGINELIB == 1 ]]; then
+                            trees=\$(find engine/workspaces/androidstudio/app/.cxx -path '*/enginelib/fingerprint.txt' | sed 's|/enginelib/fingerprint.txt\$||' | sort)
+                            [[ -n \"\$trees\" ]] || { echo 'ENGINELIB=1: no Android tree wrote enginelib/' >&2; exit 1; }
+                            for tree in \$trees; do
+                                python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$(basename \$tree) \
+                                    --backend \$backend --flavour \$flavour --variant \$variant --build \$tree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
+                            done
+                        fi
                         # packaged: the variant's native trees (every ABI's objects with debug information, about
                         # 35 GB) only fill the disk; the next variant configures trees of its own. All five took 151
                         # GB, and the linker died of SIGBUS on a full 96 GB disk (nightly 46192772195)

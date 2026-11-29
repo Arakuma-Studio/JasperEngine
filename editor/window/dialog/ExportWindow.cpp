@@ -426,12 +426,6 @@ void ExportWindow::show() {
     }
 }
 
-bool ExportWindow::consumeExternalToolsRequest() {
-    const bool requested = m_externalToolsRequested;
-    m_externalToolsRequested = false;
-    return requested;
-}
-
 bool ExportWindow::consumePlayerSettingsRequest() {
     const bool requested = m_playerSettingsRequested;
     m_playerSettingsRequested = false;
