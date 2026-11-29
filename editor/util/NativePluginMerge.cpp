@@ -40,7 +40,7 @@ namespace {
         return text.substr(start, text.find_last_not_of(" \t\r\n") - start + 1);
     }
 
-    bool hasText(const std::string& text) {
+    bool mergeHasText(const std::string& text) {
         return text.find_first_not_of(" \t\r\n") != std::string::npos;
     }
 
@@ -49,7 +49,7 @@ namespace {
         return std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
     }
 
-    void addUnique(std::vector<std::string>& list, const std::string& value) {
+    void mergeAddUnique(std::vector<std::string>& list, const std::string& value) {
         if (std::find(list.begin(), list.end(), value) == list.end()) list.push_back(value);
     }
 
@@ -211,7 +211,7 @@ namespace {
     // ---------------------------------------------------------------- substitution
 
     // every ${NAME} the plugin declares; the others (${applicationId}) are Gradle's and the merger's
-    std::string substitute(const std::string& text, const std::map<std::string, std::string>& values) {
+    std::string substituteValues(const std::string& text, const std::map<std::string, std::string>& values) {
         if (text.find("${") == std::string::npos) return text;
         std::string out;
         size_t at = 0;
@@ -229,12 +229,12 @@ namespace {
     }
 
     void substituteList(std::vector<std::string>& list, const std::map<std::string, std::string>& values) {
-        for (std::string& item : list) item = substitute(item, values);
+        for (std::string& item : list) item = substituteValues(item, values);
     }
 
     void substitutePlist(std::map<std::string, NativePlistValue>& entries, const std::map<std::string, std::string>& values) {
         for (auto& [key, value] : entries) {
-            value.text = substitute(value.text, values);
+            value.text = substituteValues(value.text, values);
             substituteList(value.items, values);
         }
     }
@@ -243,20 +243,20 @@ namespace {
         AndroidProjectSettings& a = m.android;
         for (auto* list : {&a.gradleDependencies, &a.gradleRepositories, &a.gradlePlugins, &a.gradleProperties, &a.extraPermissions})
             substituteList(*list, values);
-        a.manifestXml = substitute(a.manifestXml, values);
-        a.manifestApplicationXml = substitute(a.manifestApplicationXml, values);
+        a.manifestXml = substituteValues(a.manifestXml, values);
+        a.manifestApplicationXml = substituteValues(a.manifestApplicationXml, values);
         for (NativeCocoaPod& pod : m.ios.cocoapods) {
-            pod.version = substitute(pod.version, values);
-            pod.source = substitute(pod.source, values);
+            pod.version = substituteValues(pod.version, values);
+            pod.source = substituteValues(pod.source, values);
         }
         for (NativeSwiftPackage& package : m.ios.swiftPackages) {
-            package.url = substitute(package.url, values);
-            package.version = substitute(package.version, values);
+            package.url = substituteValues(package.url, values);
+            package.version = substituteValues(package.version, values);
         }
         substituteList(m.ios.frameworks, values);
         substitutePlist(m.ios.plistEntries, values);
-        m.ios.plistXml = substitute(m.ios.plistXml, values);
-        m.ios.entitlementsXml = substitute(m.ios.entitlementsXml, values);
+        m.ios.plistXml = substituteValues(m.ios.plistXml, values);
+        m.ios.entitlementsXml = substituteValues(m.ios.entitlementsXml, values);
         substituteList(m.macos.frameworks, values);
         substitutePlist(m.macos.plistEntries, values);
         substituteList(m.privacy.trackingDomains, values);
@@ -286,19 +286,13 @@ namespace {
 
     // ---------------------------------------------------------------- the merge
 
-    struct Merger {
+    struct PluginMerger {
         NPM::Effective& e;
-
-        std::string join(const std::vector<std::string>& names) {
-            std::string text;
-            for (size_t i = 0; i < names.size(); i++) text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
-            return text;
-        }
 
         void item(const std::string& platform, const std::string& key, const std::string& value, const std::string& from) {
             for (NPM::Item& existing : e.items) {
                 if (existing.platform == platform && existing.key == key && existing.value == value) {
-                    addUnique(existing.from, from);
+                    mergeAddUnique(existing.from, from);
                     return;
                 }
             }
@@ -348,7 +342,7 @@ namespace {
             std::map<std::string, std::vector<std::string>> verbatim;   // text -> sources
             for (const std::string& entry : out) {
                 if (auto parsed = parse(entry)) byId.emplace(parsed->first, Versioned{parsed->second, entry, {NPM::PROJECT}, true});
-                else addUnique(verbatim[entry], NPM::PROJECT);
+                else mergeAddUnique(verbatim[entry], NPM::PROJECT);
                 item(platform, key, entry, NPM::PROJECT);
             }
             for (const auto& [plugin, entries] : plugins) {
@@ -356,7 +350,7 @@ namespace {
                     const auto parsed = parse(entry);
                     if (!parsed) {
                         if (verbatim.count(entry) == 0) out.push_back(entry);
-                        addUnique(verbatim[entry], plugin);
+                        mergeAddUnique(verbatim[entry], plugin);
                         item(platform, key, entry, plugin);
                         continue;
                     }
@@ -376,7 +370,7 @@ namespace {
                         continue;
                     }
                     if (existing.version == parsed->second) {
-                        addUnique(existing.from, plugin);
+                        mergeAddUnique(existing.from, plugin);
                         item(platform, key, existing.text, plugin);
                         continue;
                     }
@@ -524,16 +518,16 @@ namespace {
                 for (const tinyxml2::XMLNode* node = doc.RootElement()->FirstChild(); node; node = node->NextSibling()) text += printed(node) + "\n";
                 return text;
             };
-            if (hasText(out)) {
+            if (mergeHasText(out)) {
                 scan(NPM::PROJECT, out, false);
                 item("android", key, mergeTrim(out), NPM::PROJECT);
             }
             for (const auto& [plugin, xml] : fragments) {
-                if (!hasText(xml)) continue;
+                if (!mergeHasText(xml)) continue;
                 const std::string kept = scan(plugin, xml, true);
-                if (!hasText(kept)) continue;
+                if (!mergeHasText(kept)) continue;
                 item("android", key, mergeTrim(kept), plugin);
-                if (hasText(out) && out.back() != '\n') out += "\n";
+                if (mergeHasText(out) && out.back() != '\n') out += "\n";
                 out += kept;
             }
         }
@@ -560,15 +554,15 @@ namespace {
                     }
                 }
             };
-            if (hasText(out)) {
+            if (mergeHasText(out)) {
                 scan(NPM::PROJECT, out);
                 item(platforms.front(), key, mergeTrim(out), NPM::PROJECT);
             }
             for (const auto& [plugin, xml] : fragments) {
-                if (!hasText(xml)) continue;
+                if (!mergeHasText(xml)) continue;
                 scan(plugin, xml);
                 item(platforms.front(), key, mergeTrim(xml), plugin);
-                if (hasText(out) && out.back() != '\n') out += "\n";
+                if (mergeHasText(out) && out.back() != '\n') out += "\n";
                 out += xml;
             }
         }
@@ -590,10 +584,6 @@ namespace {
         const size_t colon = text.rfind(':');
         if (colon == std::string::npos) return std::make_pair(text, std::string());
         return std::make_pair(text.substr(0, colon), text.substr(colon + 1));
-    }
-
-    bool sameSource(const std::string& a, const std::string& b) {
-        return a == b;
     }
 
 }
@@ -874,7 +864,7 @@ NPM::Effective NPM::merge(const ProjectInput& project, std::vector<Plugin> plugi
         manifests.push_back({plugin.name, m});
     }
 
-    Merger merger{e};
+    PluginMerger merger{e};
     auto lists = [&](auto field) {
         std::vector<std::pair<std::string, std::vector<std::string>>> out;
         for (const auto& [name, m] : manifests) out.push_back({name, field(m)});
@@ -931,7 +921,7 @@ NPM::Effective NPM::merge(const ProjectInput& project, std::vector<Plugin> plugi
                 } else {
                     merger.conflict({"ios"}, "ios.cocoapods", it->second.from, plugin,
                                     it->second.from + " wants the pod " + podText(it->second.pod) + ", " + plugin + " wants " + podText(pod) +
-                                        ": pin one version in " + Merger::settingPlace("ios.cocoapods") + ", or remove one of the plugins");
+                                        ": pin one version in " + PluginMerger::settingPlace("ios.cocoapods") + ", or remove one of the plugins");
                 }
             }
         }
@@ -962,11 +952,11 @@ NPM::Effective NPM::merge(const ProjectInput& project, std::vector<Plugin> plugi
                 } else if (!it->second.project && existing.version != package.version) {
                     merger.conflict({"ios"}, "ios.swift_packages", it->second.from, plugin,
                                     it->second.from + " wants the Swift package " + packageText(existing) + ", " + plugin + " wants " + package.version +
-                                        ": pin one version in " + Merger::settingPlace("ios.swift_packages") + ", or remove one of the plugins");
+                                        ": pin one version in " + PluginMerger::settingPlace("ios.swift_packages") + ", or remove one of the plugins");
                     continue;
                 }
                 // the same package: every product each source links
-                for (const std::string& product : package.products) addUnique(existing.products, product);
+                for (const std::string& product : package.products) mergeAddUnique(existing.products, product);
                 merger.item("ios", "ios.swift_packages", packageText(existing), plugin);
             }
         }
@@ -1027,7 +1017,7 @@ NPM::Effective NPM::merge(const ProjectInput& project, std::vector<Plugin> plugi
 
     // a value stored for a plugin that is not there: kept, never applied
     for (const auto& [plugin, values] : project.values) {
-        const bool present = std::any_of(plugins.begin(), plugins.end(), [&](const Plugin& p) { return sameSource(p.name, plugin); });
+        const bool present = std::any_of(plugins.begin(), plugins.end(), [&](const Plugin& p) { return p.name == plugin; });
         if (!present) e.orphanValues[plugin] = values;
     }
     e.plugins = std::move(plugins);
@@ -1070,10 +1060,10 @@ std::vector<NPM::Plugin> NPM::scanPlugins(const fs::path& projectPath, std::vect
         };
         const bool apple = has("apple") || !m.privacy.empty();
         if (has("android") || !a.gradleDependencies.empty() || !a.gradleRepositories.empty() || !a.gradlePlugins.empty() ||
-            !a.gradleProperties.empty() || !a.extraPermissions.empty() || hasText(a.manifestXml) || hasText(a.manifestApplicationXml))
+            !a.gradleProperties.empty() || !a.extraPermissions.empty() || mergeHasText(a.manifestXml) || mergeHasText(a.manifestApplicationXml))
             plugin.platforms.push_back("android");
         if (apple || has("ios") || !m.ios.cocoapods.empty() || !m.ios.swiftPackages.empty() || !m.ios.frameworks.empty() ||
-            !m.ios.plistEntries.empty() || hasText(m.ios.plistXml) || hasText(m.ios.entitlementsXml))
+            !m.ios.plistEntries.empty() || mergeHasText(m.ios.plistXml) || mergeHasText(m.ios.entitlementsXml))
             plugin.platforms.push_back("ios");
         if (apple || has("macos") || !m.macos.frameworks.empty() || !m.macos.plistEntries.empty()) plugin.platforms.push_back("macos");
         if (has("web") || !m.scriptUrls.empty()) plugin.platforms.push_back("web");
@@ -1150,8 +1140,8 @@ std::vector<std::pair<std::string, std::string>> NPM::androidFingerprintInputs(c
     for (const auto& [key, list] : lists) {
         for (size_t i = 0; i < list->size(); i++) out.push_back({"settings/" + std::string(key) + "/" + index(i), (*list)[i]});
     }
-    if (hasText(a.manifestXml)) out.push_back({"settings/android.manifest_xml/0000", a.manifestXml});
-    if (hasText(a.manifestApplicationXml)) out.push_back({"settings/android.manifest_application_xml/0000", a.manifestApplicationXml});
+    if (mergeHasText(a.manifestXml)) out.push_back({"settings/android.manifest_xml/0000", a.manifestXml});
+    if (mergeHasText(a.manifestApplicationXml)) out.push_back({"settings/android.manifest_application_xml/0000", a.manifestApplicationXml});
     const fs::path nativeRoot = NativePlugins::root(projectPath);
     for (const Plugin& plugin : effective.plugins) {
         if (std::find(plugin.platforms.begin(), plugin.platforms.end(), "android") == plugin.platforms.end()) continue;

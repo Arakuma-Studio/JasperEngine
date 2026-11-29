@@ -49,6 +49,7 @@
 #include "util/UIProbe.h"
 #include "window/TargetPlatformsUi.h"
 #include "command/type/ApplePrivacySettingsCmd.h"
+#include "command/type/NativePluginValuesCmd.h"
 #include "util/NativeNeeds.h"
 #include "input/InputActions.h"
 #include "input/InputControlNames.h"
@@ -1296,6 +1297,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_gradleDependencies = nativeAndroid.gradleDependencies;
     m_gradleRepositories = nativeAndroid.gradleRepositories;
     m_gradleProperties = nativeAndroid.gradleProperties;
+    m_gradlePlugins = nativeAndroid.gradlePlugins;
     m_extraPermissions = nativeAndroid.extraPermissions;
     m_manifestXml = nativeAndroid.manifestXml;
     m_manifestApplicationXml = nativeAndroid.manifestApplicationXml;
@@ -5681,6 +5683,8 @@ namespace {
 void ProjectSettingsWindow::refreshNativeSummary() {
     // what plugins/native holds
     const NativePlugins::Scan scan = NativePlugins::scan(m_project->getProjectPath());
+    m_nativeMerge = std::make_shared<NativePluginMerge::Effective>(NativePluginMerge::compute(*m_project));
+    m_nativeValueEdits.clear();
     std::string summary;
     static const char* const labels[] = {"Android", "Apple", "iOS", "macOS", "Web", "C++"};
     const auto& platforms = NativePlugins::platformNames();
@@ -5902,6 +5906,178 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
     ImGui::PopID();
 }
 
+void ProjectSettingsWindow::setNativePluginValue(const std::string& plugin, const std::string& value, const std::string& text) {
+    NativePluginValuesCmd::Values values = m_project->getNativePluginValues();
+    if (text.empty()) {
+        auto it = values.find(plugin);
+        if (it != values.end()) {
+            it->second.erase(value);
+            if (it->second.empty()) values.erase(it);
+        }
+    } else {
+        values[plugin][value] = text;
+    }
+    if (values == m_project->getNativePluginValues()) return;
+    auto* command = new NativePluginValuesCmd(m_project, values);
+    command->setNoMerge();
+    m_project->getProjectCommandHistory()->addCommand(command);
+    refreshNativeSummary();
+}
+
+void ProjectSettingsWindow::drawNativePluginFolders() {
+    // S103 R24: the "project" plugin and each plugin folder, what it contributes and its values;
+    // the merged result each build reads, with its sources; conflicts and missing values
+    if (!m_nativeMerge) refreshNativeSummary();
+    const NativePluginMerge::Effective& merged = *m_nativeMerge;
+    const ImVec4 red(0.95f, 0.35f, 0.35f, 1.0f);
+    if (!settingsFoldout("Plugin Folders", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    if (ImGui::Button(ICON_FA_FOLDER_PLUS " New Plugin Folder...")) {
+        m_newPluginFolderOpen = true;
+        m_newPluginFolderName.clear();
+        m_newPluginFolderPlatforms = {"android", "ios"};
+        m_newPluginFolderError.clear();
+        ImGui::OpenPopup("New Plugin Folder");
+    }
+    if (ImGui::BeginPopupModal("New Plugin Folder", &m_newPluginFolderOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Creates plugins/native/<Name>/ with a commented plugin.yaml and the platform folders. Share the folder to "
+                           "share the plugin; delete it to remove everything it adds.");
+        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        inputString("Name", m_newPluginFolderName, "AdMob");
+        for (const std::string& platform : NativePlugins::platformNames()) {
+            bool on = std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end();
+            if (ImGui::Checkbox(platform.c_str(), &on)) {
+                if (on) m_newPluginFolderPlatforms.push_back(platform);
+                else m_newPluginFolderPlatforms.erase(std::remove(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform),
+                                                      m_newPluginFolderPlatforms.end());
+            }
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+        if (!m_newPluginFolderError.empty()) ImGui::TextColored(red, "%s", m_newPluginFolderError.c_str());
+        if (ImGui::Button("Create")) {
+            std::vector<NativePlugins::CreatedFile> written;
+            std::vector<std::string> platforms;
+            for (const std::string& platform : NativePlugins::platformNames()) {
+                if (std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end())
+                    platforms.push_back(platform);
+            }
+            if (NativePlugins::createFolder(m_project->getProjectPath(), trimmed(m_newPluginFolderName), platforms, written, m_newPluginFolderError)) {
+                m_newPluginFolderOpen = false;
+                refreshNativeSummary();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            m_newPluginFolderOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    for (const std::string& warning : merged.warnings) drawSectionNote(warning.c_str());
+    for (const NativePluginMerge::Conflict& conflict : merged.conflicts) ImGui::TextColored(red, ICON_FA_TRIANGLE_EXCLAMATION " %s", conflict.message.c_str());
+    for (const std::string& note : merged.notes) drawSectionNote(note.c_str());
+
+    auto contributions = [&merged](const std::string& from) {
+        std::vector<const NativePluginMerge::Item*> out;
+        for (const NativePluginMerge::Item& item : merged.items) {
+            if (std::find(item.from.begin(), item.from.end(), from) != item.from.end()) out.push_back(&item);
+        }
+        return out;
+    };
+    auto drawContributions = [&](const std::string& from) {
+        for (const NativePluginMerge::Item* item : contributions(from)) {
+            ImGui::BulletText("%s: %s", item->key.c_str(), item->value.c_str());
+        }
+    };
+
+    ImGui::PushID("##NativePluginFolders");
+    if (ImGui::TreeNodeEx("project", ImGuiTreeNodeFlags_SpanAvailWidth, "project (the settings below and the flat folders)")) {
+        const auto items = contributions(NativePluginMerge::PROJECT);
+        if (items.empty()) drawSectionNote("No project-wide native settings.");
+        drawContributions(NativePluginMerge::PROJECT);
+        ImGui::TreePop();
+    }
+    const auto& stored = m_project->getNativePluginValues();
+    for (const NativePluginMerge::Plugin& plugin : merged.plugins) {
+        ImGui::PushID(plugin.name.c_str());
+        std::string platforms;
+        for (const std::string& platform : plugin.platforms) platforms += (platforms.empty() ? "" : ", ") + platform;
+        const bool missing = std::any_of(merged.missing.begin(), merged.missing.end(), [&](const NativePluginMerge::MissingValue& m) { return m.plugin == plugin.name; });
+        const std::string title = plugin.name + (plugin.manifest.version.empty() ? "" : " " + plugin.manifest.version) +
+                                  (platforms.empty() ? "" : "  (" + platforms + ")");
+        if (!plugin.error.empty() || missing) ImGui::PushStyleColor(ImGuiCol_Text, red);
+        const bool open = ImGui::TreeNodeEx("##plugin", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen, "%s", title.c_str());
+        if (!plugin.error.empty() || missing) ImGui::PopStyleColor();
+        if (open) {
+            if (!plugin.manifest.description.empty()) drawSectionNote(plugin.manifest.description.c_str());
+            if (!plugin.error.empty()) ImGui::TextColored(red, "%s", plugin.error.c_str());
+            for (const NativePluginMerge::ValueSpec& spec : plugin.manifest.values) {
+                ImGui::PushID(spec.name.c_str());
+                auto edits = m_nativeValueEdits[plugin.name].find(spec.name);
+                if (edits == m_nativeValueEdits[plugin.name].end()) {
+                    auto p = stored.find(plugin.name);
+                    const std::string current = p != stored.end() && p->second.count(spec.name) ? p->second.at(spec.name) : std::string();
+                    edits = m_nativeValueEdits[plugin.name].emplace(spec.name, current).first;
+                }
+                const bool isMissing = spec.required && edits->second.empty() && !spec.hasDefault;
+                const std::string label = spec.name + (spec.required ? " *" : "");
+                if (isMissing) ImGui::PushStyleColor(ImGuiCol_Text, red);
+                ImGui::TextUnformatted(label.c_str());
+                if (isMissing) ImGui::PopStyleColor();
+                if (!spec.description.empty() && ImGui::BeginItemTooltip()) {
+                    ImGui::TextUnformatted(spec.description.c_str());
+                    ImGui::EndTooltip();
+                }
+                ImGui::SameLine(Theme::dpi(220.0f));
+                ImGui::SetNextItemWidth(-1.0f);
+                inputString("##value", edits->second, spec.hasDefault ? spec.defaultValue.c_str() : (spec.required ? "required" : ""));
+                // one undoable step per field edit, when the field is left
+                if (ImGui::IsItemDeactivatedAfterEdit()) setNativePluginValue(plugin.name, spec.name, trimmed(edits->second));
+                ImGui::PopID();
+            }
+            drawContributions(plugin.name);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    // the values of plugins that are gone: kept, never applied
+    for (const auto& [plugin, values] : merged.orphanValues) {
+        for (const auto& [name, value] : values) {
+            ImGui::PushID((plugin + "." + name).c_str());
+            ImGui::TextDisabled("%s.%s = %s (no plugins/native/%s: not applied)", plugin.c_str(), name.c_str(), value.c_str(), plugin.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) setNativePluginValue(plugin, name, std::string());
+            ImGui::PopID();
+        }
+    }
+    if (ImGui::TreeNodeEx("##merged", ImGuiTreeNodeFlags_SpanAvailWidth, "Merged Result (what each build reads)")) {
+        if (ImGui::BeginTable("##MergedTable", 3, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Setting");
+            ImGui::TableSetupColumn("Entry");
+            ImGui::TableSetupColumn("From");
+            ImGui::TableHeadersRow();
+            for (const NativePluginMerge::Item& item : merged.items) {
+                std::string from;
+                for (const std::string& source : item.from) from += (from.empty() ? "" : ", ") + source;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(item.key.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextWrapped("%s", item.value.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(from.c_str());
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
+    ImGui::Spacing();
+}
+
 void ProjectSettingsWindow::drawNativePluginsSettings() {
     if (beginSettingsPanel("##NativePluginsPanel")) {
         if (m_nativeSummary.empty()) refreshNativeSummary();
@@ -5924,6 +6100,7 @@ void ProjectSettingsWindow::drawNativePluginsSettings() {
         m_nativePluginDialog.show();
         if (wasOpen && !m_nativePluginDialog.isOpen()) refreshNativeSummary();
         ImGui::Spacing();
+        drawNativePluginFolders();
 
         if (settingsFoldout("Android", ImGuiTreeNodeFlags_DefaultOpen) && beginSettingsTable("##NativeAndroidTable")) {
             if (settingsui::beginRow("android.gradle_dependencies")) {
@@ -5938,6 +6115,11 @@ void ProjectSettingsWindow::drawNativePluginsSettings() {
             if (settingsui::beginRow("android.gradle_properties")) {
                 drawStringList("Gradle Properties", "##GradleProperties", m_gradleProperties, "android.enableJetifier=true",
                     "key=value lines of gradle.properties (replacing a key already there).");
+            }
+            if (settingsui::beginRow("android.gradle_plugins")) {
+                drawStringList("Gradle Plugins", "##GradlePlugins", m_gradlePlugins, "com.google.gms.google-services:4.4.2",
+                    "plugin.id:version: declared at the root, applied to the app module. Its config file (google-services.json) goes at "
+                    "the top of plugins/native/android or of a plugin folder's android/.");
             }
             if (settingsui::beginRow("android.extra_permissions")) {
                 drawStringList("Extra Permissions", "##ExtraPermissions", m_extraPermissions, "com.google.android.gms.permission.AD_ID",
@@ -6882,6 +7064,7 @@ bool ProjectSettingsWindow::applySettings() {
     android.gradleDependencies = nonEmpty(m_gradleDependencies);
     android.gradleRepositories = nonEmpty(m_gradleRepositories);
     android.gradleProperties = nonEmpty(m_gradleProperties);
+    android.gradlePlugins = nonEmpty(m_gradlePlugins);
     android.extraPermissions = nonEmpty(m_extraPermissions);
     android.manifestXml = m_manifestXml;
     android.manifestApplicationXml = m_manifestApplicationXml;

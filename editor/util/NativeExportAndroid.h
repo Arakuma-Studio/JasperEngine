@@ -14,6 +14,7 @@
 #include "Project.h"
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -56,10 +57,25 @@ namespace jasperengine::editor::NativeExportAndroid {
         bool needsToolsNamespace = false;
     };
 
+    // The drop-in plugin folders' side (S103 R22, NativePluginMerge::Effective)
+    struct PluginFolders {
+        // the folders with Android sources, resources or libraries: one Gradle library module each,
+        // np-<name>, on plugins/native/<name>/android
+        std::vector<std::string> modules;
+        // Gradle plugin config files: file name -> its android folder below plugins/native
+        // ("android", "Firebase/android"), copied into the app module
+        std::map<std::string, std::string> configFiles;
+    };
+
+    // The `plugins {}` line of a Gradle plugin setting ("com.google.gms.google-services:4.4.2" ->
+    // id 'com.google.gms.google-services' version '4.4.2' apply false); "" when it is no plugin id
+    std::string gradlePluginLine(const std::string& entry);
+
     // workspaceDir: <target>/workspaces/androidstudio; exportProjectRoot: <target>/project (with
-    // plugins/native/android copied in). Edits appGradle (the app module's build.gradle text, written
-    // by the caller); writes the other files. False with `error` on a problem the export must stop for.
+    // plugins/native copied in). settings: the effective settings (NativePluginMerge). Edits
+    // appGradle (the app module's build.gradle text, written by the caller); writes the other files.
+    // False with `error` on a problem the export must stop for.
     bool write(const fs::path& workspaceDir, const fs::path& exportProjectRoot, const AndroidProjectSettings& settings,
-               std::string& appGradle, Result& result, std::string& error);
+               std::string& appGradle, Result& result, std::string& error, const PluginFolders& plugins = PluginFolders());
 
 }
