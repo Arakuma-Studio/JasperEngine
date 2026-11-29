@@ -204,6 +204,19 @@ def main() -> int:
         local_players = root / "local" / "linux-x64-glcore-release" / "players"
         ok(runtime_of(out_h).startswith("RUNTIME") and runtime_of(out_i).startswith("RUNTIME") and builds() == n + 1
            and local_players.is_dir() and not local_players.is_symlink(), "the local cache builds once and reuses")
+
+        # the engine library a compiled game links (S102 AC8, R17): the compile-path files always compile it;
+        # the others link the run's archives strictly, or with a fallback when they are another version's
+        env_of = build_cache.engine_library_env
+        libs = {"JASPER_ENGINE_LIBS_DIR": "/archives"}
+        ok(env_of(True, libs) == env_of(True, {}) == {"JASPER_ENGINE_LIBRARY": "local"},
+           "a compile-path file compiles the engine, archives or not")
+        ok(env_of(False, libs) == {"JASPER_ENGINE_LIBRARY": "prebuilt"},
+           "another compile test links the run's archives, and fails rather than compile")
+        ok(env_of(False, {**libs, "JASPER_ENGINE_LIBS_ANY_VERSION": "1"}) == {"JASPER_ENGINE_LIBRARY": "auto"},
+           "with the last nightly's archives (R17) a fingerprint mismatch falls back to compiling")
+        ok(env_of(False, {}) == {} and env_of(False, {"JASPER_ENGINE_LIBS_DIR": ""}) == {},
+           "without archives the editor chooses")
         print(f"build cache selftest: {checks} checks passed")
         return 0
     finally:
