@@ -64,3 +64,9 @@ engine/core/media/MediaCache.cpp :: handle = std::fopen(temp.c_str(), "wb"); :: 
 
 # "Optimize for streaming": InspectorVideo hands it a temporary it publishes over the file when done
 engine/core/media/Mp4Probe.cpp :: FilePtr out(fopen(outputPath.c_str(), "wb")); :: the output is a temporary its caller publishes
+
+# a toolchain install (editor/toolchains): written into a temporary sibling folder that one rename puts in place complete
+editor/toolchains/ToolchainArchive.cpp :: std::ofstream out(target, std::ios::binary | std::ios::trunc); :: an archive entry unpacked into the install's temporary folder, renamed into place whole or removed
+editor/toolchains/ToolchainArchive.cpp :: if (fs::is_regular_file(source, ec) && fs::copy_file(source, link, fs::copy_options::overwrite_existing, ec)) return true; :: Windows without symlink rights: a link's target copied, inside the install's temporary folder
+editor/toolchains/Toolchains.cpp :: fs::copy_file(files[i], temp / "downloads" / FileUtils::pathFromUtf8(archives[i]->file), fs::copy_options::overwrite_existing, ec); :: a verified download staged in the emsdk install's temporary folder, removed before it is renamed into place
+editor/toolchains/Toolchains.cpp :: fs::copy_file(response.bodyFile, bootstrapper, fs::copy_options::overwrite_existing, ec); :: the Visual Studio bootstrapper into a private temporary folder, run once and removed

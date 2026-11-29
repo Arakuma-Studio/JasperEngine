@@ -692,3 +692,6 @@ with measurements.
 - **(e) Android native builds move into the editor** (S103). This replaces the route through Android Studio that
   `runPlayerBuild`'s refusal gives today (`editor/ExporterPrebuilt.cpp:310-322`), for every project whose reasons S103
   handles.
+- **(f) The Linux compiler choice is one Preferences row** (R20, D9 finding 5): Preferences > External Tools > Linux
+  Compiler, "Pinned Clang toolchain" (default) or "System compiler" (`preferences.linux_compiler`, stored as
+  `externalTools.linuxCompiler: system` in the editor's settings, so older settings files load unchanged).
