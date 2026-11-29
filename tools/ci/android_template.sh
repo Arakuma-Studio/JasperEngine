@@ -19,8 +19,10 @@
 # an unresolvable dependency fails naming its coordinates.
 # AC7: in release and Development, the template route's APK and AAB against a full Gradle build of the same project
 # (`build --android-full-gradle`, R8's project with the real libraries, content and per-build values), signed with
-# one key: tools/ci/android_parity.py, plus a sentinel case (an SDK manifest's tools:replace="android:label" moves
-# the label into the fingerprint, R10) that keeps parity. Results in build/android-template/. Exit 1 on a failure.
+# one key: tools/ci/android_parity.py, plus a sentinel case that keeps parity: the plugin manifest declares the game's
+# activity with android:screenOrientation="portrait" (the fixture's player.defaultOrientation, so the merge has no
+# conflict), which moves the orientation setting into the project's template (R10): the build says so and builds the
+# template again, and the next build reuses it. Results in build/android-template/. Exit 1 on a failure.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -146,6 +148,9 @@ parity() {  # label, extra arguments
         in_image "cd /src/$OUT && JASPER_ANDROID_KS_PASS=parity1 JASPER_ANDROID_KEY_PASS=parity1 dbus-run-session -- /src/$EDITOR build \
             --project project --platform android --method compile --android-full-gradle --android-format $format --out parity-$label-$format-gradle $*" \
             > "$OUT/parity-$label-$format-gradle.log" 2>&1 || { tail -n 40 "$OUT/parity-$label-$format-gradle.log"; fail "the full Gradle build ($label $format)"; }
+        # (the full Gradle build is the template route's project built whole: no template of its own)
+        grep -q '^android_route: template' "$OUT/parity-$label-$format-gradle.log" || fail "the full Gradle build ($label $format) is not the template route's"
+        if grep -q '^android_template:' "$OUT/parity-$label-$format-gradle.log"; then fail "the full Gradle build ($label $format) used a template"; fi
         a="$(ls "$OUT/parity-$label-$format"/*."$format" | head -n 1)"
         b="$(ls "$OUT/parity-$label-$format-gradle"/*."$format" | head -n 1)"
         in_image "python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
@@ -156,11 +161,23 @@ parity() {  # label, extra arguments
 }
 parity release
 parity development --development
-# the sentinel: an SDK manifest replacing the label moves it into the fingerprint (R10), and parity holds
+# the sentinel (R10): the plugin manifest declares the game's activity in portrait, the orientation the project already
+# has (a different value would be a merge conflict Gradle refuses), so the merge writes the orientation where the repack
+# would: the setting moves into this project's template, which is built again, then reused; and parity holds
+grep -Eq '^ +defaultOrientation: *"?portrait"?' "$OUT/project/project.yaml" \
+    || fail "the fixture's player.defaultOrientation is not portrait (the sentinel case needs the plugin's value)"
 sdk_manifest="$(find "$OUT/project/plugins/native/android" -name AndroidManifest.xml | head -n 1)"
 [[ -n "$sdk_manifest" ]] || fail "the fixture has no Android plugin manifest for the sentinel case"
-sed -i 's|<application|<application tools:replace="android:label" android:label="SDK label"|' "$sdk_manifest"
+if ! grep -q 'android:screenOrientation="portrait"' "$sdk_manifest"; then
+    grep -q '<application[^>]*/>' "$sdk_manifest" && sed -i 's|<application\([^>]*\)/>|<application\1></application>|' "$sdk_manifest"
+    sed -i 's|</application>|    <activity android:name="com.jaspergameengine.jasperengine.MainActivity" android:screenOrientation="portrait" />\n    </application>|' "$sdk_manifest"
+fi
+grep -q 'com.jaspergameengine.jasperengine.MainActivity" android:screenOrientation="portrait"' "$sdk_manifest" \
+    || fail "could not declare the sentinel activity in $sdk_manifest"
 build sentinel built --android-format apk
-grep -qi 'label' "$OUT/sentinel.log" || fail "the sentinel build does not say the label moved into the fingerprint (R10)"
+grep -q "moves the orientation setting into this project's Android template" "$OUT/sentinel.log" \
+    || { tail -n 30 "$OUT/sentinel.log"; fail "the sentinel build does not say the orientation moved into the template (R10)"; }
+build sentinel-again cached --android-format apk
+echo "ok: the plugin's activity orientation moved the setting into the template, which was built again, then reused"
 parity sentinel
 echo "PASS: S103 AC7"
