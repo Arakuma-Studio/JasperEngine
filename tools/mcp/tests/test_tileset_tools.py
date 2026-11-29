@@ -2,6 +2,12 @@
 the tilemaps group is hidden until enabled, a preview writes nothing and returns the report and a
 contact sheet, output writes one undo step, templates assign peering values, the coverage check
 answers PASS/WARN/FAIL, and every property and peering error is typed.
+
+edit_tile_rules (docs/specs/S104-level-design.md R122, R124, R129, R130, AC23; editor/mcp/tools/
+TileRulesTools.cpp): hidden until the group is enabled; a preview writes nothing and adds no undo
+step, and its image has the same bytes on every run; output writes one undo step; template (and its
+regeneration), rules by id, from_terrain_set, remap; check answers PASS/WARN/FAIL; deleting a used
+value needs force (in_use with counts); every error kind names its fix.
 """
 
 from __future__ import annotations
@@ -45,9 +51,11 @@ async def fails(ed: Editor, args: dict, kind: str) -> dict:
 async def test_group_hidden_until_enabled(ed: Editor):
     default = {t.name for t in await ed.tools(groups=None)}
     ed.check("edit_tileset" not in default and "import_tilemap" not in default, "tilemaps is hidden by default")
+    ed.check("edit_tile_rules" not in default, "edit_tile_rules is hidden by default (S104 AC23)")
     await ed.call("tool_groups", enable=["tilemaps"])
     listed = {t.name for t in await ed.tools(groups=None)}
     ed.check("edit_tileset" in listed and "import_tilemap" in listed, "listed once tool_groups enables tilemaps")
+    ed.check("edit_tile_rules" in listed, "edit_tile_rules is listed once tilemaps is enabled")
 
 
 async def test_preview_then_output_one_undo_step(ed: Editor):
@@ -200,3 +208,169 @@ async def test_an_image_imported_first_switches_to_the_sprite_import(ed: Editor)
     ed.check("next" not in edited or "now imports" not in edited["next"], f"no switch on a later edit: {edited.get('next')}")
     kept = await ed.call("get_texture_import_settings", path=image)
     ed.check_eq(kept["stored"].get("filter_mode"), "bilinear", f"the user's later choice stays: {kept['stored']}")
+
+
+# ---------------------------------------------------------------- edit_tile_rules (S104)
+
+RULES_TEXTURE = "assets/art/rules.png"
+RULES_TILESET = "assets/art/rules.tileset"
+RULES = "assets/art/cave.tilerules"
+
+
+def sheet_id(column: int, row: int) -> int:
+    """The rules sheet's ids: 12 tiles a row, reading order"""
+    return row * 12 + column
+
+
+async def project_steps(ed: Editor) -> int:
+    return len((await ed.call("get_undo_history", scope="project", limit=500))["entries"])
+
+
+async def rules_fails(ed: Editor, args: dict, kind: str) -> dict:
+    result = await ed.call_raw("edit_tile_rules", args, timeout=120)
+    ed.check(result.is_error, f"edit_tile_rules {args} should fail with {kind}: {result.text[:400]}")
+    errors = (result.structured or {}).get("errors") or []
+    ed.check(errors and errors[0]["kind"] == kind, f"kind {kind}: {result.text[:400]}")
+    ed.check(all(e.get("fix") for e in errors), f"every error names its fix: {errors}")
+    return errors[0]
+
+
+def rules_file(ed: Editor) -> dict:
+    return json.loads((ed.project / RULES).read_text())
+
+
+def group_of(doc: dict, layer: str, group: str) -> dict:
+    found = next(l for l in doc["layers"] if l["name"] == layer)
+    return next(g for g in found["groups"] if g["name"] == group)
+
+
+async def test_tile_rules_preview_writes_nothing_then_output_one_step(ed: Editor):
+    sheet(ed, RULES_TEXTURE, 16, 12, 11)
+    await ed.call("edit_tileset", path=RULES_TILESET, output=True, sources=[{"texture": RULES_TEXTURE, "tile_size": [16, 16], "skip_empty": False}])
+    args = {"path": RULES, "values": [{"name": "Solid", "collision": "solid"}], "layers": [{"name": "Walls", "tileset": RULES_TILESET}],
+            "template": {"name": "block_3x3", "origin": [7, 4], "value": "Solid", "group": "Ground"}}
+    target = ed.project / RULES
+    steps = await project_steps(ed)
+    first = await ed.call_raw("edit_tile_rules", args, timeout=60)
+    ed.check(not first.is_error, first.text[:400])
+    ed.check(not target.exists(), "a preview writes nothing")
+    ed.check_eq(await project_steps(ed), steps, "a preview adds no undo step")
+    ed.check(first.images, "the sample image")
+    ed.check(first.structured["created"], "the preview says it would create it")
+    ed.check_eq(first.structured["validation"]["verdict"], "PASS", f"valid: {first.structured['validation']}")
+    ed.check("output: true" in first.structured.get("next", ""), f"the preview says how to write: {first.structured.get('next')}")
+    ground = first.structured["groups"][0]
+    ed.check_eq([r["piece"] for r in ground["rules"]][-1], "full", f"the template's rules, the centre last: {ground}")
+    ed.check_eq(len(ground["rules"]), 9, "block_3x3 makes nine rules")
+    second = await ed.call_raw("edit_tile_rules", args, timeout=60)
+    ed.check_eq(second.images[0][0], first.images[0][0], "the same call gives the same image bytes (R129)")
+    ed.check_eq(second.structured["groups"], first.structured["groups"], "and the same rules, salts included")
+
+    written = await ed.call("edit_tile_rules", {**args, "output": True})
+    ed.check(target.exists(), "output writes the file")
+    ed.check_eq(await project_steps(ed), steps + 1, "output is one undo step")
+    ed.check(written.get("undo"), f"the undo step: {written.get('undo')}")
+    stored = rules_file(ed)
+    ed.check_eq(stored["values"][0]["name"], "Solid", "the value")
+    ed.check_eq(stored["values"][0]["collision"], "solid", "its collision")
+    ed.check_eq(group_of(stored, "Walls", "Ground")["template"]["name"], "block_3x3", "the template is recorded")
+    ed.check_eq(group_of(stored, "Walls", "Ground")["rules"], first.structured["groups"][0]["rules"], "the preview's rules are what was written")
+    await ed.call("undo", scope="project")
+    ed.check(not target.exists(), "one undo removes the new file")
+    await ed.call("redo", scope="project")
+    ed.check(target.exists(), "redo restores it")
+
+
+async def test_tile_rules_template_again_and_rules_by_id(ed: Editor):
+    before = group_of(rules_file(ed), "Walls", "Ground")["rules"]
+    ids = [r["id"] for r in before]
+    # a decoration rule added by layer and group, then edited by id
+    added = await ed.call("edit_tile_rules", path=RULES, output=True, groups=[{"name": "Deco", "optional": True}],
+                          rules=[{"group": "Deco", "pattern": [". . .", ". _ .", ". Solid ."], "tiles": [100, {"tile": 101, "weight": 2}], "stop": False}])
+    deco = next(g for g in added["groups"] if g["name"] == "Deco")
+    rule_id = deco["rules"][0]["id"]
+    ed.check(rule_id not in ids and deco["rules"][0].get("salt"), f"a new id and salt: {deco['rules'][0]}")
+    await ed.call("edit_tile_rules", path=RULES, output=True, rules=[{"id": rule_id, "chance": 0.5}])
+    edited = group_of(rules_file(ed), "Walls", "Deco")["rules"][0]
+    ed.check_eq((edited["id"], edited["salt"], edited["chance"]), (rule_id, deco["rules"][0]["salt"], 0.5), "an edit by id keeps the id and salt")
+    # the template applied again (from its record) keeps every rule
+    await ed.call("edit_tile_rules", path=RULES, output=True, template={"group": "Ground"})
+    again = group_of(rules_file(ed), "Walls", "Ground")["rules"]
+    ed.check_eq([(r["id"], r["salt"]) for r in again], [(r["id"], r["salt"]) for r in before], "regeneration keeps ids and salts (R29)")
+    await ed.call("edit_tile_rules", path=RULES, output=True, rules=[{"id": rule_id, "remove": True}])
+    ed.check_eq(group_of(rules_file(ed), "Walls", "Deco").get("rules", []), [], "remove by id")
+
+
+async def test_tile_rules_from_terrain_set_and_remap(ed: Editor):
+    await ed.call("edit_tileset", path=RULES_TILESET, output=True,
+                  terrain_sets=[{"name": "Land", "mode": "blob", "terrains": [{"name": "Grass", "color": "#5fa04e"}], "template": "blob_47_godot", "origin": sheet_id(0, 7)},
+                                {"name": "Dual", "mode": "dual_grid", "terrains": ["Mud"]}])
+    converted = await ed.call("edit_tile_rules", path=RULES, output=True, from_terrain_set={"set": "Land"})
+    ed.check(any(v["name"] == "Grass" for v in converted["values"]), f"the terrain's value was added: {converted['values']}")
+    land = group_of(rules_file(ed), "Walls", "Land")
+    ed.check_eq(len(land["rules"]), 47, "one rule per distinct mask")
+    tileset = json.loads((ed.project / RULES_TILESET).read_text())
+    ed.check(any(s["name"] == "Land" for s in tileset["terrain_sets"]), "the terrain set is left as it was")
+    error = await rules_fails(ed, {"path": RULES, "from_terrain_set": {"set": "Dual", "group": "DualRules", "values": {"Mud": "Grass"}}}, "invalid_peering")
+    ed.check("dual" in error["message"], f"the refusal says why: {error}")
+
+    # the block copied for Grass, four sheet rows up
+    copied = await ed.call("edit_tile_rules", path=RULES, output=True, remap={"group": "Ground", "name": "GrassEdge", "values": {"Solid": "Grass"}, "shift": [0, -4]})
+    copy = group_of(rules_file(ed), "Walls", "GrassEdge")
+    source = group_of(rules_file(ed), "Walls", "Ground")
+    ed.check_eq([r["tiles"][0] - 48 for r in source["rules"]], [r["tiles"][0] for r in copy["rules"]], "tiles moved four rows up")
+    ed.check(all("Grass" in " ".join(r["pattern"]) and "Solid" not in " ".join(r["pattern"]) for r in copy["rules"]), f"values mapped: {copy['rules'][:2]}")
+    ed.check(not {r["id"] for r in copy["rules"]} & {r["id"] for r in source["rules"]}, "copies take new ids")
+    ed.check(copied["validation"]["verdict"] in ("PASS", "WARN"), f"valid: {copied['validation']}")
+    before = (ed.project / RULES).read_bytes()
+    error = await rules_fails(ed, {"path": RULES, "output": True, "remap": {"group": "Ground", "name": "Off", "shift": [3, 0]}}, "missing_tile")
+    ed.check("rule" in error.get("field", ""), f"the field names the rule: {error}")
+    ed.check_eq((ed.project / RULES).read_bytes(), before, "a missing tile writes nothing")
+
+
+async def test_tile_rules_check_pass_warn_fail(ed: Editor):
+    ok = await ed.call("edit_tile_rules", path=RULES, check=True)
+    ed.check(ok["verdict"] in ("PASS", "WARN") and not ok["problems"], f"the asset is valid: {ok}")
+    clean = "assets/art/clean.tilerules"
+    passed = await ed.call("edit_tile_rules", path=clean, output=True, values=[{"name": "Solid"}], layers=[{"name": "Walls", "tileset": RULES_TILESET}],
+                           template={"name": "sides_16", "origin": [7, 0], "value": "Solid"})
+    ed.check_eq(passed["validation"]["verdict"], "PASS", f"a full template on a valid asset: {passed['validation']}")
+    ed.check_eq((await ed.call("edit_tile_rules", path=clean, check=True))["verdict"], "PASS", "check: PASS")
+    warn = await ed.call("edit_tile_rules", path=clean, check=True, groups=[{"name": "Empty"}])
+    ed.check_eq(warn["verdict"], "WARN", f"an empty group warns: {warn}")
+    ed.check(any(w["kind"] == "empty_group" and w["fix"] for w in warn["warnings"]), f"typed: {warn['warnings']}")
+    ed.check("Empty" not in (ed.project / clean).read_text(), "check writes nothing")
+    broken = "assets/art/broken.tilerules"
+    (ed.project / broken).write_text(json.dumps({
+        "version": 1, "values": [{"value": 1, "name": "Solid"}],
+        "layers": [{"name": "Walls", "tileset": RULES_TILESET, "groups": [{"name": "G", "rules": [{"id": 0, "salt": 1, "pattern": ["Solid"], "tiles": [9999]}]}]}],
+        "next_id": 1}))
+    failed = await ed.call("edit_tile_rules", path=broken, check=True)
+    ed.check_eq(failed["verdict"], "FAIL", f"a tile the tileset lacks: {failed}")
+    ed.check(failed["problems"][0]["kind"] == "missing_tile" and failed["problems"][0]["fix"], f"typed: {failed['problems']}")
+
+
+async def test_tile_rules_delete_in_use_needs_force(ed: Editor):
+    error = await rules_fails(ed, {"path": RULES, "output": True, "values": [{"name": "Solid", "remove": True}]}, "in_use")
+    ed.check(error["counts"]["rules"] > 0 and error["counts"]["cells"] == 0, f"the counts: {error}")
+    ed.check("force" in error["fix"], f"the fix names force: {error['fix']}")
+    steps = await project_steps(ed)
+    removed = await ed.call("edit_tile_rules", path=RULES, output=True, force=True, values=[{"name": "Solid", "remove": True}])
+    ed.check(removed.get("removed"), f"the result says what went: {removed}")
+    stored = rules_file(ed)
+    ed.check(all(v["name"] != "Solid" for v in stored["values"]), "the value is gone")
+    ed.check(not group_of(stored, "Walls", "Ground").get("rules"), "with the rules that used it")
+    ed.check_eq(await project_steps(ed), steps + 1, "one undo step")
+    await ed.call("undo", scope="project")
+    ed.check(any(v["name"] == "Solid" for v in rules_file(ed)["values"]), "undo brings it back")
+
+
+async def test_tile_rules_error_kinds(ed: Editor):
+    await rules_fails(ed, {"path": RULES, "template": {"name": "block_3x3", "origin": [7, 4], "value": "Lava"}}, "unknown_value")
+    await rules_fails(ed, {"path": RULES, "rules": [{"group": "Nope", "pattern": ["Solid"], "tiles": [1]}]}, "unknown_group")
+    await rules_fails(ed, {"path": RULES, "groups": [{"layer": "Nope", "name": "G"}]}, "unknown_rule_layer")
+    error = await rules_fails(ed, {"path": RULES, "rules": [{"group": "Ground", "pattern": ["Solid Solid"], "tiles": [1]}]}, "invalid_pattern")
+    ed.check(error.get("field", "").startswith("rules[0]"), f"the field names the argument: {error}")
+    await rules_fails(ed, {"path": RULES, "template": {"name": "block_3x3", "origin": [11, 10], "value": "Solid", "group": "Edge"}}, "missing_tile")
+    await rules_fails(ed, {"path": RULES, "rules": [{"group": "Ground", "pattern": ["Solid"], "tiles": [9999]}]}, "missing_tile")
+    await rules_fails(ed, {"path": "assets/art/cave.tileset"}, "invalid_value")
