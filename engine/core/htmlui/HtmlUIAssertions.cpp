@@ -5,6 +5,7 @@
 #include "widgets/ItemsViewElement.h"
 #include "widgets/TooltipManager.h"
 #include "HtmlUIInspectorInternal.h"
+#include "HtmlUIClock.h"
 
 #include "Scene.h"
 #include "component/UIDocumentComponent.h"
@@ -20,7 +21,10 @@
 #include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/FontEngineInterface.h>
 #include <RmlUi/Core/FontMetrics.h>
+#include <RmlUi/Core/PropertyDictionary.h>
 #include <RmlUi/Core/StringUtilities.h>
+
+#include "../../libs/rmlui/Source/Core/ElementStyle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -61,6 +65,13 @@ namespace {
         const Rml::Style::ComputedValues& computed = element->GetComputedValues();
         const Rml::Style::Overflow overflow = horizontal ? computed.overflow_x() : computed.overflow_y();
         return overflow == Rml::Style::Overflow::Auto || overflow == Rml::Style::Overflow::Scroll;
+    }
+
+    // an inline box of its parent's line: not taken out of the flow by position or float
+    bool isInlineFlow(Rml::Element* element){
+        const Rml::Style::ComputedValues& computed = element->GetComputedValues();
+        return computed.display() == Rml::Style::Display::Inline && computed.position() != Rml::Style::Position::Absolute &&
+               computed.position() != Rml::Style::Position::Fixed && computed.float_() == Rml::Style::Float::None;
     }
 
     // hidden for the checks: display: none (it or an ancestor) or visibility: hidden
@@ -449,10 +460,10 @@ namespace {
                     rows.insert(std::lround(line.y * 2.0f));
                 }
 
-                // inline text lays out in the content box of its block container
+                // inline text lays out in the content box of its block container; an absolutely positioned
+                // or floated inline element is a box of its own (CSS 2 9.7: its display computes to block)
                 Rml::Element* box = element;
-                while (box->GetComputedValues().display() == Rml::Style::Display::Inline && box->GetParentNode() &&
-                       !rmlui_dynamic_cast<Rml::ElementDocument*>(box))
+                while (isInlineFlow(box) && box->GetParentNode() && !rmlui_dynamic_cast<Rml::ElementDocument*>(box))
                     box = box->GetParentNode();
                 const InspectRect content = layoutRect(box, Rml::BoxArea::Content);
 
@@ -677,6 +688,31 @@ namespace {
         Refs refs;
     };
 
+}
+
+std::vector<std::string> HtmlUIAssertions::runningTransitions(Scene* scene, Entity entity, double* clock){
+    std::vector<std::string> running;
+    Doc doc;
+    std::string message;
+    if (!open(scene, entity, doc, message))
+        return running;
+    if (clock)
+        *clock = HtmlUIClock::now(doc.document);
+    Refs refs(doc);
+    std::vector<Rml::Element*> stack{doc.document}, children;
+    while (!stack.empty()){
+        Rml::Element* element = stack.back();
+        stack.pop_back();
+        // a transition under display: none is held until it shows again (it moves nothing now)
+        if (element->GetComputedValues().display() == Rml::Style::Display::None)
+            continue;
+        const Rml::PropertyDictionary* transitioning = element->GetStyle()->GetTransitionProperties();
+        if (transitioning && transitioning->GetNumProperties() > 0)
+            running.push_back(refs.of(element));
+        elementChildren(element, children);
+        stack.insert(stack.end(), children.rbegin(), children.rend());
+    }
+    return running;
 }
 
 AssertResult HtmlUIAssertions::run(Scene* scene, Entity entity, const AssertSpec& spec){
