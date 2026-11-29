@@ -24,6 +24,7 @@
 #include "subsystem/MeshSystem.h"
 #include "component/TerrainComponent.h"
 #include "component/TilemapComponent.h"
+#include "util/ScriptOverrideNames.h"
 
 namespace jasperengine::editor::reflect {
 
@@ -615,17 +616,17 @@ namespace {
     }
 
     // "scripts[N].enabled", "scripts[N].<property>" and "scripts[N].<property>.sceneId" of an
-    // entity reference: a FieldSet provider over each script's declared properties (R29)
+    // entity reference: a FieldSet provider over each script's declared properties (R29). The
+    // script may also be named by its class ("scripts[Enemy].speed"), as prefab overrides do
+    // (ScriptOverrideNames, S104 R47)
     PropertyData scriptExtraProperty(void* comp, const std::string& path) {
         ScriptComponent& script = *static_cast<ScriptComponent*>(comp);
-        if (path.compare(0, 8, "scripts[") != 0) return PropertyData();
-        size_t pos = 8;
-        size_t index = 0;
-        if (pos >= path.size() || path[pos] < '0' || path[pos] > '9') return PropertyData();
-        while (pos < path.size() && path[pos] >= '0' && path[pos] <= '9') index = index * 10 + static_cast<size_t>(path[pos++] - '0');
-        if (pos + 1 >= path.size() || path[pos] != ']' || path[pos + 1] != '.' || index >= script.scripts.size()) return PropertyData();
+        std::string scriptId;
+        std::string field;
+        if (!ScriptOverrideNames::split(path, scriptId, field)) return PropertyData();
+        const size_t index = ScriptOverrideNames::findScript(script.scripts, scriptId);
+        if (index >= script.scripts.size()) return PropertyData();
         ScriptEntry& entry = script.scripts[index];
-        const std::string field = path.substr(pos + 2);
         if (field == "enabled") return {PropertyType::Bool, UpdateFlags_Script_Enabled, nullptr, &entry.enabled};
         for (ScriptProperty& prop : entry.properties) {
             if (prop.name == field) return scriptProperty(prop);
