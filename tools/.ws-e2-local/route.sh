@@ -154,11 +154,12 @@ tools/build.sh exec android bash -eu -c "
     grep -m1 'moves the orientation setting' \$OUT/sentinel.log
     \$BT/aapt2 dump xmltree --file AndroidManifest.xml \$OUT/sentinel/*.apk | grep -c 'screenOrientation' | grep -qx 1 || { echo 'FAIL: not one screenOrientation'; exit 1; }
     parity sentinel
-    # AC8 / AC9 on a plain prefab-runtime: the TestAds plugin folder alone takes the template route; its dependency's and
+    # AC8 / AC9 on a plain prefab-runtime with one project-wide dependency (TestAds declares it too): the plugin folder
+    # rebuilds the template once; its dependency's and
     # its own classes in the dex, its permission and substituted meta-data in the manifest; reused; deleted, gone
     P2=\$OUT/plain
     cp -r tools/fixtures/prefab-runtime \$P2
-    printf 'android:\n  packageName: com.jasperengine.aceight\n  architectures:\n    armeabi-v7a: false\n    arm64-v8a: %s\n    x86_64: %s\nnativePlugins:\n  TestAds:\n    TEST_APP_ID: ca-app-test-8\n' \
+    printf 'android:\n  packageName: com.jasperengine.aceight\n  gradleDependencies:\n    - com.google.code.gson:gson:2.11.0\n  architectures:\n    armeabi-v7a: false\n    arm64-v8a: %s\n    x86_64: %s\nnativePlugins:\n  TestAds:\n    TEST_APP_ID: ca-app-test-8\n' \
         \$([[ \$ABI == arm64-v8a ]] && echo true || echo false) \$([[ \$ABI == x86_64 ]] && echo true || echo false) >> \$P2/project.yaml
     mkdir -p \$P2/plugins/native && cp -r tools/fixtures/native-plugin-folders/TestAds \$P2/plugins/native/
     P_SAVE=\$P; P=\$P2
@@ -177,9 +178,8 @@ tools/build.sh exec android bash -eu -c "
     build ac8-again apk
     expect ac8-again cached
     rm -rf \$P2/plugins/native/TestAds
-    build_any() { run_editor \$OUT/\$1.log --android-format apk --out \$OUT/\$1 || { tail -n 60 \$OUT/\$1.log; echo \"FAIL: \$1\"; exit 1; }; }
-    build_any ac9
-    grep -E '^android_route' \$OUT/ac9.log || true
+    build ac9 apk
+    expect ac9 built
     \$BT/aapt2 dump xmltree --file AndroidManifest.xml \$OUT/ac9/*.apk | grep -q 'AD_ID\|ca-app-test-8' && { echo 'FAIL: AC9: the deleted plugin is still in the manifest'; exit 1; }
     echo 'ok: AC8 (a plugin folder builds the template once, its items in the package) and AC9 (deleted, gone)'
     P=\$P_SAVE
