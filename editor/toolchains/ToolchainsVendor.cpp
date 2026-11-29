@@ -294,7 +294,8 @@ Probe check(const std::string& target, const std::string& xcodeVersion, const st
         p.displayName = "Command Line Tools for Xcode " + cltVersion;
         return p;
     }
-    p.foundVersion = !xcodeVersion.empty() ? xcodeVersion : cltVersion;
+    // iOS builds only with Xcode: the Command Line Tools found are not an iOS toolchain of any version
+    p.foundVersion = !xcodeVersion.empty() ? xcodeVersion : target == "ios" ? std::string() : cltVersion;
     p.status = p.foundVersion.empty() ? Status::Missing : Status::TooOld;
     const std::string found = !xcodeVersion.empty() ? " (found Xcode " + xcodeVersion + ")"
                               : !cltVersion.empty() ? " (found the Command Line Tools " + cltVersion + ")"
