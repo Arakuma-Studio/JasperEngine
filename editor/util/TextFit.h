@@ -27,6 +27,17 @@ namespace jasperengine::editor::textfit {
     // whole text in a tooltip while it is cut; returns whether it was
     bool text(const char* text, float width = 0.0f);
 
+    // the width ImGui::Button gives this label (its text before "##" and the frame padding)
+    float buttonWidth(const char* label);
+
+    // ImGui::Button(label, size), its text cut with an ellipsis where `size` is narrower than the
+    // text (the whole label in a tooltip): a label never runs out of its button
+    bool button(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f));
+
+    // the width of `count` equal buttons across what is left of the line, or 0 when one of the
+    // labels would not fit it: the caller gives each button a line of its own then
+    float equalButtonWidth(const char* const* labels, int count);
+
     // a message wrapped at the window's edge, in `color` or the disabled text colour: a long path,
     // an error or a hint stays readable in a narrow window instead of running off its side
     void wrappedColored(const ImVec4& color, const char* text);

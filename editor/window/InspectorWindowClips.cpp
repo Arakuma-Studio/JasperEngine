@@ -12,6 +12,7 @@
 // a button shows once its hook is set. Owner: T2c.
 
 #include "animation/AnimatorAssetIO.h"
+#include "util/TextFit.h"
 #include "animation/ClipReport.h"
 #include "window/BitmapFontInspector.h"
 #include "media/VideoFormats.h"
@@ -1061,7 +1062,7 @@ void editor::InspectorWindow::drawAnimationPlayerClips(ComponentType cpType, Sce
         // its own row: the Inspector is often too narrow for both buttons on one line
         propertyHeader("");
         ImGui::BeginDisabled(!stopped);
-        if (ImGui::Button("Create New Clip...##player_clip_create", ImVec2(ImGui::GetContentRegionAvail().x, 0))){
+        if (textfit::button("Create New Clip...##player_clip_create", ImVec2(ImGui::GetContentRegionAvail().x, 0))){
             hooks.createNewClip(project, sceneProject->id, entity);
         }
         ImGui::EndDisabled();

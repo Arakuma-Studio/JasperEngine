@@ -17,6 +17,7 @@
 //   undo steps.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
 
@@ -417,7 +418,7 @@ void editor::InspectorWindow::drawFogProfileRow(ComponentType cpType, SceneProje
     ImGui::BeginDisabled(!stopped);
     if (missing) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-    const bool open = ImGui::Button((std::string(ICON_FA_SMOG " ") + shown + "##fog_profile_field").c_str(), ImVec2(-FLT_MIN, 0.0f));
+    const bool open = textfit::button((std::string(ICON_FA_SMOG " ") + shown + "##fog_profile_field").c_str(), ImVec2(-FLT_MIN, 0.0f));
     ImGui::PopStyleVar();
     if (missing) ImGui::PopStyleColor();
     UIProbe::item("inspector.fogProfile.field");

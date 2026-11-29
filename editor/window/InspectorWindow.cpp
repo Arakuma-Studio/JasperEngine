@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "util/CppIdentifier.h"
+#include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
 #include "Engine.h"
@@ -3070,7 +3071,9 @@ bool editor::InspectorWindow::drawSummaryAddButton(const std::string& label, flo
         ImGui::BeginDisabled();
     }
 
-    bool clicked = ImGui::Button(label.c_str(), ImVec2(buttonWidth, 0));
+    // a narrow Inspector cuts the label to the button (whole in a tooltip) instead of the button
+    // growing past the panel
+    bool clicked = textfit::button(label.c_str(), ImVec2(std::max(buttonWidth, ImGui::GetFrameHeight()), 0));
 
     if (!enabled && disabledTooltip && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", disabledTooltip);

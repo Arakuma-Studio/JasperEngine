@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <cstring>
 #include <vector>
 
 using namespace jasperengine;
@@ -95,4 +96,33 @@ void textfit::wrappedColored(const ImVec4& color, const char* text) {
 
 void textfit::wrappedDisabled(const char* text) {
     wrappedColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), text);
+}
+
+float textfit::buttonWidth(const char* label) {
+    return ImGui::CalcTextSize(label, nullptr, true).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+}
+
+bool textfit::button(const char* label, const ImVec2& size) {
+    const float width = size.x > 0.0f ? size.x : (size.x < 0.0f ? ImGui::GetContentRegionAvail().x + size.x : 0.0f);
+    const char* hidden = std::strstr(label, "##");
+    const char* end = hidden ? hidden : label + std::strlen(label);
+    const float room = width - 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (width <= 0.0f || ImGui::CalcTextSize(label, end).x <= room) return ImGui::Button(label, size);
+    // the id stays the whole label's, whatever is shown
+    const std::string shown = line(std::string_view(label, (size_t)(end - label)), room) + "###" + label;
+    const bool pressed = ImGui::Button(shown.c_str(), size);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%.*s", (int)(end - label), label);
+    }
+    return pressed;
+}
+
+float textfit::equalButtonWidth(const char* const* labels, int count) {
+    if (count <= 0) return 0.0f;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float width = (ImGui::GetContentRegionAvail().x - spacing * (float)(count - 1)) / (float)count;
+    for (int i = 0; i < count; i++) {
+        if (buttonWidth(labels[i]) > width) return 0.0f;
+    }
+    return width;
 }
