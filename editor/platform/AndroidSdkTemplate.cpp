@@ -847,12 +847,29 @@ bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::funct
         return false;
     }
     const std::string variant = build.inputs.development ? "Debug" : "Release";
-    // the wrapper's own launcher (gradlew runs the same): Gradle 9.6.0 from GRADLE_USER_HOME/wrapper/dists, installed
-    // there by the editor (S103 R1); no daemon outlives the build
-    std::vector<std::string> args = {java.string(), "-Xmx64m", "-Xms64m", "-Dorg.gradle.appname=gradlew", "-jar",
-                                     (workspace / "gradle" / "wrapper" / "gradle-wrapper.jar").string(), "--no-daemon", "--console=plain",
-                                     "-PjasperPlayer=true", "-PjasperTemplateLibs=" + build.libsDir.string(),
-                                     "-Dorg.gradle.java.installations.auto-download=false"};
+    // Gradle 9.6.0 from GRADLE_USER_HOME/wrapper/dists, where the editor installs it (S103 R1): its own launcher once
+    // the wrapper has unpacked it (POSIX), else the wrapper's main class, as gradlew runs it (which unpacks it, checked
+    // against distributionSha256Sum). No daemon outlives the build
+    std::vector<std::string> args;
+#ifndef _WIN32
+    if (!build.inputs.tools.gradle.empty()) {
+        const std::string version = build.inputs.tools.gradle;
+        for (const auto& dist : fs::directory_iterator(build.tools.gradleUserHome / "wrapper" / "dists", ec)) {
+            if (dist.path().filename().string().rfind("gradle-" + version + "-", 0) != 0) continue;
+            for (const auto& hash : fs::directory_iterator(dist.path(), ec)) {
+                const fs::path launcher = hash.path() / ("gradle-" + version) / "bin" / "gradle";
+                if (fs::is_regular_file(launcher, ec)) args = {launcher.string()};
+            }
+        }
+        ec.clear();
+    }
+#endif
+    if (args.empty())
+        args = {java.string(), "-Xmx64m", "-Xms64m", "-Dorg.gradle.appname=gradlew", "-classpath",
+                (workspace / "gradle" / "wrapper" / "gradle-wrapper.jar").string(), "org.gradle.wrapper.GradleWrapperMain"};
+    for (const std::string& argument : {std::string("--no-daemon"), std::string("--console=plain"), std::string("-PjasperPlayer=true"),
+                                        "-PjasperTemplateLibs=" + build.libsDir.string(), std::string("-Dorg.gradle.java.installations.auto-download=false")})
+        args.push_back(argument);
     if (build.full) {
         args.push_back("-PjasperTemplateFormat=" + build.format);
         args.push_back("-PjasperTemplateContent=" + build.contentDir.string());
