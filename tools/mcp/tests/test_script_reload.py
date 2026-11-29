@@ -6,6 +6,9 @@ again. A syntax error keeps the old code running (reload_scripts kept_old with t
 get_script_status lua error); fixing it reloads. With Reload After Stopping Play the change waits
 (external_changes.deferred). A change written by another program reaches the game through the
 file watcher within the budget (save to new code <= 300 ms, from the [Script Reload] line).
+A script reloaded while no instance runs it reaches a scene loaded later in the same Play. The
+editor's Plays share one Lua state: a Play starts without the globals the last one set, and
+Stop collects the Play's Lua garbage.
 """
 
 import asyncio
@@ -46,6 +49,11 @@ function Counter:onUpdate(
     self.count = self.count + 100
 end
 return Counter
+"""
+
+LATER = """local Later = {{}}
+function Later:init() laterVersion = {v} end
+return Later
 """
 
 S: dict = {}
@@ -202,3 +210,72 @@ async def test_reload_after_stopping_play_defers(ed: Editor):
     ed.check(step < 7 * 4, f"still the old code: +1 per frame, not +7 (rose by {step})")
     await ed.call("play", action="stop")
     await ed.call("set_script_settings", changes_while_playing="reload")
+
+
+async def edit_lua(ed: Editor, code: str) -> list:
+    return (await ed.call("eval_lua", code=code, allow_edit_mode=True))["values"]
+
+
+async def test_a_scene_loaded_after_a_reload_runs_the_new_code(ed: Editor):
+    """#564: Later.lua's scene is unloaded, so no instance runs it when it is saved; loading that
+    scene again in the same Play runs the saved code, not the chunk compiled before."""
+    s = await setup(ed)
+    if "later" not in s:
+        made = await ed.call("create_scene", name="Later", type="3D", path="scenes/Later")
+        s["later"] = made["scene"]["id"]
+        ent = await ed.call("create_entity", scene=s["later"], type="empty", name="Later")
+        made = await ed.call("create_script", kind="lua", name="Later", content=LATER.format(v=1),
+                             scene=s["later"], entity=ent["entity_id"])
+        s["later_path"] = made["path"]
+        await ed.call("save_scene", scene=s["later"], path="scenes/Later.scene")
+        await ed.call("save_project")
+    await ed.call("set_script_settings", changes_while_playing="reload")
+    await ed.call("write_file", path=s["later_path"], content=LATER.format(v=1))
+    started = await ed.call("play", action="start", scene=s["later"])
+    ed.check_eq(started["state"], "playing", "play starts")
+    await ed.call("wait", frames=3)
+    ed.check_eq(await lua(ed, "return laterVersion"), 1, "Later's first code runs")
+    await lua(ed, "SceneManager.loadScene('Reload')")
+    await ed.call("wait", frames=5)
+
+    await ed.call("write_file", path=s["later_path"], content=LATER.format(v=2))
+    r = await ed.call("reload_scripts", paths=[s["later_path"]], language="lua")
+    ed.check(not [x for x in r["kept_old"] if x["path"].endswith("Later.lua")], f"Later.lua is not kept old: {r}")
+    await lua(ed, "SceneManager.loadScene('Later')")
+    await ed.call("wait", frames=5)
+    ed.check_eq(await lua(ed, "return laterVersion"), 2, "the scene loaded after the save runs the saved code")
+    await ed.call("play", action="stop")
+
+
+async def test_a_play_starts_without_the_globals_of_the_last_play(ed: Editor):
+    """#528: what a Play set, changed or removed in the globals is put back at the next Play's
+    start (it stays readable after Stop); what edit mode set is kept."""
+    s = await setup(ed)
+    await edit_lua(ed, "editKept = 'edit'; editChanged = 'edit'; playMade = nil")
+    await ed.call("play", action="start", scene=s["scene"])
+    await lua(ed, "playMade = { 1 }; editChanged = 'play'; editKept = nil")
+    await ed.call("play", action="stop")
+    ed.check_eq(await edit_lua(ed, "return playMade ~= nil, editChanged, editKept == nil"), [True, "play", True],
+                "after Stop the Play's globals are still readable")
+    await edit_lua(ed, "editLater = 'after stop'")
+
+    await ed.call("play", action="start", scene=s["scene"])
+    seen = (await ed.call("eval_lua", code="return playMade == nil, editChanged, editKept, editLater"))["values"]
+    ed.check_eq(seen, [True, "edit", "edit", "after stop"],
+                "the next Play starts without the last Play's globals, with the edit-mode ones")
+    await ed.call("play", action="stop")
+
+
+async def test_play_stop_collects_the_lua_garbage(ed: Editor):
+    """#512: Stop releases the Play's Lua garbage at once (a field of a script instance holding
+    32 MB), instead of leaving it to the collector's work during the next Play."""
+    s = await setup(ed)
+    base = (await edit_lua(ed, "collectgarbage('collect'); collectgarbage('collect'); return collectgarbage('count')"))[0]
+    await ed.call("play", action="start", scene=s["scene"])
+    await ed.call("wait", frames=3)
+    await lua(ed, "local c = script('Counter', 'Counter', 'Reload'); local t = {}; for i = 1, 2000000 do t[i] = i end; c.ballast = t")
+    grown = (await ed.call("eval_lua", code="return collectgarbage('count')"))["values"][0]
+    ed.check(grown > base + 24 * 1024, f"the ballast is on the heap: {base:.0f} -> {grown:.0f} KiB")
+    await ed.call("play", action="stop")
+    after = (await edit_lua(ed, "return collectgarbage('count')"))[0]
+    ed.check(after < base + 8 * 1024, f"Stop collected the Play's garbage: {base:.0f} KiB before Play, {after:.0f} KiB after Stop")

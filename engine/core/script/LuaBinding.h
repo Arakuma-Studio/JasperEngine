@@ -331,6 +331,12 @@ namespace jasperengine {
         static bool setLuaScriptProperty(Scene* scene, Entity entity, const std::string& className, const std::string& name,
                                          ScriptPropertyType type, const float* in, size_t index = SIZE_MAX);
         static void clearLoadedProjectModules();
+        // The editor's Plays share one Lua state. At a Play's start the globals the last Play
+        // set, changed or removed go back to what they were before it (unless edit mode changed
+        // them since) and the globals are noted; at its stop what the Play changed is recorded
+        // (it stays readable until the next start) and the Lua garbage is collected
+        static void beginPlaySession();
+        static void endPlaySession();
 
         static std::string getLuaStackErrorString(lua_State* L, int index = -1);
         // A Lua error (its traceback is in the text): category lua, no C++ backtrace

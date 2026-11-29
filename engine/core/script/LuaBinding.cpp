@@ -1585,6 +1585,145 @@ void LuaBinding::clearLoadedProjectModules() {
 }
 
 namespace {
+    // registry keys: the globals as a Play found them (a copy of _G), and what the last Play
+    // changed in them ({pre = key -> value before, play = key -> value it left (weak values),
+    // keys = key -> true when it removed the global})
+    const char* const PLAY_GLOBALS_BEFORE = "jasperengine.playGlobalsBefore";
+    const char* const PLAY_GLOBALS_LEFT = "jasperengine.playGlobalsLeft";
+}
+
+void LuaBinding::beginPlaySession() {
+    lua_State* L = luastate;
+    if (!L) return;
+    checkLuaThread();
+    const int top = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+
+    // what the last Play set, put back as it was before it, unless edit mode changed it since
+    if (lua_getfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT) == LUA_TTABLE) {
+        const int left = lua_gettop(L);
+        lua_getfield(L, left, "pre");
+        lua_getfield(L, left, "play");
+        lua_getfield(L, left, "keys");
+        const int pre = left + 1, play = left + 2, keys = left + 3;
+        lua_pushnil(L);
+        while (lua_next(L, keys) != 0) {
+            const bool removedByPlay = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_rawget(L, globals);
+            lua_pushvalue(L, -2);
+            lua_rawget(L, play);
+            // a collected play value is gone from the globals as well: changed since
+            const bool unchanged = removedByPlay ? lua_isnil(L, -2) : (!lua_isnil(L, -1) && lua_rawequal(L, -1, -2));
+            lua_pop(L, 2);
+            if (unchanged) {
+                lua_pushvalue(L, -1);
+                lua_pushvalue(L, -1);
+                lua_rawget(L, pre);
+                lua_rawset(L, globals);
+            }
+        }
+        lua_pushnil(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT);
+    }
+    lua_settop(L, globals);
+
+    lua_newtable(L);
+    lua_pushnil(L);
+    while (lua_next(L, globals) != 0) {
+        lua_pushvalue(L, -2);
+        lua_insert(L, -2);
+        lua_rawset(L, -4);
+    }
+    lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE);
+    lua_settop(L, top);
+}
+
+void LuaBinding::endPlaySession() {
+    lua_State* L = luastate;
+    if (!L) return;
+    checkLuaThread();
+    const int top = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+    if (lua_getfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE) == LUA_TTABLE) {
+        const int before = globals + 1;
+        lua_createtable(L, 0, 3);
+        const int left = lua_gettop(L);
+        lua_newtable(L);
+        const int pre = lua_gettop(L);
+        lua_newtable(L);
+        const int play = lua_gettop(L);
+        lua_createtable(L, 0, 1);
+        lua_pushstring(L, "v");
+        lua_setfield(L, -2, "__mode");
+        lua_setmetatable(L, play);
+        lua_newtable(L);
+        const int keys = lua_gettop(L);
+
+        // set or changed by the Play
+        lua_pushnil(L);
+        while (lua_next(L, globals) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, before);
+            if (!lua_rawequal(L, -1, -2)) {
+                lua_pushvalue(L, -3);
+                lua_pushboolean(L, 0);
+                lua_rawset(L, keys);
+                lua_pushvalue(L, -3);
+                lua_pushvalue(L, -3);
+                lua_rawset(L, play);
+                if (!lua_isnil(L, -1)) {
+                    lua_pushvalue(L, -3);
+                    lua_pushvalue(L, -2);
+                    lua_rawset(L, pre);
+                }
+            }
+            lua_pop(L, 2);
+        }
+        // removed by the Play
+        lua_pushnil(L);
+        while (lua_next(L, before) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, globals);
+            const bool gone = lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (gone) {
+                lua_pushvalue(L, -2);
+                lua_pushboolean(L, 1);
+                lua_rawset(L, keys);
+                lua_pushvalue(L, -2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, pre);
+            }
+            lua_pop(L, 1);
+        }
+        lua_pushvalue(L, pre);
+        lua_setfield(L, left, "pre");
+        lua_pushvalue(L, play);
+        lua_setfield(L, left, "play");
+        lua_pushvalue(L, keys);
+        lua_setfield(L, left, "keys");
+        lua_pushvalue(L, left);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT);
+        lua_pushnil(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE);
+    }
+    lua_settop(L, top);
+
+    // The Play's garbage goes now, not during the next Play's frames: an editor session's heap
+    // would otherwise carry every Play's leftovers into the collector's work (E135). Twice:
+    // what has a finalizer (every engine userdata) is only freed by the cycle after the one
+    // that finalized it.
+    const int beforeKiB = lua_gc(L, LUA_GCCOUNT, 0);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    Log::debug("Lua heap at Play stop: %d KiB, %d KiB after a full collection", beforeKiB, lua_gc(L, LUA_GCCOUNT, 0));
+}
+
+namespace {
     // registry key: the methods every script instance has
     const char* const SCRIPT_INSTANCE_BASE = "jasperengine.ScriptInstanceBase";
 
