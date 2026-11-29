@@ -47,6 +47,9 @@ namespace jasperengine::editor{
         Vector3 dropNormal = Vector3(0, 1, 0);
         bool dropAlign = false;
         Quaternion importedRootRotation;
+        bool hasDropRotation = false;
+        Quaternion dropRotation;
+        std::string rootName;   // empty: the prefab root's
 
     public:
         ImportPrefabCmd(Project* project, uint32_t sceneId, const fs::path& filepath, Entity parent = NULL_ENTITY, bool needSaveScene = true);
@@ -69,6 +72,10 @@ namespace jasperengine::editor{
         // ...and rests the instance's bottom on the surface there (normal), its up axis turned
         // onto the normal when align (Align to Surface)
         void setDropSurface(const Vector3& normal, bool align);
+        // MCP instantiate_prefab: the root's local rotation, and its name instead of the prefab
+        // root's (numbered as that one is, when a sibling where it lands has it), on every execute
+        void setDropRotation(const Quaternion& rotation) { hasDropRotation = true; dropRotation = rotation; }
+        void setRootName(const std::string& name) { rootName = name; }
         Entity getRootEntity() const;
         // the root's rotation as the prefab gives it (before a surface alignment)
         Quaternion getRootRotation() const { return importedRootRotation; }
@@ -78,7 +85,7 @@ namespace jasperengine::editor{
         const char* typeName() const override { return "ImportPrefabCmd"; }
         void collectKeepCommands(KeepContext& context) const override { context.addCreated(rootEntity); }
         size_t memoryBytes() const override {
-            return sizeof(*this) + (importedEntities.capacity() + lastSelected.capacity()) * sizeof(Entity);
+            return sizeof(*this) + rootName.capacity() + (importedEntities.capacity() + lastSelected.capacity()) * sizeof(Entity);
         }
         uint32_t getSceneId() const { return sceneId; }
     };

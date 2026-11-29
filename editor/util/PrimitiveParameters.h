@@ -21,6 +21,10 @@ namespace jasperengine::editor{
         unsigned int capsuleSlices = 36, capsuleStacks = 18;
         float torusRadius = 1.0f, torusRingRadius = 0.5f;
         unsigned int torusSides = 36, torusRings = 16;
+        // the GameObject > 3D Object kinds that have no geometry type of their own: a cylinder
+        // with a top radius of 0, and a wall
+        float coneRadius = 0.5f, coneHeight = 1.0f;
+        float quadWidth = 1.0f, quadHeight = 1.0f;
     };
 
 }

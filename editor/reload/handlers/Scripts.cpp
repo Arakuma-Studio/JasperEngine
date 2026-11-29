@@ -154,6 +154,8 @@ void reload::reloadScripts(Context& ctx, const std::vector<fs::path>& filesIn, b
                 }
             }
         }
+        // the prefab assets too: an instance made from one after this has the current fields
+        project->updatePrefabAssetScriptProperties(&cache);
         for (const fs::path& path : changed) ctx.service.recordDone("script", path, 0.0);
     }
 

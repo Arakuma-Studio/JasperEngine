@@ -1,6 +1,7 @@
 """Script properties follow the script (scripting catch-up, Doriax 3d7a91e4e): a saved Lua script
-that no longer declares a `properties` table has none in the Inspector, and a scene opened after
-its scripts changed on disk shows their current fields without being marked modified."""
+that no longer declares a `properties` table has none in the Inspector, a scene opened after
+its scripts changed on disk shows their current fields without being marked modified, and a
+prefab saved before a field was added gives its new instances that field (#582)."""
 
 import os
 from pathlib import Path
@@ -67,6 +68,22 @@ async def test_scene_open_shows_current_fields(ed: Editor):
     scenes = (await ed.call("list_scenes"))["scenes"]
     opened = next(s for s in scenes if s["name"] == "Opened")
     ed.check_eq(opened["modified"], False, "the refresh at open is not an edit")
+
+
+async def test_prefab_saved_before_a_field_gives_it(ed: Editor):
+    entity = (await ed.call("create_entity", name="Gate", type="box"))["entity_id"]
+    made = await ed.call("create_script", kind="lua", name="Gate", content=WITH_SPEED, entity=entity)
+    await ed.call("create_prefab", entity=entity, path="prefabs/Gate.prefab")
+
+    # the field added after the prefab was saved
+    touch_write(ed.project / made["path"], WITH_JUMP)
+    await ed.call("editor_status")
+    await ed.call("instantiate_prefab", prefab="prefabs/Gate.prefab", name="Gate 2", position=[3, 0, 0])
+    listed = await ed.call("list_scripts", entity="Gate 2")
+    ed.check_eq(names(listed["scripts"][0]), ["speed", "jump"], "a new instance has the script's current fields")
+    await ed.call("set_script_properties", entity="Gate 2", values={"jump": 4})
+    jump = next(p for p in (await ed.call("list_scripts", entity="Gate 2"))["scripts"][0]["properties"] if p["name"] == "jump")
+    ed.check_eq(jump["value"], 4)
 
 
 async def test_external_field_change_is_no_edit_and_play_keeps_the_file(ed: Editor):
