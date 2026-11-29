@@ -48,6 +48,10 @@ namespace jasperengine{
         // the scene clock (getSceneTime), never saved
         double sceneTime = 0.0;
         bool sceneTimePaused = false;
+        // the light effects' clock in the editor's edit mode (getLightEffectsTime), never saved
+        bool lightEffectsEditMode = false;
+        bool lightEffectsPreview = false;
+        double lightEffectsPreviewTime = 0.0;
 
         UIEventState uiEventState;
 
@@ -305,6 +309,19 @@ namespace jasperengine{
         void advanceSceneTime(double delta, bool evenWhenPaused = false);
         void setSceneTimePaused(bool paused);
         bool isSceneTimePaused() const;
+
+        // The clock of light effects and patterns (docs/specs/S104-baked-dynamic-lighting.md R4):
+        // the scene time (getSceneTime: the time scale, pauses and a pinned shader time) in a game
+        // and in Play. The editor puts a scene it edits in edit mode, where the clock is 0 unless
+        // Preview Effects (the Lighting window) is on: then it is a preview clock the editor
+        // advances (a pinned shader time replaces it). Never saved.
+        void setLightEffectsEditMode(bool editMode);
+        bool isLightEffectsEditMode() const;
+        void setLightEffectsPreview(bool preview);
+        bool isLightEffectsPreview() const;
+        // adds delta (seconds) to the preview clock while Preview Effects is on
+        void advanceLightEffectsPreview(double delta);
+        double getLightEffectsTime() const;
 
         void setSSAOEnabled(bool ssaoEnabled);
         bool isSSAOEnabled() const;

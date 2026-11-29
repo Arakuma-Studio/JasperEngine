@@ -439,6 +439,35 @@ bool Scene::isSceneTimePaused() const{
     return sceneTimePaused;
 }
 
+void Scene::setLightEffectsEditMode(bool editMode){
+    lightEffectsEditMode = editMode;
+}
+
+bool Scene::isLightEffectsEditMode() const{
+    return lightEffectsEditMode;
+}
+
+void Scene::setLightEffectsPreview(bool preview){
+    lightEffectsPreview = preview;
+}
+
+bool Scene::isLightEffectsPreview() const{
+    return lightEffectsPreview;
+}
+
+void Scene::advanceLightEffectsPreview(double delta){
+    if (lightEffectsPreview && std::isfinite(delta) && delta > 0.0)
+        lightEffectsPreviewTime += delta;
+}
+
+double Scene::getLightEffectsTime() const{
+    if (!lightEffectsEditMode)
+        return getSceneTime();
+    if (!lightEffectsPreview)
+        return 0.0;
+    return Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : lightEffectsPreviewTime;
+}
+
 void Scene::setSSAOEnabled(bool ssaoEnabled){
     if (settings.ssaoEnabled != ssaoEnabled){
         settings.ssaoEnabled = ssaoEnabled;

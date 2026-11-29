@@ -1617,6 +1617,9 @@ set(JASPERENGINE_SRCS
     core/pixelart/BitmapTextRaster.cpp
     core/pixelart/BuiltinPixelFont.cpp
     core/pixelart/FontPixelReport.cpp
+    # baked dynamic lighting (S104): light effects and light presets
+    core/lighting/LightEffects.cpp
+    core/lighting/LightPresets.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp
@@ -2653,6 +2656,16 @@ jasperengine_skip_unity_build(
 jasperengine_skip_unity_build(
     REASON "the noise kernels build with their own floating-point flags"
     SOURCES ${JASPERENGINE_NOISE_SRCS} ${JASPERENGINE_NOISE_COMPAT_SRCS})
+# the light effects (S104 R3) give the same value on every CPU only without floating-point
+# contraction: a fused multiply-add could tip a step or a threshold
+if(MSVC)
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+jasperengine_skip_unity_build(
+    REASON "the light effects: no floating-point contraction, per unit"
+    SOURCES core/lighting/LightEffects.cpp)
 
 # the mip chain and the import processing: no fused multiply-adds, so the levels (and the cook
 # cache keys built on them) are the same bytes on every CPU, like stb_image_resize2's
