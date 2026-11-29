@@ -569,6 +569,10 @@ async def test_plugin_folders(ed: Editor):
     import shutil
     native = ed.project / "plugins" / "native"
     shutil.rmtree(ed.project / "plugins", ignore_errors=True)
+    # the earlier tests' project-wide settings would be sources of the merged entries too
+    await ed.call("set_project_settings", values={"android.extra_permissions": [], "android.manifest_xml": "", "android.manifest_application_xml": "",
+                                                  "android.gradle_dependencies": [], "android.gradle_repositories": [], "android.gradle_properties": [],
+                                                  "ios.plist_entries": {}, "ios.plist_xml": "", "ios.cocoapods": [], "web.script_urls": []})
     project_yaml = ed.project / "project.yaml"
     before = project_yaml.read_text()
     shutil.copytree(REPO / "tools" / "fixtures" / "native-plugin-folders" / "TestAds", native / "TestAds")
@@ -588,10 +592,9 @@ async def test_plugin_folders(ed: Editor):
     ed.check_in("native_plugins.TestAds.TEST_APP_ID", listed["next"])
     ed.check(any("plugins/native/Notes is ignored" in w for w in listed.get("warnings", [])), f"one warning for Notes: {listed.get('warnings')}")
     out = ed.scratch.root / "export-plugin-folders"
-    r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900)
-    ed.check_eq(r["status"], "failed", f"{r}")
-    ed.check_in(missing, json.dumps(r))
-    ed.check_in("native_plugins.TestAds.TEST_APP_ID", json.dumps(r))
+    refused = await ed.check_error("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=900, contains=missing)
+    ed.check_in("set_project_settings", refused, "the error names the fix")
+    ed.check_in("native_plugins.TestAds.TEST_APP_ID", refused)
     info = await ed.call("get_build_info")
     ed.check_eq([e["error"] for e in info["native_plugin_errors"]], [missing])
 
