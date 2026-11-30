@@ -47,6 +47,8 @@ namespace jasperengine::editor {
         bool boolField(const char* label, const std::string& key, bool shown, const char* tooltip);
         bool intSlider(const char* label, const std::string& key, int shown, int low, int high, const char* tooltip);
         bool floatSlider(const char* label, const std::string& key, float shown, float low, float high, const char* format, const char* tooltip);
+        // a number typed or dragged, clamped to low..high
+        bool floatField(const char* label, const std::string& key, float shown, float low, float high, const char* format, const char* tooltip);
     };
 
     class ImporterPrompt {

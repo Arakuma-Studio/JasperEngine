@@ -182,6 +182,25 @@ static bool PrepareSingleTransform(Transform& transform, Element& element)
 	return !must_decompose || CombineAndDecompose(transform, element);
 }
 
+// Fork (#274): a transform whose preparation reads the element (calc(), or a translation in a percentage or another
+// relative unit) stays as declared and is prepared against the element as it is at each sample. Prepared once when the
+// animation starts, a percentage kept the box of that moment: 0 px before the element's first layout, stale on resize.
+static bool PreparesPerSample(const TransformPtr& transform)
+{
+	if (!transform)
+		return false;
+#ifdef RMLUI_MATH_EXPRESSIONS
+	if (transform->HasCalculations())
+		return true;
+#endif
+	for (const TransformPrimitive& primitive : transform->GetPrimitives())
+	{
+		if (TransformUtilities::PreparesFromElement(primitive))
+			return true;
+	}
+	return false;
+}
+
 enum class PrepareTransformResult { Unchanged = 0, ChangedT0 = 1, ChangedT1 = 2, ChangedT0andT1 = 3, Invalid = 4 };
 static PrepareTransformResult PrepareTransformPair(Transform& t0, Transform& t1, Element& element);
 
@@ -567,13 +586,18 @@ static Property InterpolateProperties(const Property& p0, const Property& p1, fl
 		auto& t0 = p0.value.GetReference<TransformPtr>();
 		auto& t1 = p1.value.GetReference<TransformPtr>();
 
-#ifdef RMLUI_MATH_EXPRESSIONS
-		if (t0 && t1 && (t0->HasCalculations() || t1->HasCalculations()))
+		if (t0 && t1 && (PreparesPerSample(t0) || PreparesPerSample(t1)))
 		{
 			auto resolve_transform = [&](const Transform& source) {
 				Transform result;
 				for (int i = 0; i < source.GetNumPrimitives(); i++)
+				{
+#ifdef RMLUI_MATH_EXPRESSIONS
 					result.AddPrimitive(source.HasCalculations() ? source.ResolvePrimitive(i, element) : source.GetPrimitive(i));
+#else
+					result.AddPrimitive(source.GetPrimitive(i));
+#endif
+				}
 				return result;
 			};
 
@@ -598,7 +622,6 @@ static Property InterpolateProperties(const Property& p0, const Property& p1, fl
 			}
 			return Property{TransformPtr(std::move(interpolated)), Unit::TRANSFORM};
 		}
-#endif
 
 		const auto& prim0 = t0->GetPrimitives();
 		const auto& prim1 = t1->GetPrimitives();
@@ -943,12 +966,9 @@ static bool PrepareTransforms(Vector<AnimationKey>& keys, Element& element, int 
 		if (!property.value.GetReference<TransformPtr>())
 			property.value = MakeShared<Transform>();
 
-		Transform& transform = *property.value.GetReference<TransformPtr>();
-#ifdef RMLUI_MATH_EXPRESSIONS
-		if (transform.HasCalculations())
+		if (PreparesPerSample(property.value.GetReference<TransformPtr>()))
 			continue;
-#endif
-		result &= PrepareSingleTransform(transform, element);
+		result &= PrepareSingleTransform(*property.value.GetReference<TransformPtr>(), element);
 	}
 
 	if (!result)
@@ -985,14 +1005,12 @@ static bool PrepareTransforms(Vector<AnimationKey>& keys, Element& element, int 
 		auto& t0 = prop0.value.GetReference<TransformPtr>();
 		auto& t1 = prop1.value.GetReference<TransformPtr>();
 
-#ifdef RMLUI_MATH_EXPRESSIONS
-		if ((t0 && t0->HasCalculations()) || (t1 && t1->HasCalculations()))
+		if (PreparesPerSample(t0) || PreparesPerSample(t1))
 		{
 			dirty_list[i] = false;
 			++i;
 			continue;
 		}
-#endif
 
 		auto prepare_result = PrepareTransformPair(*t0, *t1, element);
 

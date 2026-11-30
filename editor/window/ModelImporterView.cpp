@@ -13,6 +13,7 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "external/IconsFontAwesome6.h"
+#include "model/ModelCooker.h"
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
 #include "render/LodFade.h"
@@ -299,6 +300,15 @@ void ModelImporterView::drawPreview(){
 
 void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
     const std::string prefix = tab > 0 ? std::string("platforms.") + modelFamilyName(shownFamily()) + "." : std::string();
+    // one size for every platform: the Default tab sets it
+    if (tab == 0){
+        const bool cooked = std::all_of(assetPaths.begin(), assetPaths.end(), [](const std::string& path){ return ModelCooker::isCookableModel(path); });
+        ImGui::BeginDisabled(!cooked);
+        form.floatField("Scale Factor", "scaleFactor", r.scaleFactor, 0.0001f, 10000.0f, "%.4g",
+                        cooked ? "Scales the model when it is cooked: its meshes, node positions, skin and animated positions (0.01 turns "
+                        "centimetres into metres)." : "Applies to glTF and FBX models: an OBJ is not cooked.");
+        ImGui::EndDisabled();
+    }
     const std::vector<std::string>& optimize = modelEnumValues("optimizeMesh");
     form.comboField("Optimize Mesh", prefix + "optimizeMesh", optimize, {"Everything", "Polygon Order", "Vertex Order", "Nothing"},
                     optimizeMeshName(r.optimizeMesh), "Reorders triangles for the vertex cache and overdraw, and vertices for the "

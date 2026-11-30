@@ -9,6 +9,6 @@
 ---@field textEffect string
 ---How many times the one-shot text effects run: "infinite" or an integer (texteffectend after the last)
 ---@field textEffectIteration string
----The text effects' clock: "ui" (unscaled, default) or "game"
+---The text effects' clock: "auto" (the document's Update Mode, default), "ui" (unscaled), "game" (scaled) or "pausable" (real time that holds while the game is paused)
 ---@field textEffectTime string
 ---@field [string] string

@@ -22,7 +22,8 @@ namespace jasperengine {
 
     class AnimTimeline;
 
-    enum class AnimClock { UI, GAME };
+    // PAUSABLE: the Unscaled Time (Pausable) documents' clock (#254)
+    enum class AnimClock { UI, GAME, PAUSABLE };
     // Anime's tickModes
     enum class AnimTickMode { NONE = 0, AUTO = 1, FORCE = 2 };
 

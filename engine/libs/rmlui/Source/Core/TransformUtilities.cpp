@@ -322,6 +322,27 @@ bool TransformUtilities::PrepareForInterpolation(TransformPrimitive& p, Element&
 	return PrepareVisitor{e}.run(p);
 }
 
+bool TransformUtilities::PreparesFromElement(const TransformPrimitive& p) noexcept
+{
+	const auto relative = [](const auto& values) {
+		for (const NumericValue& value : values)
+		{
+			if (value.unit != Unit::PX && value.unit != Unit::NUMBER)
+				return true;
+		}
+		return false;
+	};
+	switch (p.type)
+	{
+	case TransformPrimitive::TRANSLATEX: return relative(p.translate_x.values);
+	case TransformPrimitive::TRANSLATEY: return relative(p.translate_y.values);
+	case TransformPrimitive::TRANSLATEZ: return relative(p.translate_z.values);
+	case TransformPrimitive::TRANSLATE2D: return relative(p.translate_2d.values);
+	case TransformPrimitive::TRANSLATE3D: return relative(p.translate_3d.values);
+	default: return false;
+	}
+}
+
 enum class GenericType { None, Scale3D, Translate3D, Rotate3D };
 
 struct GetGenericTypeVisitor {

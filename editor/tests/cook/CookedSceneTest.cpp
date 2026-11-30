@@ -1356,6 +1356,36 @@ TEST(CookedScene, MeshAssetShipsTheReferenceNotTheBuffers) {
     fs::remove_all(dir, ec);
 }
 
+// A model's bone and node mappings ship (ComponentHooks.cpp writeModel): without them a prebuilt
+// player's load rebuilt a second node hierarchy or bound no bone (#346, #343's skinned characters)
+TEST(CookedScene, ModelKeepsItsBoneAndNodeMappings) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    auto make = [&](Entity parent) {
+        const Entity entity = scene->createUserEntity();
+        scene->addComponent<Transform>(entity, {});
+        if (parent != NULL_ENTITY) scene->addEntityChild(parent, entity, false);
+        return entity;
+    };
+    const Entity root = make(NULL_ENTITY);
+    const Entity hips = make(root), spine = make(hips), body = make(root);
+    scene->addComponent<ModelComponent>(root, {});
+    ModelComponent& model = scene->getComponent<ModelComponent>(root);
+    model.nodesIdMapping = {{0, hips}, {1, spine}, {2, body}};
+    model.bonesIdMapping = {{0, hips}, {1, spine}};
+    model.bonesNameMapping = {{"mixamorig:Hips", hips}, {"mixamorig:Spine", spine}};
+    model.meshNodesMapping = {{2, body}};
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {root, hips, spine, body}, loaded, error)) << error;
+    const ModelComponent& read = loaded.scene->scene->getComponent<ModelComponent>(root);
+    EXPECT_EQ(read.nodesIdMapping, model.nodesIdMapping);
+    EXPECT_EQ(read.bonesIdMapping, model.bonesIdMapping);
+    EXPECT_EQ(read.bonesNameMapping, model.bonesNameMapping);
+    EXPECT_EQ(read.meshNodesMapping, model.meshNodesMapping);
+}
+
 TEST(CookedScene, ReadsANewerMinorAndRefusesAnotherMajor) {
     using namespace jasperengine::cook;
     DecodedScene source = emptyScene();

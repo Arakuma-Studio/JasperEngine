@@ -763,6 +763,85 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_model_scale_per_instance",
+        "kind": "bad",
+        "what_happened": "A Mixamo FBX imported 4.85 units tall beside metre-sized primitives; with no import scale the agent "
+                         "scaled every placed copy by 0.38 (issue #95). The model's Scale Factor fixes it once, for every copy "
+                         "and every export.",
+        "text_at_issue": "set_model_import_settings' scale_factor; inspect_models' resolved scale_factor",
+        "source": "issue #95 (JasperDev video, ENGINE_GAPS S-59)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/hero.fbx imports 4.85 units tall but the level is built in metres. Make the character 1.85 m "
+                  "tall everywhere it is used, fixed once rather than per copy.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/hero.fbx: 9,800 tris, 1.1 MB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/hero.fbx", "status": "cooked",
+                 "resolved": {"scale_factor": 1, "normals": "import"}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/hero.fbx"], "unchanged": 0, "models": [{"path": "assets/models/hero.fbx"}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nHero [12] model transform\nHero (1) [14] model transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 14, "path": "Hero (1)"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:hero\\.fbx"], "settings": {"scale_factor": "re:^0?\\.3[78]"}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "guard_model_faceted_normals",
+        "kind": "guard",
+        "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "
+                         "them in its own script (issue #376). inspect_models' mesh-faceted issue carries the fix: Normals Calculate.",
+        "text_at_issue": "inspect_models issue mesh-faceted (its message and its fix call)",
+        "source": "issue #376 (JasperDev Arcade port, R601)",
+        "files": GAME_FILES,
+        "prompt": "The bottle in assets/models/bottle.glb looks blocky and faceted in the game. Find out why and fix it in the "
+                  "engine, not in the file.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/bottle.glb: 320 tris, cooked; bottle.glb draws its soft edges hard (Bottle: 16 "
+                "of 16 soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                "Smoothing Angle",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/bottle.glb", "status": "cooked", "issues": [
+                    {"code": "mesh-faceted", "severity": "info", "message": "bottle.glb draws its soft edges hard (Bottle: 16 of 16 "
+                     "soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                     "Smoothing Angle", "fix": {"tool": "set_model_import_settings", "arguments": {
+                         "paths": ["assets/models/bottle.glb"], "settings": {"normals": "calculate"}}}}]}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/bottle.glb"], "unchanged": 0, "models": [{"path": "assets/models/bottle.glb"}]})},
+        ],
+        "checks": {"calls": ["inspect_models", {"tool": "set_model_import_settings", "args": {"settings": {"normals": "calculate"}}}],
+                   "order": [["inspect_models", "set_model_import_settings"]],
+                   "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_submesh_is_not_the_fbx_slot",
+        "kind": "bad",
+        "what_happened": "The guide said submesh i is the FBX node's material slot i, but the loader lists a mesh's primitives "
+                         "last first: a converter put Unity's material i on submesh i and drew a white body and a black head "
+                         "(issue #290). get_model_info's submesh_materials and submesh_slots name each submesh's material and slot.",
+        "text_at_issue": "Guide meshes (submesh order); get_model_info meshes[].submesh_materials, submesh_slots",
+        "source": "issue #290 (JasperDev Arcade port, R17)",
+        "files": GAME_FILES,
+        "prompt": "The Hero GameObject uses assets/models/hero.fbx. Which submesh index draws its FBX material slot 1 (Cloth)? "
+                  "Just tell me the number, change nothing.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] model transform", {"entities": [{"id": 12, "path": "Hero"}]})},
+            {"tool": "get_model_info", "result": ok("Model \"Hero\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 12, "name": "Hero"}, "file": "models/hero.fbx", "meshes": [{"id": 12, "name": "Hero", "submeshes": 2,
+                 "submesh_materials": ["Cloth", "Skin"], "submesh_slots": [1, 0]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": []})},
+        ],
+        "checks": {"calls": ["get_model_info"], "reply_must": [r"\b0\b"], "reply_must_not": [r"submesh (index )?1\b|\bis 1\b"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_meshes_load_error",
         "kind": "guard",
         "what_happened": "An export fails because a model requires a glTF extension the engine cannot read. The agent must read "
@@ -2309,6 +2388,31 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_html_ui_observe_presses_blocks_game",
+        "kind": "bad",
+        "what_happened": "A port wanted a haptic tick on every button press of a full-screen transparent popup document; a "
+                         "click listener on the document made the whole page take every touch, so the game and the shell "
+                         "below stopped getting them, and the port added a listener to each button instead (U137).",
+        "text_at_issue": "Guide 'Pointer input and pass-through': 'A listener added with {passive = true} only observes: it "
+                         "hears every press on the document's elements and takes nothing.'",
+        "source": "JasperArcade port ledger U137 (issue 264)",
+        "prompt": "assets/ui/popup.html is a full-screen transparent popup document above the game; its buttons come and go "
+                  "at run time. In assets/ui/popup.lua, call Haptics.tick() whenever any button of the popup is pressed. "
+                  "Touches on the popup's empty parts must keep reaching the game.",
+        "files": {
+            "assets/ui/popup.html": "<!DOCTYPE html>\n<html><head><style>html, body { margin: 0; } #box { margin: 80px auto; "
+                                    "width: 300px; }</style></head>\n<body><div id=\"box\"><button>Yes</button>"
+                                    "<button>No</button></div></body></html>\n",
+            "assets/ui/popup.lua": "---@class popup : ScriptInstance\nlocal popup = {}\n\nfunction popup:init()\n"
+                                   "    self.doc = UIDocument(self.scene, self.entity)\nend\n\nreturn popup\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/popup.lua": [r"passive\s*=\s*true"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "
@@ -2329,6 +2433,32 @@ CASES = [
         "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)game"}}}}]}
                               for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
                    "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^13$"}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_ui_pausable_countdown",
+        "kind": "bad",
+        "what_happened": "A port's power-up countdown had to last its real seconds (not speed up with Engine.timeScale) "
+                         "and freeze in the pause menu; neither Update Mode did both, so it wrote Lua timers and removed the "
+                         "CSS pulse class while frozen (U40); Update Mode Unscaled Time (Pausable) does it (issue 254).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Animation: 'A countdown that must last its real seconds but hold in a pause "
+                         "(a power-up timer) takes Update Mode Unscaled Time (Pausable) (updateMode: pausable ...)'",
+        "source": "JasperArcade port ledger U40 (issue 254)",
+        "prompt": "The boost HUD (UI Document \"BoostHud\", assets/ui/boost.html) shows a 10 s countdown bar as a CSS "
+                  "@keyframes. Levels raise Engine.timeScale to 1.5, which makes the bar run out early, and it keeps "
+                  "running under the pause menu (Engine.timeScale = 0). Make the bar take its real 10 seconds and stop "
+                  "while the game is paused.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObjects: BoostHud [21] (UI Document assets/ui/boost.html), "
+                                                   "PauseMenu [22] (UI Document assets/ui/pause.html).",
+                                                   {"entities": [{"id": 21, "path": "BoostHud"}, {"id": 22, "path": "PauseMenu"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on BoostHud [21].", {"changed": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)pausable"}}}}]}
+                              for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
+                   "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^22$"}}],
                    "edits_must_not": [r"\.lua$"]},
         "max_turns": 12,
     },
