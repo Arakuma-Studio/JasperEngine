@@ -855,6 +855,10 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     recordingGameTime = HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME);
     recordingGameFrame = 0;
     HtmlUIClock::setFixedGameTime(recordingGameTime);
+    // and the Unscaled Time (Pausable) clock (#254), by the unscaled step of each frame the game is not paused in
+    previousFixedPausableTime = HtmlUIClock::getFixedPausableTime();
+    recordingPausableTime = HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE);
+    HtmlUIClock::setFixedPausableTime(recordingPausableTime);
     animationClocksAligned = false;
     startTime = Clock::now();
     lastAdvance = startTime;
@@ -928,14 +932,18 @@ void RecorderSession::prepareFrame() {
     // game time moves by the scaled step of each recorded frame (Engine.timeScale read per frame)
     if (index > recordingGameFrame) {
         recordingGameTime += (double)(index - recordingGameFrame) * Engine::getTimeScale() / current.frameRate;
+        if (Engine::getTimeScale() > 0.0f)
+            recordingPausableTime += (double)(index - recordingGameFrame) / current.frameRate;
         recordingGameFrame = index;
     }
     HtmlUIClock::setFixedGameTime(recordingGameTime + RECORDER_BOUNDARY_NUDGE);
+    HtmlUIClock::setFixedPausableTime(recordingPausableTime + RECORDER_BOUNDARY_NUDGE);
     if (!animationClocksAligned) {
-        // frame zero: CSS and both anime clocks at their initial values
+        // frame zero: CSS and the anime clocks at their initial values
         // anime's timers start at the frame's unnudged time, as the documents' CSS does
         AnimEngine::instance().alignClockSources(HtmlUIClock::now() - RECORDER_BOUNDARY_NUDGE,
-                                                 HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME) - RECORDER_BOUNDARY_NUDGE);
+                                                 HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME) - RECORDER_BOUNDARY_NUDGE,
+                                                 HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE) - RECORDER_BOUNDARY_NUDGE);
         animationClocksAligned = true;
     }
 }
@@ -1211,7 +1219,9 @@ void RecorderSession::restoreEngine() {
     releaseHold();
     HtmlUIClock::setFixedTime(previousFixedUiTime);
     HtmlUIClock::setFixedGameTime(previousFixedGameTime);
-    AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME));
+    HtmlUIClock::setFixedPausableTime(previousFixedPausableTime);
+    AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME),
+                                             HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
     Engine::setFixedDeltatime(previousFixedDelta);
     if (host.setGameRenderSize) host.setGameRenderSize(0, 0);
     if (audio) {

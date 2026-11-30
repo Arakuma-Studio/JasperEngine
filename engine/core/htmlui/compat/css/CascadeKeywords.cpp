@@ -121,6 +121,9 @@ std::vector<std::string> CascadeKeywords::outputProperties(const std::string& cs
             cssProperty == "text-wrap-mode" || cssProperty == "text-decoration-line")
             return {cssProperty};
     }
+    // the fork's own translate / rotate / scale (p3-animation): a keyword on one of them leaves 'transform' alone
+    if (fork.has(ForkFeature::IndividualTransforms) && (cssProperty == "translate" || cssProperty == "rotate" || cssProperty == "scale"))
+        return {cssProperty};
     // the fork's borders and outlines (phase 3, p3-paint)
     if (fork.has(ForkFeature::Outline) && cssProperty.compare(0, 7, "outline") == 0)
         return cssProperty == "outline" ? std::vector<std::string>{"outline-width", "outline-style", "outline-color"}

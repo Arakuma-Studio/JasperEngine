@@ -11503,6 +11503,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     // the edit-time scene plays in place: its Particle Systems start as loaded
                     // ones (the Scene view's preview stopped or played some), before any script
                     scene->getSystem<ParticleSubsystem>()->resetForPlay();
+                    // and its UI Documents start as loaded ones: a one-shot CSS animation run in edit mode plays again (#65)
+                    scene->getSystem<UIDocumentSystem>()->reloadDocumentsForPlay();
                     setRuntimeCamera(entry);
                     if (hasCppScripts) {
                         conector.init(scene);
