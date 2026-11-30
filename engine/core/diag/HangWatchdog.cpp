@@ -56,6 +56,7 @@ namespace je_hang {
         // the main thread's side: one writer each
         std::atomic<uint64_t> beats{0};
         std::atomic<const char*> phase{nullptr};
+        std::atomic<uint64_t> luaCalls{0};
         std::atomic<uint32_t> scopeDepth{0};
         ScopeSlot scopes[kMaxScopes];
         std::atomic<uint32_t> scopeSeq{0};
@@ -95,6 +96,11 @@ namespace je_hang {
         std::string stallLabel;
         bool luaLocated = false;
         bool luaInterrupted = false;
+        // the Lua call in progress as the polls saw it
+        bool inLuaCall = false;
+        uint64_t luaCall = 0;
+        uint64_t luaCallSinceNs = 0;
+        uint64_t luaCallSinceCpuNs = 0;
         jobs::ThreadOccupancy occupancy[kOccupancySlots];
     };
 
@@ -111,6 +117,10 @@ namespace je_hang {
 
     uint64_t nowNs(const Shared& s) {
         return s.config.clock ? s.config.clock() : steadyNs();
+    }
+
+    uint64_t cpuNs(const Shared& s) {
+        return s.config.cpuClock ? s.config.cpuClock() : watchdog::detail::mainThreadCpuNs();
     }
 
     bool onWatchedThread(const Shared& s) {
@@ -352,6 +362,20 @@ namespace je_hang {
             s.inStall.store(false, std::memory_order_relaxed);
             return;
         }
+        // a Lua call is timed from the first poll that saw it (a new call: a new number)
+        const char* phase = s.phase.load(std::memory_order_relaxed);
+        if (isLuaPhase(phase)) {
+            const uint64_t call = s.luaCalls.load(std::memory_order_relaxed);
+            if (!s.inLuaCall || call != s.luaCall) {
+                s.inLuaCall = true;
+                s.luaCall = call;
+                s.luaCallSinceNs = now;
+                s.luaCallSinceCpuNs = cpuNs(s);
+                s.luaInterrupted = false;
+            }
+        } else {
+            s.inLuaCall = false;
+        }
         if (beats != s.seenBeats) {
             s.seenBeats = beats;
             s.lastBeatNs.store(now, std::memory_order_relaxed);
@@ -362,7 +386,6 @@ namespace je_hang {
             }
             s.stallIndex = 0;
             s.luaLocated = false;
-            s.luaInterrupted = false;
             return;
         }
         if (!s.armed.load(std::memory_order_relaxed)) return;
@@ -372,15 +395,21 @@ namespace je_hang {
         const std::vector<ScopeView> scopes = readScopes(s);
         const uint64_t threshold = effectiveThresholdMs(s, scopes);
 
-        // runaway Lua in editor Play: interrupt once the stall passes the limit (busy or not)
-        const char* phase = s.phase.load(std::memory_order_relaxed);
+        // runaway Lua in editor Play: interrupt once the Lua call ran past the limit (busy or not)
         const uint32_t breakMs = s.breakLuaMs.load(std::memory_order_relaxed);
-        if (breakMs > 0 && isLuaPhase(phase) && !s.luaInterrupted && stalledNs / 1000000 >= breakMs && s.luaHooks.interrupt) {
-            s.luaInterrupted = true;
-            std::function<void(uint64_t)> interrupt = s.luaHooks.interrupt;
-            lock.unlock();
-            interrupt(stalledNs / 1000000);
-            lock.lock();
+        if (breakMs > 0 && s.inLuaCall && !s.luaInterrupted && s.luaHooks.interrupt) {
+            const uint64_t ranMs = now > s.luaCallSinceNs ? (now - s.luaCallSinceNs) / 1000000 : 0;
+            const uint64_t cpu = cpuNs(s);
+            const bool cpuKnown = cpu != kUnlimited && s.luaCallSinceCpuNs != kUnlimited && cpu >= s.luaCallSinceCpuNs;
+            const uint64_t ranCpuMs = cpuKnown ? (cpu - s.luaCallSinceCpuNs) / 1000000 : ranMs;
+            if (ranMs >= breakMs && ranCpuMs >= breakMs) {
+                s.luaInterrupted = true;
+                std::function<void(uint64_t, uint64_t)> interrupt = s.luaHooks.interrupt;
+                const uint64_t call = s.luaCall;
+                lock.unlock();
+                interrupt(ranMs, call);
+                lock.lock();
+            }
         }
 
         if (threshold == kUnlimited || stalledNs / 1000000 <= threshold) return;
@@ -437,11 +466,13 @@ void diag::watchdog::start(const WatchdogConfig& input) {
     s.reports.store(0, std::memory_order_relaxed);
     s.phase.store(nullptr, std::memory_order_relaxed);
     s.scopeDepth.store(0, std::memory_order_relaxed);
+    s.inLuaCall = false;
     s.seenBeats = s.beats.load(std::memory_order_relaxed);
     s.polledBeats.store(s.seenBeats, std::memory_order_relaxed);
     s.stallIndex = 0;
     s.notices.clear();
     watchdog::detail::initializeMainThreadCapture();
+    watchdog::detail::initializeMainThreadCpuClock();
     s.watched = std::this_thread::get_id();
     s.running.store(true, std::memory_order_release);
     if (config.pollMs > 0) {
@@ -472,6 +503,7 @@ void diag::watchdog::stop() {
     s.luaHooks = {};
     s.config.onReport = nullptr;
     s.config.clock = nullptr;
+    s.config.cpuClock = nullptr;
 }
 
 bool diag::watchdog::isRunning() {
@@ -548,6 +580,12 @@ uint32_t diag::watchdog::breakLuaAfterMs() {
     return je_hang::shared().breakLuaMs.load(std::memory_order_relaxed);
 }
 
+uint64_t diag::watchdog::luaCallNumber() {
+    const je_hang::Shared& s = je_hang::shared();
+    if (!je_hang::isLuaPhase(s.phase.load(std::memory_order_relaxed))) return 0;
+    return s.luaCalls.load(std::memory_order_relaxed);
+}
+
 void diag::watchdog::poll() {
     je_hang::Shared& s = je_hang::shared();
     std::unique_lock<std::mutex> lock(s.mutex);
@@ -586,6 +624,8 @@ diag::PhaseScope::PhaseScope(const char* staticLabel) {
     if (!je_hang::onWatchedThread(s)) return;
     entered = true;
     previous = s.phase.exchange(staticLabel, std::memory_order_relaxed);
+    if (je_hang::isLuaPhase(staticLabel) && !je_hang::isLuaPhase(previous))
+        s.luaCalls.store(s.luaCalls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 
 diag::PhaseScope::~PhaseScope() {

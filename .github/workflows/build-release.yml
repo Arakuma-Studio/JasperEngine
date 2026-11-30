@@ -2,7 +2,7 @@ name: Build release
 
 # The release build shared by nightly.yml (channel nightly, nightly-YYYYMMDD) and release.yml
 # (channel stable, vX.Y.Z), docs/superpowers/specs/2026-11-12-ci-design.md §12.2:
-#   1. every player runtime, one job per platform x backend (release flavour; stable: development too)
+#   1. every player runtime, one job per platform x backend (Android: x variant; release flavour; stable: development too)
 #   2. player-hashes: their SHA-256 table, only when every player job succeeded
 #   3. the editors of Linux, Windows and macOS with that table compiled in, packaged and launch-checked
 #   4. the release editor against its players: every archive installed from disk against the table,
@@ -181,14 +181,25 @@ jobs:
           lane: release-players-web
           status: ${{ job.status }}
 
+  # one job per release variant of engine/player/variants.json, in parallel (one after another on one
+  # runner: 2 h 40 min, nightly 46192772195); the stable channel's development flavour is the full
+  # player, built by the full variant's job. Each variant's ccache lives on a Namespace cache volume of
+  # its own (tools/ci/plan_lanes.py RELEASE_OWN_CACHE), committed from main only; on GitHub's runners it
+  # builds cold and saves nothing (five entries would not fit the repository's Actions-cache budget)
   players-android:
-    name: Players (Android)
+    name: Players (Android ${{ matrix.variant }})
     needs: check-inputs
-    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-players-android'] || 'ubuntu-latest' }}
-    timeout-minutes: 330
+    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)[format('release-players-android-{0}', matrix.variant)] || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, ui, core, lite3d, lite2d]
     env:
       PLAYER_PLATFORM: android
-      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_PLATFORM=android PLAYER_ZIP=1 tools/build.sh players
+      PLAYER_VARIANTS: ${{ matrix.variant }}
+      PLAYER_FLAVOURS: ${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' || 'release' }}
+      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_PLATFORM=android PLAYER_VARIANTS=${{ matrix.variant }} PLAYER_ZIP=1 tools/build.sh players
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -206,23 +217,29 @@ jobs:
           target: android
       - uses: ./.github/actions/ccache-restore
         with:
-          lane: android
-          max-size: 2G
+          lane: release-players-android-${{ matrix.variant }}
+          max-size: 5G
           toolchain: ${{ steps.image.outputs.tag }}
       - name: Build the runtimes (gles3, every ABI)
         run: >-
           tools/ci/logged.sh players-android-build "JASPERENGINE_VERSION=$JASPERENGINE_VERSION
-          PLAYER_PLATFORM=android PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_ZIP=1 tools/build.sh players"
+          PLAYER_PLATFORM=android PLAYER_VARIANTS=$PLAYER_VARIANTS PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_ZIP=1 tools/build.sh players"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: player-archives-android
+          name: player-archives-android-${{ matrix.variant }}
           path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
+      # the volume's only: trimmed to the run's working set, cut to its cap on a schedule; never an
+      # Actions-cache entry off the volume: that budget is CI's
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: release-players-android-${{ matrix.variant }}
       - uses: ./.github/actions/report
         if: always()
         with:
-          lane: release-players-android
+          lane: release-players-android-${{ matrix.variant }}
           status: ${{ job.status }}
 
   players-windows:
@@ -643,8 +660,9 @@ jobs:
           path: build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: player-archives-android
+          pattern: player-archives-android-*
           path: build/player-archives
+          merge-multiple: true
       - name: Unpack the release editor
         run: mkdir -p build/linux && tar -C build/linux -xf build/editor-linux-install.tar
       - name: Install the Android runtimes with the release editor

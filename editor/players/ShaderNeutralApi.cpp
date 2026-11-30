@@ -100,15 +100,17 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // (S74's isIKReached, setIKSoften, setIKHingeAxis, setIKTwist, setIKAimOffset reviewed: an IK
         // constraint's shape and its last solve, bones only; mesh-space-rotation's
         // setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a layer's rotation space
-        // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes)
-        {"Animator", 0x687702ccu},
+        // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes;
+        // hasState reviewed: a controller query, setTrigger's max age a parameter's lifetime)
+        {"Animator", 0x334b5f8du},
         // (S94 applyRootMotion and legacyRootDrift reviewed: where the root goes, never what it draws with;
         // mesh-space-rotation's setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a
         // layer's rotation space where its mask starts or stops, bones only)
         {"AnimationPlayer", 0x55468727u},
         {"PoseAnimator", 0x9efa391cu},
         {"AnimationEvent", 0x3191cc4eu},
-        {"AnimationState", 0xd696bd82u},
+        // (trackCount, boundTracks reviewed: read-only binding counts)
+        {"AnimationState", 0x8918b0b4u},
         {"AnimatorStateInfo", 0x6a5a657eu},
         {"SceneManager", 0x0261a82cu},
         {"PrefabManager", 0x49a7b220u},
@@ -116,7 +118,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AssetRef", 0x0fdd37b1u},
         {"EntityRegistry", 0x6e532592u},
         {"EntityManager", 0x11ab3e29u},
-        {"EntityHandle", 0x51fd7a05u},
+        // (exists reviewed: whether the GameObject and its scene are still there, nothing drawn)
+        {"EntityHandle", 0x6875ac35u},
         {"Action", 0x17f3a2a8u},
         {"Tween", 0x54f157bbu},
         {"PositionTween", 0x65f4ac81u},

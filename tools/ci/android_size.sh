@@ -43,7 +43,7 @@ project() {  # name, the ABIs it ships (comma separated; empty: the project's de
     cp -r tools/fixtures/unified-lighting "$OUT/$1"
     [[ -z "$2" ]] && return
     printf 'android:\n  architectures:\n' >> "$OUT/$1/project.yaml"
-    for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+    for abi in armeabi-v7a arm64-v8a x86_64; do
         if [[ ",$2," == *",$abi,"* ]]; then echo "    $abi: true"; else echo "    $abi: false"; fi
     done >> "$OUT/$1/project.yaml"
 }

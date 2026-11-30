@@ -201,6 +201,28 @@ async def test_capture_profile(ed: Editor):
     ed.check(ui["profiler"]["target"] != 0, "its target is the loaded capture")
 
 
+async def test_capture_profile_waits_for_slow_frames(ed: Editor):
+    """A capture takes every frame it asks for however long each one is, as a software-rendered
+    recording's are: here 4-5 s a frame (os.time busy-waits), so its two frames and six grace frames
+    outlast any budget of 30 s; only an editor that stops drawing ends a capture."""
+    scene = await red_scene(ed)
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("eval_lua", code="""
+            local function slow()
+                local t = os.time()
+                while os.time() - t < 5 do end
+                Timer.nextFrame(slow)
+            end
+            Timer.nextFrame(slow)
+            return true""")
+        r = await ed.call("capture_profile", frames=2, gpu=False, timeout=600)
+    finally:
+        await ed.call("play", action="stop")
+    ed.check_eq(r["frames"], 2, f"both slow frames were captured: {r}")
+    ed.check(r["frame_ms"]["median"] >= 4000, f"the captured frames took over 4 s each: {r['frame_ms']}")
+
+
 async def test_capture_game_view_passes(ed: Editor):
     """A capture taken while playing: view "game" (the engine's frame then) lists the Game view's
     camera passes with their times, as the real-GPU benches read them (docs/perf/gpu-campaign.md)."""

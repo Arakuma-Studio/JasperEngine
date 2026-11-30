@@ -56,6 +56,10 @@ namespace jasperengine {
         // members every instance has (enabled, isActiveAndEnabled, gameObject, getScript...)
         static int luaInstanceIndex(lua_State* L);
         static int luaInstanceNewIndex(lua_State* L);
+        // The class (module) at moduleIndex becomes the class of the instance at instanceIndex
+        // (its metatable, made when it has none). Pushes the table of the instance's engine
+        // members, which the caller fills, and returns its index.
+        static int installScriptClass(lua_State* L, int instanceIndex, int moduleIndex);
 
         // GameObject / EntityHandle script lookups (binding/ScriptClassesLua.cpp)
         static int luaGetScript(lua_State* L);
@@ -329,6 +333,12 @@ namespace jasperengine {
         static bool setLuaScriptProperty(Scene* scene, Entity entity, const std::string& className, const std::string& name,
                                          ScriptPropertyType type, const float* in, size_t index = SIZE_MAX);
         static void clearLoadedProjectModules();
+        // The editor's Plays share one Lua state. At a Play's start the globals the last Play
+        // set, changed or removed go back to what they were before it (unless edit mode changed
+        // them since) and the globals are noted; at its stop what the Play changed is recorded
+        // (it stays readable until the next start) and the Lua garbage is collected
+        static void beginPlaySession();
+        static void endPlaySession();
 
         static std::string getLuaStackErrorString(lua_State* L, int index = -1);
         // A Lua error (its traceback is in the text): category lua, no C++ backtrace
@@ -349,6 +359,15 @@ namespace jasperengine {
         static void setScriptChunk(lua_State* L, const std::string& path, int index);
         // A private preview reads a saved script again without unloading unrelated modules.
         static void invalidateScriptChunk(const std::string& path);
+        // The paths of the compiled chunks kept (a reload drops those of its file)
+        static std::vector<std::string> scriptChunkPaths();
+        // The engine member (enabled, isActiveAndEnabled, gameObject) the class at moduleIndex
+        // defines itself, which no script may; nullptr when it defines none
+        static const char* scriptClassReservedMember(lua_State* L, int moduleIndex);
+        // The live instance at instanceIndex takes the class at moduleIndex as it would at its
+        // creation (ScriptInstanceBase's methods, the members table), keeping the values of its
+        // engine members
+        static void rebindScriptClass(lua_State* L, int instanceIndex, int moduleIndex);
         // Pushes a script property's value as an instance field gets it at creation (an unset
         // prefab or asset is nil; an EntityReference is resolved in `scene` like init's pass 2)
         static void pushScriptPropertyValue(lua_State* L, Scene* scene, const ScriptProperty& property);

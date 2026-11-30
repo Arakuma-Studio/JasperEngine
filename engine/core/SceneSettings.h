@@ -93,11 +93,14 @@ namespace jasperengine{
 
     // Where the scene's screen HTML UI documents composite (Unity's Canvas Render Mode): OVERLAY
     // after post-processing, at the output resolution (Screen Space - Overlay); CAMERA in the
-    // camera pass, before post, at the render scale (Screen Space - Camera). Stored as ints:
-    // append only.
+    // camera pass, before post, at the render scale (Screen Space - Camera); OVERLAY_ABOVE_LAYERS
+    // as OVERLAY, after every scene of the frame has drawn, so over the scene layers added after
+    // it (a UI scene's on-screen controls under a pause menu), which its documents also take
+    // input before. Stored as ints: append only.
     enum class UIRenderMode {
         OVERLAY,
-        CAMERA
+        CAMERA,
+        OVERLAY_ABOVE_LAYERS
     };
 
     // Resolution of the scene-colour copy sampled by shaders requiring scenecolor.
@@ -531,6 +534,8 @@ namespace jasperengine{
 
         LightState lightState = LightState::AUTO;
         Vector3 globalIllumColor = Vector3(1.0, 1.0, 1.0);    // stored linear
+        // as set (sRGB): what is read back and saved, so a load and save keep its digits
+        Vector3 globalIllumColorSRGB = Vector3(1.0, 1.0, 1.0);
         float globalIllumIntensity = 0.1f;
         // a scene file without the key keeps COLOR (as it was drawn); the gradient's colours are
         // used as they are, as Unity's (its Intensity Multiplier is the Skybox source's), stored

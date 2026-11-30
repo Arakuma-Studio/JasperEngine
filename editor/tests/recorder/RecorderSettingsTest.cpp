@@ -206,15 +206,17 @@ TEST(RecorderSettings, TestFaults) {
     EXPECT_EQ(none.encoderKill, -1);
     EXPECT_EQ(none.pngWrite, -1);
     EXPECT_EQ(none.holdLimitMs, -1);
+    EXPECT_EQ(none.stallLimitMs, -1);
     EXPECT_EQ(none.freeBytes, -1);
     EXPECT_FALSE(none.audioHeader || none.mux || none.publish);
-    const TestFaults many = parseTestFaults("audio@5,video@7,encoder-kill@8,png@9,audio-header,mux,publish,hold-limit=1500,free=2");
+    const TestFaults many = parseTestFaults("audio@5,video@7,encoder-kill@8,png@9,audio-header,mux,publish,hold-limit=1500,stall-limit=900,free=2");
     EXPECT_EQ(many.audioWrite, 5);
     EXPECT_EQ(many.videoWrite, 7);
     EXPECT_EQ(many.encoderKill, 8);
     EXPECT_EQ(many.pngWrite, 9);
     EXPECT_TRUE(many.audioHeader && many.mux && many.publish);
     EXPECT_EQ(many.holdLimitMs, 1500);
+    EXPECT_EQ(many.stallLimitMs, 900);
     EXPECT_EQ(many.freeBytes, 2 * 1024 * 1024);
 }
 
@@ -241,6 +243,9 @@ TEST(RecorderSettings, Persist) {
     s.format = Format::Mov;
     s.captureAudio = true;
     s.movieName = "<Scene>-<Date>";
+    s.overwrite = true;
+    // editor only, as the Scene view's: never saved
+    s.shadowDebugView = 2;
     const fs::path file = settingsFile(dir.path());
     EXPECT_EQ(file, dir.path() / ".jasperengine" / "user" / "recorder.yaml");
     std::string error;
@@ -248,6 +253,8 @@ TEST(RecorderSettings, Persist) {
     Settings read;
     ASSERT_TRUE(load(file, read, error)) << error;
     EXPECT_TRUE(read == s);
+    EXPECT_TRUE(read.overwrite);
+    EXPECT_EQ(read.shadowDebugView, 0);
     // a missing file: the defaults
     Settings defaults;
     ASSERT_TRUE(load(dir.path() / "none.yaml", defaults, error));

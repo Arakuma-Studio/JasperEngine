@@ -123,8 +123,10 @@ namespace jasperengine{
 
         // runtime only (not serialised)
         bool needsLoad = true;      // the clip list changed: the next update (re)loads and rebinds
-        // the initial playing state was decided: playAutomatically applied, or a script played
-        // or stopped before the first update
+        // the initial playing state was decided: the first update applied playAutomatically (on
+        // the default clip's layer, unless a script played or stopped a state there first:
+        // AnimationPlayerRuntime::scriptLayers), or a script stopped every state or played with
+        // StopAll before it
         bool started = false;
         std::shared_ptr<anim::AnimationPlayerRuntime> runtime;
 

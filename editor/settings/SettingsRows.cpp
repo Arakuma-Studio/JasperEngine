@@ -1848,31 +1848,29 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "android.abis";
             s.type = "list";
-            s.values = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"};
-            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86, x86_64).";
+            s.values = {"armeabi-v7a", "arm64-v8a", "x86_64"};
+            s.description = "Android ABIs to build (at least one of armeabi-v7a, arm64-v8a, x86_64).";
             s.get = [](SettingsContext& ctx) {
                 const auto& a = ctx.project()->getAndroidProjectSettings();
                 Json list = Json::array();
                 if (a.abiArmeabiV7a) list.push_back("armeabi-v7a");
                 if (a.abiArm64V8a) list.push_back("arm64-v8a");
-                if (a.abiX86) list.push_back("x86");
                 if (a.abiX86_64) list.push_back("x86_64");
                 return list;
             };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 if (!value.is_array() || value.empty()) {
-                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86, x86_64";
+                    error = "must be a non-empty list of: armeabi-v7a, arm64-v8a, x86_64";
                     return false;
                 }
-                bool v7 = false, v8 = false, x86 = false, x64 = false;
+                bool v7 = false, v8 = false, x64 = false;
                 for (const Json& item : value) {
                     const std::string abi = item.is_string() ? item.get<std::string>() : "";
                     if (abi == "armeabi-v7a") v7 = true;
                     else if (abi == "arm64-v8a") v8 = true;
-                    else if (abi == "x86") x86 = true;
                     else if (abi == "x86_64") x64 = true;
                     else {
-                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86, x86_64";
+                        error = "unknown ABI " + item.dump() + "; use armeabi-v7a, arm64-v8a, x86_64";
                         return false;
                     }
                 }
@@ -1880,7 +1878,6 @@ std::vector<Setting> mcpSettingsTable() {
                     auto& a = ctx.project()->getAndroidProjectSettings();
                     a.abiArmeabiV7a = v7;
                     a.abiArm64V8a = v8;
-                    a.abiX86 = x86;
                     a.abiX86_64 = x64;
                 }
                 return true;
@@ -4647,7 +4644,9 @@ std::vector<Setting> mcpSettingsTable() {
                          [] { return AppSettings::getEmsdkPath(); }, [](const std::string& v) { AppSettings::setEmsdkPath(v); });
         for (const auto& [key, description, getter, setter] : std::initializer_list<std::tuple<const char*, const char*, bool (*)(), void (*)(bool)>>{
                  {"preferences.sound_browser_autoplay", "Sound Browser: selecting a sound plays it.", &AppSettings::getSoundBrowserAutoplay, &AppSettings::setSoundBrowserAutoplay},
-                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness}}) {
+                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness},
+                 {"preferences.textures.uncompressed_previews", "Textures: the editor's desktop cooks are uncompressed, for a software renderer (llvmpipe, CI) that decodes block formats per texel; builds still cook BC.",
+                  &AppSettings::getUncompressedTexturePreviews, &AppSettings::setUncompressedTexturePreviews}}) {
             Setting s;
             s.key = key;
             s.type = "bool";
@@ -4913,7 +4912,7 @@ const Placement placements[] = {
     {"android.min_sdk", "Player", "Android", "Min SDK", "android api level"},
     {"android.target_sdk", "Player", "Android", "Target SDK", "android api level"},
     {"android.internet_access", "Player", "Android", "Internet Access", "android internet permission network http"},
-    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86"},
+    {"android.abis", "Player", "Android", "Architectures", "android abi arm64 x86_64"},
     {"android.permissions", "Player", "Android", "Permissions", "android"},
     {"android.allow_backup", "Player", "Android", "Application Options", "android allow backup"},
     {"android.fullscreen", "Player", "Android", "Screen Options", "android fullscreen"},
@@ -5120,6 +5119,7 @@ const Placement placements[] = {
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},
     {"preferences.sound_browser_match_loudness", "General", "Sound Browser", "Match Loudness", "sound browser audition loudness lufs"},
+    {"preferences.textures.uncompressed_previews", "General", "Textures", "Uncompressed Desktop Previews", "texture cook bc7 bc1 compression software renderer llvmpipe ci uncompressed rgba8 preview"},
     {"preferences.project_hub_at_startup", "General", "", "Show Project Hub at Startup", "project hub startup launcher templates"},
     {"preferences.cjk_font_language", "General", "Editor Font", "CJK Font Language", "cjk chinese japanese korean kanji hanja han font language glyphs"},
     {"preferences.cmake_path", "External Tools", "Desktop Build", "CMake", "cmake executable"},

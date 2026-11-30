@@ -14032,6 +14032,27 @@ void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, Pi
                                                         overlayCanvasHeight);
 }
 
+void RenderSystem::drawDocumentsAboveLayers(){
+    if (!documentsAboveLayers.pending)
+        return;
+    documentsAboveLayers.pending = false;
+    Framebuffer* target = documentsAboveLayers.target;
+    if (target && !target->isCreated())
+        return;
+    documentsAboveLayersPass.setColorActions(LoadAction::LOAD, StoreAction::STORE);
+    documentsAboveLayersPass.setLabel("ui-documents-above-layers");
+    if (target)
+        documentsAboveLayersPass.startRenderPass(&target->getRender());
+    else
+        documentsAboveLayersPass.startRenderPass();
+    documentsAboveLayersPass.applyViewport(documentsAboveLayers.viewRect);
+    // as drawOverlayDocuments: the view's framebuffer is stored bottom row first on GL, the swapchain is not
+    const PipelineType pip = target ? PIP_RTT : PIP_DEFAULT;
+    scene->getSystem<UIDocumentSystem>()->drawComposite(pip, target && Engine::isOpenGL(), 1, documentsAboveLayers.canvasWidth,
+                                                        documentsAboveLayers.canvasHeight);
+    documentsAboveLayersPass.endRenderPass();
+}
+
 void RenderSystem::documentsCanvas(const CameraComponent& camera, float& width, float& height) const{
     width = 0.0f;
     height = 0.0f;
@@ -18807,14 +18828,16 @@ uint16_t RenderSystem::getScenePipelines() const{
 // update runs it for the whole scene, the late transform pass (updateLateTransforms) again for
 // what moved after it. Each piece reads the needUpdate flags the propagation left.
 
-bool RenderSystem::updateSkinBindingBones(){
+bool RenderSystem::updateSkinBindingBones(bool late){
     bool touched = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++) {
         ModelComponent& model = models->getComponentFromIndex(i);
         for (const ModelSkinBinding& binding : model.skinBindings) {
-            // an Animator wrote this skin's matrices from its pose (AnimatorSystem)
-            if (binding.animatorDriven)
+            // an Animator wrote this skin's matrices from its pose (AnimatorSystem); after it,
+            // its joints' Transforms are that pose, plus what moved them late (Unity's
+            // LateUpdate over the Animator: a procedural bone, a look-at)
+            if (binding.animatorDriven && !(late && binding.animatorWritesJoints))
                 continue;
             MeshComponent* mesh = scene->findComponent<MeshComponent>(binding.mesh);
             Transform* meshTransform = scene->findComponent<Transform>(binding.mesh);
@@ -19143,7 +19166,7 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     // follow their moved joints and lattices (the followers' moves are stamped, so the loop
     // below sees them)
     updateSpriteBatches();
-    bool boundsPending = updateSkinBindingBones();
+    bool boundsPending = updateSkinBindingBones(true);
     if (scene->getComponentArray<LatticeFollowerComponent>()->size() > 0){
         scene->getSystem<LatticeSystem>()->lateUpdate();
         // the followers it moved, with the rest, in array order
@@ -21930,7 +21953,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY;
     if (drawDocuments)
         documentsCanvas(camera, overlayCanvasWidth, overlayCanvasHeight);
-    if (drawDocuments && !overlayDocumentsPending){
+    // #571: over every scene of the frame, later layers too: composited once they have drawn
+    const bool aboveLayers = drawDocuments && !documentsSceneView && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+    documentsAboveLayers.pending = aboveLayers;
+    if (aboveLayers){
+        documentsAboveLayers.target = targetFramebuffer();
+        documentsAboveLayers.viewRect = targetViewRect();
+        documentsAboveLayers.canvasWidth = overlayCanvasWidth;
+        documentsAboveLayers.canvasHeight = overlayCanvasHeight;
+    }
+    if (drawDocuments && !overlayDocumentsPending && !aboveLayers){
         camera.render.applyScissor(colorPassViewport);
         const bool throughCamera = documentsSceneView || scene->getHtmlUiRenderMode() == UIRenderMode::CAMERA;
         scene->getSystem<UIDocumentSystem>()->drawComposite(camera, cameraTransform, colorPip, isRenderingFlipped(camera), passMsaa,

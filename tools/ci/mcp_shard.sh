@@ -15,6 +15,11 @@
 # MCP_WEB_BUILD=1 (the nightly): when the shard holds test_mesh_raycast.py, build its web project
 # first (WEB_PROJECT=mesh-raycast tools/build.sh web) and gate as the lane "nightly", where the
 # allow list's "runs in nightly" skips must run. JASPER_CI_LANE names the lane otherwise (default mcp).
+# MCP_RELEASE_PLAYERS="run <run id> <version>" or "published <version>" (the nightly, when its release is
+# of this commit and the editor is stamped <version>): tools/ci/nightly-mcp-players.sh fetches that
+# release's linux-x64-glcore-release archive into build/mcp-release-players in the background while the
+# shard runs, and tools/mcp/build_cache.py installs and uses it instead of compiling the runtime (a runtime
+# the release lacks, or one that did not come, is built as before).
 # Exit 1 when the shard fails its gate (or has no plan), 2 on usage.
 set -euo pipefail
 [[ $# -eq 2 ]] || { echo "usage: tools/ci/mcp_shard.sh <shard-id> <plan-dir>" >&2; exit 2; }
@@ -35,6 +40,16 @@ mkdir -p build/ci-shard build/test-results
 PLAN="build/ci-shard/plan-$SHARD.json"
 cp "$PLAN_SRC" "$PLAN"
 LANE="${JASPER_CI_LANE:-mcp}"
+FETCH=""
+if [[ -n "${MCP_RELEASE_PLAYERS:-}" ]]; then
+    read -r -a players_from <<< "$MCP_RELEASE_PLAYERS"
+    export JASPER_MCP_RELEASE_PLAYERS=build/mcp-release-players
+    # (from here: the web build and the tests run meanwhile; a file that needs the runtime waits for it)
+    tools/ci/nightly-mcp-players.sh "${players_from[@]}" "$JASPER_MCP_RELEASE_PLAYERS" &
+    FETCH=$!
+    # a shard that never needed the runtime does not wait for it
+    trap '[[ -n "$FETCH" ]] && kill "$FETCH" 2> /dev/null; true' EXIT
+fi
 if [[ "${MCP_WEB_BUILD:-0}" == 1 ]]; then
     LANE=nightly
     if grep -q '"file": "test_mesh_raycast.py"' "$PLAN"; then
