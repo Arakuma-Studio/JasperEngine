@@ -17,7 +17,8 @@
 //   bakedParams     x where the per-light vectors are (1: the block's own, or a Tiled view's rows; the
 //                   records' base record + 1; 0: none this frame); masks: y the Draw Mode view (0
 //                   shaded, 1 shadow mask, 2 texel density, 3 bounce) + 4 * (the selected light's mask
-//                   channel + 1), z the bake's texels per metre, w the page's size in texels
+//                   channel + 1), z the selected light's x (shadow mask) or the bake's texels per
+//                   metre (texel density), w the page's size in texels
 // A light's first vector (RenderSystem::packBakedLight): x its mask channel + 1 (bits 0-4), bounce
 // channel + 1 (5-8), pattern (9-12) and depth tile + 1 (13-23), 0: none; y its shadowStrength; z
 // indirectMultiplier * bounceScale * the tint's largest component; w the tint over that component, 8
@@ -252,18 +253,36 @@ vec4 bakedLightingViewColor(vec3 worldPosition){
     if (!bakedLightingBegun){
         bakedLightingBegin();
     }
+    // the receiver's lights at this texel: a light's channel counts only within its range (outside
+    // it the baker leaves 0, or a light sharing the channel there), so the mean is over the lights
+    // that reach the texel. Selected (a channel and, in bakedParams.z, its light's x): that light
+    // alone, black where it is shadowed or out of range
     int selected = (params >> 2) - 1;
     int channels = int(objectLights.bakedLayers.y + 0.5) * 4;
-    if (selected >= 0){
-        float coverage = (selected < channels) ? bakedComponent(bakedCoverage[selected >> 2], selected & 3) : 0.0;
-        return vec4(vec3(coverage), 1.0);
+    float sum = 0.0;
+    float count = 0.0;
+    for (int i = 0; i < LIGHT_CAPACITY; i++){
+        if (i >= pixelLightCount()) break;
+        int channel = (int(bakedLightVector(i).x) & 31) - 1;
+        if (channel < 0 || channel >= channels){
+            continue;
+        }
+        Light light = getLightData(i);
+        if (selected >= 0 && (channel != selected || abs(light.position.x - objectLights.bakedParams.z) > 1e-3)){
+            continue;
+        }
+        if (light.range > 0.0 && distance(worldPosition, light.position) >= light.range){
+            continue;
+        }
+        sum += bakedComponent(bakedCoverage[channel >> 2], channel & 3);
+        count += 1.0;
     }
-    // every light: where the most covered one reaches
-    float coverage = 0.0;
-    for (int c = 0; c < 16; c++){
-        if (c >= channels) break;
-        coverage = max(coverage, bakedComponent(bakedCoverage[c >> 2], c & 3));
+    if (count < 0.5){
+        // no light of its own reaches it: black for the selected light, else the slate of the
+        // meshes that do not receive
+        return vec4(selected >= 0 ? vec3(0.0) : vec3(0.05, 0.06, 0.09), 1.0);
     }
+    float coverage = sum / count;
     return vec4(vec3(coverage), 1.0);
 }
 

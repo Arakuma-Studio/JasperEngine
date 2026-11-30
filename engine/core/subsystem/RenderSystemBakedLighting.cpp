@@ -13,6 +13,7 @@
 #include "Scene.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
+#include "component/Transform.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "lighting/LightPatterns.h"
 #include "render/LightingTiers.h"
@@ -281,23 +282,28 @@ void RenderSystem::writeBakedLightingTail(const LightDataTail& tail, Entity enti
         rows = (lightDataBakedBase >= 0) ? (float)(lightDataBakedBase + 1) : 0.0f;
     }
     int view = 0;
+    float viewValue = 0.0f;
+    const BakedLightingData* data = baked ? baked->getData() : nullptr;
 #ifdef JE_VIEW_DRAW_MODES
     // R69: the Scene view's baked Draw Modes, the Baked Shadow Mask's selected Mixed light alone
+    // (its channel, and its x to tell it from a light sharing the channel elsewhere)
     if (!isDrawModeExempt(entity)){
         if (rv().drawMode == ViewDrawMode::BAKED_SHADOW_MASK){
             view = 1;
-            const LightComponent* light = scene->findComponent<LightComponent>(bakedViewLight);
             BakedLightingRuntime::LightSampling selected;
-            if (light && baked && baked->getLightSampling(bakedViewLight, selected))
+            const Transform* lightTransform = scene->findComponent<Transform>(bakedViewLight);
+            if (lightTransform && baked && baked->getLightSampling(bakedViewLight, selected) && selected.maskChannel >= 0){
                 view |= (selected.maskChannel + 1) << 2;
+                viewValue = lightTransform->worldPosition.x;
+            }
         }else if (rv().drawMode == ViewDrawMode::LIGHTMAP_TEXEL_DENSITY){
             view = 2;
+            viewValue = data ? data->settings.texelsPerMeter : 0.0f;
         }else if (rv().drawMode == ViewDrawMode::BAKED_BOUNCE){
             view = 3;
         }
     }
 #endif
-    const BakedLightingData* data = baked ? baked->getData() : nullptr;
     const ShaderPool::BakedLighting field = ShaderPool::getBakedLighting(properties);
     const bool bounce = field == ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
     Vector4 layers(0.0f, 0.0f, 0.0f, 0.0f);
@@ -312,7 +318,7 @@ void RenderSystem::writeBakedLightingTail(const LightDataTail& tail, Entity enti
     const Vector4 members[3] = {
         sampling ? placement.scaleOffset : Vector4(0.0f, 0.0f, 0.0f, 0.0f),
         layers,
-        Vector4(rows, (float)view, data ? data->settings.texelsPerMeter : 0.0f, data ? (float)data->pageSize : 0.0f)
+        Vector4(rows, (float)view, viewValue, data ? (float)data->pageSize : 0.0f)
     };
     put(tail.baked, members, 3);
 

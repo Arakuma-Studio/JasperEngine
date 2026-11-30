@@ -966,6 +966,76 @@ TEST_F(BakedLightingGpu, BakedFogLightWall){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// R69: the Scene view's baked Draw Modes on a room of two Mixed lights either side of the wall (the
+// right one short: the floor's left part is out of its range). Baked Shadow Mask without a selection
+// shows the mean coverage of the lights reaching a texel (left: white, the left light alone; right:
+// mid grey, the left light behind the wall), with the right light selected its coverage alone (black
+// out of its range); a mesh that does not receive draws slate. Baked Bounce and Lightmap Texel
+// Density draw the bake too
+TEST_F(BakedLightingGpu, BakedDrawModes){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Primitive wall(&scene);
+    roomWall(wall);
+    Light left(&scene);
+    roomLight(left, false);
+    Light right(&scene);
+    right.setType(LightType::POINT);
+    right.setPosition(2.0f, 2.5f, 0.0f);
+    right.setRange(3.5f);
+    right.setIntensity(8.0f);
+    right.setShadows(false);
+    HandBake bake(ROOM_PAGE, 1, 1);
+    bake.light(left, 0, 0, 0.04f);
+    bake.light(right, 1);
+    const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
+    bake.mask(receiver, 0, roomCoverage);
+    // the right light sees its own side: 1 within its range there, 0 elsewhere (as the baker leaves a
+    // channel out of its light's range)
+    bake.mask(receiver, 1, [](float u, float v){
+        const Vector3 point(u * 8.0f - 4.0f, 0.0f, v * 8.0f - 4.0f);
+        return (point.x > 0.1f && (point - Vector3(2.0f, 2.5f, 0.0f)).length() < 3.5f) ? 1.0f : 0.0f;
+    });
+    bake.bounce(receiver, 0, 0.04f, [](float u, float v){ return 0.04f * v * (0.5f + 0.5f * u); });
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    renderSystem().setDrawMode(ViewDrawMode::BAKED_SHADOW_MASK);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_mask_view_all");
+    const std::vector<uint8_t> all = shot();
+    EXPECT_GT(luma(all, pixelAt(160, 300)), 200) << "the left light alone reaches the floor's left: white";
+    const int mid = luma(all, pixelAt(470, 220));
+    EXPECT_GT(mid, 60) << "the right side: the right light lit, the left behind the wall";
+    EXPECT_LT(mid, 200);
+
+    renderSystem().setBakedViewLight(right.getEntity());
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_mask_view_selected");
+    const std::vector<uint8_t> selected = shot();
+    EXPECT_LT(luma(selected, pixelAt(160, 300)), 20) << "out of the selected light's range: black";
+    EXPECT_GT(luma(selected, pixelAt(470, 220)), 200);
+    renderSystem().setBakedViewLight(NULL_ENTITY);
+
+    renderSystem().setDrawMode(ViewDrawMode::BAKED_BOUNCE);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_bounce_view");
+    const std::vector<uint8_t> bounce = shot();
+    EXPECT_GT(luma(bounce, pixelAt(220, 330)), luma(bounce, pixelAt(240, 100)) + 10) << "the bounce grows towards +z";
+
+    renderSystem().setDrawMode(ViewDrawMode::LIGHTMAP_TEXEL_DENSITY);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_texel_density_view");
+    const std::vector<uint8_t> density = shot();
+    // a checker: neighbouring texels differ
+    int changes = 0;
+    for (int x = 150; x < 450; x++)
+        changes += std::abs(luma(density, pixelAt(x, 250)) - luma(density, pixelAt(x + 1, 250))) > 20 ? 1 : 0;
+    EXPECT_GT(changes, 10);
+    renderSystem().setDrawMode(ViewDrawMode::SHADED);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 class LightPatternsGpu : public BakedLightingGpu {};
 
 // AC15, R42: the eight patterns on a plain lit floor at a fixed phase (no bake needed: R43)
