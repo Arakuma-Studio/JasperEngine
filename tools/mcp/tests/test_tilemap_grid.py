@@ -728,6 +728,7 @@ async def test_values_create_from_tile_rules_and_read_back(ed: Editor):
     ed.check_eq(made["grid"]["legend"], {"S": "Solid", "W": "Water"}, f"the call's grid shows values: {made['grid']}")
     # R127: Water has no rule: the Rule layer draws nothing on it, and the result says where to look
     ed.check("edit_tile_rules" in made.get("next", "") and "check" in made.get("next", ""), f"the next hint: {made.get('next')}")
+    ed.check("check_level" in made.get("next", ""), f"R127: an applied values op points at check_level: {made.get('next')}")
     ed.check(any(w.startswith("no_tile_for_value") for w in made["warnings"]), f"the warning: {made['warnings']}")
 
     values, walls = made["layer"]["id"], made["rule_layers"][0]["id"]
@@ -792,6 +793,8 @@ async def test_values_preview_clipping_and_errors(ed: Editor):
     await ed.call("wait", frames=2)
     clipped = await ed.call("edit_tilemap", scene=sid, entity=values, ops=[{"op": "values", "value": "Solid", "from": [0, 0], "to": [5, 2]}])
     ed.check_eq((clipped["values_written"], clipped["clipped_cells"]), (8, 10), f"4 x 2 cells inside, 10 outside: {clipped}")
+    ed.check("check_level" in clipped.get("next", "") and "Room" in clipped["next"], f"the hint checks the Level holding the layer: {clipped.get('next')}")
+    ed.check("check_level" not in preview.get("next", ""), "a preview gets no check_level hint")
     inside = grid_names((await ed.call("get_tilemap", scene=sid, entity=values, include_terrain=True))["terrain"])
     ed.check_eq(sorted(inside), sorted((x, y) for x in range(4) for y in range(2)), f"only the Level's cells hold values: {sorted(inside)}")
     walls = made["rule_layers"][0]["id"]

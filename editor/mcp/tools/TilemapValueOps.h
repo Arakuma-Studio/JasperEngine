@@ -69,6 +69,8 @@ namespace jasperengine::editor::mcp::tilemapvalueops {
                        const std::vector<TileValueDef>* table, TileCells& cells, const TileGridSpec& spec, const Json& op, const std::string& where,
                        tilemap::BrushEdit& edit, Problem& error);
         // the refusal of a tile or terrain op on a Values layer, naming the values op
+        // a values op ran (and wrote, once the call is applied)
+        bool ranValues() const { return ran; }
         static Problem tileOpOnValuesLayer(const std::string& kind, const std::string& layerName, const std::string& where);
 
         // the result's clipped_cells, values_written, the create's rule_layers and collider, and

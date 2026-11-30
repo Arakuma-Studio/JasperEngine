@@ -17,6 +17,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpValues.h"
 #include "mcp/tools/TilemapObjectOps.h"
+#include "mcp/tools/LevelCheckTools.h"
 #include "mcp/tools/TilemapValueOps.h"
 #include "mcp/tools/TilemapLevelOps.h"
 
@@ -1743,6 +1744,9 @@ bool editTilemapGrid(const CallPtr& call) {
             if (!valuesSlot && slot.values) valuesSlot = &slot;
         }
         if (valuesSlot) e.valueEdit.report(project, sceneProject, valuesSlot->entity, valuesSlot->cells, e.spec, e.preview, result);
+        // R127: an applied values op points at check_level
+        if (valuesSlot && !e.preview && e.valueEdit.ranValues() && valuesSlot->entity != NULL_ENTITY)
+            levelchecktools::addCheckLevelHint(result, sceneProject, valuesSlot->entity);
     }
 
     ToolResult reply;

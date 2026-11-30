@@ -1731,6 +1731,9 @@ async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
         ed.check(not missed.get("hits"), f"no collider where nothing was painted: {missed}")
     finally:
         await ed.call("play", action="stop")
+    # O1 ends with the level checked: a read, not an edit
+    checked = await ed.call("check_level", scene=sid, entity=V["grid"])
+    ed.check_eq(checked["verdict"], "PASS", f"check_level passes the level the six inputs made: {checked}")
     # Play brought the Game view forward: the Scene view takes the next tests' input again
     await ed.call("focus_window", window="scene", scene=sid)
     await ui_input.frames(ed, 6)
