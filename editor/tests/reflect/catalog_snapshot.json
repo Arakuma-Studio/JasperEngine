@@ -17660,6 +17660,23 @@
   {
    "display_name": "Spline Extrude",
    "enum_options": {
+    "chainSide": [
+     [
+      0,
+      "both",
+      "Both"
+     ],
+     [
+      1,
+      "left",
+      "Left"
+     ],
+     [
+      2,
+      "right",
+      "Right"
+     ]
+    ],
     "collision": [
      [
       0,
@@ -17782,6 +17799,7 @@
    "icon": "ef8098",
    "key": "splineextrude",
    "known_keys": [
+    "chainSide",
     "collision",
     "conform",
     "corners",
@@ -17819,6 +17837,11 @@
    ],
    "name": "SplineExtrudeComponent",
    "properties_of_default": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -17991,6 +18014,11 @@
     ]
    },
    "properties_without_component": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -33209,6 +33237,11 @@
    ]
   },
   "SplineExtrudeComponent": {
+   "chainSide": [
+    13,
+    0,
+    true
+   ],
    "collision": [
     13,
     0,
