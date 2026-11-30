@@ -5,6 +5,8 @@
 #include "SpriteTools.h"
 #include "FontTools.h"
 #include "pixelart/BitmapFont.h"
+#include "pixelart/PixelArtAssign.h"
+#include "pixelart/PixelArtFix.h"
 #include "sprite/SpriteSheetPool.h"
 #include "asset/AssetOps.h"
 #include "io/watch/LinkedFolders.h"
@@ -5143,6 +5145,7 @@ void getTextureImportSettingsTool(const CallPtr& call) {
                          {"linear", inputs.inference.linear}, {"shape", textureShapeName(inputs.inference.shape)},
                          {"cpu_readable", inputs.inference.cpuReadable}, {"source_only", inputs.inference.sourceOnly},
                          {"reads_source", inputs.inference.readsSource}};
+        if (inputs.inference.lookup) inferred["lookup"] = true;
         if (!inputs.inference.cpuReason.empty()) inferred["cpu_reason"] = inputs.inference.cpuReason;
         Json data = {{"path", projectPath}, {"stored", textureYamlToJson(stored)}, {"inferred", inferred},
                      {"resolved", resolved}, {"warnings", warnings}};
@@ -5174,6 +5177,16 @@ void setTextureImportSettingsTool(const CallPtr& call) {
         const bool perPlatform = args.contains("platform") && !args["platform"].is_null();
         if (perPlatform && (!args["platform"].is_string() || !textureFamilyFromName(args["platform"].get<std::string>(), family))) {
             call->fail("platform must be desktop, mobile, android_etc2 or web.");
+            return;
+        }
+        const bool applyToReferences = args.contains("apply_to_references") && args["apply_to_references"].is_boolean() &&
+                                       args["apply_to_references"].get<bool>();
+        if (args.contains("apply_to_references") && !args["apply_to_references"].is_boolean()) {
+            call->fail("apply_to_references must be true or false.");
+            return;
+        }
+        if (applyToReferences && perPlatform) {
+            call->fail("apply_to_references follows the Filter Mode, which is no platform override: call it without platform.");
             return;
         }
         const auto& fields = perPlatform ? texturePlatformFields() : textureSettingFields();
@@ -5228,7 +5241,8 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             if (!perPlatform) node.remove("inferredFrom");
             auto apply = [&edits](YAML::Node target) {
                 for (const auto& [key, value] : edits) {
-                    if (value) target[key] = value;
+                    // (a default YAML::Node is a defined null: tested as one, it is not "removed")
+                    if (value && !value.IsNull()) target[key] = value;
                     else target.remove(key);
                 }
             };
@@ -5248,6 +5262,26 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             std::string error;
             if (!TextureImportSettings::parse(node, parsed, &error)) {
                 call->fail(projectPaths[i] + ": " + error);
+                return;
+            }
+            // an uncompressed format override must hold the type's channels (a normal map is RG8):
+            // checked for the family set here, and for every family when the type changes
+            const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
+            const std::string extension = lowerCase(fs::path(assetPaths[i]).extension().string());
+            const bool floatSource = extension == ".hdr" || extension == ".exr";
+            for (size_t f = 0; f < kTextureFamilyCount; f++) {
+                const TexturePlatformSettings& platform = parsed.platforms[f];
+                if ((perPlatform && (size_t)family != f) || (!perPlatform && !typeEdited) || !platform.override || !platform.format) continue;
+                GpuTextureFormat format;
+                if (!gpuFormatFromName(*platform.format, format) || gpuFormatInfo(format).compressed) continue;
+                const TextureImportType type = parsed.resolvedType();
+                if (TextureFormatSelector::canStoreUncompressed(type, floatSource, format)) continue;
+                std::string allowed;
+                for (GpuTextureFormat candidate : TextureFormatSelector::uncompressedFormats(type, floatSource))
+                    allowed += (allowed.empty() ? "" : ", ") + std::string(gpuFormatName(candidate));
+                call->fail(projectPaths[i] + ": " + gpuFormatName(format) + " cannot hold a " + textureImportTypeName(type) + " texture's levels (" +
+                           textureFamilyName((TextureFamily)f) + " override). Use " + allowed + " (uncompressed) or a block format, or "
+                           "settings {format: null} with platform " + textureFamilyName((TextureFamily)f) + " to remove the override.");
                 return;
             }
             // the canonical form (flow style platform blocks, known order)
@@ -5273,6 +5307,29 @@ void setTextureImportSettingsTool(const CallPtr& call) {
         edit.commit();
         if (ProjectWindow* window = call->ctx().projectWindow()) window->refreshCurrentDirectory();
         Json data = {{"updated", updated}, {"unchanged", writes.size() - updated.size()}};
+        // S42 R7: a reference keeps the filters its assignment copied; the Inspector's Apply to N
+        // References is apply_to_references here, and a Filter Mode edit without it says what drifted
+        const bool filterEdit = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "pixelArt" || e.first == "filterMode"; });
+        if (applyToReferences || (filterEdit && !perPlatform)) {
+            std::vector<pixelart::FixChange> changes;
+            for (const std::string& assetPath : assetPaths) {
+                const std::vector<pixelart::FixChange> some = pixelart::referenceFilterChanges(*project, assetPath);
+                changes.insert(changes.end(), some.begin(), some.end());
+            }
+            if (applyToReferences && !changes.empty()) {
+                pixelart::FixApplyReport report;
+                std::string error;
+                if (!pixelart::applyChanges(*project, changes, "Apply Filter Mode to " + std::to_string(changes.size()) + " References", report,
+                                            error, nullptr)) {
+                    call->fail("The import settings were set, but the references could not follow: " + error);
+                    return;
+                }
+                data["references_updated"] = changes.size();
+            } else if (!changes.empty()) {
+                data["next"] = std::to_string(changes.size()) + " reference(s) in the open scenes keep their old filters: call again with "
+                               "apply_to_references: true to give them this Filter Mode.";
+            }
+        }
         // S94 F48: what the layered documents imported to (their prefabs are written by now)
         Json layers = Json::array();
         for (size_t i = 0; i < assetPaths.size(); i++) {
@@ -5454,7 +5511,8 @@ void registerTextureTools(McpRegistry& registry) {
         tool.inputSchema = object({
             {"paths", array(string(""), "Project-relative texture paths.")},
             {"settings", anyObject("")},
-            {"platform", stringEnum("", {"desktop", "mobile", "android_etc2", "web"})}
+            {"platform", stringEnum("", {"desktop", "mobile", "android_etc2", "web"})},
+            {"apply_to_references", boolean("The open scenes' references to the textures take their Filter Mode.")}
         }, {"paths", "settings"});
         tool.allowedWhilePlaying = false;
         tool.handler = setTextureImportSettingsTool;

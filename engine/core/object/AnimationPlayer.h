@@ -159,6 +159,10 @@ namespace jasperengine{
         void resetMirror();
         void resetFootIK();
         bool isHumanoid() const;
+        // the clip's tracks (humanoid tracks aside) and how many of them found their GameObject
+        // under the player: 0 of several plays and moves nothing (0 / 0 before the clip loads)
+        int getTrackCount() const;
+        int getBoundTracks() const;
     };
 
     class JASPERENGINE_API AnimationPlayer: public EntityHandle{

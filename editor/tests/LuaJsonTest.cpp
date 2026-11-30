@@ -94,6 +94,17 @@ TEST_F(LuaJsonTest, MarkersOnDecodeAndOnTablesWithMetatables) {
     EXPECT_EQ(eval("return Json.encode(Json.decode('{\"a\":[],\"b\":{},\"c\":[{}]}'))"), "{\"a\":[],\"b\":{},\"c\":[{}]}");
     EXPECT_EQ(eval("local o = Json.decode('{}') o.score = 3 return Json.encode(o)"), "{\"score\":3}");
     EXPECT_EQ(eval("local a = Json.decode('[]') a[1] = 'x' return Json.encode(a)"), "[\"x\"]");
+    // a decoded [] that got string keys is an object: a save's map first written empty as []
+    // keeps every key added after the reload (#561)
+    EXPECT_EQ(eval("local s = Json.decode('{\"upgrades\":[]}') s.upgrades.speed = 2 s.upgrades.armor = 1 "
+                   "return Json.encode(Json.decode(Json.encode(s)))"),
+              "{\"upgrades\":{\"armor\":1,\"speed\":2}}");
+    EXPECT_EQ(eval("local a = Json.decode('[]') a[1] = 'x' a.k = true return Json.encode(a)"), "{\"1\":\"x\",\"k\":true}");
+    // still [] while empty, also after its keys are removed again, whatever emptyTable says
+    EXPECT_EQ(eval("local a = Json.decode('[]') a.k = 1 a.k = nil return Json.encode(a, {emptyTable = 'object'})"), "[]");
+    EXPECT_EQ(eval("return tostring(getmetatable(Json.decode('[]')).__jsontype)"), "array");
+    // Json.array() on it marks it as the user's array again
+    EXPECT_EQ(eval("local a = Json.array(Json.decode('[]')) a[1] = 1 a.k = 2 return Json.encode(a)"), "[1]");
     // a metatable of the table's own is kept and gets __jsontype
     EXPECT_EQ(eval("local mt = {__index = {}} local t = setmetatable({}, mt) "
                    "local same = Json.object(t) == t return tostring(same and getmetatable(t) == mt and mt.__jsontype)"),

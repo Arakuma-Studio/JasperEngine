@@ -147,6 +147,26 @@ TEST(AndroidTemplate, ReleaseSigningFromKeystore) {
     EXPECT_EQ(plainGradle.find("signingConfig"), std::string::npos) << plainGradle;
 }
 
+// a source export says what Google Play refuses too (red before: it wrote the project without a word)
+TEST(AndroidTemplate, ExportWarnsWhatGooglePlayRefuses) {
+    TestTempDir dir("android-template-play");
+    auto project = androidTemplateProjectIn(dir / "game");
+    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    android.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
+    android.abiArm64V8a = false;
+    const fs::path target = dir / "export";
+    std::string error;
+    ASSERT_TRUE(exportfiles::mirrorTree(workspace, target / "workspaces" / "androidstudio", true, error)) << error;
+    const fs::path java = fs::path("platform") / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
+    fs::create_directories((target / java).parent_path());
+    fs::copy_file(androidTemplateRepo / "engine" / java, target / java);
+    Exporter exporter;
+    ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error)) << error;
+    std::vector<std::string> codes;
+    for (const BuildWarning& warning : exporter.getResult().warnings) codes.push_back(warning.code);
+    EXPECT_EQ(codes, (std::vector<std::string>{"W-ANDROID-TARGET-SDK", "W-ANDROID-64-BIT"}));
+}
+
 // 32-bit x86 is no longer built (no player or export ships it): an old project's x86 is dropped
 // with a warning, and one that kept x86 alone (it was on by default) exports x86_64 instead of
 // failing for want of an architecture; set_project_settings refuses it, naming the ones left
@@ -198,6 +218,23 @@ TEST(AndroidTemplate, PinsTheImagesNdkAndCMake) {
     EXPECT_NE(docker.find("ARG ANDROID_NDK=" + ndk[1].str()), std::string::npos) << docker;
     EXPECT_NE(docker.find("ARG ANDROID_CMAKE=" + cmake[1].str()), std::string::npos) << docker;
     EXPECT_NE(docker.find("\"ndk;${ANDROID_NDK}\" \"cmake;${ANDROID_CMAKE}\""), std::string::npos) << docker;
+}
+
+// a source export's manifest declares a game, so Android 16 keeps its orientation lock on large
+// screens (red before: no appCategory); the template's own manifest says the same
+TEST(AndroidTemplate, ManifestDeclaresAGame) {
+    TestTempDir dir("android-template-category");
+    auto project = androidTemplateProjectIn(dir / "game");
+    std::string error;
+    ASSERT_FALSE(exportGradle(*project, dir / "export", error).empty()) << error;
+    const std::string manifest = TestTempDir::read(dir / "export" / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+    const size_t application = manifest.find("<application");
+    const size_t category = manifest.find("android:appCategory=\"game\"");
+    ASSERT_NE(category, std::string::npos) << manifest;
+    EXPECT_GT(category, application);
+    EXPECT_LT(category, manifest.find('>', application)) << manifest;
+    const std::string base = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(base.find("android:appCategory=\"game\""), std::string::npos) << base;
 }
 
 // F2 (brought into scope): an App Bundle's content is the install-time asset pack game_content

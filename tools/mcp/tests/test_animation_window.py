@@ -347,6 +347,29 @@ async def test_row_menu_opens_on_a_real_right_click(ed: Editor):
     await ed.call("wait", frames=6)
 
 
+async def test_label_splitter_drags_from_a_row(ed: Editor):
+    """#110: the property column's splitter drags from a row's height, not only from the header (the rows'
+    child window covered it there)"""
+    await ed.call("select_entities", entities=["Hero"])
+    await focus_x(ed)
+    await ed.call("preview_animation", animation="Hero", action="seek", time=0.0)
+    await ed.call("preview_animation", animation="Hero", action="stop")
+    await focus_x(ed)
+    key0 = await ed.ui_rect("clip.key.0.0")
+    label = await ed.ui_rect("clip.rowLabel.0")
+    ed.check(key0 and label, f"the row and its first key are drawn: {sorted(k for k in ed.ui_items() if k.startswith('clip.'))}")
+    # the key at time 0 is the time pad (two key radii: the key's width) right of the column's edge
+    edge = center(key0)[0] - (key0[2] - key0[0])
+    y = center(label)[1]
+    await drag(ed, (edge, y), (edge + 40, y))
+    moved = await ed.ui_rect("clip.key.0.0")
+    ed.check(moved and abs((center(moved)[0] - center(key0)[0]) - 40) <= 4,
+             f"a drag at the row's height widened the column by 40 px: key 0 {key0} -> {moved}")
+    await drag(ed, (edge + 40, y), (edge, y))
+    back = await ed.ui_rect("clip.key.0.0")
+    ed.check(back and abs(center(back)[0] - center(key0)[0]) <= 4, f"and back: {key0} -> {back}")
+
+
 # ---------------------------------------------------------------------------- entity mode
 
 async def test_entity_mode_lanes_are_view_only_and_a_frame_drag_moves_one(ed: Editor):

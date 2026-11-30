@@ -18,6 +18,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::terraincore;
@@ -1670,10 +1671,18 @@ namespace {
             std::vector<float> deltas;
         };
         std::vector<TileStats> perTile(views.size());
+        // the height maps' formats asked once, here, not by the workers: a store may sync state of its
+        // own to answer (a component store borrows the texture's bytes), and none is safe to share
+        std::vector<std::pair<MapId, MapFormat>> heightFormats;
+        for (const OverlayMapStore::TileView& view : views) {
+            if (view.map.kind != MapKind::Height) continue;
+            const auto known = std::find_if(heightFormats.begin(), heightFormats.end(), [&](const auto& item) { return item.first == view.map; });
+            if (known == heightFormats.end()) heightFormats.emplace_back(view.map, overlay.format(view.map));
+        }
         auto measure = [&](size_t index) {
             const OverlayMapStore::TileView& view = views[index];
             if (view.map.kind != MapKind::Height) return;
-            const MapFormat format = overlay.format(view.map);
+            const MapFormat format = std::find_if(heightFormats.begin(), heightFormats.end(), [&](const auto& item) { return item.first == view.map; })->second;
             const int stride = bytesPerTexel(format);
             TileStats& tile = perTile[index];
             tile.deltas.reserve(static_cast<size_t>(view.written.area()));

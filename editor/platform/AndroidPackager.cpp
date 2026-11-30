@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <set>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -290,6 +291,12 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
         replaceAll(manifest, "android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"true\"");
     // a Development Build's package lets `adb shell run-as` into its files (Patch And Run)
     replaceAll(manifest, "{{DEBUGGABLE}}", package.debug ? "\n        android:debuggable=\"true\"" : "");
+    // a game: Android 16 (target API 36) ignores the orientation lock and resizability of other
+    // apps on large screens (sw600dp), and Android 17 drops their opt-out. Written here, not in the
+    // template, so a runtime of an older editor gets it too
+    const size_t application = manifest.find("<application");
+    if (application != std::string::npos && manifest.find("android:appCategory") == std::string::npos)
+        manifest.insert(application + std::string("<application").size(), "\n        android:appCategory=\"game\"");
     return true;
 }
 
@@ -314,6 +321,21 @@ std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& setti
     return abis;
 }
 
+std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& settings) {
+    std::vector<BuildWarning> warnings;
+    if (settings.targetSdk < kGooglePlayMinTargetSdk) {
+        warnings.push_back({"W-ANDROID-TARGET-SDK", "targets API level " + std::to_string(settings.targetSdk) +
+                                                        ": Google Play takes new apps and updates only when they target API level " +
+                                                        std::to_string(kGooglePlayMinTargetSdk) +
+                                                        " or later; raise Project Settings > Android > Target SDK"});
+    }
+    if (settings.abiArmeabiV7a && !settings.abiArm64V8a) {
+        warnings.push_back({"W-ANDROID-64-BIT", "armeabi-v7a without arm64-v8a: Google Play refuses a 32-bit ABI without its 64-bit one; "
+                                                "select arm64-v8a in Project Settings > Android > Architectures"});
+    }
+    return warnings;
+}
+
 std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const fs::path& runtimeAndroidDir,
                                                                             const std::vector<std::string>& abis) {
     std::vector<std::pair<std::string, uint64_t>> sizes;
@@ -333,6 +355,9 @@ std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const fs::path
 bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, const std::function<bool()>& cancelled,
                                    std::vector<BuildWarning>& warnings, std::string& error) {
     const bool bundle = package.format == AndroidFormat::Aab;
+    if (!package.debug) {
+        for (BuildWarning& warning : googlePlayWarnings(package.settings)) warnings.push_back(std::move(warning));
+    }
     const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
     if (!tools.ok()) {
         error = "the Android tools are missing (a prebuilt Android build needs no NDK, CMake or Gradle, but these):";

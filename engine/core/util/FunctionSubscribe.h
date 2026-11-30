@@ -351,6 +351,21 @@ namespace jasperengine {
             }
         }
 
+        // Only the subscribers of one owner (a script: its table or instance), as call does them.
+        // Void events only.
+        void callOwner(uint64_t ownerKey, Args... args){
+            static_assert(std::is_void<Ret>::value, "callOwner is for void events");
+            if (!enabled || !state || ownerKey == 0) return;
+            List* slots = state.get();
+            const bool guarded = CrashHook::active();
+            slots->invoke([&](Slot& slot) {
+                if (slot.ownerKey == ownerKey) {
+                    runSlot(*slots, slot, guarded, [&](std::function<Ret(Args...)>& function) { function(args...); });
+                }
+                return true;
+            });
+        }
+
         // The first subscriber's result (a faulting one is removed and the next one asked);
         // def without subscribers or while disabled
         template<typename T>

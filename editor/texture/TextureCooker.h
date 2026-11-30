@@ -69,6 +69,10 @@ namespace jasperengine::editor {
         std::string cpuReason;
         // optional (S46 R33)
         TextureCookStep step;
+        // the editor's own preview of the family under Preferences > Uncompressed Desktop Previews:
+        // quality none whatever the settings ask (a software renderer decodes block formats per
+        // texel); its own cache key. Builds never set it.
+        bool uncompressedPreview = false;
     };
 
     struct TextureCookPlan {
