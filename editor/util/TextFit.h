@@ -34,6 +34,10 @@ namespace jasperengine::editor::textfit {
     // text (the whole label in a tooltip): a label never runs out of its button
     bool button(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f));
 
+    // ImGui::Combo whose shown value ends with an ellipsis where the box is narrower than it (the
+    // whole value in a tooltip), the list showing every name whole; true when the choice changed
+    bool combo(const char* id, int* current, const char* const* names, int count);
+
     // the width of `count` equal buttons across what is left of the line, or 0 when one of the
     // labels would not fit it: the caller gives each button a line of its own then
     float equalButtonWidth(const char* const* labels, int count);

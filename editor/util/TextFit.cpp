@@ -139,3 +139,25 @@ float textfit::equalButtonWidth(const char* const* labels, int count) {
 void textfit::flowNext(float width, float right) {
     if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
 }
+
+bool textfit::combo(const char* id, int* current, const char* const* names, int count) {
+    const char* value = (*current >= 0 && *current < count) ? names[*current] : "";
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float room = ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - 2.0f * style.FramePadding.x;
+    bool cut = false;
+    const std::string shown = line(value, room, &cut);
+    bool changed = false;
+    if (ImGui::BeginCombo(id, shown.c_str())) {
+        for (int i = 0; i < count; i++) {
+            if (ImGui::Selectable(names[i], i == *current) && i != *current) {
+                *current = i;
+                changed = true;
+            }
+            if (i == *current) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    } else if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+        ImGui::SetTooltip("%s", value);
+    }
+    return changed;
+}

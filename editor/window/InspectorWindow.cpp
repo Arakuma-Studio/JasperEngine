@@ -583,7 +583,8 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, UIRenderMode>) {
                 const char* modeNames[] = { "Screen Space - Overlay", "Screen Space - Camera", "Screen Space - Overlay (Above Layers)" };
                 int currentItem = std::clamp(static_cast<int>(value), 0, 2);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, modeNames, IM_ARRAYSIZE(modeNames));
+                // a narrow Inspector shows the longest mode cut with an ellipsis, whole in the tooltip and the list
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, modeNames, IM_ARRAYSIZE(modeNames));
                 if (changed) {
                     value = static_cast<UIRenderMode>(currentItem);
                 }
@@ -4964,7 +4965,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 ImGui::EndCombo();
             }
         } else {
-            chosen = ImGui::Combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()));
+            // a value wider than its box ends with an ellipsis, whole in the tooltip and the list
+            chosen = textfit::combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()));
         }
         if (chosen) {
             int newValue = (*enumEntries)[item_current].value;
@@ -5032,7 +5034,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         if (dif)
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        if (ImGui::Combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()))) {
+        if (textfit::combo(("##combo_" + id).c_str(), &item_current, names.data(), static_cast<int>(names.size()))) {
             EaseType newType = static_cast<EaseType>((*enumEntries)[item_current].value);
             for (Entity& entity : entities){
                 Ease newValue = eValue[entity];
