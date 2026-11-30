@@ -1471,6 +1471,46 @@ std::string editor::ProjectChecks::shaderTypeName(int type) {
     }
 }
 
+namespace {
+
+    // the engine includes (includes/*.glsl) that define each function, by name: what a shader
+    // calling one it did not include is told to include
+    const std::map<std::string, std::vector<std::string>>& shaderIncludeFunctions() {
+        static const std::map<std::string, std::vector<std::string>> functions = []() {
+            std::map<std::string, std::vector<std::string>> found;
+            static const std::regex definition(R"(^\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$)");
+            static const std::set<std::string> notTypes = {"return", "else", "if", "while", "for", "case", "define", "elif"};
+            for (const auto& [path, source] : ShaderVariantCompiler::getLibrarySources()) {
+                if (path.rfind("includes/", 0) != 0) continue;
+                std::istringstream lines(source);
+                std::string text;
+                while (std::getline(lines, text)) {
+                    std::smatch m;
+                    if (!std::regex_search(text, m, definition) || notTypes.count(m[1].str())) continue;
+                    std::vector<std::string>& files = found[m[2].str()];
+                    if (std::find(files.begin(), files.end(), path) == files.end()) files.push_back(path);
+                }
+            }
+            return found;
+        }();
+        return functions;
+    }
+
+    // glslang names an unknown function "'f' : no matching overloaded function found" (or an
+    // unknown name "'f' : undeclared identifier"): the include that defines it, when one does
+    std::string missingIncludeHint(const std::string& message) {
+        static const std::regex unknown(R"('([A-Za-z_][A-Za-z0-9_]*)' : (no matching overloaded function found|undeclared identifier))");
+        std::smatch m;
+        if (!std::regex_search(message, m, unknown)) return std::string();
+        const auto& functions = shaderIncludeFunctions();
+        const auto it = functions.find(m[1].str());
+        if (it == functions.end()) return std::string();
+        return " (" + m[1].str() + " is defined in " + it->second.front() + ": add #include \"" + it->second.front() +
+               "\", and any define its header names)";
+    }
+
+}
+
 Json editor::ProjectChecks::parseShaderLog(const std::string& log) {
     // glslang: "ERROR: 0:12: 'x' : undeclared identifier" (also "<file>:12:")
     static const std::regex line(R"((ERROR|WARNING):\s*([^:\n]*):(\d+):\s*(.*))");
@@ -1481,7 +1521,7 @@ Json editor::ProjectChecks::parseShaderLog(const std::string& log) {
         std::smatch m;
         if (std::regex_search(text, m, line)) {
             errors.push_back({{"severity", m[1].str() == "ERROR" ? "error" : "warning"}, {"source", m[2].str()},
-                              {"line", std::atoi(m[3].str().c_str())}, {"message", m[4].str()}});
+                              {"line", std::atoi(m[3].str().c_str())}, {"message", m[4].str() + missingIncludeHint(m[4].str())}});
         }
         if (errors.size() >= 30) break;
     }

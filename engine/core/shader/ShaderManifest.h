@@ -138,6 +138,9 @@ namespace jasperengine{
         // instance=fx.<x|y|z|w> (S52 R19): the FX slot that adds to it per sprite in a batch (the
         // vertex channel a_spriteFx, a Sprite Batch's i_spriteFx); -1: none
         int instanceSlot = -1;
+        // `main` (a color or hdrcolor): the colour Mesh.color writes (Unity's [MainColor]); without
+        // one, a colour property named baseColor is (ShaderManifest::getMainColor)
+        bool main = false;
         int line = 0;
     };
 
@@ -351,6 +354,8 @@ namespace jasperengine{
         const ShaderManifestTexture* findTexture(const std::string& uniform) const;
         // the @texture marked main, else the first @texture; null without one
         const ShaderManifestTexture* getMainTexture() const;
+        // the colour @property marked main, else a colour one named baseColor; null without one
+        const ShaderManifestProperty* getMainColor() const;
         const ShaderManifestPalette* findPalette(const std::string& uniform) const;
         const ShaderManifestFeature* findFeature(const std::string& define) const;
         // the group a "<group>_<value>" define belongs to, or null
@@ -481,6 +486,9 @@ namespace jasperengine{
         // the texture of a uniform: set from a path (an empty path removes it, so the
         // manifest default binds); false when nothing changed
         static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const std::string& path);
+        // the same with any texture (a framebuffer, generated data, a path): runtime only, a
+        // framebuffer or data is never saved; an empty texture removes it
+        static bool setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture);
         // a cube map for a @texture ... cube uniform: one image holding the six faces (a cross
         // or a strip, as a Skybox takes it; an empty path removes it), or six face images
         // (front, back, left, right, up, down)

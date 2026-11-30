@@ -1481,6 +1481,8 @@ namespace jasperengine::editor{
         // Who references what (S04): closed files from disk, documents with unsaved edits from memory
         AssetIndex assetIndex;
         MissingAssetTracker missingAssets;
+        // references whose path names another asset than their GUID, already logged (#348)
+        std::set<std::string> assetRefConflictsLogged;
         // S25: asset labels (in metas and in-file keys), this user's bookmarks, saved searches
         // and palette recents, and the index the asset search evaluates
         AssetLabels assetLabels;

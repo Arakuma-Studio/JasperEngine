@@ -17,6 +17,7 @@
 #include "LuaBridgeAddon.h"
 
 #include "object/Mesh.h"
+#include "texture/Framebuffer.h"
 #include "texture/Material.h"
 #include "util/Color.h"
 
@@ -161,9 +162,12 @@ void LuaBinding::registerMaterialPropertyBlockClasses(lua_State *L){
             luabridge::overload<>(&Mesh::getPropertyBlock),
             luabridge::overload<unsigned int>(&Mesh::getPropertyBlock))
         // a @texture of the submesh's shader (submesh 0 when not given), in its material
+        // (a path, or a Framebuffer: runtime only)
         .addFunction("setShaderTexture",
             luabridge::overload<const std::string&, const std::string&>(&Mesh::setShaderTexture),
-            luabridge::overload<const std::string&, const std::string&, unsigned int>(&Mesh::setShaderTexture))
+            luabridge::overload<const std::string&, const std::string&, unsigned int>(&Mesh::setShaderTexture),
+            luabridge::overload<const std::string&, Framebuffer*>(&Mesh::setShaderTexture),
+            luabridge::overload<const std::string&, Framebuffer*, unsigned int>(&Mesh::setShaderTexture))
         .addFunction("getShaderTexture",
             luabridge::overload<const std::string&>(&Mesh::getShaderTexture),
             luabridge::overload<const std::string&, unsigned int>(&Mesh::getShaderTexture))

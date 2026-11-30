@@ -76,6 +76,7 @@
 #include "shader/ShaderVariantCollection.h"
 #include "shader/ShaderWarmup.h"
 #include "shader/ShaderManifest.h"
+#include "texture/Framebuffer.h"
 #include "shader/ShaderUniforms.h"
 #include "shader/ShaderGlobals.h"
 #include "util/Color.h"
@@ -86,8 +87,10 @@ using namespace jasperengine;
 #define PBR_LUA_PROPERTY(name, lobe, Lobe, field) \
     .addProperty(name, &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::get, \
                  &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::set)
+// (its own body, not PBR_LUA_PROPERTY: tools/lua_api reads one level of these macros)
 #define PBR_LUA_TEXTURE(name, lobe, Lobe, field) \
-    .addProperty(name, &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::get)
+    .addProperty(name, &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::get, \
+                 &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::set)
 
 namespace {
     // A field of Material::pbr as a flat Lua property of Material (MaterialPbr's table names
@@ -4081,11 +4084,12 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         PBR_LUA_TEXTURE("transmissionTexture", transmission, Transmission, map)
         PBR_LUA_TEXTURE("specularTexture", specular, Specular, map)
         PBR_LUA_TEXTURE("hairFlowTexture", hair, Hair, flowMap)
-        .addProperty("baseColorTexture", &Material::baseColorTexture)
-        .addProperty("emissiveTexture", &Material::emissiveTexture)
-        .addProperty("metallicRoughnessTexture", &Material::metallicRoughnessTexture)
-        .addProperty("occlusionTexture", &Material::occlusionTexture)
-        .addProperty("normalTexture", &Material::normalTexture)
+        // a Texture assigned is copied (m.emissiveTexture = m.baseColorTexture; then setMaterial)
+        .addProperty("baseColorTexture", &Material::baseColorTexture, &Material::baseColorTexture)
+        .addProperty("emissiveTexture", &Material::emissiveTexture, &Material::emissiveTexture)
+        .addProperty("metallicRoughnessTexture", &Material::metallicRoughnessTexture, &Material::metallicRoughnessTexture)
+        .addProperty("occlusionTexture", &Material::occlusionTexture, &Material::occlusionTexture)
+        .addProperty("normalTexture", &Material::normalTexture, &Material::normalTexture)
         // shader library, writable on the copy getMaterial gives (then setMaterial it):
         // shader is "" (built-in Lit), "library:<name>" or a project fork
         .addProperty("shader", &Material::shader, &Material::shader)
@@ -4144,10 +4148,20 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             const std::string global = ShaderGlobals::getBinding(self->shaderGlobalBindings, member);
             return global.empty() ? luabridge::LuaRef(L) : luabridge::LuaRef(L, global);
         })
-        // the texture of a @texture uniform by path ("" removes it: the manifest default binds)
-        .addFunction("setShaderTexture", +[](Material* self, const std::string& name, const std::string& path) {
-            ShaderLibraryValues::setTexture(self->shaderTextures, name, path);
-        })
+        // the texture of a @texture uniform by path ("" removes it: the manifest default binds),
+        // a Framebuffer or a Texture (a copy; a framebuffer or generated data is runtime only)
+        .addFunction("setShaderTexture",
+            luabridge::overload<Material*, const std::string&, const std::string&>(+[](Material* self, const std::string& name, const std::string& path) {
+                ShaderLibraryValues::setTexture(self->shaderTextures, name, path);
+            }),
+            luabridge::overload<Material*, const std::string&, Framebuffer*>(+[](Material* self, const std::string& name, Framebuffer* framebuffer) {
+                Texture texture;
+                texture.setFramebuffer(framebuffer);
+                ShaderLibraryValues::setTexture(self->shaderTextures, name, texture);
+            }),
+            luabridge::overload<Material*, const std::string&, const Texture&>(+[](Material* self, const std::string& name, const Texture& texture) {
+                ShaderLibraryValues::setTexture(self->shaderTextures, name, texture);
+            }))
         // a cube map (a @texture ... cube uniform): one image of the six faces, or six images
         .addFunction("setShaderCubeTexture",
             luabridge::overload<Material*, const std::string&, const std::string&>(+[](Material* self, const std::string& name, const std::string& path) {
