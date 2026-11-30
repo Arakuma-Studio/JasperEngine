@@ -28,6 +28,7 @@
 #include "script/LuaBinding.h"
 #include "subsystem/CullingSystem.h"
 #include "subsystem/ActionSystem.h"
+#include "camera/CameraShake.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
 #include "subsystem/AudioSystem.h"
@@ -151,6 +152,7 @@
 #include "subsystem/VideoPlayerSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
+#include "subsystem/NavigationSystem.h"
 #include "subsystem/CameraControlSystem.h"
 #include "pose/ModelRig.h"
 #include "pose/PoseAnimatorRuntime.h"
@@ -5227,14 +5229,13 @@ Scene* editor::Project::runtimeSceneOf(const PlayRuntimeScene& entry) {
     return runtime ? runtime->scene : nullptr;
 }
 
-void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
+void editor::Project::setRuntimeCamera(const PlayRuntimeScene& entry) {
     SceneProject* runtime = runtimeOf(entry);
     if (!runtime || !runtime->scene) return;
 
-    runtime->scene->getSystem<MeshSystem>()->setFoliagePreviewEntity(NULL_ENTITY);
-
-    // a 3D scene without a camera draws through the engine's default one, in the export too
-    // (Unity's "No cameras rendering"): said once, not set to nothing
+    // an export resolves it as it loads the scene; until now the edit-time scene held the Scene
+    // view's camera. A 3D scene without one draws through the engine's default camera, in the
+    // export too (Unity's "No cameras rendering"): said once, not set to nothing
     Entity camera = getSceneCamera(runtime);
     if (camera != NULL_ENTITY) {
         runtime->scene->setCamera(camera);
@@ -5242,6 +5243,13 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
         Out::warning("Scene \"%s\" has no camera: add a Camera or set its main camera (the game draws it through the default camera)",
                      runtime->name.c_str());
     }
+}
+
+void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
+    SceneProject* runtime = runtimeOf(entry);
+    if (!runtime || !runtime->scene) return;
+
+    runtime->scene->getSystem<MeshSystem>()->setFoliagePreviewEntity(NULL_ENTITY);
 
     // play reuses the edit-time Scene without a reload, so re-arm reflection
     // probes: "On Load" (and static capture-once) probes should capture the
@@ -5329,7 +5337,20 @@ void editor::Project::cleanupPlaySession(const std::shared_ptr<PlaySession>& ses
     }
 }
 
+void editor::Project::holdBusyFrames(int frames, const std::string& label) {
+    busyFrames = std::max(busyFrames, frames);
+    busyFramesLabel = label;
+}
+
+std::string editor::Project::takeBusyFrame() {
+    if (busyFrames <= 0) return {};
+    busyFrames--;
+    return busyFramesLabel;
+}
+
 bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene, bool loadSceneData, bool allowOutside){
+    // a heavy scene takes seconds to read, decode and set up: known work, not a hang
+    const diag::BusyScope busy("Loading scene " + filepath.filename().string(), 120'000);
     // Both outside the try so a failure can undo exactly what was built. The file is
     // parsed before anything is appended, so only this call's own entry may be popped.
     SceneProject* targetScene = nullptr;
@@ -5477,6 +5498,10 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         // with the new one
         targetScene->isModified = loadSceneData && (targetScene->prefabRefsChanged || restoring);
         targetScene->opened = opened;
+        if (opened) {
+            // its first draws load its documents and make its pipelines
+            holdBusyFrames(kBusyFramesAfterLoad, "Drawing the opened scene " + targetScene->name);
+        }
 
         if (opened) {
             addTab(TabType::SCENE, targetScene->filepath.string());
@@ -7141,6 +7166,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause) const{
     scene->getSystem<CameraControlSystem>()->setPaused(pause);
     // the wakes hold with the game (a hull dragged in edit mode leaves none)
     if (auto water = scene->findSystem<WaterInteractionSystem>()) water->setPaused(pause);
+    // NavMesh Agents walk in Play only; edit-mode bakes, grids and area volumes are the
+    // NavigationEditor's, and queries load the navmesh themselves
+    if (auto navigation = scene->findSystem<NavigationSystem>()) navigation->setPaused(pause);
     // only the tile animation clock (S50 R73): the layers keep drawing; a stopped scene's moves
     // while the Scene view's Always Refresh is on (updateSceneRender)
     if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setPaused(pause);
@@ -7559,6 +7587,9 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         sceneProject->scene->getSystem<CameraControlSystem>()->resetAll();
         // and the Video Players: their sources close, playOnAwake runs again at the next Play
         if (auto videos = sceneProject->scene->findSystem<VideoPlayerSystem>()) videos->resetPlayers();
+        // and the NavMesh Agents: their crowd poses and destinations would walk the restored
+        // Transforms back to where Play left them
+        if (auto navigation = sceneProject->scene->findSystem<NavigationSystem>()) navigation->resetAgents();
 
         // The copy goes with Stop, so its id does too: after the prefab instances the game
         // made in it went (their destroyer finds the copy by that id), before the copy is
@@ -10736,7 +10767,7 @@ bool editor::Project::hasUnsavedPrefabs() const{
 }
 
 
-void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache){
+void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache, bool markModified){
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject) return;
 
@@ -10746,7 +10777,7 @@ void editor::Project::updateAllScriptsProperties(uint32_t sceneId, ScriptPropert
         Signature signature = sceneProject->scene->getSignature(entity);
         if (signature.test(sceneProject->scene->getComponentId<ScriptComponent>())) {
             ScriptComponent& scriptComponent = sceneProject->scene->getComponent<ScriptComponent>(entity);
-            updateScriptProperties(sceneProject, entity, scriptComponent.scripts, "", "", cache);
+            updateScriptProperties(sceneProject, entity, scriptComponent.scripts, "", "", cache, markModified);
         }
     }
 }
@@ -10776,10 +10807,10 @@ bool editor::Project::scriptEntryUsesFile(const ScriptEntry& entry, const fs::pa
 }
 
 bool editor::Project::updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
-                                             const std::string& inMemoryPath, ScriptPropertyCache* cache) {
+                                             const std::string& inMemoryPath, ScriptPropertyCache* cache, bool markModified) {
     const bool hasChanges = refreshScriptEntries(sceneProject ? "Scene \"" + sceneProject->name + "\"" : std::string("Scene"), scripts,
                                                  inMemoryContent, inMemoryPath, cache);
-    if (hasChanges && sceneProject) {
+    if (hasChanges && sceneProject && markModified) {
         sceneProject->isModified = true;
     }
 
@@ -11110,7 +11141,8 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
         bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
 
         if (currentSceneProject.opened || (isInvolvedScene && currentSceneProject.scene)) {
-            updateAllScriptsProperties(currentSceneProject.id);
+            // the lists follow the scripts as at a load: not an edit, so no save of an unedited scene
+            updateAllScriptsProperties(currentSceneProject.id, nullptr, false);
 
             if (isInvolvedScene) {
                 warnPreservedNotInBuild(currentSceneProject);
@@ -11267,6 +11299,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
         auto prepared = std::make_shared<std::promise<PlayStartupPrepared>>();
         std::future<PlayStartupPrepared> preparedFuture = prepared->get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, session, sceneId, prepared]() {
+            const diag::BusyScope busy("Preparing Play", 120'000);
             PlayStartupPrepared result;
             try {
                 result = preparePlayStartup(session, sceneId);
@@ -11345,6 +11378,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
         editor::getEditorHost().enqueueMainThreadTask(
             [this, session, sceneId, hasCppScripts, playSnapshot = std::move(playSnapshot), playEntities = std::move(playEntities),
              playPrefabState = std::move(playPrefabState)]() mutable {
+                // the scripts' init and the scenes' setup of a heavy game take seconds
+                const diag::BusyScope busy("Starting the game's scenes", 120'000);
                 if (session->cancelled.load(std::memory_order_acquire)) {
                     session->startupThreadDone.store(true, std::memory_order_release);
                     return;
@@ -11379,6 +11414,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // C++ projects run Lua scripts too, through the plugin's initScripts
                 LuaBinding::clearLoadedProjectModules();
+                // and the globals the last Play left
+                LuaBinding::beginPlaySession();
                 if (gametests::PlayData::get().beforeScripts) gametests::PlayData::get().beforeScripts();
 
                 // Frame pacing, orientation, screen sleep and application info, before any
@@ -11445,6 +11482,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     // the edit-time scene plays in place: its Particle Systems start as loaded
                     // ones (the Scene view's preview stopped or played some), before any script
                     scene->getSystem<ParticleSubsystem>()->resetForPlay();
+                    setRuntimeCamera(entry);
                     if (hasCppScripts) {
                         conector.init(scene);
                     } else {
@@ -11456,6 +11494,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 SceneManager::endStartingScenes();
 
                 finalizeStart(sceneProject, session->runtimeScenes);
+                // the game's first frames: its scripts' start, its documents and pipelines
+                holdBusyFrames(kBusyFramesAfterLoad, "The game's first frames");
                 session->startupSucceeded.store(true, std::memory_order_release);
                 session->startupThreadDone.store(true, std::memory_order_release);
             });
@@ -11534,6 +11574,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
         entry.scriptsRan = true;
 
         Scene* scene = runtimeSceneOf(entry);
+        setRuntimeCamera(entry);
         if (conector.isLibraryConnected()) {
             conector.init(scene);
         }else{
@@ -11898,6 +11939,8 @@ void editor::Project::start(uint32_t sceneId) {
     resetPlayAudio(true);
     // and from the declared global shader values (Project Settings > Graphics > Shader Globals)
     resetPlayShaderGlobals();
+    // and CameraShake's one-time warnings (a missing Camera Shaker) say it again in this Play
+    CameraShake::resetWarnings();
     CommandHandle::get(sceneId)->beginPlaySession();
     editor::getEditorHost().saveAllCodeEditors();
     editor::getEditorHost().requestScenePlayFocus(sceneId);
@@ -11937,9 +11980,9 @@ void editor::Project::pause(uint32_t sceneId) {
     }
 
     if (session && session->mainSceneId == sceneId) {
+        // the editor's pause is not the application's: Engine.onPause, onApplicationPause and
+        // the rest of the lifecycle stay for the OS (send_input's app events simulate it)
         if (sceneProject->playState == ScenePlayState::PLAYING) {
-            Engine::onPause.call();
-
             std::vector<PlayRuntimeScene> runtimeScenesCopy;
             {
                 std::scoped_lock lock(playSessionMutex);
@@ -11954,10 +11997,7 @@ void editor::Project::pause(uint32_t sceneId) {
             sceneProject->playState = ScenePlayState::PAUSED;
             journalPlay("pause");
         }
-        return;
     }
-
-    Engine::onPause.call();
 }
 
 void editor::Project::resume(uint32_t sceneId) {
@@ -11975,8 +12015,6 @@ void editor::Project::resume(uint32_t sceneId) {
 
     if (session && session->mainSceneId == sceneId) {
         if (sceneProject->playState == ScenePlayState::PAUSED) {
-            Engine::onResume.call();
-
             std::vector<PlayRuntimeScene> runtimeScenesCopy;
             {
                 std::scoped_lock lock(playSessionMutex);
@@ -11992,10 +12030,7 @@ void editor::Project::resume(uint32_t sceneId) {
             journalPlay("resume");
             editor::getEditorHost().requestScenePlayFocus(sceneId);
         }
-        return;
     }
-
-    Engine::onResume.call();
 }
 
 void editor::Project::stop(uint32_t sceneId) {
@@ -12193,6 +12228,9 @@ void editor::Project::stop(uint32_t sceneId) {
                     CommandHandle::get(mainSceneProject->id)->endPlaySession(false);
                 }
             }
+
+            // the Play's globals are undone at the next start; its Lua garbage goes now (E135)
+            LuaBinding::endPlaySession();
 
             // the played scene's Buttons are the edited ones again: no selection or hold, no state
             // scale, the authored look (their runtime fields survive the snapshot's restore)
@@ -12491,6 +12529,7 @@ Scene* editor::Project::createPersistentRuntimeScene() {
     entry.scriptsRan = true;
     assignPlayRuntimeId(entry.copy);
     // the camera, the game's flags (initialized, PLAYING), running systems
+    setRuntimeCamera(entry);
     prepareRuntimeScene(entry);
     if (mainSceneProject->playState == ScenePlayState::PAUSED) {
         pauseEngineScene(entry.copy->scene, true);

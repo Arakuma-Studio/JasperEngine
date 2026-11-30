@@ -399,6 +399,10 @@ namespace {
          "and style, with its font-effect and text-effect. They can look different from the rest of the text. Use a font that "
          "has the characters, or name one that has them after it in font-family. An info once the text is drawn; a warning from "
          "check --ui and inspect_ui of a file, for the static text of the document's own fonts."},
+        {codes::MissingGlyph, W, false, "missing-glyph", "Characters no font has",
+         "Characters of the text are in no face of its font chain (the font-family list, the registered fallback fonts, the "
+         "built-in Roboto and Noto Sans Arabic): each draws as an empty box. No emoji or symbol font is built in. Add a font that "
+         "has them to font-family or as a fallback font, or use other characters. Reported once the text is drawn."},
         // ---- INPUT
         {codes::PagePressListener, I, false, "page-press-listener", "Page takes presses",
          "A transparent page (the document or its <body>) lets presses through its empty parts to the documents below and the "

@@ -33,6 +33,10 @@ lists, forms or animation. Edit mode runs no Lua: a document's script logic runs
   VHS, pixelate and the other post effects leave them sharp; `camera` (Screen Space - Camera)
   composites them in the camera's pass, so render scale and post-processing apply to them, as
   to the component UI. Set `camera` for a HUD that should go through a CRT or VHS look.
+  `overlay_above_layers` (Screen Space - Overlay (Above Layers)) composites them as `overlay`
+  once every scene has drawn: over the scenes stacked as layers after it, their component UI
+  (on-screen buttons and sticks of a `ui` scene) and documents, which it also takes input
+  before. Set it on the scene of a pause, shop or results screen that must cover touch controls.
 - In game views (the Game view, Play, exported games) Overlay documents fill the viewport
   under every camera: perspective, orthographic of any size, UI. Under `camera`, UI and
   orthographic cameras show the canvas in world space, moving with the camera.
@@ -1682,8 +1686,9 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
   `doc:getDiagnostics()` once the text is drawn, a warning from `check --ui` for the static text of
   the document's own fonts.
   Fix it with a font that has them, or name one after the first in `font-family`.
-- A character no loaded font covers draws a missing-glyph box; control characters draw
-  nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
+- A character no loaded font covers draws a missing-glyph box, and `HTMLUI-FONT-0002` (a
+  warning in `doc:getDiagnostics()` and the Console once the text is drawn) names it: no emoji
+  or symbol font is built in, so add a font that has it. Control characters draw nothing. Text is rasterized at each context's pixel ratio (the screen's, or `pixelRatio` for
   documents on meshes), so it stays sharp.
 
 ### Prewarming text and images
@@ -1706,6 +1711,10 @@ HtmlUI.prewarmImage({ "ui/power-ups.png", "ui/atlas.png#sprite=star" })
 - The glyphs are made on background jobs and put in the atlas within `HtmlUI.prewarmBudgetMs` a
   frame (default 2); images decode in the background and upload a few a frame. With a fixed clock
   (play's `fixed_fps`, a fixed UI time) a prewarm is done at the next update.
+- A scene's documents keep the texture of every image they drew until the scene ends. A sequence
+  of large pictures (a cutscene's paintings) frees each one it is done with:
+  `HtmlUI.releaseImage("ui/paintings/intro1.png")` (C++ `HtmlUI::releaseImage`). An element still
+  showing it decodes it again.
 
 ### Icons
 

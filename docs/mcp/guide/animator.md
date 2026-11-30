@@ -144,7 +144,8 @@ events also call the scripts' methods of the same name (`sendEventsToScripts`).
 Controller), `legacyRootDrift` (true on Animators saved before off meant in place: they keep the
 drift), `rootMotionBone`, `updateMode` (normal, animate_physics, unscaled_time),
 `cullingMode` (always_animate, cull_update_transforms, cull_completely), `writeBones` (all,
-exposed + `exposedBones`), `eventMode` (leader_only, all), `retarget` (auto, off), `clipOverrides`
+exposed + `exposedBones`: a script's `onPostUpdate` can override a bone the Animator writes, and
+the skin shows it that frame), `eventMode` (leader_only, all), `retarget` (auto, off), `clipOverrides`
 ([{original, replacement}]: the same controller with other clips) and `ik` (two_bone, fabrik,
 look_at, foot_ik, foot_lock constraints: bones as paths or humanoid slots, a target GameObject or
 Lua target, weight and an optional weight parameter; foot_ik raycasts the ground below each foot

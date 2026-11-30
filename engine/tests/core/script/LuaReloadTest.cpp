@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <string>
 #include <vector>
@@ -410,6 +411,52 @@ TEST_F(LuaReloadTest, ModuleSyntaxErrorKeepsOld) {
     EXPECT_EQ(report.errorLine, 1);
     EXPECT_TRUE(truth("reloadHolder.greet() == 'old'"));
     ASSERT_EQ(lua("package.loaded['reloadutil2'] = nil"), "");
+}
+
+// #413: a module's top level that starts a timer runs again at the reload; the old code's timer
+// stops, so one copy runs, not two. A reload that fails keeps the old one. Red: both tick
+TEST_F(LuaReloadTest, ModuleReloadStopsTheOldCodesCallbacks) {
+    const char* const v1 = R"(
+local M = {}
+M.timer = Timer.every(0.001, function() reloadLog.v1 = (reloadLog.v1 or 0) + 1 end)
+return M
+)";
+    const char* const v2 = R"(
+local M = {}
+M.timer = Timer.every(0.001, function() reloadLog.v2 = (reloadLog.v2 or 0) + 1 end)
+return M
+)";
+    const auto tick = [] {
+        Scheduler& scheduler = Scheduler::game();
+        scheduler.advance(TimeDomain::Game, 0.001);
+        scheduler.process(TimeDomain::Game);
+    };
+    ASSERT_EQ(lua("reloadLog = {}"), "");
+    // as require loads it: the chunk named after the file
+    const std::string chunk = lua_reload::chunkName("reloadticker.lua");
+    ASSERT_EQ(luaL_loadbuffer(L, v1, std::strlen(v1), chunk.c_str()), LUA_OK);
+    ASSERT_EQ(lua_pcall(L, 0, 1, 0), LUA_OK) << lua_tostring(L, -1);
+    lua_getglobal(L, "package");
+    lua_getfield(L, -1, "loaded");
+    lua_pushvalue(L, -3);
+    lua_setfield(L, -2, "reloadticker");
+    lua_pop(L, 3);
+    tick();
+    ASSERT_EQ(number("reloadLog.v1 or 0"), 1);
+
+    const lua_reload::Report broken = lua_reload::reloadModule(L, "reloadticker", "reloadticker.lua", "return {");
+    EXPECT_TRUE(broken.keptOld);
+    EXPECT_EQ(broken.droppedCallbacks, 0);
+    tick();
+    EXPECT_EQ(number("reloadLog.v1 or 0"), 2) << "a failed reload keeps the old timer";
+
+    const lua_reload::Report report = lua_reload::reloadModule(L, "reloadticker", "reloadticker.lua", v2);
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(report.droppedCallbacks, 1) << "the old code's timer";
+    tick();
+    EXPECT_EQ(number("reloadLog.v1 or 0"), 2) << "the old code's timer no longer runs beside the new one";
+    EXPECT_EQ(number("reloadLog.v2 or 0"), 1);
+    ASSERT_EQ(lua("package.loaded['reloadticker'].timer:cancel(); package.loaded['reloadticker'] = nil"), "");
 }
 
 TEST(LuaReloadErrorLine, ReadsBothChunkForms) {

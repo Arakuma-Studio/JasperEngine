@@ -90,6 +90,22 @@ TEST(StreamScene, ChangedSceneSettingsRoundTrip){
     EXPECT_EQ(dumpScene(&read), dumpScene(&scene));
 }
 
+// the Ambient Color is kept linear for drawing: a load and save write back the digits that were
+// read, not a linear-to-sRGB round trip of them (#504)
+TEST(StreamScene, GlobalIlluminationColorKeepsItsDigits){
+    int drifted = 0;
+    for (int i = 1; i <= 1000; i++){
+        const float value = (float)i / 1000.0f + 0.000310003f;
+        Scene scene;
+        scene.setGlobalIllumination(0.5f, Vector3(value, value * 0.5f, value * 0.25f));
+        const std::string saved = dumpScene(&scene);
+        Scene read;
+        Stream::decodeScene(&read, YAML::Load(saved));
+        if (dumpScene(&read) != saved || !(read.getGlobalIlluminationColor() == Vector3(value, value * 0.5f, value * 0.25f))) drifted++;
+    }
+    EXPECT_EQ(drifted, 0);
+}
+
 // water planar reflections (water-reflections spec 6.4): written only away from their defaults,
 // read back; a scene without them takes the defaults
 TEST(StreamScene, PlanarReflectionSettings){
