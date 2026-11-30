@@ -257,15 +257,17 @@ TEST(PoseSampler, AutoCurveIsSmoothThroughThePoses){
         }
     }
 
-    // Linear kinks at the same key (what auto removes)
+    // Linear kinks where the arm turns back (key 2: forward 0 -> 30 -> 5), what auto smooths
     PoseAnimationData linear = makeAnimation(walkBodies(), true, 0.0f);
     linear.settings.transition.curve = TransitionCurve::Linear;
     linear.settings.transition.duration = 0.25f;
+    linear.settings.overlap = 0.0f;
+    linear.settings.looseness = 0.0f;
     const SamplerInput linearInput = inputFor(linear, rig);
-    const double t1 = linearInput.timeline.start[1];
-    const Vec3d before = bodyRate(linearInput, t1 - 1e-3, 1e-3, boneIndex(H::LeftUpperArm));
-    const Vec3d after = bodyRate(linearInput, t1, 1e-3, boneIndex(H::LeftUpperArm));
-    EXPECT_GT((after - before).length(), 0.2 * after.length());
+    const double t2 = linearInput.timeline.start[2];
+    const Vec3d before = bodyRate(linearInput, t2 - 1e-3, 1e-3, boneIndex(H::LeftUpperArm));
+    const Vec3d after = bodyRate(linearInput, t2, 1e-3, boneIndex(H::LeftUpperArm));
+    EXPECT_GT((after - before).length(), 0.1 * std::max(after.length(), before.length()) + 0.05);
 
     // a held key rests: zero rate on both sides
     PoseAnimationData held = makeAnimation(walkBodies(), true, 0.0f);
@@ -275,8 +277,9 @@ TEST(PoseSampler, AutoCurveIsSmoothThroughThePoses){
     held.poses[1].hold = 0.2f;
     const SamplerInput heldInput = inputFor(held, rig);
     const double arrive = heldInput.timeline.start[0] + held.settings.transition.duration;
-    EXPECT_LT(bodyRate(heldInput, arrive - 1e-3, 1e-3, boneIndex(H::LeftUpperArm)).length(), 0.05);
-    EXPECT_LT(bodyRate(heldInput, heldInput.timeline.start[1], 1e-3, boneIndex(H::LeftUpperArm)).length(), 0.05);
+    // (a short step: the rate falls to zero at the key, the step's average is half its acceleration times h)
+    EXPECT_LT(bodyRate(heldInput, arrive - 1e-4, 1e-4, boneIndex(H::LeftUpperArm)).length(), 0.05);
+    EXPECT_LT(bodyRate(heldInput, heldInput.timeline.start[1], 1e-4, boneIndex(H::LeftUpperArm)).length(), 0.05);
 }
 
 // #117 (pose-hand-shapes AC2): a hand's shape moves with its hand's timing, every curve, and
