@@ -3158,8 +3158,11 @@ JPH::BodyID PhysicsSystem::createStaticBodyForShape(Entity entity, const JPH::Sh
     return body->body;
 }
 
+// A background job's half (VoxelSystem): Jolt's prepare takes no body lock and is the same through
+// either interface, so it reads none of the flags the main thread's step toggles (steppingWorld3D,
+// lock3DBodies), and it makes no world: createStaticBodyForShape made it before the job was queued
 JPH::BodyInterface::AddState PhysicsSystem::prepareBodies(std::span<JPH::BodyID> ids){
-    return getBodyInterface3D().AddBodiesPrepare(ids.data(), static_cast<int>(ids.size()));
+    return world3D.GetBodyInterfaceNoLock().AddBodiesPrepare(ids.data(), static_cast<int>(ids.size()));
 }
 
 void PhysicsSystem::finalizeBodies(std::span<JPH::BodyID> ids, JPH::BodyInterface::AddState state){

@@ -349,6 +349,12 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
             report.error = path + ": the script must return a table (its module)";
             break;
         }
+        if (const char* reserved = LuaBinding::scriptClassReservedMember(L, -1)) {
+            report.keptOld = true;
+            report.error = path + ": its table defines '" + reserved +
+                           "', a member every script has (enabled, isActiveAndEnabled, gameObject); rename it";
+            break;
+        }
     }
     if (report.keptOld) {
         current->dropped = true;
@@ -390,17 +396,9 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
         lua_rawset(L, -3);
         lua_pop(L, 1);
 
-        // new code
-        if (lua_getmetatable(L, self)) {
-            lua_pushvalue(L, module);
-            lua_setfield(L, -2, "__index");
-            lua_pop(L, 1);
-        } else {
-            lua_newtable(L);
-            lua_pushvalue(L, module);
-            lua_setfield(L, -2, "__index");
-            lua_setmetatable(L, self);
-        }
+        // new code, set up as at the instance's creation: a bare module as __index would
+        // lose ScriptInstanceBase (self:startCoroutine...) and the engine members (gameObject)
+        LuaBinding::rebindScriptClass(L, self, module);
 
         // properties, by name
         std::vector<ScriptProperty> merged;
@@ -529,7 +527,8 @@ bool lua_reload::isModuleLoaded(lua_State* L, const std::string& moduleName){
     return loaded;
 }
 
-lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code){
+lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code,
+                                            bool retireOldCallbacks){
     Report report;
     report.path = path;
     if (!L) {
@@ -554,16 +553,31 @@ lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& mod
         lua_settop(L, base);
         return report;
     }
+    // as for a script: what the new code makes is a generation of its own. The old one's
+    // callbacks stop once the new code ran, or its top level (run again) would start a second
+    // copy of what it starts beside the first
+    std::shared_ptr<ChunkGeneration>& current = generationOf(source);
+    const std::shared_ptr<ChunkGeneration> oldGeneration = current;
+    if (retireOldCallbacks) current = std::make_shared<ChunkGeneration>();
+
     // require's arguments: the module name and where it was found
     lua_pushstring(L, moduleName.c_str());
     lua_pushstring(L, path.c_str());
     if (LuaBinding::pcallWithTraceback(L, 2, 1) != LUA_OK) {
         fail(report, L, "error while loading");
+        if (retireOldCallbacks) {
+            current->dropped = true;
+            current = oldGeneration;
+        }
         lua_settop(L, base);
         return report;
     }
     const int fresh = lua_gettop(L);
     report.instances = 1;
+    if (retireOldCallbacks) {
+        report.droppedCallbacks = oldGeneration->live.load(std::memory_order_relaxed);
+        oldGeneration->dropped = true;
+    }
 
     if (!lua_istable(L, fresh) || !lua_istable(L, old)) {
         // require stores true for a module returning nothing

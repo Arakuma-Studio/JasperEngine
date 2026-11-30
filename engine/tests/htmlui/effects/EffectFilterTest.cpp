@@ -204,6 +204,36 @@ TEST_F(EffectFilterTest, TheFilterRegionIsTheElements){
     }
 }
 
+// #72: crt's opaque screen is the element's rounded border box. Its layer also holds the card's box-shadow; there, and
+// over the rounded corners, the content stays as it is instead of turning opaque black.
+TEST_F(EffectFilterTest, AnOpaqueScreenStaysInTheRoundedBorderBox){
+    effect("crt");
+    const auto card = [this](const char* filter){
+        TestImage image;
+        std::string error;
+        EXPECT_TRUE(scene->loadHtml(std::string("<!DOCTYPE html><html><head><style>\n"
+                                                "html, body { margin: 0; width: 360px; height: 240px; background: #ffffff; }\n"
+                                                "#fx { position: absolute; left: 80px; top: 60px; width: 200px; height: 120px; background: #3a6ea5; "
+                                                "border-radius: 40px; box-shadow: 0 0 24px 12px rgba(255, 128, 0, 0.6); ") + filter +
+                                        " }\n</style></head><body><div id=\"fx\"></div></body></html>",
+                                    &error)) << error;
+        EffectClock::setFixedTime(1.5);
+        EXPECT_TRUE(scene->capture(image));
+        return image;
+    };
+    const TestImage page = card("filter: none;");
+    const TestImage crt = card("filter: effect(crt);");
+    // the shadow beside, above and below the card
+    EXPECT_LE(maxDifferenceIn(page, crt, 50, 100, 78, 140), 2) << "left of the card";
+    EXPECT_LE(maxDifferenceIn(page, crt, 282, 100, 310, 140), 2) << "right of the card";
+    EXPECT_LE(maxDifferenceIn(page, crt, 140, 30, 220, 58), 2) << "above the card";
+    EXPECT_LE(maxDifferenceIn(page, crt, 140, 182, 220, 210), 2) << "below the card";
+    // the top-left corner outside its 40 px radius (the arc passes (91.7, 71.7))
+    EXPECT_LE(maxDifferenceIn(page, crt, 80, 60, 88, 68), 2) << "the rounded corner";
+    // the screen itself
+    EXPECT_GT(maxDifferenceIn(page, crt, 120, 80, 240, 160), 32);
+}
+
 // A running clock redraws an animated filter every frame, as it does a paint effect: a view that
 // redraws only when its context asks (the editor's edit view, GetNextUpdateDelay) kept the first
 // frame of a document whose effects were all filters (a filter is compiled once per reload, the

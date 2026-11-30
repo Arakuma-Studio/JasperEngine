@@ -783,7 +783,7 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
 
         }else if (directive == "texture"){
             if (args.size() < 2){
-                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [feature=F] [default[F]=<default>]");
+                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [linear] [lookup] [feature=F] [default[F]=<default>]");
                 continue;
             }
             auto parseDefault = [](const std::string& name, ShaderTextureDefault& value){
@@ -835,6 +835,10 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                     texture.cube = true;
                 }else if (!args[a].quoted && lower(args[a].text) == "main"){
                     texture.main = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "linear"){
+                    texture.linear = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "lookup"){
+                    texture.lookup = true;
                 }else if (args[a].quoted && texture.label.empty()){
                     texture.label = args[a].text;
                 }else{

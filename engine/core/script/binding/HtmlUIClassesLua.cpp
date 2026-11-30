@@ -27,6 +27,7 @@
 #include "object/ui/HtmlUIScriptInternal.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "texture/Framebuffer.h"
+#include "htmlui/HtmlUI.h"
 #include "htmlui/HtmlUIImageCache.h"
 #include "htmlui/compat/DocumentLoader.h"
 #include "htmlui/HtmlUIPrewarm.h"
@@ -1815,6 +1816,8 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .addStaticFunction("prewarmImage", &htmlUIPrewarmImage)
         // ms of the main thread per frame for placing prewarmed glyphs (default 2)
         .addStaticProperty("prewarmBudgetMs", &UIPrewarm::getBudgetMs, &UIPrewarm::setBudgetMs)
+        // path: the image file's decoded texture freed now, not when its documents' scene ends; shown again, it decodes again
+        .addStaticFunction("releaseImage", &HtmlUI::releaseImage)
         .endClass();
 
 
