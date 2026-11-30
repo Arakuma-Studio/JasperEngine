@@ -63,8 +63,9 @@ namespace jasperengine {
         JASPERENGINE_API std::string chunkName(std::string_view path);
 
         // Compiles `code` (chunk "@<path>"), runs it once per live instance (the first run is the
-        // probe: it must return a table), then, only when every run succeeded, swaps the new
-        // module table in as each instance's __index, reconciles the script properties with
+        // probe: it must return a table), then, only when every run succeeded, makes the new
+        // module table each instance's class (as at its creation: ScriptInstanceBase's methods
+        // and the engine members stay; its coroutines keep running), reconciles the script properties with
         // newProps (same name and kind keep the runtime value, kind changes are converted or
         // reset, new ones get their default, removed ones become nil), moves the instance's
         // named event registrations to the new methods, drops the anonymous callbacks the old
@@ -78,8 +79,12 @@ namespace jasperengine {
         // in place (functions replaced, added or removed; new data keys added, existing ones
         // keep their values), so every holder of the table sees the new functions. A module
         // that returns something else replaces the entry (with a warning). A module nobody
-        // required is left alone (instances 0). `path` names the chunk.
-        JASPERENGINE_API Report reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code);
+        // required is left alone (instances 0). `path` names the chunk. The callbacks and
+        // timers the old code of the chunk made stop (droppedCallbacks), as for a script;
+        // retireOldCallbacks false leaves them to a reload of the same chunk that already
+        // retired them (a file required under two names, or also a script).
+        JASPERENGINE_API Report reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code,
+                                             bool retireOldCallbacks = true);
         // Whether package.loaded holds moduleName (a project module that was required)
         JASPERENGINE_API bool isModuleLoaded(lua_State* L, const std::string& moduleName);
 

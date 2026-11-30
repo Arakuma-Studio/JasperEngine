@@ -104,6 +104,19 @@ async def test_eval_lua_values_errors_and_timeout(ed: Editor):
         ed.check(error.is_error and "evaluation-probe" in error.text, error.text)
         loop = await ed.call_raw("eval_lua", {"code": "while true do end", "timeout_seconds": 0.1})
         ed.check(loop.is_error and "timed out" in loop.text, loop.text)
+        # a coroutine.create the eval made runs on after it without the eval's timeout (#513)
+        await ed.call("eval_lua", timeout_seconds=0.1, code=(
+            "evalCoRuns, evalCoError = 0, nil "
+            "evalCo = coroutine.create(function() while true do "
+            "for _ = 1, 20000 do end evalCoRuns = evalCoRuns + 1 coroutine.yield() end end) "
+            "Timer.every(0.01, function() local ok, e = coroutine.resume(evalCo) "
+            "if not ok then evalCoError = tostring(e) return false end end)"))
+        started = time.monotonic()
+        while time.monotonic() - started < 0.5:
+            await ed.call("wait", frames=5)
+        co = (await ed.call("eval_lua", code="return evalCoError, evalCoRuns"))["values"]
+        ed.check(co[0] is None, f"the coroutine failed after the eval: {co[0]}")
+        ed.check(co[1] >= 5, f"it ran each frame: {co[1]} runs")
         ed.check_eq((await ed.call("get_play_state"))["state"], "playing",
                     "an evaluation failure does not crash the running scene")
     finally:

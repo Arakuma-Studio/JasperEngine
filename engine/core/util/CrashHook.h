@@ -6,6 +6,7 @@
 #include "Export.h"
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -23,6 +24,14 @@ namespace jasperengine {
         extern JASPERENGINE_API std::atomic<bool> crashHookActive;
     }
 
+    // Puts back state a recovered crash left half-changed (the Lua state mid-call): `enter` runs
+    // before each runGuarded call and `leave` after it with what `enter` returned, `recovered`
+    // when the call faulted or threw. Both run on the guarding thread, whichever it is.
+    struct CrashGuardListener {
+        size_t (*enter)() = nullptr;
+        void (*leave)(size_t token, bool recovered) = nullptr;
+    };
+
     class JASPERENGINE_API CrashHook {
     public:
         // nullptr removes it. Main thread.
@@ -36,6 +45,8 @@ namespace jasperengine {
         // "NAME (description) [code=N]" in errorInfo, or threw a C++ exception, with
         // describeCurrentException's text (the exception is caught inside the guard).
         static bool runGuarded(void (*function)(void*), void* context, std::string& errorInfo);
+        // nullptr removes it; the listener must outlive every guarded call. Main thread.
+        static void setGuardListener(const CrashGuardListener* listener);
         // Runs function(context) and catches any C++ exception: false with its description in
         // errorInfo
         static bool runCatching(void (*function)(void*), void* context, std::string& errorInfo);

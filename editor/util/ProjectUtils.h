@@ -172,6 +172,9 @@ public:
         bool returnedTable = false;
         bool noPropertiesField = false;
         bool propertiesTable = false;   // `properties` is a table (another value declares nothing: kept)
+        // Ok: properties named like a function of the script table or its __index tables, with
+        // the line that function is defined at: the instance's field hides the method
+        std::vector<std::pair<std::string, int>> hiddenMethods;
     };
     // Reads a Lua script's properties as the editor does: runs its top level in L (this
     // executes the file) and reads the `properties` of the table it returns, all in protected

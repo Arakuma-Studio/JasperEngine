@@ -663,7 +663,8 @@ const EnumOptions& waterWakeResolutionOptions() {
 const EnumOptions& uiRenderModeOptions() {
     static const EnumOptions options = {
         {(int)UIRenderMode::OVERLAY, "overlay", "Screen Space - Overlay"},
-        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"}
+        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"},
+        {(int)UIRenderMode::OVERLAY_ABOVE_LAYERS, "overlay_above_layers", "Screen Space - Overlay (Above Layers)"}
     };
     return options;
 }

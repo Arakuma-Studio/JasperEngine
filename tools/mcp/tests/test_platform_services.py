@@ -90,6 +90,22 @@ async def test_app_events_keep_the_documented_order(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_editor_pause_is_not_an_app_pause(ed: Editor):
+    # the editor's pause, step and resume are Play controls: the game hears no lifecycle event (#553)
+    s = await setup(ed)
+    await ed.call("play", action="start", scene=s["scene"])
+    try:
+        await lua(ed, "platformLog = {}")
+        await ed.call("play", action="pause")
+        await ed.call("play", action="step")
+        await ed.call("play", action="resume")
+        ed.check_eq(await log_since_start(ed), [])
+        state = (await ed.call("get_play_state"))["platform"]
+        ed.check(state["focused"] and not state["paused"], f"still focused and running: {state}")
+    finally:
+        await ed.call("play", action="stop")
+
+
 async def test_a_simulated_pause_ends_with_the_play(ed: Editor):
     s = await setup(ed)
     await ed.call("play", action="start", scene=s["scene"])
