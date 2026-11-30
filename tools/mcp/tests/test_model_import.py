@@ -5,7 +5,8 @@ undo step and a cook job (wait false returns a job id); bad settings name the va
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
 with the offenders when a budget is exceeded, passes within it, and refuses without a budget; a
 model that requires an extension the engine cannot read reports the loader's error (S53 R5);
-generate_lightmap_uvs (docs/specs/S104-baked-dynamic-lighting.md R77) is one value for every platform.
+generate_lightmap_uvs (docs/specs/S104-baked-dynamic-lighting.md R77) is one value for every platform, and the
+fix get_lighting_info gives a model without lightmap UVs runs verbatim (MCP and the CLI) and gives it a second set.
 
 The project is a copy of tools/fixtures/textures with a generated grid model added (a pure
 function of this file).
@@ -15,11 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import struct
+import subprocess
 import time
 from pathlib import Path
 
 import yaml
 
+import harness
 from harness import Editor, tool_meta
 from model_fixture import grid_glb
 
@@ -168,6 +172,51 @@ async def test_generate_lightmap_uvs(ed: Editor):
     ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "every platform resolves it")
     await ed.call("undo", scope="project")
     ed.check(stored(ed, GRID) is None, "undo removes it")
+
+
+def cooked_attributes(ed: Editor, model: dict) -> list:
+    """each primitive's attribute names in a model's cooked desktop file (the cache artifact)"""
+    key = model["cook"]["key"]
+    glb = (ed.project / ".jasperengine" / "cache" / "models" / "v1" / key[:2] / (key + ".glb")).read_bytes()
+    length = struct.unpack("<I", glb[12:16])[0]
+    gltf = json.loads(glb[20:20 + length])
+    return [sorted(p["attributes"]) for m in gltf["meshes"] for p in m["primitives"]]
+
+
+async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
+    """S104 R67, R77: the fix get_lighting_info gives a model receiver without lightmap UVs runs as it is, from
+    MCP and through the CLI's schema check, and the recooked model has a second UV set"""
+    ed.require_tools(*TOOLS)
+    model = "assets/models/panel.gltf"
+    before = await cooked(ed, model)
+    ed.check(all("TEXCOORD_1" not in a for a in cooked_attributes(ed, before)), "the panel has no second UV set")
+    await ed.call("set_properties", scene="Main", entity="Panel", values={"mesh": {"contributeBakedLighting": True}})
+    await ed.call("set_properties", scene="Main", entity="Spot", values={"light": {"bakeMode": "mixed"}})
+    info = await ed.call("get_lighting_info", scene="Main")
+    missing = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
+    expected = {"tool": "set_model_import_settings", "arguments": {"paths": [model], "settings": {"generate_lightmap_uvs": True}}}
+    if missing:
+        fix = missing[0]["fix"]
+        ed.check_eq({"tool": fix["tool"], "arguments": fix["arguments"]}, expected, "the finding's fix")
+    # the call as the finding writes it passes the CLI's schema check (it validates nested keys before any editor)
+    work = ed.project.parent / "cli-lightmap"
+    work.mkdir(exist_ok=True)
+    (work / "settings.yaml").write_text("")
+    dry = subprocess.run(harness.editor_command() + ["call", "--dry-run", "set_model_import_settings", "--paths", json.dumps([model]),
+                                                     "--settings", json.dumps({"generate_lightmap_uvs": True})],
+                         cwd=str(work), capture_output=True, text=True, timeout=60)
+    ed.check_eq(dry.returncode, 0, f"the CLI takes generate_lightmap_uvs: {dry.stdout} {dry.stderr}")
+    applied = await ed.call(expected["tool"], expected["arguments"], timeout=600)
+    ed.check_eq(applied["updated"], [model])
+    after = applied["models"][0]
+    ed.check_eq(after["cook"]["status"], "cooked", f"recooked: {after['cook']}")
+    ed.check(all("TEXCOORD_1" in a for a in cooked_attributes(ed, after)), f"a second UV set: {cooked_attributes(ed, after)}")
+    report = (await ed.call("inspect_models", paths=[model]))["models"][0]
+    ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "inspect_models shows it")
+    info = await ed.call("get_lighting_info", scene="Main")
+    ed.check(not [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"],
+             f"no mesh_missing_lightmap_uv after the fix: {info['findings']}")
+    await ed.call("undo", scope="project")
 
 
 async def test_render_budgets(ed: Editor):
