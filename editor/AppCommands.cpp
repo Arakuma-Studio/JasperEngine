@@ -32,6 +32,7 @@
 #include "window/PixelArtCleanupWindow.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePaletteWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "tilemap/TilemapSceneTools.h"
 
 #include "AppMenuCommand.h"
@@ -757,6 +758,7 @@ editor::ShortcutState editor::App::shortcutState() const{
     if (tilePaletteWindow->takesKeys() || (tilemap::TilemapTools::get().isToolActive() && (sceneWindow->isFocused() || sceneWindow->isHovered())) ||
         (sceneWindow->isHovered() && tilemap::selectionTakesToolKeys(project)))
         state.panels.push_back(ShortcutContext::TilePalette);
+    if (tileRulesWindow->takesKeys()) state.panels.push_back(ShortcutContext::TileRules);
     if (state.nativeMenuOwnsKeys) state.nativeMenuChords = PanelClaims::editor().nativeMenuChords();
     if (spritePreviewWindow->isFocused()) state.panels.push_back(ShortcutContext::SpritePreview);
     return state;

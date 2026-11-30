@@ -1,0 +1,388 @@
+// (c) JasperDev and contributors
+// SPDX-License-Identifier: MIT
+
+// AC25's logic below the UI (docs/specs/S104-level-design.md R105, R107, R109, O5):
+// editor/tilemap/TileRulesWindowLogic, what the Tile Rules window does to a document apart from
+// drawing it.
+//
+// - The pattern grid shows one ring of ignore cells around the pattern, grows into it up to 9 x 9
+//   and stores the pattern trimmed.
+// - The click cycle: a left click requires the palette's choice, a second click flips it to "not",
+//   a right click clears.
+// - Thumbnails: each pattern cell in its value's (or group's) colour, negated cells marked; the
+//   rule's tile.
+// - The clipboard: pasted rules and groups get new ids from next_id and new salts (O5), values are
+//   mapped by name into another asset, and a missing name refuses the whole paste.
+// - Reordering, stamps cut from a sheet, the validation strip's places, which problems stop a write,
+//   the delete prompt's counts and the preview's sample value.
+
+#include "tilemap/TileRulesWindowLogic.h"
+
+#include "tilemap/TileRules.h"
+
+#include <gtest/gtest.h>
+
+#include <set>
+#include <string>
+#include <vector>
+
+namespace TileRulesWindowTest_cpp {
+
+using namespace jasperengine;
+using namespace jasperengine::editor::tilemap;
+using namespace jasperengine::editor::tilemap::ruleswindow;
+
+namespace {
+
+    // Solid = 1 (#8a6a3f, group Ground), Water = 2 (#3a6fd8), Sand = 3 (#c9a66b, group Ground);
+    // rule layer Walls: group A with rules 1 and 2, group B with rule 3
+    TileRulesData sampleRules() {
+        TileRulesData data;
+        std::vector<TilesetProblem> problems;
+        const bool parsed = tilerules::parse(R"({"version": 1, "next_value": 4, "next_id": 10,
+            "values": [{"value": 1, "name": "Solid", "color": "#8a6a3f", "group": "Ground"},
+                       {"value": 2, "name": "Water", "color": "#3a6fd8"},
+                       {"value": 3, "name": "Sand", "color": "#c9a66b", "group": "Ground"}],
+            "layers": [{"name": "Walls", "groups": [
+                {"name": "A", "rules": [
+                    {"id": 1, "salt": 11, "pattern": [". _ .", ". Solid .", ". . ."], "tiles": [5]},
+                    {"id": 2, "salt": 22, "pattern": ["Solid"], "tiles": [6, {"tile": 7, "weight": 0.5}], "outside": "Water"}]},
+                {"name": "B", "rules": [
+                    {"id": 3, "salt": 33, "pattern": ["#Ground"], "tiles": [8]}]}]}]})",
+                                                 data, problems);
+        EXPECT_TRUE(parsed) << (problems.empty() ? std::string() : problems.front().message);
+        return data;
+    }
+
+    struct CountingSalts {
+        uint32_t next = 1000;
+        SaltSource source() {
+            return [this]() { return next++; };
+        }
+    };
+
+    std::vector<int> ruleIds(const TileRuleGroup& group) {
+        std::vector<int> ids;
+        for (const TileRule& rule : group.rules) ids.push_back(rule.id);
+        return ids;
+    }
+
+    TilePatternCell valueCell(int value, bool negated = false) {
+        TilePatternCell cell;
+        cell.kind = negated ? TilePatternKind::NotValue : TilePatternKind::Value;
+        cell.value = value;
+        return cell;
+    }
+
+}
+
+TEST(TileRulesWindow, PatternGridShowsARingAndGrowsToNine) {
+    TilePattern pattern;   // side 1, the centre ignore
+    EXPECT_EQ(patternGridSide(pattern), 3);
+    // the centre of the 3 x 3 grid is the pattern's only cell; the ring reads ignore
+    ASSERT_TRUE(setPatternGridCell(pattern, 3, 1, 1, valueCell(1)));
+    EXPECT_EQ(pattern.side, 1);
+    EXPECT_EQ(pattern.cells[0], valueCell(1));
+    EXPECT_EQ(patternGridCell(pattern, 3, 0, 0).kind, TilePatternKind::Ignore);
+    EXPECT_EQ(patternGridCell(pattern, 3, 1, 1), valueCell(1));
+
+    // a ring cell grows the pattern to 3 (north of the centre: row 0, column 1)
+    ASSERT_TRUE(setPatternGridCell(pattern, 3, 0, 1, valueCell(2, true)));
+    EXPECT_EQ(pattern.side, 3);
+    EXPECT_EQ(pattern.at(0, 1), valueCell(2, true));
+    EXPECT_EQ(pattern.at(1, 1), valueCell(1));
+    EXPECT_EQ(patternGridSide(pattern), 5);
+    // the 5 x 5 grid puts the pattern at its middle
+    EXPECT_EQ(patternGridCell(pattern, 5, 1, 2), valueCell(2, true));
+    EXPECT_EQ(patternGridCell(pattern, 5, 0, 0).kind, TilePatternKind::Ignore);
+
+    // grown one ring at a time to 9, where the grid stops growing
+    int side = 3;
+    while (side < 9) {
+        const int grid = patternGridSide(pattern);
+        ASSERT_TRUE(setPatternGridCell(pattern, grid, 0, 0, valueCell(1)));
+        side += 2;
+        EXPECT_EQ(pattern.side, side);
+    }
+    EXPECT_EQ(patternGridSide(pattern), 9);
+    EXPECT_FALSE(setPatternGridCell(pattern, 9, 9, 0, valueCell(1)));
+    EXPECT_FALSE(setPatternGridCell(pattern, 4, 0, 0, valueCell(1)));
+
+    // clearing the outer cells trims it back: the stored form has no all-ignore ring
+    for (int ring = 0; ring < 3; ring++) {
+        const int grid = patternGridSide(pattern);
+        const int offset = (grid - pattern.side) / 2;
+        ASSERT_TRUE(setPatternGridCell(pattern, grid, offset, offset, TilePatternCell()));
+    }
+    EXPECT_EQ(pattern.side, 3);
+    ASSERT_TRUE(setPatternGridCell(pattern, 5, 1, 2, TilePatternCell()));
+    EXPECT_EQ(pattern.side, 1);
+    EXPECT_EQ(pattern.cells[0], valueCell(1));
+}
+
+TEST(TileRulesWindow, ClickCycleRequiresFlipsAndClears) {
+    const PaletteChoice solid{PaletteChoice::Kind::Value, 1, {}};
+    const TilePatternCell ignore;
+    // first click: the value; second: not the value; third: the value again
+    const TilePatternCell first = clickedPatternCell(ignore, solid, false);
+    EXPECT_EQ(first, valueCell(1));
+    const TilePatternCell second = clickedPatternCell(first, solid, false);
+    EXPECT_EQ(second, valueCell(1, true));
+    EXPECT_EQ(clickedPatternCell(second, solid, false), valueCell(1));
+    // a cell holding another value takes the chosen one
+    EXPECT_EQ(clickedPatternCell(valueCell(2, true), solid, false), valueCell(1));
+    // right clears whatever it holds
+    EXPECT_EQ(clickedPatternCell(second, solid, true), ignore);
+    EXPECT_EQ(clickedPatternCell(first, solid, true), ignore);
+
+    const PaletteChoice ground{PaletteChoice::Kind::Group, 0, "Ground"};
+    const TilePatternCell group = clickedPatternCell(ignore, ground, false);
+    EXPECT_EQ(group.kind, TilePatternKind::Group);
+    EXPECT_EQ(group.group, "Ground");
+    const TilePatternCell notGroup = clickedPatternCell(group, ground, false);
+    EXPECT_EQ(notGroup.kind, TilePatternKind::NotGroup);
+    EXPECT_EQ(notGroup.group, "Ground");
+
+    // "not any" is empty, and the reverse
+    const PaletteChoice any{PaletteChoice::Kind::Any, 0, {}};
+    const TilePatternCell anyCell = clickedPatternCell(ignore, any, false);
+    EXPECT_EQ(anyCell.kind, TilePatternKind::Any);
+    EXPECT_EQ(clickedPatternCell(anyCell, any, false).kind, TilePatternKind::Empty);
+    const PaletteChoice empty{PaletteChoice::Kind::Empty, 0, {}};
+    const TilePatternCell emptyCell = clickedPatternCell(ignore, empty, false);
+    EXPECT_EQ(emptyCell.kind, TilePatternKind::Empty);
+    EXPECT_EQ(clickedPatternCell(emptyCell, empty, false).kind, TilePatternKind::Any);
+}
+
+TEST(TileRulesWindow, ThumbnailColoursAndTile) {
+    const TileRulesData data = sampleRules();
+    const TileRule* edge = data.findRule(1);
+    ASSERT_NE(edge, nullptr);
+    const std::vector<ThumbnailCell> cells = patternThumbnail(data, edge->pattern);
+    ASSERT_EQ(cells.size(), 9u);
+    // ". _ ." / ". Solid ." / ". . .": ignore is transparent, empty near black, Solid its colour
+    EXPECT_EQ(cells[0].rgba[3], 0);
+    EXPECT_EQ(cells[1].rgba[3], 255);
+    EXPECT_LT(cells[1].rgba[0], 40);
+    EXPECT_EQ(cells[4].rgba[0], 0x8a);
+    EXPECT_EQ(cells[4].rgba[1], 0x6a);
+    EXPECT_EQ(cells[4].rgba[2], 0x3f);
+    EXPECT_FALSE(cells[4].negated);
+    for (size_t i : {0u, 2u, 3u, 5u, 6u, 7u, 8u}) EXPECT_EQ(cells[i].rgba[3], 0) << i;
+
+    // a group cell takes its first value's colour; a negated cell is marked
+    TilePattern pattern;
+    pattern.cells[0].kind = TilePatternKind::NotGroup;
+    pattern.cells[0].group = "Ground";
+    const std::vector<ThumbnailCell> group = patternThumbnail(data, pattern);
+    ASSERT_EQ(group.size(), 1u);
+    EXPECT_EQ(group[0].rgba[0], 0x8a);
+    EXPECT_TRUE(group[0].negated);
+
+    EXPECT_EQ(thumbnailTile(*edge), 5);
+    TileRule stamped;
+    TileRuleStamp stamp;
+    stamp.width = 2;
+    stamp.height = 1;
+    stamp.tiles = {TileRef{20, {}}, TileRef{21, {}}};
+    stamp.anchorX = 1;
+    stamped.stamps.push_back(stamp);
+    EXPECT_EQ(thumbnailTile(stamped), 21);
+    EXPECT_EQ(thumbnailTile(TileRule()), NO_TILE);
+}
+
+TEST(TileRulesWindow, PastedRulesGetNewIdsAndSalts) {
+    TileRulesData data = sampleRules();
+    const RulesClipboard copied = copyRules(data, {2});
+    ASSERT_EQ(copied.rules.size(), 1u);
+    EXPECT_EQ(copied.valueNames.at(1), "Solid");
+    EXPECT_EQ(copied.valueNames.at(2), "Water");   // its outside
+
+    CountingSalts salts;
+    std::vector<int> pasted;
+    std::string error;
+    // after rule 1 of group A: between rules 1 and 2
+    ASSERT_TRUE(pasteClipboard(data, copied, 0, 0, 0, salts.source(), pasted, error)) << error;
+    ASSERT_EQ(pasted.size(), 1u);
+    EXPECT_EQ(pasted[0], 10);   // next_id
+    EXPECT_EQ(data.nextId, 11);
+    EXPECT_EQ(ruleIds(data.layers[0].groups[0]), (std::vector<int>{1, 10, 2}));
+    const TileRule* copy = data.findRule(10);
+    const TileRule* original = data.findRule(2);
+    ASSERT_TRUE(copy && original);
+    EXPECT_EQ(copy->salt, 1000u);
+    EXPECT_EQ(original->salt, 22u);
+    EXPECT_EQ(copy->pattern, original->pattern);
+    EXPECT_EQ(copy->tiles, original->tiles);
+    EXPECT_EQ(copy->outside, original->outside);
+
+    // pasting again gives yet another id and salt: ids are never reused
+    ASSERT_TRUE(pasteClipboard(data, copied, 0, 1, -1, salts.source(), pasted, error)) << error;
+    EXPECT_EQ(pasted, (std::vector<int>{11}));
+    EXPECT_EQ(ruleIds(data.layers[0].groups[1]), (std::vector<int>{3, 11}));
+    EXPECT_EQ(data.findRule(11)->salt, 1001u);
+
+    // a group: under a unique name, every rule new
+    const RulesClipboard group = copyGroup(data, 0, 0);
+    ASSERT_TRUE(group.isGroup);
+    ASSERT_TRUE(pasteClipboard(data, group, 0, 0, -1, salts.source(), pasted, error)) << error;
+    ASSERT_EQ(data.layers[0].groups.size(), 3u);
+    EXPECT_EQ(data.layers[0].groups[1].name, "A_2");
+    EXPECT_EQ(pasted, (std::vector<int>{12, 13, 14}));
+    EXPECT_EQ(ruleIds(data.layers[0].groups[1]), pasted);
+    std::set<uint32_t> seen;
+    for (const TileRuleGroup& g : data.layers[0].groups) {
+        for (const TileRule& rule : g.rules) EXPECT_TRUE(seen.insert(rule.salt).second) << "salt " << rule.salt << " of rule " << rule.id;
+    }
+    std::vector<TilesetProblem> problems;
+    tilerules::validate(data, problems);
+    EXPECT_TRUE(problems.empty()) << problems.front().message;
+}
+
+TEST(TileRulesWindow, PasteIntoAnotherAssetMapsValuesByName) {
+    const TileRulesData source = sampleRules();
+    const RulesClipboard copied = copyRules(source, {1, 2});
+    TileRulesData other;
+    std::vector<TilesetProblem> problems;
+    ASSERT_TRUE(tilerules::parse(R"({"version": 1, "values": [{"value": 1, "name": "Water"}, {"value": 7, "name": "Solid"}],
+        "layers": [{"name": "Main", "groups": [{"name": "G"}]}]})", other, problems));
+    CountingSalts salts;
+    std::vector<int> pasted;
+    std::string error;
+    ASSERT_TRUE(pasteClipboard(other, copied, 0, 0, -1, salts.source(), pasted, error)) << error;
+    ASSERT_EQ(pasted.size(), 2u);
+    const TileRule* edge = other.findRule(pasted[0]);
+    ASSERT_NE(edge, nullptr);
+    EXPECT_EQ(edge->pattern.at(1, 1), valueCell(7));   // Solid is 7 here
+    EXPECT_EQ(other.findRule(pasted[1])->outside.value, 1);   // Water is 1 here
+
+    // a name the asset lacks refuses the whole paste
+    TileRulesData lacking;
+    ASSERT_TRUE(tilerules::parse(R"({"version": 1, "values": [{"value": 1, "name": "Solid"}], "layers": [{"name": "Main", "groups": [{"name": "G"}]}]})",
+                                 lacking, problems));
+    const TileRulesData before = lacking;
+    EXPECT_FALSE(pasteClipboard(lacking, copied, 0, 0, -1, salts.source(), pasted, error));
+    EXPECT_NE(error.find("Water"), std::string::npos) << error;
+    EXPECT_EQ(lacking, before);
+    // no group to paste rules into
+    EXPECT_FALSE(pasteClipboard(lacking, copyRules(source, {3}), 0, 5, -1, salts.source(), pasted, error));
+    EXPECT_EQ(lacking, before);
+}
+
+TEST(TileRulesWindow, ReorderValuesGroupsAndRules) {
+    TileRulesData data = sampleRules();
+    ASSERT_TRUE(moveValue(data, 2, 0));
+    EXPECT_EQ(data.values[0].name, "Sand");
+    EXPECT_EQ(data.values[1].name, "Solid");
+    EXPECT_FALSE(moveValue(data, 3, 0));
+
+    ASSERT_TRUE(moveGroup(data, 0, 1, 0));
+    EXPECT_EQ(data.layers[0].groups[0].name, "B");
+    EXPECT_FALSE(moveGroup(data, 1, 0, 0));
+
+    // rule 2 to the front of its group, then rule 1 into group B (now first) at its end
+    ASSERT_TRUE(moveRule(data, 2, 1, 0));
+    EXPECT_EQ(ruleIds(data.layers[0].groups[1]), (std::vector<int>{2, 1}));
+    ASSERT_TRUE(moveRule(data, 1, 0, SIZE_MAX));
+    EXPECT_EQ(ruleIds(data.layers[0].groups[0]), (std::vector<int>{3, 1}));
+    EXPECT_EQ(ruleIds(data.layers[0].groups[1]), (std::vector<int>{2}));
+    EXPECT_FALSE(moveRule(data, 99, 0, 0));
+    EXPECT_FALSE(moveRule(data, 2, 7, 0));
+    // the ids and salts stay: moving never re-rolls the art (O5)
+    EXPECT_EQ(data.findRule(1)->salt, 11u);
+}
+
+TEST(TileRulesWindow, StampFromSheetIsBottomRowFirst) {
+    // a 3 x 2 sheet, id = row * 10 + column, (2, 1) has no tile
+    const auto tileAt = [](int column, int row) { return column == 2 && row == 1 ? NO_TILE : row * 10 + column; };
+    const TileRuleStamp stamp = stampFromSheet(tileAt, 2, 1, 0, 0);   // dragged from the bottom-right
+    EXPECT_EQ(stamp.width, 3);
+    EXPECT_EQ(stamp.height, 2);
+    ASSERT_EQ(stamp.tiles.size(), 6u);
+    // stored row 0 is the sheet's bottom row (row 1)
+    EXPECT_EQ(stamp.at(0, 0).id, 10);
+    EXPECT_EQ(stamp.at(1, 0).id, 11);
+    EXPECT_EQ(stamp.at(2, 0).id, NO_TILE);
+    EXPECT_EQ(stamp.at(0, 1).id, 0);
+    EXPECT_EQ(stamp.at(2, 1).id, 2);
+    EXPECT_EQ(stamp.anchorX, 0);
+    EXPECT_EQ(stamp.anchorY, 0);
+}
+
+TEST(TileRulesWindow, ProblemsPointAtTheirRuleAndOnlyNewBlockingOnesStopAWrite) {
+    TileRulesData data = sampleRules();
+    const ProblemPlace rule = problemPlace(data, "layers[0].groups[1].rules[0].pattern[0]");
+    EXPECT_EQ(rule.layer, 0);
+    EXPECT_EQ(rule.group, 1);
+    EXPECT_EQ(rule.ruleId, 3);
+    const ProblemPlace group = problemPlace(data, "layers[0].groups[0].name");
+    EXPECT_EQ(group.group, 0);
+    EXPECT_EQ(group.ruleId, -1);
+    EXPECT_EQ(problemPlace(data, "values[1].name").value, 2);
+    EXPECT_EQ(problemPlace(data, "layers[4].groups[0]").layer, -1);
+    EXPECT_EQ(problemPlace(data, "next_id").layer, -1);
+
+    // a rule still without tiles is listed but does not stop an edit; a duplicate name does
+    std::vector<TilesetProblem> before;
+    tilerules::validate(data, before);
+    ASSERT_TRUE(before.empty());
+    TileRulesData noTiles = data;
+    noTiles.addRule(0, 0, 5);
+    std::vector<TilesetProblem> after;
+    tilerules::validate(noTiles, after);
+    ASSERT_FALSE(after.empty());
+    EXPECT_EQ(after.front().kind, "no_tiles");
+    EXPECT_EQ(newBlockingProblem(before, after), nullptr);
+    TileRulesData duplicate = data;
+    duplicate.values[1].name = "Solid";
+    after.clear();
+    tilerules::validate(duplicate, after);
+    const TilesetProblem* blocking = newBlockingProblem(before, after);
+    ASSERT_NE(blocking, nullptr);
+    EXPECT_EQ(blocking->kind, "duplicate_name");
+    // a problem the file already had does not stop other edits, even when a reorder moves its path
+    std::vector<TilesetProblem> moved;
+    TileRulesData reordered = duplicate;
+    moveValue(reordered, 0, 2);
+    tilerules::validate(reordered, moved);
+    EXPECT_EQ(newBlockingProblem(after, moved), nullptr);
+}
+
+TEST(TileRulesWindow, DeletePromptSaysTheCountsAndThePreviewPicksItsValue) {
+    TileRulesUseCount use;
+    use.rules = 2;
+    use.cells = 120;
+    const std::string value = deleteMessage(TileRulesUse::Kind::Value, "Solid", use);
+    EXPECT_NE(value.find("\"Solid\""), std::string::npos) << value;
+    EXPECT_NE(value.find("2 rules"), std::string::npos) << value;
+    EXPECT_NE(value.find("120 cells"), std::string::npos) << value;
+    use.rules = 1;
+    use.cells = 1;
+    const std::string group = deleteMessage(TileRulesUse::Kind::Group, "Plants", use);
+    EXPECT_NE(group.find("1 rule "), std::string::npos) << group;
+    EXPECT_NE(group.find("1 cell "), std::string::npos) << group;
+    EXPECT_NE(deleteMessage(TileRulesUse::Kind::RuleLayer, "Walls", use).find("\"Walls\""), std::string::npos);
+
+    // the counts the prompt shows: rulesUsing counts patterns and outsides naming the value
+    const TileRulesData data = sampleRules();
+    EXPECT_EQ(rulesUsing(data, TileRulesUse{TileRulesUse::Kind::Value, 2, {}, {}}), 1u);   // rule 2's outside
+    EXPECT_EQ(rulesUsing(data, TileRulesUse{TileRulesUse::Kind::Value, 1, {}, {}}), 2u);
+
+    EXPECT_EQ(previewSampleValue(data, 0, 2), 2);
+    EXPECT_EQ(previewSampleValue(data, 0, 0), 1);    // rule 1's centre
+    EXPECT_EQ(previewSampleValue(data, 0, 99), 1);
+    EXPECT_EQ(previewSampleValue(TileRulesData(), 0, 0), 0);
+}
+
+TEST(TileRulesWindow, NamesStayUniqueIdentifiers) {
+    const std::set<std::string> taken = {"Group", "Group_2"};
+    EXPECT_EQ(uniqueName("Group", [&](const std::string& n) { return taken.count(n) > 0; }), "Group_3");
+    EXPECT_EQ(uniqueName("Plants", [&](const std::string& n) { return taken.count(n) > 0; }), "Plants");
+    EXPECT_EQ(identifierFrom("Deep Water"), "Deep_Water");
+    EXPECT_EQ(identifierFrom("2nd"), "_2nd");
+    EXPECT_EQ(identifierFrom("empty"), "empty_");
+    EXPECT_EQ(identifierFrom(""), "Value");
+    EXPECT_TRUE(tilerules::isIdentifier(identifierFrom("a-b c")));
+}
+
+}  // namespace TileRulesWindowTest_cpp

@@ -3,8 +3,9 @@ driven like a person (xdotool in the harness's Xvfb, aimed where find_ui_item an
 screenshot's view_rect_in_window say things are drawn) on an isolated editor: a Grid created from
 GameObject > 2D Object > Tilemap, tiles chosen in the palette, paint, box, flood, erase, pick,
 terrain painting, Esc cancelling a stroke, the undo step names; the Tileset Editor painting
-peering values and applying a template. The screenshots go to $JE_EVIDENCE_DIR (else the scratch
-directory) for docs/specs/evidence/s50/.
+peering values and applying a template; S104 AC25: the Tile Rules window building a rule by clicks,
+undo, a drag reorder, a delete that asks with its counts and a template dialog. The screenshots go to
+$JE_EVIDENCE_DIR (else the scratch directory) for docs/specs/evidence/s50/ and s104/.
 """
 
 from __future__ import annotations
@@ -1016,3 +1017,195 @@ async def test_create_tilemap_from_a_dropped_sheet(ed: Editor):
     await ed.call("undo", scene=sid)
     ed.check(not (await ed.call("find_entities", scene=sid, name="Grid")).get("entities"), "one undo removed the Grid and its layer")
     ed.check(not tileset.exists(), "and the tileset it made")
+
+
+# ---------------------------------------------------------------- S104 AC25: the Tile Rules window
+
+RULES = "assets/art/cave.tilerules"
+RULES_WINDOW = "Tile Rules"
+
+
+def rules_doc(ed: Editor) -> dict:
+    return json.loads((ed.project / RULES).read_text())
+
+
+def walls_groups(ed: Editor) -> list:
+    return next(layer for layer in rules_doc(ed)["layers"] if layer["name"] == "Walls").get("groups", [])
+
+
+async def rules_shot(ed: Editor, name: str) -> None:
+    await ed.screenshot("editor", evidence104(ed) / f"tile-rules-{name}.png", focus=False, max_width=0)
+
+
+async def probe_click(ed: Editor, name: str, button: str = "1") -> None:
+    """A click at the centre of the UI probe rect `name`, then the frames that draw the edit"""
+    x0, y0, x1, y1 = await probe(ed, name)
+    await ui(ed).click(ui(ed).at([(x0 + x1) / 2, (y0 + y1) / 2]), button=button)
+    await ui_input.frames(ed, 6)
+
+
+async def until_file(ed: Editor, check, what: str, frames: int = 40):
+    """The rules file once `check(doc)` holds (the window writes on the frame it reads the click)"""
+    doc = None
+    for _ in range(frames // 2):
+        doc = rules_doc(ed)
+        if check(doc):
+            return doc
+        await ui_input.frames(ed, 2)
+    ed.fail(f"{what}: {json.dumps(doc)[:1500]}")
+
+
+async def dialog_now(ed: Editor, title: str, frames: int = 120) -> dict | None:
+    for _ in range(frames // 2):
+        dialog = (await ed.call("editor_status")).get("dialog")
+        if dialog and title in dialog.get("title", ""):
+            return dialog
+        await ui_input.frames(ed, 2)
+    return None
+
+
+async def no_dialog(ed: Editor, frames: int = 60) -> bool:
+    for _ in range(frames // 2):
+        if not (await ed.call("editor_status")).get("dialog"):
+            return True
+        await ui_input.frames(ed, 2)
+    return False
+
+
+async def test_tile_rules_window(ed: Editor):
+    """S104 AC25 (R105 to R109): double-click opens the asset; a value added (the least used colour);
+    a rule built by clicks: the value table's row chooses Solid, Add Group and Add Rule, the pattern
+    grid's ring grows the pattern, a second click flips a cell to "not" and a right click clears it
+    (stored trimmed), a tile picked; each a project undo step, and undo restores the file and the
+    window; Ctrl+D duplicates with a new id and salt; a drag reorders rules; an unused value deletes at
+    once, a used one asks with its counts in a modal an agent answers; a template dialog writes a group"""
+    rows: list = []
+    try:
+        made = await ed.call("edit_tile_rules", path=RULES, output=True, values=[{"name": "Solid", "collision": "solid"}],
+                             layers=[{"name": "Walls", "tileset": TILESET}])
+        ed.check((ed.project / RULES).exists(), f"the fixture asset was written: {json.dumps(made)[:400]}")
+        solid = rules_doc(ed)["values"][0]
+        # R105: a double-click in the Project window opens it
+        await ed.call("sync_files", full=False)
+        await ui(ed).double_click(await project_entry(ed, "cave.tilerules"))
+        ed.check(await ui(ed).find("##addValue", RULES_WINDOW, frames=120) is not None, "the double-click opened the Tile Rules window")
+        await ui_input.frames(ed, 6)
+
+        # R105, R108: Add Value takes the palette's least used colour
+        steps = await project_steps(ed, "Add Value")
+        await click_item(ed, "##addValue", RULES_WINDOW)
+        doc = await until_file(ed, lambda d: len(d.get("values", [])) == 2, "Add Value wrote a second value")
+        # the fixed palette's first colour no value has yet (TileRulesEdit's valueColorPalette)
+        palette = ["#8a6a3f", "#3a6fd8", "#5fa04e"]
+        expected = next(c for c in palette if c != solid["color"].lower())
+        ed.check_eq(doc["values"][1]["color"].lower(), expected, f"the least used colour after {solid['color']} (R108)")
+        ed.check_eq(await project_steps(ed, "Add Value") - steps, 1, "one undo step")
+
+        # the value table's row chooses Solid for the pattern; a group and a rule requiring it
+        await click_item(ed, f"##valueRow{solid['value']}", RULES_WINDOW)
+        await click_item(ed, "##addGroup", RULES_WINDOW)
+        await until_file(ed, lambda d: len(next(l for l in d["layers"] if l["name"] == "Walls").get("groups", [])) == 1, "Add Group")
+        await ui_input.frames(ed, 4)
+        await click_item(ed, "##addRule", RULES_WINDOW)
+        doc = await until_file(ed, lambda d: walls_groups(ed) and walls_groups(ed)[0].get("rules"), "Add Rule")
+        rule = walls_groups(ed)[0]["rules"][0]
+        ed.check_eq(rule["pattern"], ["Solid"], "a new rule requires the chosen value at its centre")
+        await ui_input.frames(ed, 6)
+
+        def pattern(d: dict) -> list:
+            return next(l for l in d["layers"] if l["name"] == "Walls")["groups"][0]["rules"][0]["pattern"]
+
+        # the 3 x 3 grid around a side-1 pattern: north of the centre grows it to 3
+        await probe_click(ed, "tileRules.pattern.0.1")
+        await until_file(ed, lambda d: pattern(d) == [". Solid .", ". Solid .", ". . ."], "a click in the ring grows the pattern")
+        # now a 5 x 5 grid: the same cell is (1, 2); a second click flips it to "not"
+        await probe_click(ed, "tileRules.pattern.1.2")
+        await until_file(ed, lambda d: pattern(d) == [". !Solid .", ". Solid .", ". . ."], "a second click flips the cell to not")
+        # a right click clears it, and the stored pattern is trimmed back to one cell
+        await probe_click(ed, "tileRules.pattern.1.2", button="3")
+        await until_file(ed, lambda d: pattern(d) == ["Solid"], "a right click clears the cell; the pattern is stored trimmed")
+        await probe_click(ed, "tileRules.pattern.0.1")
+        await probe_click(ed, "tileRules.pattern.1.2")
+        await until_file(ed, lambda d: pattern(d) == [". !Solid .", ". Solid .", ". . ."], "the edge rule's pattern")
+        names = [e["name"] for e in (await ed.call("get_undo_history", scope="project", limit=50))["entries"]]
+        ed.check("Clear Pattern Cell" in names and "Edit Pattern" in names, f"each click is a project step: {names[:12]}")
+
+        # a tile picked from the sheet: an alternative
+        await probe_click(ed, "tileRules.tile.5")
+        await until_file(ed, lambda d: walls_groups(ed)[0]["rules"][0].get("tiles") == [5], "the picked tile is the rule's alternative")
+        await rules_shot(ed, "rule-editor")
+        # R106: undo restores the file, and the window shows the restored asset (the next pick
+        # starts from it: tile 6 alone, not 5 and 6)
+        await ed.call("undo", scope="project")
+        await until_file(ed, lambda d: not walls_groups(ed)[0]["rules"][0].get("tiles"), "undo restored the asset")
+        await ui_input.frames(ed, 8)
+        await probe_click(ed, "tileRules.tile.6")
+        await until_file(ed, lambda d: walls_groups(ed)[0]["rules"][0].get("tiles") == [6], "the window re-read the undone file")
+
+        # Ctrl+D (the catalog's tileRules.duplicate) with the rule selected: a copy with a new id and salt
+        first = walls_groups(ed)[0]["rules"][0]
+        await click_item(ed, f"##rule{first['id']}", RULES_WINDOW)
+        await ui(ed).key("ctrl+d")
+        doc = await until_file(ed, lambda d: len(walls_groups(ed)[0]["rules"]) == 2, "Ctrl+D duplicated the rule")
+        copy = walls_groups(ed)[0]["rules"][1]
+        ed.check(copy["id"] != first["id"] and copy["salt"] != first["salt"], f"the copy has its own id and salt (O5): {first} {copy}")
+        ed.check_eq((copy["pattern"], copy.get("tiles")), (first["pattern"], first.get("tiles")), "and the same pattern and tiles")
+        await ui_input.frames(ed, 6)
+        await rules_shot(ed, "rule-list")
+
+        # R105: dragging the second rule onto the first puts it first
+        order = [r["id"] for r in walls_groups(ed)[0]["rules"]]
+        src = await ui(ed).find(f"##rule{order[1]}", RULES_WINDOW)
+        dst = await ui(ed).find(f"##rule{order[0]}", RULES_WINDOW)
+        ed.check(src is not None and dst is not None, "both rule rows are drawn")
+        await ui(ed).drag(ui(ed).centre(src["rect"]), ui(ed).centre(dst["rect"]), steps=16)
+        await until_file(ed, lambda d: [r["id"] for r in walls_groups(ed)[0]["rules"]] == [order[1], order[0]], "the drag reordered the rules")
+        ed.check_eq((await ed.call("get_undo_history", scope="project", limit=5))["entries"][0]["name"], "Move Rule", "one Move Rule step")
+
+        # R107: an unused value deletes at once
+        unused = rules_doc(ed)["values"][1]["value"]
+        await click_item(ed, f"##deleteValue{unused}", RULES_WINDOW)
+        await until_file(ed, lambda d: len(d.get("values", [])) == 1, "the unused value was deleted at once")
+        ed.check(await no_dialog(ed, 6), "no question for an unused value")
+        # a used one asks with its counts; Cancel keeps it, Delete takes it and its rules, undo brings both back
+        await click_item(ed, f"##deleteValue{solid['value']}", RULES_WINDOW)
+        dialog = await dialog_now(ed, "Delete")
+        ed.check(dialog is not None, "deleting a used value opened a modal")
+        ed.check("2 rules" in dialog.get("message", "") and "cells" in dialog.get("message", ""), f"it says how many rules and cells use it: {dialog}")
+        ed.check({"yes", "cancel"} <= set(dialog.get("choices", [])), f"an agent can answer it: {dialog}")
+        await rules_shot(ed, "delete-used-value")
+        await ed.call("respond_dialog", choice="cancel")
+        ed.check(await no_dialog(ed), "Cancel closed it")
+        ed.check_eq(len(rules_doc(ed).get("values", [])), 1, "Cancel kept the value")
+        await click_item(ed, f"##deleteValue{solid['value']}", RULES_WINDOW)
+        ed.check(await dialog_now(ed, "Delete") is not None, "the modal again")
+        await ed.call("respond_dialog", choice="yes")
+        ed.check(await no_dialog(ed), "Delete closed it")
+        doc = await until_file(ed, lambda d: not d.get("values"), "Delete removed the value")
+        ed.check_eq(walls_groups(ed)[0].get("rules", []), [], "and the rules that used it")
+        await ed.call("undo", scope="project")
+        await until_file(ed, lambda d: len(d.get("values", [])) == 1 and len(walls_groups(ed)[0].get("rules", [])) == 2, "undo restored the value and its rules")
+        await ui_input.frames(ed, 8)
+
+        # R109: New Group from Template... shows the rules and a preview, then writes the group
+        await click_item(ed, "##fromTemplate", RULES_WINDOW)
+        dialog = await dialog_now(ed, "New Group from Template")
+        ed.check(dialog is not None, "the template dialog opened")
+        fields = {f["name"] for f in dialog.get("fields", [])}
+        ed.check({"template", "origin", "value", "outer", "name"} <= fields, f"its fields: {dialog}")
+        await ed.call("respond_dialog", values={"template": "Block 3x3", "origin": 0, "value": "Solid", "name": "Ground"})
+        await ui_input.frames(ed, 8)
+        await probe(ed, "tileRules.templatePreview")
+        await rules_shot(ed, "template-dialog")
+        await ed.call("respond_dialog", choice="ok")
+        ed.check(await no_dialog(ed), "Write closed the dialog")
+        doc = await until_file(ed, lambda d: any(g["name"] == "Ground" for g in walls_groups(ed)), "the template wrote a group")
+        ground = next(g for g in walls_groups(ed) if g["name"] == "Ground")
+        ed.check_eq((ground["template"]["name"], len(ground["rules"]), ground["rules"][-1]["piece"]), ("block_3x3", 9, "full"), f"block_3x3's nine rules: {ground}")
+        await ui_input.frames(ed, 8)
+        await rules_shot(ed, "window")
+        rows = walls_groups(ed)
+    finally:
+        await ui(ed).release_all()
+        await close_window(ed, RULES_WINDOW)
+    ed.check(len(rows) == 2, f"two groups at the end: {[g['name'] for g in rows]}")
