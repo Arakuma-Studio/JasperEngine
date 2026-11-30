@@ -15,6 +15,8 @@
 #include "component/MeshComponent.h"
 #include "cook/LightBakeCook.h"
 #include "jobs/JobSystem.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "subsystem/RenderSystem.h"
 #include "subsystem/TransformPropagation.h"
 
 #include <algorithm>
@@ -112,6 +114,18 @@ namespace jasperengine::editor {
         return "";
     }
 
+    void LightBakeEditor::installRenderHooks(){
+        // R55: the materials the renderer drew without baked lighting
+        LightBakeFindings::setFallbacksProvider([](Scene& scene){
+            std::vector<LightBakeVariantFallback> out;
+            if (std::shared_ptr<RenderSystem> render = scene.findSystem<RenderSystem>()){
+                for (const RenderSystem::BakedLightingFallback& fallback : render->getBakedLightingFallbacks())
+                    out.push_back({fallback.entity, fallback.submesh, fallback.material});
+            }
+            return out;
+        });
+    }
+
     void LightBakeEditor::installBuildHook(){
         // R86: a light the editor does not hold BAKED as a build runs ships without baked data
         cook::setUnbakedLightsProvider([](const Scene& scene){ return LightBakeEditor::get().unbakedLights(scene); });
@@ -177,6 +191,19 @@ namespace jasperengine::editor {
         return &state;
     }
 
+    void LightBakeEditor::publish(SceneState& state){
+        SceneProject* sceneProject = state.project ? state.project->getScene(state.sceneId) : nullptr;
+        if (!sceneProject || sceneProject->scene != state.scene) return;
+        Scene& scene = *sceneProject->scene;
+        // the editor owns the data of a scene it has open: the runtime gets the editor's copy, once
+        if (state.data){
+            BakedLightingRuntime& runtime = scene.getBakedLightingRuntime();
+            if (runtime.getSharedData() != state.data) runtime.setData(state.data);
+        }else if (BakedLightingRuntime* runtime = scene.findBakedLightingRuntime()){
+            if (runtime->hasData()) runtime->clear();
+        }
+    }
+
     void LightBakeEditor::setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path){
         state.data = std::move(data);
         state.dataPath = path;
@@ -185,6 +212,7 @@ namespace jasperengine::editor {
         state.receiverAreas.clear();
         state.checked = false;
         state.findingsValid = false;
+        publish(state);
     }
 
     void LightBakeEditor::readData(Project* project, SceneProject& sceneProject, SceneState& state){
@@ -193,6 +221,14 @@ namespace jasperengine::editor {
         if (ref.path.empty()){
             setData(state, nullptr, "");
             return;
+        }
+        // the engine's own load of the scene got there first (Scene::load): that data is this file
+        if (!state.dataRead){
+            const BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime();
+            if (runtime && runtime->hasData()){
+                setData(state, runtime->getSharedData(), ref.path);
+                return;
+            }
         }
         auto data = std::make_shared<BakedLightingData>();
         std::string error;
@@ -210,6 +246,12 @@ namespace jasperengine::editor {
         // world values a frame has not propagated yet (an edit made this tick, a headless editor)
         updateWorldTransforms(*sceneProject.scene);
         state.staleness = computeLightBakeStaleness(*sceneProject.scene, state.data.get(), state.bakedBounds);
+        // R13, R86: a stale light draws as a Realtime light here, as the build ships it
+        if (BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime()){
+            if (runtime->hasData()){
+                for (const LightBakeLightStatus& light : state.staleness.lights) runtime->setLightStale(light.entity, light.state == LightBakeState::STALE);
+            }
+        }
         state.checkedAt = std::chrono::steady_clock::now();
         state.checked = true;
         state.findingsValid = false;
@@ -289,11 +331,20 @@ namespace jasperengine::editor {
         return false;
     }
 
+    std::vector<uint32_t> LightBakeEditor::runningScenes() const {
+        std::vector<uint32_t> out;
+        for (const auto& [id, state] : scenes){
+            if (state.run) out.push_back(id);
+        }
+        return out;
+    }
+
     bool LightBakeEditor::progress(uint32_t sceneId, LightBakeProgress& out) const {
         const auto it = scenes.find(sceneId);
         if (it == scenes.end() || !it->second.run) return false;
         const Run& run = *it->second.run;
         const LightBakeQuality quality = run.outcome.quality;
+        out.title = "Bake lighting of '" + run.sceneName + "'";
         out.phase = (LightBakePhase)run.job->phase.load(std::memory_order_relaxed);
         out.phaseFraction = std::clamp(run.job->phaseFraction.load(std::memory_order_relaxed), 0.0f, 1.0f);
         float total = 0.0f, done = 0.0f;
@@ -606,6 +657,7 @@ namespace jasperengine::editor {
         if (!project) return;
         if (!buildHookInstalled){
             installBuildHook();
+            installRenderHooks();
             buildHookInstalled = true;
         }
         for (auto it = scenes.begin(); it != scenes.end();){

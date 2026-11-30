@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "component/AnimationComponent.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/AnimatorComponent.h"
@@ -188,7 +189,7 @@ namespace jasperengine::editor {
         lbfFallbacksProvider() = std::move(provider);
     }
 
-    std::vector<LightBakeVariantFallback> LightBakeFindings::fallbacksOf(const Scene& scene){
+    std::vector<LightBakeVariantFallback> LightBakeFindings::fallbacksOf(Scene& scene){
         return lbfFallbacksProvider() ? lbfFallbacksProvider()(scene) : std::vector<LightBakeVariantFallback>();
     }
 
@@ -415,7 +416,10 @@ namespace jasperengine::editor {
             }
         }
 
-        // light_demoted: in Play, R35's guards (a baked light or receiver off its baked place)
+        // light_demoted: in Play, R35's guards (a baked light or receiver off its baked place): the
+        // runtime's when it holds this bake, else the same rule on the data
+        const BakedLightingRuntime* runtime = scene.findBakedLightingRuntime();
+        if (runtime && runtime->getData() != data) runtime = nullptr;
         if (input.playing && data){
             auto lightArray = scene.getComponentArray<LightComponent>();
             for (const BakedLight& baked : data->lights){
@@ -424,7 +428,9 @@ namespace jasperengine::editor {
                 const Transform* transform = lbfFind<Transform>(scene, baked.entity);
                 if (!light || !transform) continue;
                 const float moved = (transform->worldPosition - baked.position).length();
-                if (moved <= bakedlighting::POSITION_TOLERANCE && light->range <= baked.range) continue;
+                const bool demoted = runtime ? runtime->isLightDemoted(baked.entity)
+                                             : moved > bakedlighting::POSITION_TOLERANCE || light->range > baked.range;
+                if (!demoted) continue;
                 add("light_demoted", LightBakeFindingSeverity::Info, baked.entity,
                     lbfName(scene, baked.entity) + (moved > bakedlighting::POSITION_TOLERANCE ? " moved off its baked place"
                                                                                              : " shines past its baked range") +
@@ -435,7 +441,9 @@ namespace jasperengine::editor {
             for (const BakedReceiver& receiver : data->receivers){
                 const Transform* transform = lbfFind<Transform>(scene, receiver.entity);
                 if (!transform || moved.count(receiver.entity)) continue;
-                if (std::memcmp((const float*)transform->modelMatrix, receiver.worldTransform, sizeof(receiver.worldTransform)) == 0) continue;
+                const bool offPlace = runtime ? !runtime->isSamplingReceiver(receiver.entity)
+                                              : std::memcmp((const float*)transform->modelMatrix, receiver.worldTransform, sizeof(receiver.worldTransform)) != 0;
+                if (!offPlace) continue;
                 moved.insert(receiver.entity);
                 add("light_demoted", LightBakeFindingSeverity::Info, receiver.entity,
                     lbfName(scene, receiver.entity) + " moved off its baked place: it is lit as a moving object until it is back",

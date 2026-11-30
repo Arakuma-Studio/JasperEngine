@@ -96,6 +96,18 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
     }
 
     if (!light.shadows){
+        // S104 R65: the bake reads a Mixed light's Soft Shadows and Source Radius with Dynamic Shadows off too
+        if (lightmode::isMixed(light)){
+            RowSettings settingsSoft;
+            settingsSoft.help = "Soft or hard baked shadows from static geometry. A bake input of this Mixed light (needs a bake).";
+            propertyRow(RowPropertyType::Bool, cpType, "softShadows", "Soft Shadows", sceneProject, entities, settingsSoft);
+            RowSettings settingsRadius;
+            settingsRadius.stepSize = 0.01f;
+            settingsRadius.format = "%.2f";
+            settingsRadius.help = "Metres of the light's emitting sphere: how soft its baked shadows get away from their caster. A bake "
+                                  "input of this Mixed light (needs a bake).";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "shadowSourceRadius", "Source Radius", sceneProject, entities, settingsRadius);
+        }
         endTable();
         return;
     }

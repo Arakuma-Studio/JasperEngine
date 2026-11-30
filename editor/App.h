@@ -119,6 +119,7 @@ namespace jasperengine::editor{
     class UndoHistoryWindow;
     class InputActionsWindow;
     class NavigationWindow;
+    class LightingWindow;
     class VoxelEditWindow;
     class VoxelSliceView;
     class PlayModeChangesWindow;
@@ -319,6 +320,8 @@ namespace jasperengine::editor{
         InputActionsWindow* inputActionsWindow;
         // Window > AI > Navigation (S19)
         NavigationWindow* navigationWindow;
+        // Window > Rendering > Lighting (S104 R66)
+        LightingWindow* lightingWindow;
         VoxelEditWindow* voxelEditWindow;
         VoxelSliceView* voxelSliceView;
         PlayModeChangesWindow* playModeChangesWindow;
