@@ -335,6 +335,25 @@ void UIDocument::setReducedMotion(bool reduced){
     scene->getSystem<UIDocumentSystem>()->setReducedMotion(entity, reduced);
 }
 
+// ---- #258 ----
+
+bool UIDocument::setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera){
+    std::string error;
+    if (!scene->getSystem<UIDocumentSystem>()->setWorldAnchor(entity, element, targetScene, target, offset, camera, error)){
+        Log::error("UIDocument.setWorldAnchor: %s", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool UIDocument::clearWorldAnchor(const UIElement& element){
+    return scene->getSystem<UIDocumentSystem>()->clearWorldAnchor(element);
+}
+
+size_t UIDocument::getWorldAnchorCount() const{
+    return scene->getSystem<UIDocumentSystem>()->getWorldAnchorCount(entity);
+}
+
 // ---- S93 R29 ----
 
 UIStyleSheet UIDocument::addStyleSheet(const std::string& css, const std::string& name){

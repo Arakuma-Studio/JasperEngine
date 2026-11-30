@@ -87,6 +87,7 @@ namespace jasperengine{
     struct ShadowCaster2DComponent;
     struct SortingGroupComponent;
     struct OutlineComponent;
+    struct DecalProjectorComponent;
     struct SpriteBatchComponent;
     struct GridComponent;
     struct TilemapLayerComponent;

@@ -3162,11 +3162,11 @@ entities:
         priority: 4
         weight: 0.6
   - type: Entity
-    entity: 1113
+    entity: 1114
     name: AudioListenerComponent
     components:
       transform:
-        position: [112, 0, 0]
+        position: [113, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3177,11 +3177,11 @@ entities:
       audiolistener:
         enabled: false
   - type: Entity
-    entity: 1114
+    entity: 1115
     name: AudioReverbZoneComponent
     components:
       transform:
-        position: [113, 0, 0]
+        position: [114, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true

@@ -19,8 +19,10 @@
 #include "LuaBridgeAddon.h"
 #include "LuaComponentSetters.h"
 
+#include "Engine.h"
 #include "Log.h"
 #include "Scene.h"
+#include "object/Camera.h"
 #include "object/ui/UIDocument.h"
 #include "object/ui/UIElementInternal.h"
 #include "object/ui/HtmlUIEventListener.h"
@@ -43,6 +45,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <stdexcept>
 #include <variant>
 
 // the HTML UI module (docs/specs/S34-player-size.md R1): the Lua API description reads this condition
@@ -157,6 +160,41 @@ namespace {
     void guardClass(lua_State* L){
         guardMetatable(L, luabridge::detail::getClassRegistryKey<T>());
         guardMetatable(L, luabridge::detail::getConstRegistryKey<T>());
+    }
+
+    // the same object at every read of the element: a read each frame makes no garbage
+    template<typename Proxy>
+    int pushElementProxy(lua_State* L){
+        // #252: a userdata per read was ~88 bytes of garbage. One per element, in a weak-valued
+        // registry table keyed by the RmlUi element; an entry whose element died is replaced (the
+        // address may come back for another element)
+        static char cacheKey;
+        const UIElement* element = luabridge::detail::Userdata::isInstance<UIElement>(L, 1)
+            ? luabridge::detail::Userdata::get<UIElement>(L, 1, true) : nullptr;
+        Rml::Element* rml = element ? UIElementAccess::get(*element) : nullptr;
+        if (!rml)
+            return luaL_error(L, "%s", kHtmlUIDeadElementMessage);
+        if (lua_rawgetp(L, LUA_REGISTRYINDEX, &cacheKey) != LUA_TTABLE){
+            lua_pop(L, 1);
+            lua_createtable(L, 0, 0);
+            lua_createtable(L, 0, 1);
+            lua_pushliteral(L, "v");
+            lua_setfield(L, -2, "__mode");
+            lua_setmetatable(L, -2);
+            lua_pushvalue(L, -1);
+            lua_rawsetp(L, LUA_REGISTRYINDEX, &cacheKey);
+        }
+        if (lua_rawgetp(L, -1, rml) == LUA_TUSERDATA && luabridge::detail::Userdata::isInstance<Proxy>(L, -1)){
+            const Proxy* cached = luabridge::detail::Userdata::get<Proxy>(L, -1, true);
+            if (cached && cached->element == *element)
+                return 1;
+        }
+        lua_pop(L, 1);
+        if (!luabridge::push(L, Proxy{*element}))
+            return luaL_error(L, "UIElement: cannot make its proxy");
+        lua_pushvalue(L, -1);
+        lua_rawsetp(L, -3, rml);
+        return 1;
     }
 
     // ---- listeners ----
@@ -1155,6 +1193,47 @@ namespace {
         return function;
     }
 
+    // #258 doc:setWorldAnchor(element, target, offset?, camera?): target a GameObject (any
+    // wrapper) or a Vector3, a world point of camera's scene (else the main scene)
+    void documentSetWorldAnchor(UIDocument* self, const UIElement& element, const luabridge::LuaRef& target, const luabridge::LuaRef& offset,
+                                const luabridge::LuaRef& camera){
+        Scene* cameraScene = nullptr;
+        Entity cameraEntity = NULL_ENTITY;
+        if (camera.isInstance<Camera>()){
+            const Camera* object = camera.cast<const Camera*>().value();
+            cameraScene = object->getScene();
+            cameraEntity = object->getEntity();
+        }else if (!camera.isNil()){
+            throw std::runtime_error("UIDocument:setWorldAnchor: camera must be a Camera or nil (the followed scene's camera)");
+        }
+        Vector3 offsetValue(0.0f, 0.0f, 0.0f);
+        if (offset.isInstance<Vector3>()){
+            offsetValue = offset.cast<Vector3>().value();
+        }else if (!offset.isNil()){
+            throw std::runtime_error("UIDocument:setWorldAnchor: offset must be a Vector3 or nil");
+        }
+        Scene* targetScene = nullptr;
+        Entity targetEntity = NULL_ENTITY;
+        if (target.isInstance<EntityHandle>()){
+            const EntityHandle* object = target.cast<const EntityHandle*>().value();
+            targetScene = object->getScene();
+            targetEntity = object->getEntity();
+        }else if (target.isInstance<Vector3>()){
+            targetScene = cameraScene ? cameraScene : Engine::getMainScene();
+            if (!targetScene)
+                targetScene = self->getScene();
+            offsetValue = target.cast<Vector3>().value() + offsetValue;
+        }else{
+            throw std::runtime_error("UIDocument:setWorldAnchor: target must be a GameObject or a Vector3 (a world point)");
+        }
+        if (cameraScene && cameraScene != targetScene)
+            throw std::runtime_error("UIDocument:setWorldAnchor: the camera must be in the target's scene");
+        std::string error;
+        if (!self->getScene()->getSystem<UIDocumentSystem>()->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue,
+                                                                             cameraEntity, error))
+            throw std::runtime_error("UIDocument:setWorldAnchor: " + error);
+    }
+
     // the HtmlUI table's static members
     struct HtmlUILuaNamespace {};
 
@@ -1435,9 +1514,9 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .addProperty("offsetHeight", &UIElement::getOffsetHeight)
         .addProperty("offsetLeft", &UIElement::getOffsetLeft)
         .addProperty("offsetTop", &UIElement::getOffsetTop)
-        .addProperty("classList", [](const UIElement* self) -> UIClassList { return UIClassList{*self}; })
-        .addProperty("style", [](const UIElement* self) -> UIStyle { return UIStyle{*self}; })
-        .addProperty("dataset", [](const UIElement* self) -> UIDataset { return UIDataset{*self}; })
+        .addProperty("classList", &pushElementProxy<UIClassList>)
+        .addProperty("style", &pushElementProxy<UIStyle>)
+        .addProperty("dataset", &pushElementProxy<UIDataset>)
         // nil when the attribute is absent
         .addFunction("getAttribute", [](const UIElement* self, const std::string& name) -> std::optional<std::string> {
             return self->hasAttribute(name) ? std::optional<std::string>(self->getAttribute(name)) : std::nullopt;
@@ -1790,6 +1869,9 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
             return self->addStyleSheet(css, name.value_or(std::string()));
         })
         .addFunction("addStyleSheetFile", &UIDocument::addStyleSheetFile)
+        .addFunction("setWorldAnchor", &documentSetWorldAnchor)
+        .addFunction("clearWorldAnchor", &UIDocument::clearWorldAnchor)
+        .addProperty("worldAnchorCount", &UIDocument::getWorldAnchorCount)
         .addStaticFunction("setEffectTime", [](std::optional<double> seconds){ UIDocument::setEffectTime(seconds); })
         .addStaticFunction("getEffectTime", &UIDocument::getEffectTime)
         // S93 R15: the glyphs of every text (hidden parts too) and data-warm attribute, and the images, made before they show

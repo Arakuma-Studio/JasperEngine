@@ -1433,9 +1433,6 @@ const FieldEntry kBody_AudioSourceComponent_fields[] = {
     JE_RF(AudioSourceComponent, effects, 0x3ab94640u, Array),
     JE_RF(AudioSourceComponent, spatialBlend, 0x292dbcfdu, Float),
     JE_RF(AudioSourceComponent, slot, 0x851121bau, Int),
-    JE_RF(AudioSourceComponent, occlusion, 0xa4191723u, Bool),
-    JE_RF(AudioSourceComponent, occlusionVolume, 0xd1d4a0fdu, Float),
-    JE_RF(AudioSourceComponent, occlusionCutoff, 0xf8299946u, Float),
 };
 const StructTable kBody_AudioSourceComponent{"audiosource", kBody_AudioSourceComponent_fields, std::size(kBody_AudioSourceComponent_fields)};
 
@@ -1910,6 +1907,7 @@ const FieldEntry kBody_SpriteComponent_fields[] = {
     JE_RF(SpriteComponent, automaticFlipY, 0x3ef6b209u, Bool),
     JE_RF(SpriteComponent, flipY, 0xbacad8a4u, Bool),
     JE_RF(SpriteComponent, flipX, 0xbbcada37u, Bool),
+    JE_RF(SpriteComponent, mirrorY, 0xad45bc80u, Bool),
     JE_RF(SpriteComponent, size, 0xa6631eb7u, Vector2),
     JE_RF(SpriteComponent, textureScaleFactor, 0x1909ab5eu, Float),
     JE_RF(SpriteComponent, pivotPreset, 0xc80217ddu, Enum),
@@ -2456,6 +2454,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, slopeBlend, 0xe27ab4fbu, Float),
     JE_RF(SplineExtrudeComponent, stationSpacing, 0x8a5860c0u, Float),
     JE_RF(SplineExtrudeComponent, collision, 0x9236fa57u, Enum),
+    JE_RF(SplineExtrudeComponent, chainSide, 0xc7b610adu, Enum),
 };
 const StructTable kBody_SplineExtrudeComponent{"splineextrude", kBody_SplineExtrudeComponent_fields, std::size(kBody_SplineExtrudeComponent_fields)};
 
@@ -3032,22 +3031,14 @@ const FieldEntry kBody_FogZoneComponent_fields[] = {
 };
 const StructTable kBody_FogZoneComponent{"fogzone", kBody_FogZoneComponent_fields, std::size(kBody_FogZoneComponent_fields)};
 
-const FieldEntry kBody_AudioListenerComponent_fields[] = {
-    JE_RF(AudioListenerComponent, enabled, 0x694c4b02u, Bool),
+const FieldEntry kBody_DecalProjectorComponent_fields[] = {
+    JE_RF(DecalProjectorComponent, enabled, 0xf6dbbb39u, Bool),
+    JE_RF(DecalProjectorComponent, size, 0x9b93b3f9u, Vector3),
+    JE_RF(DecalProjectorComponent, maxAngle, 0xd9ecbfbdu, Float),
+    JE_RF(DecalProjectorComponent, surfaceOffset, 0x61024390u, Float),
+    JE_RF(DecalProjectorComponent, depthBias, 0xc9a4ccbcu, Float),
 };
-const StructTable kBody_AudioListenerComponent{"audiolistener", kBody_AudioListenerComponent_fields, std::size(kBody_AudioListenerComponent_fields)};
-
-const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
-    JE_RF(AudioReverbZoneComponent, enabled, 0xf0d99db4u, Bool),
-    JE_RF(AudioReverbZoneComponent, minDistance, 0x30342466u, Float),
-    JE_RF(AudioReverbZoneComponent, maxDistance, 0x387b13c0u, Float),
-    JE_RF(AudioReverbZoneComponent, outputGroup, 0x7ca174b5u, String),
-    JE_RF(AudioReverbZoneComponent, wet, 0xac2bd3b9u, Float),
-    JE_RF(AudioReverbZoneComponent, roomSize, 0xec9f23f9u, Float),
-    JE_RF(AudioReverbZoneComponent, damp, 0xcde562b5u, Float),
-    JE_RF(AudioReverbZoneComponent, width, 0xde64eb81u, Float),
-};
-const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
+const StructTable kBody_DecalProjectorComponent{"decalprojector", kBody_DecalProjectorComponent_fields, std::size(kBody_DecalProjectorComponent_fields)};
 
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
@@ -3180,8 +3171,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SpriteSkinComponent, "spriteskin", 0x5e8efcadu),
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
-    JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
-    JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
+    JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
     JE_RF_COMPONENTS_END
 };
 

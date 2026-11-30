@@ -72,6 +72,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/HitStopExemptComponent.h"
 #include "component/SimulationCullingComponent.h"
@@ -265,6 +266,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<VertexColorsComponent>(ComponentOrder::Insertion, "VertexColorsComponent");
     // docs/specs/S101-vapor.md R40: appended, so no ComponentType moves
     registerComponent<FogZoneComponent>(ComponentOrder::Insertion, "FogZoneComponent");
+    // docs/specs/decal-projector.md: appended, so no ComponentType moves
+    registerComponent<DecalProjectorComponent>(ComponentOrder::Insertion, "DecalProjectorComponent");
     // docs/specs/S104-audio-listener-occlusion-reverb.md: appended, so no ComponentType moves
     registerComponent<AudioListenerComponent>(ComponentOrder::Insertion, "AudioListenerComponent");
     registerComponent<AudioReverbZoneComponent>(ComponentOrder::Insertion, "AudioReverbZoneComponent");

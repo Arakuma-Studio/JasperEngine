@@ -64,6 +64,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <map>
 #include <mutex>
 #include <set>
@@ -949,6 +950,16 @@ bool MeshSystem::usesTextureRect(const Submesh& submesh){
     return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f);
 }
 
+namespace{
+    // a normalized frame rect's size in texels of a texture (no rect: the whole of it)
+    void spriteFramePixels(const Rect& rect, unsigned int texWidth, unsigned int texHeight, unsigned int& width, unsigned int& height){
+        const float w = std::fabs(rect.getWidth()) > 0.0f ? std::fabs(rect.getWidth()) : 1.0f;
+        const float h = std::fabs(rect.getHeight()) > 0.0f ? std::fabs(rect.getHeight()) : 1.0f;
+        width = (unsigned int)std::max(1L, std::lround(w * (float)texWidth));
+        height = (unsigned int)std::max(1L, std::lround(h * (float)texHeight));
+    }
+}
+
 bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, CameraComponent& camera){
     // Check texture loading state BEFORE clearing the buffer to avoid leaving
     // the mesh with an empty vertex buffer when the texture is still loading.
@@ -986,12 +997,20 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
 
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
 
-    if (texWidth == 0 || texHeight == 0){
+    const bool textureSized = texWidth != 0 && texHeight != 0;
+    if (!textureSized){
         texWidth = sprite.width;
         texHeight = sprite.height;
     }
 
-    if (sprite.width == 0 && sprite.height == 0){
+    if (textureSized && ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized())){
+        // #549: a sprite at 0 x 0 is the size of the frame it shows, as a sheet sprite is
+        // (setSpriteFrameRect rebuilds it for a frame of another size)
+        unsigned int frameWidth = 0, frameHeight = 0;
+        spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, frameWidth, frameHeight);
+        sprite.width = sprite.autoWidth = frameWidth;
+        sprite.height = sprite.autoHeight = frameHeight;
+    }else if (sprite.width == 0 && sprite.height == 0){
         sprite.width = texWidth;
         sprite.height = texHeight;
     }
@@ -1739,12 +1758,25 @@ void MeshSystem::setSpriteFrameRect(MeshComponent& mesh, SpriteComponent& sprite
         frameRect = normalizeTileRect(frameRect, texture.getWidth(), texture.getHeight());
     }
 
-    if (changesSpriteInset(sprite, mesh.submeshes[0].textureRect, frameRect)){
+    if (changesSpriteInset(sprite, mesh.submeshes[0].textureRect, frameRect) || changesSpriteAutoSize(sprite, mesh, frameRect)){
         sprite.needUpdateSprite = true;
     }
 
     sprite.needUpdateFrameRect = false;
     mesh.submeshes[0].textureRect = frameRect;
+}
+
+bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect){
+    if (!sprite.isAutoSized() || !newRect.isNormalized())
+        return false;
+    const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
+    float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+    spriteSourceSize(sprite, mesh, textureW, textureH);
+    if (textureW <= 0.0f || textureH <= 0.0f)
+        return false;
+    unsigned int width = 0, height = 0;
+    spriteFramePixels(newRect, (unsigned int)textureW, (unsigned int)textureH, width, height);
+    return width != sprite.width || height != sprite.height;
 }
 
 namespace{
@@ -1773,6 +1805,28 @@ void MeshSystem::spriteSourceSize(const SpriteComponent& sprite, const MeshCompo
         width = (float)atlas->sourceWidth;
         height = (float)atlas->sourceHeight;
     }
+}
+
+int MeshSystem::shownInlineFrame(const SpriteComponent& sprite, const MeshComponent& mesh){
+    const Rect shown = sprite.needUpdateFrameRect ? sprite.pendingFrameRect : spriteSourceRect(sprite, mesh);
+    const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
+    float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+    spriteSourceSize(sprite, mesh, textureW, textureH);
+    for (unsigned int id = 0; id < sprite.numFramesRect; id++){
+        Rect rect = sprite.framesRect[id].rect;
+        if (!shown.isNormalized() || rect.isNormalized()){
+            // compare like with like
+        }else if (textureW > 0 && textureH > 0){
+            rect = Rect(rect.getX() / textureW, rect.getY() / textureH, rect.getWidth() / textureW, rect.getHeight() / textureH);
+        }
+        const float eps = 1e-4f;
+        if (std::fabs(rect.getX() - shown.getX()) < eps && std::fabs(rect.getY() - shown.getY()) < eps &&
+            std::fabs(std::fabs(rect.getWidth()) - std::fabs(shown.getWidth())) < eps &&
+            std::fabs(std::fabs(rect.getHeight()) - std::fabs(shown.getHeight())) < eps){
+            return (int)id;
+        }
+    }
+    return -1;
 }
 
 // createSprite sizes the inset by the frame, mirrored frames only flip the sign
@@ -4749,9 +4803,170 @@ void MeshSystem::updateTerrainAutoRanges(TerrainComponent& terrain){
 }
 
 // A generated primitive replaces the geometry: the mesh no longer shows its .mesh asset (S98 F1)
+// the 16-bit index layout the primitives write into: a mesh made from arrays with 32-bit indices
+// (createMesh) or a model leaves its own, a 4-byte stride and the submesh's index range
+static void resetPrimitiveIndices(MeshComponent& mesh){
+    mesh.indices.clear();
+    mesh.indices.setStride(sizeof(uint16_t));
+    mesh.indices.setRenderAttributes(true);
+    mesh.submeshes[0].attributes.erase(AttributeType::INDEX);
+}
+
 static void dropMeshAssetLink(MeshComponent& mesh){
     mesh.meshAsset.clear();
     mesh.loadedMeshAsset.clear();
+    resetPrimitiveIndices(mesh);
+}
+
+bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
+    std::string wanted = path;
+    std::replace(wanted.begin(), wanted.end(), '\\', '/');
+    while (wanted.compare(0, 2, "./") == 0)
+        wanted.erase(0, 2);
+    if (wanted.empty())
+        return false;
+    // asset paths are project-relative ("assets/..."): an assets-relative one finds them too
+    static const std::string assetsFolder = "assets/";
+    const std::string other = wanted.compare(0, assetsFolder.size(), assetsFolder) == 0 ? wanted.substr(assetsFolder.size()) : assetsFolder + wanted;
+    for (Scene* scene : Engine::getSceneLayers()){
+        if (!scene || !scene->isComponentRegistered<MeshComponent>())
+            continue;
+        auto meshes = scene->getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                const std::string& linked = mesh.submeshes[s].material.name.path;
+                if (!linked.empty() && (linked == wanted || linked == other)){
+                    out = mesh.submeshes[s].material;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
+                            const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
+                            bool dynamic, std::string& error){
+    const size_t vertexCount = positions.size();
+    if (vertexCount == 0){
+        error = "positions is empty: give one Vector3 a vertex";
+        return false;
+    }
+    if (vertexCount > std::numeric_limits<uint32_t>::max()){
+        error = "too many vertices";
+        return false;
+    }
+    if (!normals.empty() && normals.size() != vertexCount){
+        error = "normals has " + std::to_string(normals.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    if (!uvs.empty() && uvs.size() != vertexCount){
+        error = "uvs has " + std::to_string(uvs.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    if (!colors.empty() && colors.size() != vertexCount){
+        error = "colors has " + std::to_string(colors.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    const size_t indexCount = indices.empty() ? vertexCount : indices.size();
+    if (indexCount % 3 != 0){
+        error = std::string(indices.empty() ? "positions" : "indices") + " has " + std::to_string(indexCount) +
+                " values: three a triangle";
+        return false;
+    }
+    for (size_t i = 0; i < indices.size(); i++){
+        if (indices[i] >= vertexCount){
+            error = "indices[" + std::to_string(i + 1) + "] is " + std::to_string(indices[i]) + ": indices are 0-based, below the " +
+                    std::to_string(vertexCount) + " positions";
+            return false;
+        }
+    }
+
+    // smooth normals from the triangles, each weighted by its area (the cross product's length)
+    std::vector<Vector3> computedNormals;
+    if (normals.empty()){
+        computedNormals.assign(vertexCount, Vector3(0.0f, 0.0f, 0.0f));
+        for (size_t i = 0; i < indexCount; i += 3){
+            const uint32_t a = indices.empty() ? (uint32_t)i : indices[i];
+            const uint32_t b = indices.empty() ? (uint32_t)i + 1 : indices[i + 1];
+            const uint32_t c = indices.empty() ? (uint32_t)i + 2 : indices[i + 2];
+            const Vector3 face = (positions[b] - positions[a]).crossProduct(positions[c] - positions[a]);
+            computedNormals[a] += face;
+            computedNormals[b] += face;
+            computedNormals[c] += face;
+        }
+        for (Vector3& normal : computedNormals){
+            const float length = normal.length();
+            normal = length > 0.0f ? normal / length : Vector3(0.0f, 1.0f, 0.0f);
+        }
+    }
+    const std::vector<Vector3>& vertexNormals = normals.empty() ? computedNormals : normals;
+
+    const size_t previousVertexBytes = mesh.buffer.getSize();
+    const size_t previousIndexBytes = mesh.indices.getSize();
+    const bool wasDynamic = mesh.buffer.getUsage() == BufferUsage::DYNAMIC && mesh.indices.getUsage() == BufferUsage::DYNAMIC;
+
+    dropMeshAssetLink(mesh);
+    mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+    mesh.numSubmeshes = 1;
+
+    mesh.buffer.clear();
+    mesh.buffer.addAttribute(AttributeType::POSITION, 3);
+    mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+    mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+    mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+    const BufferUsage usage = dynamic ? BufferUsage::DYNAMIC : BufferUsage::IMMUTABLE;
+    mesh.buffer.setUsage(usage);
+    mesh.indices.setUsage(usage);
+
+    Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
+    Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
+    Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
+    Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    for (size_t i = 0; i < vertexCount; i++){
+        mesh.buffer.addVector3(attVertex, positions[i]);
+        mesh.buffer.addVector2(attTexcoord, uvs.empty() ? Vector2(0.0f, 0.0f) : uvs[i]);
+        mesh.buffer.addVector3(attNormal, vertexNormals[i]);
+        mesh.buffer.addVector4(attColor, colors.empty() ? Vector4(1.0f, 1.0f, 1.0f, 1.0f) : colors[i]);
+    }
+    // (a load keeps a vertex count it has: Mesh.vertexCount answers the new one now)
+    mesh.vertexCount = (unsigned int)vertexCount;
+
+    // 16-bit indices as the primitives' while they reach every vertex, else 32-bit through the
+    // submesh's index range (as a large OBJ)
+    const bool wideIndices = vertexCount > (size_t)std::numeric_limits<uint16_t>::max() + 1;
+    Attribute* attIndex = mesh.indices.getAttribute(AttributeType::INDEX);
+    if (wideIndices){
+        std::vector<uint32_t> sequential;
+        if (indices.empty()){
+            sequential.resize(vertexCount);
+            std::iota(sequential.begin(), sequential.end(), 0u);
+        }
+        const std::vector<uint32_t>& values = indices.empty() ? sequential : indices;
+        mesh.indices.setStride(sizeof(uint32_t));
+        addSubmeshAttribute(mesh.submeshes[0], "indices", AttributeType::INDEX, 1, AttributeDataType::UNSIGNED_INT, values.size(), 0, false);
+        mesh.indices.setValues(0, attIndex, (unsigned int)values.size(), (char*)values.data(), sizeof(uint32_t));
+        mesh.indices.setRenderAttributes(false);
+    }else{
+        std::vector<uint16_t> narrow(indexCount);
+        for (size_t i = 0; i < indexCount; i++){
+            narrow[i] = (uint16_t)(indices.empty() ? i : indices[i]);
+        }
+        mesh.indices.setValues(0, attIndex, (unsigned int)narrow.size(), (char*)narrow.data(), sizeof(uint16_t));
+    }
+
+    calculateMeshAABB(mesh);
+
+    if (mesh.loaded){
+        // a GPU buffer keeps its usage and size: only a dynamic one of the same sizes is rewritten
+        if (dynamic && wasDynamic && mesh.buffer.getSize() == previousVertexBytes && mesh.indices.getSize() == previousIndexBytes)
+            mesh.needUpdateBuffer = true;
+        else
+            mesh.needReload = true;
+    }
+    return true;
 }
 
 void MeshSystem::createPlane(MeshComponent& mesh, float width, float depth, unsigned int tiles){
@@ -7684,6 +7899,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     CameraComponent& camera = scene->getComponent<CameraComponent>(scene->getCamera());
     if (sprite.automaticFlipY){
         changeFlipY(sprite.flipY, camera, mesh);
+        sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
     input.width = sprite.width;
@@ -7913,9 +8129,10 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         return false;
     }
     const SpritePage& page = sheet->pages[frame.page];
-    if (sprite.width == 0 && sprite.height == 0){
-        sprite.width = (unsigned int)sourceW;
-        sprite.height = (unsigned int)sourceH;
+    if ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized()){
+        // #549: the frame's size, as createSprite gives it
+        sprite.width = sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
+        sprite.height = sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
     }
     if (texture.getPath() != page.texture){
         texture.setAlphaBorderAuto(true);
@@ -7924,6 +8141,7 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
     }
     if (sprite.automaticFlipY){
         changeFlipY(sprite.flipY, *camera, mesh);
+        sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
     input.width = sprite.width;
@@ -8006,6 +8224,11 @@ bool MeshSystem::createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& me
         CameraComponent& camera = *cameraPtr;
         if (sprite.automaticFlipY){
             changeFlipY(sprite.flipY, camera, mesh);
+            sprite.flipY = sprite.flipY != sprite.mirrorY;
+        }
+        // a frame chosen before the texture's size was known: the quad is built for it (#549)
+        if (sprite.needUpdateFrameRect){
+            setSpriteFrameRect(mesh, sprite, sprite.pendingFrameRect);
         }
 
         if (createSprite(sprite, mesh, camera)){
@@ -8315,6 +8538,9 @@ void MeshSystem::update(double dt){
             createOrUpdateMeshPolygon(polygon, mesh);
         }
     }
+
+    // Decal Projectors: their Meshes from the surfaces in their boxes (MeshSystemDecal.cpp)
+    updateDecalProjectors();
 
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (int i = 0; i < terrains->size(); i++){

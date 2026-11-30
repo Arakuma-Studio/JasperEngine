@@ -247,8 +247,13 @@ static bool b2ContinuousQueryCallback( int proxyId, int shapeId, void* context )
 	b2BodySim* bodySim = b2GetBodySim( world, body );
 	B2_ASSERT( body->type == b2_staticBody || fastBodySim->isBullet );
 
-	// Skip bullets
-	if ( bodySim->isBullet )
+	// JASPER PATCH: bullets against bullets
+	// Upstream skips every other bullet: with worker threads another bullet's sweep is being
+	// written meanwhile. A world on one thread solves its bullets one after the other, so another
+	// bullet is either still on its whole sweep or already where its own sweep stopped, both
+	// fixed while this one is swept: two bullets do not pass through each other (Box2D v2 and
+	// Unity's Continuous). With worker threads they are skipped as upstream does.
+	if ( bodySim->isBullet && world->workerCount > 1 )
 	{
 		return true;
 	}
@@ -286,7 +291,25 @@ static bool b2ContinuousQueryCallback( int proxyId, int shapeId, void* context )
 		float offset1 = b2Cross( b2Sub( c1, p1 ), e );
 		float offset2 = b2Cross( b2Sub( c2, p1 ), e );
 
-		if ( offset1 < 0.0f || offset2 > 0.0f )
+		// JASPER PATCH: chain continuous
+		// A centroid that finishes in front of the segment's line may still have driven the shape
+		// deep into it (a capsule landing fast on a tile outline keeps its centre above the floor
+		// while its bottom sinks in). Only a body that ends well in front (a quarter of its smallest
+		// extent) and came closer by less than that is left to the discrete solver, which still
+		// keeps a body sliding along the chain from pausing at its junctions.
+		float length = b2Length( e );
+		if ( length > B2_LINEAR_SLOP )
+		{
+			float separation1 = offset1 / length;
+			float separation2 = offset2 / length;
+			float coreDistance = 0.25f * fastBodySim->minExtent;
+			if ( separation1 < 0.0f || ( separation1 - separation2 < coreDistance && separation2 > coreDistance ) )
+			{
+				// Started behind, or finished in front without entering
+				return true;
+			}
+		}
+		else if ( offset1 < 0.0f || offset2 > 0.0f )
 		{
 			// Started behind or finished in front
 			return true;

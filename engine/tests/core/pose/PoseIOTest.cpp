@@ -780,6 +780,41 @@ TEST(PoseIO, WrapAngleHelper){
     EXPECT_FLOAT_EQ(wrapAngle(1000), -80);
 }
 
+// #117 (pose-hand-shapes R7): hands are written only for a hand with a shape, read back exactly, and
+// a file without them reads with zeros (old files unchanged byte for byte)
+TEST(PoseIO, HandShapesRoundTripAndOnlyWhenSet){
+    PoseAnimationData data;
+    data.poses.resize(2);
+    data.poses[1].body.hands[(size_t)handValueIndex(BodySide::Right, HandValue::Index)] = 1.0f;
+    data.poses[1].body.hands[(size_t)handValueIndex(BodySide::Right, HandValue::Spread)] = 0.25f;
+    const std::string text = writePoseAnimation(data);
+    EXPECT_EQ(text.find("\"hands\""), text.rfind("\"hands\"")) << "one pose has hands";
+    EXPECT_NE(text.find("\"hands\": {\"right\": {\"thumb\": 0, \"index\": 1, \"middle\": 0, \"ring\": 0, \"little\": 0, \"spread\": 0.25}}"),
+              std::string::npos) << text;
+    EXPECT_EQ(text.find("\"left\": {\"thumb\""), std::string::npos) << "the left hand has no shape";
+    PoseAnimationData parsed;
+    std::vector<std::string> warnings;
+    std::string error;
+    ASSERT_TRUE(parsePoseAnimation(text, parsed, warnings, &error)) << error;
+    EXPECT_TRUE(warnings.empty());
+    EXPECT_EQ(parsed.poses[1].body.hands, data.poses[1].body.hands);
+    EXPECT_FALSE(hasHandShape(parsed.poses[0].body.hands));
+    EXPECT_EQ(writePoseAnimation(parsed), text);
+    // without a shape anywhere: no hands key at all
+    EXPECT_EQ(writePoseAnimation(PoseAnimationData()).find("hands"), std::string::npos);
+    // out of range values clamp with a report; unknown keys warn
+    data.poses[0].body.hands[0] = 2.0f;
+    std::vector<ClampReport> reports;
+    clampData(data, reports);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_EQ(reports[0].field, "poses[0].hands.left.thumb");
+    EXPECT_EQ(data.poses[0].body.hands[0], 1.0f);
+    std::string bad = text;
+    bad.replace(bad.find("\"spread\""), 8, "\"pinky\" ");
+    ASSERT_TRUE(parsePoseAnimation(bad, parsed, warnings, &error)) << error;
+    EXPECT_TRUE(anyWarningContains(warnings, "pinky"));
+}
+
 TEST(PoseIO, CurveNames){
     for (TransitionCurve curve : {TransitionCurve::Spring, TransitionCurve::Linear, TransitionCurve::Smooth}){
         TransitionCurve back = TransitionCurve::Smooth;

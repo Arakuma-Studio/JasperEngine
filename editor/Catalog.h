@@ -268,6 +268,8 @@ namespace jasperengine::editor{
         VertexColorsComponent,
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R40)
         FogZoneComponent,
+        // a mesh decal projected onto the surfaces in its box (docs/specs/decal-projector.md)
+        DecalProjectorComponent,
         // Unity's Audio Listener and Audio Reverb Zone (docs/specs/S104-audio-listener-occlusion-reverb.md)
         AudioListenerComponent,
         AudioReverbZoneComponent

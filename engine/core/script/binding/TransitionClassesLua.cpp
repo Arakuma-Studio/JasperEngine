@@ -25,6 +25,8 @@
 #include "pixelart/PixelFxLua.h"
 #include "pixelart/ScreenTransition.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -143,6 +145,41 @@ namespace {
         }else if (!lua_isnil(L, -1)){
             lua_pop(L, 1);
             return fail(error, function, "color must be \"#rrggbb\" or a Vector4 (sRGB)");
+        }
+        lua_pop(L, 1);
+
+        // the rim's own colours, inner to outer, over palette / ramp
+        getField(L, index, "rampColors", "ramp_colors");
+        if (lua_istable(L, -1)){
+            const lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+            if (count < 1 || count > kTransitionMaxRampSteps){
+                lua_pop(L, 1);
+                return fail(error, function, "rampColors must list 1.." + std::to_string(kTransitionMaxRampSteps) + " colours");
+            }
+            options.rampColors.clear();
+            for (lua_Integer i = 1; i <= count; i++){
+                lua_rawgeti(L, -1, i);
+                Rgba8 c;
+                bool ok = true;
+                if (lua_type(L, -1) == LUA_TSTRING){
+                    ok = parseHex(lua_tostring(L, -1), c);
+                }else if (luabridge::isInstance<Vector4>(L, -1)){
+                    const Vector4 v = luabridge::Stack<Vector4>::get(L, -1).value();
+                    c = Rgba8{(uint8_t)std::lround(std::clamp(v.x, 0.0f, 1.0f) * 255.0f), (uint8_t)std::lround(std::clamp(v.y, 0.0f, 1.0f) * 255.0f),
+                              (uint8_t)std::lround(std::clamp(v.z, 0.0f, 1.0f) * 255.0f), 255};
+                }else{
+                    ok = false;
+                }
+                lua_pop(L, 1);
+                if (!ok){
+                    lua_pop(L, 1);
+                    return fail(error, function, "rampColors[" + std::to_string((long long)i) + "] must be \"#rrggbb\" or a Vector4 (sRGB)");
+                }
+                options.rampColors.push_back(c);
+            }
+        }else if (!lua_isnil(L, -1)){
+            lua_pop(L, 1);
+            return fail(error, function, "rampColors must be a list of \"#rrggbb\" colours or Vector4s (sRGB)");
         }
         lua_pop(L, 1);
 

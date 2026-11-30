@@ -54,6 +54,8 @@ bool PoseAnimatorSystem::startLoad(PoseAnimatorComponent& animator){
         const pose::PoseAnimatorRuntime& previous = *animator.runtime;
         runtime->blend = previous.blend;
         runtime->blendEntities = previous.blendEntities;
+        runtime->fingerBlend = previous.fingerBlend;
+        runtime->fingerBlendEntities = previous.fingerBlendEntities;
         if (previous.path == animator.animation){
             runtime->loggedError = previous.loggedError;
             // a rebuild (model reloaded, load retried) keeps the goToPose target
@@ -146,6 +148,17 @@ bool PoseAnimatorSystem::buildRuntime(Entity entity, PoseAnimatorComponent& anim
             }
         }
     }
+    for (int j = 0; j < pose::HUMAN_FINGER_BONE_COUNT; j++){
+        const int bone = runtime.rig->fingerBone(pose::extraAt(j));
+        runtime.fingerEntities[j] = (bone >= 0 && bone < (int)boneEntities.size()) ? boneEntities[bone] : NULL_ENTITY;
+        runtime.fingerBridgeInverse[j] = Quaternion();
+        if (bone >= 0 && bone < (int)bridges.size()){
+            Vector3 position, scale;
+            Quaternion rotation;
+            bridges[bone].decompose(position, scale, rotation);
+            runtime.fingerBridgeInverse[j] = rotation.inverse();
+        }
+    }
     // bones of another model file (reloaded): those get their base back, the others keep blending
     restoreBones(runtime, true);
     return true;
@@ -153,6 +166,9 @@ bool PoseAnimatorSystem::buildRuntime(Entity entity, PoseAnimatorComponent& anim
 
 bool PoseAnimatorSystem::bonesAlive(const pose::PoseAnimatorRuntime& runtime) const{
     for (Entity bone : runtime.slotEntities){
+        if (bone != NULL_ENTITY && !scene->isEntityCreated(bone)) return false;
+    }
+    for (Entity bone : runtime.fingerEntities){
         if (bone != NULL_ENTITY && !scene->isEntityCreated(bone)) return false;
     }
     return true;
@@ -180,6 +196,20 @@ void PoseAnimatorSystem::restoreBones(pose::PoseAnimatorRuntime& runtime, bool o
         }
         blend.reset();
         runtime.blendEntities[b] = NULL_ENTITY;
+    }
+    for (int j = 0; j < pose::HUMAN_FINGER_BONE_COUNT; j++){
+        pose::PoseBlendBone& blend = runtime.fingerBlend[j];
+        const Entity bone = runtime.fingerBlendEntities[j];
+        if (onlyStale && bone == runtime.fingerEntities[j]) continue;
+        if (bone != NULL_ENTITY && scene->isEntityCreated(bone)){
+            Transform* transform = scene->findComponent<Transform>(bone);
+            if (transform && blend.rotationActive && transform->rotation == blend.writtenRotation){
+                transform->rotation = blend.baseRotation;
+                transform->needUpdate = true;
+            }
+        }
+        blend.reset();
+        runtime.fingerBlendEntities[j] = NULL_ENTITY;
     }
 }
 
@@ -211,6 +241,20 @@ void PoseAnimatorSystem::applyPose(pose::PoseAnimatorRuntime& runtime, const pos
         }
         transform->needUpdate = true;
         runtime.blendEntities[b] = bone;
+    }
+    // the hand shapes: only an animation with one writes the fingers (spec pose-hand-shapes R4)
+    if (!runtime.handsUsed || !runtime.rig) return;
+    for (int j = 0; j < pose::HUMAN_FINGER_BONE_COUNT; j++){
+        const Entity bone = runtime.fingerEntities[j];
+        if (bone == NULL_ENTITY) continue;
+        Transform* transform = scene->findComponent<Transform>(bone);
+        if (!transform) continue;
+        pose::PoseBlendBone& blend = runtime.fingerBlend[j];
+        if (weight <= 0.0f && !blend.rotationActive) continue;
+        const Quaternion local = runtime.rig->localRotationPrecise(runtime.rig->fingerBone(pose::extraAt(j)), pose).toQuaternion();
+        transform->rotation = blend.blendRotation(transform->rotation, runtime.fingerBridgeInverse[j] * local, weight);
+        transform->needUpdate = true;
+        runtime.fingerBlendEntities[j] = bone;
     }
 }
 

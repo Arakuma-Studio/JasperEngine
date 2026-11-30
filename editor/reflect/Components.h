@@ -101,6 +101,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kUIDocumentDesc;
     extern const ComponentDesc kLocalVolumetricFogDesc;
     extern const ComponentDesc kFogZoneDesc;
+    extern const ComponentDesc kDecalProjectorDesc;
     extern const ComponentDesc kAudioListenerDesc;
     extern const ComponentDesc kAudioReverbZoneDesc;
     extern const ComponentDesc kVolumetricCloudsDesc;

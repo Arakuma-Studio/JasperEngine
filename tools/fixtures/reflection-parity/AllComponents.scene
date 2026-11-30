@@ -3367,7 +3367,7 @@ entities:
         weight: 0.6
   - type: Entity
     entity: 1113
-    name: AudioListenerComponent
+    name: DecalProjectorComponent
     components:
       transform:
         position: [112, 0, 0]
@@ -3378,14 +3378,33 @@ entities:
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
-      audiolistener:
+      decalprojector:
         enabled: false
+        size: [2.5, 0.8, 0.4]
+        maxAngle: 45
+        surfaceOffset: 0.01
+        depthBias: 3.5
   - type: Entity
     entity: 1114
-    name: AudioReverbZoneComponent
+    name: AudioListenerComponent
     components:
       transform:
         position: [113, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      audiolistener:
+        enabled: false
+  - type: Entity
+    entity: 1115
+    name: AudioReverbZoneComponent
+    components:
+      transform:
+        position: [114, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
