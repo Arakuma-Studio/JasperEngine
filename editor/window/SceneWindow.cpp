@@ -11,6 +11,7 @@
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/ObjectPlacementTool.h"
 #include "tilemap/LevelFrames.h"
+#include "tilemap/TileRulesSceneLink.h"
 #include "render/gizmo/FieldGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
@@ -3649,6 +3650,8 @@ void editor::SceneWindow::show() {
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
                     // S104: the frames of placed objects that draw nothing
                     tilemap::drawObjectFrames(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S104 R110: the cells where the Tile Rules window's selected rule added tiles
+                    tilemap::drawSelectedRuleCells(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // S104 R92, R116: the Level frames and thumbnails (editor/tilemap/LevelFrames.h)
                     levelframes::LevelFrames::get().draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // an item over the image again, after the panel's widgets: the drop targets

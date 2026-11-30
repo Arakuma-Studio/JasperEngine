@@ -8,7 +8,8 @@
 //
 // Writes go through ProjectFileWrites::writeUndoable (a WriteFilesCmd on the project history,
 // AtomicFile underneath: one undo step); TileRulesPool takes the written document, and drops its
-// copy after the step's undo and redo so the next reader loads the file.
+// copy after the step's undo and redo so the next reader loads the file; after the write, its undo
+// and its redo the open scenes' Rule layers reading the asset re-solve (refreshTileRules, R106).
 
 #pragma once
 
@@ -24,6 +25,10 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+namespace jasperengine {
+    class Scene;
+}
 
 namespace jasperengine::editor {
     class Project;
@@ -71,10 +76,13 @@ namespace jasperengine::editor::tilemap {
     // The rules a delete removes: a value's rules are those whose pattern or `outside` names it, or
     // name a group only it belongs to; a group's and a rule layer's are the rules they hold
     size_t rulesUsing(const TileRulesData& data, const TileRulesUse& use);
-    // The cells of the open scenes that use it: Values layers of this asset holding the value, Rule
-    // layers drawing the rule layer, or the group's generated tiles. Returns 0: the scene side of the
-    // count joins with the Tile Rules window's workstream (the layers' fields land there); the one
-    // place it is computed.
+    // The cells of one scene that use it (`assetPath` as TileRulesPool::pathOf names the layers'
+    // asset): a value, the cells of this asset's Values layers holding it; a rule layer, the cells
+    // where its Rule layers drew a generated tile; a group, the cells holding a generated tile one of
+    // its rules made (by the entries' order, counted with each layer's Enabled Groups, `data` the
+    // asset as solved)
+    uint64_t sceneCellsUsing(Scene* scene, const std::string& assetPath, const TileRulesData& data, const TileRulesUse& use);
+    // the same over every open scene and prefab stage, with the asset as TileRulesPool holds it
     uint64_t openSceneCellsUsing(Project* project, const std::string& assetPath, const TileRulesUse& use);
     TileRulesUseCount tileRulesUseCount(Project* project, const std::string& assetPath, const TileRulesData& data, const TileRulesUse& use);
     // Deletes it and what rulesUsing counts (a layer `outside` naming a deleted value falls back to

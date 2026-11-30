@@ -186,7 +186,8 @@ namespace jasperengine::editor {
         ToggleTestRunner,             // Window > General > Test Runner (project-test-runner R38)
         ToggleVertexPaint,            // Window > Vertex Paint (V1 R101)
         AssetsCreateFogProfile,       // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
-        AssetsCreateTileRules         // Assets > Create > 2D > Tile Rules (S104 R117)
+        AssetsCreateTileRules,        // Assets > Create > 2D > Tile Rules (S104 R117)
+        ToggleTileRules               // Window > 2D > Tile Rules (S104 R105; payload: a .tilerules to open)
     };
 
 }
