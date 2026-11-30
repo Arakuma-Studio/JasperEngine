@@ -111,6 +111,7 @@ namespace jasperengine::editor::tilemap {
         int selectedLayer = 0;
         int selectedGroup = -1;
         int selectedRuleId = -1;
+        int layerAfterEdit = -1;                     // a rule layer an edit made: selected with its document
         ruleswindow::PaletteChoice paletteChoice;
 
         // ---- the field being held (a drag, a slider, typing), as the Tileset Editor's: the fields
@@ -197,6 +198,8 @@ namespace jasperengine::editor::tilemap {
         // the selected rule layer's tileset (null without one)
         std::shared_ptr<const TilesetRuntime> layerTileset(int layer) const;
         const TileRule* selectedRulePtr() const;
+        // the selected group when the document drawn has it, else -1
+        int shownGroup() const;
 
         template <typename T>
         bool heldField(const char* label, T* values, int count, const std::function<void()>& draw);

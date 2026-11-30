@@ -218,6 +218,7 @@ void TileRulesWindow::resetForProjectSwitch() {
     selectedLayer = 0;
     selectedGroup = -1;
     selectedRuleId = -1;
+    layerAfterEdit = -1;
     hasCoverage = false;
     coverage = TileRulesCoverageView();
     preview.key.clear();
@@ -262,7 +263,7 @@ TileRulesSelection TileRulesWindow::selectedRule() const {
 
 void TileRulesWindow::selectRule(int ruleId) {
     int layer = -1, group = -1;
-    if (!latest().findRule(ruleId, &layer, &group)) return;
+    if (!document.findRule(ruleId, &layer, &group)) return;
     selectedLayer = layer;
     selectedGroup = group;
     selectedRuleId = ruleId;
@@ -288,6 +289,12 @@ std::shared_ptr<const TilesetRuntime> TileRulesWindow::layerTileset(int layer) c
     const TileRulesData& data = latest();
     if (layer < 0 || (size_t)layer >= data.layers.size()) return nullptr;
     return trw::tilesetOf(data.layers[(size_t)layer]);
+}
+
+int TileRulesWindow::shownGroup() const {
+    // a group an edit made this frame is selected before the document drawn has it
+    if (selectedGroup < 0 || selectedLayer < 0 || (size_t)selectedLayer >= document.layers.size()) return -1;
+    return (size_t)selectedGroup < document.layers[(size_t)selectedLayer].groups.size() ? selectedGroup : -1;
 }
 
 const TileRule* TileRulesWindow::selectedRulePtr() const {
@@ -336,6 +343,12 @@ void TileRulesWindow::setDocument(TileRulesData data, std::string text) {
 void TileRulesWindow::applyPending() {
     if (!pending) return;
     std::unique_ptr<PendingDocument> next = std::move(pending);
+    if (layerAfterEdit >= 0) {
+        selectedLayer = layerAfterEdit;
+        selectedGroup = -1;
+        selectedRuleId = -1;
+        layerAfterEdit = -1;
+    }
     setDocument(std::move(next->data), std::move(next->text));
 }
 
@@ -532,8 +545,8 @@ void TileRulesWindow::copySelection() {
     if (const TileRule* rule = selectedRulePtr()) {
         trw::clipboard() = ruleswindow::copyRules(document, {rule->id});
         setNotice("Copied rule " + std::to_string(rule->id), false);
-    } else if (selectedGroup >= 0) {
-        trw::clipboard() = ruleswindow::copyGroup(document, selectedLayer, selectedGroup);
+    } else if (shownGroup() >= 0) {
+        trw::clipboard() = ruleswindow::copyGroup(document, selectedLayer, shownGroup());
         setNotice("Copied group " + trw::clipboard().group.name, false);
     }
 }
@@ -572,9 +585,9 @@ void TileRulesWindow::deleteSelection() {
     if (const TileRule* rule = selectedRulePtr()) {
         const int id = rule->id;
         if (edit("Delete Rule", [&](TileRulesData& data) { data.removeRule(id); })) selectedRuleId = -1;
-    } else if (selectedGroup >= 0 && selectedLayer < (int)document.layers.size()) {
+    } else if (shownGroup() >= 0) {
         const TileRuleLayer& layer = document.layers[(size_t)selectedLayer];
-        requestDelete(TileRulesUse{TileRulesUse::Kind::Group, 0, layer.name, layer.groups[(size_t)selectedGroup].name});
+        requestDelete(TileRulesUse{TileRulesUse::Kind::Group, 0, layer.name, layer.groups[(size_t)shownGroup()].name});
     }
 }
 
@@ -825,11 +838,8 @@ void TileRulesWindow::drawLayers() {
             data.layers.push_back(layer);
             made = (int)data.layers.size() - 1;
         });
-        if (made >= 0) {
-            selectedLayer = made;
-            selectedGroup = -1;
-            selectedRuleId = -1;
-        }
+        // selected once the document drawn has it (the next frame)
+        if (made >= 0) layerAfterEdit = made;
     }
     if (document.layers.empty()) {
         ImGui::TextDisabled("Add a rule layer: Rule layers in a scene draw one of them.");
@@ -1062,11 +1072,11 @@ void TileRulesWindow::drawRuleList() {
 }
 
 void TileRulesWindow::drawGroupEditor() {
-    if (selectedGroup < 0 || (size_t)selectedLayer >= document.layers.size()) {
+    if (shownGroup() < 0) {
         ImGui::TextDisabled("Select a rule to edit its pattern and tiles, or a group.");
         return;
     }
-    const int layerIndex = selectedLayer, groupIndex = selectedGroup;
+    const int layerIndex = selectedLayer, groupIndex = shownGroup();
     const TileRuleGroup& group = document.layers[(size_t)layerIndex].groups[(size_t)groupIndex];
     const auto change = [&](const std::string& name, const std::function<void(TileRuleGroup&)>& apply) {
         edit(name, [&](TileRulesData& data) { apply(data.layers[(size_t)layerIndex].groups[(size_t)groupIndex]); });
@@ -1829,15 +1839,15 @@ void TileRulesWindow::drawRemapModal() {
         dialogSalts.clear();
         dialogPreview.key.clear();
         remapValues.clear();
-        remapWholeLayer = selectedGroup < 0;
-        const std::string base = selectedGroup >= 0 && (size_t)selectedLayer < document.layers.size() ? document.layers[(size_t)selectedLayer].groups[(size_t)selectedGroup].name
+        remapWholeLayer = shownGroup() < 0;
+        const std::string base = shownGroup() >= 0 ? document.layers[(size_t)selectedLayer].groups[(size_t)shownGroup()].name
                                                     : (document.layers.empty() ? std::string("Layer") : document.layers[(size_t)selectedLayer].name);
         std::snprintf(remapName, sizeof(remapName), "%s_2", base.c_str());
     }
     if (!EditorModal::begin("Duplicate and Remap###TileRulesRemap", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message("Duplicates the selected group (or the whole rule layer) with each value mapped to another and every tile shifted by columns and rows of its sheet.");
     ImGui::TextUnformatted("A copy with values mapped and tiles shifted in their sheet (a second material laid out the same way).");
-    if (selectedGroup >= 0) EditorModal::checkbox("Whole Rule Layer", "whole_layer", &remapWholeLayer);
+    if (shownGroup() >= 0) EditorModal::checkbox("Whole Rule Layer", "whole_layer", &remapWholeLayer);
     EditorModal::inputText("Name", "name", remapName, sizeof(remapName));
     EditorModal::inputInt("Shift Columns", "shift_x", &remapShiftX);
     EditorModal::inputInt("Shift Rows", "shift_y", &remapShiftY);
@@ -1846,8 +1856,7 @@ void TileRulesWindow::drawRemapModal() {
     remapValues.resize(document.values.size(), -1);
     RuleRemapOptions options;
     options.layer = selectedLayer;
-    options.group = remapWholeLayer || selectedGroup < 0 || (size_t)selectedLayer >= document.layers.size() ? std::string()
-                                                                                                           : document.layers[(size_t)selectedLayer].groups[(size_t)selectedGroup].name;
+    options.group = remapWholeLayer || shownGroup() < 0 ? std::string() : document.layers[(size_t)selectedLayer].groups[(size_t)shownGroup()].name;
     options.name = remapName;
     options.shiftX = remapShiftX;
     options.shiftY = remapShiftY;
@@ -1883,8 +1892,7 @@ void TileRulesWindow::drawRemapModal() {
         const TileRulesData result = trial;
         if (edit("Duplicate and Remap", [&](TileRulesData& data) { data = result; })) {
             if (options.group.empty()) {
-                selectedLayer = latest().findLayer(options.name);
-                selectedGroup = -1;
+                layerAfterEdit = latest().findLayer(options.name);
             } else {
                 selectedGroup = latest().findGroup(selectedLayer, options.name);
             }
