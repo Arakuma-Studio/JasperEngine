@@ -198,7 +198,9 @@ TEST_F(ContactEvents3DTest, DeactivatingSeveralBodyRootsAtOnceKeepsStepping){
     // #432: a race scene's roots switched off in one go between two frames, then on, then a
     // section switched off from inside a contact callback: a road of static mesh colliders under
     // a root, cars resting on it (one held to a post by a fixed joint), a trigger across them, and a
-    // subscriber that reads both bodies of every contact (as the cars' scripts do)
+    // subscriber that reads both bodies of every contact (as the cars' scripts do). The joint
+    // going with its car woke the car after it left the world, and Jolt stepped it outside its
+    // broad phase (a heap overflow in QuadTree::GetBodyLocation, a crash without ASan)
     const Entity road = test::makeTransformEntity(*scene);
     std::vector<Entity> bodies;
     for (int i = 0; i < 2; i++){
@@ -281,6 +283,9 @@ TEST_F(ContactEvents3DTest, DeactivatingSeveralBodyRootsAtOnceKeepsStepping){
     EXPECT_FALSE(switchRoadOff);
     EXPECT_FALSE(inWorld(bodies[0]));
     EXPECT_LT(scene->getComponent<Transform>(roots[1]).worldPosition.y, -1.0f) << "the cars fall once the road is gone";
+    physics->onContactAdded3D.remove("test");
+    physics->onContactPersisted3D.remove("test");
+    physics->onContactRemoved3D.remove("test");
 }
 
 }  // namespace ContactEvents3DTest_cpp
