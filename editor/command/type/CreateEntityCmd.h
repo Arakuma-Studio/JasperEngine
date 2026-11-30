@@ -146,7 +146,10 @@ namespace jasperengine::editor{
         // GameObject > 3D Object > Cone and Quad: a cone 1 across and 1 high, and Unity's Quad
         // (1 x 1, upright, facing +Z)
         CONE,
-        QUAD
+        QUAD,
+        // GameObject > Light > Presets > <preset> (docs/specs/S104-baked-dynamic-lighting.md R71): the
+        // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
+        LIGHT_PRESET
     };
 
     class CreateEntityCmd: public Command{
