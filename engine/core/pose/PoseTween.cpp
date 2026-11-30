@@ -19,6 +19,10 @@ namespace jasperengine::pose {
                 return std::min(x, 1.0);
             case TransitionCurve::Smooth:
                 return smootherstep(0.0, 1.0, x);
+            case TransitionCurve::Auto:
+                // alone (no neighbouring poses: goToPose, the timing bar) an auto curve starts and
+                // stops at rest: the cubic the sampler's Hermite gives with zero tangents
+                return smoothstep(0.0, 1.0, x);
             case TransitionCurve::Spring:
             default:
                 break;

@@ -14,11 +14,16 @@
 // here as the reference). Ratios are printed; the budgets are enforced through perfSlack().
 //
 // EngineEventDispatch (S95 REQ-34): the dispatch of 1 000 scripts' onUpdate.
+//
+// BulkTransforms (#104, docs/specs/lua-bulk-transforms.md AC3): 10 000 positions set by one
+// Scene:setPositions call against a loop of GameObject:setPosition; the ratio is printed, its
+// budget enforced through perfSlack().
 
 #include "Scene.h"
 #include "script/LuaBinding.h"
 #include "Engine.h"
 #include "object/GameObject.h"
+#include "component/Transform.h"
 #include "object/Mesh.h"
 #include "math/Quaternion.h"
 #include "ecs/EcsTestUtil.h"
@@ -295,6 +300,69 @@ TEST(LuaBindingBench, OverloadMisses){
     lua_pushnil(L);
     lua_setglobal(L, "benchScene");
     luaBindingBenchRunLua(L, "collectgarbage()");
+}
+
+TEST(LuaBindingBench, BulkTransforms){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    constexpr int objects = 10000;
+    Scene scene;
+    Entity lastEntity = NULL_ENTITY;
+    lua_createtable(L, objects, 0);
+    for (int i = 0; i < objects; i++){
+        lastEntity = makeTransformEntity(scene);
+        lua_pushinteger(L, (lua_Integer)lastEntity);
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setglobal(L, "benchIds");
+    luabridge::setGlobal(L, &scene, "benchScene");
+    // two sets of values, used in turn, so that every call changes every Transform
+    ASSERT_EQ(luaBindingBenchRunLua(L, R"(
+        benchGos, benchValues = {}, {{}, {}}
+        for i, id in ipairs(benchIds) do
+            benchGos[i] = GameObject(benchScene, id)
+            for k = 1, 2 do
+                local v = benchValues[k]
+                v[3 * i - 2], v[3 * i - 1], v[3 * i] = i + k, k, -i
+            end
+        end
+        benchTurn = 1
+    )"), "");
+    const char* const loop = R"(
+        local v, gos = benchValues[benchTurn], benchGos
+        benchTurn = 3 - benchTurn
+        for i = 1, #gos do gos[i]:setPosition(v[3 * i - 2], v[3 * i - 1], v[3 * i]) end
+    )";
+    const char* const bulk = R"(
+        local v = benchValues[benchTurn]
+        benchTurn = 3 - benchTurn
+        benchScene:setPositions(benchIds, v)
+    )";
+    auto msPerFrame = [&](const char* code){
+        EXPECT_EQ(luaBindingBenchRunLua(L, code), "");   // warm-up
+        std::vector<double> samples;
+        for (int run = 0; run < 7; run++){
+            const auto start = std::chrono::steady_clock::now();
+            luaBindingBenchRunLua(L, code);
+            samples.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[3];
+    };
+    const double perObject = msPerFrame(loop);
+    const double inBulk = msPerFrame(bulk);
+    std::printf("[bench] Lua 10000 positions: GameObject:setPosition loop %.3f ms, Scene:setPositions %.3f ms (%.1fx)\n",
+                perObject, inBulk, perObject / inBulk);
+    const double slack = testsupport::perfSlack();
+    if (slack > 0.0){
+        EXPECT_LE(inBulk * 2.0, perObject * slack) << "AC3: the bulk call at least twice as fast as the loop";
+    }
+    // the last call wrote the last object
+    const Vector3 position = scene.getComponent<Transform>(lastEntity).position;
+    EXPECT_TRUE(position == Vector3((float)objects + 1.0f, 1.0f, -(float)objects) || position == Vector3((float)objects + 2.0f, 2.0f, -(float)objects)) << position.x;
+
+    ASSERT_EQ(luaBindingBenchRunLua(L, "benchIds, benchGos, benchValues, benchTurn, benchScene = nil, nil, nil, nil, nil\ncollectgarbage()"), "");
 }
 
 }  // namespace LuaBindingBenchTest_cpp

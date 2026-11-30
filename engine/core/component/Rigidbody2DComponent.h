@@ -35,7 +35,7 @@ namespace jasperengine{
     };
 
     // Unity collisionDetectionMode: CONTINUOUS is a Box2D bullet (swept against dynamic and
-    // kinematic bodies too, not only static ones)
+    // kinematic bodies too, other bullets included, not only static ones; README.jasper.md of Box2D)
     enum class CollisionDetectionMode2D{
         DISCRETE,
         CONTINUOUS

@@ -219,7 +219,10 @@ namespace jasperengine::pose {
             if (c == 0 && local <= 0.0 && !movingHolds){
                 return 0.0;   // not started: e = 0 (the wind-up is at x > 0)
             }
-            const Transition tr = loose > 0.0 ? loosen(timeline.transitions[s], static_cast<float>(loose)) : timeline.transitions[s];
+            // an auto transition is not loosened: a longer one would overlap the next segment
+            // and lose its continuity through the key
+            const bool autoCurve = timeline.transitions[s].curve == TransitionCurve::Auto;
+            const Transition tr = loose > 0.0 && !autoCurve ? loosen(timeline.transitions[s], static_cast<float>(loose)) : timeline.transitions[s];
             double e = easePrecise(local / std::max(static_cast<double>(tr.duration), 1e-4), tr);
             if (movingHolds){
                 const double drift = humanize.movingHolds;
@@ -233,6 +236,88 @@ namespace jasperengine::pose {
                 e += (1.0 - e) * smoothstep(0.0, 1.0, tau / length);
             }
             return e;
+        }
+
+        // The progress x (0..1) of auto segment s at a bone's delayed time tau (cycle c), with
+        // moving holds drifting it during the hold before it like segmentEase does (a hold's
+        // key has a zero tangent, so the drift starts from rest)
+        double autoProgress(const SamplerInput& input, double tau, size_t s, int c){
+            const PoseTimeline& timeline = input.timeline;
+            const HumanizeSettings& humanize = input.settings.humanize;
+            const double local = tau - timeline.start[s] - c * timeline.length;
+            double x = clampd(local / std::max(static_cast<double>(timeline.transitions[s].duration), 1e-4), 0.0, 1.0);
+            const double hold = timeline.holds[s];
+            if (humanize.enabled && humanize.movingHolds > 0.0f && hold > 1e-4){
+                const double drift = humanize.movingHolds;
+                x = drift * smoothstep(0.0, 1.0, (local + hold) / hold) + (1.0 - drift) * x;
+            }
+            return c < 0 ? 1.0 : x;
+        }
+
+        // Bone b's rate at key k on auto transitions (per second; the rotation in the key's own
+        // frame, the hips position in hipsPosition space): Catmull-Rom's central difference over
+        // the two segments touching the key, so the motion passes through it without a stop or
+        // a kink. Zero where the motion rests at the key: a hold, either end of a one-shot, or a
+        // touching transition that is not auto (false then).
+        using HandRates = std::array<double, HAND_VALUES>;
+
+        // the hand side whose shape follows slot b's timing (#117): 0 left hand, 1 right, -1 none
+        int handSideOf(int b){
+            if (b == boneIndex(HumanBone::LeftHand)) return 0;
+            if (b == boneIndex(HumanBone::RightHand)) return 1;
+            return -1;
+        }
+
+        bool autoKeyRate(const SamplerInput& input, size_t k, int b, Vec3d& rotationRate, Vec3d& hipsRate, HandRates& handRate){
+            const PoseTimeline& timeline = input.timeline;
+            const std::vector<HumanPose>& keys = input.keys;
+            const size_t n = keys.size();
+            const size_t segments = std::min(timeline.segmentCount(), timeline.loop ? n : n - 1);
+            rotationRate = Vec3d();
+            hipsRate = Vec3d();
+            handRate.fill(0.0);
+            if (k >= n || timeline.holds[k] > 1e-4 || (!timeline.loop && (k == 0 || k + 1 >= n))){
+                return false;
+            }
+            const size_t in = (k + segments - 1) % segments;
+            const size_t out = k;
+            if (out >= segments || timeline.transitions[in].curve != TransitionCurve::Auto ||
+                    timeline.transitions[out].curve != TransitionCurve::Auto){
+                return false;
+            }
+            const double span = std::max(static_cast<double>(timeline.transitions[in].duration), 1e-4) +
+                                std::max(static_cast<double>(timeline.transitions[out].duration), 1e-4);
+            const HumanPose& previous = keys[(k + n - 1) % n];
+            const HumanPose& key = keys[k];
+            const HumanPose& next = keys[(k + 1) % n];
+            // log(previous^-1 key) is the incoming motion's constant body rate times its duration,
+            // valid in the key's frame too (a rotation keeps its own axis)
+            const Quatd q = Quatd(key.rotations[b]).normalized();
+            const Vec3d incoming = toRotationVector(Quatd(previous.rotations[b]).normalized().inverse() * q);
+            const Vec3d outgoing = toRotationVector(q.inverse() * Quatd(next.rotations[b]).normalized());
+            rotationRate = (incoming + outgoing) * (1.0 / span);
+            if (b == 0){
+                hipsRate = (Vec3d(next.hipsPosition) - Vec3d(previous.hipsPosition)) * (1.0 / span);
+            }
+            const int side = handSideOf(b);
+            if (side >= 0){
+                for (int v = 0; v < HAND_VALUES; v++){
+                    const size_t i = static_cast<size_t>(side * HAND_VALUES + v);
+                    handRate[(size_t)v] = (static_cast<double>(next.hands[i]) - previous.hands[i]) / span;
+                }
+            }
+            return true;
+        }
+
+        // The rotation of auto segment `delta` at progress x: a cubic Hermite in rotation space,
+        // exp(a(x) (m0 - v)) * exp(x v) * exp(b(x) (m1 - v)) with v = log(delta), a = x (1 - x)^2,
+        // b = x^2 (x - 1): delta at x = 1, the body rate m0 at x = 0 and m1 at x = 1 exactly (per
+        // unit x), and the plain slerp's smoothstep form when both are zero
+        Quatd autoRotation(const Quatd& delta, const Vec3d& m0, const Vec3d& m1, double x){
+            const Vec3d v = toRotationVector(delta);
+            const double a = x * (1.0 - x) * (1.0 - x);
+            const double bx = x * x * (x - 1.0);
+            return (fromRotationVector((m0 - v) * a) * fromRotationVector(v * x) * fromRotationVector((m1 - v) * bx)).normalized();
         }
 
         // The ground weight g of the frame at time t (4.8 frames): 1 in the hold of a grounded key
@@ -470,9 +555,57 @@ namespace jasperengine::pose {
 
             Quatd r = Quatd(keys[0].rotations[b]).normalized();
             Vec3d hips(keys[0].hipsPosition);
+            // the hand shape follows its hand's timing (spec pose-hand-shapes R3)
+            const int handSide = handSideOf(b);
+            HandRates hand{};
+            if (handSide >= 0){
+                for (int v = 0; v < HAND_VALUES; v++) hand[(size_t)v] = keys[0].hands[(size_t)(handSide * HAND_VALUES + v)];
+            }
             const int firstCycle = timeline.loop ? -1 : 0;
             for (int c = firstCycle; c <= 0; c++){
                 for (size_t s = 0; s < segments; s++){
+                    if (timeline.transitions[s].curve == TransitionCurve::Auto){
+                        const double x = autoProgress(input, tau, s, c);
+                        if (x <= 0.0){
+                            continue;
+                        }
+                        const HumanPose& from = keys[s];
+                        const HumanPose& to = keys[(s + 1) % n];
+                        const Quatd delta = Quatd(from.rotations[b]).normalized().inverse() * Quatd(to.rotations[b]).normalized();
+                        const Vec3d hipsDelta = Vec3d(to.hipsPosition) - Vec3d(from.hipsPosition);
+                        if (x >= 1.0){
+                            r = r * delta;
+                            if (b == 0) hips += hipsDelta;
+                            if (handSide >= 0){
+                                for (int v = 0; v < HAND_VALUES; v++){
+                                    const size_t i = static_cast<size_t>(handSide * HAND_VALUES + v);
+                                    hand[(size_t)v] += static_cast<double>(to.hands[i]) - from.hands[i];
+                                }
+                            }
+                            continue;
+                        }
+                        // the key rates in units of this segment's progress
+                        const double duration = std::max(static_cast<double>(timeline.transitions[s].duration), 1e-4);
+                        Vec3d rate0, hipsRate0, rate1, hipsRate1;
+                        HandRates handRate0, handRate1;
+                        autoKeyRate(input, s, b, rate0, hipsRate0, handRate0);
+                        autoKeyRate(input, (s + 1) % n, b, rate1, hipsRate1, handRate1);
+                        r = r * autoRotation(delta, rate0 * duration, rate1 * duration, x);
+                        // the cubic Hermite of the hips position and the hand values, the same basis
+                        const double a = x * (1.0 - x) * (1.0 - x);
+                        const double bx = x * x * (x - 1.0);
+                        if (b == 0){
+                            hips += hipsDelta * x + (hipsRate0 * duration - hipsDelta) * a + (hipsRate1 * duration - hipsDelta) * bx;
+                        }
+                        if (handSide >= 0){
+                            for (int v = 0; v < HAND_VALUES; v++){
+                                const size_t i = static_cast<size_t>(handSide * HAND_VALUES + v);
+                                const double d = static_cast<double>(to.hands[i]) - from.hands[i];
+                                hand[(size_t)v] += d * x + (handRate0[(size_t)v] * duration - d) * a + (handRate1[(size_t)v] * duration - d) * bx;
+                            }
+                        }
+                        continue;
+                    }
                     const double e = segmentEase(input, tau, loose, s, c);
                     if (e == 0.0){
                         continue;
@@ -484,6 +617,12 @@ namespace jasperengine::pose {
                     if (b == 0){
                         hips += (Vec3d(to.hipsPosition) - Vec3d(from.hipsPosition)) * e;
                     }
+                    if (handSide >= 0){
+                        for (int v = 0; v < HAND_VALUES; v++){
+                            const size_t i = static_cast<size_t>(handSide * HAND_VALUES + v);
+                            hand[(size_t)v] += (static_cast<double>(to.hands[i]) - from.hands[i]) * e;
+                        }
+                    }
                 }
             }
             if (life && b != 0 && info.group != BodyGroup::Legs && (!input.rig || input.rig->has(boneAt(b)))){
@@ -492,6 +631,9 @@ namespace jasperengine::pose {
             out.rotations[b] = r.normalized().toQuaternion();
             if (b == 0){
                 out.hipsPosition = hips.toVector3();
+            }
+            if (handSide >= 0){
+                for (int v = 0; v < HAND_VALUES; v++) out.hands[(size_t)(handSide * HAND_VALUES + v)] = static_cast<float>(hand[(size_t)v]);
             }
         }
     }
