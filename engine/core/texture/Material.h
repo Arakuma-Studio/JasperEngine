@@ -188,8 +188,8 @@ namespace jasperengine{
         BEFORE, // drawn right before it
         // drawn in the transparent queue, sorted there by its object's distance (after every
         // opaque draw: a blended veil on an opaque mesh); a camera that does not sort (2D,
-        // hierarchy order) draws it as AFTER
-        TRANSPARENT
+        // hierarchy order) draws it as AFTER (not TRANSPARENT: wingdi.h defines that)
+        TRANSPARENT_QUEUE
     };
 
     // One optional extra draw of a submesh with its own shader and state (outlines,

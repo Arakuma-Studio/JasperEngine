@@ -8258,7 +8258,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.transparentPassMask = 0;
     for (int i = 0; i < mesh.numSubmeshes && i < 32; i++){
         const SubmeshExtraPass* extra = mesh.submeshes[i].extraPass.get();
-        if (extra && extra->loaded && extra->order == MaterialPassOrder::TRANSPARENT)
+        if (extra && extra->loaded && extra->order == MaterialPassOrder::TRANSPARENT_QUEUE)
             mesh.transparentPassMask |= 1u << i;
     }
     mesh.splitQueues = mesh.autoTransparency && mesh.isTransparent() && hasOpaqueSubmesh && hasTransparentSubmesh &&
@@ -11364,10 +11364,10 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         // the order a loaded pass draws in this queue: a TRANSPARENT one has an entry of its
         // own in a pass that sorts (none: never drawn here), else draws as AFTER
         auto passOrder = [&](const SubmeshExtraPass& extra){
-            if (extra.order != MaterialPassOrder::TRANSPARENT)
+            if (extra.order != MaterialPassOrder::TRANSPARENT_QUEUE)
                 return passesOnly ? std::optional<MaterialPassOrder>() : std::optional<MaterialPassOrder>(extra.order);
             if (passesOnly)
-                return std::optional<MaterialPassOrder>(MaterialPassOrder::TRANSPARENT);
+                return std::optional<MaterialPassOrder>(MaterialPassOrder::TRANSPARENT_QUEUE);
             return passQueuesExtraPasses ? std::optional<MaterialPassOrder>() : std::optional<MaterialPassOrder>(MaterialPassOrder::AFTER);
         };
         auto inQueue = [&](int i){
@@ -11401,7 +11401,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 hasBeforePasses = true;
             else if (order == MaterialPassOrder::AFTER)
                 hasAfterPasses = true;
-            else if (order == MaterialPassOrder::TRANSPARENT)
+            else if (order == MaterialPassOrder::TRANSPARENT_QUEUE)
                 hasTransparentPasses = true;
         }
         auto drawExtraPasses = [&](MaterialPassOrder order){
@@ -11790,7 +11790,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         // (its textures were checked by the submesh's main draw earlier in the pass, as an After
         // pass's are: see above)
         if (hasTransparentPasses && !vertexColorView){
-            drawExtraPasses(MaterialPassOrder::TRANSPARENT);
+            drawExtraPasses(MaterialPassOrder::TRANSPARENT_QUEUE);
         }
         if (prepareFade){
             mesh.lodFadeReady = fadeReady;

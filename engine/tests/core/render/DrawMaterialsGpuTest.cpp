@@ -568,7 +568,7 @@ TEST_F(ExtraPassGpu, TransparentOrderDrawsAfterOpaques){
     EXPECT_LT(after.g, 40);
     EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "the pass covers the floor";
 
-    veil.order = MaterialPassOrder::TRANSPARENT;
+    veil.order = MaterialPassOrder::TRANSPARENT_QUEUE;
     material.extraPass = veil;
     floor.setMaterial(material);
     ASSERT_TRUE(settle());

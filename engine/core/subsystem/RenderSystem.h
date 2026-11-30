@@ -2468,7 +2468,7 @@ namespace jasperengine{
 		// OIT: an OIT camera's accumulation pass (its submeshes with an OIT render; the other
 		// queues leave them out while passOit)
 		// EXTRA_PASSES: a transparent-queue entry of the TRANSPARENT-order extra passes alone
-		// (MaterialPassOrder::TRANSPARENT; no main draw)
+		// (MaterialPassOrder::TRANSPARENT_QUEUE; no main draw)
 		enum class SubmeshQueue { ALL, OPAQUE, TRANSPARENT, OIT, EXTRA_PASSES };
 		SubmeshQueue passSubmeshQueue = SubmeshQueue::ALL;
 		// the colour pass being drawn sorts by distance: its TRANSPARENT-order extra passes are

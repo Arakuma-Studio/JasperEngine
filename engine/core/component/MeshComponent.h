@@ -712,7 +712,7 @@ namespace jasperengine{
         // through the entries' submesh masks; Unity's per-material render queue)
         bool splitPriorities = false;
         // set at load: the submeshes (the first 32) whose loaded extra pass draws in the
-        // transparent queue (MaterialPassOrder::TRANSPARENT): one more transparent-queue entry
+        // transparent queue (MaterialPassOrder::TRANSPARENT_QUEUE): one more transparent-queue entry
         uint32_t transparentPassMask = 0;
         // what it was registered to read before it loaded (RenderSystem::predictSceneInputUsers),
         // done once per load

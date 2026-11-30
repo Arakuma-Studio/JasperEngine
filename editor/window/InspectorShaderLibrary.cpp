@@ -2145,7 +2145,7 @@ void editor::InspectorWindow::drawMaterialExtraPassRows(ComponentType cpType, Sc
         {(int)MaterialDepthTest::ALWAYS, "Always"}});
     static std::vector<EnumEntry> orderEntries = {
         {(int)MaterialPassOrder::AFTER, "After the submesh"}, {(int)MaterialPassOrder::BEFORE, "Before the submesh"},
-        {(int)MaterialPassOrder::TRANSPARENT, "In the transparent queue"}};
+        {(int)MaterialPassOrder::TRANSPARENT_QUEUE, "In the transparent queue"}};
 
     RowSettings settingsEnum = settingsMaterial;
     settingsEnum.child = true;

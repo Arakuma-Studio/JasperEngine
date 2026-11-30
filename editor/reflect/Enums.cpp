@@ -673,9 +673,9 @@ namespace {
     constexpr EnumItem kMaterialPassOrderItems[] = {
         {v(MaterialPassOrder::BEFORE), "BEFORE", "Before", "MaterialPassOrder::BEFORE", "before"},
         {v(MaterialPassOrder::AFTER), "AFTER", "After", "MaterialPassOrder::AFTER", "after"},
-        {v(MaterialPassOrder::TRANSPARENT), "TRANSPARENT", "Transparent Queue", "MaterialPassOrder::TRANSPARENT", "transparent"},
+        {v(MaterialPassOrder::TRANSPARENT_QUEUE), "TRANSPARENT", "Transparent Queue", "MaterialPassOrder::TRANSPARENT_QUEUE", "transparent"},
     };
-    constexpr int kMaterialPassOrderOrder[] = {v(MaterialPassOrder::AFTER), v(MaterialPassOrder::BEFORE), v(MaterialPassOrder::TRANSPARENT)};
+    constexpr int kMaterialPassOrderOrder[] = {v(MaterialPassOrder::AFTER), v(MaterialPassOrder::BEFORE), v(MaterialPassOrder::TRANSPARENT_QUEUE)};
 
     constexpr EnumItem kMaterialStencilCompareItems[] = {
         {v(MaterialStencilCompare::AUTO), "AUTO", "Auto", "MaterialStencilCompare::AUTO", "auto"},
