@@ -336,7 +336,7 @@ class Bench:
                     start = time.perf_counter()
                     self.scene = (await ed.call("open_scene", scene=SCENE, close_previous=True, unsaved="save"))["scene"]["id"]
                     while True:
-                        info = await ed.call("get_lighting_info", scene=self.scene, lights=[])
+                        info = await ed.call("get_lighting_info", scene=self.scene)
                         if info["scene"]["baked"] == expect_baked or time.perf_counter() - start > 60:
                             break
                     if info["scene"]["baked"] != expect_baked:

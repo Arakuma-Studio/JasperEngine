@@ -116,11 +116,16 @@ def check_report(report: dict, lights: int, what: str) -> None:
 
 
 async def delete_suns(ed: Editor, scene) -> None:
-    """a new 3D scene's Directional Light would light the whole fixture: only the Mixed lights stay"""
+    """a new 3D scene's Directional Light and sky would light the whole fixture: the Mixed lights and a dim
+    ambient stay"""
     for found in (await ed.call("find_entities", scene=scene, component="light"))["entities"]:
         got = await ed.call("get_entity", scene=scene, entity=found["id"], components=["light"])
         if got["components"]["light"].get("type") == "directional":
             await ed.call("delete_entities", scene=scene, entities=[found["id"]])
+    skies = [found["id"] for found in (await ed.call("find_entities", scene=scene, component="skybox"))["entities"]]
+    if skies:
+        await ed.call("delete_entities", scene=scene, entities=skies)
+    await ed.call("set_scene_settings", scene=scene, settings={"global_illumination_intensity": 0.08})
 
 
 async def contribute(ed: Editor, scene, entities: list) -> None:
@@ -168,14 +173,14 @@ async def make_room() -> None:
         candle_id = candle["entity"]["id"]
         # Effect Speed 0: the candle holds its time-0 level, so the editor's and the game's frames agree
         await ed.call("set_properties", scene=sid, entity=candle_id,
-                      values={"light": {"bakeMode": "mixed", "range": 7, "intensity": 3, "effectSpeed": 0}})
+                      values={"light": {"bakeMode": "mixed", "range": 7, "intensity": 6, "effectSpeed": 0}})
         spot = (await ed.call("create_entity", scene=sid, type="spot_light", name="Spot Light", position=[2.5, 2.8, 2.5],
                               select=False))["entity_id"]
         await ed.call("set_properties", scene=sid, entity=spot,
                       values={"light": {"bakeMode": "mixed", "bakeBounce": True, "range": 8, "intensity": 6,
                                         "direction": [0, -1, -0.6], "shadows": True}})
         # steep enough to see the floor over the south wall
-        await camera(ed, sid, "Main Camera", [0, 14, 5], [0, 0, -0.5])
+        await camera(ed, sid, "Main Camera", [0, 13, 7], [0, 0, -0.5])
         await ed.call("create_script", kind="lua", name="BakedRoomCheck", content=ROOM_CHECK, scene=sid, entity="Main Camera")
 
         await ed.call("save_scene", scene=sid)

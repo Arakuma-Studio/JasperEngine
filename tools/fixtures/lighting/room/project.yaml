@@ -1,0 +1,43 @@
+formatVersion: 2
+name: Baked Lighting Room
+canvasWidth: 640
+canvasHeight: 360
+scalingMode: fitwidth
+textureStrategy: none
+vsync: true
+foliageQuality:
+  desktop: high
+  mobile: low
+  web: low
+htmlUiMsaaSamples: 0
+htmlUiGlyphAtlasMiB: 0
+htmlUiSdfPrimitives: true
+htmlUiTransformAwareText: true
+graphics:
+  terrainQuality:
+    macos: high
+    ios: low
+    web: medium
+    android: low
+    linux: high
+    windows: high
+  compressTerrainLayers: true
+windowMode: windowed
+windowWidth: 640
+windowHeight: 360
+windowResizable: true
+luaDir: .
+versionControl:
+  lfs: true
+startSceneId: 2148840234
+mesh:
+  animationEntities: auto
+  preserveHierarchyForNewModels: true
+audio:
+  mixer: audio/Main.mixer
+  outputStage: linear
+  iosSessionCategory: ambient
+scenes:
+  - filepath: scenes/Room.scene
+    filepathGuid: c915b0f0ce007ca807d21a1b48c3a9b5
+runtimeShaders: false
