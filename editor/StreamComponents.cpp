@@ -2507,6 +2507,7 @@ YAML::Node editor::Stream::encodeCharacterControllerComponent(const CharacterCon
     node["pushBodies"] = controller.pushBodies;
     node["movingPlatforms"] = controller.movingPlatforms;
     node["inheritPlatformYaw"] = controller.inheritPlatformYaw;
+    node["pushedByKinematics"] = controller.pushedByKinematics;
     node["detectCollisions"] = controller.detectCollisions;
     node["characterCollisions"] = controller.characterCollisions;
     node["enhancedEdgeRemoval"] = controller.enhancedEdgeRemoval;
@@ -2534,6 +2535,7 @@ CharacterControllerComponent editor::Stream::decodeCharacterControllerComponent(
     if (node["pushBodies"]) controller.pushBodies = YamlNumbers::as<bool>(node["pushBodies"]);
     if (node["movingPlatforms"]) controller.movingPlatforms = YamlNumbers::as<bool>(node["movingPlatforms"]);
     if (node["inheritPlatformYaw"]) controller.inheritPlatformYaw = YamlNumbers::as<bool>(node["inheritPlatformYaw"]);
+    if (node["pushedByKinematics"]) controller.pushedByKinematics = YamlNumbers::as<bool>(node["pushedByKinematics"]);
     if (node["detectCollisions"]) controller.detectCollisions = YamlNumbers::as<bool>(node["detectCollisions"]);
     if (node["characterCollisions"]) controller.characterCollisions = YamlNumbers::as<bool>(node["characterCollisions"]);
     if (node["enhancedEdgeRemoval"]) controller.enhancedEdgeRemoval = YamlNumbers::as<bool>(node["enhancedEdgeRemoval"]);

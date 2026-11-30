@@ -737,7 +737,9 @@ void PhysicsSystem::releaseJointPair3D(Joint3DComponent& joint){
         if (!steppingWorld3D){
             for (Entity entity : {joint.ignoredA, joint.ignoredB}){
                 RigidbodyComponent* body = scene->isEntityCreated(entity) ? scene->findComponent<RigidbodyComponent>(entity) : nullptr;
-                if (body && !body->body.IsInvalid()){
+                // never a body out of the world (an inactive GameObject's, its joint going with it
+                // in the same update): Jolt would step it outside its broad phase (#432)
+                if (body && !body->body.IsInvalid() && getBodyInterface3D().IsAdded(body->body)){
                     getBodyInterface3D().ActivateBody(body->body);
                 }
             }

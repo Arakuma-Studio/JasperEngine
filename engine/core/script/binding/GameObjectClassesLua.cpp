@@ -5519,6 +5519,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("pushBodies", &CharacterController::isPushBodies, &CharacterController::setPushBodies)
         .addProperty("movingPlatforms", &CharacterController::isMovingPlatforms, &CharacterController::setMovingPlatforms)
         .addProperty("inheritPlatformYaw", &CharacterController::isInheritPlatformYaw, &CharacterController::setInheritPlatformYaw)
+        .addProperty("pushedByKinematics", &CharacterController::isPushedByKinematics, &CharacterController::setPushedByKinematics)
         .addProperty("detectCollisions", &CharacterController::isDetectCollisions, &CharacterController::setDetectCollisions)
         .addProperty("characterCollisions", &CharacterController::isCharacterCollisions, &CharacterController::setCharacterCollisions)
         .addProperty("enhancedEdgeRemoval", &CharacterController::isEnhancedEdgeRemoval, &CharacterController::setEnhancedEdgeRemoval)

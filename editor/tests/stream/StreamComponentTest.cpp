@@ -491,6 +491,7 @@ TEST(StreamComponent, CharacterControllersRoundTrip){
     controller.pushBodies = false;
     controller.movingPlatforms = false;
     controller.inheritPlatformYaw = false;
+    controller.pushedByKinematics = true;
     controller.detectCollisions = false;
     controller.characterCollisions = false;
     controller.enhancedEdgeRemoval = true;
@@ -510,6 +511,7 @@ TEST(StreamComponent, CharacterControllersRoundTrip){
     EXPECT_FALSE(decoded.pushBodies);
     EXPECT_FALSE(decoded.movingPlatforms);
     EXPECT_FALSE(decoded.inheritPlatformYaw);
+    EXPECT_TRUE(decoded.pushedByKinematics);
     EXPECT_FALSE(decoded.detectCollisions);
     EXPECT_FALSE(decoded.characterCollisions);
     EXPECT_TRUE(decoded.enhancedEdgeRemoval);
