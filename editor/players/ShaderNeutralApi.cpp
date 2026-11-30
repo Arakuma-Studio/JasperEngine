@@ -54,14 +54,16 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"OverallBuildProgress", 0x2336bf6fu},
         {"PhysicsMaterial", 0xbfd7eb57u},
         {"ControllerStateInfo", 0x4c569349u},
-        // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn)
-        {"Physics2D", 0x58f1655du},
+        // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
+        // raycastXY: numbers into a table)
+        {"Physics2D", 0x8b36388bu},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
-        // gameObject and destroy (bodies and joints draw nothing)
-        {"Rigidbody", 0x0fc8e85bu},
+        // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
+        // forces, Rigidbody2D's contact counts
+        {"Rigidbody", 0x0cb722f9u},
         // (#453's worldCenterOfMass and getPointVelocity reviewed: a body's centre and velocities)
-        {"Rigidbody2D", 0x8e8dd813u},
+        {"Rigidbody2D", 0x6a5b60b3u},
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
@@ -171,7 +173,9 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "boxCast", "boxCastAll", "capsuleCast", "capsuleCastAll", "checkBox", "checkCapsule",
             "checkSphere", "closestPoint", "overlapBox", "overlapBoxNonAlloc", "overlapCapsule",
             "overlapCapsuleNonAlloc", "overlapSphere", "overlapSphereNonAlloc", "queriesHitBackfaces",
-            "queriesHitTriggers", "sphereCast", "sphereCastAll"
+            "queriesHitTriggers", "sphereCast", "sphereCastAll",
+            // numbers in, the hit into a table
+            "raycastXYZ"
         }},
         // scene layers and loading, the canvas and input routing, time, threads, events (not the
         // texture or atmosphere quality setters, nor rendering into a framebuffer; the foliage distance only
@@ -204,7 +208,8 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getGlobalIlluminationColorLinear", "getAmbientLight2DColorLinear", "setGravity2D",
             "setGravity3D", "getPostProcessUniform", "isPostProcessPassEnabled", "canReceiveUIEvents",
             "getActionSystem", "getAudioSystem", "getPhysicsSystem", "getNavigationSystem", "getChangeTick",
-            "findEntitiesWith", "findChangedEntities", "markChanged", "camera", "backgroundColor",
+            "findEntitiesWith", "findChangedEntities", "markChanged",
+            "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
             "gravity2D", "gravity3D", "physicsInterpolation", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
@@ -216,7 +221,8 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
         // billboarding)
         {"GameObject", {
             "destroy", "destroyImmediate", "addChild", "removeChild", "removeParent", "moveToTop", "moveUp",
-            "moveDown", "moveToBottom", "setPosition", "getWorldPosition", "setRotation", "getWorldRotation",
+            "moveDown", "moveToBottom", "setPosition", "getWorldPosition", "getPositionXYZ", "getScaleXYZ",
+            "getWorldPositionXYZ", "setRotation", "getWorldRotation",
             "setScale", "getWorldScale", "setVisibleOnly", "updateTransform", "getRigidbody2D",
             "removeRigidbody2D", "getCharacterController2D", "removeCharacterController2D", "getRigidbody",
             "removeRigidbody", "getCharacterController", "removeCharacterController", "getBuoyancy",
