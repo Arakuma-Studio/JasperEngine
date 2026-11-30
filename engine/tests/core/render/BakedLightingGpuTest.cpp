@@ -80,6 +80,11 @@ namespace {
         mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), indices.size(), (char*)indices.data(), sizeof(uint16_t));
         scene.getSystem<MeshSystem>()->calculateMeshAABB(mesh);
         floor.setColor(0.8f, 0.8f, 0.8f);
+        // a rough dielectric: the bounce light is diffuse alone (a metal has no diffuse albedo)
+        Material material = floor.getMaterial();
+        material.metallicFactor = 0.0f;
+        material.roughnessFactor = 0.9f;
+        floor.setMaterial(material);
     }
 
     // a bake made by hand: one page, its mask and bounce layers written texel by texel
@@ -451,7 +456,7 @@ TEST_F(BakedLightingGpu, BakedTwoInstancesOfOneMesh){
     ASSERT_TRUE(render());
     EXPECT_GOLDEN("baked_two_instances_of_one_mesh");
     const std::vector<uint8_t> image = shot();
-    EXPECT_LT(luma(image, pixelAt(225, 183)) + 40, luma(image, pixelAt(215, 234)))
+    EXPECT_LT(luma(image, pixelAt(225, 183)) + 20, luma(image, pixelAt(215, 234)))
         << "the left receiver's disc of shadow";
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -508,7 +513,7 @@ TEST_F(BakedLightingGpu, BakedWithoutAShadowCastingLight){
     EXPECT_EQ(meshOf(floor).submeshes[0].shaderProperties & shaderPropertyBit(4), 0u) << "a variant with shadows";
     EXPECT_GOLDEN("baked_without_a_shadow_casting_light");
     const std::vector<uint8_t> image = shot();
-    EXPECT_LT(luma(image, pixelAt(320, 257)) + 40, luma(image, pixelAt(320, 310)));
+    EXPECT_LT(luma(image, pixelAt(320, 257)) + 20, luma(image, pixelAt(320, 310)));
     EXPECT_NO_ENGINE_ERRORS();
 }
 
