@@ -3031,6 +3031,8 @@ void Engine::runFrame(bool draw){
         if (lateMoved) {
             for (int i = 0; i < scenes.size(); i++) {
                 scenes[i]->getSystem<AudioSystem>()->updateLate(viewMoved);
+                // the HTML elements pinned over GameObjects (#258) follow them there too
+                scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
         }
         // what was for this frame only (the virtual sources' deltas) goes

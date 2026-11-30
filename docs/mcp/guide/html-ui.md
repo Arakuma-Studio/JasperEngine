@@ -818,6 +818,25 @@ local pressed = doc:addStyleSheet(".btn::before { content: '>'; } .btn { color: 
 pressed.enabled = false
 ```
 
+### Elements over GameObjects (world anchors)
+
+A name tag over an enemy, a marker over a pickup: `doc:setWorldAnchor(element, gameObject[, offset[,
+camera]])` pins an element of a screen document over a GameObject. Each frame, after everything moved
+(the late transform pass included), the engine writes the element's `left` and `top` (document px) as
+the point `gameObject`'s world position + `offset` (a Vector3, world units) has through `camera` (the
+GameObject's scene's camera when left out), and hides it (`visibility`) while that point is behind the
+camera or the GameObject is inactive. Give the element `position: absolute` and centre it on the point
+with `transform: translate(-50%, -100%)`; the anchor owns its `left`, `top` and `visibility`. A Vector3
+in place of the GameObject pins a fixed world point (of the camera's scene, else the main scene).
+`doc:clearWorldAnchor(element)` lets go (the element stays where it was), `doc.worldAnchorCount` counts
+them; an anchor ends with its element. Documents drawn into a texture or the world are refused.
+`inspect_ui` shows the element's `left`, `top` and `visibility`. Without anchors this costs nothing.
+
+```lua
+local tag = doc:getElementById("enemy-tag")
+doc:setWorldAnchor(tag, enemy, Vector3(0, 2, 0))
+```
+
 ### Scripts inside a document: `<script type="text/lua">`
 
 A document can carry its own Lua, inline or `src="menu.lua"` (relative to the document). Each

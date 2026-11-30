@@ -16248,50 +16248,59 @@ Vector2 RenderSystem::getCameraNearFar(const CameraComponent& camera){
     return Vector2(nearClip, farClip);
 }
 
-void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
+void RenderSystem::composeCameraMatrices(const CameraComponent& camera, const Transform& transform, const TransformPose& world,
+                                         CameraMatrices& out, const float* clips){
+    const float leftClip = clips ? clips[0] : camera.leftClip;
+    const float rightClip = clips ? clips[1] : camera.rightClip;
+    const float bottomClip = clips ? clips[2] : camera.bottomClip;
+    const float topClip = clips ? clips[3] : camera.topClip;
+
     //Update ProjectionMatrix
     if (camera.type == CameraType::CAMERA_UI){
-        camera.projectionMatrix = Matrix4::orthoMatrix(camera.leftClip, camera.rightClip, camera.topClip, camera.bottomClip, camera.nearClip, camera.farClip);
+        out.projection = Matrix4::orthoMatrix(leftClip, rightClip, topClip, bottomClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_ORTHO) {
-        camera.projectionMatrix = Matrix4::orthoMatrix(camera.leftClip, camera.rightClip, camera.bottomClip, camera.topClip, camera.nearClip, camera.farClip);
+        out.projection = Matrix4::orthoMatrix(leftClip, rightClip, bottomClip, topClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_PERSPECTIVE){
         const Vector2 nearFar = getCameraNearFar(camera);
-        camera.projectionMatrix = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+        out.projection = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+    }else{
+        out.projection = camera.projectionMatrix;
     }
 
     if (camera.useTarget){
         // aimed straight up or down the stored up is parallel to the view: lookAt needs another
         const Vector3 up = cameraUpFor(camera.target - transform.position, camera.up);
-        camera.direction = (transform.position - camera.target).normalize();
-        camera.right = (up.crossProduct(camera.direction)).normalize();
+        out.direction = (transform.position - camera.target).normalize();
+        out.right = (up.crossProduct(out.direction)).normalize();
 
+        Vector3 worldUp;
         if (transform.parent != NULL_ENTITY){
-            camera.worldTarget = transform.modelMatrix * (camera.target - transform.position);
-            camera.worldUp = ((transform.modelMatrix * up) - (transform.modelMatrix * Vector3(0,0,0))).normalize();
+            out.worldTarget = world.modelMatrix * (camera.target - transform.position);
+            worldUp = ((world.modelMatrix * up) - (world.modelMatrix * Vector3(0,0,0))).normalize();
         }else{
-            camera.worldTarget = camera.target;
-            camera.worldUp = up;
+            out.worldTarget = camera.target;
+            worldUp = up;
         }
 
         //Update ViewMatrix
-        camera.viewMatrix = Matrix4::lookAtMatrix(transform.worldPosition, camera.worldTarget, camera.worldUp);
+        out.view = Matrix4::lookAtMatrix(world.position, out.worldTarget, worldUp);
     }else{
-        camera.direction = transform.rotation * Vector3(0, 0, 1);
-        camera.right = transform.rotation * Vector3(1, 0, 0);
+        out.direction = transform.rotation * Vector3(0, 0, 1);
+        out.right = transform.rotation * Vector3(1, 0, 0);
 
-        camera.worldTarget = transform.worldPosition - (transform.worldRotation * Vector3(0, 0, 1));
+        out.worldTarget = world.position - (world.rotation * Vector3(0, 0, 1));
 
         //Update ViewMatrix
-        camera.viewMatrix = transform.worldRotation.inverse().getRotationMatrix();
-        camera.viewMatrix.translateInPlace(-transform.worldPosition.x, -transform.worldPosition.y, -transform.worldPosition.z);
+        out.view = world.rotation.inverse().getRotationMatrix();
+        out.view.translateInPlace(-world.position.x, -world.position.y, -world.position.z);
     }
 
     // planar reflection drives the view matrix directly (mainView * reflect);
     // projection above still comes from the copied perspective params
     if (camera.hasCustomViewMatrix){
-        camera.viewMatrix = camera.customViewMatrix;
+        out.view = camera.customViewMatrix;
     }
-    camera.steadyWorldUp = Vector3(camera.viewMatrix[0][1], camera.viewMatrix[1][1], camera.viewMatrix[2][1]);
+    out.steadyWorldUp = Vector3(out.view[0][1], out.view[1][1], out.view[2][1]);
     if (!camera.hasCustomViewMatrix && camera.hasViewOffset){
         // a Camera Shaker's offset, a local pose O = T(p) * T(c) * R * T(-c) in camera space:
         // view = O^-1 * view (camera shake spec 5.1)
@@ -16299,8 +16308,19 @@ void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
         const Vector3& c = camera.viewOffsetPivot;
         Matrix4 inverseOffset = Matrix4::translateMatrix(c) * camera.viewOffsetRotation.inverse().getRotationMatrix();
         inverseOffset.translateInPlace(-c.x - p.x, -c.y - p.y, -c.z - p.z);
-        camera.viewMatrix = inverseOffset * camera.viewMatrix;
+        out.view = inverseOffset * out.view;
     }
+}
+
+void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
+    CameraMatrices matrices;
+    composeCameraMatrices(camera, transform, transformPoseOf(transform), matrices);
+    camera.projectionMatrix = matrices.projection;
+    camera.viewMatrix = matrices.view;
+    camera.direction = matrices.direction;
+    camera.right = matrices.right;
+    camera.worldTarget = matrices.worldTarget;
+    camera.steadyWorldUp = matrices.steadyWorldUp;
 
     camera.worldRight = Vector3(camera.viewMatrix[0][0], camera.viewMatrix[1][0], camera.viewMatrix[2][0]);
     camera.worldUp = Vector3(camera.viewMatrix[0][1], camera.viewMatrix[1][1], camera.viewMatrix[2][1]);

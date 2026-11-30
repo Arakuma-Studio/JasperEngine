@@ -115,4 +115,33 @@ TEST(LuaSubsystems, ActionStartOmittedNewRunIsTrue){
     EXPECT_FALSE(scene.getComponent<AnimationComponent>(animation).actions[0].started);
 }
 
+// #405: the scene clock of game-time shaders: a script sets it and holds it (Scene::setSceneTime,
+// setSceneTimePaused had no binding; only Water.getTime read it)
+TEST(LuaSubsystems, SceneTimeSetAndPause){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    luabridge::setGlobal(L, &scene, "subScene");
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        assert(subScene.sceneTime == 0, "a new scene's clock starts at 0")
+        assert(subScene.sceneTimePaused == false)
+        subScene.sceneTime = 12.5
+        subScene.sceneTimePaused = true
+    )"), "");
+    EXPECT_DOUBLE_EQ(scene.getSceneTime(), 12.5);
+    EXPECT_TRUE(scene.isSceneTimePaused());
+    // what Engine::runFrame does each frame: a paused clock holds
+    scene.advanceSceneTime(0.25);
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        assert(subScene.sceneTime == 12.5, "paused: " .. tostring(subScene.sceneTime))
+        subScene.sceneTimePaused = false
+    )"), "");
+    scene.advanceSceneTime(0.25);
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        assert(subScene.sceneTime == 12.75, "running again: " .. tostring(subScene.sceneTime))
+        subScene = nil
+    )"), "");
+}
+
 }  // namespace LuaSubsystemBindingTest_cpp

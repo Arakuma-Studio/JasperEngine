@@ -21,9 +21,13 @@
 #include "htmlui/anim/AnimEngine.h"
 #include "htmlui/HtmlUIFontDiagnostics.h"
 #include "htmlui/HtmlUIPrewarm.h"
+#include "object/Camera.h"
+#include "object/ui/UIElementInternal.h"
+#include "component/CameraComponent.h"
 
 #include <atomic>
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Input.h>
@@ -367,6 +371,8 @@ void UIDocumentSystem::update(double dt){
 
     // control characters that came without their key down this frame, before the layout
     updateInput();
+    // the elements pinned over GameObjects, where those are now
+    updateWorldAnchors(false);
     context->update();
     textureUpdate();
     scriptUpdate();
@@ -463,6 +469,115 @@ void UIDocumentSystem::toContext(float& x, float& y) const{
         x = x * (float)dimensions.x / (float)canvasWidth;
     if (canvasHeight > 0)
         y = y * (float)dimensions.y / (float)canvasHeight;
+}
+
+bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
+                                      Entity camera, std::string& error){
+    Rml::Element* rmlElement = UIElementAccess::get(element);
+    auto document = documents.find(entity);
+    if (!rmlElement || document == documents.end() || rmlElement->GetOwnerDocument() != document->second){
+        error = "the element is not in this document (a loaded one)";
+        return false;
+    }
+    if (!context || rmlElement->GetContext() != context->getRmlContext()){
+        error = "the document is drawn into a texture or the world: anchor elements of a screen document";
+        return false;
+    }
+    if (!targetScene){
+        error = "no scene to follow";
+        return false;
+    }
+    clearWorldAnchor(element);
+    WorldAnchor anchor;
+    anchor.element = std::make_shared<UIElement>(element);
+    anchor.document = entity;
+    anchor.targetScene = targetScene;
+    anchor.target = target;
+    anchor.offset = offset;
+    anchor.camera = camera;
+    worldAnchors.push_back(std::move(anchor));
+    return true;
+}
+
+bool UIDocumentSystem::clearWorldAnchor(const UIElement& element){
+    for (auto it = worldAnchors.begin(); it != worldAnchors.end(); ++it){
+        if (*it->element == element){
+            worldAnchors.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t UIDocumentSystem::getWorldAnchorCount(Entity entity) const{
+    size_t count = 0;
+    for (const WorldAnchor& anchor : worldAnchors){
+        if (anchor.document == entity && anchor.element->isValid())
+            count++;
+    }
+    return count;
+}
+
+bool UIDocumentSystem::resolveWorldAnchor(const WorldAnchor& anchor, Vector3& canvasPoint) const{
+    // a scene that stopped is not read: only its pointer is compared
+    Scene* target = anchor.targetScene;
+    if (target != scene && !Engine::isSceneRunning(target))
+        return false;
+    Vector3 point = anchor.offset;
+    if (anchor.target != NULL_ENTITY){
+        if (!target->isEntityCreated(anchor.target) || !target->isEntityActiveInHierarchy(anchor.target) ||
+            !target->findComponent<Transform>(anchor.target))
+            return false;
+        point += GameObject(target, anchor.target).getWorldPosition();
+    }
+    const Entity cameraEntity = anchor.camera != NULL_ENTITY ? anchor.camera : target->getCamera();
+    if (cameraEntity == NULL_ENTITY || !target->isEntityCreated(cameraEntity) || !target->findComponent<CameraComponent>(cameraEntity) ||
+        !target->findComponent<Transform>(cameraEntity))
+        return false;
+    canvasPoint = Camera(target, cameraEntity).worldToScreenPoint(point);
+    return canvasPoint.z > 0.0f && std::isfinite(canvasPoint.x) && std::isfinite(canvasPoint.y);
+}
+
+void UIDocumentSystem::updateWorldAnchors(bool late){
+    if (worldAnchors.empty() || !context)
+        return;
+    Rml::Context* rmlContext = context->getRmlContext();
+    bool changed = false;
+    for (size_t i = 0; i < worldAnchors.size();){
+        WorldAnchor& anchor = worldAnchors[i];
+        Rml::Element* element = UIElementAccess::get(*anchor.element);
+        // the element or its document is gone: so is the anchor
+        if (!element || element->GetContext() != rmlContext){
+            worldAnchors.erase(worldAnchors.begin() + (std::ptrdiff_t)i);
+            continue;
+        }
+        Vector3 point;
+        if (resolveWorldAnchor(anchor, point)){
+            float x = point.x;
+            float y = point.y;
+            toContext(x, y);
+            if (!anchor.written || anchor.hidden || x != anchor.left || y != anchor.top){
+                element->SetProperty(Rml::PropertyId::Left, Rml::Property(x, Rml::Unit::PX));
+                element->SetProperty(Rml::PropertyId::Top, Rml::Property(y, Rml::Unit::PX));
+                if (anchor.hidden)
+                    element->RemoveProperty(Rml::PropertyId::Visibility);
+                anchor.left = x;
+                anchor.top = y;
+                anchor.written = true;
+                anchor.hidden = false;
+                changed = true;
+            }
+        }else if (!anchor.hidden){
+            element->SetProperty(Rml::PropertyId::Visibility, Rml::Property(Rml::Style::Visibility::Hidden));
+            anchor.hidden = true;
+            changed = true;
+        }
+        i++;
+    }
+    // after the update's layout: lay out again what moved (positions only, an absolute element's
+    // left and top need no new layout of the document)
+    if (late && changed && rmlContext)
+        rmlContext->Update();
 }
 
 void UIDocumentSystem::toCanvas(float& x, float& y) const{

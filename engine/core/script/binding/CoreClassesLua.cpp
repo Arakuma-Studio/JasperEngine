@@ -3818,6 +3818,15 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // Mesh::getMaterial hands back a copy: the values are written on it, then the copy is
         // set back (m.roughnessFactor = 0.2; mesh:setMaterial(m)). Textures stay read-only.
         .beginClass<Material>("Material")
+        // #332: a copy of a .material asset's material as a mesh of the running scenes uses it
+        .addStaticFunction("load", +[](const std::string& path) -> std::optional<Material> {
+            Material material;
+            if (MeshSystem::findLinkedMaterial(path, material))
+                return material;
+            Log::error("Material.load: '%s' is on no mesh of the running scenes: only materials of the build can be loaded "
+                       "(put it on a mesh of the scene, a hidden template works)", path.c_str());
+            return std::nullopt;
+        })
         .addProperty("baseColorFactor", &Material::baseColorFactor, &Material::baseColorFactor)
         .addProperty("metallicFactor", &Material::metallicFactor, &Material::metallicFactor)
         .addProperty("roughnessFactor", &Material::roughnessFactor, &Material::roughnessFactor)
@@ -4064,6 +4073,11 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("draw", &Scene::draw)
         .addFunction("update", &Scene::update)
         .addFunction("updateCameraSize", &Scene::updateCameraSize)
+        // the scene clock of game-time shaders (Water.getTime): seconds, scaled by Time.timeScale;
+        // a paused clock holds while the game runs
+        .addProperty("sceneTime", &Scene::getSceneTime, &Scene::setSceneTime)
+        .addProperty("sceneTimePaused", &Scene::isSceneTimePaused, &Scene::setSceneTimePaused)
+        .addFunction("hasComponent", &LuaBinding::luaSceneHasComponent)
         .addProperty("camera", (Entity(Scene::*)()const)&Scene::getCamera, (void(Scene::*)(Entity))&Scene::setCamera)
         .addFunction("setCamera", 
             luabridge::overload<Camera*>(&Scene::setCamera),
