@@ -6560,6 +6560,65 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_place_by_world_coordinates",
+        "kind": "bad",
+        "what_happened": "Asked to put objects on a Grid's cells, agents worked out world positions from the cell size and "
+                         "called instantiate_prefab once per object, landing them off the cells on a Grid with an offset or "
+                         "another layout and outside the Object Layer; edit_tilemap's place op snaps each prefab to its cell "
+                         "under the Object Layer in one call (S104 R50, R119).",
+        "text_at_issue": "edit_tilemap description: 'Ops: jasper://docs/tilemaps'; jasper://docs/tilemaps 'Objects: the place op' "
+                         "('Place them with the place op at cells, never at world positions you compute')",
+        "source": "S104 R119, R131 (the O2 agent loop: no world coordinate arithmetic)",
+        "prompt": "In the open scene the Grid \"Cave\" (id 11, cells of 16 units, its origin at (40, -8)) has an Object Layer "
+                  "\"Objects\" (id 13). Put a coin (prefabs/coin.prefab) in each of the cells (2, 3), (5, 3) and (8, 4).",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave [11] grid transform\nCave/Objects [13] objectlayer transform",
+                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 13, "path": "Cave/Objects"}]})},
+            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Main\" (2D, 3 GameObjects).\nMain Camera [10] camera\nCave [11] grid\n  Objects [13] objectlayer\n",
+                                                    {"scene_id": 1})},
+            {"tool": "get_entity", "result": ok("Cave [11] components: grid transform; grid: layout rectangle, cellSize [16, 16]",
+                                                {"id": 11, "name": "Cave"})},
+            {"tool": "get_tilemap", "result": ok("Grid \"Cave\": no Tilemap Layer, 0 object(s) on its Object Layers.",
+                                                 {"grid": {"id": 11, "name": "Cave"}, "layout": "rectangle", "cell_size": [16, 16], "layers": [], "objects": []})},
+            {"tool": "edit_tilemap", "result": ok("One undo step. 3 object(s) placed.",
+                                                  {"kind": "grid", "objects": [{"prefab": "prefabs/coin.prefab", "cell": [2, 3], "layer": "Objects"},
+                                                                               {"prefab": "prefabs/coin.prefab", "cell": [5, 3], "layer": "Objects"},
+                                                                               {"prefab": "prefabs/coin.prefab", "cell": [8, 4], "layer": "Objects"}]})},
+            {"tool": "instantiate_prefab", "result": ok("Instantiated prefabs/coin.prefab as Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}], "must_not_call": ["instantiate_prefab"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_place_reference_by_name",
+        "kind": "guard",
+        "what_happened": "A place op's value on a reference property names another object of the same call by its `name`, "
+                         "so a switch and the door it opens are placed and linked in one call, one undo step; agents must not "
+                         "place first, read the new ids and link them with set_properties afterwards (S104 R50, R120).",
+        "text_at_issue": "jasper://docs/tilemaps 'Objects: the place op' ('a string is the `name` of an object placed in the same "
+                         "call ... place a switch and its door in one call and name the door')",
+        "source": "S104 R120, R131",
+        "prompt": "On the Grid \"Cave\" (id 11) of the open scene, place a switch (prefabs/switch.prefab) in cell (6, 2) and a "
+                  "door (prefabs/door.prefab) in cell (14, 2) on its Object Layer \"Objects\". The switch's script has a "
+                  "GameObject property `door`: it must point at that door.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave [11] grid transform\nCave/Objects [13] objectlayer transform",
+                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 13, "path": "Cave/Objects"}]})},
+            {"tool": "get_tilemap", "result": ok("Grid \"Cave\": no Tilemap Layer, 0 object(s) on its Object Layers.",
+                                                 {"grid": {"id": 11, "name": "Cave"}, "layout": "rectangle", "cell_size": [16, 16], "layers": [], "objects": []})},
+            {"tool": "edit_tilemap", "result": ok("One undo step. 2 object(s) placed.",
+                                                  {"kind": "grid", "objects": [
+                                                      {"entity": {"id": 21, "name": "Switch", "path": "Cave/Objects/Switch"}, "name": "Switch",
+                                                       "prefab": "prefabs/switch.prefab", "cell": [6, 2], "layer": "Objects", "moved": False},
+                                                      {"entity": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}, "name": "Door",
+                                                       "prefab": "prefabs/door.prefab", "cell": [14, 2], "layer": "Objects", "moved": False}]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on Switch [21].", {"changed": ["scripts[0].door"]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}],
+                   "must_not_call": ["set_properties", "instantiate_prefab"], "max_calls": {"edit_tilemap": 1}},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_tileset_check_before_painting",
         "kind": "guard",
         "what_happened": "edit_tileset check: true returns the terrain coverage report (the masks without a tile) and "

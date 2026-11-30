@@ -34,7 +34,9 @@ namespace jasperengine::editor {
 
 namespace jasperengine::editor::tilemap {
 
-    enum class TileLayerKind { Tiles };
+    // Objects: an Object Layer (S104 R48), whose rows the palette lists with the tile layers and whose
+    // tab is the Objects tab (R96)
+    enum class TileLayerKind { Tiles, Objects };
 
     // every GameObject of the scene the layers list shows, with its kind, in the order the scene
     // stores their components

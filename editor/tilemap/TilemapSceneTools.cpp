@@ -15,6 +15,7 @@
 #include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/ObjectPlacementTool.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapCellsCmd.h"
@@ -407,6 +408,8 @@ TilemapSceneTool::TilemapSceneTool(uint32_t sceneId, TileTool mode): sceneId(sce
 
 TilemapSceneTool::~TilemapSceneTool() {
     if (TilemapTools::get().activeTool == this) TilemapTools::get().activeTool = nullptr;
+    // S104 R52: leaving the tool ends the placing session
+    ObjectBrush::get().endSession();
 }
 
 const char* TilemapSceneTool::id() const {
@@ -455,6 +458,7 @@ void TilemapSceneTool::showNotice(const std::string& text) {
 
 std::string TilemapSceneTool::status() const {
     if (!noticeText.empty() && ImGui::GetCurrentContext() && ImGui::GetTime() < noticeUntil) return noticeText;
+    if (ObjectBrush::targetsObjects()) return ObjectBrush::get().status();
     return statusText;
 }
 
@@ -503,6 +507,11 @@ void TilemapSceneTool::refreshStatus(const TileLayerContext& context) {
 }
 
 void TilemapSceneTool::hover(const SceneToolEvent& event) {
+    // S104 R96: on an Object Layer the tools act on objects (ObjectPlacementTool.h)
+    if (ObjectBrush::targetsObjects()) {
+        ObjectBrush::get().hover(sceneId, event);
+        return;
+    }
     TileLayerContext context;
     hoverValid = false;
     if (!targetFor(context, false)) return;
@@ -627,6 +636,7 @@ void TilemapSceneTool::finishStroke() {
 }
 
 SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
+    if (ObjectBrush::targetsObjects()) return ObjectBrush::get().press(sceneId, mode, event);
     TileLayerContext context;
     TilemapTools& tools = TilemapTools::get();
     if (!targetFor(context, true)) return SceneToolPress::Captured;
@@ -699,6 +709,7 @@ void TilemapSceneTool::beginShape(const TileLayerContext& context, CellCoord cel
 SceneToolPress TilemapSceneTool::rightPress(const SceneToolEvent& event) {
     // R98: the paint tools erase with their own shape; Select and Picker leave the button alone,
     // and a left stroke in progress keeps it
+    if (ObjectBrush::targetsObjects()) return ObjectBrush::get().rightPress(sceneId, mode, event);
     if (mode == TileTool::Select || mode == TileTool::Picker || stroke != StrokeShape::None) return SceneToolPress::NotMine;
     TileLayerContext context;
     // refused (linked, locked): the drag is still the tool's, so no menu opens at its release
@@ -714,28 +725,58 @@ SceneToolPress TilemapSceneTool::rightPress(const SceneToolEvent& event) {
 
 bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
     TilemapTools& tools = TilemapTools::get();
-    TileLayerContext active;
-    if (!targetFor(active, false)) return true;
+    // the active layer's Grid: a Tilemap Layer's, or (S104) an Object Layer's
+    SceneProject* sceneProject = nullptr;
+    Entity activeEntity = NULL_ENTITY;
+    Entity grid = NULL_ENTITY;
+    if (ObjectBrush::targetsObjects()) {
+        Project* project = tools.project();
+        sceneProject = project ? project->getScene(tools.activeScene()) : nullptr;
+        if (!sceneProject || sceneProject->id != sceneId) return true;
+        activeEntity = tools.activeLayer();
+        if (auto system = sceneProject->scene->getSystem<TilemapSystem>()) grid = system->findGrid(activeEntity);
+    } else {
+        TileLayerContext active;
+        if (!targetFor(active, false)) return true;
+        sceneProject = active.sceneProject;
+        activeEntity = active.entity;
+        grid = active.grid;
+    }
     // R99: the Grid's layers top first, or the active one alone with Focus On Layer
     std::vector<Entity> candidates;
     if (tools.focus() == TileFocusMode::Layer) {
-        candidates.push_back(active.entity);
+        candidates.push_back(activeEntity);
     } else {
-        for (const TileLayerRow& row : gridLayerRows(*active.sceneProject, active.grid)) candidates.push_back(row.entity);
+        for (const TileLayerRow& row : gridLayerRows(*sceneProject, grid)) candidates.push_back(row.entity);
     }
     std::vector<LayerProbe> probes;
     std::vector<std::pair<CellCoord, CellCoord>> hits;
+    std::vector<bool> objectRows;
     for (Entity candidate : candidates) {
-        const TileLayerContext context = tools.resolveLayer(sceneId, candidate);
         LayerProbe probe;
         CellCoord logical, display;
-        if (context.layer && cellsAt(event, context, logical, display)) {
-            probe.hidden = sceneview::isHidden(*context.sceneProject, candidate);
-            probe.locked = sceneview::isPickLocked(*context.sceneProject, candidate);
-            probe.occupied = cellOccupied(context.layer->cells.read(), logical, display);
+        TileLayerKind kind = TileLayerKind::Tiles;
+        const bool objects = layerKindOf(sceneProject->scene, candidate, kind) && kind == TileLayerKind::Objects;
+        if (objects) {
+            // an object standing in the cell under the pointer
+            bool occupied = false;
+            if (ObjectBrush::get().probe(sceneId, candidate, event, occupied, logical)) {
+                probe.hidden = sceneview::isHidden(*sceneProject, candidate);
+                probe.locked = sceneview::isPickLocked(*sceneProject, candidate);
+                probe.occupied = occupied;
+            }
+            display = logical;
+        } else {
+            const TileLayerContext context = tools.resolveLayer(sceneId, candidate);
+            if (context.layer && cellsAt(event, context, logical, display)) {
+                probe.hidden = sceneview::isHidden(*context.sceneProject, candidate);
+                probe.locked = sceneview::isPickLocked(*context.sceneProject, candidate);
+                probe.occupied = cellOccupied(context.layer->cells.read(), logical, display);
+            }
         }
         probes.push_back(probe);
         hits.emplace_back(logical, display);
+        objectRows.push_back(objects);
     }
     const int index = topmostPickable(probes);
     if (index < 0) {
@@ -745,6 +786,12 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
     const Entity picked = candidates[(size_t)index];
     // the layer's remembered brush first, then the picked cell over it
     tools.setActiveLayer(sceneId, picked);
+    if (objectRows[(size_t)index]) {
+        // an object's prefab becomes the Object Layer's brush
+        ObjectBrush::get().pickAt(sceneId, picked, hits[(size_t)index].first);
+        tools.notify("Layer: " + sceneProject->scene->getEntityName(picked));
+        return true;
+    }
     const TileLayerContext context = tools.resolve();
     if (!context.layer) return true;
     pickAt(context, hits[(size_t)index].first, hits[(size_t)index].second);
@@ -774,6 +821,10 @@ void TilemapSceneTool::pickAt(const TileLayerContext& context, CellCoord logical
 }
 
 void TilemapSceneTool::drag(const SceneToolEvent& event) {
+    if (ObjectBrush::get().busy()) {
+        ObjectBrush::get().drag(sceneId, event);
+        return;
+    }
     if (stroke == StrokeShape::None) return;
     TileLayerContext context;
     TilemapTools& tools = TilemapTools::get();
@@ -819,6 +870,10 @@ void TilemapSceneTool::drag(const SceneToolEvent& event) {
 }
 
 void TilemapSceneTool::release(const SceneToolEvent&) {
+    if (ObjectBrush::get().busy()) {
+        ObjectBrush::get().release(sceneId);
+        return;
+    }
     TilemapTools& tools = TilemapTools::get();
     if (stroke == StrokeShape::Select) {
         // the rectangle stays as the selection; Ctrl+C copies, Delete deletes
@@ -838,12 +893,13 @@ void TilemapSceneTool::release(const SceneToolEvent&) {
 bool TilemapSceneTool::key(ImGuiKey key, const SceneToolEvent&) {
     if (key != ImGuiKey_Escape) return false;
     // Esc: the stroke first, then the selection, then the tool itself (R65, R66)
-    if (TilemapTools::get().onEscape()) return true;
+    if (ObjectBrush::get().cancel() || TilemapTools::get().onEscape()) return true;
     exitRequested = true;
     return true;
 }
 
 void TilemapSceneTool::cancel() {
+    ObjectBrush::get().cancel();
     TilemapTools& tools = TilemapTools::get();
     const TileLayerContext context = tools.resolve();
     if (context.layer && context.entity == strokeLayer && stroke != StrokeShape::None && !edit.patch.empty()) {
@@ -1024,10 +1080,11 @@ void TilemapSceneTool::drawOverlay(SceneRender& render, ImDrawList& list) {
     TilemapTools& tools = TilemapTools::get();
     TileLayerContext context = tools.resolve();
     if (!context.layer || context.sceneProject->id != sceneId) {
-        // the active layer deleted or in another scene: what it dimmed here is undimmed
+        // the active layer deleted, in another scene or an Object Layer: what it dimmed here is undimmed
         Project* project = tools.project();
         SceneProject* view = project ? project->getScene(sceneId) : nullptr;
         if (view && view->scene && tools.clearFocusDim(view->scene)) view->needUpdateRender = true;
+        if (ObjectBrush::targetsObjects()) ObjectBrush::get().drawOverlay(sceneId, render, list);
         return;
     }
     // the overlay is ImGui's, drawn every frame: the scene redraws only when the dim changes

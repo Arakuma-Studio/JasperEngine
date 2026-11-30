@@ -12,7 +12,7 @@ process. Section 19: Prefab Variants (`editor/project/ProjectPrefabVariant.cpp`)
 `tools/prefab-fixtures.py` makes test projects, `jasperengine-editor scene-dump --project
 <dir> [--save] [--ops <file>]` dumps what loading them gives (and runs prefab operations
 headless). Section 18: prefabs at runtime (Instantiate, Destroy, Prefab script properties,
-the build's prefab list).
+the build's prefab list). Section 20: the placement block the Tile Palette's Objects tab reads.
 Read this before changing how prefabs are identified, stored or loaded.
 
 ## 1. Prefab file format (version 3)
@@ -46,10 +46,11 @@ members:                                  # the root first; GameObjects without 
 stripped:                                 # GameObjects of nested instances it refers to (17)
   - entity: 1012
     source: [1004, 2003]                  # nested root here, ..., the GameObject's id inside
+placement: {color: [0.9, 0.3, 0.3, 1], maxPerLevel: 1, limit: moveexisting}   # optional (20)
 ```
 
 - The header is always written (`Project::encodePrefabNode`). `stripped` only when the
-  prefab has some.
+  prefab has some, `placement` only when it has a placement block (section 20).
 - Version 2 had the header but the old wrapper-root model; version 1 (no header) is
   the root entity node itself (`type: Entity ...`) or `{type: Prefab, members: [...]}`.
   The project-load scan inserts a `guid:` line into version 1 files and changes nothing
@@ -1438,3 +1439,40 @@ Fixtures (`tools/prefab-fixtures.py`):
 
 `tools/smoke-test.sh` on the `variant_export` project exports, builds and runs it. The
 game's screenshot matches the editor's Game view, plus the two runtime copies.
+
+## 20. Placement block (S104)
+
+Editor-only data of a prefab asset that the Tile Palette's Objects tab and the place operation
+read (docs/specs/S104-level-design.md R49, R112; `editor/util/PrefabPlacement.h`,
+`editor/tilemap/ObjectPlacement.h`):
+
+```yaml
+placement:
+  color: [0.9, 0.3, 0.3, 1]     # the object's frame in the Scene view when it draws nothing (sRGB)
+  snap: cellbottom              # cellcenter | cellbottom | cellcorner | none; absent: the Object Layer's
+  maxPerLevel: 1                # 0: no limit
+  limit: moveexisting           # moveexisting | prevent
+  chain: next                   # absent: no chain; an entity reference property of the root's scripts
+```
+
+- **Where.** The file's top-level `placement` key, beside the header (`StreamSchema`'s prefab
+  header keys list it). `Prefab::placement` holds it in memory (a shared, immutable block; null without one: `Prefab.h` only
+  forward-declares it, so the component header stays out of its includers), read by
+  `Prefab::loadRegistry` and written by `Project::encodePrefabNode` and the Prefab Mode save
+  (`encodePrefabStage`) only when set. A file without the key is a prefab no palette lists;
+  nothing else about it changes, and no prefab version bump goes with it. Unknown keys inside the
+  block are dropped on the next write of the block; omitted keys take the defaults above.
+- **Variants.** A variant without a block uses the nearest base's that has one
+  (`objectplacement::placementOf` follows `getPrefabFileBase`); `ownPlacementOf` reads the
+  prefab's own. Giving a variant a block of its own (the Objects tab's first edit of it) stops
+  following the base's.
+- **Reading.** `placementOf(project, path)` reads the files (the prefab's, then its bases'), parsed
+  again only when a file's time or size changes: `setPlacement` writes the file at once, and a block
+  written there by hand (an agent's `write_file`) counts before the asset reloads. `placeablePrefabs`
+  lists the project's prefabs that have one (their own or a base's).
+- **Writing.** `setPlacement(project, path, block | none, stepName, error)`: one
+  `PrefabPlacementCmd` on the project history, which sets `Prefab::placement` and writes the file
+  through `savePrefabToDisk` (so the load-report gate and the atomic write apply); undo puts the
+  previous block back and writes again. Dragging a prefab into the Objects tab adds
+  `defaultPlacement(path)` (the defaults, a colour of the twelve by the file name).
+- **Export.** Nothing of it reaches a build: the cooked prefab is built from the registry.

@@ -16,6 +16,7 @@
 #include "mcp/McpContext.h"
 #include "mcp/McpRefs.h"
 #include "mcp/McpValues.h"
+#include "mcp/tools/TilemapObjectOps.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -25,6 +26,7 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/WriteFilesCmd.h"
 #include "component/GridComponent.h"
+#include "component/ObjectLayerComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
@@ -1389,7 +1391,9 @@ bool editTilemapGrid(const CallPtr& call) {
     if (hasArg(args, "entity")) {
         entity = McpRefs::resolveEntity(sceneProject, args["entity"], refError);
         if (entity == NULL_ENTITY) return false;
-        const bool isGrid = scene->findComponent<GridComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity);
+        // S104: an Object Layer stands for its Grid (TilemapObjectOps.h)
+        const bool isGrid = scene->findComponent<GridComponent>(entity) || scene->findComponent<TilemapLayerComponent>(entity) ||
+                            (scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY);
         if ((isGrid || (convertFirst && scene->findComponent<TilemapComponent>(entity))) && legacyOnly) {
             // a Grid's tiles are its .tileset's: these fields would be dropped without a word
             const char* field = hasArg(args, "rects") ? "rects" : hasArg(args, "replace_rects") ? "replace_rects" : "origin";
@@ -1562,6 +1566,8 @@ bool editTilemapGrid(const CallPtr& call) {
     const Problem noLayer = makeProblem("unknown_layer", "entity", targetName + " has no Tilemap Layer to edit", "add one first: ops [{\"op\": \"add_layer\"}, ...]");
 
     // ---- run the ops on private copies; any failure just stops here, nothing was written
+    // S104 R119: the place ops are checked here and applied with the commit (TilemapObjectOps.h)
+    tilemapobjects::PlaceOps objectOps(project, sceneProject);
     for (size_t i = 0; i < ops.size(); i++) {
         const std::string where = "ops[" + std::to_string(i) + "]";
         const Json& op = ops[i];
@@ -1577,6 +1583,13 @@ bool editTilemapGrid(const CallPtr& call) {
         if (kind == "convert") {
             failTyped(call, makeProblem("invalid_value", where, "convert runs alone on a Free Tilemap, as the first op", "move it to the first op, on the legacy GameObject"));
             return true;
+        }
+        if (kind == "place") {
+            if (!objectOps.add(op, where, error)) {
+                failTyped(call, error);
+                return true;
+            }
+            continue;
         }
         if (e.slots.empty()) {
             failTyped(call, noLayer);
@@ -1594,6 +1607,16 @@ bool editTilemapGrid(const CallPtr& call) {
             return true;
         }
     }
+    if (!objectOps.empty()) {
+        if (!objectOps.plan(e.gridEntity, error)) {
+            failTyped(call, error);
+            return true;
+        }
+        if (e.slots.empty()) {
+            if (!objectOps.replyAlone(call, e.gridEntity, e.preview, error)) failTyped(call, error);
+            return true;
+        }
+    }
     if (e.slots.empty()) {
         failTyped(call, noLayer);
         return true;
@@ -1608,7 +1631,12 @@ bool editTilemapGrid(const CallPtr& call) {
 
     // ---- commit (nothing to undo on preview)
     if (!e.preview) {
+        const size_t objectsMark = CommandHandle::get(sceneProject->id)->mark();
         if (!commitEdit(e, tilesetArg, error)) {
+            failTyped(call, error);
+            return true;
+        }
+        if (!objectOps.empty() && !objectOps.apply(e.gridEntity, objectsMark, error)) {
             failTyped(call, error);
             return true;
         }
@@ -1627,12 +1655,13 @@ bool editTilemapGrid(const CallPtr& call) {
     const bool wasCreated = createNew;
     Json result = editResult(e, touched, ascii, wasCreated);
     if (converted) result["converted"] = true;
+    if (!objectOps.empty()) objectOps.report(result);
 
     ToolResult reply;
     const std::string name = chosenSlot.name;
     reply.text = std::string(e.preview ? "Preview only (nothing written). " : "") + "Layer \"" + name + "\": " +
                  std::to_string(chosenSlot.cells.cellCount()) + " cells, " + std::to_string(result["changed_cells"].get<size_t>()) + " changed" +
-                 (e.preview ? "." : " (one undo step).");
+                 (e.preview ? "." : " (one undo step).") + (objectOps.empty() ? std::string() : objectOps.summary(e.preview));
     if (wantImage && !touched.isEmpty()) {
         ToolImage image;
         Json info;
@@ -1663,7 +1692,10 @@ bool getTilemapGrid(const CallPtr& call) {
     Entity entity = McpRefs::resolveEntity(sceneProject, args["entity"], refError);
     if (entity == NULL_ENTITY) return false;
     Scene* scene = sceneProject->scene;
-    if (!scene->findComponent<GridComponent>(entity) && !scene->findComponent<TilemapLayerComponent>(entity)) return false;
+    const bool objectLayer = scene->findComponent<ObjectLayerComponent>(entity) && gridAbove(scene, entity) != NULL_ENTITY;
+    if (!scene->findComponent<GridComponent>(entity) && !scene->findComponent<TilemapLayerComponent>(entity) && !objectLayer) return false;
+    // S104 R121: a Grid of Object Layers alone (TilemapObjectOps.h)
+    if (tilemapobjects::replyGridWithoutLayers(call, project, sceneProject, entity)) return true;
 
     GridEdit e(call);
     e.sceneProject = sceneProject;
@@ -1771,6 +1803,8 @@ bool getTilemapGrid(const CallPtr& call) {
         });
         result["cells"] = list;
         result["tile_list"] = tileList;
+        // S104 R121: the Grid's objects
+        result["objects"] = tilemapobjects::gridObjects(project, sceneProject, e.gridEntity, limit);
     }
 
     ToolResult reply;
