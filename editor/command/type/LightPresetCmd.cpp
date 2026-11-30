@@ -10,9 +10,9 @@
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/LightComponent.h"
-#include "component/Transform.h"
 #include "math/Quaternion.h"
 #include "object/Camera.h"
+#include "object/GameObject.h"
 #include "picking/MeshRaycast.h"
 #include "render/SceneRender.h"
 #include "util/Angle.h"
@@ -157,14 +157,14 @@ editor::CreateEntityCmd* editor::LightPresetCmd::create(Project* project, uint32
     }
 
     // the placement is a world point: a child's position and rotation are in its parent's space
+    // (the callers give a parent with a Transform)
     Vector3 position = placement.position;
     Quaternion parentRotation;
     SceneProject* sceneProject = project->getScene(sceneId);
-    const Transform* parentTransform = parent != NULL_ENTITY && sceneProject && sceneProject->scene
-        ? sceneProject->scene->findComponent<Transform>(parent) : nullptr;
-    if (parentTransform){
-        position = parentTransform->modelMatrix.inverse() * placement.position;
-        parentRotation = parentTransform->worldRotation;
+    if (parent != NULL_ENTITY && sceneProject && sceneProject->scene){
+        const GameObject parentObject(sceneProject->scene, parent);
+        position = parentObject.getModelMatrix().inverse() * placement.position;
+        parentRotation = parentObject.getWorldRotation();
     }
     create->addProperty<Vector3>(ComponentType::Transform, "position", position);
     if (preset.orientation == LightPresetOrientation::UPRIGHT){
