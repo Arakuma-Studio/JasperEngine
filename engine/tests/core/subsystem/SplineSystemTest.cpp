@@ -391,11 +391,11 @@ TEST_F(SplineSystemTest, Chain2DSideCollidesFromThatSideOnly){
         extrude.collision = SplineCollision::Chain2D;
         extrude.chainSide = side;
 
-        auto ballAt = [&](float y, float gravityScale){
+        auto ballAt = [&](float x, float y, float gravityScale){
             const Entity ball = scene->createEntity();
             scene->addComponent<Transform>(ball, {});
             Transform& transform = scene->getComponent<Transform>(ball);
-            transform.position = Vector3(0.0f, y, 0.0f);
+            transform.position = Vector3(x, y, 0.0f);
             transform.needUpdate = true;
             Rigidbody2DComponent body;
             body.type = BodyType::DYNAMIC;
@@ -406,9 +406,10 @@ TEST_F(SplineSystemTest, Chain2DSideCollidesFromThatSideOnly){
             scene->addComponent<Rigidbody2DComponent>(ball, body);
             return ball;
         };
-        const Entity falling = ballAt(0.0f, 1.0f);
+        // apart, so neither holds the other where they meet the line
+        const Entity falling = ballAt(-100.0f, 0.0f, 1.0f);
         // under the line, falling up with a negative gravity scale
-        const Entity rising = ballAt(-200.0f, -1.0f);
+        const Entity rising = ballAt(100.0f, -200.0f, -1.0f);
         for (int frame = 0; frame < 240; frame++){
             system->update(DT);
             scene->fixedUpdate(DT);
