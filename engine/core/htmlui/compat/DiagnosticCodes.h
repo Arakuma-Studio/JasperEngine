@@ -189,6 +189,7 @@ namespace jasperengine::htmlui::compat {
         inline constexpr DiagCode EffectStatefulBudget{DiagArea::FX, 18};
         // FONT (S93)
         inline constexpr DiagCode FallbackGlyph{DiagArea::FONT, 1};
+        inline constexpr DiagCode MissingGlyph{DiagArea::FONT, 2};
         // INPUT (S93: pointer routing, runtime)
         inline constexpr DiagCode PagePressListener{DiagArea::INPUT, 1};
     }

@@ -4663,7 +4663,9 @@ std::vector<Setting> mcpSettingsTable() {
                          [] { return AppSettings::getEmsdkPath(); }, [](const std::string& v) { AppSettings::setEmsdkPath(v); });
         for (const auto& [key, description, getter, setter] : std::initializer_list<std::tuple<const char*, const char*, bool (*)(), void (*)(bool)>>{
                  {"preferences.sound_browser_autoplay", "Sound Browser: selecting a sound plays it.", &AppSettings::getSoundBrowserAutoplay, &AppSettings::setSoundBrowserAutoplay},
-                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness}}) {
+                 {"preferences.sound_browser_match_loudness", "Sound Browser: auditions play at -20 LUFS-M, so sounds compare by character.", &AppSettings::getSoundBrowserMatchLoudness, &AppSettings::setSoundBrowserMatchLoudness},
+                 {"preferences.textures.uncompressed_previews", "Textures: the editor's desktop cooks are uncompressed, for a software renderer (llvmpipe, CI) that decodes block formats per texel; builds still cook BC.",
+                  &AppSettings::getUncompressedTexturePreviews, &AppSettings::setUncompressedTexturePreviews}}) {
             Setting s;
             s.key = key;
             s.type = "bool";
@@ -5137,6 +5139,7 @@ const Placement placements[] = {
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},
     {"preferences.sound_browser_match_loudness", "General", "Sound Browser", "Match Loudness", "sound browser audition loudness lufs"},
+    {"preferences.textures.uncompressed_previews", "General", "Textures", "Uncompressed Desktop Previews", "texture cook bc7 bc1 compression software renderer llvmpipe ci uncompressed rgba8 preview"},
     {"preferences.project_hub_at_startup", "General", "", "Show Project Hub at Startup", "project hub startup launcher templates"},
     {"preferences.cjk_font_language", "General", "Editor Font", "CJK Font Language", "cjk chinese japanese korean kanji hanja han font language glyphs"},
     {"preferences.cmake_path", "External Tools", "Desktop Build", "CMake", "cmake executable"},
