@@ -30,6 +30,7 @@
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "tilemap/LevelFrames.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePaletteWindow.h"
 #include "tilemap/TilemapSceneTools.h"
@@ -353,6 +354,14 @@ void editor::App::registerCommands(){
     }, pixelScene, noDrag);
     onView("sceneView.togglePickLock", [](SceneViewController& view, SceneProject& scene) { view.togglePickLockSelection(scene); });
     onView("sceneView.measure", [](SceneViewController& view, SceneProject& scene) { view.setMeasuring(scene, !view.isMeasuring(scene.id)); });
+    // S104 R116: the depth the Level frames edit, while they show in the selected scene's view
+    auto levelFramesShown = [this, sceneShown]() {
+        return sceneShown() && levelframes::LevelFrames::get().showing(project.getSelectedSceneId());
+    };
+    bind("sceneView.levelDepthUp", [this](const CommandArgs&) { levelframes::LevelFrames::get().stepDepth(project.getSelectedSceneId(), 1); },
+         levelFramesShown, noDrag);
+    bind("sceneView.levelDepthDown", [this](const CommandArgs&) { levelframes::LevelFrames::get().stepDepth(project.getSelectedSceneId(), -1); },
+         levelFramesShown, noDrag);
     // the Path Tester (S75 R25): in the selected scene's view, edit or play
     bind("navigation.pathTester", [this](const CommandArgs&) {
         if (SceneProject* scene = project.getSelectedScene()) NavPathTester::get().toggle(*scene);

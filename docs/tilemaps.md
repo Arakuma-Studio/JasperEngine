@@ -287,6 +287,34 @@ Create them from GameObject > 2D Object > Level World (a World with its first Le
 World selected, the next Level in it; with a Level selected, one beside it) and Object Layer (under
 the selected Grid, else under a new one). Each is one undo step.
 
+### Editing Levels in the Scene view
+
+Select a Level or a Level World (with no Tile Palette tool up) and every Level of that World shows a
+frame in its colour with its name:
+
+- **Move**: drag inside a frame. In a Free World the Level snaps to the cells of its smallest Grid
+  and to the other Levels' edges (hold Ctrl to place it freely); a Grid World snaps it to whole Cell
+  Size steps; in a Horizontal or Vertical World dropping it between two Levels reorders them.
+- **Resize**: drag a frame's edge or corner handles. Only the rectangle changes: what the Level holds
+  stays, also when it ends up outside.
+- **Create beside**: the "+" marks on the selected Level's sides (and the one under the pointer) make
+  a Level of the same size there (a Horizontal World offers east and west, a Vertical one north and
+  south).
+- **Duplicate**: Ctrl+D copies the selected Levels with their content; each copy lands beside its
+  source where it overlaps no other Level (a linear World puts it right after its source).
+- **Select**: a click inside a frame selects what is under the pointer in that Level, else the Level.
+- **Depth**: Levels at other depths are drawn dimmed and take no clicks; Page Up and Page Down change
+  the depth you edit (the pill at the bottom left of the view shows it).
+
+Each move, resize, creation and duplicate is one undo step; Esc during a drag cancels it. Zoomed out
+so that a Level is drawn under 48 pixels wide, it shows a small picture of its layers instead (one
+pixel per cell, rebuilt when its layers change).
+
+![Level frames with their names, the "+" marks of the selected Level and a dimmed Level at another depth](img/tilemaps/level-frames.png)
+
+The Inspector of a Level lists its neighbours (a click selects one); a Level World's has Create
+Level, which adds a Level beside its last one.
+
 The Lua names are `LevelWorld` and `WorldLevel`, so your own `Level` script class stays free:
 
 ```lua

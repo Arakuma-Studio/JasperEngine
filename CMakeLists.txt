@@ -1068,6 +1068,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/SpriteNormalsTools.cpp
     ${EDITOR_DIR}/mcp/tools/PaletteTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilemapGridTools.cpp
+    ${EDITOR_DIR}/mcp/tools/TilemapLevelOps.cpp
     ${EDITOR_DIR}/mcp/tools/TilesetTools.cpp
     ${EDITOR_DIR}/mcp/tools/TileRulesTools.cpp
 
