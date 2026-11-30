@@ -8478,6 +8478,9 @@ void MeshSystem::update(double dt){
         }
     }
 
+    // Decal Projectors: their Meshes from the surfaces in their boxes (MeshSystemDecal.cpp)
+    updateDecalProjectors();
+
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (int i = 0; i < terrains->size(); i++){
         TerrainComponent& terrain = terrains->getComponentFromIndex(i);

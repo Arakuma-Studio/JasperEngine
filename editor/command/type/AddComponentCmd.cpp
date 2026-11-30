@@ -9,6 +9,8 @@
 #include "component/RectTransformComponent.h"
 #include "component/Transform.h"
 #include "component/ModelComponent.h"
+#include "component/MeshComponent.h"
+#include "object/DecalProjector.h"
 #include "model/ModelImportSettings.h"
 #include "subsystem/TitleArtSystem.h"
 
@@ -82,6 +84,16 @@ bool editor::AddComponentCmd::execute() {
                     project->recordPrefabComponentAdded(sceneId, entity, need);
                     required.emplace_back(entity, need);
                 }
+            }
+            // a Decal Projector draws with a Mesh of its own (its material the decal's look), which
+            // comes in the same undo step
+            if (componentType == ComponentType::DecalProjectorComponent && !scene->findComponent<MeshComponent>(entity)){
+                ProjectUtils::addEntityComponent(scene, entity, ComponentType::MeshComponent, sceneProject->entities);
+                project->recordPrefabComponentAdded(sceneId, entity, ComponentType::MeshComponent);
+                required.emplace_back(entity, ComponentType::MeshComponent);
+                MeshComponent& decalMesh = scene->getComponent<MeshComponent>(entity);
+                decalMesh.submeshes[0].material = DecalProjector::defaultMaterial();
+                decalMesh.castShadows = false;
             }
             ProjectUtils::addEntityComponent(scene, entity, componentType, sceneProject->entities);
             // a 2D scene's splines lie in the XY plane (S18 R13)

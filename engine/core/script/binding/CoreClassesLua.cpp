@@ -2696,6 +2696,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("ACESCCT", LutInputEncoding::ACESCCT)
         .addVariable("CINEON", LutInputEncoding::CINEON)
         .addVariable("DAVINCI_INTERMEDIATE", LutInputEncoding::DAVINCI_INTERMEDIATE)
+        .addVariable("GAMMA22", LutInputEncoding::GAMMA22)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
@@ -3232,6 +3233,12 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("blurEnabled", &PostProcessingSettings::blurEnabled, &PostProcessingSettings::blurEnabled)
         .addProperty("blurRadius", &PostProcessingSettings::blurRadius, &PostProcessingSettings::blurRadius)
         .addProperty("blurIntensity", &PostProcessingSettings::blurIntensity, &PostProcessingSettings::blurIntensity)
+        .addProperty("depthOfFieldEnabled", &PostProcessingSettings::depthOfFieldEnabled, &PostProcessingSettings::depthOfFieldEnabled)
+        .addProperty("depthOfFieldFocusDistance", &PostProcessingSettings::depthOfFieldFocusDistance, &PostProcessingSettings::depthOfFieldFocusDistance)
+        .addProperty("depthOfFieldFocusRange", &PostProcessingSettings::depthOfFieldFocusRange, &PostProcessingSettings::depthOfFieldFocusRange)
+        .addProperty("depthOfFieldFalloff", &PostProcessingSettings::depthOfFieldFalloff, &PostProcessingSettings::depthOfFieldFalloff)
+        .addProperty("depthOfFieldRadius", &PostProcessingSettings::depthOfFieldRadius, &PostProcessingSettings::depthOfFieldRadius)
+        .addProperty("depthOfFieldNearBlur", &PostProcessingSettings::depthOfFieldNearBlur, &PostProcessingSettings::depthOfFieldNearBlur)
         .addProperty("halationEnabled", &PostProcessingSettings::halationEnabled, &PostProcessingSettings::halationEnabled)
         .addProperty("halationIntensity", &PostProcessingSettings::halationIntensity, &PostProcessingSettings::halationIntensity)
         .addProperty("halationThreshold", &PostProcessingSettings::halationThreshold, &PostProcessingSettings::halationThreshold)
