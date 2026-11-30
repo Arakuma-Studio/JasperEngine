@@ -21,8 +21,6 @@
 #include "component/GridComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
-#include "component/Transform.h"
-#include "level/LevelQueries.h"
 #include "tilemap/LevelCheck.h"
 
 #include <algorithm>
@@ -231,19 +229,7 @@ namespace {
 
 void addCheckLevelHint(Json& result, SceneProject* sceneProject, Entity edited) {
     if (!sceneProject || !sceneProject->scene || edited == NULL_ENTITY) return;
-    Scene* scene = sceneProject->scene;
-    Entity target = levels::levelOf(scene, edited);
-    if (target == NULL_ENTITY) {
-        for (Entity at = edited; at != NULL_ENTITY;) {
-            if (scene->findComponent<GridComponent>(at)) {
-                target = at;
-                break;
-            }
-            const Transform* transform = scene->findComponent<Transform>(at);
-            at = transform ? transform->parent : NULL_ENTITY;
-        }
-    }
-    if (target == NULL_ENTITY) target = edited;
+    const Entity target = levelcheck::checkScopeOf(sceneProject->scene, edited);
     const std::string hint = "Check the level: check_level {\"scene\": " + std::to_string(sceneProject->id) + ", \"entity\": \"" +
                              McpRefs::entityPath(sceneProject, target) + "\"} (tool_groups: tilemaps).";
     const std::string before = result.contains("next") && result["next"].is_string() ? result["next"].get<std::string>() : std::string();

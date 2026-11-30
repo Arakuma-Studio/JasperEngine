@@ -32,6 +32,7 @@
 // Main thread (ECS, the project's pools).
 
 #include "ecs/Entity.h"
+#include "math/Vector3.h"
 #include "pixelart/PixelProblem.h"
 #include "tilemap/TileTypes.h"
 
@@ -39,6 +40,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace jasperengine {
+    class Scene;
+}
 
 namespace jasperengine::editor {
     class Project;
@@ -164,6 +169,13 @@ namespace jasperengine::editor::levelcheck {
         // the worst finding (the first FAIL, else the first WARN); null when every rule passed
         const Finding* worst() const;
     };
+
+    // What a check of an edit to `edited` (a Grid, a layer or an object) covers: the Level holding it,
+    // else its Grid, else itself (the hint other tools give, R127)
+    Entity checkScopeOf(Scene* scene, Entity edited);
+    // The world box of cells of the Grid at or above `layer` (a click on a finding frames it); false
+    // without a Grid or cells
+    bool cellsWorldBounds(Scene* scene, Entity layer, const std::vector<CellCoord>& cells, Vector3& min, Vector3& max);
 
     // The checks on a loaded scene of the project. Updates world transforms first (as a frame would)
     // so a scene edited this frame reads its current positions

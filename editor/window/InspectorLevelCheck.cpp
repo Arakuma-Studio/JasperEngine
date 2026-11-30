@@ -11,13 +11,10 @@
 #include "App.h"
 #include "Backend.h"
 #include "Out.h"
-#include "component/GridComponent.h"
-#include "component/Transform.h"
 #include "external/IconsFontAwesome6.h"
 #include "math/AABB.h"
 #include "mcp/McpRefs.h"
 #include "tilemap/LevelCheck.h"
-#include "tilemap/TileGridLayout.h"
 #include "util/UIProbe.h"
 #include "window/ConsoleWindow.h"
 #include "window/SceneWindow.h"
@@ -25,7 +22,6 @@
 #include "imgui.h"
 
 #include <algorithm>
-#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -51,29 +47,9 @@ namespace {
         return targets;
     }
 
-    // the world box of cells of the Grid at or above `layer`
-    bool levelCheckCellBounds(Scene* scene, Entity layer, const std::vector<CellCoord>& cells, AABB& out) {
-        Entity grid = layer;
-        while (grid != NULL_ENTITY && !scene->findComponent<GridComponent>(grid)) {
-            const Transform* transform = scene->findComponent<Transform>(grid);
-            grid = transform ? transform->parent : NULL_ENTITY;
-        }
-        const Transform* transform = grid != NULL_ENTITY ? scene->findComponent<Transform>(grid) : nullptr;
-        if (!transform || cells.empty()) return false;
-        const TileGridSpec spec = gridSpecOf(scene->getComponent<GridComponent>(grid));
-        Vector3 low(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-        Vector3 high(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
-        for (const CellCoord& cell : cells) {
-            TilePoint min, max;
-            tilegrid::cellBounds(spec, cell, min, max);
-            for (const TilePoint& corner : {min, max}) {
-                float local[3] = {0.0f, 0.0f, 0.0f};
-                tilegrid::planeToLocal(spec, corner, local);
-                const Vector3 world = transform->modelMatrix * Vector3(local[0], local[1], local[2]);
-                low = Vector3(std::min(low.x, world.x), std::min(low.y, world.y), std::min(low.z, world.z));
-                high = Vector3(std::max(high.x, world.x), std::max(high.y, world.y), std::max(high.z, world.z));
-            }
-        }
+    bool levelCheckBounds(Scene* scene, const LevelCheckTarget& target, AABB& out) {
+        Vector3 low, high;
+        if (!editor::levelcheck::cellsWorldBounds(scene, target.layer, target.cells, low, high)) return false;
         out = AABB(low, high);
         return true;
     }
@@ -97,7 +73,7 @@ namespace {
         editor::SceneWindow* sceneWindow = editor::Backend::getApp().getSceneWindow();
         if (!sceneWindow) return;
         AABB bounds;
-        if (target.layer != NULL_ENTITY && scene->isEntityCreated(target.layer) && levelCheckCellBounds(scene, target.layer, target.cells, bounds))
+        if (target.layer != NULL_ENTITY && scene->isEntityCreated(target.layer) && levelCheckBounds(scene, target, bounds))
             sceneWindow->frameBounds(target.sceneId, bounds);
         else
             sceneWindow->frameEntities(target.sceneId, target.sceneId, {select});

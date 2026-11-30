@@ -1041,6 +1041,40 @@ std::optional<CellCoord> nearestReached(const Reach& reach, CellCoord target) {
     return best;
 }
 
+// ---- helpers for the callers
+
+Entity checkScopeOf(Scene* scene, Entity edited) {
+    if (!scene || edited == NULL_ENTITY) return NULL_ENTITY;
+    const Entity level = levels::levelOf(scene, edited);
+    if (level != NULL_ENTITY) return level;
+    const Entity grid = gridOf(scene, edited);
+    return grid != NULL_ENTITY ? grid : edited;
+}
+
+bool cellsWorldBounds(Scene* scene, Entity layer, const std::vector<CellCoord>& cells, Vector3& min, Vector3& max) {
+    const Entity grid = scene ? gridOf(scene, layer) : NULL_ENTITY;
+    const Transform* transform = grid != NULL_ENTITY ? scene->findComponent<Transform>(grid) : nullptr;
+    if (!transform || cells.empty()) return false;
+    const TileGridSpec spec = specOf(scene, grid);
+    bool first = true;
+    for (const CellCoord& cell : cells) {
+        TilePoint low, high;
+        tilegrid::cellBounds(spec, cell, low, high);
+        for (const TilePoint& corner : {low, high}) {
+            float local[3] = {0.0f, 0.0f, 0.0f};
+            tilegrid::planeToLocal(spec, corner, local);
+            const Vector3 world = transform->modelMatrix * Vector3(local[0], local[1], local[2]);
+            if (first) {
+                min = max = world;
+                first = false;
+            }
+            min = Vector3(std::min(min.x, world.x), std::min(min.y, world.y), std::min(min.z, world.z));
+            max = Vector3(std::max(max.x, world.x), std::max(max.y, world.y), std::max(max.z, world.z));
+        }
+    }
+    return true;
+}
+
 // ---- results
 
 size_t Result::count(Status status) const {
