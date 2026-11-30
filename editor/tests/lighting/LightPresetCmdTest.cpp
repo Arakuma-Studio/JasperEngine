@@ -4,8 +4,8 @@
 // Light presets as editor edits (docs/specs/S104-baked-dynamic-lighting.md R9, R71, R75, AC3) on a
 // headless Project copied from tools/fixtures/prefab-runtime: applied to a light or creating one,
 // a preset is one undo step (LightPresetCmd, the command GameObject > Light > Presets and MCP
-// apply_light_preset run); only the presets whose milestone has landed are offered; and the
-// effect checks get_lighting_info reports, sampled without Play.
+// apply_light_preset run); only the presets whose milestone has landed are offered; and an
+// effect sampled without Play, as get_lighting_info's sample_effect reports it.
 
 #include "Project.h"
 #include "command/CommandHandle.h"
@@ -169,17 +169,6 @@ TEST_F(LightPresetsTest, EffectSampledWithoutPlay) {
     EXPECT_GT(candle.mean, candle.min);
     EXPECT_LT(candle.mean, candle.max);
     EXPECT_GT(candle.changesPerSecond, 0.0f);
-    EXPECT_EQ(lightFlashesPerSecond(light, LAMP), 0.0f);   // R52 names Strobe and Flicker only
-
-    // a strobe alternates every step: at 30 steps a second it dips 15 times a second
-    light.effect = LightEffect::STROBE;
-    EXPECT_NEAR(lightFlashesPerSecond(light, LAMP), 15.0f, 1.0f);
-    EXPECT_GT(lightFlashesPerSecond(light, LAMP), MAX_LIGHT_FLASHES_PER_SECOND);
-    light.effectRate = 4.0f;
-    EXPECT_LE(lightFlashesPerSecond(light, LAMP), MAX_LIGHT_FLASHES_PER_SECOND);
-    light.effectRate = 30.0f;
-    light.effectMinimum = 0.5f;
-    EXPECT_EQ(lightFlashesPerSecond(light, LAMP), 0.0f);
 }
 
 }

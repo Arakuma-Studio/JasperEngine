@@ -9,12 +9,20 @@ command. The bake tools join this file with M2.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+
+import harness
 from harness import Editor
 
 CI = True
 EDITOR = {"create": True}
 
-LIGHTING_TOOLS = ("apply_light_preset", "get_lighting_info")
+STATE: dict = {}
+LIGHTING_TOOLS = ("bake_lighting", "apply_light_preset", "get_lighting_info")
 
 
 async def step_ids(ed: Editor) -> list:
@@ -43,6 +51,7 @@ async def test_group_hidden_until_enabled(ed: Editor):
 
 
 async def test_presets_list_create_apply(ed: Editor):
+    STATE["main"] = (await ed.call("get_scene_tree"))["scene_id"]
     listing = await ed.call("apply_light_preset")
     ids = [p["id"] for p in listing["presets"]]
     ed.check_eq(ids, ["candle", "fire", "flicker", "random", "strobe", "pulse", "pulsar", "generator", "lightning",
@@ -131,17 +140,127 @@ async def test_sample_effect_and_flash_rate(ed: Editor):
     listed = await ed.call("get_lighting_info")
     names = [item["entity"]["name"] for item in listed["lights"]]
     ed.check("Wick" in names and "Plain" not in names, f"by default the lights with an effect, a pattern or Mixed: {names}")
-    ed.check(not [f for f in listed["findings"] if f["entity"]["id"] == candle], "a candle is no strobe")
+    ed.check(not [f for f in listed["findings"] if (f["entity"] or {}).get("id") == candle], "a candle is no strobe")
 
     await ed.call("set_properties", entity=candle, values={"light": {"effect": "strobe"}})
     flashing = await ed.call("get_lighting_info", lights=[candle])
-    findings = [f for f in flashing["findings"] if f["code"] == "effect_flash_rate"]
+    findings = [f for f in flashing["findings"] if f["code"] == "effect_flash_rate" and (f["entity"] or {}).get("id") == candle]
     ed.check_eq(len(findings), 1, f"a 30 Hz strobe flashes 15 times a second: {flashing['findings']}")
     finding = findings[0]
     ed.check_eq(finding["severity"], "info")
     ed.check_eq(finding["entity"]["id"], candle)
     ed.check(finding["details"]["flashes_per_second"] > 3, f"{finding}")
-    ed.check("set_properties" in finding["fix"] and "effectRate" in finding["fix"], f"the fix names the call: {finding['fix']}")
+    ed.check_eq(finding["fix"]["tool"], "set_properties", f"the fix names the call: {finding['fix']}")
+    ed.check("effectRate" in json.dumps(finding["fix"]["arguments"]), f"and the field: {finding['fix']}")
     await ed.call("set_properties", entity=candle, values={"light": {"effectMinimum": 0.5}})
     calm = await ed.call("get_lighting_info", lights=[candle])
-    ed.check(not calm["findings"], f"never below half brightness: no finding: {calm['findings']}")
+    ed.check(not [f for f in calm["findings"] if (f["entity"] or {}).get("id") == candle],
+             f"never below half brightness: no finding: {calm['findings']}")
+
+
+# ------------------------------------------------------------------ the bake (M2): a 4-wall room at 8 texels a metre
+
+ROOM: dict = {}
+
+
+async def room(ed: Editor) -> dict:
+    """a floor, four walls and a Mixed point light in a scene of their own; nothing contributes yet"""
+    if ROOM:
+        return ROOM
+    scene = (await ed.call("create_scene", name="Room", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    meshes = [(await ed.call("create_entity", scene=scene, type="plane", name="Floor"))["entity_id"]]
+    for name, position, scale in (("North", [0, 1.5, -5], [10, 3, 0.2]), ("South", [0, 1.5, 5], [10, 3, 0.2]),
+                                  ("East", [5, 1.5, 0], [0.2, 3, 10]), ("West", [-5, 1.5, 0], [0.2, 3, 10])):
+        made = await ed.call("create_entity", scene=scene, type="cube", name=f"{name} Wall", position=position, scale=scale)
+        meshes.append(made["entity_id"])
+    lamp = (await ed.call("create_entity", scene=scene, type="point_light", name="Lamp", position=[0, 2, 0]))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=lamp, values={"light": {"bakeMode": "mixed", "range": 8}})
+    await ed.call("set_scene_camera", scene=scene, position=[0, 9, 12], target=[0, 0, 0])
+    ROOM.update(scene=scene, meshes=meshes, lamp=lamp)
+    return ROOM
+
+
+async def lamp_info(ed: Editor, r: dict) -> tuple[dict, list]:
+    info = await ed.call("get_lighting_info", scene=r["scene"], lights=[r["lamp"]])
+    return info["lights"][0], [f for f in info["findings"] if (f["entity"] or {}).get("id") == r["lamp"]]
+
+
+async def scene_findings(ed: Editor, r: dict) -> list:
+    shot = await ed.call("screenshot", scene=r["scene"], view="scene", max_width=320)
+    return [f["kind"] for f in shot["findings"]]
+
+
+async def test_bake_refused_without_contributors_then_baked(ed: Editor):
+    r = await room(ed)
+    error = await ed.check_error("bake_lighting", scene=r["scene"], contains="contributeBakedLighting")
+    ed.check("set_properties" in error, f"the refusal names the call that fixes it: {error}")
+    await ed.call("set_properties", scene=r["scene"], entities=r["meshes"], values={"mesh": {"contributeBakedLighting": True}})
+    before = await step_ids(ed)
+    baked = await ed.call("bake_lighting", scene=r["scene"], settings={"texels_per_meter": 8}, timeout_seconds=300)
+    await check_one_step(ed, before, "the settings")
+    ed.check_eq(baked["status"], "succeeded")
+    ed.check_eq(baked["ran"], "full", f"a first bake is full: {baked}")
+    ed.check_eq(baked["lights"]["baked"], 1, f"the lamp is baked: {baked}")
+    ed.check(baked["texels"] > 0 and baked["pages"] >= 1 and baked["disk_bytes"] > 0, f"a report: {baked}")
+    for key in ("memory", "channels", "phase_seconds", "rays", "findings", "file"):
+        ed.check_in(key, baked, "the report")
+    ed.check("baked_shadow_mask" in baked.get("next", "") and "get_lighting_info" in baked["next"], f"next: {baked.get('next')}")
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    ed.check(info["scene"]["baked"], f"the scene block: {info['scene']}")
+    ed.check_eq(info["scene"]["settings"]["texels_per_meter"], 8)
+    lamp, findings = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "baked")
+    ed.check(lamp["texels"] > 0 and lamp["receivers"] > 0 and lamp["channel"] is not None, f"what the bake gave it: {lamp}")
+    ed.check(not findings, f"no finding on a baked lamp: {findings}")
+
+
+async def test_stale_after_move_not_after_colour(ed: Editor):
+    r = await room(ed)
+    lamp, _ = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "baked", "baked by the previous test")
+    ed.check("baked_lighting_stale" not in await scene_findings(ed, r), "a baked lamp in view: no frame finding")
+
+    coloured = await ed.call("set_properties", scene=r["scene"], entity=r["lamp"], values={"light": {"color": [1, 0.5, 0.2]}})
+    ed.check("next" not in coloured, f"a colour needs no bake: {coloured}")
+    lamp, findings = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "baked", "still baked after a colour change")
+
+    moved = await ed.call("set_properties", scene=r["scene"], entity=r["lamp"], values={"transform": {"position": [1, 2, 0]}})
+    ed.check("bake_lighting" in moved.get("next", "") and "light_moved" in moved["next"], f"set_properties' next: {moved}")
+    lamp, findings = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "stale")
+    ed.check_in("light_moved", lamp["stale_reasons"])
+    stale = [f for f in findings if f["code"] == "bake_stale"]
+    ed.check(stale and "light_moved" in stale[0]["details"]["reasons"], f"bake_stale with light_moved: {findings}")
+    ed.check_eq(stale[0]["fix"]["tool"], "bake_lighting")
+    ed.check("baked_lighting_stale" in await scene_findings(ed, r), "a stale lamp in view: the frame finding")
+
+    dirty = await ed.call("bake_lighting", scene=r["scene"], mode="dirty", timeout_seconds=300)
+    ed.check_eq(dirty["ran"], "dirty", f"only the lamp moved: a dirty bake: {dirty}")
+    lamp, _ = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "baked")
+    ed.check("baked_lighting_stale" not in await scene_findings(ed, r), "baked again: no frame finding")
+
+
+async def test_cli_bake_wait_job(ed: Editor):
+    """R78: the same report from the shell, in a one-shot headless editor on a copy of the project: its start
+    scene, where the presets' Mixed Lamp shines on the Floor"""
+    main = STATE["main"]
+    await ed.call("set_properties", scene=main, entity="Floor", values={"mesh": {"contributeBakedLighting": True}})
+    await ed.call("save_scene", scene=main)
+    copy = ed.scratch.root / "cli-copy"
+    shutil.copytree(ed.project, copy, ignore=shutil.ignore_patterns("*.lock", "lock", "build"))
+    env = {k: v for k, v in os.environ.items() if k not in ("JASPER_MCP_URL", "JASPER_MCP_TOKEN", "DISPLAY")}
+    env["HOME"] = str(ed.scratch.home)
+
+    def cli() -> subprocess.CompletedProcess:
+        return subprocess.run(harness.editor_command() + ["call", "--project", str(copy), "--json", "--wait-job", "bake_lighting",
+                                                          json.dumps({"mode": "full", "quality": "preview"})],
+                              env=env, cwd=str(ed.scratch.root), capture_output=True, text=True, timeout=600)
+
+    with ed.busy():
+        p = await asyncio.to_thread(cli)
+    ed.check_eq(p.returncode, 0, f"{p.stdout[-800:]} {p.stderr[-800:]}")
+    text = p.stdout
+    ed.check('"ran": "full"' in text.replace('":"', '": "') and '"texels"' in text, f"the report: {text[-800:]}")

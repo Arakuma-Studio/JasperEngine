@@ -14,8 +14,6 @@ namespace {
 
     // 4 samples a step at the fastest stepped rate (120 Hz), 9 a cycle of a fluorescent tube's 50 Hz
     constexpr double LIGHT_EFFECT_SAMPLES_PER_SECOND = 480.0;
-    // the span the flash rate is counted over
-    constexpr double LIGHT_FLASH_SECONDS = 2.0;
     // smaller moves of the multiplier are not a change of direction
     constexpr float LIGHT_EFFECT_EPSILON = 1e-4f;
 
@@ -61,23 +59,4 @@ editor::LightEffectSample editor::sampleLightEffect(const LightComponent& light,
     sample.mean = (float)(sum / (double)count);
     sample.changesPerSecond = (float)(turns / seconds);
     return sample;
-}
-
-float editor::lightFlashesPerSecond(const LightComponent& light, Entity entity){
-    if (light.effect != LightEffect::STROBE && light.effect != LightEffect::FLICKER)
-        return 0.0f;
-    const LightEffectParams params = LightEffects::paramsOf(light);
-    const uint32_t seed = LightEffects::resolveSeed(light.effectSeed, entity);
-    const size_t count = lightEffectSampleCount(LIGHT_FLASH_SECONDS);
-    int flashes = 0;
-    bool dark = false;
-    for (size_t i = 0; i < count; i++){
-        const double time = std::min(LIGHT_FLASH_SECONDS, (double)i / LIGHT_EFFECT_SAMPLES_PER_SECOND);
-        const bool below = LightEffects::evaluate(light.effect, params, seed, time) < 0.5f;
-        // a flash is each fall below half brightness; a light dark from the start has not flashed
-        if (below && !dark && i > 0)
-            flashes++;
-        dark = below;
-    }
-    return (float)(flashes / LIGHT_FLASH_SECONDS);
 }
