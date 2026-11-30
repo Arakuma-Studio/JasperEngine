@@ -280,6 +280,11 @@ bool Engine::compositeExpected = false;
 //-----JasperEngine user events-----
 FunctionSubscribe<void()> Engine::onViewLoaded;
 FunctionSubscribe<void()> Engine::onViewChanged;
+namespace { uint64_t engineViewChangeCount = 0; }
+
+uint64_t Engine::getViewChangeCount(){
+    return engineViewChangeCount;
+}
 FunctionSubscribe<void()> Engine::onViewDestroyed;
 FunctionSubscribe<void()> Engine::onDraw;
 FunctionSubscribe<void()> Engine::onUpdate;
@@ -2121,6 +2126,7 @@ void Engine::refreshCanvas(bool notify){
         return;
 
     inCanvasRefresh = true;
+    engineViewChangeCount++;
     onViewChanged.call();
     systemOrientationChanged();
     if (!paused) Screen::dispatchSafeAreaEvent();
@@ -2458,6 +2464,7 @@ void Engine::systemViewChanged(){
     // the canvas mapping changed: Screen.safeArea follows (its event after the two below)
     Screen::updateSafeArea();
 
+    engineViewChangeCount++;
     onViewChanged.call();
 
     // a resize can be a rotation: onOrientationChanged comes after onCanvasChanged
@@ -3035,6 +3042,9 @@ void Engine::runFrame(bool draw){
                     transitionDrawn = true;
                 }
             }
+            // #571: the documents of scenes in Screen Space - Overlay (Above Layers), over every scene
+            for (Scene* drawn : scenes)
+                drawn->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
             if (transition && !transitionDrawn)
                 pixelart::ScreenTransition::draw(framebuffer);
 
@@ -3166,6 +3176,11 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
         layer.scene->getSystem<RenderSystem>()->drawView(viewId, desc);
 
         baseLayer = false;
+    }
+    // #571: the documents of layers in Screen Space - Overlay (Above Layers), over every layer of the view
+    for (const ViewLayer& layer : layers){
+        if (layer.scene)
+            layer.scene->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
     }
 
     // the screen transition over a view that previews the game (the editor's Game view in edit mode)
@@ -3748,23 +3763,42 @@ namespace {
         return out;
     }
 
-    // the documents of the scenes that take document events, top layer first
+    // the scenes in the order their screen documents are drawn, top first (#571): the debug overlay's, then the scenes in
+    // Screen Space - Overlay (Above Layers), drawn after every scene, then the others; each group top layer first
+    std::vector<Scene*> documentScenesTopFirst(const std::vector<Scene*>& scenes){
+        std::vector<Scene*> ordered;
+        ordered.reserve(scenes.size());
+        const auto groupOf = [](Scene* scene){
+            if (scene == DebugOverlay::getScene())
+                return 0;
+            return scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS ? 1 : 2;
+        };
+        for (int group = 0; group < 3; group++){
+            for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+                if (groupOf(*it) == group)
+                    ordered.push_back(*it);
+            }
+        }
+        return ordered;
+    }
+
+    // the documents of the scenes that take document events, top first
     std::vector<UIDocumentSystem*> documentSystemsTopFirst(const std::vector<Scene*>& scenes){
         std::vector<UIDocumentSystem*> systems;
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if (canSendDocumentEvents(*it))
-                systems.push_back((*it)->getSystem<UIDocumentSystem>().get());
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (canSendDocumentEvents(scene))
+                systems.push_back(scene->getSystem<UIDocumentSystem>().get());
         }
         return systems;
     }
 
-    // offers an event to the documents, top layer first; the scene whose document consumed it, or null
+    // offers an event to the documents, top first; the scene whose document consumed it, or null
     Scene* dispatchToDocuments(const std::vector<Scene*>& scenes, const std::function<bool(UIDocumentSystem*)>& event){
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if (!canSendDocumentEvents(*it))
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (!canSendDocumentEvents(scene))
                 continue;
-            if (event((*it)->getSystem<UIDocumentSystem>().get()))
-                return *it;
+            if (event(scene->getSystem<UIDocumentSystem>().get()))
+                return scene;
         }
         return nullptr;
     }
@@ -3775,10 +3809,10 @@ namespace {
     bool dispatchReleaseToDocuments(const std::vector<Scene*>& scenes, int pointer, int button, bool touch,
                                     const std::function<bool(UIDocumentSystem*)>& event){
         bool consumed = false;
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if ((*it)->getEnableUIEvents() == UIEventState::DISABLED)
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (scene->getEnableUIEvents() == UIEventState::DISABLED)
                 continue;
-            UIDocumentSystem* documents = (*it)->getSystem<UIDocumentSystem>().get();
+            UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
             if (consumed && !documents->hasPointerCapture(pointer, button, touch))
                 continue;
             if (event(documents))
@@ -4986,13 +5020,14 @@ bool Engine::systemBack(BackSource source){
     const std::vector<Scene*> scenes = (source == BackSource::Gamepad) ? getScenesSnapshot() : getInputScenes(true);
     BackRoute route = BackRoute::Unconsumed;
     // 0. an open select or modal dialog where the key goes closes as today: not a Back
-    for (auto it = scenes.rbegin(); it != scenes.rend() && route == BackRoute::Unconsumed; ++it){
+    const std::vector<Scene*> documentScenes = documentScenesTopFirst(scenes);
+    for (auto it = documentScenes.begin(); it != documentScenes.end() && route == BackRoute::Unconsumed; ++it){
         if (canSendDocumentEvents(*it) && (*it)->getSystem<UIDocumentSystem>()->hasBackOverlay())
             route = BackRoute::Key;
     }
-    // 1. the top menu document: the first scene with one, top layer first
+    // 1. the top menu document: the first scene with one, top first (as drawn)
     if (route == BackRoute::Unconsumed){
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+        for (auto it = documentScenes.begin(); it != documentScenes.end(); ++it){
             UIDocumentSystem* documents = (*it)->getSystem<UIDocumentSystem>().get();
             if (!canSendDocumentEvents(*it) || !documents->hasMenuDocument())
                 continue;

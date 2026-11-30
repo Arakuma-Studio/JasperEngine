@@ -6,6 +6,7 @@
 #include "HtmlUI.h"
 
 #include "HtmlUIContext.h"
+#include "HtmlUIDependencies.h"
 #include "HtmlUIImageCache.h"
 #include "RmlFile.h"
 #include "RmlFontEngine.h"
@@ -199,6 +200,22 @@ bool HtmlUI::loadFontFace(const std::string& path, bool fallback, const std::str
 
     const Rml::Style::FontStyle style = italic ? Rml::Style::FontStyle::Italic : Rml::Style::FontStyle::Normal;
     return getFontEngine().LoadFontFace(path, 0, family, style, fontWeight, fallback);
+}
+
+size_t HtmlUI::releaseImage(const std::string& path){
+    const std::string file = normalizeHtmlUIPath(path.substr(0, path.find_first_of("?#")));
+    // the cached images go first, so the textures released below are destroyed, not kept in the cache's LRU
+    HtmlUIImageCache::get().invalidate(file);
+    if (!isInitialized())
+        return 0;
+    // RmlUi knows a texture by the source it was asked for, as written: the path of an .rml document's image, an asset://
+    // URL from the compat layer, either with a query (the sampling filter of image-rendering, an SVG scale) or a region
+    size_t released = 0;
+    for (const Rml::String& source : Rml::GetTextureSourceList()){
+        if (normalizeHtmlUIPath(source.substr(0, source.find_first_of("?#"))) == file && Rml::ReleaseTexture(source))
+            released++;
+    }
+    return released;
 }
 
 RmlSystem& HtmlUI::getSystemInterface(){

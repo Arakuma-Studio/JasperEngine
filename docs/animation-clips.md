@@ -173,8 +173,9 @@ The window remembers the label column width and the Dopesheet/Curves choice in t
     such a name;
   - **Wrap**: Default (the clip's own, for example "Default (Loop)"), Once, Loop, Ping Pong or Clamp
     Forever. Use it to loop a model clip, which itself plays once.
-- **Play Automatically**, **Speed** (multiplies every state; negative plays backwards) and **Default
-  Fade** (0.25 s: the crossfade time when none is given, between the 0.15 s of entity Animations and
+- **Play Automatically** (the Default Clip plays when the game starts, unless a script played or
+  stopped a state on its layer first; what a script starts on other layers plays with it), **Speed**
+  (multiplies every state; negative plays backwards) and **Default Fade** (0.25 s: the crossfade time when none is given, between the 0.15 s of entity Animations and
   Unity's 0.3 s). The header checkbox disables the player: time stops and nothing is written.
 - **Bindings**: `Bindings (all bound)`, or `Bindings ⚠ N problems` in yellow, in which case the
   foldout opens by itself. Each clip reports `n/m bound`. Missing paths show a "did you mean"
@@ -705,7 +706,8 @@ disabled, all one undo step.
 
 A disabled Animation Player beside an Animator **hands over** to it, so scripts written for a
 player keep working on the Animator: `play`, `crossFade`, `stop`, `isPlaying`, `setFloat` /
-`setInteger` / `setBool` / `setTrigger` / `resetTrigger`, `getCurrentStateName([layer])`,
+`setInteger` / `setBool` / `setTrigger` / `resetTrigger` (with the getters: `getBool` is true while a
+trigger waits for a transition), `getCurrentStateName([layer])`,
 `getCurrentStateInfo([layer])` / `getNextStateInfo([layer])` (a `ControllerStateInfo`: `isValid`,
 `name`, `fullName`, `normalizedTime`, `length`, `speed`, `loop`), `isInTransition`,
 `playInLayer(name, layer[, normalizedTime])`, `crossFadeInLayer(name, seconds, layer)`,
@@ -1029,8 +1031,9 @@ Offset members are written only when set.
 For the Animator's features (sub-state machines, 2D and direct blend trees, IK, root motion,
 clip overrides) see `docs/animator.md`. Not in this version: synced layers, IK in masks, importing
 Unity `.controller` / `.mask` files (they are refused with a message), reading Unity muscle `.anim`
-clips (re-export them as glTF and retarget), root motion from humanoid clips, root motion and
-animating layer weights from clips (use Lua). Property tracks do not animate strings, textures,
+clips (re-export them as glTF and retarget), root motion of humanoid clips on the Animation Player
+(the Animator applies it, see `docs/animator.md`), root motion and animating layer weights from
+clips (use Lua). Property tracks do not animate strings, textures,
 fonts or meshes (only sprite frames swap), C++ script fields, properties that rebuild GPU state when
 they change (shader, blend mode, cast shadows, font size, shadow map size), physics body values
 other than Enabled, or the Animation Player's own Enabled. Also: importing Unity curves, tangent

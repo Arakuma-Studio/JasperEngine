@@ -1243,7 +1243,8 @@ void checkScriptTool(const CallPtr& call) {
         data["properties"] = props;
         Json warnings = luaLifecycleWarnings(code, check.properties);
         for (const ProjectChecks::Finding& warning : check.warnings) {
-            warnings.push_back({{"line", warning.line}, {"message", warning.message + " (use " + warning.suggestion + ")."}});
+            const std::string fix = warning.suggestion.empty() ? std::string() : " (use " + warning.suggestion + ")";
+            warnings.push_back({{"line", warning.line}, {"message", warning.message + fix}});
         }
         std::string warningText;
         if (!warnings.empty()) {

@@ -15,7 +15,6 @@
 
 #include "encoder/basisu_comp.h"
 #include "encoder/basisu_enc.h"
-#include "encoder/basisu_gpu_texture.h"
 #include "encoder/basisu_uastc_enc.h"
 #include "transcoder/basisu_transcoder.h"
 
@@ -383,42 +382,6 @@ bool editor::transcodeBasisLevels(const std::vector<uint8_t>& file, GpuTextureFo
                 out = std::move(reduced);
             }
             levels[level].insert(levels[level].end(), out.begin(), out.end());
-        }
-    }
-    return true;
-}
-
-bool editor::decodeEtcLevel(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size, std::vector<uint8_t>& out){
-    basisu::texture_format blockFormat;
-    int channels = 4;
-    switch (format){
-        case GpuTextureFormat::ETC2_RGB8: blockFormat = basisu::texture_format::cETC1; break;
-        case GpuTextureFormat::ETC2_RGBA8: blockFormat = basisu::texture_format::cETC2_RGBA; break;
-        case GpuTextureFormat::EAC_R11: blockFormat = basisu::texture_format::cETC2_R11_EAC; channels = 1; break;
-        case GpuTextureFormat::EAC_RG11: blockFormat = basisu::texture_format::cETC2_RG11_EAC; channels = 2; break;
-        default: return false;
-    }
-    const size_t blockBytes = gpuFormatInfo(format).bytesPerBlock;
-    const int blocksX = (width + 3) / 4, blocksY = (height + 3) / 4;
-    if (size < (size_t)blocksX * blocksY * blockBytes)
-        return false;
-    out.assign((size_t)width * (size_t)height * channels, 0);
-    for (int by = 0; by < blocksY; by++){
-        for (int bx = 0; bx < blocksX; bx++){
-            basisu::color_rgba pixels[16];
-            if (!basisu::unpack_block(blockFormat, data + ((size_t)by * blocksX + bx) * blockBytes, pixels, false))
-                return false;
-            for (int y = 0; y < 4; y++){
-                for (int x = 0; x < 4; x++){
-                    const int px = bx * 4 + x, py = by * 4 + y;
-                    if (px >= width || py >= height)
-                        continue;
-                    const basisu::color_rgba& c = pixels[y * 4 + x];
-                    uint8_t* o = &out[((size_t)py * width + px) * channels];
-                    for (int k = 0; k < channels; k++)
-                        o[k] = c[k];
-                }
-            }
         }
     }
     return true;

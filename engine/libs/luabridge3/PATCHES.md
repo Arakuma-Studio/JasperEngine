@@ -115,3 +115,43 @@ Two values were read as an object and crashed the process (found by S95 WP-1):
 - Test: `LuaBridgeSelf.*` (`engine/tests/core/script/LuaBridgeSelfTest.cpp`; each test crashed the
   process on the header before this change), `LuaOverloadDispatch.CallsMatchStockLuaBridge`.
 
+
+## 7. Non-finite floats cross (#54)
+
+`is_floating_point_representable_by` range-tested every value, and NaN and the infinities fail a
+range test: a `float` holding one could not be pushed ("The native floating point can't fit inside a
+lua number") nor read back from Lua. They are values of every floating point type, so they pass now;
+a finite value outside the target type (a `1e300` for a `float`) still fails.
+
+- Deliberate change of the dispatch fixture (`engine/tests/core/fixtures/luabridge/overload-dispatch.txt`):
+  its 30 calls given `inf` or `nan` now reach the `float` overload (or decode as a float) where stock
+  raised, and in 16 `pickL(inf|nan, ...)` calls Clang's order (arguments decoded first to last) now
+  fails at argument 3 instead of argument 1, as GCC's order did already (the `[clang]` lines).
+- Test: `LuaBridgePatches.NonFiniteFloatsCrossBothWays` (`engine/tests/core/script/LuaBridgePatchesTest.cpp`),
+  `LuaOverloadDispatch.CallsMatchStockLuaBridge`.
+
+## 8. A member view holds its object (#419)
+
+A class-typed member read through a reference (a data member through `property_getter`, a member
+function returning `T&` through `invoke_member_function` / `invoke_const_member_function`) is pushed
+as a view (a `UserdataPtr`) into the object, not a copy. Nothing kept the object alive: once it was
+collected (`local p = hit.point; hit = nil`), the view read freed memory. `anchor_member_view` sets
+the object (argument 1) as the view's user value, so the object lives as long as its views. Writes
+through a view still reach the object. Lua 5.4 (`lua_setiuservalue`; a full userdata of
+`lua_newuserdata` has one user value, unused by LuaBridge).
+
+- Test: `LuaBridgePatches.MemberViewKeepsItsObjectAlive`.
+
+## 9. A class may refuse the object of a member call (#417, #599)
+
+The application declares `bool luabridgeRefuseSelf(lua_State*, const C*)` beside a class `C`. It is
+found by argument-dependent lookup for `C` and every class derived from it; for any other class the
+default overload in `detail` is chosen and `has_self_check_v` is false, so nothing is checked.
+`Userdata::getSelf` (member functions, const ones, C-function members, property getters and setters)
+and `check_proxy_self` (functions and functors bound as members, a pointer or a reference object)
+call it with the object before any argument is decoded: when it pushes a message and returns true,
+that message is raised as a Lua error (`raise_pushed_error`). The engine refuses a GameObject handle
+whose scene was deleted or whose GameObject was destroyed (`engine/core/object/EntityHandle.h`).
+
+- Test: `LuaBridgePatches.RefusedObjectRaisesBeforeTheCall`; the engine's use:
+  `EntityHandle.*` (`engine/tests/core/object/EntityHandleTest.cpp`).

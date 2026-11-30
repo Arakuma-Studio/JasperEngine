@@ -7,7 +7,10 @@ without a build; the build is published whole (the readers never see a partial e
 build fails the run's later requests without a rebuild and is retried in the next run; another key
 is another entry; the size limit evicts the least recently used entry that no run holds, never one
 a live run holds; a dead build's staging directory is cleaned up; the run's players directory
-links to the entry; the local cache (no shared one) still builds and reuses as before.
+links to the entry; the local cache (no shared one) still builds and reuses as before. A release's
+runtimes (JASPER_MCP_RELEASE_PLAYERS): one it brought, of this editor's version, is installed by the
+editor and used without a build, also when the run had to wait for it; one it does not fetch builds at
+once without a wait; one of another editor version, or one that did not come, builds.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +54,18 @@ FAKE_BUILD = textwrap.dedent("""\
     fi
     head -c "${FAKE_BUILD_BYTES:-1048576}" /dev/urandom > "$out/linux-x64-$backend-$flavour/jasperengine-player"
     echo '{"id": "linux-x64-'$backend-$flavour'"}' > "$out/linux-x64-$backend-$flavour/player-info.json"
+""")
+
+# `players list --json` and `players install <archive> --players-dir <dir>` (unpacked into <dir>/<its id>)
+FAKE_EDITOR = textwrap.dedent("""\
+    #!/bin/sh
+    case "$1 $2" in
+    "players list") echo '{"editor_version": "selftest"}' ;;
+    "players install") exec python3 -I -c 'import json, sys, zipfile
+    z = zipfile.ZipFile(sys.argv[1]); i = json.loads(z.read("player-info.json"))
+    z.extractall(sys.argv[2] + "/" + i["id"]); print("installed " + i["id"])' "$3" "$5" ;;
+    *) exit 3 ;;
+    esac
 """)
 
 DRIVER = textwrap.dedent("""\
@@ -83,7 +99,7 @@ def main() -> int:
         script.write_text(FAKE_BUILD)
         script.chmod(0o755)
         editor = root / "fake_editor.sh"
-        editor.write_text('#!/bin/sh\necho \'{"editor_version": "selftest"}\'\n')
+        editor.write_text(FAKE_EDITOR)
         editor.chmod(0o755)
         driver = root / "driver.py"
         driver.write_text(DRIVER)
@@ -204,6 +220,56 @@ def main() -> int:
         local_players = root / "local" / "linux-x64-glcore-release" / "players"
         ok(runtime_of(out_h).startswith("RUNTIME") and runtime_of(out_i).startswith("RUNTIME") and builds() == n + 1
            and local_players.is_dir() and not local_players.is_symlink(), "the local cache builds once and reuses")
+        # a release's runtimes (tools/ci/nightly-mcp-players.sh's pending and status.json)
+        def release(name: str, archives: dict[str, str], pending: list[str] | None = None, why: str = "") -> Path:
+            directory = root / name
+            (directory / "archives").mkdir(parents=True)
+            listed = {}
+            for rid, version in archives.items():
+                with zipfile.ZipFile(directory / "archives" / f"{rid}.zip", "w") as z:
+                    z.writestr("player-info.json", json.dumps({"id": rid, "engineVersion": version}))
+                    z.writestr("jasperengine-player", "released")
+                listed[rid] = f"archives/{rid}.zip"
+            if pending is not None:
+                (directory / "pending").write_text("\n".join(pending) + "\n")
+            else:
+                (directory / "status.json").write_text(json.dumps({"version": "nightly-1", "from": "published",
+                                                                  "archives": listed, "why": why}))
+            return directory
+
+        rel_env = {**local_env, "JASPER_MCP_BUILD_CACHE": str(root / "rel-cache"), "JASPER_MCP_SESSION": "run7"}
+        n = builds()
+        brought = release("release1", {"linux-x64-glcore-release": "selftest"}, why="")
+        j = start(JASPER_MCP_RELEASE_PLAYERS=str(brought), **rel_env)
+        out_j = j.communicate()[0]
+        rel_players = root / "rel-cache" / "linux-x64-glcore-release" / "players"
+        ok(runtime_of(out_j).startswith("RUNTIME") and builds() == n and "the release's runtime" in out_j
+           and (rel_players / "linux-x64-glcore-release" / "jasperengine-player").read_text() == "released"
+           and rel_players.is_symlink() and Path(os.readlink(rel_players)) == brought / "installed" / "linux-x64-glcore-release",
+           f"the release's runtime is installed by the editor and used, no build: {out_j[-400:]}")
+        k = start(flavour="development", JASPER_MCP_RELEASE_PLAYERS=str(brought), **rel_env)
+        out_k = k.communicate()[0]
+        ok(runtime_of(out_k).startswith("RUNTIME") and builds() == n + 1 and "not from the release" in out_k,
+           f"a runtime the release did not bring is built: {out_k[-400:]}")
+        other = release("release2", {"linux-x64-glcore-release": "nightly-0"})
+        m = start(JASPER_MCP_RELEASE_PLAYERS=str(other), **{**rel_env, "JASPER_MCP_BUILD_CACHE": str(root / "rel-cache2")})
+        out_m = m.communicate()[0]
+        ok(runtime_of(out_m).startswith("RUNTIME") and builds() == n + 2 and "for editor nightly-0, this is selftest" in out_m,
+           f"a release's runtime of another editor version is not used: {out_m[-400:]}")
+        # on its way: a runtime it fetches is waited for, one it does not builds at once
+        coming = release("release3", {"linux-x64-glcore-release": "selftest"}, pending=["linux-x64-glcore-release"])
+        cache3 = {**rel_env, "JASPER_MCP_BUILD_CACHE": str(root / "rel-cache3")}
+        q = start(flavour="development", JASPER_MCP_RELEASE_PLAYERS=str(coming), **cache3)
+        out_q = q.communicate(timeout=60)[0]
+        ok(runtime_of(out_q).startswith("RUNTIME") and builds() == n + 3 and "waiting" not in out_q,
+           f"a runtime the release does not fetch builds without waiting for it: {out_q[-400:]}")
+        w = start(JASPER_MCP_RELEASE_PLAYERS=str(coming), **cache3)
+        waited = until(w, "waiting for the release's archive")
+        (coming / "status.json").write_text(json.dumps({"version": "nightly-1", "from": "run 1", "why": "",
+                                                         "archives": {"linux-x64-glcore-release": "archives/linux-x64-glcore-release.zip"}}))
+        out_w = waited + w.communicate(timeout=60)[0]
+        ok(runtime_of(out_w).startswith("RUNTIME") and builds() == n + 3 and "the release's runtime" in out_w,
+           f"a runtime on its way is waited for and used: {out_w[-400:]}")
         print(f"build cache selftest: {checks} checks passed")
         return 0
     finally:
