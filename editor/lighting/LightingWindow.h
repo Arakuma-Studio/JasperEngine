@@ -7,8 +7,8 @@
 // Generate Lighting (a dirty final bake) with Bake Preview, Bake Everything and Clear Baked Data, the
 // running bake's phase, progress and Cancel; the scene's bake Settings (undo steps); the Status of its
 // bake; the Findings of R52 with their one-step Fix; and Preview Effects (editor-only, not saved).
-// Also the bake's other human surfaces that read the same job (R70, R72): the light badges of the
-// Scene view and the Hierarchy, and the status bar's segment. The buttons' logic is in
+// Also the bake's other human surfaces that read the same job (R70): the light badges of the Scene
+// view and the Hierarchy (a running bake's status bar line is App's, beside the MCP jobs). The buttons' logic is in
 // LightingActions.h.
 
 #include "ecs/Entity.h"
@@ -41,9 +41,6 @@ namespace jasperengine::editor {
         void setOpen(bool open);
         bool isOpen() const { return windowOpen; }
 
-        // R72: a running bake in the status bar, like a job: its phase, progress, the time left from
-        // its estimate, and Cancel. Nothing while no scene bakes
-        static void drawStatusBarSegment(Project* project);
         // R70: the badge of each Mixed light's state (stale, overflow, not baked) and the marks of an
         // effect, a pattern and bounce, over the light icons of a stopped 3D scene. Reads the bake
         // job's staleness (checked at most once a second), nothing else per frame

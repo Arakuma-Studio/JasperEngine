@@ -372,8 +372,6 @@ editor::App::App(){
     inputActionsWindow = new InputActionsWindow(&project);
     navigationWindow = new NavigationWindow(&project);
     lightingWindow = new LightingWindow(&project);
-    // S104 R72: a running light bake shows in the status bar like a job
-    StatusBar::setLightBakeSegment([this]() { LightingWindow::drawStatusBarSegment(&project); });
     voxelEditWindow = new VoxelEditWindow(&project);
     voxelSliceView = new VoxelSliceView(&project);
     playModeChangesWindow = new PlayModeChangesWindow(&project);
@@ -2021,6 +2019,24 @@ void editor::App::showFooter(){
             bar.tooltip = job->title() + " (MCP " + job->id() + ")\nEstimated " + mcp::formatJobDuration(estimate.seconds) + " from the " +
                           (estimate.basis == "history" ? "last runs" : "cost model") + ", " + estimate.confidence + " confidence; " +
                           mcp::formatJobDuration(elapsed) + " elapsed";
+            jobBars.push_back(std::move(bar));
+        }
+        // S104 R72: a light bake the Lighting window or the Inspector started, like a job with an
+        // estimate; one bake_lighting started is an MCP job already, shown above
+        LightBakeEditor& lightBakes = LightBakeEditor::get();
+        bool mcpLightBake = false;
+        for (const mcp::JobPtr& job : mcp::McpServer::get().jobs().list()) {
+            if (!job->finished() && job->kind().find("light") != std::string::npos && job->kind().find("bake") != std::string::npos) mcpLightBake = true;
+        }
+        for (uint32_t bakingScene : mcpLightBake || !lightBakes.isBusy() ? std::vector<uint32_t>() : lightBakes.runningScenes()) {
+            LightBakeProgress bake;
+            if (jobBars.size() == 2 || !lightBakes.progress(bakingScene, bake)) continue;
+            JobBar bar;
+            bar.share = bake.fraction;
+            bar.overlay = bake.title + " \xC2\xB7 " + (bake.remaining >= 0.5 ? mcp::formatJobDuration(bake.remaining) + " left" : std::string("finishing"));
+            bar.tooltip = bake.title + " (" + lightingui::bakePhaseLabel(bake.phase) + ")\nEstimated " + mcp::formatJobDuration(bake.estimate.seconds) +
+                          " from the " + (bake.estimate.basis == "history" ? "last runs" : "cost model") + ", " + bake.estimate.confidence +
+                          " confidence; " + mcp::formatJobDuration(bake.elapsed) + " elapsed\nCancel: Window > Rendering > Lighting";
             jobBars.push_back(std::move(bar));
         }
         const float jobBarWidth = Theme::dpi(300.0f);

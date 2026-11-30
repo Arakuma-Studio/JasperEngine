@@ -13,6 +13,7 @@
 #include "Theme.h"
 #include "component/MeshComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightingActions.h"
 #include "util/FileUtils.h"
@@ -25,8 +26,18 @@
 using namespace jasperengine;
 
 void editor::InspectorWindow::drawLightBakeStatus(SceneProject* sceneProject, Entity entity){
-    // the staleness is the edited scene's: in Play the light may stand anywhere
-    if (sceneProject->playState != ScenePlayState::STOPPED) return;
+    // the staleness is the edited scene's: in Play the light may stand anywhere, and the runtime's
+    // guards (R35) say whether it left its baked place
+    if (sceneProject->playState != ScenePlayState::STOPPED){
+        const BakedLightingRuntime* runtime = sceneProject->scene->findBakedLightingRuntime();
+        if (runtime && runtime->isLightDemoted(entity)){
+            propertyHeader("");
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(Theme::Colors::WarningText, "Drawing as a realtime light: moved from its baked position");
+            ImGui::PopTextWrapPos();
+        }
+        return;
+    }
     LightBakeEditor& bakes = LightBakeEditor::get();
     const LightBakeStaleness* staleness = bakes.staleness(project, sceneProject->id);
     const LightBakeLightStatus* status = staleness ? staleness->find(entity) : nullptr;

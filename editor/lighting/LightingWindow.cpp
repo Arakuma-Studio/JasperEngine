@@ -399,33 +399,6 @@ void LightingWindow::drawFindings(SceneProject& sceneProject) {
     if (fixed) refresh(sceneProject, true);
 }
 
-void LightingWindow::drawStatusBarSegment(Project* project) {
-    if (!project) return;
-    LightBakeEditor& bakes = LightBakeEditor::get();
-    if (!bakes.isBusy()) return;
-    for (SceneProject& sceneProject : project->getScenes()) {
-        LightBakeProgress progress;
-        if (!bakes.progress(sceneProject.id, progress)) continue;
-        ImGui::PushID((int)sceneProject.id);
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("Baking lighting %.0f%% \xC2\xB7 about %s left", progress.fraction * 100.0f, mcp::formatJobDuration(progress.remaining).c_str());
-        if (ImGui::BeginItemTooltip()) {
-            ImGui::Text("%s: %s %.0f%%", sceneProject.name.c_str(), lightingui::bakePhaseLabel(progress.phase), progress.phaseFraction * 100.0f);
-            ImGui::Text("%s elapsed of an estimated %s (%s, %s confidence)", mcp::formatJobDuration(progress.elapsed).c_str(),
-                        mcp::formatJobDuration(progress.estimate.seconds).c_str(), progress.estimate.basis.c_str(),
-                        progress.estimate.confidence.c_str());
-            ImGui::TextDisabled("The scene keeps its previous bake until this one lands.");
-            ImGui::EndTooltip();
-        }
-        ImGui::SameLine();
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
-        if (ImGui::SmallButton("Cancel##light_bake")) bakes.cancel(sceneProject.id);
-        ImGui::PopStyleVar();
-        ImGui::SameLine();
-        ImGui::PopID();
-    }
-}
-
 void LightingWindow::drawSceneBadges(Project* project, SceneProject& sceneProject, const ToScreen& toScreen, ImVec2 canvasMin, ImVec2 canvasSize) {
     Scene* scene = sceneProject.scene;
     if (!scene || sceneProject.sceneType != SceneType::SCENE_3D || sceneProject.playState != ScenePlayState::STOPPED ||

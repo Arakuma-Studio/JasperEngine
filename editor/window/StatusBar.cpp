@@ -23,14 +23,9 @@ using namespace jasperengine::editor;
 std::string StatusBar::transientText;
 double StatusBar::transientUntil = 0.0;
 std::function<void()> StatusBar::versionControlSegment;
-std::function<void()> StatusBar::lightBakeSegment;
 
 void StatusBar::setVersionControlSegment(std::function<void()> draw) {
     versionControlSegment = std::move(draw);
-}
-
-void StatusBar::setLightBakeSegment(std::function<void()> draw) {
-    lightBakeSegment = std::move(draw);
 }
 
 void StatusBar::setTransientMessage(const std::string& text, double seconds) {
@@ -98,7 +93,6 @@ void StatusBar::show() {
             ImGui::PopStyleVar();
             ImGui::SameLine();
         }
-        if (lightBakeSegment) lightBakeSegment();
         // shader and pipeline creation off the render thread (spec S32 R25): "Compiling shaders 3"
         const GpuCreationStats creation = SystemRender::getGpuCreationStats();
         const size_t compiling = creation.pendingShaders + creation.pendingPipelines + creation.pendingWarmDraws;
