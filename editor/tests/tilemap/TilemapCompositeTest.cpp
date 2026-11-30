@@ -8,6 +8,8 @@
 
 #include "tilemap/TilemapComposite.h"
 
+#include "tilemap/TileEntries.h"
+
 #include <gtest/gtest.h>
 
 #include <optional>
@@ -273,6 +275,45 @@ TEST(TilemapComposite, ImagePastThePixelLimitIsTyped) {
     // 819 x 819 cells (4,095 pixels a side) are under the limit and draw
     params.region = CellRect::of(CellCoord{0, 0}, CellCoord{818, 818});
     EXPECT_TRUE(compositeLayer(params, fixture.pixels, out, error)) << error.message;
+}
+
+// S104 R121, R36, R37, R26: a layer's generated or baked entries are drawn as the chunk builder
+// draws them: after the cell's tile, a higher order first (the first rule on top), each moved by its
+// pixel offset with its alpha; a Rule layer's painted cell hides the entries anchored there
+TEST(TilemapComposite, EntriesDrawInReverseRuleOrderWithOffsetsAndAlpha) {
+    TilemapCompositeFixture fixture({"AB"}, 1, 1, 2);
+    TileCells cells;
+    TileEntries entries;
+    TileEntry top, below, lifted;
+    top.value = makeCellValue(1, 0);                 // B, order 0: on top
+    top.order = 0;
+    below.value = makeCellValue(0, 0);               // A, order 1: under it
+    below.order = 1;
+    const TileEntry stack[] = {top, below};
+    entries.replaceAt(CellCoord{0, 0}, stack);
+    lifted.value = makeCellValue(0, 0);              // A, one pixel up, half opaque
+    lifted.offsetY = 1;
+    lifted.alpha = 128;
+    const TileEntry one[] = {lifted};
+    entries.replaceAt(CellCoord{1, 0}, one);
+
+    CompositeParams params = baseParams(cells, fixture, TileGridLayout::Rectangle, 1, 1);
+    params.region = CellRect::of(CellCoord{0, 0}, CellCoord{1, 0});
+    params.entries = &entries;
+    CompositeResult out;
+    PixelProblem error;
+    ASSERT_TRUE(compositeLayer(params, fixture.pixels, out, error)) << error.message;
+    EXPECT_EQ(rowsOf(out.image), (std::vector<std::string>{".A", "B."})) << "B (order 0) over A; the lifted A one pixel up";
+    EXPECT_NEAR((int)out.image.at(1, 0)[3], 128, 1) << "the entry's alpha";
+    EXPECT_EQ(out.image.at(0, 1)[3], 255);
+
+    // a painted cell: under its entries on a baked layer, hiding them on a Rule layer
+    cells.setTile(CellCoord{0, 0}, 0);
+    ASSERT_TRUE(compositeLayer(params, fixture.pixels, out, error));
+    EXPECT_EQ(rowsOf(out.image)[1], "B.") << "baked entries draw over the cell's tile";
+    params.cellsHideEntries = true;
+    ASSERT_TRUE(compositeLayer(params, fixture.pixels, out, error));
+    EXPECT_EQ(rowsOf(out.image)[1], "A.") << "a Rule layer's painted tile hides its generated ones";
 }
 
 }  // namespace TilemapCompositeTest_cpp

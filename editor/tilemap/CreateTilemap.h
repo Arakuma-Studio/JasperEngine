@@ -7,9 +7,17 @@
 // all one undo step. Also the tileset a Grid's first layer starts with (R102), and the choice of one
 // when the project has several.
 //
-// The dialog is built to grow: a new source kind (a .tilerules) is a TilemapSourceKind with its
-// prefill in open() and its step in createTilemap(); a new row of options (the Tile Rules template)
-// is drawn in showCreate() after drawTileSize() and carried in CreateTilemapRequest to createTilemap().
+// The dialog is built to grow: a new source kind is a TilemapSourceKind with its prefill in open() and
+// its step in createTilemap(); a new row of options is drawn in showCreate() after drawTileSize() and
+// carried in CreateTilemapRequest to createTilemap().
+//
+// Tile Rules (S104 R94): for a texture or a tileset the dialog offers a Tile Rules template (None, or a
+// template of TileRuleTemplates.h with its origin tile). With one chosen, Create also writes
+// "<tileset name>.tilerules" beside the tileset (newTileRules' one value "Solid", collision solid, its
+// rule layer's group "Ground" made by the template) and makes the tilemap from it: a Grid, a Values
+// layer, a Rule layer per rule layer and the Values collider (RuleTilemapCreate.h); a dropped .tilerules
+// makes the same from that asset. The Tile Palette then opens on the Values layer with Paint armed and
+// the first colliding value chosen.
 
 #pragma once
 
@@ -25,7 +33,10 @@ namespace jasperengine::editor {
 
 namespace jasperengine::editor::tilemap {
 
-    enum class TilemapSourceKind { Texture, Tileset };
+    enum class TilemapSourceKind { Texture, Tileset, TileRules };
+
+    // the template list of the dialog: "None", then the templates by their names (blob_47, ...)
+    const std::vector<std::string>& ruleTemplateChoices();
 
     struct CreateTilemapRequest {
         TilemapSourceKind kind = TilemapSourceKind::Texture;
@@ -33,6 +44,9 @@ namespace jasperengine::editor::tilemap {
         int tileWidth = 16;              // pixels: the slicing of a texture, the Grid's cell
         int tileHeight = 16;
         Entity parent = NULL_ENTITY;     // the Grid's parent
+        // S104 R94: an index into ruleTemplateChoices() (0: None) and the block's top-left tile id
+        int ruleTemplate = 0;
+        int originTile = 0;
     };
 
     struct CreateTilemapResult {
@@ -40,11 +54,21 @@ namespace jasperengine::editor::tilemap {
         Entity layer = NULL_ENTITY;
         std::string tileset;             // assets-relative
         bool tilesetWritten = false;     // made or re-sliced in the step
+        // S104 R94: a tilemap made from Tile Rules (`layer` is then its Values layer)
+        std::string tileRules;           // assets-relative; empty: a plain tile layer
+        bool tileRulesWritten = false;
+        std::vector<Entity> ruleLayers;
+        bool collider = false;
+        int firstValue = 0;              // the value the brush starts with
     };
 
     // the whole creation as one undo step "Create Tilemap" in the scene's history; false, nothing
     // left behind, and why
     bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapRequest& request, CreateTilemapResult& result, std::string& error);
+
+    // where a template's new .tilerules goes: "<tileset name>.tilerules" beside the tileset, "<name> 2"
+    // and on when taken (assets-relative)
+    std::string newTileRulesPathFor(Project& project, const std::string& tileset);
 
     // ---- the prefilled tile size
     struct TileSizeGuess {
@@ -86,6 +110,8 @@ namespace jasperengine::editor::tilemap {
         int existingWidth = 0, existingHeight = 0;
         std::string sizeFrom;
         std::string error;
+        // a dropped .tilerules: its values and rule layers, shown
+        std::string rulesSummary;
 
         bool choosingOpen = false;
         uint32_t chooseScene = 0;

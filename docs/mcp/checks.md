@@ -96,6 +96,23 @@ format (`check_shader` returns `isError` when a shader fails or a finding is an 
 code 1 here), and `compile_scripts` returns the same diagnostics as `errors`/`warnings`
 (`{file, line, column, message}`).
 
+## Level checks: `check_level`
+
+`check_level` (MCP, group `tilemaps`; docs/specs/S104-level-design.md R123, R128) checks the open
+scene's levels, not files, so it is no option of `check`: it needs the scene loaded in an editor.
+Run it from a shell through `call`, which attaches to the editor that has the project open or starts
+a one-shot headless one on it:
+
+```
+jasperengine-editor call --project <dir> check_level '{"scene": "scenes/Level.scene", "entity": "World"}'
+```
+
+Its rules (`references`, `fields`, `bounds`, `coverage`, `collision`, `seams`, `limits`, and
+`reachable` when named) give PASS, WARN or FAIL findings with a fix each (jasper://docs/tilemaps,
+"Checking a level"). Exit code: **0** PASS or WARN, **1** a FAIL verdict (the result's `cli_exit`) or
+a typed error (`unknown_level`, ...), **2** usage error. The Inspector's **Check Level** button on a Level, a Level World or a Grid runs
+the same code (`editor/tilemap/LevelCheck.{h,cpp}`) and lists the findings in the Console.
+
 ## Stochastic Tiling warnings
 
 With `--shaders` (and no `--files`), and from MCP `check_shader` without a `shader`, the materials

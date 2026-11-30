@@ -1734,6 +1734,10 @@ include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
 include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
 # objects on the grid (S104): the placement block, the place operation and tool, the place op
 include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
+# values and Tile Rules (S104): value brushes, the values overlay, tilemaps from Tile Rules, the values op
+include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
+# level checks (S104): the check library, check_level and the Inspectors' Check Level button
+include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)

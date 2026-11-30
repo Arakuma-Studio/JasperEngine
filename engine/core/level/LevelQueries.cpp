@@ -8,6 +8,7 @@
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/Transform.h"
+#include "subsystem/TransformPropagation.h"
 #include "math/Matrix4.h"
 #include "tilemap/TileGridLayout.h"
 
@@ -302,6 +303,22 @@ Vector3 worldPositionOf(Scene* scene, Entity entity) {
 Matrix4 worldMatrixOf(Scene* scene, Entity entity) {
     const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
     return transform ? transform->modelMatrix : Matrix4();
+}
+
+Vector3 localPositionOf(EntityRegistry* registry, Entity entity) {
+    const Transform* transform = registry ? registry->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->position : Vector3(0.0f, 0.0f, 0.0f);
+}
+
+void setLocalPosition(Scene* scene, Entity entity, const Vector3& position) {
+    Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    if (!transform || transform->position == position) return;
+    transform->position = position;
+    transform->needUpdate = true;
+}
+
+void updateWorldValues(Scene* scene) {
+    if (scene) updateWorldTransforms(*scene);
 }
 
 std::vector<Entity> descendantsOf(Scene* scene, Entity entity) {

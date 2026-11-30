@@ -11,7 +11,9 @@
 #include "tilemap/import/MapImportDialog.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/ObjectPlacementTool.h"
+#include "tilemap/ValueOverlay.h"
 #include "tilemap/LevelFrames.h"
+#include "tilemap/TileRulesSceneLink.h"
 #include "render/gizmo/FieldGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
@@ -805,12 +807,12 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                         }
                     }
                 } else if (sceneProject->sceneType != SceneType::SCENE_3D && insideAssets &&
-                           (Util::isTilesetFile(droppedRelativePath) ||
+                           (Util::isTilesetFile(droppedRelativePath) || Util::isTileRulesFile(droppedRelativePath) ||
                             (isImage && !(selEntity != NULL_ENTITY && (sceneProject->scene->findComponent<MeshComponent>(selEntity) ||
                                                                        sceneProject->scene->findComponent<UIComponent>(selEntity))) &&
                              tilemap::isTileSheet(*project, droppedAssetPath)))) {
-                    // S104 R94: a .tileset, or a tile sheet where no Sprite or UI element takes it as its
-                    // texture, opens Create Tilemap (any other image still makes a Sprite below)
+                    // S104 R94: a .tileset, a .tilerules, or a tile sheet where no Sprite or UI element takes
+                    // it as its texture, opens Create Tilemap (any other image still makes a Sprite below)
                     if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
                         if (ImGui::AcceptDragDropPayload("resource_files")) {
                             tilemap::CreateTilemapDialog::get().open(project, sceneProject->id, droppedAssetPath, NULL_ENTITY);
@@ -3011,6 +3013,10 @@ void editor::SceneWindow::drawGizmosMenu(SceneProject& sceneProject) {
         ImGui::SetItemTooltip("Draw the gizmo hints of every GameObject's script properties (radius, area, points, path, "
                               "loop, link, label, tint) and their error marks, not only the selected ones'");
 
+        // S104 R104: every Values layer's values (the active one's show while a tile tool is up)
+        drawSettingRow(ICON_FA_TABLE_CELLS_LARGE " Show Values", sceneProject.displaySettings.showValues);
+        ImGui::SetItemTooltip("Draw the cells of every Values layer in their value colours over the art");
+
         ImGui::EndTable();
     }
 
@@ -3659,6 +3665,10 @@ void editor::SceneWindow::show() {
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
                     // S104: the frames of placed objects that draw nothing
                     tilemap::drawObjectFrames(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S104 R104: the values over the art
+                    tilemap::drawValueOverlay(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S104 R110: the cells where the Tile Rules window's selected rule added tiles
+                    tilemap::drawSelectedRuleCells(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // S104 R92, R116: the Level frames and thumbnails (editor/tilemap/LevelFrames.h)
                     levelframes::LevelFrames::get().draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // an item over the image again, after the panel's widgets: the drop targets

@@ -6,6 +6,7 @@
 // Focus On, and the Tiles, Terrains, Random and Stamps tabs. It edits TilemapTools, which the
 // Scene-view tools read (TilemapSceneTools.h). Shortcuts are catalog commands (S25, rebindable).
 // S104 R95: the Grid's layers listed beside the tabs (TileLayerList.h), keys 1 to 9 for the first nine.
+// S104 R96: a Values layer shows the Values tab (its table as coloured rows, the eraser first).
 
 #pragma once
 
@@ -29,6 +30,8 @@ namespace jasperengine::editor {
 }
 
 namespace jasperengine::editor::tilemap {
+
+    struct TileLayerContext;
 
     class TilePaletteWindow {
     public:
@@ -76,6 +79,7 @@ namespace jasperengine::editor::tilemap {
         void drawTerrains(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawRandom(const std::shared_ptr<const TilesetRuntime>& tileset);
         void drawStamps(const std::shared_ptr<const TilesetRuntime>& tileset);
+        void drawValues(const TileLayerContext& context);
         // the Tiles tab's selection as the brush's stamp
         void setStampFromSelection(const TilesetRuntime& tileset);
         std::vector<int32_t> selectedTiles(const TilesetRuntime& tileset) const;

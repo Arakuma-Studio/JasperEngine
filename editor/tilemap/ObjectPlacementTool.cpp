@@ -17,7 +17,7 @@
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/SpriteComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "render/SceneRender.h"
 #include "sceneview/SceneViewVisibility.h"
 #include "tilemap/ObjectPlacement.h"
@@ -49,11 +49,10 @@ namespace jasperengine::editor::objectplacementtool {
 
     // a plane point of an Object Layer on the view, through the layer's transform
     bool screenOf(uint32_t sceneId, SceneRender& render, Scene* scene, const op::LayerInfo& info, TilePoint point, ImVec2& out) {
-        const Transform* transform = scene->findComponent<Transform>(info.layer);
-        if (!transform) return false;
+        if (!levels::hasTransform(scene, info.layer)) return false;
         float local[3] = {0.0f, 0.0f, 0.0f};
         tilegrid::planeToLocal(info.spec, point, local);
-        return SceneTools::worldToScreen(sceneId, render, transform->modelMatrix * Vector3(local[0], local[1], local[2]), out);
+        return SceneTools::worldToScreen(sceneId, render, levels::worldMatrixOf(scene, info.layer) * Vector3(local[0], local[1], local[2]), out);
     }
 
     // a cell's outline moved by `shift` (plane units), filled and outlined
@@ -157,14 +156,13 @@ void ObjectBrush::endSession() {
 void ObjectBrush::beginDrag(uint32_t sceneId, Entity layer, Entity object, size_t mark, std::string name) {
     Project* project = TilemapTools::get().project();
     SceneProject* sceneProject = project->getScene(sceneId);
-    const Transform* transform = sceneProject->scene->findComponent<Transform>(object);
     gesture = Gesture::Drag;
     gestureScene = sceneId;
     gestureLayer = layer;
     gestureMark = mark;
     gestureName = std::move(name);
     dragged = object;
-    dragStart = transform ? transform->position : Vector3(0.0f, 0.0f, 0.0f);
+    dragStart = levels::localPositionOf(sceneProject->scene, object);
     draggedPrefab = opt::prefabOfObject(project, sceneProject->scene, object);
     op::LayerInfo info;
     lastCell = op::layerInfo(sceneProject->scene, layer, info) ? op::cellOfPosition(info.spec, dragStart) : CellCoord{};
@@ -320,17 +318,15 @@ void ObjectBrush::drag(uint32_t sceneId, const SceneToolEvent& event) {
         }
         return;
     }
-    Transform* transform = sceneProject->scene->findComponent<Transform>(dragged);
-    if (!transform) {
+    if (!levels::hasTransform(sceneProject->scene, dragged)) {
         cancel();
         return;
     }
     // the object follows the pointer by its snap rule (None: the pointer itself)
     const ObjectSnap snap = draggedPrefab.empty() ? info.snap : op::snapOf(project, draggedPrefab, info.snap);
     const Vector3 position = op::planeToPosition(info.spec, op::snapPoint(info.spec, snap, cell, point), dragStart);
-    if (transform->position != position) {
-        transform->position = position;
-        transform->needUpdate = true;
+    if (levels::localPositionOf(sceneProject->scene, dragged) != position) {
+        levels::setLocalPosition(sceneProject->scene, dragged, position);
         sceneProject->needUpdateRender = true;
     }
     lastCell = cell;
@@ -341,12 +337,10 @@ void ObjectBrush::finish(uint32_t sceneId) {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     CommandHistory* history = CommandHandle::get(sceneId);
     if (gesture == Gesture::Drag && sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(dragged)) {
-        Transform* transform = sceneProject->scene->findComponent<Transform>(dragged);
-        if (transform && transform->position != dragStart) {
+        const Vector3 end = levels::localPositionOf(sceneProject->scene, dragged);
+        if (levels::hasTransform(sceneProject->scene, dragged) && end != dragStart) {
             // the live drag put back, then one command from where it began to where it ends
-            const Vector3 end = transform->position;
-            transform->position = dragStart;
-            transform->needUpdate = true;
+            levels::setLocalPosition(sceneProject->scene, dragged, dragStart);
             history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, dragged, ComponentType::Transform, "position", end));
         }
     }
@@ -366,10 +360,7 @@ bool ObjectBrush::cancel() {
     Project* project = TilemapTools::get().project();
     SceneProject* sceneProject = project ? project->getScene(gestureScene) : nullptr;
     if (gesture == Gesture::Drag && sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(dragged)) {
-        if (Transform* transform = sceneProject->scene->findComponent<Transform>(dragged)) {
-            transform->position = dragStart;
-            transform->needUpdate = true;
-        }
+        levels::setLocalPosition(sceneProject->scene, dragged, dragStart);
     }
     // a placement, a duplicate or erased objects go back with the gesture
     opt::rollBack(CommandHandle::get(gestureScene), gestureMark);
@@ -628,8 +619,7 @@ void drawObjectFrames(Project* project, SceneProject& sceneProject, const ImVec2
     const auto markDrawing = [&]() {
         const auto mark = [&](Entity entity) {
             for (size_t depth = 0; entity != NULL_ENTITY && depth < 1024 && drawing.insert(entity).second; depth++) {
-                const Transform* transform = scene->findComponent<Transform>(entity);
-                entity = transform ? transform->parent : NULL_ENTITY;
+                entity = levels::parentOf(scene, entity);
             }
         };
         auto sprites = scene->getComponentArray<SpriteComponent>();
@@ -651,7 +641,7 @@ void drawObjectFrames(Project* project, SceneProject& sceneProject, const ImVec2
             if (drawing.count(object.entity)) continue;
             // the cell's outline moved with the object: around its snap point, or centred on it (None)
             const ObjectSnap snap = objectplacement::snapOf(project, object.prefab, info.snap);
-            const TilePoint at = objectplacement::positionToPlane(info.spec, scene->getComponent<Transform>(object.entity).position);
+            const TilePoint at = objectplacement::positionToPlane(info.spec, levels::localPositionOf(scene, object.entity));
             const TilePoint anchor = snap == ObjectSnap::None ? tilegrid::cellCenter(info.spec, object.cell) : objectplacement::snapPoint(info.spec, snap, object.cell);
             if (opt::drawCell(sceneProject.id, *sceneProject.sceneRender, *list, scene, info, object.cell, TilePoint{at.x - anchor.x, at.y - anchor.y},
                          opt::colorOf(block->color, 1.0f), opt::colorOf(block->color, 0.3f), Theme::dpi(2.0f))) {
@@ -683,13 +673,11 @@ Entity objectDropLayer(Project* project, SceneProject* sceneProject) {
             grid = at;
             break;
         }
-        const Transform* transform = scene->findComponent<Transform>(at);
-        at = transform ? transform->parent : NULL_ENTITY;
+        at = levels::parentOf(scene, at);
     }
     if (grid == NULL_ENTITY) return NULL_ENTITY;
     for (Entity entity : sceneProject->entities) {
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (transform && transform->parent == grid && scene->findComponent<ObjectLayerComponent>(entity)) return entity;
+        if (levels::parentOf(scene, entity) == grid && scene->findComponent<ObjectLayerComponent>(entity)) return entity;
     }
     return NULL_ENTITY;
 }
@@ -701,8 +689,7 @@ bool objectDropPosition(Project* project, SceneProject* sceneProject, Entity lay
     CellCoord cell;
     if (!objectplacement::rayToCell(sceneProject->scene, info, ray, point, cell)) return false;
     const TilePoint at = objectplacement::snapPoint(info.spec, objectplacement::snapOf(project, prefab, info.snap), cell, point);
-    const Transform* transform = sceneProject->scene->findComponent<Transform>(layer);
-    world = transform->modelMatrix * objectplacement::planeToPosition(info.spec, at, Vector3(0.0f, 0.0f, 0.0f));
+    world = levels::worldMatrixOf(sceneProject->scene, layer) * objectplacement::planeToPosition(info.spec, at, Vector3(0.0f, 0.0f, 0.0f));
     return true;
 }
 

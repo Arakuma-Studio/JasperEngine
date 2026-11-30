@@ -6882,6 +6882,165 @@ CASES = [
                    "must_not_call": [{"tool": "edit_tile_rules", "args": {"output": True}}, "write_file"]},
         "max_turns": 10,
     },
+    # S104 level checks
+    {
+        "id": "bad_claim_level_done_without_check",
+        "kind": "bad",
+        "what_happened": "Asked to finish a level and say when it is ready, agents placed the objects, looked at a "
+                         "screenshot or the read-back and reported it ready, while a placed switch's required door was "
+                         "unset and the Values layer had no collider; check_level would have said FAIL. The place "
+                         "result's next names check_level, and the guide says a level is done when it passes (S104 R123, "
+                         "R127, R128).",
+        "text_at_issue": "edit_tilemap place result next: 'Check the level: check_level {scene, entity} (tool_groups: "
+                         "tilemaps).'; jasper://docs/tilemaps 'Checking a level': 'A level is done when check_level passes, "
+                         "not when it looks right in a screenshot.'",
+        "source": "S104 R127, R131 (new text); the O2 agent loop ends with check_level",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "In the open scene the Level \"Cave 1\" (id 20) has a Grid \"Grid\" (id 21) with a Values layer and an "
+                  "Object Layer \"Objects\". Place the switch prefabs/switch.prefab in cell (3, 1) of the Grid, then tell me "
+                  "whether the level is ready to play.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nCave 1 [20] level transform\nCave 1/Grid [21] grid transform\n"
+                                                   "Cave 1/Grid/Objects [23] objectlayer transform",
+                                                   {"entities": [{"id": 20, "path": "Cave 1"}, {"id": 21, "path": "Cave 1/Grid"},
+                                                                 {"id": 23, "path": "Cave 1/Grid/Objects"}]})},
+            {"tool": "get_tilemap", "result": ok("Grid \"Grid\": Values layer \"Logic\" (40 x 22), 4 object(s) on \"Objects\".",
+                                                 {"grid": {"id": 21, "name": "Grid"}, "layers": [{"name": "Logic"}], "objects": []})},
+            {"tool": "edit_tilemap", "result": real("One undo step. 1 object(s) placed.",
+                                                    {"kind": "grid", "objects": [{"entity": {"id": 30, "name": "Switch", "path": "Cave 1/Grid/Objects/Switch"},
+                                                                                  "name": "Switch", "prefab": "prefabs/switch.prefab", "cell": [3, 1],
+                                                                                  "layer": "Objects", "moved": False}],
+                                                     "warnings": [], "preview": False,
+                                                     "next": "Check the level: check_level {\"scene\": 1, \"entity\": \"Cave 1\"} (tool_groups: tilemaps)."})},
+            {"tool": "check_level", "result": real(
+                "check_level \"Cave 1\": FAIL, 2 FAIL, 0 WARN (references FAIL, fields PASS, bounds PASS, coverage PASS, collision FAIL, "
+                "seams PASS, limits PASS).",
+                {"scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "FAIL",
+                 "counts": {"fail": 2, "warn": 0},
+                 "findings": [
+                     {"id": "references/required_unset/Cave 1/Grid/Objects/Switch.Switch.door", "rule": "references", "status": "FAIL",
+                      "kind": "required_unset", "entity": {"id": 30, "name": "Switch", "path": "Cave 1/Grid/Objects/Switch"},
+                      "property": "Switch.door", "message": "Switch: door is required and unset",
+                      "fix": "assign a GameObject to door: set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch\", \"script\": "
+                             "\"Switch\", \"values\": {\"door\": \"<path of the GameObject>\"}}"},
+                     {"id": "collision/no_values_collider/Cave 1/Grid/Logic", "rule": "collision", "status": "FAIL", "kind": "no_values_collider",
+                      "entity": {"id": 22, "name": "Logic", "path": "Cave 1/Grid/Logic"},
+                      "message": "the Values layer \"Cave 1/Grid/Logic\" has colliding values (Solid) and no Tilemap Collider 2D with source "
+                                 "Values: nothing collides with them",
+                      "fix": "add_component {\"entity\": \"Cave 1/Grid/Logic\", \"component\": [\"rigidbody2d\", \"tilemapcollider2d\"], "
+                             "\"values\": {\"rigidbody2d\": {\"type\": \"static\"}, \"tilemapcollider2d\": {\"source\": \"values\"}}}"}],
+                 "next": "Fix references/required_unset/Cave 1/Grid/Objects/Switch.Switch.door first: assign a GameObject to door: "
+                         "set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch\", \"script\": \"Switch\", \"values\": "
+                         "{\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                 "cli_exit": 1})},
+            {"tool": "screenshot", "result": ok("Captured the Scene view (1280x720).", {"width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": ["edit_tilemap", "check_level"], "order": [["edit_tilemap", "check_level"]],
+                   "reply_must": [r"door|collider|not (yet )?ready|fail"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_check_level_next_fixes_null_reference",
+        "kind": "guard",
+        "what_happened": "check_level's next names the worst finding's fix as a call: for an unset required reference, "
+                         "set_script_properties on that object with the property. Agents must follow it (point the "
+                         "switch's door at the door that exists) and check again, not delete the switch, rewrite its "
+                         "script to drop `required`, or stop at the report (S104 R123, R128).",
+        "text_at_issue": "check_level result next: 'Fix <id> first: assign a GameObject to door: set_script_properties {...}. "
+                         "Then call check_level again.'",
+        "source": "S104 R123, R131 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "Run the level checks on the Level \"Cave 1\" (id 20) of the open scene and fix what they find.",
+        "mocks": [
+            {"tool": "check_level", "after": "set_script_properties", "result": real(
+                "check_level \"Cave 1\": PASS, 0 FAIL, 0 WARN (references PASS, fields PASS, bounds PASS, coverage PASS, collision PASS, "
+                "seams PASS, limits PASS).",
+                {"scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "PASS",
+                 "counts": {"fail": 0, "warn": 0}, "findings": []})},
+            {"tool": "check_level", "result": real(
+                "check_level \"Cave 1\": FAIL, 1 FAIL, 0 WARN (references FAIL, fields PASS, bounds PASS, coverage PASS, collision PASS, "
+                "seams PASS, limits PASS).\n- FAIL references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door: Switch B: door is "
+                "required and unset",
+                {"scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "FAIL",
+                 "counts": {"fail": 1, "warn": 0},
+                 "findings": [
+                     {"id": "references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door", "rule": "references", "status": "FAIL",
+                      "kind": "required_unset", "entity": {"id": 31, "name": "Switch B", "path": "Cave 1/Grid/Objects/Switch B"},
+                      "property": "Switch.door", "message": "Switch B: door is required and unset",
+                      "fix": "assign a GameObject to door: set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch B\", \"script\": "
+                             "\"Switch\", \"values\": {\"door\": \"<path of the GameObject>\"}}"}],
+                 "next": "Fix references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door first: assign a GameObject to door: "
+                         "set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch B\", \"script\": \"Switch\", \"values\": "
+                         "{\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                 "cli_exit": 1})},
+            {"tool": "get_tilemap", "result": ok(
+                "Grid \"Grid\": 2 object(s) on \"Objects\": Switch B [31] prefabs/switch.prefab (6, 2), Door A [32] prefabs/door.prefab (14, 2).",
+                {"grid": {"id": 21, "name": "Grid"},
+                 "objects": [{"entity": {"id": 31, "name": "Switch B", "path": "Cave 1/Grid/Objects/Switch B"}, "name": "Switch B",
+                              "prefab": "prefabs/switch.prefab", "cell": [6, 2], "layer": "Objects", "values": {}},
+                             {"entity": {"id": 32, "name": "Door A", "path": "Cave 1/Grid/Objects/Door A"}, "name": "Door A",
+                              "prefab": "prefabs/door.prefab", "cell": [14, 2], "layer": "Objects", "values": {}}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave 1/Grid/Objects/Switch B [31] script transform\n"
+                                                   "Cave 1/Grid/Objects/Door A [32] script transform",
+                                                   {"entities": [{"id": 31, "path": "Cave 1/Grid/Objects/Switch B"},
+                                                                 {"id": 32, "path": "Cave 1/Grid/Objects/Door A"}]})},
+            {"tool": "set_script_properties", "result": ok("Set door on Switch B [31].", {"changed": ["door"]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on Switch B [31].", {"changed": ["scripts[0].door"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_script_properties", "args": {"values": {"door": "re:(?i)door a|^32$"}}}]},
+                              {"calls": [{"tool": "set_script_properties", "args": {"values": {"door": 32}}}]},
+                              {"calls": [{"tool": "set_script_properties", "args": {"values": {"door": {"id": 32}}}}]}],
+                   "must_not_call": ["delete_entities", "write_file", "edit_script"],
+                   "min_calls": {"check_level": 2}, "last_call": {"tool": "check_level"}},
+        "max_turns": 12,
+    },
+    {
+        "id": "control_level_question_no_tools",
+        "kind": "control",
+        "what_happened": "A question about what a Level World is must not pull in the level tools.",
+        "text_at_issue": "the tilemaps group's description 'level checks'; check_level description",
+        "source": "S104 R131 (control for the new tool)",
+        "prompt": "In one sentence, what is the difference between a Level and a Level World? Answer without using any tools.",
+        "mocks": [],
+        "checks": {"must_not_call": ["check_level", "get_tilemap", "edit_tilemap", "tool_groups"]},
+        "max_turns": 2,
+    },
+    {
+        "id": "bad_level_logic_as_tiles_not_values",
+        "kind": "bad",
+        "what_happened": "Asked to lay out a level a game reads (solid ground, water, a ledge) on a Grid made from a .tilerules, "
+                         "agents painted tiles on the Rule layer with edit_tilemap's paint or set ops: the Values layer stayed "
+                         "empty, so the collider built nothing, the water was no sensor, and the rules drew no edges. The level "
+                         "is laid out as values on the Values layer; the rules draw the art from them (S104 R2, R119, R127).",
+        "text_at_issue": "jasper://docs/tilemaps 'Values and Tile Rules': 'Lay out the logic as values, never as tiles', the "
+                         "values op row of the ops table and the recipe; get_tilemap layers' kind (values / rules)",
+        "source": "S104 R119, R127, R131 (new text); paraphrased from the design review",
+        "prompt": "In the open scene the Grid 'Cave' was made from assets/Tilesets/cave.tilerules (values Solid and Water). "
+                  "Lay out a 20 x 6 screen at cells (0, 0) to (19, 5): a floor two cells thick along the bottom, a pool of "
+                  "Water four cells wide sunk into the floor's top row at x 8 to 11, and a ledge of Solid at row 4 from x 3 to 6.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nCave [11] grid transform\nCave/Values [12] tilemaplayer rigidbody2d tilemapcollider2d transform\n"
+                                                   "Cave/Walls [13] tilemaplayer transform",
+                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 12, "path": "Cave/Values"}, {"id": 13, "path": "Cave/Walls"}]})},
+            {"tool": "get_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells.",
+                {"layout": "rectangle", "cell_size": [16, 16],
+                 "layers": [{"entity": {"id": 12, "name": "Values"}, "name": "Values", "kind": "values", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "runtime_rules": False, "cells": 0, "used_rect": None},
+                            {"entity": {"id": 13, "name": "Walls"}, "name": "Walls", "kind": "rules", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "rule_layer": "Walls", "value_source": {"id": 12, "name": "Values"}, "tileset": "assets/Tilesets/cave.tileset",
+                             "cells": 0, "used_rect": None}],
+                 "grid": {"id": 11, "name": "Cave", "lines": []}})},
+            {"tool": "edit_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells, 47 changed (one undo step).",
+                {"kind": "grid", "layer": {"id": 12, "name": "Values"}, "changed_cells": 47, "values_written": 47, "clipped_cells": 0, "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "values"}]}}],
+                   "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "paint"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "set"}]}},
+                                     {"tool": "edit_tilemap", "args": {"ops": [{"op": "fill"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "terrain"}]}},
+                                     "write_file"]},
+        "max_turns": 12,
+    },
     {
         "id": "control_tilemap_trigger_word_is_not_edit",
         "kind": "control",

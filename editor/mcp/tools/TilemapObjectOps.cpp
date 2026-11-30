@@ -11,10 +11,11 @@
 #include "component/ObjectLayerComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "dataasset/DataAssets.h"
 #include "mcp/McpRefs.h"
 #include "mcp/McpValues.h"
+#include "mcp/tools/LevelCheckTools.h"
 #include "util/Prefab.h"
 #include "util/Util.h"
 
@@ -78,8 +79,7 @@ bool linesOf(const Json& grid, std::vector<std::string>& lines) {
 Entity gridOf(Scene* scene, Entity entity) {
     for (Entity at = entity; at != NULL_ENTITY && scene->isEntityCreated(at);) {
         if (scene->findComponent<GridComponent>(at)) return at;
-        const Transform* transform = scene->findComponent<Transform>(at);
-        at = transform ? transform->parent : NULL_ENTITY;
+        at = levels::parentOf(scene, at);
     }
     return NULL_ENTITY;
 }
@@ -256,8 +256,7 @@ bool PlaceOps::resolveLayer(Item& item, Entity grid, Problem& error) const {
         // the Grid's first Object Layer, else a new one named Objects
         item.layerName = kDefaultLayer;
         for (Entity entity : sceneProject->entities) {
-            const Transform* transform = scene->findComponent<Transform>(entity);
-            if (transform && transform->parent == grid && scene->findComponent<ObjectLayerComponent>(entity)) {
+            if (levels::parentOf(scene, entity) == grid && scene->findComponent<ObjectLayerComponent>(entity)) {
                 item.layerName = scene->getEntityName(entity);
                 break;
             }
@@ -363,6 +362,9 @@ void PlaceOps::report(Json& result) const {
     result["objects"] = list;
     if (!result.contains("warnings") || !result["warnings"].is_array()) result["warnings"] = Json::array();
     for (const std::string& warning : planned.warnings) result["warnings"].push_back(warning);
+    // R127: objects placed, so the level is due a check
+    if (applied && !planned.placed.empty() && planned.placed[0].entity != NULL_ENTITY && scene->isEntityCreated(planned.placed[0].entity))
+        levelchecktools::addCheckLevelHint(result, sceneProject, planned.placed[0].entity);
 }
 
 std::string PlaceOps::summary(bool preview) const {

@@ -52,6 +52,7 @@ const char* jasperengine::editor::shortcutContextName(ShortcutContext context) {
         case ShortcutContext::TitleDesigner: return "Title Designer";
         case ShortcutContext::TitleAnimation: return "Title Animation";
         case ShortcutContext::VertexPaint: return "Vertex Paint";
+        case ShortcutContext::TileRules: return "Tile Rules";
     }
     return "Editor";
 }
@@ -80,12 +81,13 @@ const char* jasperengine::editor::shortcutContextKey(ShortcutContext context) {
         case ShortcutContext::TitleDesigner: return "title_designer";
         case ShortcutContext::TitleAnimation: return "title_animation";
         case ShortcutContext::VertexPaint: return "vertex_paint";
+        case ShortcutContext::TileRules: return "tile_rules";
     }
     return "editor";
 }
 
 std::optional<ShortcutContext> jasperengine::editor::parseShortcutContext(std::string_view text) {
-    for (uint8_t value = 0; value <= static_cast<uint8_t>(ShortcutContext::VertexPaint); value++) {
+    for (uint8_t value = 0; value <= static_cast<uint8_t>(ShortcutContext::TileRules); value++) {
         const auto context = static_cast<ShortcutContext>(value);
         if (text == shortcutContextName(context) || text == shortcutContextKey(context)) return context;
     }

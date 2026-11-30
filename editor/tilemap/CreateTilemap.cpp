@@ -15,9 +15,14 @@
 #include "math/Vector2.h"
 #include "sprite/SpriteSheetBuilder.h"
 #include "sprite/SpriteSheetSources.h"
+#include "tilemap/RuleTilemapCreate.h"
+#include "tilemap/TileRuleTemplates.h"
+#include "tilemap/TileRulesEdit.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetPool.h"
+#include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
 #include "util/Util.h"
 #include "window/EditorModal.h"
@@ -62,6 +67,21 @@ using namespace jasperengine::editor::tilemap;
         return false;
     }
 
+    // R94: the template a choice of the dialog names; false for None
+    bool chosenRuleTemplate(int choice, RuleTemplate& out) {
+        const std::vector<std::string>& choices = ruleTemplateChoices();
+        if (choice <= 0 || choice >= (int)choices.size()) return false;
+        return parseRuleTemplate(choices[(size_t)choice], out);
+    }
+
+    // the first rule layer's tileset of a Tile Rules asset ("" when none has one)
+    std::string firstRuleTileset(const TileRulesData& data) {
+        for (const TileRuleLayer& layer : data.layers) {
+            if (!layer.tileset.path.empty()) return layer.tileset.path;
+        }
+        return std::string();
+    }
+
     // a texture source's tile size (0 in the source: the tileset's)
     void sourceTileSize(const TilesetData& data, int sourceId, int& width, int& height) {
         for (const TilesetSource& source : data.sources) {
@@ -76,6 +96,22 @@ using namespace jasperengine::editor::tilemap;
 namespace jasperengine::editor::tilemap {
 
 namespace fs = std::filesystem;
+
+const std::vector<std::string>& ruleTemplateChoices() {
+    static const std::vector<std::string> choices = {"None", ruleTemplateName(RuleTemplate::Blob47), ruleTemplateName(RuleTemplate::Blob47Godot),
+                                                     ruleTemplateName(RuleTemplate::Sides16), ruleTemplateName(RuleTemplate::Block3x3)};
+    return choices;
+}
+
+std::string newTileRulesPathFor(Project& project, const std::string& tileset) {
+    const fs::path stored = FileUtils::pathFromUtf8(tileset);
+    const fs::path directory = stored.parent_path();
+    const std::string stem = FileUtils::pathToUtf8(stored.stem());
+    fs::path candidate = directory / FileUtils::pathFromUtf8(stem + ".tilerules");
+    std::error_code ec;
+    for (int n = 2; fs::exists(project.resolveAssetPath(candidate), ec); n++) candidate = directory / FileUtils::pathFromUtf8(stem + " " + std::to_string(n) + ".tilerules");
+    return candidate.generic_string();
+}
 
 TileSizeGuess guessTileSize(int imageWidth, int imageHeight, int gridCellWidth, int gridCellHeight, int nameCellWidth, int nameCellHeight) {
     TileSizeGuess guess;
@@ -142,10 +178,18 @@ bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapReques
         return false;
     }
 
-    // the tileset: the dropped one, or the texture's own <texture>.tileset, made or re-sliced
+    // the tileset: the dropped one, or the texture's own <texture>.tileset, made or re-sliced; a
+    // dropped .tilerules brings its own (its rule layers')
     std::shared_ptr<TilesetData> document;
     fs::path absolute;
-    if (request.kind == TilemapSourceKind::Tileset) {
+    std::shared_ptr<const TileRulesData> rulesDocument;
+    if (request.kind == TilemapSourceKind::TileRules) {
+        RuleTilemapRequest probe;
+        probe.tileRules = request.source;
+        if (!(rulesDocument = ruleTilemapAsset(probe, error))) return false;
+        result.tileset = createtilemap::firstRuleTileset(*rulesDocument);
+        result.tileRules = request.source;
+    } else if (request.kind == TilemapSourceKind::Tileset) {
         result.tileset = request.source;
         if (!TilesetPool::get(request.source)) {
             error = request.source + ": " + TilesetPool::lastError(request.source);
@@ -198,6 +242,35 @@ bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapReques
         }
     }
 
+    // R94: a template chosen: a new .tilerules beside the tileset, one value "Solid" and the template's rules
+    std::shared_ptr<TileRulesData> newRules;
+    RuleTemplate chosen = RuleTemplate::Block3x3;
+    if (request.kind != TilemapSourceKind::TileRules && createtilemap::chosenRuleTemplate(request.ruleTemplate, chosen)) {
+        std::shared_ptr<const TilesetData> sheet = document;
+        if (!sheet) {
+            const std::shared_ptr<const TilesetRuntime> runtime = TilesetPool::get(result.tileset);
+            if (runtime) sheet = runtime->data;
+        }
+        if (!sheet) {
+            error = result.tileset + ": " + TilesetPool::lastError(result.tileset);
+            return false;
+        }
+        result.tileRules = newTileRulesPathFor(*project, result.tileset);
+        newRules = std::make_shared<TileRulesData>(newTileRules(FileUtils::pathToUtf8(FileUtils::pathFromUtf8(result.tileRules).stem()),
+                                                                project->makeAssetRef(result.tileset, AssetPathBase::Assets)));
+        RuleTemplateOptions options;
+        options.kind = chosen;
+        options.originTile = request.originTile;
+        options.value = newRules->findValueByName("Solid");
+        std::vector<TilesetProblem> problems;
+        if (!applyRuleTemplate(*newRules, 0, "Ground", *sheet, options, []() { return tilerules::randomSalt(); }, problems)) {
+            error = "The " + std::string(ruleTemplateName(chosen)) + " template does not fit from tile " + std::to_string(request.originTile) +
+                    (problems.empty() ? std::string() : ": " + problems.front().message) + ". Choose the Origin Tile of the block's top-left tile";
+            return false;
+        }
+        rulesDocument = newRules;
+    }
+
     CommandHistory* history = CommandHandle::get(sceneId);
     const size_t mark = history->mark();
     const auto rollback = [&]() {
@@ -229,6 +302,38 @@ bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapReques
         for (const std::string& note : notes) Out::info("%s", note.c_str());
         TilesetPool::set(result.tileset, document);
         result.tilesetWritten = true;
+    }
+
+    if (rulesDocument) {
+        // a Grid, its Values layer, a Rule layer per rule layer and the Values collider, in this step
+        RuleTilemapRequest rules;
+        rules.tileRules = result.tileRules;
+        rules.document = newRules;
+        rules.parent = request.parent;
+        const double ppu = (double)std::max(1, project->getPixelsPerUnit());
+        rules.cellWidth = request.tileWidth / ppu;
+        rules.cellHeight = request.tileHeight / ppu;
+        RuleTilemapResult made;
+        std::string kind, why;
+        if (!addRuleTilemap(project, sceneId, rules, made, kind, why)) {
+            error = why;
+            rollback();
+            return false;
+        }
+        for (const std::string& warning : made.warnings) Out::warning("Create Tilemap: %s", warning.c_str());
+        result.grid = made.grid;
+        result.layer = made.values;
+        result.ruleLayers = made.ruleLayers;
+        result.collider = made.collider;
+        result.firstValue = made.firstValue;
+        result.tileRulesWritten = newRules != nullptr;
+        history->groupSince(mark, "Create Tilemap");
+        project->setSelectedEntity(sceneId, result.layer);
+        TilemapTools& tools = TilemapTools::get();
+        tools.setActiveLayer(sceneId, result.layer);
+        // the brushes paint the first colliding value at once (O1: two strokes make a level)
+        tools.brush().value = result.firstValue > 0 ? result.firstValue : -1;
+        return true;
     }
 
     auto* gridCmd = new CreateEntityCmd(project, sceneId, "Grid", EntityCreationType::TILEMAP_GRID, request.parent, false);
@@ -269,7 +374,25 @@ void CreateTilemapDialog::open(Project* target, uint32_t scene, const std::strin
     imageWidth = imageHeight = 0;
     existingWidth = existingHeight = 0;
     error.clear();
-    if (Util::isTilesetFile(source)) {
+    rulesSummary.clear();
+    if (Util::isTileRulesFile(source)) {
+        // S104 R94: the asset's own tilemap; the cell from its first rule layer's tileset
+        request.kind = TilemapSourceKind::TileRules;
+        sizeFrom = "the default";
+        RuleTilemapRequest probe;
+        probe.tileRules = source;
+        if (const std::shared_ptr<const TileRulesData> data = ruleTilemapAsset(probe, error)) {
+            std::string layers;
+            for (const TileRuleLayer& layer : data->layers) layers += (layers.empty() ? "" : ", ") + layer.name;
+            rulesSummary = std::to_string(data->values.size()) + " value(s); rule layers: " + (layers.empty() ? std::string("none") : layers);
+            const std::string tileset = createtilemap::firstRuleTileset(*data);
+            if (const std::shared_ptr<const TilesetRuntime> runtime = tileset.empty() ? nullptr : TilesetPool::get(tileset)) {
+                request.tileWidth = runtime->data->tileWidth;
+                request.tileHeight = runtime->data->tileHeight;
+                sizeFrom = "its rule layer's tileset";
+            }
+        }
+    } else if (Util::isTilesetFile(source)) {
         request.kind = TilemapSourceKind::Tileset;
         if (const std::shared_ptr<const TilesetRuntime> tileset = TilesetPool::get(source)) {
             request.tileWidth = tileset->data->tileWidth;
@@ -325,7 +448,7 @@ void CreateTilemapDialog::chooseTileset(Project* target, uint32_t scene, Entity 
 
 void CreateTilemapDialog::drawSource() {
     const bool texture = request.kind == TilemapSourceKind::Texture;
-    std::string text = std::string(texture ? "Tile sheet: " : "Tileset: ") + request.source;
+    std::string text = std::string(texture ? "Tile sheet: " : request.kind == TilemapSourceKind::TileRules ? "Tile Rules: " : "Tileset: ") + request.source;
     if (texture && imageWidth > 0) text += " (" + std::to_string(imageWidth) + " x " + std::to_string(imageHeight) + " pixels)";
     EditorModal::message(text);
     ImGui::TextUnformatted(text.c_str());
@@ -362,6 +485,21 @@ bool CreateTilemapDialog::showCreate() {
     if (!EditorModal::begin(createtilemap::kCreateTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
     drawSource();
     drawTileSize();
+    // S104 R94: the Tile Rules the tilemap is made from
+    if (request.kind == TilemapSourceKind::TileRules) {
+        if (!rulesSummary.empty()) ImGui::TextDisabled("%s", rulesSummary.c_str());
+        ImGui::TextDisabled("Makes a Grid, a Values layer and a Rule layer per rule layer");
+    } else {
+        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+        EditorModal::combo("Tile Rules", "template", &request.ruleTemplate, ruleTemplateChoices());
+        ImGui::SetItemTooltip("Paint values (Solid) and let a template's rules draw the edges and corners");
+        if (request.ruleTemplate > 0) {
+            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            EditorModal::inputInt("Origin Tile", "origin_tile", &request.originTile);
+            request.originTile = std::max(request.originTile, 0);
+            ImGui::TextDisabled("The block's top-left tile. Makes a .tilerules (value Solid, which collides), a Values layer and a Rule layer");
+        }
+    }
     if (!error.empty()) {
         EditorModal::error(error);
         ImGui::TextColored(Theme::Colors::WarningText, "%s", error.c_str());

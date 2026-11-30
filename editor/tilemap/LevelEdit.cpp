@@ -11,7 +11,6 @@
 #include "component/GridComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
-#include "component/Transform.h"
 #include "level/LevelQueries.h"
 
 #include <algorithm>
@@ -44,10 +43,9 @@ namespace {
     // a Level's local position moved to the box's corner (its z kept), one undoable value
     bool levelEditMove(editor::Project* project, uint32_t sceneId, editor::CommandHistory* history, Scene* scene, Entity level,
                        const levels::LevelBox& box) {
-        const Transform* transform = scene->findComponent<Transform>(level);
-        if (!transform) return false;
+        if (!levels::hasTransform(scene, level)) return false;
         auto* move = new editor::PropertyCmd<Vector3>(project, sceneId, level, editor::ComponentType::Transform, "position",
-                                                      Vector3(box.x, box.y, transform->position.z));
+                                                      Vector3(box.x, box.y, levels::localPositionOf(scene, level).z));
         return history->addCommandNoMerge(move);
     }
 
@@ -65,13 +63,12 @@ editor::leveledit::LevelPlan editor::leveledit::planLevel(Project* project, uint
         return plan;
     }
     if (level.beside != NULL_ENTITY) {
-        const Transform* transform = scene->findComponent<Transform>(level.beside);
-        if (!scene->isEntityCreated(level.beside) || !scene->findComponent<LevelComponent>(level.beside) || !transform) {
+        if (!scene->isEntityCreated(level.beside) || !scene->findComponent<LevelComponent>(level.beside) || !levels::hasTransform(scene, level.beside)) {
             plan.error = "the GameObject to place beside is no Level";
             return plan;
         }
-        parent = transform->parent;
-    } else if (parent != NULL_ENTITY && (!scene->isEntityCreated(parent) || !scene->findComponent<Transform>(parent))) {
+        parent = levels::parentOf(scene, level.beside);
+    } else if (parent != NULL_ENTITY && (!scene->isEntityCreated(parent) || !levels::hasTransform(scene, parent))) {
         plan.error = "the parent is no GameObject with a Transform";
         return plan;
     }
@@ -140,8 +137,7 @@ editor::leveledit::LevelPlan editor::leveledit::createLevel(Project* project, ui
 editor::leveledit::LevelPlan editor::leveledit::planLevelRect(Project* project, uint32_t sceneId, Entity level, Vector2 corner, Vector2 size) {
     LevelPlan plan;
     Scene* scene = levelEditScene(project, sceneId);
-    const Transform* transform = scene ? scene->findComponent<Transform>(level) : nullptr;
-    if (!scene || !scene->isEntityCreated(level) || !scene->findComponent<LevelComponent>(level) || !transform) {
+    if (!scene || !scene->isEntityCreated(level) || !scene->findComponent<LevelComponent>(level) || !levels::hasTransform(scene, level)) {
         plan.error = "the GameObject is no Level";
         return plan;
     }
@@ -150,7 +146,7 @@ editor::leveledit::LevelPlan editor::leveledit::planLevelRect(Project* project, 
         return plan;
     }
     plan.entity = level;
-    plan.parent = transform->parent;
+    plan.parent = levels::parentOf(scene, level);
     plan.name = scene->getEntityName(level);
     plan.levels = levels::levelsOf(scene, plan.parent);
     const size_t index = static_cast<size_t>(std::find(plan.levels.begin(), plan.levels.end(), level) - plan.levels.begin());
@@ -240,8 +236,7 @@ Entity editor::leveledit::createObjectLayer(Project* project, uint32_t sceneId, 
             grid = at;
             break;
         }
-        const Transform* transform = scene->findComponent<Transform>(at);
-        at = transform ? transform->parent : NULL_ENTITY;
+        at = levels::parentOf(scene, at);
     }
     CommandHistory* history = CommandHandle::get(sceneId);
     const size_t mark = history->mark();
@@ -268,8 +263,7 @@ Entity editor::leveledit::createLevelFromMenu(Project* project, uint32_t sceneId
     Entity parent = selected;
     Entity neighbour = NULL_ENTITY;
     if (selected != NULL_ENTITY && scene->findComponent<LevelComponent>(selected) && !scene->findComponent<LevelWorldComponent>(selected)) {
-        const Transform* transform = scene->findComponent<Transform>(selected);
-        parent = transform ? transform->parent : NULL_ENTITY;
+        parent = levels::parentOf(scene, selected);
         neighbour = selected;
     } else {
         const std::vector<Entity> siblings = levels::levelsOf(scene, parent);

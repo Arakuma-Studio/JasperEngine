@@ -91,6 +91,7 @@ namespace jasperengine::editor{
     namespace tilemap {
         class TilePaletteWindow;
         class TilesetEditorWindow;
+        class TileRulesWindow;
     }
     class VertexAnimationBakerWindow;
     class PhysicsPlacementWindow;
@@ -293,6 +294,7 @@ namespace jasperengine::editor{
         PixelArtCleanupWindow* pixelArtCleanupWindow = nullptr;
         tilemap::TilePaletteWindow* tilePaletteWindow = nullptr;
         tilemap::TilesetEditorWindow* tilesetEditorWindow = nullptr;
+        tilemap::TileRulesWindow* tileRulesWindow = nullptr;
         ApplyPaletteDialog* applyPaletteDialog = nullptr;
         VertexAnimationBakerWindow* vertexAnimationBakerWindow;
         PhysicsPlacementWindow* physicsPlacementWindow;
@@ -791,6 +793,8 @@ namespace jasperengine::editor{
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }
+        // S104 R105, R110: the Tile Rules window ("Edit Rules", the selected rule, the coverage panel)
+        tilemap::TileRulesWindow* getTileRulesWindow() const { return tileRulesWindow; }
         ApplyPaletteDialog* getApplyPaletteDialog() const { return applyPaletteDialog; }
         void openVertexAnimationBaker(const std::filesystem::path& path, bool bakeNow) override;
         // Game view: setOpen()/isOpen() toggle it (Window menu), requestFocus() shows it

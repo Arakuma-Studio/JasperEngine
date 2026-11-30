@@ -83,6 +83,35 @@ Values are numbers 1 to 254 that never change once given, so renaming a value ke
 uses it. A Values layer under a Level only stores values inside the Level's rectangle; writes outside
 it are dropped and counted.
 
+**Start from a tile sheet.** Drag a tile sheet (or a `.tileset`) from the Project window into the Scene
+view. In **Create Tilemap**, choose a **Tile Rules** template (`blob_47`, `blob_47_godot`, `sides_16` or
+`block_3x3`) and the **Origin Tile**, the top-left tile of the block on the sheet, then Create. That
+writes a `.tilerules` beside the tileset with one value, **Solid** (it collides), whose rules the
+template made, and a Grid with a Values layer, a Rule layer and a Tilemap Collider 2D, all one undo
+step. The Tile Palette opens on the Values layer with Paint armed: two strokes give a floor and a wall
+that collide and show their edges and corners. Dropping a `.tilerules` makes the same from that asset:
+a Values layer and one Rule layer per rule layer.
+
+**Paint values.** Make the Values layer active in the Tile Palette's layers list (its icon is a grid of
+squares; a Rule layer's is a wand). The palette then shows the **Values** tab: the asset's values as
+coloured rows, with **Erase (0)** first. Click a value, then use Paint, Box, Line, Flood, Eraser and
+Picker in the Scene view as with tiles: Shift or a right drag erases, Ctrl+click picks the value under
+the pointer, and Alt+click picks the value under a Rule layer's tiles and makes the Values layer
+active. Each stroke is one undo step, and the art and the collider follow while you paint. Under a
+Level the brushes paint only inside it, and the Scene view outlines the Level's cells while a tool is
+up. A locked layer refuses the brushes.
+
+**See values.** While a tool is up on a Values layer, its cells show in their values' colours over the
+art; turn on **Show Values** in the Scene view's Gizmos menu to see every Values layer's at any time.
+The Scene view's status reads the cell under the pointer, its value, and the rule layer and rule that
+drew the top tile there: `Cell (12, -3) · Solid · Walls: grass top`.
+
+**The Tilemap Layer Inspector** shows a layer's **Tile Rules** (a layer whose cells hold terrains cannot
+take one: clear the terrain or use a new layer), its **Rule Layer** (None: a Values layer), and the rows
+of its kind: a Rule layer's **Value Source** (the Values layers under its Grid), **Enabled Groups** and
+the read-only **Generated Tiles** count; a Values layer's **Runtime Rules**. **Edit Rules** opens the
+asset and **Refresh** reads it again and re-draws the Rule layers that use it.
+
 ```lua
 local values = TilemapLayer(scene, valuesEntity)
 values:setValue(4, -2, "Solid")            -- a name or a number; 0 or nil erases
@@ -124,7 +153,8 @@ local tile, cx, cy = walls:getCellAt(player.position)   -- a generated tile coun
 ```
 
 Imported maps can also carry **baked tiles**: stacked, off-grid or translucent tiles saved on a layer
-without Tile Rules. They draw over the layer's cells, and painting a cell replaces them.
+without Tile Rules. They draw over the layer's cells; painting a cell replaces the baked tiles anchored
+there and erasing it removes them, in the stroke's undo step.
 
 ## Animated tiles
 
@@ -189,6 +219,71 @@ extra layers) when it re-imports, until **Upgrade Import** in its Inspector conv
 
 Aseprite tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
 Convert to Grid Tilemap button in its Inspector.
+
+## Editing Tile Rules
+
+Double-click a `.tilerules` in the Project window, or open **Window > 2D > Tile Rules**, to edit an
+asset. Make one with **Assets > Create > 2D > Tile Rules**, or **Create Tile Rules** on a tileset.
+Every change is written at once and is one step of **Edit > Undo**; dragging a slider is one step.
+
+**Values.** The table lists what a cell can be: a name, a colour, an optional group, a collision kind
+(None, Solid, One Way with its direction, Sensor) and a navigation area. **Add Value** gives the new value
+the colour of the palette that the fewest values use. Drag a row's number to reorder the table. Click a
+row's number to draw that value in patterns. Renaming a value keeps every scene and rule that uses it.
+Values that share a group name can be matched together, for example `#Ground` for both Solid and Sand.
+
+**Rule layers.** Each rule layer is a separate art layer drawn from the same values, for example
+walls, shadows and decorations. A rule layer has its own default tileset and an **Outside** setting
+for cells beyond a Level's edge: Extend, Empty, Fail or a value. A Rule layer in a scene names the
+rule layer it draws.
+
+**Groups and rules.** A rule layer holds groups of rules in order. For each cell, the rules run from
+the top of the list, and the first rule that matches is drawn on top. Each row has a checkbox to turn
+it on or off and a thumbnail of its pattern and first tile. Drag rows to reorder them, or drop a rule
+on a group's row to move it into that group. An **Optional** group draws only on the Rule layers that
+list it in **Enabled Groups**, for example plants on some levels only. Copy (`Ctrl+C`), paste (`Ctrl+V`)
+and duplicate (`Ctrl+D`) work on the selected rule or group. A copy has its own random choices, so the
+original's art does not change.
+
+![The Tile Rules window: the value table, a rule layer, a group with its rules' thumbnails, and the selected rule's pattern grid, palette and tile picker](img/tilemaps/tile-rules-window.png)
+
+**The pattern grid.** The selected rule's pattern is centred on the cell being tiled, with a faint
+ring of empty cells around it so it can grow to 9 × 9. Choose a value, a group, Any or Empty in the
+list beside the grid. Then:
+
+- a left click makes the cell require it;
+- a second left click on the same cell makes it require "not" that value or group, and Any becomes
+  Empty;
+- a right click clears the cell.
+
+Unused outer rings are removed when the pattern is saved. Below the grid, pick the rule's tiles from
+the sheet: click tiles to add them as alternatives, each with a weight, or switch to **Stamps** and
+drag a rectangle to add a stamp, then click one of its tiles to make it the anchor. The rest of the
+editor holds **Stop**, **Mirror**, **Rotate**, **Chance**, **Every** with its offset, **Checker**,
+**Noise**, **Offset**, **Jitter**, **Alpha** and the rule's own **Outside**.
+
+![New Group from Template: the rules a Block 3x3 would write and the sample drawn with them](img/tilemaps/tile-rules-template.png)
+
+**Templates.** **New Group from Template...** writes a group from a block of tiles whose top-left tile
+is the **Origin Tile**. The choices are Blob 47 (cr31's 7×7 sheet or Godot's 12×4), Sides 16 and
+Block 3x3, for a value and an optional outer value. The dialog shows the rules and the sample drawn
+with them before anything is written. Writing it again with the same group name keeps the random
+choices of the rules that stay. **New Group from Terrain Set...** turns a blob or sides terrain set of
+the rule layer's tileset into a group, with a value for each terrain. **Duplicate and Remap...**
+copies a group or the whole rule layer with values swapped and tiles shifted in their sheet, for a
+second material laid out the same way.
+
+**Checks and preview.** The strip under the toolbar lists the asset's problems, such as a rule without
+tiles or a tile the tileset lacks. Click a problem to select its rule. The **Preview** draws a sample
+area solved with the asset after every edit; it is the same image `edit_tile_rules` returns. Deleting
+a value, a group or a rule layer that rules or open scenes use asks first and says how many. An unused
+one is deleted at once.
+
+**In the scene.** Edits show in the open scenes at once, and undo brings the art back with the asset.
+While a rule is selected, the Scene view outlines the cells where it added tiles. With a tile tool up,
+Alt+click on a generated tile selects the rule that made it. **Coverage of the Active Rule Layer**
+lists, by value, the cells of the selected Rule layer that hold a value but got no tile; click a cell
+to centre the Scene view on it.
 
 ## Lua
 
@@ -333,3 +428,22 @@ world.neighbourSteps = 2
 print(world.layout == LevelLayout.GRID, world.cellSize, world.spacing, world.confineCamera, level.world)
 world:removeFocus(player)
 ```
+
+## Checking
+
+**Check Level** on the Inspector of a Level, a Level World or a Grid looks for what usually breaks a
+level and lists each finding in the Console as PASS, WARN or FAIL with its fix; click a line to
+select the GameObject it names, or frame the cells it lists in the Scene view:
+
+- a script property marked `required` left unset, or a reference to a GameObject that is gone
+  (FAIL), or into another scene (WARN);
+- an enum name its list no longer has, a number outside its `min` and `max` (FAIL);
+- an object, value or tile outside its Level's rectangle, an object standing in a solid cell (WARN);
+- cells of a Rule layer whose value no rule draws, tiles the rules name that the tileset lacks (WARN);
+- a Values layer with solid or one-way values and no Tilemap Collider 2D with Source Values (FAIL);
+- neighbouring Levels whose touching edge cells disagree on solid (WARN);
+- more instances of a prefab in a Level than its placement block's Max Per Level (FAIL).
+
+Agents run the same checks with `check_level`, which can also test whether a player can reach each
+object (`reachable`: platformer jumps or top-down moves over the solid cells, a warning only). From
+a shell, `jasperengine-editor call check_level` exits 1 when a check fails.

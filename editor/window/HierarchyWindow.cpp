@@ -1628,8 +1628,8 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             continue;
         }
 
-        // S104 R94: a tile sheet or a .tileset opens Create Tilemap
-        if (Util::isTilesetFile(filePath) || Util::isImageFile(filePath)) {
+        // S104 R94: a tile sheet, a .tileset or a .tilerules opens Create Tilemap
+        if (Util::isTilesetFile(filePath) || Util::isTileRulesFile(filePath) || Util::isImageFile(filePath)) {
             if (!project->isInsideAssetsPath(path)) {
                 Backend::getApp().registerOutsideAssetsAlert(filePath);
             } else {
@@ -3896,7 +3896,7 @@ void editor::HierarchyWindow::show(bool covered){
                     std::string path(data + offset);
                     if (!path.empty()) {
                         if (Util::isSceneFile(path) || Util::isPrefabFile(path) || acceptsModelDrop(path) || Util::isTilemapImportFile(path) || Util::isTitleArtFile(path) ||
-                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isImageFile(path)) {
+                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isTileRulesFile(path) || Util::isImageFile(path)) {
                             allowResourceDragDrop = true;
                             break;
                         }

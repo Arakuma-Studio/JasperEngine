@@ -15,10 +15,14 @@
 #include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
+#include "tilemap/TileRulesSceneLink.h"
 #include "tilemap/ObjectPlacementTool.h"
+#include "tilemap/RuleLayerContext.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapCellsCmd.h"
+#include "tilemap/ValueBrush.h"
 #include "util/UIProbe.h"
 #include "window/StatusBar.h"
 #include "tilemap/import/LevelImportApply.h"
@@ -159,6 +163,65 @@ using namespace jasperengine::editor::tilemap;
 
     // how long a notice outlives the hover's status
     constexpr double kNoticeSeconds = 8.0;
+
+    // S104 R40: the baked entries a brush on this layer takes with the cells it paints or erases (a
+    // layer without Tile Rules that holds some); null otherwise
+    TileEntries* bakedOf(const TileLayerContext& context) {
+        TilemapLayerComponent& layer = *context.layer;
+        if (!layer.tileRules.empty() || !layer.bakedTiles.isSet() || layer.bakedTiles.read().empty()) return nullptr;
+        return &layer.bakedTiles.edit();
+    }
+
+    // `withBaked`: an edit that paints or erases (a read or a copy leaves a shared store shared)
+    BrushTarget brushTargetOf(const TileLayerContext& context, bool withBaked = true) {
+        BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid,
+                           context.layer->seed};
+        if (withBaked) target.baked = bakedOf(context);
+        return target;
+    }
+
+    // S104 R2, R96: a Values layer's brushes paint values
+    bool valuesLayer(const TileLayerContext& context) {
+        return context.layer && tilemapvalues::isValuesLayer(*context.layer);
+    }
+
+    ValueTarget valueTargetOf(const TileLayerContext& context) {
+        TilemapLayerComponent& layer = *context.layer;
+        TileCells& cells = layer.cells.edit();
+        // a fresh store takes the layer's chunk size before its first value (as tilemapvalues::writeValues)
+        if (cells.getChunkSize() != layer.chunkSize && TileCells::isValidChunkSize(layer.chunkSize) && cells.empty()) cells.setChunkSize(layer.chunkSize);
+        return ValueTarget{cells, context.spec, tilemapvalues::layerBounds(context.scene, context.entity)};
+    }
+
+    // a value's name and colour from the layer's table ("#<n>" and white when the table lacks it)
+    std::string valueName(const TileValueTableRef& table, int value) {
+        const TileValueDef* def = table.find(value);
+        return def ? def->name : "#" + std::to_string(value);
+    }
+
+    ImU32 valueColor(const TileValueTableRef& table, int value, int alpha) {
+        int r = 255, g = 255, b = 255;
+        if (const TileValueDef* def = table.find(value); def && def->color.size() == 7) std::sscanf(def->color.c_str(), "#%02x%02x%02x", &r, &g, &b);
+        return IM_COL32(r, g, b, alpha);
+    }
+
+    // R104's "Walls: grass top": the rule layer and the rule that drew the top tile of a Rule
+    // layer's cell; "" when no rule drew there
+    std::string topRuleOf(Scene* scene, Entity ruleLayer, CellCoord cell) {
+        RuleLayerSolve solve;
+        RuleLayerRefusal why;
+        if (!resolveRuleLayer(scene, ruleLayer, solve, why)) return std::string();
+        const std::string& name = solve.layerComponent->ruleLayer;
+        // a painted override hides what the rules drew there (R26)
+        if (solve.layerComponent->cells.read().getTile(cell) != NO_TILE) return name + ": painted";
+        const tilerules::Explanation explained = tilerules::explain(solve.valueCells(), solve.context(), cell);
+        for (const tilerules::ExplainedRule& rule : explained.rules) {
+            if (rule.entries.empty()) continue;
+            const TileRule* found = solve.data().findRule(rule.ruleId);
+            return name + ": " + (found ? ruleDisplayName(*found) : "rule " + std::to_string(rule.ruleId));
+        }
+        return std::string();
+    }
 
 }
 
@@ -342,7 +405,7 @@ void TilemapTools::copySelection() {
     if (!selectionValid) return;
     const TileLayerContext context = resolve();
     if (!context.layer) return;
-    BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    BrushTarget target = tilemapscenetools::brushTargetOf(context, false);
     BrushStamp stamp;
     PixelProblem error;
     if (!copyRect(target, selectionRect, stamp, error)) {
@@ -367,15 +430,17 @@ void TilemapTools::deleteSelection() {
         notify(tilemapscenetools::lockedLayerMessage(context));
         return;
     }
-    BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    BrushTarget target = tilemapscenetools::brushTargetOf(context);
     BrushEdit edit;
     if (!deleteRect(target, selectionRect, edit)) {
         statusText = edit.error.message;
         return;
     }
     const std::vector<TileCellChange> changes = edit.patch.changes();
-    if (!changes.empty()) {
-        CommandHandle::get(context.sceneProject->id)->addCommandNoMerge(new TilemapCellsCmd(projectPtr, context.sceneProject->id, context.entity, changes, "Erase Tiles"));
+    std::vector<TileEntriesChange> entries = edit.baked.changes();
+    if (!changes.empty() || !entries.empty()) {
+        CommandHandle::get(context.sceneProject->id)->addCommandNoMerge(new TilemapCellsCmd(projectPtr, context.sceneProject->id, context.entity, changes, std::move(entries),
+                                                                                            tilemapscenetools::valuesLayer(context) ? "Erase Values" : "Erase Tiles"));
     }
     selectionValid = false;
     context.sceneProject->needUpdateRender = true;
@@ -491,6 +556,38 @@ void TilemapSceneTool::refreshStatus(const TileLayerContext& context) {
     char coords[64];
     std::snprintf(coords, sizeof(coords), "Cell (%d, %d)", hoverCell.x, hoverCell.y);
     statusText = coords;
+    // S104 R104: "Cell (12, -3) · Solid · Walls: grass top": the value, then the rule layer and the
+    // rule that drew the top tile there (the topmost Rule layer reading the Values layer that drew one)
+    const bool values = tilemapscenetools::valuesLayer(context);
+    if (values || tilemapvalues::isRuleLayer(layer)) {
+        const Entity source = values ? context.entity : layer.valueSource;
+        const TilemapLayerComponent* sourceLayer = source != NULL_ENTITY ? context.scene->findComponent<TilemapLayerComponent>(source) : nullptr;
+        std::string valuePart;
+        if (sourceLayer && tilemapvalues::isValuesLayer(*sourceLayer)) {
+            const int value = tilemapvalues::readValue(context.scene, source, hoverCell);
+            if (value != TILE_VALUE_EMPTY) valuePart = tilemapscenetools::valueName(tilemapvalues::tableOf(*sourceLayer), value);
+        }
+        std::string rulePart;
+        if (values) {
+            const std::vector<Entity> readers = ruleLayersReading(context.scene, context.entity);
+            for (const TileLayerRow& row : gridLayerRows(*context.sceneProject, context.grid)) {
+                if (std::find(readers.begin(), readers.end(), row.entity) == readers.end()) continue;
+                rulePart = tilemapscenetools::topRuleOf(context.scene, row.entity, hoverCell);
+                if (!rulePart.empty()) break;
+            }
+        } else {
+            rulePart = tilemapscenetools::topRuleOf(context.scene, context.entity, hoverCell);
+        }
+        if (values) {
+            if (!valuePart.empty()) statusText += " \xC2\xB7 " + valuePart;
+            if (!rulePart.empty()) statusText += " \xC2\xB7 " + rulePart;
+            const TileLayerBounds bounds = tilemapvalues::layerBounds(context.scene, context.entity);
+            if (bounds.bounded && !bounds.cells.contains(hoverCell)) statusText += " \xC2\xB7 outside the Level";
+            return;
+        }
+        if (!valuePart.empty()) statusText += " \xC2\xB7 " + valuePart;
+        if (!rulePart.empty() && layer.cells.read().getTile(hoverDisplay) == NO_TILE) statusText += " \xC2\xB7 " + rulePart;
+    }
     const TilesetData* data = context.tileset ? context.tileset->data.get() : nullptr;
     const int32_t tile = layer.cells.read().getTile(hoverDisplay);
     if (tile != NO_TILE) {
@@ -526,6 +623,39 @@ void TilemapSceneTool::beginStroke(StrokeShape shape, bool erase, Entity layer) 
     strokeErase = erase;
     edit = BrushEdit();
     strokeLayer = layer;
+    strokeValues = false;
+}
+
+void TilemapSceneTool::revertStroke(const TileLayerContext& context) {
+    edit.patch.revert(context.layer->cells.edit());
+    edit.patch.clear();
+    if (!edit.baked.empty()) {
+        edit.baked.revert(context.layer->bakedTiles.edit());
+        edit.baked.clear();
+    }
+}
+
+// S104 R96: a value stroke from `from` to `to` in the mode's shape; a Box and a Line preview by
+// rewriting the store (reverted, then applied at the new end), as the tile shapes do
+void TilemapSceneTool::paintValues(const TileLayerContext& context, CellCoord from, CellCoord to) {
+    const TileBrushState& brush = TilemapTools::get().brush();
+    if (!strokeErase && brush.value < 0) {
+        statusText = "Choose a value in the Tile Palette's Values tab";
+        return;
+    }
+    const int value = strokeErase ? TILE_VALUE_EMPTY : brush.value;
+    bool applied = true;
+    if (stroke == StrokeShape::Box || stroke == StrokeShape::Line) {
+        revertStroke(context);
+        const ValueTarget target = tilemapscenetools::valueTargetOf(context);
+        applied = stroke == StrokeShape::Box ? boxValues(target, CellRect::of(from, to), value, edit) : lineValues(target, from, to, value, edit);
+    } else if (stroke == StrokeShape::Flood) {
+        applied = floodValues(tilemapscenetools::valueTargetOf(context), to, value, edit);
+    } else {
+        applied = lineValues(tilemapscenetools::valueTargetOf(context), from, to, value, edit);
+    }
+    if (!applied) statusText = edit.error.message;
+    context.sceneProject->needUpdateRender = true;
 }
 
 // one brush application over a run of cells (the path of a Paint stroke, the cells of a Box or a
@@ -550,21 +680,27 @@ void TilemapSceneTool::applyAll(const BrushTarget& target, const TileBrushState&
 }
 
 void TilemapSceneTool::paintPoint(const TileLayerContext& context, CellCoord from, CellCoord to) {
+    if (strokeValues) {
+        paintValues(context, from, to);
+        return;
+    }
     TileBrushState& brush = TilemapTools::get().brush();
-    BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    BrushTarget target = tilemapscenetools::brushTargetOf(context);
     const std::vector<CellCoord> path = tilegrid::line(context.spec, from, to);
     applyAll(target, brush, path);
     context.sceneProject->needUpdateRender = true;
 }
 
 void TilemapSceneTool::paintShape(const TileLayerContext& context, CellCoord from, CellCoord to) {
+    if (strokeValues) {
+        paintValues(context, from, to);
+        return;
+    }
     TileBrushState& brush = TilemapTools::get().brush();
-    TileCells& cells = context.layer->cells.edit();
     // a Box and a Line preview by rewriting the store (R65): reverted, then applied at the new end
-    edit.patch.revert(cells);
-    edit.patch.clear();
+    revertStroke(context);
     edit.terrain = TerrainReport();
-    const BrushTarget target{cells, context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    const BrushTarget target = tilemapscenetools::brushTargetOf(context);
     PixelProblem cellsError;
     std::vector<CellCoord> covered;
     PaintOptions options;
@@ -595,8 +731,12 @@ void TilemapSceneTool::paintShape(const TileLayerContext& context, CellCoord fro
 }
 
 void TilemapSceneTool::applyFlood(const TileLayerContext& context, CellCoord cell) {
+    if (strokeValues) {
+        paintValues(context, cell, cell);
+        return;
+    }
     TileBrushState& brush = TilemapTools::get().brush();
-    const BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    const BrushTarget target = tilemapscenetools::brushTargetOf(context);
     PaintOptions options;
     options.keepTerrain = brush.keepTerrain;
     bool applied = true;
@@ -619,6 +759,12 @@ void TilemapSceneTool::applyFlood(const TileLayerContext& context, CellCoord cel
 
 const char* TilemapSceneTool::undoName() const {
     const TileBrushState& brush = TilemapTools::get().brush();
+    if (strokeValues) {
+        if (strokeErase) return "Erase Values";
+        if (stroke == StrokeShape::Box) return "Box Fill Values";
+        if (stroke == StrokeShape::Flood) return "Flood Fill Values";
+        return "Paint Values";
+    }
     if (stroke == StrokeShape::Move) return "Move Tiles";
     if (brush.terrainOn) return "Paint Terrain";
     if (strokeErase) return "Erase Tiles";
@@ -630,10 +776,12 @@ const char* TilemapSceneTool::undoName() const {
 void TilemapSceneTool::finishStroke() {
     Project* project = TilemapTools::get().project();
     const std::vector<TileCellChange> changes = edit.patch.changes();
-    if (project && !changes.empty()) {
-        CommandHandle::get(sceneId)->addCommandNoMerge(new TilemapCellsCmd(project, sceneId, strokeLayer, changes, undoName()));
+    std::vector<TileEntriesChange> entries = edit.baked.changes();
+    if (project && (!changes.empty() || !entries.empty())) {
+        CommandHandle::get(sceneId)->addCommandNoMerge(new TilemapCellsCmd(project, sceneId, strokeLayer, changes, std::move(entries), undoName()));
     }
     stroke = StrokeShape::None;
+    strokeValues = false;
     edit = BrushEdit();
 }
 
@@ -649,8 +797,9 @@ SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
     hoverDisplay = display;
 
     const TileBrushState& brush = tools.brush();
-    const bool terrainBrush = brush.terrainOn;
-    const CellCoord cell = terrainBrush ? logical : display;
+    // terrains and (S104) values are logical cells, tiles display cells
+    const bool logicalCells = brush.terrainOn || tilemapscenetools::valuesLayer(context);
+    const CellCoord cell = logicalCells ? logical : display;
 
     // Ctrl picks (R65), with every tool
     if (event.ctrl) {
@@ -684,24 +833,29 @@ SceneToolPress TilemapSceneTool::press(const SceneToolEvent& event) {
 
 void TilemapSceneTool::beginShape(const TileLayerContext& context, CellCoord cell, bool erase) {
     strokeSeed = static_cast<uint32_t>(++strokeCounter);
+    const bool values = tilemapscenetools::valuesLayer(context);
     switch (mode) {
         case TileTool::Box:
             beginStroke(StrokeShape::Box, erase, context.entity);
+            strokeValues = values;
             strokeStart = strokeLast = cell;
             paintShape(context, cell, cell);
             break;
         case TileTool::Line:
             beginStroke(StrokeShape::Line, erase, context.entity);
+            strokeValues = values;
             strokeStart = strokeLast = cell;
             paintShape(context, cell, cell);
             break;
         case TileTool::Flood:
             beginStroke(StrokeShape::Flood, erase, context.entity);
+            strokeValues = values;
             applyFlood(context, cell);
             strokeStart = strokeLast = cell;
             break;
         default:
             beginStroke(StrokeShape::Paint, erase, context.entity);
+            strokeValues = values;
             strokeStart = strokeLast = cell;
             paintPoint(context, cell, cell);
             break;
@@ -721,7 +875,7 @@ SceneToolPress TilemapSceneTool::rightPress(const SceneToolEvent& event) {
     hoverValid = true;
     hoverCell = logical;
     hoverDisplay = display;
-    beginShape(context, TilemapTools::get().brush().terrainOn ? logical : display, true);
+    beginShape(context, TilemapTools::get().brush().terrainOn || tilemapscenetools::valuesLayer(context) ? logical : display, true);
     return SceneToolPress::Captured;
 }
 
@@ -754,6 +908,7 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
     std::vector<LayerProbe> probes;
     std::vector<std::pair<CellCoord, CellCoord>> hits;
     std::vector<bool> objectRows;
+    std::vector<bool> resolved;
     for (Entity candidate : candidates) {
         LayerProbe probe;
         CellCoord logical, display;
@@ -771,6 +926,8 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
         } else {
             const TileLayerContext context = tools.resolveLayer(sceneId, candidate);
             if (context.layer && cellsAt(event, context, logical, display)) {
+                resolved.resize(probes.size() + 1, false);
+                resolved[probes.size()] = true;
                 probe.hidden = sceneview::isHidden(*context.sceneProject, candidate);
                 probe.locked = sceneview::isPickLocked(*context.sceneProject, candidate);
                 probe.occupied = cellOccupied(context.layer->cells.read(), logical, display);
@@ -779,6 +936,10 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
         probes.push_back(probe);
         hits.emplace_back(logical, display);
         objectRows.push_back(objects);
+    }
+    // S104 R110: with the Tile Rules window open, a generated tile selects the rule that made it
+    for (size_t i = 0; i < resolved.size(); i++) {
+        if (resolved[i] && !probes[i].hidden && selectGeneratedRule(tools.project(), sceneId, candidates[i], hits[i].first)) return true;
     }
     const int index = topmostPickable(probes);
     if (index < 0) {
@@ -804,7 +965,13 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
 void TilemapSceneTool::pickAt(const TileLayerContext& context, CellCoord logical, CellCoord display) {
     TilemapTools& tools = TilemapTools::get();
     TileBrushState& brush = tools.brush();
-    const BrushTarget target{context.layer->cells.edit(), context.tileset ? context.tileset->data.get() : nullptr, context.spec, context.layer->dualGrid, context.layer->seed};
+    if (tilemapscenetools::valuesLayer(context)) {
+        // S104 R96, R99: a cell's value becomes the brush's (an empty cell leaves it)
+        const int value = pickValue(tilemapscenetools::valueTargetOf(context), logical);
+        if (value != TILE_VALUE_EMPTY) brush.value = value;
+        return;
+    }
+    const BrushTarget target = tilemapscenetools::brushTargetOf(context, false);
     const BrushStamp stamp = pick(target, display);
     const int terrain = context.layer->cells.read().getTerrain(logical);
     if (!stamp.empty()) {
@@ -840,7 +1007,7 @@ void TilemapSceneTool::drag(const SceneToolEvent& event) {
     hoverCell = logical;
     hoverDisplay = display;
     const TileBrushState& brush = tools.brush();
-    const CellCoord cell = brush.terrainOn ? logical : display;
+    const CellCoord cell = brush.terrainOn || strokeValues ? logical : display;
 
     if (stroke == StrokeShape::Select) {
         if (cell != strokeLast) {
@@ -904,14 +1071,15 @@ void TilemapSceneTool::cancel() {
     ObjectBrush::get().cancel();
     TilemapTools& tools = TilemapTools::get();
     const TileLayerContext context = tools.resolve();
-    if (context.layer && context.entity == strokeLayer && stroke != StrokeShape::None && !edit.patch.empty()) {
-        edit.patch.revert(context.layer->cells.edit());
+    if (context.layer && context.entity == strokeLayer && stroke != StrokeShape::None && (!edit.patch.empty() || !edit.baked.empty())) {
+        revertStroke(context);
         context.sceneProject->needUpdateRender = true;
     }
     if (stroke == StrokeShape::Select) {
         tools.clearSelection();
     }
     stroke = StrokeShape::None;
+    strokeValues = false;
     edit = BrushEdit();
     // the dim is the tool's while it is up (drawOverlay): leaving it undims this view's scene, also
     // when the active layer is gone or in another scene
@@ -1047,6 +1215,18 @@ void TilemapSceneTool::drawTileGhost(const TileLayerContext& context, SceneRende
 }
 
 void TilemapSceneTool::drawGhost(const TileLayerContext& context, SceneRender& render, ImDrawList& list) {
+    if (hoverValid && tilemapscenetools::valuesLayer(context)) {
+        // S104 R96: the chosen value's colour over the cell under the pointer
+        const int value = TilemapTools::get().brush().value;
+        if (value <= TILE_VALUE_EMPTY) return;
+        const TileCellPolygon polygon = tilegrid::cellPolygon(context.spec, hoverCell);
+        ImVec2 points[6];
+        for (int i = 0; i < polygon.count; i++) {
+            if (!SceneTools::worldToScreen(sceneId, render, tilemapscenetools::cellLocalToWorld(context, polygon.points[i]), points[i])) return;
+        }
+        list.AddConvexPolyFilled(points, polygon.count, tilemapscenetools::valueColor(tilemapvalues::tableOf(*context.layer), value, 150));
+        return;
+    }
     if (!hoverValid || !context.tileset) return;
     const TilesetData* data = context.tileset->data.get();
     TilemapTools& tools = TilemapTools::get();
@@ -1078,6 +1258,42 @@ void TilemapSceneTool::drawGhost(const TileLayerContext& context, SceneRender& r
     }
 }
 
+void TilemapSceneTool::drawBounds(const TileLayerContext& context, SceneRender& render, ImDrawList& list) {
+    const TileLayerBounds bounds = tilemapvalues::layerBounds(context.scene, context.entity);
+    if (!bounds.bounded || bounds.cells.isEmpty()) return;
+    const ImU32 color = IM_COL32(120, 230, 140, 230);
+    const float thickness = 2.0f;
+    const CellRect& rect = bounds.cells;
+    if (context.spec.layout == TileGridLayout::Rectangle) {
+        TilePoint lo, hi, unused;
+        tilegrid::cellBounds(context.spec, CellCoord{rect.minX, rect.minY}, lo, unused);
+        tilegrid::cellBounds(context.spec, CellCoord{rect.maxX, rect.maxY}, unused, hi);
+        const TilePoint corners[4] = {{lo.x, lo.y}, {hi.x, lo.y}, {hi.x, hi.y}, {lo.x, hi.y}};
+        ImVec2 points[4];
+        for (int i = 0; i < 4; i++) {
+            if (!SceneTools::worldToScreen(sceneId, render, tilemapscenetools::cellLocalToWorld(context, corners[i]), points[i])) return;
+        }
+        list.AddPolyline(points, 4, color, ImDrawFlags_Closed, thickness);
+    } else {
+        // the edge cells' outlines (a staggered or hexagon edge is not a line); a far too large
+        // rectangle is left undrawn rather than costing a frame
+        if (rect.width() + rect.height() > 4000) return;
+        for (int64_t y = rect.minY; y <= rect.maxY; y++) {
+            for (int64_t x = rect.minX; x <= rect.maxX; x++) {
+                if (x == rect.minX || x == rect.maxX || y == rect.minY || y == rect.maxY)
+                    drawCellOutline(context, render, list, CellCoord{(int32_t)x, (int32_t)y}, color, thickness, false);
+            }
+        }
+    }
+    if (UIProbe::enabled()) {
+        // the UI tests read that the bounds were drawn, and which cells they hold
+        const ImVec2 corner = list.GetClipRectMin();
+        UIProbe::rect("tilemap.values.bounds." + std::to_string(rect.minX) + "." + std::to_string(rect.minY) + "." + std::to_string(rect.maxX) + "." +
+                          std::to_string(rect.maxY),
+                      corner.x + 1.0f, corner.y + 1.0f, corner.x + 2.0f, corner.y + 2.0f);
+    }
+}
+
 void TilemapSceneTool::drawOverlay(SceneRender& render, ImDrawList& list) {
     TilemapTools& tools = TilemapTools::get();
     TileLayerContext context = tools.resolve();
@@ -1094,7 +1310,9 @@ void TilemapSceneTool::drawOverlay(SceneRender& render, ImDrawList& list) {
     drawGrid(context, render, list);
 
     const TileBrushState& brush = tools.brush();
-    const bool display = !brush.terrainOn;
+    const bool display = !brush.terrainOn && !tilemapscenetools::valuesLayer(context);
+    // S104 R4: a Values layer under a Level paints only inside it
+    if (tilemapscenetools::valuesLayer(context)) drawBounds(context, render, list);
     if (hoverValid && stroke == StrokeShape::None && (mode == TileTool::Paint || mode == TileTool::Box || mode == TileTool::Line || mode == TileTool::Flood)) {
         drawGhost(context, render, list);
     }
@@ -1129,6 +1347,11 @@ void TilemapSceneTool::drawOverlay(SceneRender& render, ImDrawList& list) {
     // the hovered cell
     if (hoverValid) {
         drawCellOutline(context, render, list, display ? hoverDisplay : hoverCell, accent, 2.0f, display);
+    }
+    if (UIProbe::enabled() && !statusText.empty()) {
+        // the UI tests read the status pill's text (S104 R104) by its probe name
+        const ImVec2 corner = list.GetClipRectMin();
+        UIProbe::rect("tilemap.status." + statusText, corner.x + 1.0f, corner.y + 1.0f, corner.x + 2.0f, corner.y + 2.0f);
     }
 }
 

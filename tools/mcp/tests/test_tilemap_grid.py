@@ -5,6 +5,13 @@ error with its fix; rollback on a failing later op; preview writes nothing and a
 the same operation gives the same cells as the brush rules. S104 (R65, R119, R121, R124, R129; AC22's
 Levels): add_level at a place and beside a Level, move_level, resize_level, the Level World's
 overview and its stable image, unknown_level, level_overlap as a warning and with strict, rollback.
+
+S104 values and rules (docs/specs/S104-level-design.md R119, R121, R124, R127, R129, the values and
+rules parts of AC22; editor/mcp/tools/TilemapValueOps.cpp): a .tilerules `tileset` creates the Grid,
+the Values layer, its Rule layers and the collider in one step; the values op and include_terrain
+read the same grid back; a Rule layer reads as its rules draw it (text, entries, a stable image);
+the tile list only with include_tiles; clipped_cells under a Level; the next hint after values a
+Rule layer draws nothing on; the wrong-op errors and the new kinds with their fixes.
 """
 
 from __future__ import annotations
@@ -119,7 +126,10 @@ async def test_paint_and_flips_and_region(ed: Editor):
     legend = got["grid"]["legend"]
     names = [[None if ch == "." else legend[ch] for ch in line] for line in got["grid"]["lines"]]
     ids = {"a": 0, "b": 1, "c": 2, "d": 3}
-    tile_names = {rect["index"]: rect["name"] for rect in got["rects"]}
+    # S104 R121 (a deliberate change): the tileset's tile list comes with include_tiles only
+    ed.check("rects" not in got, "no tile list on a plain read")
+    listed = await ed.call("get_tilemap", scene=sid, entity=layer, region=[-1, 4, 1, 5], include_tiles=True)
+    tile_names = {rect["index"]: rect["name"] for rect in listed["rects"]}
     expected = [[tile_names[ids[ch]] if ch != "." else None for ch in line] for line in ["abc", "d.a"]]
     ed.check_eq(names, expected, "the top line is the highest row, negative x included")
     ed.check_eq(got["region"], [-1, 4, 1, 5], "the region returned")
@@ -668,6 +678,158 @@ async def test_place_on_a_grid_of_object_layers_alone(ed: Editor):
     ed.check_eq(read["layers"], [], "the Grid has no Tilemap Layer")
     ed.check_eq([(o["cell"], o["values"]) for o in read["objects"]], [([3, -2], {"hp": 7})], f"its objects: {read}")
     ed.check("objects" not in await ed.call("get_tilemap", scene=sid, entity=grid), "objects only with include_tiles")
+
+
+# ---------------------------------------------------------------- S104 values and rules
+
+LEVEL_RULES = "assets/art/level.tilerules"
+# block_3x3 at the overworld sheet's top-left (4 columns): its nine tiles
+BLOCK = {"nw": 0, "n": 1, "ne": 2, "w": 4, "c": 5, "e": 6, "sw": 8, "s": 9, "se": 10}
+
+
+async def level_rules(ed: Editor) -> None:
+    """A Tile Rules asset over the overworld tileset: Solid (collides) drawn by block_3x3, Water (a
+    sensor) with no rule, so Water cells get no tile"""
+    if (ed.project / LEVEL_RULES).exists():
+        return
+    await ed.call("tool_groups", enable=["tilemaps"])
+    made = await ed.call("edit_tile_rules", path=LEVEL_RULES, output=True,
+                         values=[{"name": "Solid", "collision": "solid"}, {"name": "Water", "collision": "sensor"}],
+                         layers=[{"name": "Walls", "tileset": TILESET}],
+                         template={"name": "block_3x3", "origin": [0, 0], "value": "Solid", "group": "Ground"})
+    ed.check(made.get("written"), f"the fixture asset: {made}")
+
+
+def grid_names(got: dict, top: int | None = None, left: int | None = None) -> dict:
+    """(x, y) -> name of a text grid read back through its legend ('.' left out); its corner from its
+    rows and columns unless given"""
+    top = got["rows"][1] if top is None else top
+    left = got["columns"][0] if left is None else left
+    out = {}
+    for i, line in enumerate(got["lines"]):
+        for j, ch in enumerate(line):
+            if ch != ".":
+                out[(left + j, top - i)] = got["legend"][ch]
+    return out
+
+
+async def test_values_create_from_tile_rules_and_read_back(ed: Editor):
+    await level_rules(ed)
+    sid = await scene(ed, "Values")
+    steps = await undo_count(ed, sid)
+    grid = ["SSS", "SSS", "SSS", "...", "WWW"]
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Level"}, tileset=LEVEL_RULES,
+                         ops=[{"op": "values", "at": [0, -2], "legend": {"S": "Solid", "W": "Water"}, "grid": grid}])
+    ed.check_eq(await undo_count(ed, sid) - steps, 1, "Grid, layers, collider and values: one undo step")
+    ed.check(made["created"] and made["layer"]["name"] == "Values", f"the Values layer is the call's layer: {made['layer']}")
+    ed.check_eq([layer["name"] for layer in made["rule_layers"]], ["Walls"], "one Rule layer per rule layer")
+    ed.check(made["collider"], "a value collides: the Values collider")
+    ed.check_eq((made["values_written"], made["clipped_cells"]), (12, 0), "written and clipped counts")
+    ed.check_eq(made["grid"]["legend"], {"S": "Solid", "W": "Water"}, f"the call's grid shows values: {made['grid']}")
+    # R127: Water has no rule: the Rule layer draws nothing on it, and the result says where to look
+    ed.check("edit_tile_rules" in made.get("next", "") and "check" in made.get("next", ""), f"the next hint: {made.get('next')}")
+    ed.check("check_level" in made.get("next", ""), f"R127: an applied values op points at check_level: {made.get('next')}")
+    ed.check(any(w.startswith("no_tile_for_value") for w in made["warnings"]), f"the warning: {made['warnings']}")
+
+    values, walls = made["layer"]["id"], made["rule_layers"][0]["id"]
+    read = await ed.call("get_tilemap", scene=sid, entity=made["grid"]["id"])
+    kinds = {layer["name"]: layer for layer in read["layers"]}
+    ed.check_eq((kinds["Values"]["kind"], kinds["Walls"]["kind"]), ("values", "rules"), f"the kinds: {read['layers']}")
+    ed.check_eq(kinds["Walls"]["value_source"]["id"], values, "the Rule layer reads the Values layer")
+    ed.check_eq(kinds["Walls"]["rule_layer"], "Walls", "its rule layer")
+    collider = (await ed.call("get_entity", scene=sid, entity=values, components=["tilemapcollider2d", "rigidbody2d"]))["components"]
+    ed.check_eq(collider.get("tilemapcollider2d", {}).get("source"), "values", f"the collider reads values: {collider}")
+
+    # the values grid reads back as written (R121)
+    terrain = (await ed.call("get_tilemap", scene=sid, entity=values, include_terrain=True))["terrain"]
+    written = grid_names({"lines": grid, "legend": {"S": "Solid", "W": "Water"}}, 2, 0)
+    ed.check_eq(grid_names(terrain), written, f"include_terrain reads the same grid: {terrain}")
+
+    # the Rule layer reads as its rules draw it: the block's pieces at the corners, edges and centre
+    rule = await ed.call("get_tilemap", scene=sid, entity=walls, include_tiles=True)
+    ed.check("rects" in rule, "include_tiles carries the tile list")
+    tiles = {tuple(e["cell"]): e["tile"] for e in rule["entries"]}
+    ed.check_eq({cell: tiles.get(cell) for cell in ((0, 2), (1, 2), (2, 2), (1, 1), (2, 0))},
+                {(0, 2): BLOCK["nw"], (1, 2): BLOCK["n"], (2, 2): BLOCK["ne"], (1, 1): BLOCK["c"], (2, 0): BLOCK["se"]}, f"the entries: {rule['entries']}")
+    ed.check(not any(cell[1] < 0 for cell in tiles), "nothing on Water or the empty row")
+    ed.check_eq(rule["generated_tiles"], 9, "nine generated tiles")
+    text = grid_names(rule["grid"])
+    ed.check_eq(sorted(text), sorted((x, y) for x in range(3) for y in range(3)), f"the text grid shows the top tile per cell: {rule['grid']}")
+    ed.check("rects" not in await ed.call("get_tilemap", scene=sid, entity=walls), "no tile list without include_tiles")
+    first = await ed.call_raw("get_tilemap", {"scene": sid, "entity": walls, "image": True}, timeout=60)
+    second = await ed.call_raw("get_tilemap", {"scene": sid, "entity": walls, "image": True}, timeout=60)
+    ed.check(first.images and second.images, "the Rule layer's image")
+    ed.check_eq(hashlib.sha256(first.images[0][0]).hexdigest(), hashlib.sha256(second.images[0][0]).hexdigest(), "the same image bytes (R129)")
+    width, height, _ = pngdiff.decode(first.images[0][0])
+    # the default region: every cell the rules reach, the values grown by one ring (block_3x3's 3 x 3)
+    ed.check_eq((rule["region"], (width, height)), ([-1, -3, 3, 3], (5 * 16, 7 * 16)), "the generated tiles' region")
+
+    # a painted override hides the generated tiles of its cell (R26): the text shows it
+    await ed.call("edit_tilemap", scene=sid, entity=walls, ops=[{"op": "set", "cells": [[1, 1, 15]]}])
+    painted = await ed.call("get_tilemap", scene=sid, entity=walls, region=[1, 1, 1, 1], include_tiles=True)
+    ed.check_eq(painted["cells"], [[1, 1, 15, 0]], "the override")
+    ed.check_eq([e["tile"] for e in painted["entries"]], [BLOCK["c"]], "the generated tile stays, hidden")
+
+    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid)
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Level"))["count"], 0, "one undo takes the Grid, its layers and the collider")
+
+
+async def test_values_preview_clipping_and_errors(ed: Editor):
+    await level_rules(ed)
+    sid = await scene(ed, "ValueErrors")
+    steps = await undo_count(ed, sid)
+    preview = await ed.call("edit_tilemap", scene=sid, create={"name": "Ghost"}, tileset=LEVEL_RULES, preview=True,
+                            ops=[{"op": "values", "value": "Water", "from": [0, 0], "to": [1, 0]}])
+    ed.check_eq([layer["name"] for layer in preview["rule_layers"]], ["Walls"], "a preview names the Rule layers it would make")
+    ed.check("no_tile_for_value" in " ".join(preview["warnings"]), f"and what they would not draw: {preview['warnings']}")
+    ed.check_eq(await undo_count(ed, sid), steps, "a preview writes nothing")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Ghost"))["count"], 0, "and makes no GameObject")
+
+    # R4: under a Level the writes outside its rectangle are dropped and counted
+    room = (await ed.call("create_entity", scene=sid, type="empty", name="Room", components=["level"], values={"level": {"size": [4, 2]}}))["entity_id"]
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Clip", "parent": room}, tileset=LEVEL_RULES, cell_size=[1, 1])
+    values = made["layer"]["id"]
+    await ed.call("wait", frames=2)
+    clipped = await ed.call("edit_tilemap", scene=sid, entity=values, ops=[{"op": "values", "value": "Solid", "from": [0, 0], "to": [5, 2]}])
+    ed.check_eq((clipped["values_written"], clipped["clipped_cells"]), (8, 10), f"4 x 2 cells inside, 10 outside: {clipped}")
+    ed.check("check_level" in clipped.get("next", "") and "Room" in clipped["next"], f"the hint checks the Level holding the layer: {clipped.get('next')}")
+    ed.check("check_level" not in preview.get("next", ""), "a preview gets no check_level hint")
+    inside = grid_names((await ed.call("get_tilemap", scene=sid, entity=values, include_terrain=True))["terrain"])
+    ed.check_eq(sorted(inside), sorted((x, y) for x in range(4) for y in range(2)), f"only the Level's cells hold values: {sorted(inside)}")
+    walls = made["rule_layers"][0]["id"]
+
+    base = {"scene": sid}
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": values, "ops": [{"op": "terrain", "terrain": "Water", "from": [0, 0]}]})
+    ed.check_eq(kind["kind"], "values_layer", f"terrain on a Values layer: {kind}")
+    ed.check("values" in kind["fix"], f"the fix names the values op: {kind['fix']}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": values, "ops": [{"op": "set", "cells": [[0, 0, 1]]}]})
+    ed.check_eq(kind["kind"], "values_layer", f"a tile on a Values layer: {kind}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": walls, "ops": [{"op": "values", "value": "Solid", "cells": [[0, 0]]}]})
+    ed.check_eq(kind["kind"], "values_layer", f"values on a Rule layer: {kind}")
+    ed.check("Values" in kind["fix"], f"the fix names its Value Source: {kind['fix']}")
+    tiles = await ed.call("edit_tilemap", scene=sid, create={"name": "Tiles"}, tileset=TILESET, ops=[{"op": "set", "cells": [[0, 0, 0]]}])
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": tiles["tilemap"]["id"], "ops": [{"op": "values", "value": "Solid", "cells": [[0, 0]]}]})
+    ed.check_eq(kind["kind"], "values_layer", f"values on a tile layer: {kind}")
+    ed.check("terrain" in kind["fix"], f"the fix names the terrain op: {kind['fix']}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": values, "ops": [{"op": "values", "value": "Lava", "cells": [[0, 0]]}]})
+    ed.check_eq(kind["kind"], "unknown_value", f"unknown_value: {kind}")
+    ed.check("Solid" in kind["fix"] and "Water" in kind["fix"], f"the fix lists the values: {kind['fix']}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": values, "ops": [{"op": "values", "grid": "SX", "legend": {"S": "Solid"}}]})
+    ed.check_eq(kind["kind"], "unknown_value", f"a grid character outside the legend: {kind}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "create": {"name": "Gone"}, "tileset": "assets/art/none.tilerules"})
+    ed.check_eq(kind["kind"], "tile_rules_missing", f"tile_rules_missing: {kind}")
+    kind = await errors_of(ed, "edit_tilemap", {**base, "entity": values, "tileset": LEVEL_RULES})
+    ed.check_eq(kind["kind"], "invalid_value", f"a .tilerules without create: {kind}")
+    ed.check("create" in kind["fix"], f"the fix names create: {kind['fix']}")
+    kind = await errors_of(ed, "get_tilemap", {**base, "entity": values, "image": True})
+    ed.check_eq(kind["kind"], "values_layer", f"a Values layer draws nothing: {kind}")
+    ed.check("Walls" in kind["fix"], f"the fix names its Rule layer: {kind['fix']}")
+    # R124 unknown_rule_layer: a Rule layer naming a rule layer its asset lacks reads with the warning
+    await ed.call("set_properties", scene=sid, entity=walls, values={"tilemaplayer": {"ruleLayer": "Nope"}})
+    read = await ed.call("get_tilemap", scene=sid, entity=walls)
+    ed.check(any(w.startswith("unknown_rule_layer") and "Walls" in w for w in read.get("warnings", [])), f"unknown_rule_layer, naming the fix: {read.get('warnings')}")
+    await ed.call("undo", scene=sid)
 
 
 # ---------------------------------------------------------------- S104 Levels (R65, R119, R121, R124, R129; AC22)

@@ -16,7 +16,6 @@
 #include "component/ObjectLayerComponent.h"
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
-#include "component/Transform.h"
 #include "level/LevelQueries.h"
 #include "math/Matrix4.h"
 #include "mcp/McpRefs.h"
@@ -273,8 +272,7 @@ bool layerInfo(Scene* scene, Entity layer, LayerInfo& out) {
             grid = at;
             break;
         }
-        const Transform* transform = scene->findComponent<Transform>(at);
-        at = transform ? transform->parent : NULL_ENTITY;
+        at = levels::parentOf(scene, at);
     }
     if (grid == NULL_ENTITY) return false;
     out.scene = scene;
@@ -332,9 +330,8 @@ CellCoord cellOfPosition(const TileGridSpec& spec, const Vector3& position) {
 }
 
 bool rayToCell(Scene* scene, const LayerInfo& info, const Ray& ray, TilePoint& point, CellCoord& cell) {
-    const Transform* transform = scene ? scene->findComponent<Transform>(info.layer) : nullptr;
-    if (!transform) return false;
-    const Matrix4 inverse = transform->modelMatrix.inverse();
+    if (!levels::hasTransform(scene, info.layer)) return false;
+    const Matrix4 inverse = levels::worldMatrixOf(scene, info.layer).inverse();
     const Vector3 origin = inverse * ray.getOrigin();
     const Vector3 end = inverse * (ray.getOrigin() + ray.getDirection());
     const Vector3 direction = end - origin;
@@ -359,12 +356,11 @@ std::vector<PlacedObjectInfo> objectsOf(SceneProject* sceneProject, Entity layer
     LayerInfo info;
     if (!layerInfo(scene, layer, info)) return out;
     for (Entity entity : sceneProject->entities) {
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (!transform || transform->parent != layer) continue;
+        if (levels::parentOf(scene, entity) != layer) continue;
         PlacedObjectInfo object;
         object.entity = entity;
         if (const PrefabComponent* component = scene->findComponent<PrefabComponent>(entity)) object.prefab = fs::path(component->path).lexically_normal();
-        object.cell = cellOfPosition(info.spec, transform->position);
+        object.cell = cellOfPosition(info.spec, levels::localPositionOf(scene, entity));
         out.push_back(std::move(object));
     }
     return out;
@@ -460,8 +456,7 @@ Entity findObjectLayer(SceneProject* sceneProject, Entity grid, const std::strin
     if (!sceneProject || !sceneProject->scene) return NULL_ENTITY;
     Scene* scene = sceneProject->scene;
     for (Entity entity : sceneProject->entities) {
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (!transform || transform->parent != grid || scene->getEntityName(entity) != name) continue;
+        if (levels::parentOf(scene, entity) != grid || scene->getEntityName(entity) != name) continue;
         if (scene->findComponent<ObjectLayerComponent>(entity)) return entity;
         if (other && *other == NULL_ENTITY) *other = entity;
     }
@@ -632,13 +627,12 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
             }
         }
         if (moved) {
-            const Transform* transform = scene->findComponent<Transform>(entity);
-            if (transform && transform->parent != item.layer &&
+            if (levels::hasTransform(scene, entity) && levels::parentOf(scene, entity) != item.layer &&
                 !history->addCommandNoMerge(new MoveEntityOrderCmd(project, sceneId, entity, item.layer, InsertionType::INTO))) {
                 return fail("limit_reached", where + ".prefab", "the existing " + scene->getEntityName(entity) + " could not be moved under the Object Layer",
                             "unpack or move it by hand, or set the prefab's placement limit to Prevent");
             }
-            const Vector3 current = scene->getComponent<Transform>(entity).position;
+            const Vector3 current = levels::localPositionOf(scene, entity);
             const Vector3 position = planeToPosition(info.spec, point, current);
             if (position != current) {
                 history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "position", position));
@@ -648,10 +642,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
             }
         } else {
             Prefab* asset = project->loadPrefabAsset(relative);
-            Vector3 keep(0.0f, 0.0f, 0.0f);
-            if (asset && asset->registry && asset->root != NULL_ENTITY) {
-                if (const Transform* root = asset->registry->findComponent<Transform>(asset->root)) keep = root->position;
-            }
+            const Vector3 keep = asset && asset->registry ? levels::localPositionOf(asset->registry.get(), asset->root) : Vector3(0.0f, 0.0f, 0.0f);
             auto* create = new ImportPrefabCmd(project, sceneId, relative, item.layer, true);
             create->setQuiet(true);
             create->setDropPosition(planeToPosition(info.spec, point, keep), false);
@@ -681,9 +672,8 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
     // the object's world position (FieldGizmos' convention: rotation and scale do not apply), a vec2
     // in the nearest Grid's plane
     const auto pointJson = [&](const LayerInfo& info, Entity entity, ScriptPropertyType type, CellCoord cell) -> Json {
-        const Transform* layerTransform = scene->findComponent<Transform>(info.layer);
-        const Matrix4 model = layerTransform ? layerTransform->modelMatrix : Matrix4();
-        const Vector3 at = scene->getComponent<Transform>(entity).position;
+        const Matrix4 model = levels::worldMatrixOf(scene, info.layer);
+        const Vector3 at = levels::localPositionOf(scene, entity);
         const Vector3 centre = planeToPosition(info.spec, tilegrid::cellCenter(info.spec, cell), at);
         const ScriptPropertyElement element = FieldGizmos::worldToPoint(model * at, FieldGizmos::planeOf(FieldGizmos::nearestGrid(scene, entity)),
                                                                          type == ScriptPropertyType::Vector3, model * centre);

@@ -13,10 +13,16 @@ editor::tilemap::TilemapCellsCmd::TilemapCellsCmd(Project* project, uint32_t sce
 }
 
 editor::tilemap::TilemapCellsCmd::TilemapCellsCmd(Project* project, uint32_t sceneId, Entity layer, std::vector<TileCellChange> changes, std::string name):
+    TilemapCellsCmd(project, sceneId, layer, std::move(changes), {}, std::move(name)) {
+}
+
+editor::tilemap::TilemapCellsCmd::TilemapCellsCmd(Project* project, uint32_t sceneId, Entity layer, std::vector<TileCellChange> changes,
+                                                  std::vector<TileEntriesChange> entries, std::string name):
     project(project), sceneId(sceneId), name(std::move(name)) {
     LayerChanges changesOfLayer;
     changesOfLayer.layer = layer;
     changesOfLayer.changes = std::move(changes);
+    changesOfLayer.entries = std::move(entries);
     layerChanges.push_back(std::move(changesOfLayer));
 }
 
@@ -31,6 +37,14 @@ bool editor::tilemap::TilemapCellsCmd::apply(bool forward) {
         for (const TileCellChange& change : layer.changes) {
             cells.set(change.cell, forward ? change.newValue : change.oldValue);
             cells.setTerrainValue(change.cell, forward ? change.newTerrain : change.oldTerrain);
+        }
+        if (!layer.entries.empty()) {
+            TileEntries& baked = component->bakedTiles.edit();
+            if (forward) {
+                for (const TileEntriesChange& change : layer.entries) baked.replaceAt(change.cell, change.newEntries);
+            } else {
+                for (auto it = layer.entries.rbegin(); it != layer.entries.rend(); ++it) baked.replaceAt(it->cell, it->oldEntries);
+            }
         }
         applied = true;
     }
@@ -52,13 +66,16 @@ void editor::tilemap::TilemapCellsCmd::undo() {
 
 bool editor::tilemap::TilemapCellsCmd::isNoOp() const {
     for (const LayerChanges& layer : layerChanges) {
-        if (!layer.changes.empty()) return false;
+        if (!layer.changes.empty() || !layer.entries.empty()) return false;
     }
     return true;
 }
 
 size_t editor::tilemap::TilemapCellsCmd::memoryBytes() const {
     size_t bytes = sizeof(*this) + name.capacity() + layerChanges.capacity() * sizeof(LayerChanges);
-    for (const LayerChanges& layer : layerChanges) bytes += layer.changes.capacity() * sizeof(TileCellChange);
+    for (const LayerChanges& layer : layerChanges) {
+        bytes += layer.changes.capacity() * sizeof(TileCellChange) + layer.entries.capacity() * sizeof(TileEntriesChange);
+        for (const TileEntriesChange& change : layer.entries) bytes += (change.oldEntries.capacity() + change.newEntries.capacity()) * sizeof(TileEntry);
+    }
     return bytes;
 }

@@ -8,7 +8,7 @@
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "component/ScriptComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "external/IconsFontAwesome6.h"
 #include "math/AABB.h"
 #include "render/SceneRender.h"
@@ -163,9 +163,9 @@ void ReferencePickTool::drawOverlay(SceneRender& render, ImDrawList& list) {
             }
         }
         if (!placed) {
-            const Transform* transform = sceneProject->scene->findComponent<Transform>(entity);
             ImVec2 screen;
-            if (!transform || !SceneTools::worldToScreen(sceneId, render, transform->worldPosition, screen)) continue;
+            if (!levels::hasTransform(sceneProject->scene, entity) ||
+                !SceneTools::worldToScreen(sceneId, render, levels::worldPositionOf(sceneProject->scene, entity), screen)) continue;
             lo = hi = screen;
         }
         Ring ring;
