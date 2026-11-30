@@ -15,6 +15,7 @@
 #include "component/PositionTweenComponent.h"
 #include "component/Transform.h"
 #include "cook/LightBakeCook.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "lighting/LightBakeCollector.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightBakeFindings.h"
@@ -522,6 +523,35 @@ TEST_F(LightBakeEditorTest, ChangedContributorStalesLightsInRange){
     EXPECT_EQ(status(nearLight)->state, LightBakeState::STALE);
     EXPECT_EQ(status(farLight)->state, LightBakeState::STALE);
     EXPECT_EQ(status(farLight)->reasons, (uint32_t)LIGHT_STALE_MESH_MOVED);
+}
+
+// R13, R31: a landed bake reaches the scene's runtime; a moved light draws as a Realtime light after
+// one staleness check and is BAKED again after a dirty bake; clear empties the runtime
+TEST_F(LightBakeEditorTest, LandedBakeReachesTheRuntime){
+    const Entity floor = addFloor(*scene, 16.0f, 4.0f);
+    const Entity lamp = addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+    ASSERT_TRUE(bake(LightBakeRunMode::FULL).ok);
+    const BakedLightingRuntime* runtime = scene->findBakedLightingRuntime();
+    ASSERT_NE(runtime, nullptr);
+    EXPECT_EQ(runtime->getData(), data().get()) << "the editor's data, not a copy";
+    EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::BAKED);
+    EXPECT_TRUE(runtime->isReceiver(floor, 0));
+    const uint64_t revision = runtime->getDataRevision();
+    editor().bakedData(project.get(), sceneProject->id);
+    editor().staleness(project.get(), sceneProject->id, true);
+    EXPECT_EQ(runtime->getDataRevision(), revision) << "handing the same data over again does nothing";
+
+    moveTo(*scene, lamp, Vector3(-1.5f, 1.5f, 0));
+    editor().staleness(project.get(), sceneProject->id, true);
+    EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::STALE);
+    ASSERT_TRUE(bake(LightBakeRunMode::DIRTY).ok);
+    EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::BAKED);
+    EXPECT_EQ(runtime->getData(), data().get());
+
+    ASSERT_TRUE(bake(LightBakeRunMode::CLEAR).ok);
+    EXPECT_FALSE(runtime->hasData());
+    EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::NOT_BAKED);
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // R86, the end to end path of ExportTest.StaleLightShipsWithoutBakedData: the build asks the

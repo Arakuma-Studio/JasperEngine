@@ -1120,6 +1120,15 @@ Each milestone is one PR that leaves `main` shippable.
 - **`LightBakeState::OVERFLOW` is `OVERFLOWED` in C++** (`engine/core/lighting/LightingTypes.h`):
   `OVERFLOW` is a macro of MSVC's `<math.h>`. Tools report it as `overflow`, and Lua keeps
   `LightBakeState.OVERFLOW`.
+- **R56's first per-light vector carries `shadowStrength` too.** R33's `mix(1, coverage,
+  shadowStrength)` needs each light's strength, which no existing record holds (S10 keeps it per
+  shadow slot). The vector is `(ids, shadowStrength, indirectMultiplier × bounceScale × the tint's
+  largest component, the tint over that component in 8 bits a channel)`; the ids pack exactly as R56
+  says (mask channel + 1 in bits 0-4, bounce channel + 1 in 5-8, pattern in 9-12, depth tile + 1 in
+  13-23, so tiles past 2046 cannot be named). `includes/baked_lighting.glsl` holds the layout.
+- **R69's Baked Draw Modes draw meshes that do not receive in a flat slate, not hatched.** A hatch
+  would need a variant of every non-receiver's shader; the slate is the material tint the LOD Level
+  mode already uses.
 - **A receiver's record in the `.lightbake` holds its page, block origin and size**
   (`BakedLightingData.h`), not §6.3's "first layer, scale, offset": the runtime derives those from
   the page and the atlas conventions the header fixes. A cooked scene of this feature is format
@@ -1183,5 +1192,5 @@ Each milestone is one PR that leaves `main` shippable.
   `bake_is_preview`, `light_demoted`) and one whose fix is more than one value has no Fix button.
 - **The Hierarchy carries the state badge alone** (R70): a Mixed light's row shows its stale, overflow or not-baked badge on its
   icon, with the status line as its tooltip; the marks of an effect, a pattern and bounce are drawn in the Scene view only, where a
-  row's name does not cover them. Neither the badges nor the Light Inspector's status line show in Play, where staleness (the edited
-  scene's) does not apply.
+  row's name does not cover them. The badges do not show in Play, where staleness (the edited scene's) does not apply; there the Light
+  Inspector's status line says only whether the runtime demoted the light (R35).

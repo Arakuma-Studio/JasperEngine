@@ -183,7 +183,7 @@ namespace {
         // Bounce groups, written only away from their defaults. effectValue is the frame's multiplier,
         // never a property
         JE_FIELD(LightComponent, bakeMode, .enumDesc = &enums::kLightBakeMode, .flags = OmitIfDefault,
-                 .updateFlags = kShadowCamera | UpdateFlags_Scene_Mesh_Variant, .label = "Mode",
+                 .updateFlags = kShadowCamera, .label = "Mode",
                  .tooltip = "Realtime: lit and shadowed at run time. Mixed: lit at run time, its shadows from static geometry come from "
                             "the scene's bake (needs a bake). Point and Spot lights only.",
                  .enabledIf = &lightTakesMixed),

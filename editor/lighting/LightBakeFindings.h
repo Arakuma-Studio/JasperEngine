@@ -87,9 +87,9 @@ namespace jasperengine::editor {
     public:
         // The renderer's R55 fallbacks of a scene (RenderSystem::getBakedLightingFallbacks); none
         // without a provider
-        using FallbacksFn = std::function<std::vector<LightBakeVariantFallback>(const Scene& scene)>;
+        using FallbacksFn = std::function<std::vector<LightBakeVariantFallback>(Scene& scene)>;
         static void setFallbacksProvider(FallbacksFn provider);
-        static std::vector<LightBakeVariantFallback> fallbacksOf(const Scene& scene);
+        static std::vector<LightBakeVariantFallback> fallbacksOf(Scene& scene);
 
         // Every finding of the scene, in R52's order, then by entity
         static std::vector<LightBakeFinding> compute(const LightBakeFindingsInput& input);

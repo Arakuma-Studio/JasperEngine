@@ -72,6 +72,8 @@ namespace jasperengine{
         // some light's culling mask leaves a layer out, or one is shaded per vertex: the
         // shaders read the lights' masks
         bool masks = false;
+        // S104: the texture holds the lights' baked rows after the tiles (some light samples a bake)
+        bool bakedRows = false;
 
         TiledLightsView() = default;
         TiledLightsView(const TiledLightsView&) = delete;

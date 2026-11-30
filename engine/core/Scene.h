@@ -22,6 +22,7 @@ namespace jasperengine{
 
     class Camera;
     class SceneBvh;
+    class BakedLightingRuntime;
 
     // LightState, ShadowQuality and SceneColorScale live in SceneSettings.h (they are scene-setting types).
 
@@ -76,6 +77,8 @@ namespace jasperengine{
         // the picking BVH, made by the first query (getPickBvh); until then the hooks below
         // cost one pointer test
         std::unique_ptr<SceneBvh> pickBvh;
+        // the scene's baked lighting (S104), made when data is first handed to it
+        std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -242,6 +245,13 @@ namespace jasperengine{
         SceneBvh* findPickBvh() const { return pickBvh.get(); }
         // the entity's bounds changed (RenderSystem): its leaf is refitted at the next query
         void markPickDirty(Entity entity) { if (pickBvh) notifyPickDirty(entity); }
+
+        // The scene's baked lighting (docs/specs/S104-baked-dynamic-lighting.md): its loaded
+        // .lightbake and each light's and receiver's state at run time. Made on the first call
+        // (the loader or the editor handing it data), destroyed with the scene
+        BakedLightingRuntime& getBakedLightingRuntime();
+        // null until then: a scene that never had baked data does no baked work
+        BakedLightingRuntime* findBakedLightingRuntime() const { return bakedLightingRuntime.get(); }
 
         void setMeshLodEnabled(bool enabled);
         bool isMeshLodEnabled() const;

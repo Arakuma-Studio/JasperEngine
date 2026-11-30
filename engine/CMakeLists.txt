@@ -1617,7 +1617,8 @@ set(JASPERENGINE_SRCS
     core/pixelart/BitmapTextRaster.cpp
     core/pixelart/BuiltinPixelFont.cpp
     core/pixelart/FontPixelReport.cpp
-    # baked dynamic lighting (S104): light effects and light presets
+    # baked dynamic lighting (S104): light effects and light presets, the bake at run time
+    core/lighting/BakedLightingRuntime.cpp
     core/lighting/LightEffects.cpp
     core/lighting/LightPresets.cpp
     core/picking/BinnedSah.cpp
@@ -2051,6 +2052,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/FoliageSystem.cpp
     core/subsystem/FoliagePhysics.cpp
     core/subsystem/RenderSystemBatch.cpp
+    core/subsystem/RenderSystemBakedLighting.cpp
     core/subsystem/RenderSystemLighting.cpp
     core/subsystem/RenderSystemLightProfiles.cpp
     core/subsystem/RenderSystemTerrain.cpp
@@ -2384,7 +2386,7 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them (the headers declare the same whatever the define)
-    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp renders/sokol/SokolObject.cpp
+    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp

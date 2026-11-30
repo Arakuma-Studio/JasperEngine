@@ -1060,6 +1060,15 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     scene->getSystem<RenderSystem>()->setDisableFaceCulling(displaySettings.disableFaceCulling && !isPlaying);
     // the Draw Mode the same way (spec S54 R11)
     scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : displaySettings.drawMode, displaySettings.vertexColorChannel);
+    // the Baked Shadow Mask mode shows the selected light's coverage alone (S104 R69)
+    Entity bakedViewLight = NULL_ENTITY;
+    for (Entity selected : selEntities){
+        if (scene->findComponent<LightComponent>(selected)){
+            bakedViewLight = selected;
+            break;
+        }
+    }
+    scene->getSystem<RenderSystem>()->setBakedViewLight(bakedViewLight);
     scene->getSystem<RenderSystem>()->setDisableFog(displaySettings.disableFog && !isPlaying);
     scene->getSystem<RenderSystem>()->setDisableClouds(displaySettings.disableClouds && !isPlaying);
     // the Game view's Preview Atmosphere Quality is set on the frame while playing (App)

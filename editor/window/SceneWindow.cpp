@@ -3293,10 +3293,15 @@ void editor::SceneWindow::show() {
                         "Each mesh tinted by the detail level it draws: LOD 0 green, 1 blue, 2 amber, 3 red; a cross-fade dithers two",
                         "Every layer of the meshes adds heat, nothing hides another: bright areas draw their pixels many times",
                         "Each mesh unlit in its vertex colours (white without any), or one channel as grey",
+                        "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
+                        "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
+                        "Baked receivers in their summed baked bounce light alone; other meshes in slate",
                     };
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
                         if (mode == (int)ViewDrawMode::LOD_LEVEL)
                             ImGui::SeparatorText("Mesh Analysis");
+                        if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
+                            ImGui::SeparatorText("Baked Lighting");
                         const ViewDrawMode item = (ViewDrawMode)mode;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
