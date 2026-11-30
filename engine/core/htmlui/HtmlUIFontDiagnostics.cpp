@@ -79,8 +79,21 @@ namespace {
         diagnostic.subject = familyList;
     }
 
+    // HTMLUI-FONT-0002: characters no face of the chain has draw the primary face's .notdef box
+    void describeMissing(Diagnostic& diagnostic, const std::vector<uint32_t>& codepoints, const std::string& familyList){
+        diagnostic.code = codes::MissingGlyph;
+        diagnostic.severity = Severity::Warning;
+        std::string family;
+        for (char c : familyList)
+            family += (c == ',') ? std::string(", ") : std::string(1, c);
+        diagnostic.message = describe(codepoints) + (codepoints.size() == 1 ? " is" : " are") + " in no face of font-family '" + family +
+                             "' or its fallback fonts: " + (codepoints.size() == 1 ? "it draws" : "they draw") + " as an empty box";
+        diagnostic.suggestion = "add a font that has these characters to font-family or as a fallback font, or use other characters";
+        diagnostic.subject = familyList;
+    }
+
     Diagnostic makeDiagnostic(const RmlFontEngine::FallbackGlyphs& glyphs, const std::shared_ptr<const CompatDocument>& compiled,
-                              Rml::Element* element){
+                              Rml::Element* element, bool missing){
         Diagnostic diagnostic;
         // the text's element carries the source location (a text node has none of its own)
         Rml::Element* located = element;
@@ -92,19 +105,24 @@ namespace {
         }else if (compiled){
             diagnostic.file = compiled->sourcePath;
         }
-        describeFallback(diagnostic, glyphs.codepoints, glyphs.primary, glyphs.family);
+        if (missing)
+            describeMissing(diagnostic, glyphs.missing, glyphs.family);
+        else
+            describeFallback(diagnostic, glyphs.codepoints, glyphs.primary, glyphs.family);
         return diagnostic;
     }
 
-    // the text elements of a subtree drawn with the handle, and their own fallback code points
+    bool anyDrawn(const std::vector<uint32_t>& codepoints, const std::set<uint32_t>& drawn){
+        return std::any_of(codepoints.begin(), codepoints.end(), [&drawn](uint32_t c){ return drawn.count(c) > 0; });
+    }
+
+    // the text elements of a subtree drawn with the handle, and their own fallback and missing code points
     void findTexts(Rml::Element* element, Rml::FontFaceHandle handle, const std::set<uint32_t>& drawn,
                    std::vector<std::pair<Rml::Element*, RmlFontEngine::FallbackGlyphs>>& found){
         if (Rml::ElementText* text = rmlui_dynamic_cast<Rml::ElementText*>(element)){
             if (element->GetFontFaceHandle() == handle){
                 RmlFontEngine::FallbackGlyphs glyphs = HtmlUI::getFontEngine().fallbackGlyphsOf(handle, text->GetText());
-                const bool drawnHere = std::any_of(glyphs.codepoints.begin(), glyphs.codepoints.end(),
-                                                   [&drawn](uint32_t c){ return drawn.count(c) > 0; });
-                if (drawnHere)
+                if (anyDrawn(glyphs.codepoints, drawn) || anyDrawn(glyphs.missing, drawn))
                     found.push_back({element, std::move(glyphs)});
             }
         }
@@ -126,26 +144,34 @@ void HtmlUIFontDiagnostics::update(){
             continue;
         const std::vector<RmlFontEngine::FallbackGlyphs> events = fonts.takeFallbackGlyphs(rml->GetRenderManager());
         for (const RmlFontEngine::FallbackGlyphs& event : events){
-            const std::set<uint32_t> drawn(event.codepoints.begin(), event.codepoints.end());
+            std::set<uint32_t> drawn(event.codepoints.begin(), event.codepoints.end());
+            drawn.insert(event.missing.begin(), event.missing.end());
             for (int d = 0; d < rml->GetNumDocuments(); d++){
                 Rml::ElementDocument* document = rml->GetDocument(d);
                 std::vector<std::pair<Rml::Element*, RmlFontEngine::FallbackGlyphs>> found;
                 findTexts(document, event.handle, drawn, found);
                 const std::shared_ptr<const CompatDocument> compiled = DocumentLoader::compiledOf(document);
                 for (const auto& text : found){
-                    const Diagnostic diagnostic = makeDiagnostic(text.second, compiled, text.first);
-                    if (compiled){
-                        // once per (document, family, code point set)
-                        const std::vector<Diagnostic>& known = DocumentLoader::diagnosticsOf(document);
-                        if (std::any_of(known.begin(), known.end(), [&](const Diagnostic& k){ return sameDiagnostic(k, diagnostic); }))
+                    for (const bool missing : {false, true}){
+                        if ((missing ? text.second.missing : text.second.codepoints).empty())
                             continue;
-                        DocumentLoader::addRuntimeDiagnostic(document, diagnostic);
-                    }else{
-                        static std::set<std::string> logged;
-                        if (!logged.insert(diagnostic.subject + "\n" + diagnostic.message).second)
-                            continue;
+                        const Diagnostic diagnostic = makeDiagnostic(text.second, compiled, text.first, missing);
+                        if (compiled){
+                            // once per (document, family, code point set)
+                            const std::vector<Diagnostic>& known = DocumentLoader::diagnosticsOf(document);
+                            if (std::any_of(known.begin(), known.end(), [&](const Diagnostic& k){ return sameDiagnostic(k, diagnostic); }))
+                                continue;
+                            DocumentLoader::addRuntimeDiagnostic(document, diagnostic);
+                        }else{
+                            static std::set<std::string> logged;
+                            if (!logged.insert(diagnostic.subject + "\n" + diagnostic.message).second)
+                                continue;
+                        }
+                        if (missing)
+                            Log::warn("[HTML UI] %s", toText(diagnostic).c_str());
+                        else
+                            Log::verbose("[HTML UI] %s", toText(diagnostic).c_str());
                     }
-                    Log::verbose("[HTML UI] %s", toText(diagnostic).c_str());
                 }
             }
         }

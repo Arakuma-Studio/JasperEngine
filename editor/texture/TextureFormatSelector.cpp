@@ -3,6 +3,7 @@
 
 #include "TextureFormatSelector.h"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace jasperengine;
@@ -157,6 +158,23 @@ std::vector<std::string> TextureFormatSelector::formatNames(){
     return names;
 }
 
+std::vector<GpuTextureFormat> TextureFormatSelector::uncompressedFormats(TextureImportType type, bool floatSource){
+    TextureFormatInputs in;
+    in.settings.type = type;
+    in.floatSource = floatSource;
+    switch (kindOf(in)){
+        case Kind::Normal: return {F::RG8};
+        case Kind::Single: return {F::R8};
+        case Kind::Hdr: return {F::RGBA16F, F::RGB9E5};
+        default: return {F::RGBA8, F::RGB565, F::RGBA4};
+    }
+}
+
+bool TextureFormatSelector::canStoreUncompressed(TextureImportType type, bool floatSource, GpuTextureFormat format){
+    const std::vector<GpuTextureFormat> formats = uncompressedFormats(type, floatSource);
+    return std::find(formats.begin(), formats.end(), format) != formats.end();
+}
+
 bool TextureFormatSelector::needsMultipleOf4(TextureFamily family, const TextureFormatChoice& choice){
     if (choice.uncompressed)
         return false;
@@ -197,6 +215,17 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
             choice.codec = TextureCodec::UASTC_HDR;
             choice.format = F::BC6H;
             choice.zstdLevel = zstd;
+        }else if (gpuFormatFromName(s.format, format) && !gpuFormatInfo(format).compressed &&
+                  !TextureFormatSelector::canStoreUncompressed(s.type, in.floatSource, format)){
+            // the prepared levels have the type's channels (a normal map RG, a single channel R,
+            // HDR data floats): another uncompressed format cannot hold them, the type's own is cooked
+            choice.fallbackFrom = gpuFormatName(format);
+            choice.format = uncompressedOf(kind);
+            choice.uncompressed = true;
+            choice.zstdLevel = zstd;
+            choice.warnings.push_back(std::string(gpuFormatName(format)) + " cannot hold the levels of a " + textureImportTypeName(s.type) +
+                                      " texture: it is cooked as " + gpuFormatName(choice.format));
+            choice.problems.push_back(choice.warnings.back());
         }else if (gpuFormatFromName(s.format, format)){
             choice.format = format;
             choice.uncompressed = !gpuFormatInfo(format).compressed;

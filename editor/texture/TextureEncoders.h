@@ -53,9 +53,9 @@ namespace jasperengine::editor {
     // Zstandard for the KTX2 writer (Ktx2::Compressor)
     bool zstdCompress(std::span<const uint8_t> in, std::vector<uint8_t>& out, int level, void* user);
 
-    // The editor's CPU decoders: ASTC (astcenc) and ETC2 / EAC (basisu) into TextureDecode,
-    // the .exr reader (basisu's tinyexr), the .tif / .tiff reader (TiffReader) and the .psb
-    // flattened image (PsdReader) into TextureData. Once, at startup; idempotent.
+    // The editor's image readers: the .exr reader (basisu's tinyexr), the .tif / .tiff reader
+    // (TiffReader) and the .psb flattened image (PsdReader) into TextureData (the engine decodes
+    // every GPU format itself). Once, at startup; idempotent.
     void registerEditorTextureCodecs();
 
     // the levels of a file decoded to RGBA8 / RG8 / R8 / RGBA16F (any format, Basis included):

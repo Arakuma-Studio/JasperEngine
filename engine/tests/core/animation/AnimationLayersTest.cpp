@@ -580,6 +580,35 @@ TEST_F(Layers, PlayStopsTheSameLayerOrAll){
     EXPECT_TRUE(object.isPlaying("walk"));
 }
 
+// #355: playAutomatically starts the default clip on its layer although a script played a state
+// on another layer before the first update; a play (or stop) on the default clip's own layer
+// before it decides that layer, as before
+TEST_F(Layers, PlayAutomaticallyKeepsTheBaseUnderAnOverlayPlayedFirst){
+    AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")});
+    object.setPlayAutomatically(true);
+    object.play("hold");
+    step(0.1);
+    EXPECT_TRUE(object.isPlaying("walk")) << "the default clip on the base layer";
+    EXPECT_TRUE(object.isPlaying("hold")) << "the overlay the script played";
+
+    const Entity second = child(root, "Second");
+    AnimationPlayer same = player({{"walk2", animationLayersWalk(), 0}, {"run2", animationLayersWalk(), 0}, {"hold2", hold(), 1}},
+                                  {layer(anim::BASE_LAYER_NAME), layer("Holding")}, second);
+    same.setPlayAutomatically(true);
+    same.play("run2");
+    step(0.1);
+    EXPECT_FALSE(same.isPlaying("walk2")) << "the script played the base layer first";
+    EXPECT_TRUE(same.isPlaying("run2"));
+    EXPECT_FALSE(same.isPlaying("hold2"));
+
+    const Entity third = child(root, "Third");
+    AnimationPlayer stopped = player({{"walk3", animationLayersWalk(), 0}, {"hold3", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")}, third);
+    stopped.setPlayAutomatically(true);
+    stopped.stop();
+    step(0.1);
+    EXPECT_FALSE(stopped.isPlaying()) << "stop() before the first update: nothing plays";
+}
+
 // Test 7: a queue per layer: hold2 starts when hold (once, 0.5 s) ends while walk loops on
 TEST_F(Layers, QueuesRunPerLayer){
     AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(ClipWrapMode::Once, 0.5f), 1}, {"hold2", hold(), 1}},
@@ -889,6 +918,26 @@ TEST_F(Layers, LayersWriteChannelsIndependently){
     step(0.25);
     EXPECT_GT(quatDot(transform(arm).rotation, rotation(67.5f, 0, 0, 1)), 1.0f - 1e-5f);
     EXPECT_EQ(object.getLayerMask("Upper"), prefix + "missing.mask");
+}
+
+// #532: a mask in the editor's "assets/..." form is read relative to the assets folder, as addClip's
+// clips (a mask missing in both forms is named without the prefix in the load error)
+TEST_F(Layers, MaskPathsInTheAssetsForm){
+    const std::string armPath = mask("arm", armMask());
+    AnimationPlayer object = player({{"walk", animationLayersWalk(), 0}, {"hold", hold(), 1}}, {layer(anim::BASE_LAYER_NAME), layer("Holding")});
+    object.setLayerMask("Holding", "assets/" + armPath);
+    EXPECT_EQ(object.getLayerMask("Holding"), armPath);
+    object.setLayerMask(1, "assets/" + prefix + "missing.mask");
+    EXPECT_EQ(object.getLayerMask(1), prefix + "missing.mask");
+    EXPECT_EQ(object.addLayer("Arm Layer", 1.0f, "override", "assets/" + armPath), 2);
+    EXPECT_EQ(object.getLayerMask("Arm Layer"), armPath);
+    object.play("walk");
+    object.play("hold");
+    object.setLayerMask("Holding", "assets/" + armPath);
+    step(0.1);
+    EXPECT_TRUE(object.isLoaded());
+    EXPECT_GT(quatDot(transform(arm).rotation, rotation(45, 1, 0, 0)), 1.0f - 1e-5f) << "the mask loaded: the held arm";
+    EXPECT_NEAR(transform(leg).position.x, 0.2f, 1e-5f) << "outside the mask: the walk";
 }
 
 TEST_F(Layers, AuthoringLayersFromCode){

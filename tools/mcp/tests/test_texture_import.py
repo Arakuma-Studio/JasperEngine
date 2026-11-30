@@ -1,7 +1,7 @@
 """Texture import settings and cooks over MCP (docs/specs/S14-texture-compression.md AC10): the
 tools are hidden until the assets_pipeline group is on; get/set round trip with undo; invalid enum
-values name the allowed ones; a glTF normal slot infers `normal`; reimport_textures cooks three
-families; the report's totals are the sum of its rows and include_preview returns PNGs; a texture
+values name the allowed ones, an uncompressed override a normal map cannot hold is refused; a glTF
+normal slot infers `normal`; reimport_textures cooks three families; the report's totals are the sum of its rows and include_preview returns PNGs; a texture
 edited on disk goes stale and cooks again (S05).
 
 The project is tools/fixtures/textures (tools/fixtures/textures/generate.py), opened from a copy:
@@ -127,6 +127,19 @@ async def test_invalid_values(ed: Editor):
     await ed.check_error("set_texture_import_settings", paths=[PHOTO], settings={"format": "PVRTC"}, platform="mobile",
                          contains="ASTC_6x6")
     await ed.check_error("get_texture_import_settings", path="Main.scene", contains="texture")
+    # an uncompressed override must hold the type's channels: a normal map is RG (#92)
+    async def normal_type():
+        return (stored_settings(ed, NORMAL) or {}).get("type") == "normal"
+    await wait_for(ed, "the inferred settings of normal.png", normal_type)
+    await ed.check_error("set_texture_import_settings", paths=[NORMAL], settings={"format": "rgba8"}, platform="desktop",
+                         contains="RG8")
+    ed.check("platforms" not in stored_settings(ed, NORMAL), f"nothing written: {stored_settings(ed, NORMAL)}")
+    await ed.call("set_texture_import_settings", paths=[NORMAL], settings={"format": "rg8"}, platform="desktop")
+    ed.check_eq(stored_settings(ed, NORMAL)["platforms"]["desktop"].get("format", "").upper(), "RG8")
+    # null removes the format (never the string "null")
+    await ed.call("set_texture_import_settings", paths=[NORMAL], settings={"format": None}, platform="desktop")
+    desktop = (stored_settings(ed, NORMAL).get("platforms") or {}).get("desktop") or {}
+    ed.check("format" not in desktop, f"the format is removed: {desktop}")
 
 
 async def test_reimport_and_report(ed: Editor):
