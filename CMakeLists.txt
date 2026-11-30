@@ -690,17 +690,18 @@ add_subdirectory(libs/nfd)
 add_subdirectory(libs/yaml-cpp)
 add_subdirectory(libs/ufbx)
 add_subdirectory(libs/tinyexr)
+add_subdirectory(libs/xatlas)
 # The model decoders games never carry (docs/specs/S53-model-import-cook.md R6): Draco meshes and
 # WebP images of glTF files, which the model cook transcodes
 add_subdirectory(editor/libs/draco)
 add_subdirectory(editor/libs/libwebp)
-jasperengine_apply_cxx_standard(nfd yaml-cpp tinyexr draco_decoder)
+jasperengine_apply_cxx_standard(nfd yaml-cpp tinyexr xatlas draco_decoder)
 # The standards the project setting offers (editor/util/CxxStandards.h) and the compiler floors
 # the Play plugin checks (Generator::getToolchainFloorCheck), from the engine's definitions
 get_directory_property(JASPERENGINE_CXX_STANDARDS DIRECTORY ${JASPERENGINE_ROOT} DEFINITION JASPERENGINE_CXX_STANDARDS)
 string(REPLACE ";" "," JASPERENGINE_CXX_STANDARD_LIST "${JASPERENGINE_CXX_STANDARDS}")
 
-foreach(lib IN ITEMS nfd yaml-cpp ufbx tinyexr draco_decoder webp_decoder)
+foreach(lib IN ITEMS nfd yaml-cpp ufbx tinyexr xatlas draco_decoder webp_decoder)
     target_compile_options(${lib} PRIVATE ${EXTERNAL_WARNING_FLAG})
     # Reaches the headers they export to the editor, which ImGui gets below
     get_target_property(lib_includes ${lib} INTERFACE_INCLUDE_DIRECTORIES)
@@ -813,7 +814,10 @@ set_source_files_properties(${JASPERENGINE_SPRITENORMALS_NO_FMA_SOURCES} PROPERT
 # The model cook (S53): its normalised normals, their octahedral decode and the LODs they guide
 # are the same bytes on every CPU, so a cooked model and its cache key do not depend on the machine
 set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the charts of Generate Lightmap UVs (S104 R15)
+target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
@@ -1302,6 +1306,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     # S99 W7: the sun of an HDR sky (Remove Sun Disc in the cook, Extract Sun)
     ${EDITOR_DIR}/lighting/HdriSun.cpp
     ${EDITOR_DIR}/lighting/ExtractSun.cpp
+    # S104 R15: whether a mesh's second UV set can hold baked lighting
+    ${EDITOR_DIR}/lighting/LightmapUvCheck.cpp
     ${EDITOR_DIR}/texture/TextureEncoders.cpp
     ${EDITOR_DIR}/texture/TextureExport.cpp
     ${EDITOR_DIR}/texture/TextureFormatSelector.cpp
@@ -1315,6 +1321,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
+    ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     ${EDITOR_DIR}/model/ModelAudit.cpp
     ${EDITOR_DIR}/model/ModelCookCache.cpp
     ${EDITOR_DIR}/model/ModelCookQueue.cpp
@@ -1901,6 +1908,7 @@ function(configure_jasperengine_editor_target target_name)
         harfbuzz-subset
         ufbx
         tinyexr
+        xatlas
         draco_decoder
         webp_decoder
         woff2_decoder

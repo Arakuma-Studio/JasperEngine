@@ -1147,3 +1147,16 @@ Each milestone is one PR that leaves `main` shippable.
 - **The Discoball's cone rows.** R42's "the cone fields" are the Light's `innerConeCos` and
   `outerConeCos`; on a Point light with `DISCOBALL` they show in the Pattern group (a Spot light shows
   them as before).
+- **Generate Lightmap UVs has no platform override** (R15, R68): a model sets it, else the one
+  project default (Project Settings > Mesh > Generate Lightmap UVs, `mesh.generate_lightmap_uvs`);
+  a platform block refuses it, as R17 needs the same set in every family. Its meta key is
+  `generateLightmapUvs` (its snake form is `generate_lightmap_uvs`); the C++ field keeps R15's name.
+- **Chart padding of a generated set** (R15): charts are 2/64 of the square apart (xatlas packs at
+  512² with 17 texels of padding), so 2 texels at the smallest square a receiver gets (64², R20)
+  and more at any larger one. A mesh the cook cannot split (vertices shared with another mesh, a
+  painted or non-triangle primitive) keeps the file's second set, with a warning in its record.
+- **A primitive is rebuilt from its geometry when Contribute Baked Lighting changes** (R16): a scene
+  keeps a primitive's buffers, not its shape, so the editor reads the shape back from them
+  (`MeshSystem::rebuildPrimitiveLightmap`); geometry no generator gives (edited by hand) is left as
+  it is, without a set. The capsule's lit build also leaves out the zero-area triangles its index
+  loop adds across each row's seam, which would span its chart.

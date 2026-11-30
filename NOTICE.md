@@ -136,6 +136,12 @@ FBX import of the editor (editor-only: an exported game ships the converted `.gl
 |---|---|---|---|---|
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 (as vendored by Doriax `8e8dde5d6`) | `libs/ufbx/` (`LICENSE`) | MIT OR Unlicense (public domain), used under MIT | reading `.fbx` files, converted to `.glb` by `editor/util/FbxImporter` and `GlbBuilder` |
 
+Lightmap UV unwrapping of the editor (editor-only: an exported game ships the UV set the model cook wrote, never xatlas):
+
+| Library | Version | Location | License | Used for |
+|---|---|---|---|---|
+| [xatlas](https://github.com/jpcy/xatlas) (Jonathan Young; contains code derived from [thekla_atlas](https://github.com/Thekla/thekla_atlas) and [Fast-BVH](https://github.com/brandonpelfrey/Fast-BVH), both MIT, noted in `xatlas.cpp`) | `master` at `f700c7790aaa`, `xatlas.h` and `xatlas.cpp` unchanged (`PATCHES.md`) | `libs/xatlas/` (`LICENSE`) | MIT | Generate Lightmap UVs of the model cook (`editor/model/LightmapUnwrap`, docs/specs/S104-baked-dynamic-lighting.md R15) |
+
 EXR reading of the editor (editor-only: the Vertex Animation importers re-pack EXR textures into `.vat.glb` payloads, exported games never read EXR):
 
 | Library | Version | Location | License | Used for |
