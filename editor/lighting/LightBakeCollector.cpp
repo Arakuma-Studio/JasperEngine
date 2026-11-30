@@ -337,8 +337,50 @@ namespace jasperengine::editor {
         for (size_t i = 0; i < meshes->size(); i++){
             if (isContributor(meshes->getComponentFromIndex(i))) out.push_back(meshes->getEntity(i));
         }
+        // a Model's switch on its own (empty) mesh covers the meshes of its nodes
+        auto models = scene.getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++){
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.meshNodesMapping.empty()) continue;
+            const MeshComponent* own = meshes->findComponent(models->getEntity(i));
+            if (!own || !own->enabled || !own->contributeBakedLighting) continue;
+            for (const auto& [node, child] : model.meshNodesMapping){
+                (void)node;
+                const MeshComponent* mesh = child != models->getEntity(i) ? meshes->findComponent(child) : nullptr;
+                if (mesh && mesh->enabled && mesh->numSubmeshes > 0) out.push_back(child);
+            }
+        }
         std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
         return out;
+    }
+
+    Entity LightBakeCollector::contributionOwner(const Scene& scene, Entity entity){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        const MeshComponent* mesh = meshes->findComponent(entity);
+        if (!mesh) return NULL_ENTITY;
+        if (mesh->contributeBakedLighting) return entity;
+        // a mesh node: the Model above it that maps it
+        for (Entity current = entity; current != NULL_ENTITY;){
+            const ModelComponent* model = lbcFind<ModelComponent>(scene, current);
+            if (model && current != entity){
+                for (const auto& [node, child] : model->meshNodesMapping){
+                    (void)node;
+                    if (child != entity) continue;
+                    const MeshComponent* own = meshes->findComponent(current);
+                    return own && own->contributeBakedLighting ? current : NULL_ENTITY;
+                }
+            }
+            const Transform* transform = lbcFind<Transform>(scene, current);
+            current = transform ? transform->parent : NULL_ENTITY;
+        }
+        return NULL_ENTITY;
+    }
+
+    float LightBakeCollector::lightmapScaleOf(const Scene& scene, Entity entity, const MeshComponent& mesh){
+        const Entity owner = contributionOwner(scene, entity);
+        const MeshComponent* own = owner != NULL_ENTITY && owner != entity ? lbcFind<MeshComponent>(scene, owner) : nullptr;
+        return own ? own->lightmapScale : mesh.lightmapScale;
     }
 
     LightBakeLight LightBakeCollector::lightInputs(const Scene& scene, Entity entity, const LightComponent& light){
@@ -388,8 +430,8 @@ namespace jasperengine::editor {
 
         LbcHash content(0x434F4E54u);
         content.put(lbcGeometryContent(mesh));
-        content.put(mesh.contributeBakedLighting);
-        content.put(mesh.lightmapScale);
+        content.put(contributionOwner(scene, entity) != NULL_ENTITY);
+        content.put(lightmapScaleOf(scene, entity, mesh));
         content.put(mesh.castShadows);
         content.put(mesh.receiveShadows);
         content.put(mesh.numSubmeshes);
@@ -462,7 +504,7 @@ namespace jasperengine::editor {
             LightBakeContributor contributor;
             contributor.entity = entity;
             lbcMatrix(scene, entity, contributor.worldTransform);
-            contributor.lightmapScale = mesh.lightmapScale;
+            contributor.lightmapScale = lightmapScaleOf(scene, entity, mesh);
             contributor.lightmapUvLevels = uvLevels(scene, entity, options.project);
 
             LbcVertexReader reader{contributor};

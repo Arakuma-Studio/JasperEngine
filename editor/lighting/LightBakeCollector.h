@@ -56,9 +56,15 @@ namespace jasperengine::editor {
 
         // A light the bake covers: Mixed, point or spot (R10)
         static bool isBakedLight(const LightComponent& light);
-        // A mesh the bake covers: enabled, Contribute Baked Lighting on, with submeshes (R14)
+        // A mesh the bake covers (R14): enabled, with submeshes, and Contribute Baked Lighting on, its
+        // own or its Model's. A Model whose meshes are child entities (Preserve Hierarchy, several
+        // nodes) keeps an empty mesh on its own entity, which is where the Inspector and tools set
+        // the switch: it covers the Model's mesh nodes
         static bool isContributor(const MeshComponent& mesh);
-        // The scene's Mixed point and spot lights and its contributors, by entity
+        // The entity whose Mesh holds the switch for `entity` (itself, or its Model's entity);
+        // NULL_ENTITY when the mesh does not contribute
+        static Entity contributionOwner(const Scene& scene, Entity entity);
+        // The scene's Mixed point and spot lights and its contributors (geometry-bearing meshes), by entity
         static std::vector<Entity> bakedLights(const Scene& scene);
         static std::vector<Entity> contributors(const Scene& scene);
 
@@ -69,6 +75,8 @@ namespace jasperengine::editor {
         static uint64_t settingsHash(const BakedLightingSettings& settings);
         // R30, in the two halves the header describes
         static uint64_t contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh);
+        // Scale In Lightmap as it applies to a contributor (its switch owner's)
+        static float lightmapScaleOf(const Scene& scene, Entity entity, const MeshComponent& mesh);
         static uint32_t transformPart(uint64_t hash) { return (uint32_t)(hash & 0xFFFFFFFFu); }
         static uint32_t contentPart(uint64_t hash) { return (uint32_t)(hash >> 32); }
         // The mesh's world bounds now; false when they are not known (no bounds yet)

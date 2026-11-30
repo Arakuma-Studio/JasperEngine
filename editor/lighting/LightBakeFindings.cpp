@@ -27,6 +27,7 @@
 #include <cstring>
 #include <iterator>
 #include <set>
+#include <utility>
 
 namespace jasperengine::editor {
 
@@ -261,10 +262,14 @@ namespace jasperengine::editor {
         }
 
         // mesh_missing_lightmap_uv, mesh_uv_overlap: receivers only (an occluder needs no lightmap UVs)
+        // Each is reported on the entity that holds the switch (a Model's own, for the meshes of its
+        // nodes): the one the Inspector shows and a fix writes; `details.mesh` names the mesh
         auto meshes = scene.getComponentArray<MeshComponent>();
+        std::set<std::pair<std::string, Entity>> reportedUv;
         for (Entity entity : contributors){
             const MeshComponent& mesh = *meshes->findComponent(entity);
             if (!mesh.receiveShadows) continue;
+            const Entity owner = LightBakeCollector::contributionOwner(scene, entity);
             LightmapUvState state = LightBakeCollector::uvState(scene, entity);
             Json submeshes = Json::array();
             if (last){
@@ -278,15 +283,17 @@ namespace jasperengine::editor {
                 }
             }
             if (state == LightmapUvState::VALID) continue;
-            Json details{{"problem", lbfUvProblemName(state)}};
+            const char* code = state == LightmapUvState::MISSING ? "mesh_missing_lightmap_uv" : "mesh_uv_overlap";
+            if (!reportedUv.insert({code, owner}).second) continue;
+            Json details{{"problem", lbfUvProblemName(state)}, {"mesh", entity}};
             if (!submeshes.empty()) details["submeshes"] = submeshes;
             if (state == LightmapUvState::MISSING){
-                add("mesh_missing_lightmap_uv", LightBakeFindingSeverity::Warning, entity,
-                    lbfName(scene, entity) + " has no lightmap UV set (a second UV set): it occludes but is lit as a moving object",
+                add(code, LightBakeFindingSeverity::Warning, owner,
+                    lbfName(scene, owner) + " has no lightmap UV set (a second UV set): it occludes but is lit as a moving object",
                     std::move(details), lbfUvFix(scene, entity, input.project));
             }else{
-                add("mesh_uv_overlap", LightBakeFindingSeverity::Warning, entity,
-                    lbfName(scene, entity) + "'s lightmap UV set " +
+                add(code, LightBakeFindingSeverity::Warning, owner,
+                    lbfName(scene, owner) + "'s lightmap UV set " +
                         (state == LightmapUvState::OUT_OF_RANGE ? "leaves the unit square" : "overlaps itself") +
                         ": it occludes but is lit as a moving object",
                     std::move(details), lbfUvFix(scene, entity, input.project));
@@ -294,9 +301,11 @@ namespace jasperengine::editor {
         }
 
         // contributor_can_move
-        for (Entity entity : contributors){
-            const std::string mover = lbfMover(scene, entity);
-            if (mover.empty()) continue;
+        std::set<Entity> reportedMovers;
+        for (Entity contributor : contributors){
+            const std::string mover = lbfMover(scene, contributor);
+            const Entity entity = LightBakeCollector::contributionOwner(scene, contributor);
+            if (mover.empty() || !reportedMovers.insert(entity).second) continue;
             add("contributor_can_move", LightBakeFindingSeverity::Warning, entity,
                 lbfName(scene, entity) + " contributes to baked lighting but has " + mover +
                     ": its baked shadows stay where it was baked when it moves",
