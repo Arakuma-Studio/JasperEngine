@@ -11,6 +11,7 @@
 #include "model/ModelImportSettings.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
+#include "util/Util.h"
 
 #include "Stream.h"
 #include "animation/PreviewOwner.h"
@@ -545,12 +546,50 @@ void editor::ModelLoadCmd::finalizeLoad(){
 
     // Put back on whichever mesh the primitive ended up in, which a merge change moves.
     if (savedSubmeshOverrides) scene->getSystem<MeshSystem>()->applySubmeshOverrides(savedSubmeshOverrides->overrides, entity, newModel);
+    syncMaterialLinks(scene, newModel);
 
     sceneProject->isModified = true;
 
     // The model's file, node mappings and the mesh it built are the instance's now
     project->recordPrefabEdit(sceneId, entity, ComponentType::ModelComponent, {});
     project->recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
+}
+
+void editor::ModelLoadCmd::syncMaterialLinks(Scene* scene, const ModelComponent& model){
+    droppedLinks.clear();
+    addedLinks.clear();
+    const MeshComponent* ownMesh = scene->findComponent<MeshComponent>(entity);
+    for (const MaterialLink& link : linksBefore) {
+        const bool kept = ownMesh && link.submesh < ownMesh->numSubmeshes &&
+            fs::path(ownMesh->submeshes[link.submesh].material.name.path).lexically_normal().generic_string() == link.file;
+        if (!kept) {
+            project->unlinkMaterialFile(sceneId, link.entity, link.submesh);
+            droppedLinks.push_back(link);
+        }
+    }
+    std::vector<Entity> meshEntities{entity};
+    ProjectUtils::collectModelEntities(scene, model, meshEntities);
+    for (Entity meshEntity : meshEntities) {
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
+        if (!mesh) continue;
+        for (unsigned int i = 0; i < mesh->numSubmeshes; i++) {
+            const std::string& name = mesh->submeshes[i].material.name.path;
+            if (!Util::isMaterialFile(name) || !project->getMaterialFilePath(sceneId, meshEntity, i).empty()) continue;
+            project->linkMaterialFile(sceneId, meshEntity, i, name);
+            addedLinks.push_back({meshEntity, i, project->getMaterialFilePath(sceneId, meshEntity, i)});
+        }
+    }
+}
+
+void editor::ModelLoadCmd::restoreMaterialLinks(){
+    for (const MaterialLink& link : addedLinks) {
+        project->unlinkMaterialFile(sceneId, link.entity, link.submesh);
+    }
+    for (const MaterialLink& link : droppedLinks) {
+        project->linkMaterialFile(sceneId, link.entity, link.submesh, link.file);
+    }
+    addedLinks.clear();
+    droppedLinks.clear();
 }
 
 void editor::ModelLoadCmd::schedulePoll(){
@@ -782,15 +821,25 @@ bool editor::ModelLoadCmd::execute(){
         }
     }
 
-    // A different asset is a fresh import and its own materials win. Reloading the same file keeps
-    // the submesh edits, taken now because the meshes holding them are deleted below. A reuse keeps
-    // those meshes, so the loader restores them and these ordinals would be the pre-remap ones.
+    linksBefore.clear();
+    for (unsigned int i = 0; i < mesh.numSubmeshes; i++) {
+        const std::string linked = project->getMaterialFilePath(sceneId, entity, i);
+        if (!linked.empty()) linksBefore.push_back({entity, i, linked});
+    }
+
+    // A different asset is a fresh import and its own materials win, but for a submesh linked to a
+    // .material file, which keeps it (Unity's Mesh Renderer keeps its materials when its mesh
+    // changes): the loader puts the linked values back on the submesh of the same index. Reloading
+    // the same file keeps the submesh edits, taken now because the meshes holding them are deleted
+    // below. A reuse keeps those meshes, so the loader restores them and these ordinals would be
+    // the pre-remap ones.
     if (sameModelFile && !reuseHierarchy) {
         savedSubmeshOverrides = std::make_unique<SavedSubmeshes>();
         savedSubmeshOverrides->overrides = scene->getSystem<MeshSystem>()->collectSubmeshOverrides(entity, model);
     } else if (!sameModelFile) {
         for (unsigned int i = 0; i < mesh.numSubmeshes; i++) {
-            mesh.submeshes[i].overrideFields = 0;
+            const bool linked = Util::isMaterialFile(mesh.submeshes[i].material.name.path);
+            mesh.submeshes[i].overrideFields = linked ? uint64_t(SubmeshOverride_Material) : 0;
         }
     }
 
@@ -924,6 +973,8 @@ void editor::ModelLoadCmd::undo(){
         }
     }
 
+    restoreMaterialLinks();
+
     // Restore old components
     restoreTransform(scene);
     ProjectUtils::releaseMeshResources(scene, entity, scene->getComponent<MeshComponent>(entity));
@@ -961,5 +1012,6 @@ size_t editor::ModelLoadCmd::memoryBytes() const{
         (oldSubEntitiesDeleteCmd ? oldSubEntitiesDeleteCmd->memoryBytes() : 0) +
         (createEntityCmd ? createEntityCmd->memoryBytes() : 0) +
         reusedEntities.capacity() * sizeof(Entity) + parkedEntities.capacity() * sizeof(ParkedEntity) +
-        movedParts.capacity() * sizeof(MovedPart);
+        movedParts.capacity() * sizeof(MovedPart) +
+        (linksBefore.capacity() + droppedLinks.capacity() + addedLinks.capacity()) * sizeof(MaterialLink);
 }

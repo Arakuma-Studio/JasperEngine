@@ -19,6 +19,7 @@
 #include "object/ui/HtmlUIScriptInternal.h"
 #include "script/LuaBinding.h"
 #include "script/LuaFunction.h"
+#include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptRuntime.h"
 #include "script/ScriptScheduler.h"
@@ -1327,6 +1328,72 @@ TEST_F(CoroutineTest, CppStartsALuaCoroutineForAnInstance) {
     lua_pushcfunction(L, [](lua_State*) -> int { return 0; });
     EXPECT_EQ(ScriptScheduler::startCoroutine(L, -2, -1, 0), 0u);
     lua_pop(L, 2);
+}
+
+// #564: a hot reload during Play makes the new module the instance's class as its creation does:
+// self:startCoroutine and self.gameObject stay (a plain class, and one with a metatable of its
+// own), and a coroutine started before the reload keeps running, calling the new methods. Red:
+// the bare new module became __index, so onReload's startCoroutine was nil and gameObject nil
+TEST_F(CoroutineTest, AHotReloadKeepsTheInstanceMethodsMembersAndRunningCoroutines) {
+    const char* const plainV1 = R"(
+        local M = {}
+        function M:init()
+            self:startCoroutine(function()
+                while true do
+                    Log(self:tick() .. ":" .. tostring(self.gameObject ~= nil))
+                    Coroutine.nextFrame()
+                end
+            end)
+        end
+        function M:tick() return "old" end
+        return M
+    )";
+    const char* const plainV2 = R"(
+        local M = {}
+        function M:tick() return "new" end
+        function M:onReload()
+            self:startCoroutine(function() Log("restarted") end)
+            Log(type(self.invoke) .. ":" .. tostring(self.enabled))
+        end
+        return M
+    )";
+    const char* const inheritsV2 = R"(
+        local Base = {}
+        Base.__index = Base
+        function Base:hello() return "base2" end
+        local M = setmetatable({}, Base)
+        function M:onReload()
+            Log(self:hello() .. ":" .. type(self.startCoroutine) .. ":" .. tostring(self.gameObject ~= nil))
+        end
+        return M
+    )";
+    const Entity plain = addScript("ReloadedPlain", plainV1);
+    const Entity inherits = addScript("ReloadedInherits", R"(
+        local Base = {}
+        Base.__index = Base
+        function Base:hello() return "base" end
+        local M = setmetatable({}, Base)
+        return M
+    )");
+    start();
+    frames(1);
+    EXPECT_EQ(log(), "old:true old:true");
+    clearLog();
+
+    ScriptEntry& plainEntry = scene->findComponent<ScriptComponent>(plain)->scripts[0];
+    const lua_reload::Report report = lua_reload::reloadScript(L, "ReloadedPlain.lua", plainV2, {{scene.get(), plain, &plainEntry}}, {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    ScriptEntry& inheritsEntry = scene->findComponent<ScriptComponent>(inherits)->scripts[0];
+    const lua_reload::Report inheritsReport =
+        lua_reload::reloadScript(L, "ReloadedInherits.lua", inheritsV2, {{scene.get(), inherits, &inheritsEntry}}, {});
+    ASSERT_FALSE(inheritsReport.keptOld) << inheritsReport.error;
+    EXPECT_EQ(log(), "restarted function:true base2:function:true");
+
+    clearLog();
+    frames(2);
+    EXPECT_EQ(log(), "new:true new:true") << "the coroutine started before the reload runs on";
+    EXPECT_EQ(ScriptScheduler::coroutineCountOf(instanceOf(plain)), 1u);
+    EXPECT_EQ(logged().find("onReload() failed"), std::string::npos) << logged();
 }
 
 // ================================================================== review regressions

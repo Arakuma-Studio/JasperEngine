@@ -29,7 +29,6 @@ android:
   architectures:
     armeabi-v7a: false
     arm64-v8a: false
-    x86: false
 YAML
 DEV_FLAG=""
 [[ "$FLAVOUR" == development ]] && DEV_FLAG="--development"

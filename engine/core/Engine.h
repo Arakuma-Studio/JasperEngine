@@ -1238,6 +1238,9 @@ namespace jasperengine {
         // Existing events (keep these as they are safe for runtime usage)
         static FunctionSubscribe<void()> onViewLoaded;
         static FunctionSubscribe<void()> onViewChanged;
+        // How many times onViewChanged (Lua onCanvasChanged) fired: a script whose events start
+        // later gets the one it missed (ScriptRuntime, at its start)
+        static uint64_t getViewChangeCount();
         static FunctionSubscribe<void()> onViewDestroyed;
         static FunctionSubscribe<void()> onDraw;
         static FunctionSubscribe<void()> onUpdate;

@@ -16,6 +16,8 @@ EntityHandle::EntityHandle(Scene* scene, Entity entity){
     this->scene = scene;
     this->entity = entity;
     this->entityOwned = false;
+    if (scene)
+        this->sceneLifetime = scene->getLifetime();
 }
 
 // The entity goes with its owning handle, unless the scene went first: it destroyed the
@@ -26,7 +28,7 @@ EntityHandle::~EntityHandle(){
 }
 
 bool EntityHandle::ownsLiveEntity() const{
-    return entityOwned && scene && !sceneLifetime.expired() && scene->isEntityCreated(entity);
+    return entityOwned && hasLiveScene() && scene->isEntityCreated(entity);
 }
 
 // Copies are non-owning observers: at most one handle may own an entity, otherwise the
@@ -36,6 +38,7 @@ EntityHandle::EntityHandle(const EntityHandle& rhs){
     scene = rhs.scene;
     entity = rhs.entity;
     entityOwned = false;
+    sceneLifetime = rhs.sceneLifetime;
 }
 
 EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
@@ -43,19 +46,19 @@ EntityHandle& EntityHandle::operator=(const EntityHandle& rhs){
         scene = rhs.scene;
         entity = rhs.entity;
         entityOwned = false;
-        sceneLifetime.reset();
+        sceneLifetime = rhs.sceneLifetime;
     }
 
     return *this;
 }
 
-// Moves transfer ownership: the source is left as a non-owning observer so only the
-// destination destroys the entity.
+// Moves transfer ownership: the source is left as a non-owning observer (of the same scene)
+// so only the destination destroys the entity.
 EntityHandle::EntityHandle(EntityHandle&& rhs) noexcept{
     scene = rhs.scene;
     entity = rhs.entity;
     entityOwned = rhs.entityOwned;
-    sceneLifetime = std::move(rhs.sceneLifetime);
+    sceneLifetime = rhs.sceneLifetime;
     rhs.entityOwned = false;
 }
 
@@ -64,7 +67,7 @@ EntityHandle& EntityHandle::operator=(EntityHandle&& rhs) noexcept{
         scene = rhs.scene;
         entity = rhs.entity;
         entityOwned = rhs.entityOwned;
-        sceneLifetime = std::move(rhs.sceneLifetime);
+        sceneLifetime = rhs.sceneLifetime;
         rhs.entityOwned = false;
     }
 
@@ -72,15 +75,23 @@ EntityHandle& EntityHandle::operator=(EntityHandle&& rhs) noexcept{
 }
 
 Scene* EntityHandle::getScene() const{
-    return scene;
+    return hasLiveScene() ? scene : nullptr;
 }
 
 Entity EntityHandle::getEntity() const{
     return entity;
 }
 
+bool EntityHandle::hasLiveScene() const{
+    return scene && !sceneLifetime.expired();
+}
+
+bool EntityHandle::exists() const{
+    return hasLiveScene() && entity != NULL_ENTITY && scene->isEntityCreated(entity);
+}
+
 EntityHandle::operator bool() const{
-    return scene && entity != NULL_ENTITY && scene->isEntityCreated(entity);
+    return exists();
 }
 
 void EntityHandle::setName(const std::string& name){
@@ -143,17 +154,9 @@ bool EntityHandle::isEntityOwned() const{
 void EntityHandle::rebind(Scene* scene, Entity entity){
     this->scene = scene;
     this->entity = entity;
-    if (entityOwned){
-        sceneLifetime = scene ? scene->getLifetime() : std::weak_ptr<char>();
-    }
+    sceneLifetime = scene ? scene->getLifetime() : std::weak_ptr<char>();
 }
 
 void EntityHandle::setEntityOwned(bool entityOwned){
-    // taking ownership: from here on the handle watches the scene's lifetime
-    if (entityOwned && !this->entityOwned && scene){
-        sceneLifetime = scene->getLifetime();
-    }else if (!entityOwned){
-        sceneLifetime.reset();
-    }
     this->entityOwned = entityOwned;
 }

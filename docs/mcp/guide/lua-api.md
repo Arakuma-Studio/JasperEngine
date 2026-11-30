@@ -93,8 +93,8 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. |
-| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). |
+| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
 | Events | Methods registered with `RegisterEngineEvent` / `RegisterEvent` are called by the engine. |
@@ -292,10 +292,10 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 |---|---|---|
 | `onUpdate` | none | every frame (variable step; use `Engine.deltatime`) |
 | `onFixedUpdate` | none | every fixed step (`Engine.updateTime`, default 1/60 s), 0..n times per frame, before physics steps |
-| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame |
+| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame. It comes after the animation: a bone a clip keys can be set here (a procedural tail, a look-at) and its skin is drawn with it; on an Animator's skin when the Animator writes that bone (`writeBones` all, or the bone exposed) |
 | `onDraw` | none | every frame before drawing |
 | `onViewLoaded` | none | view ready |
-| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`) |
+| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`). A change between a script's `init` and its `start`, while its events wait, reaches it once right after its `start` |
 | `onViewDestroyed` | none | view destroyed: the GPU context went (Android in the background, a lost WebGL context). Scenes, scripts and HTML UI documents stay; their GPU objects are made again after `onViewLoaded` |
 | `onPause`, `onResume`, `onShutdown` | none | application lifecycle (pause = to the background; idempotent). The first frame after a resume or a view restore gets a delta of at most `Engine.updateTime`: no clock jumps by the time away |
 | `onFocus` | `hasFocus` | the app gained or lost focus (a dialog, the notification shade, another window); `onFocus(false)` comes before `onPause`, `onFocus(true)` after `onResume` |
@@ -852,7 +852,7 @@ Log.print(Json.encode(state, {pretty = true}))
 | table with keys exactly `1..n` (n >= 1) | array |
 | empty table | `[]` (`{}` with `Json.object(t)` or `{emptyTable = "object"}`) |
 | any other table | object (integer keys as `"1"`; other key types are an error) |
-| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error) |
+| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error; its keys other than `1..n` are not written) |
 | integer / float | integer / number with a decimal point (`1` / `1.0`); NaN and infinities are an error |
 | string | string (must be UTF-8; `invalidUtf8 = "replace"` or `"ignore"`) |
 | `Json.null` (`Json.isNull(v)`) | `null` |
@@ -861,7 +861,8 @@ Log.print(Json.encode(state, {pretty = true}))
 | function, thread, other userdata, a cycle, nesting deeper than 512 | error with the path |
 
 Decoding: objects and arrays are tables (empty ones marked, so `Json.encode(Json.decode(s))`
-keeps `[]` and `{}`), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
+keeps `[]` and `{}`; a decoded `[]` stays an array only while it is empty: once it has keys,
+they decide, as for an unmarked table), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
 floats), `null` is `Json.null` (`{null = "nil"}`: omitted from objects, holes in arrays).
 Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0..64),
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
@@ -1335,7 +1336,7 @@ Entities are plain integers (`0` = none).
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
 | `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -2208,12 +2209,19 @@ collector takes it, the entity is destroyed. Keep it (e.g. in `self`) as long as
 should exist, or set `entityOwned = false` to leave the entity to the scene. A wrapper collected
 after its scene ended (play stop, scene change) does nothing: the scene destroyed the entity.
 
+A wrapper kept after its GameObject was destroyed, or after its scene was unloaded (a module
+table across a scene load), raises a Lua error on any call ("GameObject 12 no longer exists: it
+was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
+`exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
+answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+
 ### 4.1 EntityHandle (base of everything)
 
 | Member | Kind |
 |---|---|
 | `scene` | ro, Scene |
 | `entity` | ro, integer |
+| `exists` | ro: false once the GameObject was destroyed or its scene unloaded |
 | `name` | rw |
 | `tag` | rw (tag must exist in Project Settings) |
 | `layer` | rw integer |
@@ -2613,13 +2621,14 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `sample()` | applies the current times once (e.g. paused) |
 | `isPlaying()`, `isPlaying(name)` | bool; false for a `once` state that ended (held) |
 | `getState(name)` | an `AnimationState` (below) |
-| `addClip(path [, name [, options]])` | appends an entry (`name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
+| `addClip(path [, name [, options]])` | appends an entry (`path` relative to the assets folder, `"anim/walk.anim"`; the editor's `"assets/anim/walk.anim"` is read the same way; `name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
 | `removeClip(name)`, `getClipCount()`, `getClipName(i)` | `getClipName` is 0-based, `""` out of range |
 | `speed`, `defaultClip`, `defaultFadeTime`, `playAutomatically`, `enabled` | rw; `speed` multiplies every state (negative plays backwards); `enabled = false`: time stops, nothing is written |
 | `poseFrameRate` | rw, fps (0 = smooth): every track holds on whole steps from its previous key (each key shows at its time), fades step too; events fire at their true times |
 | `applyRootMotion` | rw bool (Unity's Apply Root Motion): the base layer's clip root motion moves the GameObject; off, a clip with a `root_motion` block plays in place |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on players saved before that rule) |
 | `isLoaded()` | every clip loaded and bound |
+| `getState(name).trackCount`, `getState(name).boundTracks` | the clip's tracks and how many found their GameObject: 0 bound of several plays and moves nothing (the clip names another hierarchy, the Console warns once) |
 | `getAnimatedProperties(name)` | the state's bound property tracks, `{"path:component.property", ...}` (debugging; empty while its clip loads). A clip animating a script field sets `self.<field>` (read it in `onUpdate`; a write of yours there is overwritten by the clip in the same frame, as in Unity) |
 | `onEvent` | rw, a function called with ONE `AnimationEvent` (below) per clip event |
 | `onFinish` | rw, a function called with the state name when a `once` state ends, and once when a `clamp_forever` state first reaches its end (never for loop / ping_pong); fires on a zero-weight layer too |
@@ -2628,7 +2637,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `addLayer(name [, weight [, blend [, mask]]])` | appends an authored layer (`blend` `"override"` or `"additive"`, `mask` an asset-relative `.mask`); its index, or -1 when the name is taken |
 | `removeLayer(layer)` | not the base layer; its clip entries move to layer 0 (warning); bool |
 | `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | runtime weight 0..1, fading linearly over `fade` s (scaled time); the getter returns the current, possibly fading, value; layer 0 is always 1 |
-| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it); a layer whose mask is missing contributes nothing |
+| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it; a path as `addClip`'s); a layer whose mask is missing contributes nothing |
 | `setLayerBlendMode(layer, mode)`, `getLayerBlendMode(layer)` | runtime `"override"` / `"additive"` (layer 0: always override) |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | authored Mesh Space Rotation (the Inspector's checkbox): bones where the layer's mask starts or stops keep its direction relative to the character; ignored on layer 0 and additive layers |
 | `stopLayer(layer [, fade])` | fades every state of the layer out (instant without a fade) and clears its queue |
@@ -2636,7 +2645,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `hasController()` | bool: the player hands over to an Animator with a controller |
 | `setFloat(name, v [, dampTime])`, `getFloat(name)` | a controller parameter; `dampTime` > 0 eases toward `v` with SmoothDamp, a set without it snaps |
 | `setInteger(name, v)`, `getInteger(name)`, `setBool(name, b)`, `getBool(name)` | the other parameter types; a wrong type warns once and converts (`setBool` on a trigger sets it, `setFloat` on an int rounds) |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires |
+| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires (`getBool` reads it meanwhile) |
 | `hasParameter(name)`, `getParameterType(name)` | bool; `"float"`, `"int"`, `"bool"`, `"trigger"` (`""` when unknown) |
 | `getCurrentStateName([layer])` | the layer's current state, without the layer prefix (`""` when none) |
 | `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | a `ControllerStateInfo` (below); the next state is valid only during a transition |
@@ -2677,8 +2686,8 @@ changes): rw `time`, `normalizedTime`, `speed` (the state's own), `weight`, `wra
 `"loop"`, `"ping_pong"`, `"clamp_forever"`; `"default"` = the entry's), `enabled` (false pauses),
 `layer` (a runtime move: time and weight are kept, the tracks re-mask), `mirror` and `footIK` (humanoid
 clips: runtime overrides of the entry's Mirror / Foot IK; `resetMirror()` / `resetFootIK()` go back to
-the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted);
-`isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
+the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted),
+`trackCount` and `boundTracks` (humanoid tracks aside; 0 / 0 while the clip loads); `isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
 `clearMixingTransforms()` (Unity's legacy AddMixingTransform: with any, the state animates only
 those paths, below them too unless `recursive` is false; multiplied with the layer's mask). An
 unknown name reads defaults and writes nothing.
@@ -2820,14 +2829,15 @@ controller does not have warn once and do nothing.
 | `controller` | rw, the `.controller` path (assets-relative); a change reloads it, parameters and states of the same names carry over |
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
-| `setInteger`, `getInteger`, `setBool`, `getBool` | |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition uses it |
+| `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
+| `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
 | `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
 | `isInTransition([layer])` | layer 0 by default |
-| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1 |
+| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
 | `getCurrentStateName([layer])`, `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | the names of the Animation Player's controller calls (scripts written for them run as they are): the state's name, a `ControllerStateInfo` |
 | `playInLayer(state, layer [, normalizedTime])`, `crossFadeInLayer(state, seconds, layer)` | `play` and `crossFadeInFixedTime` by those names |
@@ -2838,7 +2848,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(slotOrPath)`, `getBonePosition(slotOrPath)`, `getBoneRotation(slotOrPath)` | world space, from the last evaluated pose; humanoid slots (`"left_hand"`) or paths |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -3747,7 +3757,9 @@ makes a GameObject with one.
 ### 4.18 Other wrappers (partial)
 
 - `Points`: `addPoint(...)`, `updatePoint(i, ...)`, `removePoint(i)`, `clearPoints()`,
-  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`.
+  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`. `getPoint(i)` (0-based) gives a
+  copy (`PointData`: rw `position`, `color`, `size`, `rotation`, `textureRect`, `visible`): a change
+  goes back with `updatePoint(i, point)`; `PointData()` makes one for `addPoint`.
   `addSpriteFrame([id,] [name,] rect)` takes the rect in UV units (0..1), not pixels as
   `Sprite:addFrame` does; a rect outside them logs one warning per Points.
 - `LineRenderer` (Unity's LineRenderer, jasper://docs/lines-trails): the polyline:
@@ -3895,6 +3907,9 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   once on the main thread when done; the next frame when already done). Prewarmed images stay
   cached while the `UIPrewarm` lives, then within the image cache's budget. rw
   `HtmlUI.prewarmBudgetMs` (main-thread ms a frame for placing glyphs, default 2).
+  `HtmlUI.releaseImage(path)` frees an image file's decoded texture now (every region of it; a
+  scene's documents otherwise keep each image they drew until the scene ends) and returns how
+  many textures went; an element still showing it decodes it again.
 - `<particle-system>` elements (`jasper://docs/html-ui`): `el:play()`, `el:pause()`, `el:stop()`,
   `el:isPlaying()`, `el:clear()` (its live particles go), `el:getParticleSystem()` (the
   `ParticleSystem` of its hidden entity: every particle API works; `nil` before the element's first
@@ -4108,6 +4123,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 
 ## 5. Enums (exact Lua spelling; values are integers)
 
+A misspelled member is nil: given for an enum, nil reads as the enum's first value (0) and logs a
+warning naming the script line (once per line); a string, a boolean or a table raises an error.
+
 | Namespace | Values |
 |---|---|
 | `BodyType` | `STATIC`, `KINEMATIC`, `DYNAMIC` |
@@ -4194,7 +4212,7 @@ file's own environment: a game script never sees it, and a game global named `Te
 | `AmbientMode` | `COLOR`, `GRADIENT` (`scene.ambientMode`) |
 | `LightUnit` | `ENGINE`, `LUX`, `CANDELA`, `LUMEN`, `NITS` (`light.intensityUnit`) |
 | `SceneColorScale` | `FULL`, `HALF` |
-| `UIRenderMode` | `OVERLAY`, `CAMERA` (`scene.htmlUiRenderMode`) |
+| `UIRenderMode` | `OVERLAY`, `CAMERA`, `OVERLAY_ABOVE_LAYERS` (`scene.htmlUiRenderMode`) |
 | `TonemapMode` | `NONE`, `ACES`, `NEUTRAL`, `REINHARD`, `AGX` (`PostProcessingSettings.tonemap`) |
 | `MonochromeMode` | `GRAYSCALE`, `SEPIA` (`PostProcessingSettings.monochromeMode`) |
 | `CavityType` | `SCREEN`, `WORLD`, `BOTH` (`PostProcessingSettings.cavityType`) |
@@ -4356,7 +4374,9 @@ Rigidbody wrappers by index.
     (`FixedUpdate` -> `onFixedUpdate`, `LateUpdate` -> `onPostUpdate`). `check_script` warns.
 29. **Singletons: module tables are per instance.** A Unity `static Instance` has no direct
     equivalent (each attached script runs its file again): use `GameObject.persistSingleton(self)`
-    for a persistent manager, or keep shared state in a `require`d module table.
+    for a persistent manager, or keep shared state in a `require`d module table that no
+    GameObject has attached: `require` of an attached script's file returns a copy of its own,
+    not the attached instance.
 30. **After `DontDestroyOnLoad`**, wrappers of the object kept outside the script's own fields
     name the old scene once it moved: use `self.gameObject` or wrap again (2.8.1).
 31. **Event handlers cannot wait.** `onUpdate`, input events, `init`, `onEnable`, `onDisable`

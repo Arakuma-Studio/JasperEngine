@@ -678,4 +678,12 @@ alternative, recorded here).
     job system's workers, as native builds do; a Web Worker of its own for the single-threaded
     build would need a second wasm module (the transcoder downloaded twice, or split out of the
     game's), so it is not done.
-
+28. **ASTC and ETC2 decoded in the players.** R11 decoded only BC in a game: ASTC and ETC2 / EAC
+    decoders were the editor's, so an Android player on a GPU without ASTC (the emulator, a
+    sideloaded install) drew nothing, and every CPU reader of a cooked texture (the HTML UI's
+    images) failed on Android. The engine now decodes ETC2 / EAC itself (every mode: ETC1, T, H,
+    planar, in `TextureDecode.cpp`), everywhere but the web (which ships Basis files only), and
+    ASTC through astcenc's decompressor (`JASPERENGINE_ASTC_DECODER`: Android players, the editor,
+    the tests; desktop and web games ship no ASTC, and every iOS GPU samples it). The editor uses
+    the same decoders. R21's budget (Zstandard, bcdec, the KTX2 reader) is unchanged; an Android
+    player carries astcenc's decompressor on top.

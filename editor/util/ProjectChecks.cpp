@@ -268,6 +268,13 @@ editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(cons
     const ProjectUtils::LuaPropertiesResult run = ProjectUtils::runLuaScriptProperties(L, probe, code, path);
     if (run.status == ProjectUtils::LuaPropertiesResult::Ok) {
         check.properties = probe.properties;
+        for (const auto& [name, line] : run.hiddenMethods) {
+            // properties are fields of the instance: self:name() calls the property's value
+            check.warnings.push_back({"lua", path, line, 0, "warning",
+                                      "property '" + name + "' hides the method '" + name +
+                                      "' (properties are fields of the instance, so self:" + name +
+                                      "() calls the property's value): rename one of them"});
+        }
         return check;
     }
     Finding finding{"lua", path, 0, 0, "error", ""};

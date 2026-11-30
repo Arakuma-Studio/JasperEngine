@@ -669,6 +669,7 @@ const EnumTable<UIRenderMode>& StreamSchema::uiRenderMode() {
     static const EnumTable<UIRenderMode> table("UIRenderMode", {
         {UIRenderMode::OVERLAY, "overlay"},
         {UIRenderMode::CAMERA, "camera"},
+        {UIRenderMode::OVERLAY_ABOVE_LAYERS, "overlay_above_layers"},
     }, UIRenderMode::OVERLAY);
     return table;
 }
