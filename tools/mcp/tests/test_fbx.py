@@ -4,7 +4,8 @@ get_asset_info summarizes the conversion, set_model loads it (mesh, two bones, a
 a blend shape), a saved scene records which import its model parts came from, an edit of the
 FBX reloads the scene's model, and an export ships each FBX as its cook in je-cooked/models, under
 its .fbx path (S53 R12: the .fbx and its .fbx.glb import stay behind). A fresh clone's FBX imports
-run in the background and never block the tool server (S98 REQ-32, REQ-33).
+run in the background and never block the tool server (S98 REQ-32, REQ-33), and a prebuilt build of one
+from the command line imports them itself.
 
 The model is editor/tests/fixtures/rigged_cube.fbx, the gtest FbxImportTest's handwritten ASCII FBX.
 """
@@ -13,16 +14,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import time
+import zipfile
 import zlib
 from pathlib import Path
 
 import yaml
 
+import harness
 from harness import Editor, find_key, over_budget
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_build_method import RUNTIME, runtime_archive  # noqa: E402
 
 EDITOR = {"create": True, "name": "FBX Test"}
 CI = True
@@ -359,3 +368,44 @@ async def test_pending_import_logs_no_error():
         ed.check(all(0 <= job["done"] <= job["total"] for job in jobs), f"done/total: {jobs}")
         # (the model cook queue's import of the unused d.fbx can join the batch)
         ed.check(max((job["total"] for job in jobs), default=0) >= len(IMPORT_MODELS), f"the job counts the scene's imports: {jobs}")
+
+
+async def test_cli_prebuilt_build_imports_a_fresh_clone():
+    """A prebuilt build from the command line of a fresh clone (no import cache) imports the FBX
+    models its scenes use before it cooks them. Red before the change: only the source export
+    imported them, so it failed with 'Cannot export: a.fbx could not be imported'"""
+    # the scene in the build: an editor of a copy lists it, then the copy loses its caches again
+    built = await import_project_copy()
+    async with Editor(project=str(built), label="import-build-list") as ed:
+        await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
+        await ed.call("save_project")
+        IMPORTS["version"] = (await ed.call("get_build_info"))["editor_version"]
+        project = IMPORTS["work"] / "built"
+        shutil.copytree(ed.project, project, ignore=shutil.ignore_patterns("editor.lock", "*.je-tmp"))
+    for cache in ("imported", "cache"):
+        shutil.rmtree(project / ".jasperengine" / cache, ignore_errors=True)
+    # test_build_method's stand-in runtime, with every module a scene could need
+    players = IMPORTS["work"] / "players"
+    plain = runtime_archive(IMPORTS["work"] / f"plain-{RUNTIME}.zip", IMPORTS["version"])
+    modules = json.loads((REPO / "engine" / "player" / "variants.json").read_text())["variants"][0]["modules"]
+    with zipfile.ZipFile(plain) as source:
+        source.extractall(players / RUNTIME)
+    info_path = players / RUNTIME / "player-info.json"
+    info = json.loads(info_path.read_text())
+    info["features"] = modules
+    info_path.write_text(json.dumps(info))
+    (players / RUNTIME / "files" / "jasperengine-player").chmod(0o755)
+
+    home = IMPORTS["work"] / "cli-home"
+    home.mkdir(exist_ok=True)
+    out = IMPORTS["work"] / "cli-build"
+    proc = await asyncio.to_thread(subprocess.run, harness.editor_command() + [
+        "build", "--project", str(project), "--platform", "linux", "--method", "prebuilt", "--players-dir", str(players),
+        "--out", str(out)], capture_output=True, text=True, timeout=600, env={**os.environ, "HOME": str(home)})
+    said = f"exit {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}"
+    if "could not be imported" in said or proc.returncode != 0:
+        raise harness.TestFailure(f"the build of a fresh clone: {said}")
+    imported = project / ".jasperengine" / "imported"
+    for name in IMPORT_MODELS:
+        if not list(imported.rglob(f"{name.lower()}.fbx.glb")):
+            raise harness.TestFailure(f"the build imported {name.lower()}.fbx into {imported}\n{said}")

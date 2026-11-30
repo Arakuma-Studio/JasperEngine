@@ -546,6 +546,17 @@ bool editor::Exporter::runPrebuilt() {
         return true;
     };
 
+    // as runExport: the cooked scenes describe the FBX imports that ship, so none may change
+    // mid-export, and every import lands on this thread before the cook (S98 REQ-32); a fresh
+    // clone has none yet
+    struct FbxImportPause {
+        Project* project;
+        explicit FbxImportPause(Project* project): project(project) { project->setFbxImportsPaused(true); }
+        ~FbxImportPause() { project->setFbxImportsPaused(false); }
+    } fbxImportPause(project);
+    project->importFbxModels();
+    if (cancelled()) return false;
+
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
     if (!selectPlayerVariant()) return false;
