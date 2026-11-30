@@ -28,8 +28,8 @@
 #include "component/ScriptComponent.h"
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
 #include "dataasset/DataAssets.h"
+#include "level/LevelQueries.h"
 #include "mcp/McpValues.h"
 #include "math/Quaternion.h"
 #include "math/Rect.h"
@@ -90,8 +90,8 @@ namespace jasperengine::editor::tilemapimport {
         }
 
         Entity parentOf(Scene* scene, Entity entity) {
-            const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
-            return transform ? transform->parent : NULL_ENTITY;
+            // LevelQueries reads the Transform: this file stays out of Transform.h's rebuild fan-out
+            return scene ? levels::parentOf(scene, entity) : NULL_ENTITY;
         }
 
         bool alive(Scene* scene, Entity entity) {
@@ -1235,14 +1235,16 @@ namespace jasperengine::editor::tilemapimport {
             // position (the earlier run's), size as scale (R73) and rotation (Tiled)
             for (const auto& [entity, object] : placed) {
                 result.objects.push_back(entity);
-                const Transform& transform = scene->getComponent<Transform>(entity);
+                const float z = levels::localPositionOf(scene, entity).z;
+                const PropertyData scaleData = Catalog::findProperty(scene, entity, ComponentType::Transform, "scale");
+                const float scaleZ = scaleData.ref ? static_cast<const Vector3*>(scaleData.ref)->z : 1.0f;
                 auto fields = std::make_unique<MultiPropertyCmd>();
-                setIf<Vector3>(*fields, entity, ComponentType::Transform, "position", worldPoint(object->x, object->y, transform.position.z));
+                setIf<Vector3>(*fields, entity, ComponentType::Transform, "position", worldPoint(object->x, object->y, z));
                 const ImportEntityDef* def = entityDefOf(plan, object->identifier);
                 if (def && (object->resizableX || object->resizableY)) {
                     const float sx = object->resizableX && def->width > 0 ? static_cast<float>(object->width / def->width) : 1.0f;
                     const float sy = object->resizableY && def->height > 0 ? static_cast<float>(object->height / def->height) : 1.0f;
-                    setIf<Vector3>(*fields, entity, ComponentType::Transform, "scale", Vector3(sx, sy, transform.scale.z));
+                    setIf<Vector3>(*fields, entity, ComponentType::Transform, "scale", Vector3(sx, sy, scaleZ));
                 }
                 if (object->rotation != 0.0) {
                     setIf<Quaternion>(*fields, entity, ComponentType::Transform, "rotation", Quaternion(static_cast<float>(object->rotation), Vector3(0.0f, 0.0f, 1.0f)));
