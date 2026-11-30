@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // AC5: plane bounces, kill speeds, terrain without tunnelling, world collision's query cap and
-// shared contact planes, collision events.
+// shared contact planes, collision events. World 2D ignores a collider a particle starts in.
 
 #include "ParticleTestUtil.h"
 
@@ -80,6 +80,26 @@ namespace {
             if (std::fabs(x) > 50.0f || std::fabs(z) > 50.0f)
                 return false;
             hit.position[0] = x; hit.position[1] = 0.0f; hit.position[2] = z;
+            hit.normal[0] = 0.0f; hit.normal[1] = 1.0f; hit.normal[2] = 0.0f;
+            return true;
+        }
+    };
+
+    // a 2D floor, the top edge of a box below y = 0, as Physics2D answers a ray: one starting
+    // inside the box hits nothing (Box2D leaves a shape it starts in), one from above hits the
+    // edge; the ray is extended by the radius (ParticleSubsystem::castWorldRay2D)
+    struct BoxFloor2D {
+        static bool ray(const void*, const float from[3], const float to[3], float radius, uint32_t, CollisionHit& hit){
+            const float dx = to[0] - from[0], dy = to[1] - from[1];
+            const float length = std::sqrt(dx * dx + dy * dy);
+            if (length <= 0.0f || from[1] <= 0.0f)
+                return false;
+            const float scale = (length + radius) / length;
+            const float endY = from[1] + dy * scale;
+            if (endY >= 0.0f)
+                return false;
+            const float t = from[1] / (from[1] - endY);
+            hit.position[0] = from[0] + dx * scale * t; hit.position[1] = 0.0f; hit.position[2] = from[2];
             hit.normal[0] = 0.0f; hit.normal[1] = 1.0f; hit.normal[2] = 0.0f;
             return true;
         }
@@ -250,6 +270,59 @@ TEST(ParticleCollision, WorldMediumCapsQueriesWithoutTunnelling){
     EXPECT_GE(sim.count(), 9500u);
     EXPECT_LE(worstQueries, 256u);
     EXPECT_LE(worstShare, 0.005);
+}
+
+// the port's P238: a puff born at the feet, overlapping the floor, died at its first tick with
+// Lifetime Loss 1. World 2D now ignores a collider the particle starts in (Unity's Physics2D rule)
+// and collides with it once it has left it; one born clear of the floor still dies on it
+TEST(ParticleCollision, World2DIgnoresAColliderTheParticleStartsIn){
+    CollisionProvider provider;
+    provider.ray = &BoxFloor2D::ray;
+    auto puff = [&](float height, float vy){
+        ParticleEffectDocument d = falling(height, vy, CollisionType::World2D);
+        d.main.startSize = MinMaxCurve(0.5f);   // a radius of 0.25
+        d.main.gravityModifier = MinMaxCurve(1.0f);
+        d.collision.quality = CollisionQuality::High;
+        d.collision.bounce = MinMaxCurve(0.0f);
+        d.collision.lifetimeLoss = MinMaxCurve(1.0f);
+        // one particle: no burst of a next cycle
+        d.looping = false;
+        d.duration = 10.0f;
+        return d;
+    };
+    {
+        // born overlapping (centre 0.1 above the floor), falling into it: alive, not hit at birth
+        Sim sim(puff(0.1f, 0.0f));
+        sim.input.collision = &provider;
+        sim.ticks(1);
+        ASSERT_EQ(sim.count(), 1u);
+        sim.ticks(15);
+        EXPECT_EQ(sim.count(), 1u) << "the floor it was born in killed it";
+    }
+    {
+        // born overlapping, thrown up out of it: it lands on the floor later and dies there
+        Sim sim(puff(0.1f, 3.0f));
+        sim.input.collision = &provider;
+        sim.ticks(1 + 15);
+        EXPECT_EQ(sim.count(), 1u) << "killed while it left the floor it was born in";
+        bool landed = false;
+        for (int t = 0; t < 120 && !landed; t++){
+            sim.ticks(1);
+            // (the particle's own contact with the floor: its slot, at y 0)
+            for (const CollisionEvent& e : sim.runtime.collisionEvents())
+                landed = landed || (e.index == 0 && std::fabs(e.position[1]) < 0.05f);
+        }
+        EXPECT_TRUE(landed) << "it never collided with the floor after leaving it";
+        sim.ticks(2);
+        EXPECT_EQ(sim.count(), 0u) << "y " << (sim.count() ? sim.ch(ChPosY) : 0.0f) << ", age " << (sim.count() ? sim.ch(ChAge) * sim.ch(ChInvLife) : 0.0f);
+    }
+    {
+        // born clear of the floor: falls onto it and dies
+        Sim sim(puff(1.0f, 0.0f));
+        sim.input.collision = &provider;
+        sim.ticks(1 + 60);
+        EXPECT_EQ(sim.count(), 0u);
+    }
 }
 
 }  // namespace ParticleCollisionTest_cpp

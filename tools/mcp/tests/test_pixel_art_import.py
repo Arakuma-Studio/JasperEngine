@@ -88,19 +88,24 @@ async def test_assignment_copies_import_defaults(ed: Editor):
     ed.check(slot == "sprites/soft.png" or (isinstance(slot, dict) and slot.get("min_filter") == "linear"),
              f"a bilinear import gives LINEAR there too: {slot}")
 
-    # a Filter Mode changed after the assignment (#365): the reference keeps its filters, the result
-    # says so, and apply_to_references gives it the new one in one undo step
+
+# a Filter Mode changed after the assignment (#365): the reference keeps its filters, the result says
+# so, and apply_to_references gives it the new one
+async def test_references_follow_a_changed_filter_mode(ed: Editor):
+    await ed.call("tool_groups", enable=["assets_pipeline"])
     await ed.call("generate_placeholder_art", path="sprites/late.png", width=16, height=16, color="#00ff88")
     await ed.call("set_texture_import_settings", paths=["sprites/late.png"], settings={"filter_mode": "bilinear"})
+    made = await ed.call("create_scene", name="Follow", type="2D", path="scenes/Follow")
+    scene = made["scene"]["id"]
     late = (await ed.call("create_entity", scene=scene, type="sprite", name="Late",
                           values={"mesh": {M + "baseColorTexture": "sprites/late.png"}}))["entity_id"]
     changed = await ed.call("set_texture_import_settings", paths=["sprites/late.png"], settings={"filter_mode": "point"})
     ed.check("apply_to_references" in str(changed.get("next", "")), f"the result names the references left behind: {changed}")
     texture = (await texture_of(ed, scene, late))["texture"]
     ed.check(texture == "sprites/late.png" or texture.get("min_filter") == "linear", f"the reference kept its filters: {texture}")
-    applied = await ed.call("set_texture_import_settings", paths=["sprites/late.png"], settings={"filter_mode": "point"}, apply_to_references=True)
+    applied = await ed.call("set_texture_import_settings", paths=["sprites/late.png"], settings={"filter_mode": "point"},
+                            apply_to_references=True)
     ed.check_eq(applied.get("references_updated"), 1, f"one reference follows: {applied}")
     texture = (await texture_of(ed, scene, late))["texture"]
     ed.check(isinstance(texture, dict) and texture.get("min_filter") == "nearest" and texture.get("mag_filter") == "nearest",
              f"the reference follows the new Filter Mode: {texture}")
-

@@ -93,6 +93,10 @@ namespace jasperengine {
         // Project Settings > Graphics > Upload Budget: MB of queued texture and buffer uploads a
         // frame runs (SokolCmdQueue)
         std::array<int, DEVICE_PLATFORM_GROUP_COUNT> uploadBudgetMB = {32, 8, 6};
+        // Project Settings > Quality > Forced Tier: a player of this platform group uses this tier
+        // whatever its GPU (detection still runs and is logged); Device.setTier and --device-tier
+        // still choose another. Empty: the detected tier
+        std::array<std::optional<DeviceTier>, DEVICE_PLATFORM_GROUP_COUNT> forcedTier{};
 
         // the defaults (spec S56 R3): Low halves the render scale, has Low shadows, LOD Bias 0.5,
         // no volumetrics and no SSAO; Medium renders at 0.85; High and Ultra are the project.

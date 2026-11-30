@@ -103,17 +103,23 @@ struct PreviewTime {
     // a Game Time document samples the same seconds
     std::optional<double> fixedGame = HtmlUIClock::getFixedGameTime();
     double runningGame = HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME);
+    // and an Unscaled Time (Pausable) one (#254)
+    std::optional<double> fixedPausable = HtmlUIClock::getFixedPausableTime();
+    double runningPausable = HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE);
     AnimEngine::ScopedTickPause animePause;
 
     explicit PreviewTime(double seconds, std::vector<std::shared_ptr<AnimTimer>>* created = nullptr) : animePause(created) {
         HtmlUIClock::setFixedTime(seconds);
         HtmlUIClock::setFixedGameTime(seconds);
+        HtmlUIClock::setFixedPausableTime(seconds);
     }
     ~PreviewTime() {
         HtmlUIClock::setFixedTime(fixed ? fixed : std::optional<double>(running));
         if (!fixed) HtmlUIClock::setFixedTime(std::nullopt);
         HtmlUIClock::setFixedGameTime(fixedGame ? fixedGame : std::optional<double>(runningGame));
         if (!fixedGame) HtmlUIClock::setFixedGameTime(std::nullopt);
+        HtmlUIClock::setFixedPausableTime(fixedPausable ? fixedPausable : std::optional<double>(runningPausable));
+        if (!fixedPausable) HtmlUIClock::setFixedPausableTime(std::nullopt);
     }
 };
 
@@ -519,6 +525,7 @@ private:
             auto advanceAnimations = [&](double seconds) {
                 HtmlUIClock::setFixedTime(seconds);
                 HtmlUIClock::setFixedGameTime(seconds);
+                HtmlUIClock::setFixedPausableTime(seconds);
                 collectRoots(sampledTime);
                 for (size_t i = 0; i < roots.size(); i++) {
                     const PreviewRoot root = roots[i];

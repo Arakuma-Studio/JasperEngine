@@ -23,6 +23,10 @@ namespace TransformUtilities {
 	// Returns false if the owning transform must to be converted to a DecomposedMatrix4 primitive.
 	bool PrepareForInterpolation(TransformPrimitive& primitive, Element& e) noexcept;
 
+	// Fork: true if preparing the primitive reads the element (a translation in a unit other than px, such as a
+	// percentage of the border box), so a prepared copy is only right for the box and font sizes it was prepared with.
+	bool PreparesFromElement(const TransformPrimitive& primitive) noexcept;
+
 	// If primitives do not match, try to convert them to a common generic type, e.g. TranslateX -> Translate3D.
 	// Returns true if they are already the same type or were converted to a common generic type.
 	bool TryConvertToMatchingGenericType(TransformPrimitive& p0, TransformPrimitive& p1) noexcept;

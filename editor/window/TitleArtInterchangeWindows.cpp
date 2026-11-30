@@ -11,6 +11,8 @@
 // Photoshop Styles as Looks..., and the Title Art Inspector's languages line and import notes.
 
 #include "TitleArtInterchangeWindows.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "App.h"
@@ -150,7 +152,7 @@ namespace {
     void drawImportReport() {
         ImportState& s = importState();
         if (!s.report) return;
-        ImGui::SetNextWindowSize(ImVec2(620.0f, 360.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Theme::dpi(ImVec2(620.0f, 360.0f)), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Import Report###titleImportReport", &s.report)) {
             ImGui::Text("%s: a %s, %zu file(s), %zu note(s)", s.document.filename().string().c_str(), titleImportKindLabel(s.kind).c_str(), s.files,
                         s.notes.size());
@@ -248,19 +250,19 @@ namespace {
 
     void option(ta::Json& o, const char* key, float def, float lo, float hi, const char* label, const char* format = "%.2f") {
         float v = o.value(key, def);
-        ImGui::SetNextItemWidth(140.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(140.0f));
         if (ImGui::DragFloat(label, &v, (hi - lo) / 400.0f, lo, hi, format)) o[key] = v;
     }
 
     void option(ta::Json& o, const char* key, int def, int lo, int hi, const char* label) {
         int v = o.value(key, def);
-        ImGui::SetNextItemWidth(140.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(140.0f));
         if (ImGui::DragInt(label, &v, 1.0f, lo, hi)) o[key] = std::clamp(v, lo, hi);
     }
 
     void choice(ta::Json& o, const char* key, const std::vector<std::pair<const char*, const char*>>& values, const char* label) {
         const std::string current = o.value(key, std::string(values.front().first));
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
         const char* shown = values.front().second;
         for (const auto& v : values) if (current == v.first) shown = v.second;
         if (ImGui::BeginCombo(label, shown)) {
@@ -276,7 +278,7 @@ namespace {
         option(o, "trim", true, "Trim");
         option(o, "padding", 4.0f, 0.0f, 256.0f, "Padding", "%.0f px");
         int round = o.value("round_to", 4);
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
         if (ImGui::BeginCombo("Round To", std::to_string(round).c_str())) {
             for (int r : {1, 2, 4, 8}) {
                 if (ImGui::Selectable(std::to_string(r).c_str(), r == round)) o["round_to"] = r;
@@ -287,7 +289,7 @@ namespace {
         choice(o, "alpha", {{"straight", "Straight"}, {"premultiplied", "Premultiplied"}}, "Alpha");
         option(o, "alpha_bleed", true, "Bleed Color");
         int depth = o.value("bit_depth", 8);
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
         if (ImGui::BeginCombo("Bit Depth", depth == 16 ? "16-bit" : "8-bit")) {
             if (ImGui::Selectable("8-bit", depth == 8)) o["bit_depth"] = 8;
             if (ImGui::Selectable("16-bit", depth == 16)) o["bit_depth"] = 16;
@@ -337,7 +339,7 @@ namespace {
                 s.job.reset();
             }
         }
-        ImGui::SetNextWindowSize(ImVec2(560.0f, 520.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Theme::dpi(ImVec2(560.0f, 520.0f)), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("Export Title Art###titleExport", &s.open)) {
             ImGui::End();
             return;
@@ -364,7 +366,7 @@ namespace {
                 break;
             case 1:
                 option(o, "split_titles", false, "Split Titles (rims, face, effects)");
-                ImGui::TextDisabled("Photoshop blends in sRGB: the merged image is the true render");
+                textfit::wrappedDisabled("Photoshop blends in sRGB: the merged image is the true render");
                 break;
             case 2:
                 option(o, "embed_raster", false, "Embed Pictures (effects, images) as PNG");

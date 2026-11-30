@@ -274,6 +274,12 @@ A frame runs at most as many fixed steps as `Time.maximumDeltaTime` lets a frame
 the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSteps` and
 `editor_status` `physics.dropped_fixed_steps` count them; a higher `Time.maximumDeltaTime` raises the cap.
 
+**Repeatable runs.** The same scene and the same inputs per fixed step give the same simulation, bit
+for bit, on the same build and platform, however many fixed steps a frame runs. Every Play (and
+`record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
+repeat a run only from the same history: bodies destroyed and made again in a running scene (a level
+rebuilt in place) can resolve contacts differently from the first time.
+
 ## 2D bodies, colliders and materials
 
 `Rigidbody2DComponent` fields (Unity's Rigidbody2D; Catalog names for `set_properties`, `edit_colliders`

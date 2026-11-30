@@ -59,6 +59,11 @@ namespace testsupport {
     // sanitizer: the budgets are only printed, since a shared builder's load alone can miss them.
     double perfSlack();
 
+    // The heap bytes the whole process has in use (glibc's mallinfo2, macOS's malloc zones, the
+    // sanitizer's allocator), 0 where the build cannot tell: a "the decode is freed" test compares
+    // two readings around repeated decodes, so other threads' noise stays far under what it looks for
+    uint64_t heapBytesInUse();
+
 }
 
 #endif // TESTS_ALLOCATIONCOUNTER_H

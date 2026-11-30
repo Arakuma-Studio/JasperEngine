@@ -148,6 +148,7 @@ std::shared_ptr<const SpriteSheetData> SpriteSheetPool::loadTexture(const std::s
         if (!stbi_info_from_memory(data.getMemPtr(), static_cast<int>(data.length()), &width, &height, &comp)){
             // a format only a registered decoder reads (the editor's TIFF and PSB: S94 F50)
             TextureData decoded;
+            decoded.setDataOwned(true);   // only its size is read (a TextureData owns no pixels by default)
             if (!decoded.loadTextureFromFileData(path.c_str(), data.getMemPtr(), static_cast<unsigned int>(data.length())) ||
                 decoded.getWidth() <= 0 || decoded.getHeight() <= 0){
                 if (error) *error = path + " is not an image this engine reads";

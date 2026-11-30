@@ -417,6 +417,9 @@ namespace jasperengine { namespace particles {
     enum class SixWayLayout : uint8_t { RGBA, TopLeftRightBottomBackFront, PositiveNegative };
     // a billboard without a texture: Unity's default particle (a soft disc), or the old points' square
     enum class UntexturedShape : uint8_t { Disc, Square };
+    // how the Renderer's texture is sampled (Unity's Filter Mode): Default is the project's
+    // Default Filter Mode; the editor sets the texture's import Filter Mode when it assigns one
+    enum class ParticleTextureFilter : uint8_t { Default, Point, Bilinear, Trilinear };
 
     // ---------------------------------------------------------------- pixel art (S49)
 
@@ -491,6 +494,7 @@ namespace jasperengine { namespace particles {
         // the texture's UVs (and the sheet's frames) scaled by xy, then offset by zw (a
         // material's tiling and offset)
         Vector4 textureTiling = Vector4(1.0f, 1.0f, 0.0f, 0.0f);
+        ParticleTextureFilter textureFilter = ParticleTextureFilter::Default;
         UntexturedShape untexturedShape = UntexturedShape::Disc;
         std::string trailTexture;
         std::string trailTextureGuid;

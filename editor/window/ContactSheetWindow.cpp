@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ContactSheetWindow.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -254,7 +255,7 @@ void ContactSheetWindow::drawTargetRow(bool& canCapture) {
             canCapture = !particlesPath.empty();
             break;
         case TargetKind::Transition:
-            ImGui::TextDisabled("the Project Settings' transition defaults, drawn over transparent black");
+            textfit::wrappedDisabled("the Project Settings' transition defaults, drawn over transparent black");
             canCapture = true;
             drawTransitionOptions();
             break;

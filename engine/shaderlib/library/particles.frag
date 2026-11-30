@@ -126,5 +126,6 @@ void main() {
         color.a *= softRamp(softViewDistance(), customParams.nearFadeStart, customParams.nearFadeEnd);
     #endif
 
+    particleAlphaClip(color.a);
     g_finalColor = fogged ? finalizeFoggedColor(color) : finalizeStraightColor(color);
 }

@@ -82,7 +82,7 @@ void UIEvent::stopImmediatePropagation(){
 
 void UIEvent::preventDefault(){
     Rml::Event* event = liveEvent(state);
-    if (!event)
+    if (!event || state->passive)
         return;
     event->PreventDefault();
     // dispatchEvent reports it through this flag (its result is false then)

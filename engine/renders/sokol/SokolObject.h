@@ -300,6 +300,8 @@ namespace jasperengine{
         uint32_t noCullSame;
 
         size_t bindSlotIndex;
+        // the vertex inputs (locations) read per instance, by bit
+        uint64_t perInstanceInputs = 0;
         // the vertex inputs (locations) the shader declares, set by setShader
         uint32_t shaderInputs;
         // the shader's vertex inputs, names at their locations (setShader): prewarmWith makes another
@@ -390,6 +392,8 @@ namespace jasperengine{
         void retargetIndexBuffer(uint32_t fromBufferId, sg_buffer toBuffer);
         // the vertex buffer bind slots the attributes added so far use (diagnostics, tests)
         size_t getVertexBindSlotCount() const { return bindSlotIndex; }
+        // a vertex input (location) its attributes read per instance (diagnostics, tests)
+        bool isInputPerInstance(int location) const { return location >= 0 && location < 64 && ((perInstanceInputs >> location) & 1u) != 0; }
         // the view and sampler ids bound at a texture slot (0, 0 when the slot is -1)
         void getTextureBinding(std::pair<int, int> slot, uint32_t& view, uint32_t& sampler) const;
         void addStorageBuffer(int slot, ShaderStageType stage, BufferRender* buffer);

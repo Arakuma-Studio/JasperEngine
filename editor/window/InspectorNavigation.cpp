@@ -10,6 +10,7 @@
 // (PropertyCmd), so undo, multi-selection and prefab overrides work as on any component.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Theme.h"
 #include "command/CommandHandle.h"
@@ -874,7 +875,7 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
             // the size in the name: a UI test reads what [ and ] did
             UIProbe::item("inspector.navBrushSize." + std::to_string(brush.size));
         }
-        ImGui::TextDisabled("Left-drag in the Scene view paints; one stroke is one undo step.");
+        editor::textfit::wrappedDisabled("Left-drag in the Scene view paints; one stroke is one undo step.");
     }
     ImGui::TextDisabled("%d x %d cells, %d painted override(s), %.1f KB", map->getWidth(), map->getHeight(), overrides,
                         (double)map->memoryBytes() / 1024.0);

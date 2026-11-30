@@ -343,7 +343,8 @@ const void* HtmlTextEffects::GetTextEffect(Rml::ElementText& text, int& first_in
     // the clock first: a start is read on the clock the effect runs on
     const std::string time = lower(stringProperty(text, compat::CompatProperty::TextEffectTime));
     const UIDocumentUpdateMode clock = time == "game" ? UIDocumentUpdateMode::GAME_TIME
-                                       : time == "ui" ? UIDocumentUpdateMode::UNSCALED_TIME : HtmlUIClock::modeOf(root);
+                                       : time == "ui" ? UIDocumentUpdateMode::UNSCALED_TIME
+                                       : time == "pausable" ? UIDocumentUpdateMode::UNSCALED_PAUSABLE : HtmlUIClock::modeOf(root);
     const bool clockChanged = clock != scope.clock;
     scope.clock = clock;
     if (fresh || scope.value != value){

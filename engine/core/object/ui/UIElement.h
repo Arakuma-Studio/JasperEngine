@@ -177,7 +177,8 @@ namespace jasperengine{
 
         // events (C++)
 
-        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false);
+        // passive: it observes (preventDefault does nothing) and does not make a transparent page take presses
+        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false, bool passive = false);
         void removeEventListener(uint64_t listenerId);
         bool dispatchEvent(const std::string& type, const UIValue& detail = UIValue(), bool bubbles = true); // false if prevented
 
