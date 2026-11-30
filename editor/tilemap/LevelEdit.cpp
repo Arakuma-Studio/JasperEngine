@@ -224,8 +224,9 @@ Entity editor::leveledit::createLevelWorld(Project* project, uint32_t sceneId, E
         levelEditRollBack(history, mark);
         return NULL_ENTITY;
     }
-    history->groupSince(mark, "Create Level World");
+    // the selection in the step too (a selection change after it would be a step of its own)
     project->setSelectedEntity(sceneId, world);
+    history->groupSince(mark, "Create Level World");
     return world;
 }
 
@@ -284,8 +285,11 @@ Entity editor::leveledit::createLevelFromMenu(Project* project, uint32_t sceneId
     if (settings.layout == LevelLayout::Grid && settings.cellSize.x > 0.0f && settings.cellSize.y > 0.0f && neighbour == NULL_ENTITY) {
         level.size = settings.cellSize;
     }
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t mark = history->mark();
     const LevelPlan plan = createLevel(project, sceneId, parent, level);
     if (!plan.error.empty()) return NULL_ENTITY;
     project->setSelectedEntity(sceneId, plan.entity);
+    history->groupSince(mark, "Create Level");
     return plan.entity;
 }

@@ -150,6 +150,8 @@ std::string assetType(const fs::path& path) {
     // .mesh assets (S98 F1)
     if (Util::isMeshAssetFile(p)) return "mesh";
     if (Util::isDataAssetFile(p)) return "data_asset";
+    // Tile Rules (S104 R10; edit_tile_rules writes them)
+    if (Util::isTileRulesFile(p)) return "tile_rules";
     return "other";
 }
 
@@ -159,7 +161,7 @@ bool isTextFile(const fs::path& path) {
         ".material", ".scene", ".prefab", ".yaml", ".yml", ".json", ".txt", ".md", ".csv", ".ini", ".cfg", ".bitmapfont",
         ".glsl", ".vert", ".frag", ".hlsl", ".cmake", ".xml", ".gltf", ".obj", ".mtl", ".svg", ".tsx", ".tmx",
         ".html", ".htm", ".css", ".rml", ".rcss", ".anim", ".poseanim", ".vat", ".mask", ".controller", ".shake", ".titleart", ".soundevent", ".particles", ".dataasset",
-        ".fogprofile"
+        ".fogprofile", ".tilerules"
     };
     if (path.filename() == "CMakeLists.txt" || path.filename() == "AGENTS.md") return true;
     return text.count(extensionOf(path)) > 0 || graph::GraphRegistry::get().kindForFile(FileUtils::pathToUtf8(path));

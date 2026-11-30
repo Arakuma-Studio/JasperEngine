@@ -21,9 +21,14 @@
 #include "util/ProjectUtils.h"
 #include "util/BackgroundRelease.h"
 #include "util/EntityClipboard.h"
+#include "util/ScriptReferences.h"
+#include "command/type/PropertyCmd.h"
+#include "component/ScriptComponent.h"
 
 #include <algorithm>
 #include <functional>
+#include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -726,6 +731,8 @@ bool editor::DeleteEntityCmd::execute(){
     }
     reconcile();
 
+    unsetDeletedReferences(sceneProject);
+
     // unbind textures linked to deleted render-to-texture cameras and fluids
     if (std::any_of(linkSources.begin(), linkSources.end(), [scene](Entity source) { return !scene->isEntityCreated(source); })) {
         CameraTextureLink::resolve(scene);
@@ -735,6 +742,65 @@ bool editor::DeleteEntityCmd::execute(){
     scene->compactComponents();
 
     return true;
+}
+
+void editor::DeleteEntityCmd::unsetDeletedReferences(SceneProject* sceneProject){
+    unsetReferences.clear();
+    unsetReferenceCount = 0;
+    // the editor's own deletes (a model's parts, an import's rebuild) put the same GameObjects back
+    if (allowLockedRoots || !sceneProject || !sceneProject->scene){
+        return;
+    }
+    Scene* scene = sceneProject->scene;
+    std::unordered_set<Entity> gone;
+    for (Entity entity : trackedBeforeDelete){
+        if (!scene->isEntityCreated(entity)){
+            gone.insert(entity);
+        }
+    }
+    const std::vector<ScriptReferenceSite> sites = ScriptReferences::toAny(scene, gone, sceneId);
+    // one edit per property: a list's elements together
+    for (size_t first = 0; first < sites.size();){
+        size_t end = first;
+        while (end < sites.size() && sites[end].referrer == sites[first].referrer && sites[end].scriptIndex == sites[first].scriptIndex &&
+               sites[end].propertyIndex == sites[first].propertyIndex){
+            end++;
+        }
+        const ScriptReferenceSite& site = sites[first];
+        const std::string id = "scripts[" + std::to_string(site.scriptIndex) + "]." + site.property;
+        std::unique_ptr<Command> edit;
+        if (site.element < 0){
+            edit = std::make_unique<PropertyCmd<EntityReference>>(project, sceneId, site.referrer, ComponentType::ScriptComponent, id,
+                                                                  EntityReference{NULL_ENTITY, 0});
+        }else{
+            const ScriptComponent& component = scene->getComponent<ScriptComponent>(site.referrer);
+            ScriptPropertyList list = std::get<ScriptPropertyList>(component.scripts[site.scriptIndex].properties[site.propertyIndex].value);
+            for (size_t i = first; i < end; i++){
+                list.items[static_cast<size_t>(sites[i].element)] = EntityReference{NULL_ENTITY, 0};
+            }
+            edit = std::make_unique<PropertyCmd<ScriptPropertyList>>(project, sceneId, site.referrer, ComponentType::ScriptComponent, id, list);
+        }
+        if (edit->execute()){
+            unsetReferenceCount += end - first;
+            unsetReferences.push_back(std::move(edit));
+        }
+        first = end;
+    }
+    if (unsetReferenceCount == 0){
+        return;
+    }
+    // R53: what became None, said where a person and an agent (read_console) both see it
+    std::string listed;
+    for (size_t i = 0; i < sites.size() && i < 5; i++){
+        listed += (i ? ", " : "") + ScriptReferences::describe(scene, sites[i]);
+    }
+    if (sites.size() > 5){
+        listed += ", ...";
+    }
+    // the text overload: every delete says it, none is rate limited as a repeat of the last
+    Out::warning(describe() + ": " + std::to_string(unsetReferenceCount) + " script reference" + (unsetReferenceCount == 1 ? "" : "s") +
+                 " to the deleted GameObject" + (requestedEntities.size() == 1 ? "" : "s") + " set to None (" + listed +
+                 "). Undo brings them back.");
 }
 
 void editor::DeleteEntityCmd::undo(){
@@ -838,6 +904,11 @@ void editor::DeleteEntityCmd::undo(){
     }
 
     sortTracked();
+    // S104 R53: the references come back (to the GameObjects' old ids: the remap below follows a
+    // GameObject that came back under another id, as for every surviving reference)
+    for (auto it = unsetReferences.rbegin(); it != unsetReferences.rend(); ++it) {
+        (*it)->undo();
+    }
     // Prefab imports allocate scene-local member IDs outside Stream's YAML decoder. Snapshots
     // are stored outer-first, so each nested root is mapped before its own instance is visited.
     for (const PrefabInstanceSnapshot& saved : prefabInstanceSnapshots) {
@@ -980,6 +1051,11 @@ bool editor::DeleteEntityCmd::mergeWith(editor::Command* otherCommand){
                 }
             }
             detachedLabels.insert(detachedLabels.end(), otherCmd->detachedLabels.begin(), otherCmd->detachedLabels.end());
+            // undone after this one's own (reverse order), as the older delete ran first
+            std::vector<std::unique_ptr<Command>> references = std::move(otherCmd->unsetReferences);
+            for (std::unique_ptr<Command>& reference : unsetReferences) references.push_back(std::move(reference));
+            unsetReferences = std::move(references);
+            unsetReferenceCount += otherCmd->unsetReferenceCount;
             for (const PrefabInstanceSnapshot& instance : otherCmd->prefabInstanceSnapshots) {
                 if (std::find_if(prefabInstanceSnapshots.begin(), prefabInstanceSnapshots.end(), [&](const PrefabInstanceSnapshot& saved) {
                         return saved.path == instance.path && saved.rootEntity == instance.rootEntity;
@@ -1012,6 +1088,9 @@ size_t editor::DeleteEntityCmd::memoryBytes() const{
     }
     for (const PrefabInstanceSnapshot& instance : prefabInstanceSnapshots) {
         bytes += sizeof(instance) + instance.members.size() * sizeof(Prefab::EntityMember);
+    }
+    for (const std::unique_ptr<Command>& reference : unsetReferences) {
+        bytes += reference->memoryBytes();
     }
     return bytes;
 }
