@@ -25,6 +25,8 @@ freely, subject to the following restrictions:
 #include "soloud.h"
 #include "soloud_thread.h"
 
+#include <atomic>
+
 #if !defined(WITH_NOSOUND)
 
 namespace SoLoud
@@ -46,7 +48,8 @@ namespace SoLoud
         int mSamples;
 		int mSamplerate;
         Thread::ThreadHandle mThreadHandle;
-        bool mRunning;
+        // JasperEngine local patch: atomic, the mixing thread reads it while nosoundCleanup clears it
+        std::atomic<bool> mRunning;
         SoLoudNosoundData()
         {
             mBuffer.clear();
@@ -54,7 +57,7 @@ namespace SoLoud
             mSamples = 0;
             mSamplerate = 0;
             mThreadHandle = 0;
-            mRunning = 0;
+            mRunning = false;
         }
     };
 

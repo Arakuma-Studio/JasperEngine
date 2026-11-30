@@ -3933,6 +3933,10 @@ void editor::App::setupRecorder() {
         const SceneProject* scene = playScene();
         return scene && scene->playState == ScenePlayState::LOADING;
     };
+    host.isPlayPaused = [playScene]() {
+        const SceneProject* scene = playScene();
+        return scene && scene->playState == ScenePlayState::PAUSED;
+    };
     host.startPlay = [this](std::string& error) {
         if (!mainToolbar->canTogglePlay() || mainToolbar->isInPlayMode()) {
             error = "Play cannot start now";
@@ -3961,6 +3965,12 @@ void editor::App::setupRecorder() {
     host.gameScene = [playScene]() -> Scene* {
         const SceneProject* scene = playScene();
         return scene ? scene->scene : nullptr;
+    };
+    host.isEditScene = [this](Scene* scene) {
+        for (const SceneProject& open : project.getScenes()) {
+            if (open.scene == scene) return true;
+        }
+        return false;
     };
     host.setGameRenderSize = [this](int w, int h) { gameWindow->setRenderSizeOverride(w, h); };
     host.gameViewSize = [this](int& w, int& h) {

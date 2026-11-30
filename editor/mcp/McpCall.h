@@ -75,6 +75,16 @@ namespace jasperengine::editor::mcp {
         // The main thread has begun running it (a queued call has not)
         void markStarted() { hasStarted = true; }
         bool started() const { return hasStarted.load(); }
+        // A call that may write files holds the hot reload's watcher batches until it is settled
+        // (McpAutoSync, S05 R30). One left waiting only for a job lets them go here, so what is
+        // saved meanwhile reloads during the job (record_game: a script edited during the take).
+        // Main thread; once.
+        void setWriteHoldRelease(std::function<void()> fn) { writeHoldRelease = std::move(fn); }
+        void releaseWriteHold() {
+            std::function<void()> fn = std::move(writeHoldRelease);
+            writeHoldRelease = nullptr;
+            if (fn) fn();
+        }
         // Instead of its frames, if a file picker opens and holds the main thread meanwhile
         void setOnFilePicker(std::function<void()> fn) { onFilePicker = std::move(fn); }
         std::function<void()> takeOnFilePicker() { auto fn = std::move(onFilePicker); onFilePicker = nullptr; return fn; }
@@ -144,6 +154,7 @@ namespace jasperengine::editor::mcp {
         std::atomic<bool> isCancelled{false};
         std::atomic<bool> hasStarted{false};
         std::function<void()> onFilePicker;     // main thread only
+        std::function<void()> writeHoldRelease; // main thread only
         bool isDetached = false;
         bool gatedChanges = false;
         std::weak_ptr<McpCall> parentCall;

@@ -453,8 +453,8 @@ static void applyAppleVersion(std::string& value, const char (&buffer)[N], const
     if (!value.empty() && !isValid(value)) value = Project::toAppleVersion(value);
 }
 
-static bool hasAndroidAbiSelection(bool armeabiV7a, bool arm64V8a, bool x86, bool x86_64) {
-    return armeabiV7a || arm64V8a || x86 || x86_64;
+static bool hasAndroidAbiSelection(bool armeabiV7a, bool arm64V8a, bool x86_64) {
+    return armeabiV7a || arm64V8a || x86_64;
 }
 
 // One scrolling child per tab; sections inside it are a collapsing header
@@ -1231,7 +1231,6 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_androidTargetSdk = static_cast<int>(android.targetSdk);
     m_androidAbiArmeabiV7a = android.abiArmeabiV7a;
     m_androidAbiArm64V8a = android.abiArm64V8a;
-    m_androidAbiX86 = android.abiX86;
     m_androidAbiX86_64 = android.abiX86_64;
     m_androidPermissions = android.permissions;
     m_androidInternetAccessIndex = android.internetAccess == AndroidInternetAccess::Require ? 1 : 0;
@@ -1423,7 +1422,7 @@ void ProjectSettingsWindow::drawSettings() {
     const float buttonsWidth = buttonWidth * 2.0f + style.ItemSpacing.x;
     ImGui::SetCursorPos(ImVec2(std::max(style.WindowPadding.x, ImGui::GetWindowContentRegionMax().x - buttonsWidth), footerY));
 
-    const bool hasAbi = hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64);
+    const bool hasAbi = hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64);
     const std::string tagsAndLayersProblem = tagsAndLayersError();
     const std::string inputProblem = inputError();
     const std::string shaderGlobalsProblem = m_globalsEdit.error();
@@ -5363,10 +5362,9 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         projectBeginSettingsRow("Architectures");
         ImGui::Checkbox("armeabi-v7a", &m_androidAbiArmeabiV7a);
         ImGui::Checkbox("arm64-v8a", &m_androidAbiArm64V8a);
-        ImGui::Checkbox("x86", &m_androidAbiX86);
         ImGui::Checkbox("x86_64", &m_androidAbiX86_64);
         endSettingsRow("Native CPU architectures included in the APK.");
-        if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64)) {
+        if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64)) {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Select at least one architecture.");
         }
     }
@@ -6637,7 +6635,7 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
 }
 
 bool ProjectSettingsWindow::applySettings() {
-    if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86, m_androidAbiX86_64)) {
+    if (!hasAndroidAbiSelection(m_androidAbiArmeabiV7a, m_androidAbiArm64V8a, m_androidAbiX86_64)) {
         return false;
     }
     if (!tagsAndLayersError().empty()) {
@@ -6859,7 +6857,6 @@ bool ProjectSettingsWindow::applySettings() {
     android.targetSdk = static_cast<unsigned int>(std::max(m_androidMinSdk, m_androidTargetSdk));
     android.abiArmeabiV7a = m_androidAbiArmeabiV7a;
     android.abiArm64V8a = m_androidAbiArm64V8a;
-    android.abiX86 = m_androidAbiX86;
     android.abiX86_64 = m_androidAbiX86_64;
     android.permissions = m_androidPermissions;
     android.internetAccess = m_androidInternetAccessIndex == 1 ? AndroidInternetAccess::Require : AndroidInternetAccess::Auto;

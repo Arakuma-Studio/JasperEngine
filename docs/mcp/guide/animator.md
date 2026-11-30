@@ -121,8 +121,10 @@ montage ends there, itself: it loops). Play it with `control_animator {montage: 
 
 `GameObject:getAnimator()` (its Animation Player without one, nil without either):
 `setFloat(name, value [, dampTime, deltaTime])`,
-`setInteger`, `setBool`, `setTrigger`, `resetTrigger`, the getters, `play(state [, layer,
-normalizedTime])`, `crossFade(state, duration [, layer, offset])`, `crossFadeInFixedTime`,
+`setInteger`, `setBool`, `setTrigger(name [, maxAge])` (a trigger waits for a transition however
+long, Unity's rule; with `maxAge` seconds it is reset when none took it by then), `resetTrigger`,
+the getters (`getBool` on a trigger: true while it waits), `hasState(state [, layer])`,
+`play(state [, layer, normalizedTime])`, `crossFade(state, duration [, layer, offset])`, `crossFadeInFixedTime`,
 `getCurrentState(layer)` / `getNextState(layer)` (`name`, `fullPath`, `tag`, `normalizedTime`,
 `length`, `loop`, `speed`), `isInTransition([layer])`, `setLayerWeight(layer, weight [,
 fadeSeconds])`, upstream's names (`getCurrentStateName([layer])`, `getCurrentStateInfo` /

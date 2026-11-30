@@ -8,6 +8,7 @@
 #include "object/spline/SplineExtrude.h"
 #include "object/spline/SplineInstantiate.h"
 #include <unordered_map>
+#include <unordered_set>
 #include "LuaBinding.h"
 #include "log/Logger.h"
 #include "diag/HangWatchdog.h"
@@ -2582,5 +2583,21 @@ void LuaBinding::cleanupLuaScripts(Scene* scene, const std::vector<Entity>& enti
                 releaseLuaScriptInstance(scene, scriptEntry);
             }
         }
+    }
+}
+
+void jasperengine::warnNilEnumValue(lua_State* L) {
+    // the first frame with a line: a property set runs its setter from LuaBridge's __newindex
+    std::string where = "?";
+    lua_Debug ar;
+    for (int level = 1; level <= 4 && lua_getstack(L, level, &ar); level++) {
+        if (lua_getinfo(L, "Sl", &ar) && ar.currentline > 0) {
+            where = std::string(ar.short_src) + ":" + std::to_string(ar.currentline);
+            break;
+        }
+    }
+    static std::unordered_set<std::string> warned;
+    if (warned.insert(where).second) {
+        Log::warn("%s: nil given for an enum, read as its first value (0): a misspelled enum member is nil", where.c_str());
     }
 }
