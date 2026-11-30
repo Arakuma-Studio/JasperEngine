@@ -417,7 +417,7 @@ TEST(BakedLightingCore, EngineLoadsTheSceneBake){
     // R85: a reference to a file that is not there is one error, and no bake
     BakedRoom missing;
     missing.scene.setBakedLighting(AssetRef(dir.file("Gone.lightbake").generic_string()));
-    LogCapture log;
+    test::LogCapture log;
     missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
     missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
     EXPECT_EQ(log.count(D_LOG_ERROR, "Baked lighting"), 1u);
