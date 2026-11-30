@@ -231,13 +231,13 @@ TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
     config.product = "UndoProjectTest";
     diag::watchdog::start(config);
     std::vector<std::vector<std::string>> seen;
-    const LogListenerId listener = Log::addListener([&seen](const LogEntry& entry) {
+    const jasperengine::LogListenerId listener = jasperengine::Log::addListener([&seen](const jasperengine::LogEntry& entry) {
         if (entry.message.find("is outside the project folder") != std::string::npos) {
             seen.push_back(diag::watchdog::health().busyScopes);
         }
-    }, LogDelivery::AnyThread);
+    }, jasperengine::LogDelivery::AnyThread);
     const bool loaded = project->loadScene(file, false, true, true, true);
-    Log::removeListener(listener);
+    jasperengine::Log::removeListener(listener);
     const std::vector<std::string> after = diag::watchdog::health().busyScopes;
     diag::watchdog::stop();
 
