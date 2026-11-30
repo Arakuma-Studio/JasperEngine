@@ -520,6 +520,8 @@ namespace jasperengine{
 
         LightState lightState = LightState::AUTO;
         Vector3 globalIllumColor = Vector3(1.0, 1.0, 1.0);    // stored linear
+        // as set (sRGB): what is read back and saved, so a load and save keep its digits
+        Vector3 globalIllumColorSRGB = Vector3(1.0, 1.0, 1.0);
         float globalIllumIntensity = 0.1f;
         // a scene file without the key keeps COLOR (as it was drawn); the gradient's colours are
         // used as they are, as Unity's (its Intensity Multiplier is the Skybox source's), stored

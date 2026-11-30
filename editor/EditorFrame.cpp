@@ -24,6 +24,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <optional>
+#include <string>
 #include <thread>
 
 #if defined(_WIN32)
@@ -193,6 +195,14 @@ bool EditorFrame::run(EditorFrameState& state){
     // the system's CJK and emoji fonts join the editor's fonts between frames, once found
     app->applySystemFonts();
     ImGui::NewFrame();
+
+    // the frames after a scene opened or the game started do known long work (until the end of
+    // this frame)
+    std::optional<diag::BusyScope> busyFrame;
+    if (frameReady){
+        const std::string busyLabel = project->takeBusyFrame();
+        if (!busyLabel.empty()) busyFrame.emplace(busyLabel, 30'000);
+    }
 
     if (frameReady){
         JE_PROFILE_SCOPE("Scene Views");

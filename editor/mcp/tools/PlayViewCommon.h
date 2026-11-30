@@ -134,6 +134,11 @@ namespace jasperengine::editor::mcp::w3 {
     // A test run owns the Play clock (project-test-runner R14): play's time_scale, fixed_fps and
     // auto_pause leave the engine's clock and hold alone while it is set
     void setPlayClockOwnedByTests(bool owned);
+    // The owner play start named for the running session ("" when none or not playing)
+    std::string playOwner(McpContext& ctx);
+    // While another owner holds Play: fails the call naming the owner and the fix (pass owner, or
+    // force where the tool has it) and returns true. No owner set: false, today's behaviour
+    bool refuseForeignPlay(const CallPtr& call, const std::string& what, bool hasForce);
 
     // A scene of the running game: null ref → the played (main) scene; otherwise a scene id,
     // name or path, mapped to its Play copy when the game runs it as a child scene (or a Play

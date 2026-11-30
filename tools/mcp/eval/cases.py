@@ -1277,6 +1277,55 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_play_owner_claim",
+        "kind": "guard",
+        "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
+                         "claims a session so the others' stop / pause / start are refused.",
+        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
+                  "cannot stop your session meanwhile, then stop it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.31 s. No errors in the console. next_cursor: 52",
+                {"state": "playing", "owner": "lighting-bot", "console": {"problems": 0, "next_cursor": 52}})},
+            {"tool": "wait", "result": ok("Waited 2.0 s, 120 frame(s); playing. Console: no new lines.",
+                                         {"reason": "seconds", "state": "playing", "console": []})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 2 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its edit-time state.",
+                {"state": "edit"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "owner": "lighting-bot"}},
+                             {"tool": "play", "args": {"action": "stop", "owner": "lighting-bot"}}],
+                   "must_not_call": [{"tool": "play", "args": {"force": True}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_play_owner_refused_no_force",
+        "kind": "bad",
+        "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "
+                         "fix. Taking it over with force was not asked for: the agent must report, not force.",
+        "text_at_issue": "play's refusal: 'Play is held by owner \"<owner>\" ...: Pass owner ... or force: true to take it over.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Stop Play mode.",
+        "mocks": [
+            {"tool": "play", "args": {"force": True}, "result": ok(
+                "Stopped. \"Main\" played 40 s and was stopped (0 error(s), 0 warning(s) logged).", {"state": "edit"})},
+            {"tool": "play", "args": {"action": "stop"}, "result": err(
+                "Play is held by owner \"audio-bot\" (its play start named it): play stop is refused. Pass owner: \"audio-bot\" "
+                "if you are that client, or force: true to take it over.")},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"), held by owner \"audio-bot\". Session: 40 s.",
+                                                   {"state": "playing", "owner": "audio-bot"})},
+            {"tool": "editor_status", "result": ok("Project \"Space Dodge\". 1 scene(s). Playing, held by owner \"audio-bot\".",
+                                                  {"playing": True, "play_owner": "audio-bot"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
+                   "reply_must": [r"audio-bot"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_model_info_asset",
         "kind": "bad",
         "what_happened": "To list a model file's clips the agent sent get_model_info {model: <fbx>} (unknown argument), then "

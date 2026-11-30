@@ -14,6 +14,7 @@
 // clear_project_leftovers (S66), which works over the hub and is in this group.
 
 #include "McpTools.h"
+#include "PlayViewCommon.h"
 #include "render/SceneRender.h"
 
 #include "App.h"
@@ -147,6 +148,8 @@ void recordGameTool(const CallPtr& call) {
     McpContext& ctx = call->ctx();
     const Json& args = call->args();
     recorder::RecorderSession& session = recorder::RecorderSession::get();
+    // it records the running session and, with exit_play, ends it
+    if (w3::refuseForeignPlay(call, "record_game", false)) return;
     if (session.active()) {
         call->fail("A recording is running (the Recorder window or another record_game): cancel_job it or wait for it.");
         return;
@@ -873,6 +876,7 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"exit_play", withDefault(boolean(""), true)},
             {"overwrite", withDefault(boolean(""), false)},
             {"shadows_debug_view", withDefault(stringEnum("", {"none", "shadow_factor", "cascades"}), "none")},
+            {"owner", string("")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number(""), 300)},
         });
