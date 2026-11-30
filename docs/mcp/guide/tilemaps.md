@@ -1,8 +1,8 @@
-# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `import_tilemap`)
+# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `import_tilemap`)
 
 A **Grid** GameObject holds a Layout, a Cell Size and a Cell Gap; each **Tilemap Layer** below it holds the cells of
-one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset` and `import_tilemap`
-are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by name either way).
+one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules` and
+`import_tilemap` are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by name either way).
 
 ## Coordinates
 
@@ -91,6 +91,46 @@ value is `any` (no constraint), `none` (no terrain of this set) or a terrain of 
 tile is `origin`): `blob_47` (cr31's 7x7 sheet), `blob_47_godot` (Godot's 12x4 "3x3 minimal"), `sides_16` (4x4, tile i
 has the sides of i: N=1 E=2 S=4 W=8), `dual_grid_4x4` (SpriteCook: masks TL=1 TR=2 BL=4 BR=8; frame 12 is the second
 surface of a `two_surface` set). A dual-grid layer's tile (x, y) sits between logical cells (x-1, y-1)..(x, y).
+
+## Tile Rules: edit_tile_rules
+
+A **Tile Rules** asset (`.tilerules`) holds a **value table** (what a cell *is*: Solid, Water, Ladder) and **rule layers**
+that turn a grid of values into tiles. Levels are laid out as values; the rules draw the art, so an edge, corner or
+decoration tile is never placed by hand: write or generate a rule for it.
+
+Preview first: a call returns the asset's summary, the touched groups' rules as the file holds them (with their `id`s),
+`validation` and an image of a built-in sample solved by the edited rule layer, and writes nothing. Pass `output: true`
+to write it (one undo step). `check: true` returns only `validation`: `verdict` PASS/WARN/FAIL, `problems` (FAIL: the
+asset would not load or names a tile its tileset lacks) and `warnings` (`tileset_missing`, `empty_group`,
+`shadowed_rule`, `no_rule_for_value`).
+
+Edits run in this order; any error writes nothing:
+
+| Field | Shape |
+|---|---|
+| `values` | `[{name, rename, color, group, collision: none\|solid\|sensor\|one_way or {kind: one_way, direction}, nav_area, remove}]`: a new name adds the value (numbers are given by the asset and never reused) |
+| `layers` | `[{name, rename, tileset, outside: extend\|empty\|fail\|<value>, remove}]` |
+| `groups` | `[{layer, name, rename, enabled, optional, color, move_to, remove}]`: `layer` may be left out when the asset has one |
+| `rules` | a new rule: `{layer, group, ...the rule}`; an edit: `{id, ...the keys to change}` (null deletes a key; `layer`/`group` move it; `move_to` reorders; `remove: true`) |
+| `template` | `{layer, group, name: blob_47\|blob_47_godot\|sides_16\|block_3x3, origin, value, outer}`: one group from a block of tiles whose top-left tile is `origin` (id, name or `[column, row]`); applying it again to its group keeps every rule's id and salt |
+| `from_terrain_set` | `{layer, group, set, values: {terrain: value}, tileset}`: a blob or sides terrain set of the tileset as rules (terrains without a mapped value become values of their name) |
+| `remap` | `{layer, group, name, values: {A: B}, shift: [columns, rows]}`: copies a group (or, without `group`, the rule layer) as `name` with values swapped and every tile moved in the sheet (rows count down the image) |
+
+A rule (the file's shape): `pattern` rows of space-separated tokens, the top row first, an odd square of side 1 to 9
+whose middle token is the cell being tiled: `.` ignore, `Name` the value, `!Name` not the value, `#Group` / `!#Group`
+a value group, `*` any value, `_` empty. `tiles` lists alternatives (`52`, `"fern_a"` or `{"tile": 53, "weight": 0.25}`),
+or `stamps` `[{tiles: [[10, 11], [22, 23]], anchor: [column, row]}]` (rows top first, anchor row 0 the bottom).
+Optional: `stop` (default true: later rules add nothing to the cell), `mirror: x|y|xy`, `rotate`, `chance` (0-1),
+`noise: {scale, octaves, seed, coverage}`, `every: {x, y, offset_x, offset_y}`, `checker: rows|columns`,
+`offset: [x, y]` and `jitter: {x: [lo, hi], y: [lo, hi]}` in pixels, `alpha`, `outside`. The first rule of a layer draws
+on top. A new rule gets its `id` and `salt` from the asset; deleting a value, group or rule layer that rules use fails
+with `in_use` and its `counts` until `force: true`.
+
+```json
+{"tool": "edit_tile_rules", "path": "assets/Tilesets/cave.tilerules",
+ "values": [{"name": "Solid", "collision": "solid"}], "layers": [{"name": "Walls", "tileset": "assets/Tilesets/cave.tileset"}],
+ "template": {"name": "blob_47", "origin": 0, "value": "Solid", "group": "Ground"}}
+```
 
 ## Importing maps: import_tilemap
 

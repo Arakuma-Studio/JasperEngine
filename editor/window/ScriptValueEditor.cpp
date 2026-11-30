@@ -6,6 +6,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "dataasset/DataAssets.h"
+#include "scenetool/ReferencePickTool.h"
 #include "script/ScriptPropertyAttributes.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/AssetDatabase.h"
@@ -152,7 +153,8 @@ namespace {
     }
 
     // a GameObject reference: its name, a drop target from the Hierarchy, None
-    bool editEntity(Project* project, SceneProject* scene, ScriptPropertyValue& value) {
+    // pick: the referrers' property for Pick in Scene (S104 R114), element its list row (-1: none)
+    bool editEntity(Project* project, SceneProject* scene, ScriptPropertyValue& value, const ScriptValuePick* pick, int element) {
         EntityReference ref = std::get_if<EntityReference>(&value) ? std::get<EntityReference>(value) : EntityReference{};
         std::string name = "None (GameObject)";
         if (ref.entity != NULL_ENTITY && scene && scene->scene && ref.sceneId == 0) {
@@ -162,7 +164,10 @@ namespace {
         }
         bool changed = false;
         const float buttonWidth = ImGui::GetFrameHeight();
-        ImGui::Button((ICON_FA_CUBES " " + name + "##entity").c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x), 0));
+        const bool pickable = pick && project && scene && element >= 0;
+        const int buttons = pickable ? 2 : 1;
+        ImGui::Button((ICON_FA_CUBES " " + name + "##entity").c_str(),
+                      ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons * (buttonWidth + ImGui::GetStyle().ItemSpacing.x)), 0));
         ImGui::SetItemTooltip("Drag a GameObject here from the Hierarchy");
         if (project && scene && ImGui::BeginDragDropTarget()) {
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("entity", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
@@ -180,6 +185,10 @@ namespace {
                 }
             }
             ImGui::EndDragDropTarget();
+        }
+        if (pickable) {
+            ImGui::SameLine();
+            drawPickInSceneButton(project, scene, pick->referrers, pick->scriptIndex, pick->property, element);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(ref.entity == NULL_ENTITY);
@@ -292,7 +301,8 @@ namespace {
     // ---- end of S104 R115 ----
 
     // one value (not a list)
-    bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing) {
+    bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing,
+                    const ScriptValuePick* pick = nullptr, int element = -1) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         bool changed = false;
         switch (field.type) {
@@ -352,7 +362,7 @@ namespace {
             case ScriptPropertyType::Asset:
                 return editReference(project, field, value);
             case ScriptPropertyType::EntityReference:
-                return editEntity(project, scene, value);
+                return editEntity(project, scene, value, pick, element);
             case ScriptPropertyType::List:
                 break;
         }
@@ -363,7 +373,7 @@ namespace {
 }
 
 ScriptValueEdit jasperengine::editor::drawScriptValue(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value,
-                                                      const std::string& id) {
+                                                      const std::string& id, const ScriptValuePick* pick) {
     ScriptValueEdit edit;
     ImGui::PushID(id.c_str());
     if (field.type != ScriptPropertyType::List) {
@@ -396,7 +406,7 @@ ScriptValueEdit jasperengine::editor::drawScriptValue(Project* project, ScenePro
         ImGui::BeginChild("##element", ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons), ImGui::GetFrameHeight()),
                           ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
         ScriptPropertyValue item = scriptPropertyValueOf(list.items[i]);
-        if (editSingle(project, scene, element, item, edit.editing)) {
+        if (editSingle(project, scene, element, item, edit.editing, pick, static_cast<int>(i))) {
             list.items[i] = scriptPropertyElementOf(item);
             edit.changed = true;
         }
