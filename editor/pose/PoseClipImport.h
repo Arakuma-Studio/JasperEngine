@@ -51,6 +51,10 @@ namespace jasperengine::editor::poseclip{
     // The clip pool's form of a project-relative clip reference ("assets/anim/walk.anim",
     // "assets/models/hero.fbx#Walk"): asset-relative, '/' separated
     std::string poolReference(Project* project, const std::string& projectRelative);
+    // What the user typed (the Pose window's clip field): project-relative when its file is there
+    // under the project folder (then poolReference), else already the pool's asset-relative form.
+    // Never tries a reference that does not exist (a missed model load logs an error).
+    std::string poolReferenceOfTyped(Project* project, const std::string& typed);
 
     // Opens a clip by its pool reference (poolReference); false with `error` when it does not load,
     // has no humanoid motion (a generic clip whose model is no humanoid) or is empty

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 using namespace jasperengine;
 
@@ -61,6 +62,16 @@ std::string editor::poseclip::poolReference(Project* project, const std::string&
                "#" + sub.clip;
     }
     return FileUtils::pathToGenericUtf8(project->normalizeToAssetsRelative(project->getProjectPath() / FileUtils::pathFromUtf8(projectRelative)));
+}
+
+std::string editor::poseclip::poolReferenceOfTyped(Project* project, const std::string& typed){
+    anim::SubClipReference sub;
+    const std::string file = anim::parseSubClipReference(typed, sub) ? sub.model : typed;
+    std::error_code ec;
+    if (!file.empty() && std::filesystem::is_regular_file(project->getProjectPath() / FileUtils::pathFromUtf8(file), ec)){
+        return poolReference(project, typed);
+    }
+    return typed;
 }
 
 bool editor::poseclip::open(const std::string& reference, ClipPoses& out, std::string* error){

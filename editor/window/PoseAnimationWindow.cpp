@@ -1740,7 +1740,7 @@ void editor::PoseAnimationWindow::loadClipField(const std::string& text){
     // the Animation Player's form (asset-relative) or a project-relative path
     poseclip::ClipPoses clip;
     std::string error;
-    if (!poseclip::open(text, clip, &error) && !poseclip::open(poseclip::poolReference(project, text), clip, nullptr)){
+    if (!poseclip::open(poseclip::poolReferenceOfTyped(project, text), clip, &error)){
         clipError = error;
         return;
     }
@@ -1806,7 +1806,7 @@ void editor::PoseAnimationWindow::drawClipPopup(){
         std::string error;
         if (!animation){
             clipError = "no pose animation is open";
-        }else if (!poseclip::open(clipText, clip, &error) && !poseclip::open(poseclip::poolReference(project, clipText), clip, nullptr)){
+        }else if (!poseclip::open(poseclip::poolReferenceOfTyped(project, clipText), clip, &error)){
             clipError = error;
         }else{
             const pose::PoseRig* rig = session.rig() && session.rig()->valid() ? session.rig().get() : nullptr;
