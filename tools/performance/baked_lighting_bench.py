@@ -274,6 +274,10 @@ class Bench:
             if len(chosen) != 4:
                 raise Broken(f"the bench's 4 bounce lights are not found: {sorted(names.values())}")
             await self.lights_set({"bakeBounce": True}, chosen)
+            # the editor's own frames without a bake, the baseline of the frames during one
+            await ed.call("wait", frames=90)
+            idle = await ed.call("get_frame_times", window=90, frames=90)
+            self.rows["editor_idle_frames_ms"] = [f["frame_ms"] for f in idle.get("newest", []) if not f.get("tool")]
             got = await bake(ed, self.scene, pid, watch=True, mode="full", quality="final")
             check_baked(got["report"], 32, "final with bounce")
             if got["report"]["bounce_channels"]["used"] < 1:
@@ -415,6 +419,10 @@ def report(rows: dict, host: dict, broken: list, notes: list) -> None:
         p95 = ordered[min(len(ordered) - 1, int(0.95 * len(ordered)))]
         print(f"| R63 editor frames during the final bake: {len(editor)} frames, median {statistics.median(editor):.1f} ms, "
               f"p95 {p95:.1f} ms | | | |")
+        idle = rows.get("editor_idle_frames_ms") or []
+        if idle:
+            print(f"| R63 editor frames without a bake (baseline): {len(idle)} frames, median {statistics.median(idle):.1f} ms, "
+                  f"max {max(idle):.1f} ms | | | |")
         line("R63 editor frame time during a bake (max)", max(editor), EDITOR_FRAME_BUDGET_MS, "ms")
     else:
         line("R63 editor frame time during a bake (max)", None, EDITOR_FRAME_BUDGET_MS, "ms")

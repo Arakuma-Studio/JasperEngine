@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: c915b0f0ce007ca807d21a1b48c3a9b5
-id: 2148840234
+guid: f27c4f71067d20aaa8421ad1f6151b2d
+id: 3103456010
 name: Room
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -13,7 +13,7 @@ scene:
   bakeTexelsPerMeter: 8
   bakeMaskChannels: 4
   lightState: on
-  globalIlluminationIntensity: 0.2
+  globalIlluminationIntensity: 0.08
   globalIlluminationColor: [1, 1, 1]
   litQuality: high
   ambientLight2DIntensity: 1
@@ -109,26 +109,6 @@ shaderKeys:
     properties: 2276332667992
     customShader: builtin:lit#USE_LIT_QUALITY
 entities:
-  - type: Entity
-    entity: 1002
-    name: Skybox
-    components:
-      skybox:
-        useDefaultTexture: true
-        texture:
-          textureType: CUBE
-          cubeMode: faces
-          source: paths
-          paths: ["", "", "", "", "", ""]
-          hasEmptyFaces: true
-          minFilter: linear
-          magFilter: linear
-          wrapU: repeat
-          wrapV: repeat
-          releaseDataAfterLoad: false
-        color: [1, 1, 1, 1]
-        rotation: 0
-        visible: true
   - type: Entity
     entity: 1003
     name: Floor
@@ -1045,7 +1025,7 @@ entities:
         direction: [0, 0, 0]
         color: [0.7011695, 0.32503697, 0.103634134]
         range: 7
-        intensity: 3
+        intensity: 6
         innerConeCos: 0.76604444
         outerConeCos: 0.64278764
         spotMask: ~
@@ -1096,7 +1076,7 @@ entities:
     name: Main Camera
     components:
       transform:
-        position: [0, 14, 5]
+        position: [0, 13, 7]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true

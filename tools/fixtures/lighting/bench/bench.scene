@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: e85afba39888ccd4fd0b9a42f86a89e8
-id: 792981237
+guid: 534f2f77fdc0d9a9046c7931c4701312
+id: 1837305859
 name: BakedLightingBench
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -10,7 +10,7 @@ scene:
   depthPrepassEnabled: false
   bakeTexelsPerMeter: 14.7
   lightState: on
-  globalIlluminationIntensity: 0.2
+  globalIlluminationIntensity: 0.08
   globalIlluminationColor: [1, 1, 1]
   litQuality: high
   ambientLight2DIntensity: 1
@@ -93,26 +93,6 @@ shaderKeys:
     properties: 2267742733384
     customShader: builtin:lit#USE_LIT_QUALITY
 entities:
-  - type: Entity
-    entity: 1002
-    name: Skybox
-    components:
-      skybox:
-        useDefaultTexture: true
-        texture:
-          textureType: CUBE
-          cubeMode: faces
-          source: paths
-          paths: ["", "", "", "", "", ""]
-          hasEmptyFaces: true
-          minFilter: linear
-          magFilter: linear
-          wrapU: repeat
-          wrapV: repeat
-          releaseDataAfterLoad: false
-        color: [1, 1, 1, 1]
-        rotation: 0
-        visible: true
   - type: Entity
     entity: 1003
     name: Floor

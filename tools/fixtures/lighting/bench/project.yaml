@@ -29,7 +29,7 @@ windowResizable: true
 luaDir: .
 versionControl:
   lfs: true
-startSceneId: 792981237
+startSceneId: 1837305859
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -39,4 +39,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: bench.scene
-    filepathGuid: e85afba39888ccd4fd0b9a42f86a89e8
+    filepathGuid: 534f2f77fdc0d9a9046c7931c4701312
