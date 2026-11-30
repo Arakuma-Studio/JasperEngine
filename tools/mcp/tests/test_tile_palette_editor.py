@@ -1426,6 +1426,8 @@ async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
         ed.check(not missed.get("hits"), f"no collider where nothing was painted: {missed}")
     finally:
         await ed.call("play", action="stop")
+    # Play brought the Game view forward: the Scene view takes the next tests' input again
+    await ed.call("focus_window", window="scene", scene=sid)
     await ui_input.frames(ed, 6)
 
 
@@ -1534,7 +1536,7 @@ async def test_layer_inspector_rows(ed: Editor):
     rows = {row["label"]: row for row in layout["rows"]}
     for label in ("Tile Rules", "Rule Layer", "Value Source", "Generated Tiles"):
         ed.check_in(label, rows, f"a Rule layer's {label} row")
-    ed.check(rows["Generated Tiles"].get("readOnly"), f"Generated Tiles is read-only: {rows['Generated Tiles']}")
+    ed.check(rows["Generated Tiles"].get("read_only"), f"Generated Tiles is read-only: {rows['Generated Tiles']}")
     ed.check("Runtime Rules" not in rows, "Runtime Rules is a Values layer's row")
     for label in ("Edit Rules", "Refresh##tileRulesRefresh"):
         ed.check(bool(await ui(ed).find(label, "Inspector")), f"the {label} button")
@@ -1573,13 +1575,17 @@ async def test_create_tilemap_from_a_dropped_tile_rules(ed: Editor):
     await ui(ed).drag(start, ui(ed).at(view, (view["width"] / 4, view["height"] / 4)))
     dialog = await dialog_titled(ed, "Create Tilemap")
     ed.check(dialog is not None and "template" not in {f["name"] for f in dialog.get("fields", [])}, f"the dialog on the Tile Rules, no template: {dialog}")
-    before = len((await ed.call("find_entities", scene=sid, name="Grid")).get("entities", []))
+    steps = len(await v_undo_names(ed))
     await ui(ed).click_item("Create", "CreateTilemap")
-    grids = []
     for _ in range(40):
-        grids = (await ed.call("find_entities", scene=sid, name="Grid")).get("entities", [])
-        if len(grids) > before:
+        if len(await v_undo_names(ed)) > steps:
             break
         await ui_input.frames(ed, 2)
-    ed.check_eq(len(grids), before + 1, f"a second Grid: {grids}")
-    ed.check_eq((await v_undo_names(ed))[-1], "Create Tilemap", "one step")
+    names = await v_undo_names(ed)
+    ed.check_eq((len(names) - steps, names[-1]), (1, "Create Tilemap"), f"one step: {names[-3:]}")
+    # the new Values layer is selected: its Grid holds it and a Rule layer per rule layer
+    made = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    ed.check(made != V["values"], "a new Values layer")
+    read = await ed.call("get_tilemap", scene=sid, entity=made)
+    ed.check_eq(sorted((layer["name"].split(" ")[0], layer["kind"]) for layer in read["layers"]), [("Main", "rules"), ("Values", "values")],
+                f"its layers: {read['layers']}")
