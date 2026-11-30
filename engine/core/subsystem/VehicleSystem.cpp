@@ -552,7 +552,8 @@ bool VehicleSystem::build(Entity bodyEntity, const std::vector<Entity>& wheelEnt
 
     world->AddConstraint(constraint);
     world->AddStepListener(constraint);
-    physics->getBodyInterface3D().ActivateBody(rigidbody.body);
+    if (physics->getBodyInterface3D().IsAdded(rigidbody.body))
+        physics->getBodyInterface3D().ActivateBody(rigidbody.body);
     return true;
 }
 
@@ -614,7 +615,8 @@ void VehicleSystem::pushInputs(Vehicle& vehicle){
     }
     if (inputScratch != vehicle.pushed){
         // a changed input wakes a vehicle at rest (Jolt lets it sleep when its inputs are zero)
-        physics->getBodyInterface3D().ActivateBody(vehicle.bodyId);
+        if (physics->getBodyInterface3D().IsAdded(vehicle.bodyId))
+            physics->getBodyInterface3D().ActivateBody(vehicle.bodyId);
         vehicle.pushed = inputScratch;
     }
 }

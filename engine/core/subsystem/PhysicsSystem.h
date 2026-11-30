@@ -959,6 +959,10 @@ namespace jasperengine{
 #endif
 
 		void load() override;
+		// load() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
+		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
+		// model still parses on a worker has that model loaded now.
+		void loadForScripts();
 		// The scene's physics starts again as a new scene's does (the editor's Play, which plays
 		// the edit-time scene in place): every body, joint and controller goes with its world,
 		// and the next load or step makes them again, in component order, in a new world. Box2D
