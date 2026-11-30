@@ -4,7 +4,7 @@
 // Light presets as editor edits (docs/specs/S104-baked-dynamic-lighting.md R9, R71, R75, AC3) on a
 // headless Project copied from tools/fixtures/prefab-runtime: applied to a light or creating one,
 // a preset is one undo step (LightPresetCmd, the command GameObject > Light > Presets and MCP
-// apply_light_preset run); only the presets whose milestone has landed are offered; and an
+// apply_light_preset run); the presets whose milestone has landed are offered; and an
 // effect sampled without Play, as get_lighting_info's sample_effect reports it.
 
 #include "Project.h"
@@ -124,17 +124,21 @@ TEST_F(LightPresetsTest, OneUndoStep) {
     checkMade();
 }
 
-TEST_F(LightPresetsTest, OnlyLandedPresetsAreListed) {
+TEST_F(LightPresetsTest, LandedPresetsAreListed) {
+    // the effects (M1) and the patterns (M3) have landed: every preset, in menu order
     std::vector<std::string> ids;
     for (const LightPreset* preset : LightPresetCmd::listed()) ids.push_back(preset->id);
-    EXPECT_EQ(ids, (std::vector<std::string>{"candle", "fire", "flicker", "random", "strobe", "pulse", "pulsar", "generator", "lightning",
-                                             "fluorescent_starter", "fluorescent_clicker", "fluorescent_random", "cloudy", "overcast"}));
-    EXPECT_NE(LightPresets::find("wave"), nullptr);
-    EXPECT_EQ(LightPresetCmd::findListed("wave"), nullptr);
+    std::vector<std::string> every;
+    for (const LightPreset& preset : LightPresets::list()) {
+        if (preset.milestone <= LightPresetCmd::LANDED_MILESTONE) every.push_back(preset.id);
+    }
+    EXPECT_EQ(ids, every);
+    EXPECT_EQ(ids.size(), 23u);
+    EXPECT_NE(LightPresetCmd::findListed("wave"), nullptr);
+    EXPECT_EQ(LightPresetCmd::findListed("torch"), nullptr);
     const std::string error = LightPresetCmd::unknownIdError("torch");
     EXPECT_NE(error.find("\"torch\""), std::string::npos) << error;
-    EXPECT_NE(error.find("overcast"), std::string::npos) << error;
-    EXPECT_EQ(error.find("wave"), std::string::npos) << error;
+    EXPECT_NE(error.find("fire_shimmer"), std::string::npos) << error;
 }
 
 TEST_F(LightPresetsTest, SurfacePresetStandsOnItsSurface) {

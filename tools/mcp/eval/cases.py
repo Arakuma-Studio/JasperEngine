@@ -8944,8 +8944,8 @@ CASES = [
         "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
                          "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
                          "Light's effect does it from the game time with no script and no bake (S104 R1-R9).",
-        "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with no "
-                         "bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
+        "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with "
+                         "no bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
         "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
         "prompt": "Make the lamp flicker like a candle.",
         "mocks": [
@@ -8961,8 +8961,9 @@ CASES = [
                 {"changed": True, "created": False, "entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "preset": "candle",
                  "fields": {"effect": "candle", "color": [0.694, 0.319, 0.105]}})},
             {"tool": "apply_light_preset", "result": real(
-                "14 light presets: candle, fire, flicker, random, strobe, pulse, pulsar, generator, lightning, "
-                "fluorescent_starter, fluorescent_clicker, fluorescent_random, cloudy, overcast.",
+                "23 light presets: candle, fire, flicker, random, strobe, pulse, pulsar, generator, lightning, "
+                "fluorescent_starter, fluorescent_clicker, fluorescent_random, cloudy, overcast, wave, interference, rotor, "
+                "shock, disco, discoball, rotary_warning_light, water_shimmer, fire_shimmer.",
                 {"presets": [{"id": "candle", "name": "Candle Light", "fields": ["effect", "color"],
                               "description": "The warm, gently flickering light of a candle flame, with rare deep dips as if "
                                              "from a gust of air."},
