@@ -305,8 +305,13 @@ namespace jasperengine::editor {
 
     public:
         void setMacOSFrameworks(std::vector<std::string> frameworks) { macOSFrameworks = std::move(frameworks); }
-        // AGENTS.md at the project root, written only when the project has none (then CLAUDE.md likewise)
+        // AGENTS.md at the project root, written when the project has none or still has the editor's
+        // unedited one (then CLAUDE.md when missing)
         static void writeAgentsFile(const fs::path& projectPath, const fs::path& projectInternalPath);
+        // The generated AGENTS.md text closed by a marker line holding the hash of what precedes it
+        static std::string withAgentsMarker(const std::string& body);
+        // True when the text ends with that marker and its hash still matches: nobody edited it
+        static bool isUneditedAgentsText(const std::string& text);
         // CLAUDE.md importing AGENTS.md, written only when the project has none
         static void writeClaudeFile(const fs::path& projectPath);
         // Files for code tools and language servers, refreshed on project open and on every

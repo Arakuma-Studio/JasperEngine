@@ -4,6 +4,7 @@
 #include "GltfNormalize.h"
 
 #include "Log.h"
+#include "animation/VertexAnimation.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/BasisTranscode.h"
 #include "texture/Ktx2.h"
@@ -53,6 +54,8 @@ namespace je_gltf_normalize {
             MESHOPT_EXT, MESHOPT_KHR, QUANTIZATION, TEXTURE_TRANSFORM, BASISU, INSTANCING, LOD,
             DRACO, WEBP, WEBP_KHR,
             JE_MESH_LODS,
+            // a baked vertex animation mesh's frames and clips: read by the Vertex Animator, not the Model
+            vat::VAT_GLTF_EXTENSION,
         };
         return list;
     }

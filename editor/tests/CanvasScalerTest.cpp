@@ -26,6 +26,7 @@
 #include "Stream.h"
 #include "mcp/McpValues.h"
 #include "support/SystemTestAccess.h"
+#include "asset/FileOpsTestProject.h"
 
 #include <cmath>
 
@@ -398,6 +399,50 @@ TEST_F(CanvasScalerViewTest, ScreenDocumentsLayOutAtTheUISize) {
     EXPECT_TRUE(world.isDocumentScaled());
     // the 2D camera keeps the game canvas
     EXPECT_NEAR(camera.rightClip, (float)Engine::getCanvasWidth(), 1e-3f);
+}
+
+// #610 (WS55): outside Play an unscaled scene's documents lay out at the game canvas the scaling
+// mode gives the Game view (a simulated 1280x590 device under Fit Width), as Play does, not at the
+// project canvas; Letterbox keeps the project canvas
+namespace {
+    class EditCanvasProjectTest : public editor::test::FileOpsProjectTest {};
+}
+
+TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
+    // no unsaved-changes question: the new scene is made at once
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(hud, nullptr);
+    ASSERT_NE(hud->scene, nullptr);
+    ASSERT_EQ(hud->name, "Hud");
+    UIDocumentSystem* documents = hud->scene->getSystem<UIDocumentSystem>().get();
+    ASSERT_EQ(project->getCanvasWidth(), 1280u);
+    ASSERT_EQ(project->getCanvasHeight(), 720u);
+    ASSERT_FALSE(hud->scene->getCanvasScale().scaled);
+
+    project->setScalingMode(Scaling::FITWIDTH);
+    project->setEditViewSize(1280.0f, 590.0f, 0.0f);
+    int width = 0, height = 0;
+    documents->getLayoutSize(width, height);
+    EXPECT_EQ(width, 1280);
+    EXPECT_EQ(height, 590);
+    float frameWidth = 0.0f, frameHeight = 0.0f;
+    documents->getFrameSize(frameWidth, frameHeight);
+    EXPECT_FLOAT_EQ(frameWidth, 1280.0f);
+    EXPECT_FLOAT_EQ(frameHeight, 590.0f);
+
+    // a device of another resolution: the canvas follows its aspect
+    project->setEditViewSize(2400.0f, 1080.0f, 0.0f);
+    documents->getLayoutSize(width, height);
+    EXPECT_EQ(width, 1280);
+    EXPECT_EQ(height, 576);
+
+    project->setScalingMode(Scaling::LETTERBOX);
+    project->setEditViewSize(1280.0f, 590.0f, 0.0f);
+    documents->getLayoutSize(width, height);
+    EXPECT_EQ(width, 1280);
+    EXPECT_EQ(height, 720);
 }
 
 // ---- serialization, MCP values and generated code -------------------------------------------

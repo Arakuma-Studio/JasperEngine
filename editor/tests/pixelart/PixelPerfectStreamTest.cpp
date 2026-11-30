@@ -298,11 +298,11 @@ TEST(VertexColorShaders, ShaderCacheVersionCoversTheVertexColorBits){
 }
 
 // depth of field's bloom chain (its four-channel down and up passes, which carry its weights in alpha) is
-// cached under v76 or later: an older cache holds down and up passes that write alpha 1
+// cached under v77 or later: an older cache holds down and up passes that write alpha 1
 TEST(DepthOfFieldShaders, ShaderCacheVersionCoversTheBloomChain){
     const std::string name = editor::App::getUserShaderCacheDir().filename().string();
     ASSERT_EQ(name.rfind('v', 0), 0u) << name;
-    EXPECT_GE(std::stoi(name.substr(1)), 76) << name;
+    EXPECT_GE(std::stoi(name.substr(1)), 77) << name;
 }
 
 }  // namespace PixelPerfectStreamTest_cpp

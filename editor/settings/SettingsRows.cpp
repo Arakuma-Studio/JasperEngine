@@ -1009,6 +1009,28 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 d.thermalResponse[g] = on;
                 return true;
             }));
+        {
+            Setting forced = deviceSetting(std::string("quality.forced_tier.") + DeviceNames::group(group), "enum",
+                std::string("The tier every ") + DeviceNames::groupLabel(group) + " player uses whatever its GPU; detect: the detected tier. "
+                "Device.setTier and --device-tier still choose another.",
+                [g](const DeviceSettings& d) { return Json(d.forcedTier[g] ? DeviceNames::tier(*d.forcedTier[g]) : "detect"); },
+                [g](DeviceSettings& d, const Json& v, std::string& e) {
+                    std::string text;
+                    if (!readString(v, text, e, 16)) return false;
+                    DeviceTier tier = DeviceTier::Low;
+                    if (text == "detect") {
+                        d.forcedTier[g].reset();
+                    } else if (DeviceNames::tierFromName(text.c_str(), tier)) {
+                        d.forcedTier[g] = tier;
+                    } else {
+                        e = "must be detect, low, medium, high or ultra";
+                        return false;
+                    }
+                    return true;
+                });
+            forced.values = {"detect", "low", "medium", "high", "ultra"};
+            add(forced);
+        }
         add(deviceSetting(std::string("graphics.upload_budget_mb.") + DeviceNames::group(group), "int",
             std::string("MB of queued texture and buffer uploads a ") + DeviceNames::groupLabel(group) +
             " frame runs at most (a larger one goes alone); the rest waits for the next frames.",
@@ -5160,7 +5182,7 @@ void shaderCreationRowPlacement(const std::string& key, SettingRow& row) {
     }
 }
 
-// Quality > Device Tiers (quality.device_tiers.<group>.<tier>), Quality > Thermal Response
+// Quality > Device Tiers (quality.device_tiers.<group>.<tier>, quality.forced_tier.<group>), Quality > Thermal Response
 // (quality.thermal_response.<group>), Graphics > Upload Budget (graphics.upload_budget_mb.<group>)
 bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     auto groupLabel = [](const std::string& name) {
@@ -5170,6 +5192,14 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     static const std::string tiers = "quality.device_tiers.";
     static const std::string thermal = "quality.thermal_response.";
     static const std::string upload = "graphics.upload_budget_mb.";
+    static const std::string forced = "quality.forced_tier.";
+    if (key.rfind(forced, 0) == 0) {
+        row.page = "Quality";
+        row.section = "Device Tiers";
+        row.label = "Forced Tier (" + groupLabel(key.substr(forced.size())) + ")";
+        row.keywords = "device tier force fixed override detection low medium high ultra";
+        return true;
+    }
     if (key.rfind(tiers, 0) == 0) {
         const std::string rest = key.substr(tiers.size());
         const size_t dot = rest.find('.');

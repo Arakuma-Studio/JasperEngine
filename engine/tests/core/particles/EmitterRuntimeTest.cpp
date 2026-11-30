@@ -3,13 +3,17 @@
 
 // A burst at time 0 fires again after a restart (docs/specs/S94-rendering-anim-gaps.md F4, AC4;
 // the port's R27, which moved its bursts to 0.001 s): the reset re-arms the bursts of the cycle,
-// for the runtime itself and for an old script's stop, reset and start on a scene's system.
+// for the runtime itself and for an old script's stop, reset and start on a scene's system. And
+// emit() with a position: on that point, or spread over the Shape around it (applyShapeToPosition,
+// the port's R451).
 
 #include "ParticleTestUtil.h"
 
 #include "Scene.h"
 #include "object/ParticleSystem.h"
 #include "subsystem/ParticleSubsystem.h"
+
+#include <cmath>
 
 namespace EmitterRuntimeTest_cpp {
 
@@ -83,6 +87,50 @@ TEST(EmitterRuntimeTest, LegacyStopResetStartFiresTheBurstAtZero){
         EXPECT_EQ(ps.getParticleCount(), 7u) << "round " << round << ": the burst at 0 fires at the first tick";
         frames(30);
     }
+}
+
+TEST(EmitterRuntimeTest, EmitAtAPositionKeepsTheShapeWhenAsked){
+    // a sphere of radius 2 on an emitter at x = 10, nothing emitted on its own
+    ParticleEffectDocument d;
+    d.tickRate = 60;
+    d.simulationSpace = SimulationSpace::World;
+    d.maxParticles = 400;
+    d.main.startLifetime = MinMaxCurve(100.0f);
+    d.main.startSpeed = MinMaxCurve(0.0f);
+    d.emission.rateOverTime = MinMaxCurve(0.0f);
+    d.shape.shape = ShapeType::Sphere;
+    d.shape.radius = 2.0f;
+    Sim sim(d);
+    sim.moveTo(10.0f, 0.0f, 0.0f);
+    sim.ticks(1);
+    ASSERT_EQ(sim.count(), 0u);
+
+    EmitOverrides at;
+    at.hasPosition = true;
+    at.position[0] = 0.0f; at.position[1] = 5.0f; at.position[2] = 0.0f;
+    sim.runtime.emit(100, &at);
+    EmitOverrides spread = at;
+    spread.position[1] = -5.0f;
+    spread.applyShapeToPosition = true;
+    sim.runtime.emit(100, &spread);
+    sim.ticks(1);
+    ASSERT_EQ(sim.count(), 200u);
+    uint32_t onPoint = 0, inSphere = 0, offCentre = 0;
+    for (uint32_t i = 0; i < sim.count(); i++){
+        const float x = sim.ch(ChPosX, i), y = sim.ch(ChPosY, i), z = sim.ch(ChPosZ, i);
+        if (y > 0.0f){
+            // without the flag: every one on the point
+            if (std::fabs(x) < 1e-4f && std::fabs(y - 5.0f) < 1e-4f && std::fabs(z) < 1e-4f) onPoint++;
+            continue;
+        }
+        // with it: inside the sphere around the point, not around the emitter, and spread
+        const float r = std::sqrt(x * x + (y + 5.0f) * (y + 5.0f) + z * z);
+        if (r <= 2.0f + 1e-4f) inSphere++;
+        if (r > 0.5f) offCentre++;
+    }
+    EXPECT_EQ(onPoint, 100u);
+    EXPECT_EQ(inSphere, 100u);
+    EXPECT_GT(offCentre, 80u) << "the particles lie over the shape, not on its centre";
 }
 
 }  // namespace EmitterRuntimeTest_cpp

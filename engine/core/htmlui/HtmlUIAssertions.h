@@ -59,6 +59,9 @@ struct AssertResult {
 class JASPERENGINE_API HtmlUIAssertions {
 public:
     static AssertResult run(Scene* scene, Entity entity, const AssertSpec& spec);
+    // The refs of the shown elements a CSS transition is moving now (what assert_ui waits for
+    // before it measures), document order; clock: the document's UI clock (HtmlUIClock::now)
+    static std::vector<std::string> runningTransitions(Scene* scene, Entity entity, double* clock = nullptr);
 };
 
 }
