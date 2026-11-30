@@ -104,7 +104,8 @@ async def test_component_type_info(ed: Editor):
         ed.check(kind in props[name]["type"].lower(), f"{name} type {props[name]['type']}")
     ed.check_eq(sorted(props["renderMode"].get("options", [])), ["screen", "texture", "world"],
                 f"renderMode values: {props['renderMode']}")
-    ed.check_eq(sorted(props["updateMode"].get("options", [])), ["game", "unscaled"], f"updateMode values: {props['updateMode']}")
+    # (#678 added Unscaled Time (Pausable), #254)
+    ed.check_eq(sorted(props["updateMode"].get("options", [])), ["game", "pausable", "unscaled"], f"updateMode values: {props['updateMode']}")
     ed.check_eq(props["textureWidth"].get("default"), 1024)
     ed.check_eq(props["interactive"].get("default"), True)
     ed.check_eq(props["sortOrder"].get("default"), 0)

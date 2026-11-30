@@ -56,6 +56,11 @@ async def test_lua_contact_handlers_run_on_the_lua_thread(ed: Editor):
         name = f"Box {i}"
         await ed.call("create_entity", scene=scene, type="cube", name=name, position=[(i % 4) * 1.1 - 2, 0.6 + (i // 4) * 1.1, 0])
         await ed.call("edit_colliders", scene=scene, entity=name, body_type="dynamic", add=[{"shape": "box"}])
+    # The bodies are made, awake, before the scripts start (as in an exported game since #663), so
+    # their first activations come before any handler: this box lands on the stack after it has
+    # gone to sleep (about 2.3 s of game time) and wakes it inside a step, on Jolt's job threads
+    await ed.call("create_entity", scene=scene, type="cube", name="Dropper", position=[-2, 30, 0])
+    await ed.call("edit_colliders", scene=scene, entity="Dropper", body_type="dynamic", add=[{"shape": "box"}])
     await ed.call("create_entity", scene=scene, type="empty", name="Watch")
     await ed.call("create_script", kind="lua", name="ContactWatch", content=SCRIPT, entity="Watch", scene=scene)
     await ed.call("save_scene", scene=scene)
@@ -63,7 +68,7 @@ async def test_lua_contact_handlers_run_on_the_lua_thread(ed: Editor):
     await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
     try:
         # the editor aborted here when a handler ran on one of Jolt's threads
-        await ed.call("wait", frames=120)
+        await ed.call("wait", frames=240)
         got = (await ed.call("eval_lua", code="local w = script('Watch'); return {w.added, w.persisted, w.activated, w.filtered, w.friction, w.points}"))["values"][0]
         added, persisted, activated, filtered, friction, points = got
         ed.check(added > 0 and persisted > 0, f"contacts reached the Lua handlers: {got}")
