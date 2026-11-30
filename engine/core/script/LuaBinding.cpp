@@ -1624,6 +1624,145 @@ void LuaBinding::clearLoadedProjectModules() {
 }
 
 namespace {
+    // registry keys: the globals as a Play found them (a copy of _G), and what the last Play
+    // changed in them ({pre = key -> value before, play = key -> value it left (weak values),
+    // keys = key -> true when it removed the global})
+    const char* const PLAY_GLOBALS_BEFORE = "jasperengine.playGlobalsBefore";
+    const char* const PLAY_GLOBALS_LEFT = "jasperengine.playGlobalsLeft";
+}
+
+void LuaBinding::beginPlaySession() {
+    lua_State* L = luastate;
+    if (!L) return;
+    checkLuaThread();
+    const int top = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+
+    // what the last Play set, put back as it was before it, unless edit mode changed it since
+    if (lua_getfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT) == LUA_TTABLE) {
+        const int left = lua_gettop(L);
+        lua_getfield(L, left, "pre");
+        lua_getfield(L, left, "play");
+        lua_getfield(L, left, "keys");
+        const int pre = left + 1, play = left + 2, keys = left + 3;
+        lua_pushnil(L);
+        while (lua_next(L, keys) != 0) {
+            const bool removedByPlay = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_rawget(L, globals);
+            lua_pushvalue(L, -2);
+            lua_rawget(L, play);
+            // a collected play value is gone from the globals as well: changed since
+            const bool unchanged = removedByPlay ? lua_isnil(L, -2) : (!lua_isnil(L, -1) && lua_rawequal(L, -1, -2));
+            lua_pop(L, 2);
+            if (unchanged) {
+                lua_pushvalue(L, -1);
+                lua_pushvalue(L, -1);
+                lua_rawget(L, pre);
+                lua_rawset(L, globals);
+            }
+        }
+        lua_pushnil(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT);
+    }
+    lua_settop(L, globals);
+
+    lua_newtable(L);
+    lua_pushnil(L);
+    while (lua_next(L, globals) != 0) {
+        lua_pushvalue(L, -2);
+        lua_insert(L, -2);
+        lua_rawset(L, -4);
+    }
+    lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE);
+    lua_settop(L, top);
+}
+
+void LuaBinding::endPlaySession() {
+    lua_State* L = luastate;
+    if (!L) return;
+    checkLuaThread();
+    const int top = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+    if (lua_getfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE) == LUA_TTABLE) {
+        const int before = globals + 1;
+        lua_createtable(L, 0, 3);
+        const int left = lua_gettop(L);
+        lua_newtable(L);
+        const int pre = lua_gettop(L);
+        lua_newtable(L);
+        const int play = lua_gettop(L);
+        lua_createtable(L, 0, 1);
+        lua_pushstring(L, "v");
+        lua_setfield(L, -2, "__mode");
+        lua_setmetatable(L, play);
+        lua_newtable(L);
+        const int keys = lua_gettop(L);
+
+        // set or changed by the Play
+        lua_pushnil(L);
+        while (lua_next(L, globals) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, before);
+            if (!lua_rawequal(L, -1, -2)) {
+                lua_pushvalue(L, -3);
+                lua_pushboolean(L, 0);
+                lua_rawset(L, keys);
+                lua_pushvalue(L, -3);
+                lua_pushvalue(L, -3);
+                lua_rawset(L, play);
+                if (!lua_isnil(L, -1)) {
+                    lua_pushvalue(L, -3);
+                    lua_pushvalue(L, -2);
+                    lua_rawset(L, pre);
+                }
+            }
+            lua_pop(L, 2);
+        }
+        // removed by the Play
+        lua_pushnil(L);
+        while (lua_next(L, before) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, globals);
+            const bool gone = lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (gone) {
+                lua_pushvalue(L, -2);
+                lua_pushboolean(L, 1);
+                lua_rawset(L, keys);
+                lua_pushvalue(L, -2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, pre);
+            }
+            lua_pop(L, 1);
+        }
+        lua_pushvalue(L, pre);
+        lua_setfield(L, left, "pre");
+        lua_pushvalue(L, play);
+        lua_setfield(L, left, "play");
+        lua_pushvalue(L, keys);
+        lua_setfield(L, left, "keys");
+        lua_pushvalue(L, left);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_LEFT);
+        lua_pushnil(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE);
+    }
+    lua_settop(L, top);
+
+    // The Play's garbage goes now, not during the next Play's frames: an editor session's heap
+    // would otherwise carry every Play's leftovers into the collector's work (E135). Twice:
+    // what has a finalizer (every engine userdata) is only freed by the cycle after the one
+    // that finalized it.
+    const int beforeKiB = lua_gc(L, LUA_GCCOUNT, 0);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    Log::debug("Lua heap at Play stop: %d KiB, %d KiB after a full collection", beforeKiB, lua_gc(L, LUA_GCCOUNT, 0));
+}
+
+namespace {
     // registry key: the methods every script instance has
     const char* const SCRIPT_INSTANCE_BASE = "jasperengine.ScriptInstanceBase";
 
@@ -1873,6 +2012,108 @@ namespace {
     }
 }
 
+const char* LuaBinding::scriptClassReservedMember(lua_State* L, int moduleIndex) {
+    moduleIndex = lua_absindex(L, moduleIndex);
+    // a class another instance already holds them in is shared (installScriptClass)
+    lua_pushstring(L, "__scriptInstanceClass");
+    lua_rawget(L, moduleIndex);
+    const bool shared = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (shared) return nullptr;
+    for (const char* reserved : {"enabled", "isActiveAndEnabled", "gameObject"}) {
+        lua_pushstring(L, reserved);
+        lua_rawget(L, moduleIndex);
+        const bool defined = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        if (defined) return reserved;
+    }
+    return nullptr;
+}
+
+int LuaBinding::installScriptClass(lua_State* L, int instanceIndex, int moduleIndex) {
+    instanceIndex = lua_absindex(L, instanceIndex);
+    moduleIndex = lua_absindex(L, moduleIndex);
+    // The engine's members of this instance (enabled, isActiveAndEnabled, gameObject: kept
+    // current by ScriptRuntime, syncScriptMembers) and ScriptInstanceBase's methods. The class
+    // (the module) is one per instance (its chunk runs per instance): a plain one holds them
+    // itself, so every lookup on self stays one table hop (instance -> class), as before. A
+    // class with a metatable of its own (inheritance, a strict __index), or one shared by
+    // several instances, keeps its chain: the members go to a table of their own, asked by a
+    // closure.
+    lua_pushstring(L, "__scriptInstanceClass");
+    lua_rawget(L, moduleIndex);
+    const bool shared = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    const bool plainModule = !shared && !lua_getmetatable(L, moduleIndex);
+    if (!plainModule && !shared) {
+        lua_pop(L, 1);
+    }
+    if (plainModule) {
+        lua_pushvalue(L, moduleIndex);
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_pushboolean(L, 1);
+        lua_rawset(L, moduleIndex);
+        // ScriptInstanceBase's methods the class does not define itself
+        pushScriptInstanceBase(L);
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            lua_pushvalue(L, -2);
+            lua_rawget(L, moduleIndex);
+            const bool own = !lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (!own) {
+                lua_pushvalue(L, -2);
+                lua_insert(L, -2);
+                lua_rawset(L, moduleIndex);
+            } else {
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    } else {
+        lua_newtable(L);
+    }
+    const int membersIndex = lua_gettop(L);
+
+    // a live instance keeps its metatable (a reload): only the class changes
+    if (!lua_getmetatable(L, instanceIndex)) {
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setmetatable(L, instanceIndex);
+    }
+    if (plainModule) {
+        lua_pushvalue(L, moduleIndex);
+    } else {
+        lua_pushvalue(L, moduleIndex);
+        lua_pushvalue(L, membersIndex);
+        lua_pushcclosure(L, luaInstanceIndex, 2);
+    }
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, luaInstanceNewIndex);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushvalue(L, membersIndex);
+    lua_setfield(L, -2, "__members");
+    lua_pop(L, 1);
+    return membersIndex;
+}
+
+void LuaBinding::rebindScriptClass(lua_State* L, int instanceIndex, int moduleIndex) {
+    instanceIndex = lua_absindex(L, instanceIndex);
+    moduleIndex = lua_absindex(L, moduleIndex);
+    pushMembers(L, instanceIndex);
+    const int oldMembers = lua_gettop(L);
+    const int members = installScriptClass(L, instanceIndex, moduleIndex);
+    if (lua_istable(L, oldMembers)) {
+        for (const char* key : {"enabled", "isActiveAndEnabled", "gameObject"}) {
+            lua_pushstring(L, key);
+            lua_pushstring(L, key);
+            lua_rawget(L, oldMembers);
+            lua_rawset(L, members);
+        }
+    }
+    lua_settop(L, oldMembers - 1);
+}
+
 bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity entity, ScriptEntry& scriptEntry) {
     for (const auto& prop : scriptEntry.properties) {
         if (isReservedMember(prop.name.c_str())) {
@@ -1952,85 +2193,20 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
 
     // the class may not define the engine's members either (a class another instance already
     // holds them in is shared: below)
-    lua_pushstring(L, "__scriptInstanceClass");
-    lua_rawget(L, moduleIndex);
-    const bool sharedClass = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    for (const char* reserved : {"enabled", "isActiveAndEnabled", "gameObject"}) {
-        if (sharedClass) break;
-        lua_pushstring(L, reserved);
-        lua_rawget(L, moduleIndex);
-        const bool defined = !lua_isnil(L, -1);
-        lua_pop(L, 1);
-        if (defined) {
-            Log::error("Lua script '%s': its table defines '%s', a member every script has (enabled, isActiveAndEnabled, "
-                       "gameObject); rename it. The script does not run.", scriptEntry.className.c_str(), reserved);
-            lua_pop(L, 2);
-            return false;
-        }
+    if (const char* reserved = scriptClassReservedMember(L, moduleIndex)) {
+        Log::error("Lua script '%s': its table defines '%s', a member every script has (enabled, isActiveAndEnabled, "
+                   "gameObject); rename it. The script does not run.", scriptEntry.className.c_str(), reserved);
+        lua_pop(L, 2);
+        return false;
     }
 
-    // The engine's members of this instance (enabled, isActiveAndEnabled, gameObject: kept
-    // current by ScriptRuntime, syncScriptMembers) and ScriptInstanceBase's methods. The class
-    // (the module) is one per instance (its chunk runs per instance): a plain one holds them
-    // itself, so every lookup on self stays one table hop (instance -> class), as before. A
-    // class with a metatable of its own (inheritance, a strict __index), or one shared by
-    // several instances, keeps its chain: the members go to a table of their own, asked by a
-    // closure.
-    lua_pushstring(L, "__scriptInstanceClass");
-    lua_rawget(L, moduleIndex);
-    const bool shared = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    const bool plainModule = !shared && !lua_getmetatable(L, moduleIndex);
-    if (!plainModule && !shared) {
-        lua_pop(L, 1);
-    }
-    if (plainModule) {
-        lua_pushvalue(L, moduleIndex);
-        lua_pushstring(L, "__scriptInstanceClass");
-        lua_pushboolean(L, 1);
-        lua_rawset(L, moduleIndex);
-        // ScriptInstanceBase's methods the class does not define itself
-        pushScriptInstanceBase(L);
-        lua_pushnil(L);
-        while (lua_next(L, -2) != 0) {
-            lua_pushvalue(L, -2);
-            lua_rawget(L, moduleIndex);
-            const bool own = !lua_isnil(L, -1);
-            lua_pop(L, 1);
-            if (!own) {
-                lua_pushvalue(L, -2);
-                lua_insert(L, -2);
-                lua_rawset(L, moduleIndex);
-            } else {
-                lua_pop(L, 1);
-            }
-        }
-        lua_pop(L, 1);
-    } else {
-        lua_newtable(L);
-    }
-    const int membersIndex = lua_gettop(L);
+    const int instanceIndex = lua_gettop(L);
+    const int membersIndex = installScriptClass(L, instanceIndex, moduleIndex);
     lua_pushboolean(L, scriptEntry.enabled);
     lua_setfield(L, membersIndex, "enabled");
     lua_pushboolean(L, scriptEntry.enabled && scene->isEntityCreated(entity) && scene->isEntityActiveInHierarchy(entity));
     lua_setfield(L, membersIndex, "isActiveAndEnabled");
     syncGameObject(L, membersIndex, scene, entity);
-
-    lua_newtable(L);
-    if (plainModule) {
-        lua_pushvalue(L, moduleIndex);
-    } else {
-        lua_pushvalue(L, moduleIndex);
-        lua_pushvalue(L, membersIndex);
-        lua_pushcclosure(L, luaInstanceIndex, 2);
-    }
-    lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, luaInstanceNewIndex);
-    lua_setfield(L, -2, "__newindex");
-    lua_pushvalue(L, membersIndex);
-    lua_setfield(L, -2, "__members");
-    lua_setmetatable(L, -3);
     lua_pop(L, 1); // members
 
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -2079,6 +2255,13 @@ void LuaBinding::invalidateScriptChunk(const std::string& path) {
     if (chunk == scriptChunks.end()) return;
     if (luastate) luaL_unref(luastate, LUA_REGISTRYINDEX, chunk->second);
     scriptChunks.erase(chunk);
+}
+
+std::vector<std::string> LuaBinding::scriptChunkPaths() {
+    std::vector<std::string> paths;
+    paths.reserve(scriptChunks.size());
+    for (const auto& [path, ref] : scriptChunks) paths.push_back(path);
+    return paths;
 }
 
 namespace {
