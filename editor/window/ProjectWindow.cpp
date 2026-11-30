@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "util/CppIdentifier.h"
+#include "util/TextFit.h"
 #include "pixelart/BitmapFontCreate.h"
 #include "localization/StringTableDocument.h"
 #include "dialogue/DialogueEditor.h"
@@ -1516,7 +1517,8 @@ void editor::ProjectWindow::renderHeader() {
     ImGui::SameLine(0.0f, Theme::dpi(4.0f));
     ImGui::SetCursorScreenPos(ImVec2(barMin.x + barW - padX - gearW - Theme::dpi(4.0f) - searchW, barMin.y + padY));
     const bool searchEdited = UIUtils::searchInput("##ProjectSearch", "Search  (t:Texture2D l:Label ext: path: re:)", searchBuffer,
-                                                   IM_ARRAYSIZE(searchBuffer), false, nullptr, searchW);
+                                                   IM_ARRAYSIZE(searchBuffer), focusSearchRequested, nullptr, searchW);
+    focusSearchRequested = false;
     uiBuilding.searchBox = lastItemRect();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         ImGui::SetTooltip("Words match names (typos forgiven); \"a phrase\" exactly; t:type l:label ext:png path:part re:regex "
@@ -6284,7 +6286,7 @@ void editor::ProjectWindow::handleNewItem() {
         if (safewrite::isAtOrBelow(pendingNewItem.directory.lexically_normal(), root.lexically_normal())) inScriptDirs = true;
     }
     if ((kind == AssetCreateKind::CppScript || kind == AssetCreateKind::CppSource) && !inScriptDirs) {
-        ImGui::TextDisabled("Outside the Script Directories: compiled only when attached as a script.");
+        editor::textfit::wrappedDisabled("Outside the Script Directories: compiled only when attached as a script.");
     }
     if (!pendingNewItem.error.empty()) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Theme::dpi(320.0f));

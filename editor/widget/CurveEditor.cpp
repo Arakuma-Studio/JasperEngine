@@ -6,6 +6,7 @@
 #include "shortcuts/CommandCatalog.h"
 
 #include "Theme.h"
+#include "widget/CanvasNavigation.h"
 #include "window/AnimationWindowClipCurves.h"
 
 #include <algorithm>
@@ -427,11 +428,13 @@ CurveEditorResult CurveEditor::draw(const char* id, std::vector<CurveBinding>& c
     const ImVec2 max(min.x + size.x, min.y + size.y);
     ImGui::InvisibleButton("##graph", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered();
+    // a wheel or a pinch zooms, a two-finger drag pans
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered);
     view.x0 = min.x;
     view.y0 = min.y;
     view.x1 = max.x;
     view.y1 = max.y;
-    if (!framed) frame(curves);
+    if (!framed || nav.frame) frame(curves);
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     drawList->PushClipRect(min, max, true);
@@ -449,10 +452,11 @@ CurveEditorResult CurveEditor::draw(const char* id, std::vector<CurveBinding>& c
     const std::vector<bool> editable = editableCurves(curves);
 
     // zoom around the cursor: the wheel both axes, Ctrl time only, Shift values only
-    if (hovered && io.MouseWheel != 0.0f) {
-        const float factor = std::pow(0.85f, io.MouseWheel);
+    if (nav.zoomNotches() != 0.0f) {
+        const float factor = std::pow(0.85f, nav.zoomNotches());
         view = curveops::zoom(view, mouse.x, mouse.y, io.KeyShift ? 1.0f : factor, io.KeyCtrl ? 1.0f : factor);
     }
+    if (nav.panX != 0.0f || nav.panY != 0.0f) view = curveops::pan(view, nav.panX, nav.panY);
 
     if (hovered && drag == Drag::None) {
         const bool pan = ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left));

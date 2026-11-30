@@ -56,9 +56,6 @@ namespace jasperengine {
 	}
 
 	namespace ecs {
-		// "RenderSystem" for typeid(RenderSystem).name() on every compiler (namespaces dropped)
-		JASPERENGINE_API std::string readableTypeName(const char* typeName);
-
 		// Debug access check (SystemScheduler, D10): reports an access to a component type the
 		// system running on this thread did not declare. Compiled in when
 		// JASPERENGINE_ECS_ACCESS_CHECKS is on (the default in builds without NDEBUG).

@@ -10,6 +10,8 @@
 #include "log/Logger.h"
 #include "script/LuaWatchdog.h"
 
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -84,6 +86,41 @@ namespace {
         diag::watchdog::setBreakLuaAfterMs(s.playing ? static_cast<uint32_t>(s.settings.breakLuaAfterSeconds) * 1000u : 0u);
     }
 
+    // set from a signal handler: a lock-free atomic is all it may touch
+    std::atomic<int> requestedStop{0};
+    static_assert(std::atomic<int>::is_always_lock_free);
+    bool stopTaken = false;
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    void onStopSignal(int number) {
+        int none = 0;
+        if (requestedStop.compare_exchange_strong(none, number)) return;
+        // asked again while the clean exit runs (or hangs): the default action, now
+        struct sigaction defaults{};
+        defaults.sa_handler = SIG_DFL;
+        sigemptyset(&defaults.sa_mask);
+        sigaction(number, &defaults, nullptr);
+        raise(number);
+    }
+
+    void installStopSignals() {
+        struct sigaction action{};
+        action.sa_handler = onStopSignal;
+        sigemptyset(&action.sa_mask);
+        // a blocking read or poll the signal lands in goes on; the main loop sees the request
+        action.sa_flags = SA_RESTART;
+        for (int number : {SIGTERM, SIGINT, SIGHUP}) {
+            struct sigaction previous{};
+            // a signal ignored when the editor started (nohup's SIGHUP) stays ignored
+            if (sigaction(number, nullptr, &previous) == 0 && previous.sa_handler == SIG_IGN) continue;
+            sigaction(number, &action, nullptr);
+        }
+    }
+#else
+    // Windows: a window close (taskkill without /F) already takes the exit path; nothing else can be asked
+    void installStopSignals() {}
+#endif
+
 }
 
 void EditorDiagnostics::install(const fs::path& configDirectory) {
@@ -120,6 +157,23 @@ void EditorDiagnostics::install(const fs::path& configDirectory) {
     }
     startWatchdog(s.settings);
     applyPlayLimit(s);
+    installStopSignals();
+}
+
+int EditorDiagnostics::takeStopSignal() {
+    if (stopTaken) return 0;
+    const int number = requestedStop.load();
+    if (number != 0) stopTaken = true;
+    return number;
+}
+
+const char* EditorDiagnostics::stopSignalName(int number) {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    if (number == SIGTERM) return "SIGTERM";
+    if (number == SIGINT) return "SIGINT";
+    if (number == SIGHUP) return "SIGHUP";
+#endif
+    return "Stop signal";
 }
 
 void EditorDiagnostics::applySettings(const DiagnosticsSettings& settings) {

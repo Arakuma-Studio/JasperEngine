@@ -188,6 +188,20 @@ bool ImporterForm::floatSlider(const char* label, const std::string& key, float 
     return changed;
 }
 
+bool ImporterForm::floatField(const char* label, const std::string& key, float shown, float low, float high, const char* format, const char* tooltip){
+    rowLabel(label, tooltip);
+    ImGui::SetNextItemWidth(-1);
+    float value = shown;
+    const bool isMixed = mixed.count(key) > 0;
+    if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
+    const bool edited = ImGui::DragFloat((std::string("##") + key).c_str(), &value, 0.01f, low, high, format, ImGuiSliderFlags_AlwaysClamp);
+    if (isMixed) ImGui::PopItemFlag();
+    const bool changed = edited && value != shown;
+    if (changed)
+        setValue(key, YAML::Node(value));
+    return changed;
+}
+
 void ImporterPrompt::add(const void* owner, Pending pending){
     PromptState& s = promptState();
     for (auto& entry : s.views){

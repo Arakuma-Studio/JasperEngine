@@ -138,6 +138,7 @@ namespace {
     const EnumOption kVerticalLocks[] = {{"world", "World Y", 0}, {"emitter", "Emitter Y", 1}};
     const EnumOption kMeshSelections[] = {{"random", "Random", 0}, {"index", "By Spawn Index", 1}};
     const EnumOption kUntexturedShapes[] = {{"disc", "Soft Disc", 0}, {"square", "Square", 1}};
+    const EnumOption kTextureFilters[] = {{"default", "Default", 0}, {"point", "Point", 1}, {"bilinear", "Bilinear", 2}, {"trilinear", "Trilinear", 3}};
     const EnumOption kBlends[] = {{"alpha", "Alpha", 0}, {"premultiplied", "Premultiplied", 1}, {"additive", "Additive", 2}, {"multiply", "Multiply", 3}};
     const EnumOption kSortModes[] = {{"none", "None", 0}, {"byDistance", "By Distance", 1}, {"oldestInFront", "Oldest in Front", 2},
                                      {"youngestInFront", "Youngest in Front", 3}, {"byDepth", "By Depth", 4}};
@@ -658,6 +659,10 @@ namespace {
         f.push_back(field("textureGuid", "Texture GUID", FieldType::String, JE_ACC(RendererModule, textureGuid), FieldFlag_Guid | FieldFlag_Hidden));
         f.push_back(shownIf(field("textureTiling", "Tiling and Offset", FieldType::Vector4, JE_ACC(RendererModule, textureTiling), FieldFlag_None,
                                   "the texture's UVs scaled by X and Y, then offset by Z and W (a material's tiling and offset)"),
+                            JE_IF(RendererModule, !m.texture.empty() && m.renderMode != RenderMode::Pixel)));
+        f.push_back(shownIf(enumField("textureFilter", "Filter Mode", JE_ACC(RendererModule, textureFilter), kTextureFilters, FieldFlag_None,
+                                      "how the texture is sampled: assigning a texture takes its import Filter Mode; Default is the project's "
+                                      "Default Filter Mode; the Pixel Art module samples Point"),
                             JE_IF(RendererModule, !m.texture.empty() && m.renderMode != RenderMode::Pixel)));
         f.push_back(shownIf(enumField("untexturedShape", "Without Texture", JE_ACC(RendererModule, untexturedShape), kUntexturedShapes, FieldFlag_Advanced,
                                       "what a billboard draws without a texture: a soft disc (Unity's default particle) or a square (the old points)"),

@@ -673,7 +673,9 @@ void ConsoleWindow::showToolbar() {
         ImGui::SetCursorScreenPos(ImVec2(searchX, barMin.y + barPadY));
     }
     bool prevMatchCase = searchMatchCase;
-    if (UIUtils::searchInput("##console_search", "Search", filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf), false, &searchMatchCase, searchWidth)) {
+    const bool focusSearchNow = focusSearchRequested;
+    focusSearchRequested = false;
+    if (UIUtils::searchInput("##console_search", "Search", filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf), focusSearchNow, &searchMatchCase, searchWidth)) {
         filter.Build();
         needsRebuild = true;
     }

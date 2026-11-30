@@ -866,6 +866,7 @@ namespace {
     constexpr EnumItem kUIDocumentUpdateModeItems[] = {
         {v(UIDocumentUpdateMode::UNSCALED_TIME), "unscaled", "Unscaled Time", "UIDocumentUpdateMode::UNSCALED_TIME"},
         {v(UIDocumentUpdateMode::GAME_TIME), "game", "Game Time", "UIDocumentUpdateMode::GAME_TIME"},
+        {v(UIDocumentUpdateMode::UNSCALED_PAUSABLE), "pausable", "Unscaled Time (Pausable)", "UIDocumentUpdateMode::UNSCALED_PAUSABLE"},
     };
 
     constexpr EnumItem kTextHorizontalAlignmentItems[] = {

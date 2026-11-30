@@ -525,7 +525,7 @@ void sampleWaterTool(const CallPtr& call) {
                 {"samples", samples}};
     if (report)
         text += waterInteractionReport(scene, interaction.get(), result);
-    // water_time: the clock the waves run on (the scene's, Water.getTime); shader_time: the wall clock
+    // water_time: the clock the waves run on (the scene's, Water.getTime); shader_time: the frame clock (Engine::latchShaderTime)
     call->ok(text, result);
 }
 

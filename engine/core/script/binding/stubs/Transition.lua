@@ -11,6 +11,7 @@
 ---@field color? string|Vector4 # the ink: "#rrggbb" or an sRGB Vector4 (default #0b0a10)
 ---@field palette? string # a .palette asset whose `ramp` colours the rim
 ---@field ramp? string # a ramp name of `palette`, or "<palette>.palette#ramp:<name>" (default the built-in ember ramp)
+---@field rampColors? (string|Vector4)[] # the rim's own colours, inner to outer, 1..16 "#rrggbb" or sRGB Vector4s; wins over palette / ramp
 ---@field rim? integer # rim width in art pixels, 0..8 (default 2)
 ---@field glow? number # light just outside the edge, 0..1 in ramp steps (default 0.4)
 ---@field pixelSize? integer # screen pixels per art pixel (0: the Pixel Perfect Camera's grid)

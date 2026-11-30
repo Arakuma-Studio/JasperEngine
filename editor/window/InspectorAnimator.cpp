@@ -8,6 +8,7 @@
 // transform paths) and an Animation Montage (clip, slot, blends, the section bar, events).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "animation/AnimationClipDocument.h"
@@ -281,7 +282,7 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
     const Entity model = animatorModel(scene, entity);
     ImGui::SeparatorText("Avatar");
     if (model == NULL_ENTITY){
-        ImGui::TextDisabled("No model on or below this GameObject: transform clips only.");
+        textfit::wrappedDisabled("No model on or below this GameObject: transform clips only.");
     }else{
         const ModelComponent& modelComponent = scene->getComponent<ModelComponent>(model);
         std::shared_ptr<const PoseRigInfo> rig;

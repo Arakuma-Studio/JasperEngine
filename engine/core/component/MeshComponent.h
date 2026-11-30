@@ -410,6 +410,12 @@ namespace jasperengine{
 
         uint64_t overrideFields = 0; // SubmeshOverrideFlags edited after import, kept across loads
 
+        // what a model load built it from (runtime, never saved): the glTF node and the primitive of
+        // its mesh, or an OBJ's material (node -1); -1 for a submesh no load made. The loader lists a
+        // node's primitives last first: submesh i of n is primitive n-1-i (MeshSystem::getSubmeshSource)
+        int sourceNode = -1;
+        int sourcePrimitive = -1;
+
         // material.lighting the shader variant was picked for
         MaterialLighting loadedLighting = MaterialLighting::AUTO;
 

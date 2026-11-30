@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <system_error>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
@@ -162,6 +163,15 @@ fs::path editor::AssetTypes::identityFileOf(const fs::path& assetPath) {
 
 bool editor::AssetTypes::isSkippedDirectory(const std::string& name) {
     return name.rfind('.', 0) == 0 || name == "build";
+}
+
+bool editor::AssetTypes::isNestedProject(const fs::path& directory) {
+    std::error_code ec;
+    return fs::is_regular_file(directory / "project.yaml", ec);
+}
+
+bool editor::AssetTypes::isSkippedDirectoryAt(const fs::path& directory) {
+    return isSkippedDirectory(directory.filename().string()) || isNestedProject(directory);
 }
 
 bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {

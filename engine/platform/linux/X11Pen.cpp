@@ -6,7 +6,9 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 using namespace jasperengine;
@@ -26,6 +28,15 @@ namespace {
     constexpr int PEN_XI_BUTTON_RELEASE = 5;
     constexpr int PEN_XI_MOTION = 6;
     constexpr int PEN_XI_HIERARCHY_CHANGED = 11;
+    // XInput 2.1 smooth scrolling, 2.2 touch classes, 2.4 touchpad gestures
+    constexpr int PEN_XI_SCROLL_CLASS = 3;
+    constexpr int PEN_XI_TOUCH_CLASS = 8;
+    constexpr int PEN_XI_SCROLL_TYPE_VERTICAL = 1;
+    constexpr int PEN_XI_SCROLL_TYPE_HORIZONTAL = 2;
+    constexpr int PEN_XI_DEPENDENT_TOUCH = 2;           // a touchpad's touches (a touchscreen's are direct)
+    constexpr int PEN_XI_GESTURE_PINCH_BEGIN = 27;
+    constexpr int PEN_XI_GESTURE_PINCH_UPDATE = 28;
+    constexpr int PEN_XI_GESTURE_PINCH_END = 29;
     // bits for event types 0..31: every one selected here
     constexpr int PEN_XI_MASK_BYTES = 4;
 
@@ -58,6 +69,22 @@ namespace {
         double value;
         int resolution;
         int mode;
+    };
+
+    struct PenXIScrollClassInfo {
+        int type;
+        int sourceid;
+        int number;
+        int scroll_type;
+        double increment;
+        int flags;
+    };
+
+    struct PenXITouchClassInfo {
+        int type;
+        int sourceid;
+        int mode;
+        int num_touches;
     };
 
     struct PenXIDeviceInfo {
@@ -128,6 +155,35 @@ namespace {
         PenXIAnyClassInfo** classes;
     };
 
+    struct PenXIGesturePinchEvent {
+        int type;
+        unsigned long serial;
+        Bool send_event;
+        Display* display;
+        int extension;
+        int evtype;
+        Time time;
+        int deviceid;
+        int sourceid;
+        int detail;
+        Window root;
+        Window event;
+        Window child;
+        double root_x;
+        double root_y;
+        double event_x;
+        double event_y;
+        double delta_x;
+        double delta_y;
+        double delta_unaccel_x;
+        double delta_unaccel_y;
+        double scale;
+        double delta_angle;
+        int flags;
+        PenXIModifierState mods;
+        PenXIModifierState group;
+    };
+
     using PenQueryVersion = Status (*)(Display*, int*, int*);
     using PenQueryDevice = PenXIDeviceInfo* (*)(Display*, int, int*);
     using PenFreeDeviceInfo = void (*)(PenXIDeviceInfo*);
@@ -152,8 +208,22 @@ namespace {
     static_assert(sizeof(PenXIDeviceChangedEvent) == sizeof(XIDeviceChangedEvent) &&
                   offsetof(PenXIDeviceChangedEvent, reason) == offsetof(XIDeviceChangedEvent, reason), "XIDeviceChangedEvent");
     static_assert(XI_HierarchyChanged < PEN_XI_MASK_BYTES * 8, "the selected events fit the mask");
+    static_assert(PEN_XI_SCROLL_CLASS == XIScrollClass && PEN_XI_TOUCH_CLASS == XITouchClass &&
+                  PEN_XI_SCROLL_TYPE_VERTICAL == XIScrollTypeVertical && PEN_XI_SCROLL_TYPE_HORIZONTAL == XIScrollTypeHorizontal &&
+                  PEN_XI_DEPENDENT_TOUCH == XIDependentTouch, "XInput 2.1 and 2.2's constants");
+    static_assert(sizeof(PenXIScrollClassInfo) == sizeof(XIScrollClassInfo) && offsetof(PenXIScrollClassInfo, increment) == offsetof(XIScrollClassInfo, increment),
+                  "XIScrollClassInfo");
+    static_assert(sizeof(PenXITouchClassInfo) == sizeof(XITouchClassInfo) && offsetof(PenXITouchClassInfo, mode) == offsetof(XITouchClassInfo, mode),
+                  "XITouchClassInfo");
+#if defined(XI_GesturePinchBegin)
+    static_assert(PEN_XI_GESTURE_PINCH_BEGIN == XI_GesturePinchBegin && PEN_XI_GESTURE_PINCH_UPDATE == XI_GesturePinchUpdate &&
+                  PEN_XI_GESTURE_PINCH_END == XI_GesturePinchEnd, "XInput 2.4's gesture events");
+    static_assert(sizeof(PenXIGesturePinchEvent) == sizeof(XIGesturePinchEvent) && offsetof(PenXIGesturePinchEvent, scale) == offsetof(XIGesturePinchEvent, scale) &&
+                  offsetof(PenXIGesturePinchEvent, delta_angle) == offsetof(XIGesturePinchEvent, delta_angle), "XIGesturePinchEvent");
+#endif
 }
 #endif
+static_assert(PEN_XI_GESTURE_PINCH_END < PEN_XI_MASK_BYTES * 8, "the gesture events fit the mask");
 
 namespace {
 
@@ -163,6 +233,12 @@ namespace {
         double min = 0.0;
         double max = 1.0;
         float pressure = 0.0f;      // an event leaves out the valuators that did not change
+        // a touchpad's smooth scrolling (XInput 2.1): the valuators accumulate, a scroll is the change
+        bool touchpad = false;
+        int scrollValuator[2] = {-1, -1};   // horizontal, vertical
+        double scrollIncrement[2] = {1.0, 1.0};
+        double scrollLast[2] = {0.0, 0.0};
+        bool scrollKnown[2] = {false, false};
     };
 
     struct PenState {
@@ -174,6 +250,9 @@ namespace {
         std::vector<Window> windows;
         std::vector<PenDevice> devices;     // the slave pointers
         float pressure = -1.0f;
+        int minorVersion = 0;               // the XInput 2 minor version the server agreed to
+        X11Pen::TouchpadGestures touchpad;
+        double pinchScale = 1.0;
     };
 
     PenState& penState(){
@@ -191,6 +270,14 @@ namespace {
         return 0;
     }
 
+    // libinput and synaptics name them so; a dependent touch class says it where the driver gives one
+    bool penLooksLikeTouchpad(const char* name){
+        if (!name) return false;
+        std::string lower(name);
+        for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+        return lower.find("touchpad") != std::string::npos || lower.find("trackpad") != std::string::npos;
+    }
+
     void penEnumerate(PenState& s){
         s.devices.clear();
         // only_if_exists: no driver named the label yet, so no device has it
@@ -203,9 +290,28 @@ namespace {
             if (info.use != PEN_XI_SLAVE_POINTER) continue;
             PenDevice device;
             device.id = info.deviceid;
+            device.touchpad = penLooksLikeTouchpad(info.name);
+            for (int c = 0; c < info.num_classes; c++){
+                if (info.classes[c]->type == PEN_XI_TOUCH_CLASS &&
+                    reinterpret_cast<const PenXITouchClassInfo*>(info.classes[c])->mode == PEN_XI_DEPENDENT_TOUCH)
+                    device.touchpad = true;
+                if (info.classes[c]->type == PEN_XI_SCROLL_CLASS){
+                    const PenXIScrollClassInfo* scroll = reinterpret_cast<const PenXIScrollClassInfo*>(info.classes[c]);
+                    const int axis = scroll->scroll_type == PEN_XI_SCROLL_TYPE_VERTICAL ? 1 : scroll->scroll_type == PEN_XI_SCROLL_TYPE_HORIZONTAL ? 0 : -1;
+                    if (axis >= 0 && scroll->increment != 0.0){
+                        device.scrollValuator[axis] = scroll->number;
+                        device.scrollIncrement[axis] = scroll->increment;
+                    }
+                }
+            }
             for (int c = 0; c < info.num_classes; c++){
                 if (info.classes[c]->type != PEN_XI_VALUATOR_CLASS) continue;
                 const PenXIValuatorClassInfo* valuator = reinterpret_cast<const PenXIValuatorClassInfo*>(info.classes[c]);
+                for (int axis = 0; axis < 2; axis++){
+                    if (valuator->number != device.scrollValuator[axis]) continue;
+                    device.scrollLast[axis] = valuator->value;
+                    device.scrollKnown[axis] = true;
+                }
                 if (pressureLabel == None || valuator->label != pressureLabel || valuator->max <= valuator->min) continue;
                 device.valuator = valuator->number;
                 device.min = valuator->min;
@@ -224,6 +330,12 @@ namespace {
         penSetMask(bits, PEN_XI_BUTTON_PRESS);
         penSetMask(bits, PEN_XI_BUTTON_RELEASE);
         penSetMask(bits, PEN_XI_DEVICE_CHANGED);
+        // a server before 2.4 refuses the whole selection with a bit it does not know
+        if (s.minorVersion >= 4){
+            penSetMask(bits, PEN_XI_GESTURE_PINCH_BEGIN);
+            penSetMask(bits, PEN_XI_GESTURE_PINCH_UPDATE);
+            penSetMask(bits, PEN_XI_GESTURE_PINCH_END);
+        }
         std::vector<PenXIEventMask> masks;
         masks.reserve(s.devices.size());
         for (const PenDevice& device : s.devices)
@@ -235,6 +347,41 @@ namespace {
             s.selectEvents(s.display, windows[i], masks.data(), (int)masks.size());
         XSync(s.display, False);
         XSetErrorHandler(previous);
+    }
+
+    // a touchpad's smooth scroll in the event, as notches (+ down and right, as buttons 5 and 7)
+    void penScroll(PenState& s, const PenXIDeviceEvent& event){
+        for (PenDevice& device : s.devices){
+            if (device.id != event.sourceid) continue;
+            if (!device.touchpad || (device.scrollValuator[0] < 0 && device.scrollValuator[1] < 0)) return;
+            const double* value = event.valuators.values;
+            for (int bit = 0; bit < event.valuators.mask_len * 8; bit++){
+                if (!penMaskIsSet(event.valuators.mask, bit)) continue;
+                for (int axis = 0; axis < 2; axis++){
+                    if (bit != device.scrollValuator[axis]) continue;
+                    // the first reading after a device change only sets where the valuator is
+                    if (device.scrollKnown[axis]){
+                        const double notches = (*value - device.scrollLast[axis]) / device.scrollIncrement[axis];
+                        (axis == 0 ? s.touchpad.scrollX : s.touchpad.scrollY) += (float)notches;
+                    }
+                    device.scrollLast[axis] = *value;
+                    device.scrollKnown[axis] = true;
+                }
+                value++;
+            }
+            return;
+        }
+    }
+
+    void penPinch(PenState& s, int evtype, const PenXIGesturePinchEvent& event){
+        if (evtype == PEN_XI_GESTURE_PINCH_BEGIN) s.pinchScale = 1.0;
+        if (event.scale > 0.0 && s.pinchScale > 0.0){
+            s.touchpad.magnify *= (float)(event.scale / s.pinchScale);
+            s.pinchScale = event.scale;
+        }
+        // XInput's angle turns clockwise
+        s.touchpad.rotate -= (float)event.delta_angle;
+        if (evtype == PEN_XI_GESTURE_PINCH_END) s.pinchScale = 1.0;
     }
 
     float penReading(PenState& s, const PenXIDeviceEvent& event){
@@ -275,9 +422,10 @@ bool X11Pen::start(Display* display, Window window){
     auto freeDeviceInfo = reinterpret_cast<PenFreeDeviceInfo>(dlsym(library, "XIFreeDeviceInfo"));
     auto selectEvents = reinterpret_cast<PenSelectEvents>(dlsym(library, "XISelectEvents"));
     if (!queryVersion || !queryDevice || !freeDeviceInfo || !selectEvents) return false;
-    // the server sends XInput 2 events only to a client that announced the version
+    // the server sends XInput 2 events only to a client that announced the version; 2.4 has the
+    // touchpad gestures, 2.1 the smooth scrolling (it answers with what it has)
     int major = 2;
-    int minor = 0;
+    int minor = 4;
     if (queryVersion(display, &major, &minor) != Success || major < 2) return false;
 
     s.display = display;
@@ -285,6 +433,7 @@ bool X11Pen::start(Display* display, Window window){
     s.queryDevice = queryDevice;
     s.freeDeviceInfo = freeDeviceInfo;
     s.selectEvents = selectEvents;
+    s.minorVersion = major > 2 ? 4 : minor;
     s.windows.assign(1, window);
     s.pressure = -1.0f;
 
@@ -318,15 +467,28 @@ bool X11Pen::handleEvent(XEvent& event){
     bool devicesChanged = false;
     switch (event.xcookie.evtype){
         case PEN_XI_MOTION:
+            penScroll(s, *static_cast<const PenXIDeviceEvent*>(event.xcookie.data));
+            s.pressure = penReading(s, *static_cast<const PenXIDeviceEvent*>(event.xcookie.data));
+            break;
         case PEN_XI_BUTTON_PRESS:
         case PEN_XI_BUTTON_RELEASE:
             s.pressure = penReading(s, *static_cast<const PenXIDeviceEvent*>(event.xcookie.data));
+            break;
+        case PEN_XI_GESTURE_PINCH_BEGIN:
+        case PEN_XI_GESTURE_PINCH_UPDATE:
+        case PEN_XI_GESTURE_PINCH_END:
+            penPinch(s, event.xcookie.evtype, *static_cast<const PenXIGesturePinchEvent*>(event.xcookie.data));
             break;
         case PEN_XI_HIERARCHY_CHANGED:
             devicesChanged = true;
             break;
         case PEN_XI_DEVICE_CHANGED:
             devicesChanged = static_cast<const PenXIDeviceChangedEvent*>(event.xcookie.data)->reason == PEN_XI_DEVICE_CHANGE;
+            // the server may restart a scroll valuator: its next reading sets where it is
+            for (PenDevice& device : s.devices){
+                if (device.id != static_cast<const PenXIDeviceChangedEvent*>(event.xcookie.data)->sourceid) continue;
+                device.scrollKnown[0] = device.scrollKnown[1] = false;
+            }
             break;
         default:
             break;
@@ -343,6 +505,13 @@ float X11Pen::pressure(){
     return penState().pressure;
 }
 
+bool X11Pen::takeTouchpadGestures(TouchpadGestures& gestures){
+    PenState& s = penState();
+    gestures = s.touchpad;
+    s.touchpad = TouchpadGestures();
+    return gestures.scrollX != 0.0f || gestures.scrollY != 0.0f || gestures.magnify != 1.0f || gestures.rotate != 0.0f;
+}
+
 void X11Pen::stop(){
     PenState& s = penState();
     s.display = nullptr;
@@ -350,4 +519,7 @@ void X11Pen::stop(){
     s.windows.clear();
     s.devices.clear();
     s.pressure = -1.0f;
+    s.minorVersion = 0;
+    s.touchpad = TouchpadGestures();
+    s.pinchScale = 1.0;
 }

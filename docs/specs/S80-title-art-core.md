@@ -845,6 +845,7 @@ whose layer or field no longer exists is reported (`exposed_target_missing`) and
 | `bit_depth` | 8 | 8 or 16 (16 needs float readback, §6.7; refused with `bit_depth_unsupported` where the backend has none) |
 | `alpha_bleed` | true | Straight-alpha PNG whose fully transparent pixels take the nearest opaque colour, so bilinear filtering and mips get no dark fringes |
 | `max_size` | 4096 | Larger output side; above it the scale is reduced with problem `output_downscaled` |
+| `pixel_grid` | false | One output pixel per cell of the document's Pixelate effects (§6.9 Pixel grid), `scale` ignored; written only when true |
 
 ### 6.2 Addressing and the document operations
 
@@ -1382,6 +1383,19 @@ by GUID and path, so `get_asset_info` on the PNG says which document made it and
   (alpha ≥ 1/255) at its scale, plus `padding`, rounded outward to `round_to`, clipped to the canvas;
   each output writes that frame at its own `scale` (sizes rounded to `round_to`). The frame (canvas px,
   top-left origin) goes in the recipe, so S81's component places split parts exactly.
+- **Pixel grid** (`pixel_grid`, #552). A pixel-art title baked at a scale where its Pixelate cells
+  are not whole output pixels mixes the colours at every cell edge, and a palette then snaps them to
+  other entries; a frame that is not whole cells is resampled. With `pixel_grid` the output renders
+  at scale 1, the shared frame grows outward to whole cells (it may pass the canvas edge by less
+  than a cell; a canvas of odd size puts the lines between pixels, and the frame's corner is then
+  half a pixel from the cells'), and each cell writes the one rendered pixel under its centre, no
+  filtering: the PNG is the cells, its recipe `scale` 1 / cell. The grid is that of the enabled
+  Pixelate effects of the layers that show (`titleArtPixelGrid`): all aligned to the canvas, one
+  cell size; otherwise, over `max_size`, or with a canvas larger than a render at scale 1, the
+  output bakes at its `scale` with the warning `pixel_grid_unavailable` naming why. An output whose
+  cells come out fractional without it gets the warning `pixel_grid_suggested`. Pixelate's
+  `sample` `center` (S83 §6.6.21) keeps Outline and Extrude edges whole cells. Test:
+  `TitleArtBakeTest.PixelGridIsWholePixelateCells`.
 - **Readback.** 8-bit: the output pass writes straight sRGB with dither into RGBA8, read through the
   existing 4-byte path. 16-bit: the output pass writes straight sRGB-encoded half floats into RGBA16F,
   read with the 8-byte path (§6.10), rounded to 0..65535 on the CPU (`encodePng16`). `mask` content

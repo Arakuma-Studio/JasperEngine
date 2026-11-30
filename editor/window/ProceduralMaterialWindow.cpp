@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ProceduralMaterialWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Engine.h"
@@ -1099,7 +1100,7 @@ void ProceduralMaterialWindow::drawExposed(){
     const std::vector<Exposed> exposed = exposedProperties();
     if (exposed.empty()){
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("Right-click a parameter in the Inspector and pick Expose to keep it here.");
+        textfit::wrappedDisabled("Right-click a parameter in the Inspector and pick Expose to keep it here.");
         ImGui::PopTextWrapPos();
         return;
     }

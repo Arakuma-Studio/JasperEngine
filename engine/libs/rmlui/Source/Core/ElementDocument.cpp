@@ -638,8 +638,34 @@ void ElementDocument::UpdateDocument()
 	UpdatePosition();
 }
 
+void ElementDocument::UpdateLayoutForRead()
+{
+	// (a script a layout runs, such as a resize listener, reads the boxes being made)
+	if (in_layout)
+		return;
+	if (read_style_changes != ElementStyle::GetStyleChangeCount())
+	{
+		const float dp_ratio = (context ? context->GetDensityIndependentPixelRatio() : 1.0f);
+		const Vector2f vp_dimensions = (context ? Vector2f(context->GetDimensions()) : Vector2f(1.0f));
+		UpdatePropertiesRecursive(this, dp_ratio, vp_dimensions);
+		// (computing properties counts the changes it makes: the count after the walk is the clean state)
+		read_style_changes = ElementStyle::GetStyleChangeCount();
+	}
+	if (layout_dirty || !dirty_layout_boundaries.empty())
+	{
+		UpdateLayout();
+		UpdatePosition();
+	}
+}
+
 void ElementDocument::UpdateLayout()
 {
+	// Fork (#275): UpdateLayoutForRead waits for the end of this one.
+	in_layout = true;
+	struct LayoutScope {
+		bool& flag;
+		~LayoutScope() { flag = false; }
+	} layout_scope{in_layout};
 	// CSS counters (phase 3): the texts of the pseudo-elements and list markers that show them, before formatting.
 	ElementCascade::ResolveCounters(*this);
 	bool laid_out = false;

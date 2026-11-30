@@ -13382,6 +13382,11 @@
       1,
       "game",
       "Game Time"
+     ],
+     [
+      2,
+      "pausable",
+      "Unscaled Time (Pausable)"
      ]
     ]
    },

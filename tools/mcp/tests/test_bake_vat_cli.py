@@ -21,7 +21,8 @@ No window: each run loads the project headlessly and bakes straight through (Vat
 - a GameObject source (--scene + its path) and .anim clips on a GameObject (--on + --scene), and a rebake
   of the GameObject bake (the recipe's scene is loaded);
 - an OpenVAT export outside the project imports into the assets folder, inside it next to the export; its
-  rebake re-imports; a Houdini VAT 3 soft export with --fps / --axis.
+  rebake re-imports; a Houdini VAT 3 soft export with --fps / --axis;
+- a project another editor holds the lock of: a dry run reads it, a bake exits 3 with project_locked.
 """
 
 from __future__ import annotations
@@ -479,3 +480,26 @@ async def test_docs_exit_codes_match():
     proj = project("exitcodes")
     data = bake(proj, "--source", "assets/models/nope.gltf", want=2)
     check(errors_of(data) == ["invalid_source"], f"a routing refusal exits 2: {data}")
+
+
+async def test_a_project_another_editor_has_open():
+    """#537: with the project's editor.lock held (as an open editor holds it), a dry run still reads the project,
+    and a bake exits 3 with project_locked instead of "the project could not be loaded" """
+    import fcntl
+    proj = project("locked")
+    lock_file = proj / ".jasperengine" / "user" / "editor.lock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_file, "a+") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = tree(proj)
+        data = bake(proj, "--source", ARM, "--clips", "Swing", "--dry-run")
+        check(data["output"]["vat"] == ARM_VAT, f"a dry run reads the open project: {data}")
+        r = run("--project", str(proj), "--source", ARM, "--clips", "Swing", "--format", "json", "-q")
+        check(r.returncode == 3, f"a bake into an open project exits 3, got {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+        data = json.loads(r.stdout)
+        check(errors_of(data) == ["project_locked"], f"it says project_locked: {data}")
+        check("already open in another JasperEngine editor" in data["errors"][0]["message"] and "--dry-run" in data["errors"][0]["fix"],
+              f"the message and the fix: {data['errors']}")
+        check(tree(proj) == before, f"nothing written: {tree_changes(proj, before)}")
+    data = bake(proj, "--source", ARM, "--clips", "Swing")
+    check(data["written"]["vat"] == ARM_VAT, f"once the editor is gone the bake writes: {data}")

@@ -111,6 +111,11 @@ async def test_palette_search(ed: Editor):
     ed.check(all(r["kind"] == "command" for r in commands["results"]), "> keeps commands")
     ed.check_eq(commands["results"][0]["label"], "Duplicate", "Duplicate first")
     ed.check_eq(commands["results"][0].get("shortcut"), "Ctrl+D", "with its shortcut")
+    # a menu item of a command bound only in the catalog (Assets > Import Title Art...) has its name,
+    # in the menu and here: it was an empty row
+    every = await ed.call("search_editor", query=">", limit=100)
+    blank = [r for r in every["results"] if not r["label"].strip()]
+    ed.check_eq(blank, [], "every command row has a name")
 
     # no project-wide gravity setting exists (physics gravity is per scene): the Physics page's
     # collision matrix stands in for it (spec deviation)
