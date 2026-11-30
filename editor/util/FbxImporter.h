@@ -59,6 +59,10 @@ namespace jasperengine::editor {
         static std::string getSourceId(const std::filesystem::path& fbxPath);
         // The source id a loaded model was imported from, empty when it is no import
         static std::string getImportId(const tinygltf::Model& model);
+        // The id, as it reads now, of parts saved before the FBX Submesh Order existed (S94 F42):
+        // an id without options came from the Used Materials order, the only one then. An id with
+        // options is returned as it is.
+        static std::string legacySourceId(const std::string& sourceId);
         // Whether a loaded model is a parse of the .glb as it is now
         static bool isCurrentImport(const tinygltf::Model& model, const std::filesystem::path& glbPath);
 

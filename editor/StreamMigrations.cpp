@@ -9,6 +9,7 @@
 #include "pool/ShaderPool.h"
 #include "stream/CurveCodec.h"
 #include "stream/UpstreamParticles.h"
+#include "util/FbxImporter.h"
 #include "util/YamlNumbers.h"
 
 #include <algorithm>
@@ -730,7 +731,25 @@ namespace {
     // Scene 8 -> 9, prefab 9 -> 10 (S98 F1): a Mesh Renderer may show a .mesh asset (meshAsset)
     // instead of holding its buffers, and a save moves large geometry into one. An older file holds
     // its buffers, which still read; the version keeps an older editor from reading a mesh without them.
-    void meshAssetsIdentity(YAML::Node&, MigrationLog&){
+    // A scene of format 8 or older was saved before the FBX Submesh Order (S94 F42): the import ids
+    // of its FBX models' parts (imports) name the Used Materials order they came in, or an export
+    // would take every such scene for one saved before its FBX changed.
+    void sceneV8ToV9(YAML::Node& root, MigrationLog& log){
+        YAML::Node imports = root["imports"];
+        if (!imports || !imports.IsMap()) return;
+        int named = 0;
+        for (auto it = imports.begin(); it != imports.end(); ++it){
+            YAML::Node value = it->second;
+            if (!value.IsScalar()) continue;
+            const std::string id = FbxImporter::legacySourceId(value.Scalar());
+            if (id == value.Scalar()) continue;
+            value = id;
+            named++;
+        }
+        if (named > 0){
+            log.info(std::to_string(named) + (named == 1 ? " FBX model keeps" : " FBX models keep") +
+                     " the Used Materials submesh order its saved parts came in");
+        }
     }
 
     // the submesh materials under `node` that name a .material file (Material::name)
@@ -942,7 +961,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {5, 6, "Animation Player controllers to Animators", sceneV5ToV6},
         {6, 7, "Line and Trail Renderer curves and gradients in the editor's curve form", sceneV6ToV7},
         {7, 8, "sprite sheets (identity: an older scene has none)", sheetSpritesIdentity},
-        {8, 9, "mesh assets (identity: an older scene holds its meshes' buffers)", meshAssetsIdentity},
+        {8, 9, "mesh assets (an older scene holds its meshes' buffers), FBX import ids name the Used Materials submesh order", sceneV8ToV9},
         {9, 10, "HTML UI render mode: older scenes keep Screen Space - Camera", sceneV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
     };

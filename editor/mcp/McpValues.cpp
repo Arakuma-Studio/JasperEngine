@@ -1925,9 +1925,30 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
         return true;
     };
 
+    // an image a model embeds, as get_entity shows a model's textures: "<model>|gltf-image|<image>|s<sampler>",
+    // drawn once the model is loaded
+    // (0: not one, 1: assigned, -1: refused)
+    auto embeddedImage = [&](const Json& id) {
+        const std::string text = id.is_string() ? id.get<std::string>() : std::string();
+        const size_t marker = text.find("|gltf-image|");
+        if (marker == std::string::npos || marker == 0) return 0;
+        const std::string model = text.substr(0, marker);
+        if (!textureFileExists(project, model)) {
+            error = "the model of the embedded texture \"" + text + "\" (" + model + ") is not in the project.";
+            return -1;
+        }
+        out = Stream::savedTexture();
+        out.setId(text);
+        return 1;
+    };
+
     if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) {
         out = Stream::savedTexture();
         return true;
+    }
+    if (value.is_string()) {
+        const int embedded = embeddedImage(value);
+        if (embedded != 0) return embedded > 0;
     }
     // a link id as a scene file keeps it: "camera|<entity id>", "fluid|<entity id>", "video|<entity id>"
     if (value.is_string()) {
@@ -2030,8 +2051,12 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
             return false;
         }
     } else if (value.contains("id")) {
-        error = "an embedded texture (\"id\") can't be assigned; give an image path instead.";
-        return false;
+        const int embedded = embeddedImage(value["id"]);
+        if (embedded == 0) {
+            error = "an embedded texture (\"id\") is assigned only as a model's image (\"<model>|gltf-image|<image>|s<sampler>\"); give an image path instead.";
+            return false;
+        }
+        if (embedded < 0) return false;
     } else {
         out = Stream::savedTexture();
     }

@@ -12,6 +12,7 @@
 #include "Project.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
@@ -72,6 +73,11 @@ void reload::reloadShaders(Context& ctx, const std::vector<fs::path>& files) {
         const std::string relative = rel(ctx.project, path);
         std::vector<ProjectChecks::ShaderUse> forks = ProjectChecks::shaderForksUsingFiles(project, {relative});
         if (forks.empty()) continue;   // nothing uses it
+        // the edit may have changed the @property rows: the variant chosen and the manifest
+        // check read the file as it is now, not the manifest cached from the last build
+        std::set<std::string> forkBases;
+        for (const ProjectChecks::ShaderUse& fork : forks) forkBases.insert(shaderForkBase(fork.base));
+        ShaderManifests::clearForks([&forkBases](const std::string& fork) { return forkBases.count(shaderForkBase(fork)) > 0; });
         std::vector<ShaderKey> keys;
         for (ProjectChecks::ShaderUse& fork : forks) keys.push_back(ProjectChecks::prepareShaderCheck(project, fork));
         ctx.result.shadersInvalidated = true;

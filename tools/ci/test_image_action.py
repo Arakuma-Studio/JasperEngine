@@ -3,7 +3,8 @@
 
 The script runs from the repository root (it asks tools/build.sh image-tag for the tags) against a
 fake docker on PATH: FAKE_REGISTRY lists the references a pull finds, FAKE_LOCAL the ones already
-loaded, and every call is logged, so nothing is pulled or built.
+loaded, FAKE_BUILDX_DRIVER the current buildx builder's driver (none: no builder answers), and every call
+is logged, so nothing is pulled or built.
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ case "$1 $2" in
         fi
         echo "Error response from daemon: manifest unknown" >&2
         exit 1 ;;
-    "buildx inspect") exit 1 ;;
+    "buildx inspect")
+        if [[ $# -eq 2 && -n "${FAKE_BUILDX_DRIVER:-}" ]]; then printf 'Name:   current\nDriver: %s\n' "$FAKE_BUILDX_DRIVER"; exit 0; fi
+        exit 1 ;;
     *) exit 0 ;;
 esac
 '''
@@ -128,6 +131,23 @@ class ImageAction(unittest.TestCase):
         self.assertIn(f"-t {ref('web')}", builds[0])
         self.assertIn("-f docker/web.Dockerfile", builds[0])
         self.assertIn(f"image: built {ref('web')} in ", result.stderr)
+        # a builder of our own: the docker driver cannot read a type=registry cache
+        self.assertIn("--builder jasper-ci", builds[0])
+        self.assertIn("docker buildx create --name jasper-ci --driver docker-container", calls)
+
+    def test_a_namespace_runner_builds_on_its_remote_builder(self) -> None:
+        # the current builder there is Namespace's remote one (driver remote), shared by a run's jobs:
+        # a docker-container builder of our own would build every changed layer again in each job
+        for driver, own in (("remote", False), ("docker", True)):
+            self.log.write_text("")
+            result, calls = self.run_script("web", registry=[], extra={"FAKE_BUILDX_DRIVER": driver})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            builds = self.builds(calls)
+            self.assertEqual(len(builds), 1, calls)
+            self.assertEqual("--builder jasper-ci" in builds[0], own, (driver, builds[0]))
+            self.assertEqual(any(c.startswith("docker buildx create") for c in calls), own, (driver, calls))
+            # the registry's layer cache either way: images.yml builds on GitHub's runners
+            self.assertIn(f"--cache-from type=registry,ref={REGISTRY}/jasperengine-web-build:buildcache", builds[0])
 
     def test_a_missing_tag_is_asked_for_once(self) -> None:
         _, calls = self.run_script("web", registry=[])

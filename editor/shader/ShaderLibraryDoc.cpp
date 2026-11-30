@@ -29,7 +29,10 @@ The engine ships ready-made shaders, referenced as `library:<name>`. Pick one in
 material's **Shader** row (mesh shaders, per submesh) or in the component's custom shader
 (UI, Points, Sky); from Lua set `material.shader = "library:toon"` (and
 `material:setShaderParam`, `setShaderTexture`, `setShaderFeature`), from MCP `list_shaders`
-describes them. Unset parameters and textures take the defaults listed here.
+describes them. Unset parameters and textures take the defaults listed here, but a mesh
+shader's main texture (`@texture ... main`, else its first; a white default) left unset draws
+the material's Base Colour texture: a textured model switched to a library shader keeps its
+texture.
 
 `ui` shaders are for the component UI (Image, Text, Polygon). HTML/CSS UI documents (UI
 Document component) draw with their own shaders; their GPU effects are a library of their own,
@@ -48,8 +51,9 @@ material's **Lighting** row picks one of them:
 | Mixed (`mixed`) | Each light follows its own **Shading** (Light inspector, Lua `light.shading`): Per pixel, Per vertex, or Both (per pixel here). | A main light per pixel with shadows and fill lights per vertex. |
 | None (`none`) | Unlit. | Effects, stylised art, UI-like 3D. |
 
-A lit mode in a scene without lights (or with the mesh's Receive Lights off) draws the
-shader's unlit colour. Shadows come only from per-pixel lights that cast them.
+A lit mode in a scene without lights (Light State On with no Light component included, or
+with the mesh's Receive Lights off) draws the shader's unlit colour. Shadows come only from
+per-pixel lights that cast them.
 
 **Lights per object.** A scene may have any number of lights. For each mesh (an instanced
 batch counts as one, by its bounds) the engine picks the lights that reach it: every

@@ -643,4 +643,24 @@ TEST(ShaderManifest, TextureMain){
     EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main texture already"));
 }
 
+// #358: the colour Mesh.color writes, marked main or else a colour named baseColor; one main
+// only, and only a colour
+TEST(ShaderManifest, PropertyMainColor){
+    const ShaderManifest marked = shaderManifestParse(
+        "// @shader mesh\n// @property baseColor color (1, 1, 1, 1)\n// @property tint color (1, 1, 1, 1) \"Tint\" main\n");
+    EXPECT_FALSE(marked.hasErrors());
+    ASSERT_NE(marked.getMainColor(), nullptr);
+    EXPECT_EQ(marked.getMainColor()->member, "tint");
+    EXPECT_EQ(marked.findProperty("tint")->label, "Tint");
+    const ShaderManifest named = shaderManifestParse("// @shader mesh\n// @property glow hdrcolor (1, 1, 1, 1)\n// @property baseColor color (1, 1, 1, 1)\n");
+    ASSERT_NE(named.getMainColor(), nullptr);
+    EXPECT_EQ(named.getMainColor()->member, "baseColor");
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property baseColor vector4 (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property glow color (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    const ShaderManifest twice = shaderManifestParse("// @shader mesh\n// @property a color (1, 1, 1, 1) main\n// @property b color (1, 1, 1, 1) main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main colour already"));
+    const ShaderManifest notColour = shaderManifestParse("// @shader mesh\n// @property a float 1 main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(notColour, true, "only a color or hdrcolor property"));
+}
+
 }  // namespace ShaderManifestTest_cpp
