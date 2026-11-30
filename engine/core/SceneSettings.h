@@ -351,6 +351,18 @@ namespace jasperengine{
         float blurRadius = 1.0f;
         float blurIntensity = 1.0f;
 
+        // T2 (docs/specs/depth-of-field.md): depth of field, a blur of what lies away from the
+        // focus distance (metres from the camera). Sharp within focusRange around it, fully blurred
+        // focusFalloff beyond that; radius as blurRadius (0..4: each step doubles the reach). The
+        // chain weights each pixel by its own blur, so a sharp object leaves no halo on a blurred
+        // background; the near blur stays inside a near object's outline. Reads the scene depth
+        bool depthOfFieldEnabled = false;
+        float depthOfFieldFocusDistance = 10.0f;    // 0.1..1000 metres
+        float depthOfFieldFocusRange = 2.0f;        // 0..1000 metres, fully sharp around the focus
+        float depthOfFieldFalloff = 10.0f;          // 0.01..1000 metres from sharp to fully blurred
+        float depthOfFieldRadius = 2.0f;            // 0..4 the full blur's size
+        bool depthOfFieldNearBlur = true;           // what is nearer than the sharp range blurs too
+
         // T2 (S13): halation, the red-orange glow film shows around bright highlights.
         // threshold on the display brightness (0..1; bloom's when bloom is on, whose chain it
         // reuses), radius 0..1 mixes the 1/4 and 1/8 levels, tint sRGB. LDR like bloom

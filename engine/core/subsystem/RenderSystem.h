@@ -439,6 +439,11 @@ namespace jasperengine{
 		Vector4 curve;               // threshold: x threshold - knee, y 2 knee, z 0.25 / knee, w threshold (linear)
 		Vector4 params;              // x scatter (the upsample's mix with its level)
 	} fs_bloom_t;
+	// u_fs_dofParams of the depth of field chain's prefilter (bloom.frag BLOOM_COC)
+	typedef struct fs_dof_t {
+		Vector4 focus;               // x focus distance, y half the sharp range, z 1 / falloff (0: no blur), w near blur
+		Vector4 depthZ;              // view z of an NDC depth: (x zn + y) / (z zn + w)
+	} fs_dof_t;
 
 	// u_fs_blurredScene (shaderlib/includes/blurred_scene.glsl): where a draw reads the blurred
 	// scene of the frame (PostProcessingSettings::blurEnabled), for frosted UI panels
@@ -614,6 +619,9 @@ namespace jasperengine{
 		bool dynamicResolution = false;
 		// Palette Quantize is enabled with no palette: it stays off (the inspector and the log say so)
 		bool paletteMissing = false;
+		// depth of field (docs/specs/depth-of-field.md): its chain and its composite over the scene
+		// target before the uber pass, which it keeps on (an offscreen scene); no uber bit of its own
+		bool depthOfField = false;
 	};
 
 	// Dynamic resolution as the renderer applies it now (RenderSystem::getDynamicResolutionStatus,
@@ -1634,6 +1642,8 @@ namespace jasperengine{
 			PostChainTargets bloomTargets;
 			PostChainTargets blurTargets;
 			PostChainTargets halationTargets;
+			// depth of field's chain (docs/specs/depth-of-field.md)
+			PostChainTargets dofTargets;
 			// the multisampled scene target of the post-processed camera (PostProcessingSettings::
 			// msaaSamples): its colour pass draws into it and resolves into its usual target
 			Framebuffer msaaFramebuffer;
@@ -2315,6 +2325,19 @@ namespace jasperengine{
 		// halation's two levels (1/4 and 1/8: the bloom chain's way down, or its own chain)
 		TextureRender* uberHalationTexture = nullptr;
 		TextureRender* uberHalationWideTexture = nullptr;
+		// depth of field (docs/specs/depth-of-field.md): the scene depth its chain's prefilter and its
+		// composite read, with the camera's focus and depth parameters (fillDepthOfField); its
+		// composite draws over the scene target in a pass of its own, only while it is on
+		TextureRender* dofDepth = nullptr;
+		fs_dof_t fs_dof;
+		CameraRender dofPassRender;
+		std::shared_ptr<ShaderRender> dofCompositeShader;
+		ObjectRender dofCompositeRender;
+		bool dofCompositeLoaded = false;
+		int dofCompositeSlotVS = -1;
+		int dofCompositeSlotFS = -1;
+		std::pair<int, int> dofCompositeSlotSource = {-1, -1};
+		std::pair<int, int> dofCompositeSlotDepth = {-1, -1};
 		// The bloom and blur chain (phase 4, T2; shaderlib/bloom.frag): one program per pass kind
 		enum BloomProgramKind{
 			BLOOM_PREFILTER_THRESHOLD,   // 'Pre,Thr' the bloom's prefilter
@@ -2322,6 +2345,7 @@ namespace jasperengine{
 			BLOOM_DOWN,                  // dual-filter downsample
 			BLOOM_UP_MIX,                // 'Ups,Mix' the bloom's upsample (with its level by scatter)
 			BLOOM_UP,                    // 'Ups' the blur's upsample
+			BLOOM_PREFILTER_COC,         // 'Pre,Coc' depth of field's prefilter (weighted by each tap's blur)
 			BLOOM_PROGRAMS
 		};
 		struct BloomProgram{
@@ -2332,6 +2356,8 @@ namespace jasperengine{
 			int slotFSParams = -1;
 			std::pair<int, int> slotSource = {-1, -1};
 			std::pair<int, int> slotLevel = {-1, -1};
+			std::pair<int, int> slotDepth = {-1, -1};
+			int slotDofParams = -1;
 		};
 		BloomProgram bloomPrograms[BLOOM_PROGRAMS];
 		// MSAA of the post-processed camera (PostProcessingSettings::msaaSamples, as the device
@@ -2839,6 +2865,19 @@ namespace jasperengine{
 		// is a NEAREST target, which the prefilter's 2x2 averages read through a linear sampler
 		TextureRender* renderBloomChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource);
 		TextureRender* renderBlurChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource);
+		// Depth of field (docs/specs/depth-of-field.md): the blur chain at its radius, its
+		// prefilter weighting each tap by its blur from the scene depth (fs_dof, dofDepth)
+		TextureRender* renderDofChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource);
+		// the focus and depth parameters of a camera into fs_dof (depth: null, no blur anywhere)
+		void fillDepthOfField(const CameraComponent& camera, TextureRender* depth);
+		// its chain's result mixed over the scene target by each pixel's blur (bloom.frag 'Coc'
+		// without 'Pre'): one fullscreen draw, alpha blended, the target's alpha kept; false while
+		// its program builds
+		bool renderDofComposite(TextureRender* blurred, FramebufferRender* target);
+		void destroyDofComposite();
+		// the shared tail of the blur and depth of field chains: prefilter, then levels down and up
+		TextureRender* renderBlurLevels(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource,
+		                                float radius, PostChainTargets& targets, BloomProgramKind prefilter, const char* const labels[3]);
 		// Halation without bloom (S13): its threshold prefilter to 1/4 and one dual-filter level
 		// to 1/8 (two passes) into halationTargets; false while its programs build. With bloom on
 		// it reads bloom's down[0] and down[1] instead

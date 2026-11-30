@@ -175,6 +175,12 @@ const std::vector<PostProcessingSettings::Field>& PostProcessingSettings::getFie
         PP_FIELD(glitchBurstLength, "glitch_burst_length", T::Float, 0.05f, 1.0f, "seconds a burst lasts (0.05..1)"),
         PP_FIELD(glitchFps, "glitch_fps", T::Float, 1.0f, 60.0f, "the corruption's frame rate (1..60): it changes on these steps only"),
         PP_FIELD(glitchSeed, "glitch_seed", T::Int, 0.0f, 65535.0f, "the burst schedule's seed (0..65535)"),
+        PP_FIELD(depthOfFieldEnabled, "depth_of_field_enabled", T::Bool, 0.0f, 1.0f, "depth of field: blurs what lies away from the focus distance (reads the scene depth)"),
+        PP_FIELD(depthOfFieldFocusDistance, "depth_of_field_focus_distance", T::Float, 0.1f, 1000.0f, "distance from the camera that is in focus (metres)"),
+        PP_FIELD(depthOfFieldFocusRange, "depth_of_field_focus_range", T::Float, 0.0f, 1000.0f, "depth around the focus distance that stays fully sharp (metres)"),
+        PP_FIELD(depthOfFieldFalloff, "depth_of_field_falloff", T::Float, 0.01f, 1000.0f, "distance past the sharp range over which the blur reaches full (metres)"),
+        PP_FIELD(depthOfFieldRadius, "depth_of_field_radius", T::Float, 0.0f, 4.0f, "size of the full blur, as blur_radius (0..4)"),
+        PP_FIELD(depthOfFieldNearBlur, "depth_of_field_near_blur", T::Bool, 0.0f, 1.0f, "also blurs what is nearer than the sharp range"),
     };
     return fields;
 }

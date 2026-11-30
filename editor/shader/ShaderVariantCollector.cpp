@@ -279,7 +279,9 @@ namespace {
         environment.sceneDepth = (facts & FACT_SCENE_DEPTH) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::MESH), {}) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::POINTS), {}) ||
-            postProcessReadsDepth(scene);
+            postProcessReadsDepth(scene) ||
+            // depth of field's pre-pass (docs/specs/depth-of-field.md)
+            scene->getPostProcessing().depthOfFieldEnabled;
         environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
         // S57: capsule shadows of a scene enabling them; Tiled and contact shadows follow the
         // device's tier as well (lightingStates adds their other state); OIT a camera asking
@@ -1454,7 +1456,7 @@ const std::vector<std::string>& editor::ShaderVariantCollector::getScriptableEff
         "filmGrainEnabled", "sharpenEnabled", "bloomEnabled", "blurEnabled",
         "colorGradingEnabled", "monochromeEnabled", "vignetteEnabled", "ditherEnabled", "renderScale",
         "vhsEnabled", "halationEnabled", "filmDamageEnabled", "filmGrainType", "dynamicResolutionEnabled",
-        "glitchEnabled"
+        "glitchEnabled", "depthOfFieldEnabled"
     };
     return fields;
 }
@@ -1662,6 +1664,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     const bool cavity = scene->getPostProcessing().cavityEnabled;
     const bool scriptsSwitchCavity = scriptsName(getScriptableCavityFields()[0]);
     const bool scriptsPickCavityType = scriptsName(getScriptableCavityFields()[1]);
+    // depth of field's pre-pass: a script naming its switch may turn it on (depth programs for all)
+    if (scriptsName("depthOfFieldEnabled")){
+        const size_t own = environments.size();
+        for (size_t e = 0; e < own; e++){
+            if (environments[e].sceneDepth)
+                continue;
+            MeshShaderEnvironment other = environments[e];
+            other.sceneDepth = true;
+            environments.push_back(other);
+        }
+    }
     if (scriptsSwitchCavity){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
@@ -1741,6 +1754,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     // and the ones its scripts plausibly switch to; the bloom and blur chain's programs with them
     bool bloom = false;
     bool blur = false;
+    bool depthOfField = false;
     bool halation = false;
     // a Pixel Perfect Camera's Stretch Fill: the sharp bilinear upscale alone and with each set of
     // the post-processing's features (S41 R11)
@@ -1764,8 +1778,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         // halation without bloom runs its own prefilter and down pass (S13)
         halation = halation || ((features & UBER_HALATION) && !(features & UBER_BLOOM));
     }
-    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8 (RenderSystem::loadBloomProgram)
-    if (bloom || blur || halation){
+    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8, 'Coc' 16 (RenderSystem::loadBloomProgram)
+    // depth of field's chain and composite: the scene's, or a script naming its switch (no names: any switch)
+    {
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        depthOfField = scene->getPostProcessing().depthOfFieldEnabled ||
+                       (scriptsSetPostProcessing && (!namesEffect || scriptsName("depthOfFieldEnabled")));
+    }
+    if (bloom || blur || halation || depthOfField){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 0));
     }
     if (halation){
@@ -1778,6 +1801,13 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     if (blur){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u));
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+    }
+    // depth of field's chain: its weighted prefilter ('Pre,Coc'), the blur's down and up, and its
+    // composite ('Coc')
+    if (depthOfField){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u | 16u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 16u));
     }
     // a light casting 3D shadows copies the static shadow cache back and clears slots with the
     // shadow cache's program (RenderSystem::renderShadowMaps)

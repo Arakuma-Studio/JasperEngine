@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest a25e1f1ee7ee42b7
+digest 6e74a5ae68f9f751
 --- 0
 exposure: 10
 tonemap: agx
@@ -11,7 +11,7 @@ gamma: [4, 4, 0.1]
 gain: [0, 0.9523829, 0]
 lutTexture: fonts/Main.ttf
 lutContribution: 0
-lutInputEncoding: linear
+lutInputEncoding: srgb
 lutSize: 16
 lutFlipGreen: true
 monochromeMode: sepia
@@ -75,6 +75,9 @@ glitchIntensity: 0.6283189
 glitchRgbSplit: 8
 glitchTears: 0
 glitchBurstLength: 1
+depthOfFieldFocusDistance: 0.1
+depthOfFieldFalloff: 37
+depthOfFieldRadius: 0
 --- 1
 exposure: 10
 tint: 1e-45
@@ -82,7 +85,7 @@ contrast: 1e-45
 saturation: 2
 lift: [1, 1e-45, -1]
 gain: [0.022952903, 0, 0]
-lutInputEncoding: acescct
+lutInputEncoding: davinci_intermediate
 monochromeEnabled: true
 vignetteEnabled: true
 vignetteSmoothness: 0.01
@@ -123,6 +126,10 @@ glitchTears: 8
 glitchTearShift: 0
 glitchBurstRate: 0
 glitchSeed: 5
+depthOfFieldFocusDistance: 85
+depthOfFieldFocusRange: 0.9616219
+depthOfFieldFalloff: 0.01
+depthOfFieldRadius: 4
 --- 2
 tonemap: neutral
 tint: -1
@@ -133,7 +140,7 @@ gamma: [4, 0.1, 0.1]
 gain: [4, 4, 4]
 lutTexture: fonts/Main.ttf
 lutContribution: 0
-lutInputEncoding: srgb
+lutInputEncoding: cineon
 lutFlipGreen: true
 monochromeMode: sepia
 monochromeIntensity: 0
@@ -205,6 +212,11 @@ glitchTearShift: 1e-45
 glitchInterlace: 1
 glitchBurstRate: -0
 glitchSeed: 3
+depthOfFieldEnabled: true
+depthOfFieldFocusDistance: 1000
+depthOfFieldFocusRange: 36
+depthOfFieldRadius: 4
+depthOfFieldNearBlur: false
 --- 3
 exposure: -10
 tonemap: neutral
@@ -253,6 +265,8 @@ glitchEnabled: true
 glitchRgbSplit: 8
 glitchInterlace: 1
 glitchBurstLength: 1
+depthOfFieldFocusRange: 1000
+depthOfFieldFalloff: 0.01
 --- 4
 exposure: 10
 tonemap: agx
@@ -263,7 +277,7 @@ saturation: 2
 lift: [1, 0.9742776, 0]
 gamma: [0.9373623, 0.1, 4]
 gain: [0.9980246, 1e-45, 0]
-lutInputEncoding: srgb
+lutInputEncoding: gamma22
 monochromeMode: sepia
 monochromeIntensity: 0.32869467
 vignetteIntensity: 1e-45
@@ -337,6 +351,11 @@ glitchBurstRate: 0
 glitchBurstLength: 0.05
 glitchFps: 60
 glitchSeed: 3
+depthOfFieldEnabled: true
+depthOfFieldFocusDistance: 0.1
+depthOfFieldFocusRange: 0
+depthOfFieldFalloff: 0.24348836
+depthOfFieldRadius: 0
 --- 5
 exposure: -10
 tonemap: neutral
@@ -395,6 +414,8 @@ paletteDither: bayer2
 paletteDitherStrength: 0.042260047
 glitchBurstRate: 0.2961261
 glitchBurstLength: 0.05
+depthOfFieldFocusRange: 0.34025267
+depthOfFieldFalloff: 0.01
 --- 6
 exposure: 1e-45
 temperature: -1
@@ -405,7 +426,7 @@ lift: [0.46714103, 1, 1]
 gamma: [0.1, 4, 0.15504387]
 gain: [4, 0, 0]
 lutContribution: -0
-lutInputEncoding: logc3
+lutInputEncoding: davinci_intermediate
 lutSize: 16
 lutFlipGreen: true
 monochromeEnabled: true
@@ -481,6 +502,10 @@ glitchBurstRate: -0
 glitchBurstLength: 0.05
 glitchFps: 1
 glitchSeed: 7
+depthOfFieldFocusDistance: 1000
+depthOfFieldFocusRange: 0.08689492
+depthOfFieldFalloff: 371.05
+depthOfFieldRadius: 1e-45
 --- 7
 exposure: 1e-45
 tonemap: agx
@@ -492,48 +517,55 @@ gamma: [0.1, 0.1, 4]
 gain: [0, 0, 0.48483515]
 lutTexture: ui/menu.html
 lutContribution: 0
+lutInputEncoding: acescct
 lutFlipGreen: true
+vignetteSmoothness: 0.41644153
 vignetteRoundness: 0
 vignetteColor: [0, 0, 1]
 vignetteFalloff: radii
 vignetteStart: 2
 vignetteEnd: 3
-ditherEnabled: true
+chromaticAberrationIntensity: 0.92168254
 pixelateEnabled: true
 pixelateSize: 1
 crtEnabled: true
-crtScanlines: 1e-45
+crtCurvature: 1
 crtVignette: 1
 edgeDetectEnabled: true
 edgeDetectThreshold: 1
 edgeDetectColor: [0, 1, 1]
-cavityEnabled: true
+cavityType: screen
 cavityScreenValley: -0
-cavityScreenWidth: 4
-cavityWorldValley: 2.5
+cavityWorldRidge: 1e-45
+cavityWorldSamples: 4
 filmGrainIntensity: 1
-filmGrainColored: true
-vhsTracking: 0
+filmGrainSize: 8
+vhsWobble: 0
+vhsColorBleed: 0.18206729
+vhsDropouts: 2
 vhsScanlines: 2
-vhsGlitches: 2
-filmDamageEnabled: true
+vhsSpeed: 0
+filmDamageIntensity: 0
 filmHairAmount: 8
 filmScratchAmount: 0
 filmDustAmount: 0
 filmDustSize: 24
 filmGateWeave: 0
 filmGateMask: rounded
+bloomTint: [0, 0, 0]
 bloomScatter: 1e-45
 blurEnabled: true
-blurRadius: 0
 halationThreshold: 1e-45
 halationRadius: 1
 halationTint: [0, 0, 0]
-dynamicResolutionMinScale: 0.5
-paletteEnabled: true
+msaaSamples: 4
+palette: fonts/Main.ttf
 paletteDistance: rgb
+glitchRgbSplit: 8
 glitchTears: 6
 glitchTearShift: 0
-glitchInterlace: 0
 glitchBurstLength: 0.05
-glitchFps: 1
+depthOfFieldFocusDistance: 0.1
+depthOfFieldFocusRange: 1000
+depthOfFieldFalloff: 0.01
+depthOfFieldNearBlur: false

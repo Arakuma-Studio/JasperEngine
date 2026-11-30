@@ -1202,6 +1202,7 @@ void RenderSystem::destroy(){
     releaseLightingFeatures(true);
     destroyCavity();
     destroyBackground();
+    destroyDofComposite();
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
     destroySSAO();
@@ -1221,6 +1222,7 @@ void RenderSystem::destroy(){
     rv().bloomTargets.destroy();
     rv().blurTargets.destroy();
     rv().halationTargets.destroy();
+    rv().dofTargets.destroy();
     rv().msaaFramebuffer.destroy();
     rv().msaaWidth = 0;
     rv().msaaHeight = 0;
@@ -5280,6 +5282,9 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
     if (settings.sharpenEnabled && settings.sharpenIntensity > 0.0f && !vhs) features |= UBER_SHARPEN;
     if (QualityResolver::bloom(settings.bloomEnabled) && settings.bloomIntensity > 0.0f) features |= UBER_BLOOM;
     if (settings.blurEnabled) features |= UBER_BLUR;
+    // depth of field (docs/specs/depth-of-field.md): its chain and composite need the scene
+    // offscreen, which the uber pass gives (no bit of its own: the uber variants stay as they are)
+    tiers.depthOfField = settings.depthOfFieldEnabled;
     if (settings.halationEnabled && settings.halationIntensity > 0.0f){
         features |= UBER_HALATION;
         tiers.halationChain = !(features & UBER_BLOOM);
@@ -5309,7 +5314,7 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
     // resolution keeps it on at any scale, so a scale reaching 1 never changes the tiers, the
     // in-shader colour's variant or the objects (fixed resolution turns it off)
     tiers.dynamicResolution = settings.dynamicResolutionEnabled;
-    tiers.uber = features != 0 || tiers.renderScale < 1.0f || tiers.dynamicResolution;
+    tiers.uber = features != 0 || tiers.renderScale < 1.0f || tiers.dynamicResolution || tiers.depthOfField;
     if (tiers.uber){
         // the grade, vignette and dither move to the uber pass (after the bloom composite and
         // the chromatic aberration, so they are graded once); exposure and the curve stay in
@@ -5395,8 +5400,10 @@ void RenderSystem::applyPostProcessing(){
     // chain's programs (their targets go in renderCameraPass)
     if (!tiers.uber && uberLoaded)
         destroyUber();
-    if (!(tiers.uberFeatures & (UBER_BLOOM | UBER_BLUR | UBER_HALATION)))
+    if (!(tiers.uberFeatures & (UBER_BLOOM | UBER_BLUR | UBER_HALATION)) && !tiers.depthOfField)
         destroyBloomPrograms();
+    if (!tiers.depthOfField)
+        destroyDofComposite();
     // no Palette Quantize: no table, no bake
     if (!(tiers.uberFeatures & UBER_PALETTE) && paletteQuantizer)
         paletteQuantizer.reset();
@@ -5809,6 +5816,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
             uberRender.addTexture(uberSlotHalation, ShaderStageType::FRAGMENT, uberHalationTexture ? uberHalationTexture : &emptyBlack);
         if (uberSlotHalationWide.first != -1)
             uberRender.addTexture(uberSlotHalationWide, ShaderStageType::FRAGMENT, uberHalationWideTexture ? uberHalationWideTexture : &emptyBlack);
+
         // Palette Quantize: its table once baked (the previous one meanwhile; none: the pass leaves
         // the colour as it is, w 0)
         fs_uber.palette = Vector4(32.0f, 0.0f, 0.0f, 0.0f);
@@ -5902,15 +5910,23 @@ void RenderSystem::PostChainTargets::destroy(){
     upLevels = true;
 }
 
+namespace {
+    // ShaderType::BLOOM bits of each RenderSystem::BloomProgramKind: 'Pre' prefilter, 'Thr'
+    // threshold, 'Ups' upsample, 'Mix' level mix, 'Coc' depth of field's weights
+    const uint32_t BLOOM_PROGRAM_PROPERTIES[] = {
+        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2), (1u << 0) | (1u << 4)
+    };
+    // 'Coc' without 'Pre': depth of field's composite (RenderSystem::renderDofComposite)
+    const uint32_t BLOOM_DOF_COMPOSITE_PROPERTIES = (1u << 4);
+}
+
 bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
     BloomProgram& program = bloomPrograms[kind];
     if (program.loaded)
         return true;
 
-    // ShaderType::BLOOM bits: 'Pre' prefilter, 'Thr' threshold, 'Ups' upsample, 'Mix' level mix
-    static const uint32_t properties[BLOOM_PROGRAMS] = {
-        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2)
-    };
+    static_assert(sizeof(BLOOM_PROGRAM_PROPERTIES) / sizeof(BLOOM_PROGRAM_PROPERTIES[0]) == BLOOM_PROGRAMS, "a bits entry per kind");
+    const uint32_t* properties = BLOOM_PROGRAM_PROPERTIES;
     // the variant may still be building (async in the editor, at runtime without precompiled ones)
     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLOOM, properties[kind]);
     if (!shader || !shader->isCreated())
@@ -5924,6 +5940,8 @@ bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
     program.slotFSParams = shaderData.getUniformBlockIndexByName("u_fs_bloomParams");
     program.slotSource = shaderData.getTextureIndexByName("u_sourceTexture");
     program.slotLevel = shaderData.getTextureIndexByName("u_levelTexture");
+    program.slotDepth = shaderData.getTextureIndexByName("u_depthTexture");
+    program.slotDofParams = shaderData.getUniformBlockIndexByName("u_fs_dofParams");
     // SRGB8A8 targets without depth, written whole
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     program.render.setImmediatePipelines(true);
@@ -5937,9 +5955,7 @@ bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
 }
 
 void RenderSystem::destroyBloomPrograms(){
-    static const uint32_t properties[BLOOM_PROGRAMS] = {
-        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2)
-    };
+    const uint32_t* properties = BLOOM_PROGRAM_PROPERTIES;
     for (int kind = 0; kind < BLOOM_PROGRAMS; kind++){
         BloomProgram& program = bloomPrograms[kind];
         if (program.loaded)
@@ -6047,6 +6063,12 @@ void RenderSystem::renderBloomPass(BloomProgramKind kind, const char* label, Tex
             program.render.addTexture(program.slotSource, ShaderStageType::FRAGMENT, source);
         if (program.slotLevel.first != -1)
             program.render.addTexture(program.slotLevel, ShaderStageType::FRAGMENT, level ? level : &emptyBlack);
+        // depth of field's prefilter: the scene depth and the focus (no depth: white, the far
+        // plane, under a focus of no blur)
+        if (program.slotDepth.first != -1)
+            program.render.addTexture(program.slotDepth, ShaderStageType::FRAGMENT, dofDepth ? dofDepth : &emptyWhite);
+        if (program.slotDofParams != -1)
+            program.render.applyUniformBlock(program.slotDofParams, sizeof(fs_dof_t), &fs_dof);
         vs_bloom.offset = offset;
         program.render.applyUniformBlock(program.slotVSParams, sizeof(vs_bloom_t), &vs_bloom);
         if (program.slotFSParams != -1)
@@ -6101,32 +6123,121 @@ int RenderSystem::getBlurLevels(float radius){
 }
 
 TextureRender* RenderSystem::renderBlurChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
-    if (!loadBloomProgram(BLOOM_PREFILTER_PLAIN) || !loadBloomProgram(BLOOM_DOWN) || !loadBloomProgram(BLOOM_UP))
+    JE_GPU_ALLOC_SCOPE(PostFX, "Blur");
+    static const char* const labels[3] = {"blur prefilter", "blur down", "blur up"};
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().blurRadius, rv().blurTargets,
+                            BLOOM_PREFILTER_PLAIN, labels);
+}
+
+TextureRender* RenderSystem::renderDofChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
+    JE_GPU_ALLOC_SCOPE(PostFX, "Depth of field");
+    static const char* const labels[3] = {"depth of field prefilter", "depth of field down", "depth of field up"};
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().depthOfFieldRadius,
+                            rv().dofTargets, BLOOM_PREFILTER_COC, labels);
+}
+
+TextureRender* RenderSystem::renderBlurLevels(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource,
+                                              float radius, PostChainTargets& targets, BloomProgramKind prefilter, const char* const labels[3]){
+    if (!loadBloomProgram(prefilter) || !loadBloomProgram(BLOOM_DOWN) || !loadBloomProgram(BLOOM_UP))
         return nullptr;
     // the radius: as many dual-filter levels (each doubles the reach), the taps spread by the
     // fraction left (0: the quarter-resolution box alone)
-    const float radius = std::min(std::max(scene->getPostProcessing().blurRadius, 0.0f), 4.0f);
+    radius = std::min(std::max(radius, 0.0f), 4.0f);
     const int levels = getBlurLevels(radius);
     const float spread = levels > 0 ? radius / (float)levels : 1.0f;
-    PostChainTargets& targets = rv().blurTargets;
-    JE_GPU_ALLOC_SCOPE(PostFX, "Blur");
     if (!ensurePostChainTargets(targets, sourceWidth, sourceHeight, levels))
         return nullptr;
 
-    renderBloomPass(BLOOM_PREFILTER_PLAIN, "blur prefilter", source, sourceWidth, sourceHeight, nullptr, targets.down[0],
+    // (the labels are kept by the passes: literals)
+    renderBloomPass(prefilter, labels[0], source, sourceWidth, sourceHeight, nullptr, targets.down[0],
                     Vector4(1.0f / (float)sourceWidth, 1.0f / (float)sourceHeight, 0.0f, 0.0f), nearestSource ? linearSampler() : nullptr);
     for (int level = 0; level < levels; level++){
         Framebuffer& from = targets.down[level];
-        renderBloomPass(BLOOM_DOWN, "blur down", &from.getRender().getColorTexture(), from.getWidth(), from.getHeight(), nullptr,
+        renderBloomPass(BLOOM_DOWN, labels[1], &from.getRender().getColorTexture(), from.getWidth(), from.getHeight(), nullptr,
                         targets.down[level + 1], Vector4(spread / (float)from.getWidth(), spread / (float)from.getHeight(), 0.0f, 0.0f));
     }
     Framebuffer* from = &targets.down[levels];
     for (int level = levels - 1; level >= 0; level--){
-        renderBloomPass(BLOOM_UP, "blur up", &from->getRender().getColorTexture(), from->getWidth(), from->getHeight(), nullptr,
+        renderBloomPass(BLOOM_UP, labels[2], &from->getRender().getColorTexture(), from->getWidth(), from->getHeight(), nullptr,
                         targets.up[level], Vector4(0.5f * spread / (float)from->getWidth(), 0.5f * spread / (float)from->getHeight(), 0.0f, 0.0f));
         from = &targets.up[level];
     }
     return &from->getRender().getColorTexture();
+}
+
+bool RenderSystem::renderDofComposite(TextureRender* blurred, FramebufferRender* target){
+    if (!dofCompositeLoaded){
+        // asked again each frame until created (the runtime compiler builds it in the background)
+        std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLOOM, BLOOM_DOF_COMPOSITE_PROPERTIES);
+        if (!shader || !shader->isCreated())
+            return false;
+        dofCompositeShader = shader;
+        ShaderData& data = shader->shaderData;
+        dofCompositeRender.beginLoad(PrimitiveType::TRIANGLES);
+        dofCompositeRender.setShader(shader.get());
+        dofCompositeSlotVS = data.getUniformBlockIndexByName("u_vs_bloomParams");
+        dofCompositeSlotFS = data.getUniformBlockIndexByName("u_fs_dofParams");
+        dofCompositeSlotSource = data.getTextureIndexByName("u_sourceTexture");
+        dofCompositeSlotDepth = data.getTextureIndexByName("u_depthTexture");
+        // a pass of the frame, created at once (spec S32 §6.4)
+        dofCompositeRender.setImmediatePipelines(true);
+        dofCompositeLoaded = dofCompositeSlotFS != -1 && dofCompositeRender.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE);
+        if (!dofCompositeLoaded){
+            destroyDofComposite();
+            return false;
+        }
+    }
+    // over the scene as it is (LOAD); the scene targets are RGBA8 with depth-stencil (PIP_RTT's)
+    dofPassRender.setLoadActionLoad();
+    dofPassRender.setLabel("depth of field composite");
+    dofPassRender.startRenderPass(target);
+    PipelineState state;
+    state.target = targetFormatFor(PIP_RTT);
+    state.blend = BlendMode::ALPHA;
+    state.writeMask = ColorWriteMask::RGB;
+    state.depthCompare = CompareFunc::ALWAYS;
+    state.depthWrite = false;
+    bool drawn = false;
+    if (dofCompositeRender.beginDraw(state)){
+        dofCompositeRender.addTexture(dofCompositeSlotSource, ShaderStageType::FRAGMENT, blurred);
+        if (dofCompositeSlotDepth.first != -1)
+            dofCompositeRender.addTexture(dofCompositeSlotDepth, ShaderStageType::FRAGMENT, dofDepth ? dofDepth : &emptyWhite);
+        vs_bloom.offset = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (dofCompositeSlotVS != -1)
+            dofCompositeRender.applyUniformBlock(dofCompositeSlotVS, sizeof(vs_bloom_t), &vs_bloom);
+        dofCompositeRender.applyUniformBlock(dofCompositeSlotFS, sizeof(fs_dof_t), &fs_dof);
+        dofCompositeRender.draw(0, 3, 1);
+        drawn = true;
+    }
+    dofPassRender.endRenderPass();
+    return drawn;
+}
+
+void RenderSystem::destroyDofComposite(){
+    if (dofCompositeLoaded)
+        dofCompositeRender.destroy();
+    dofCompositeLoaded = false;
+    if (dofCompositeShader){
+        dofCompositeShader.reset();
+        ShaderPool::remove(ShaderType::BLOOM, BLOOM_DOF_COMPOSITE_PROPERTIES);
+    }
+    dofCompositeSlotVS = dofCompositeSlotFS = -1;
+    dofCompositeSlotSource = dofCompositeSlotDepth = std::pair<int, int>(-1, -1);
+}
+
+void RenderSystem::fillDepthOfField(const CameraComponent& camera, TextureRender* depth){
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    dofDepth = depth;
+    // the view z of an NDC depth zn is (a zn + b) / (c zn + d): the inverse projection's z and
+    // w rows at the view's centre, linear in zn (perspective and orthographic alike)
+    const Matrix4 inverse = camera.projectionMatrix.inverse();
+    const Vector4 at0 = inverse * Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+    const Vector4 at1 = inverse * Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    fs_dof.depthZ = Vector4(at1.z - at0.z, at0.z, at1.w - at0.w, at0.w);
+    // no depth: a falloff of nothing, no blur anywhere
+    const float falloff = std::max(settings.depthOfFieldFalloff, 0.01f);
+    fs_dof.focus = Vector4(std::max(settings.depthOfFieldFocusDistance, 0.0f), 0.5f * std::max(settings.depthOfFieldFocusRange, 0.0f),
+                           depth ? 1.0f / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
 }
 
 bool RenderSystem::renderHalationChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
@@ -12735,10 +12846,11 @@ void RenderSystem::updateSceneInputPrograms(){
     // and destroying readers (an effect, a pickup) reloads every mesh once, not at each
     static const uint32_t HOLD_UPDATES = 600;
 
-    // a scene reading the scene depth (phase 3), or a post pass sampling the depth, gives every
-    // mesh a depth program for the depth pre-pass (a mesh without one is left out of it)
+    // a scene reading the scene depth (phase 3), a post pass sampling the depth, or depth of
+    // field gives every mesh a depth program for the depth pre-pass (a mesh without one is left
+    // out of it)
     const bool depthReaders = (sceneInputUsage & ShaderRequire_SceneDepth) != 0 ||
-        (postProcessLoaded && postProcessNeedsDepth && !scene->getPostProcessPasses().empty());
+        (postProcessLoaded && postProcessNeedsDepth && !scene->getPostProcessPasses().empty()) || postTiers.depthOfField;
     bool depthPrograms = sceneDepthPrograms;
     if (depthReaders){
         depthPrograms = true;
@@ -20492,6 +20604,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             rv().bloomTargets.destroy();
         if (!(postTiers.uberFeatures & UBER_BLUR) && rv().blurTargets.isCreated())
             rv().blurTargets.destroy();
+        if (!postTiers.depthOfField && rv().dofTargets.isCreated())
+            rv().dofTargets.destroy();
         // halation's own chain only without bloom (with it, it reads bloom's levels)
         if (!postTiers.halationChain && rv().halationTargets.isCreated())
             rv().halationTargets.destroy();
@@ -20770,6 +20884,27 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
         if (contactDepth)
             passContactMask = renderContactShadows(camera, contactDepth, depthWidth, depthHeight);
+    }
+
+    // Depth of field (docs/specs/depth-of-field.md): the packed depth of this pass, an effect's
+    // above (the G-buffer's where it draws every visible opaque mesh as the colour pass does),
+    // else a depth pre-pass of its own the scene inputs then share. A camera without depth test
+    // has none: no blur
+    TextureRender* passDofDepth = nullptr;
+    if (useUber && postTiers.depthOfField && isMainCamera && camera.depthTest){
+        passDofDepth = sharedSceneDepth;
+        if (!passDofDepth && gbufferDepth && (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, 0)))
+            passDofDepth = gbufferDepth;
+        if (!passDofDepth){
+            const unsigned int depthWidth = (unsigned int)sceneInputViewport.getWidth();
+            const unsigned int depthHeight = (unsigned int)sceneInputViewport.getHeight();
+            if (SceneInputTarget* depthTarget = ensureSceneInputTarget(false, depthWidth, depthHeight, passPrepassNormals)){
+                renderOpaqueDepth(camera, depthTarget->framebuffer, depthWidth, depthHeight, 0, &rv().lodView,
+                                  perCameraMVP ? &cameraTransform : nullptr);
+                passDofDepth = &depthTarget->framebuffer.getRender().getColorTexture();
+                sharedSceneDepth = passDofDepth;
+            }
+        }
     }
 
     // Cavity's depth and normals: the G-buffer's (the colour pass's size, ssrWidth), or those of
@@ -21856,6 +21991,22 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         renderSSR(camera, ssrDestination);
     }
 
+    // Depth of field over the finished scene (docs/specs/depth-of-field.md): its chain from the
+    // scene target, then its composite back into it, before the custom passes and the uber pass
+    // read it (the chain reads the target before the composite draws into it)
+    if (passDofDepth){
+        FramebufferRender* sceneTarget = usePostProcess ? &rv().postProcessFramebuffer[0].getRender() : uberSource;
+        if (sceneTarget){
+            TextureRender* sceneTexture = &sceneTarget->getColorTexture();
+            const bool nearestScene = !usePostProcess && useFixedRes && rv().fixedResFramebuffer.getMinFilter() == TextureFilter::NEAREST;
+            fillDepthOfField(camera, passDofDepth);
+            if (TextureRender* blurred = renderDofChain(sceneTexture, (unsigned int)sceneTexture->getWidth(),
+                                                        (unsigned int)sceneTexture->getHeight(), nearestScene))
+                renderDofComposite(blurred, sceneTarget);
+        }
+        dofDepth = nullptr;
+    }
+
     // buffer 0 now holds the scene color (or the SSR composite)
     TextureRender* chainResult = nullptr;
     if (usePostProcess){
@@ -22616,6 +22767,7 @@ void RenderSystem::destroyRenderView(RenderView& view){
     view.bloomTargets.destroy();
     view.blurTargets.destroy();
     view.halationTargets.destroy();
+    view.dofTargets.destroy();
     view.msaaFramebuffer.destroy();
     view.msaaWidth = 0;
     view.msaaHeight = 0;

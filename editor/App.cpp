@@ -6448,7 +6448,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      Color view (MESH 'Vcv' 'Vcs' 'Vk1' 'Vk2' 56-59) and the Lit's Vertex Color section (LIT_VC_*).
     // v75: S101 Vapor's particle height fog (after V1's v74; docs/specs/S101-vapor.md R16): the fogged particle
     //      variants (PARTICLES 'Fog') carry the height fog (HAS_HEIGHT_FOG, u_fs_heightFog) as the mesh's do.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v75";
+    // v76: depth of field (docs/specs/depth-of-field.md): the bloom chain's four-channel down and up passes
+    //      (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v76";
 }
 
 void editor::App::pushTabNotificationStyle(){

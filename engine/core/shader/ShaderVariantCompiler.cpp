@@ -598,6 +598,7 @@ void addBloomPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, co
     if (prop & shaderPropertyBit(1))  defs.push_back({"BLOOM_THRESHOLD", "1"});          // 'Thr'
     if (prop & shaderPropertyBit(2))  defs.push_back({"BLOOM_UPSAMPLE", "1"});           // 'Ups'
     if (prop & shaderPropertyBit(3))  defs.push_back({"BLOOM_MIX", "1"});                // 'Mix'
+    if (prop & shaderPropertyBit(4))  defs.push_back({"BLOOM_COC", "1"});                // 'Coc'
 }
 
 // FluidSimulator's programs: the solver (none), the look passes, the solver without linear filtering

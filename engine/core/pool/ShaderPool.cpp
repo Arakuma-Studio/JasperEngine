@@ -846,7 +846,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::COMPOSITE: return 0;
         case ShaderType::SHADOW2D: return 0;
         case ShaderType::BLIT:   return 21;  // RenderSystem::UBER_FEATURE_COUNT (PostProcessingTiers.S13Bits checks it)
-        case ShaderType::BLOOM:  return 4;
+        case ShaderType::BLOOM:  return 5;  // 'Pre', 'Thr', 'Ups', 'Mix', 'Coc'
         case ShaderType::HTMLUI: return 1;
         case ShaderType::HTMLUI_GRADIENT: return 0;
         case ShaderType::HTMLUI_POST: return 8;
@@ -1190,6 +1190,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 1: return shortName ? "Thr" : "Threshold";
             case 2: return shortName ? "Ups" : "Upsample";
             case 3: return shortName ? "Mix" : "Mix Level";
+            // depth of field (BLOOM_COC): with 'Pre' its prefilter (each tap weighted by its blur), alone its composite
+            case 4: return shortName ? "Coc" : "Circle of Confusion";
         }
     } else if (shaderType == ShaderType::FLUID) {
         // FluidSimulator's programs (fluid.frag): 0 is the solver
