@@ -1204,6 +1204,17 @@ namespace jasperengine::editor::lightbake {
                 if (bounce) assign(input.settings.bounceChannels, true, result.findings.bounceChannelOverflows);
                 assignDepthTiles(atlasSize);
             }
+            // no receiver: no page holds a mask or a bounce, so no light takes a channel; each keeps its
+            // depth tile, which moving objects take its shadow from (R14, R38), and stays BAKED
+            if (pageCount == 0){
+                for (RunLight& light : lights){
+                    light.channel = -1;
+                    light.bounceChannel = -1;
+                    light.overflowed = false;
+                }
+                result.findings.channelOverflows.clear();
+                result.findings.bounceChannelOverflows.clear();
+            }
             if (bounce){
                 bool any = false;
                 for (const RunLight& light : lights) any = any || (light.trace && light.bounceChannel >= 0);
