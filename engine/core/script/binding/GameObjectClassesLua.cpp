@@ -619,13 +619,14 @@ static GameObject& requireTransform(GameObject* self){
 // The numeric getters (getPositionXYZ, Rigidbody2D:getLinearVelocityXY...): every read of a
 // Vector property makes a userdata, these push plain numbers, so per-frame code that reads
 // poses leaves no garbage (#415, #436). lua_CFunctions: LuaBridge returns a std::tuple as a table.
+// getSelf: the bad-self error of any member call, and a destroyed or deleted handle refused
+// before it is read (LuaBridge PATCHES.md 9)
 template<typename T>
-static T* luaNumericSelf(lua_State* L, const char* className){
-    auto self = luabridge::get<T*>(L, 1);
-    if (!self || !*self){
-        luaL_error(L, "%s: call it with ':' on a %s", className, className);
+static T* luaNumericSelf(lua_State* L){
+    if (!lua_isuserdata(L, 1)){
+        luaL_error(L, "call it with ':' on its object");
     }
-    return *self;
+    return luabridge::detail::Userdata::getSelf<T>(L, false);
 }
 
 static int luaPushXYZ(lua_State* L, const Vector3& value){
@@ -644,7 +645,7 @@ static int luaPushXYZ(lua_State* L, const Vector3& value){
 // x, y, z of the Transform; nothing (nil) without one, as the position property
 template<Vector3 (GameObject::*getter)() const>
 static int luaGameObjectXYZ(lua_State* L){
-    GameObject* self = luaNumericSelf<GameObject>(L, "GameObject");
+    GameObject* self = luaNumericSelf<GameObject>(L);
     if (!luaTransform(self)){
         return 0;
     }
@@ -5582,7 +5583,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<size_t>(&Rigidbody2D::isColliderSensorEvents))
         .addProperty("position", &Rigidbody2D::getPosition, (void(Rigidbody2D::*)(Vector2))&Rigidbody2D::setPosition)
         .addFunction("getPositionXY", +[](lua_State* L) -> int {
-            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L, "Rigidbody2D")->getPosition());
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getPosition());
         })
         .addProperty("angle", &Rigidbody2D::getAngle, (void(Rigidbody2D::*)(float))&Rigidbody2D::setAngle)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
@@ -5604,7 +5605,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addProperty("linearVelocity", &Rigidbody2D::getLinearVelocity, &Rigidbody2D::setLinearVelocity)
         .addFunction("getLinearVelocityXY", +[](lua_State* L) -> int {
-            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L, "Rigidbody2D")->getLinearVelocity());
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getLinearVelocity());
         })
         // sets linearVelocity from numbers
         .addFunction("setLinearVelocityXY", +[](Rigidbody2D* self, float x, float y) {
@@ -6021,7 +6022,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("waterAngularDrag", &Rigidbody::getWaterAngularDrag, &Rigidbody::setWaterAngularDrag)
         .addProperty("position", &Rigidbody::getPosition, (void(Rigidbody::*)(Vector3))&Rigidbody::setPosition)
         .addFunction("getPositionXYZ", +[](lua_State* L) -> int {
-            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L, "Rigidbody")->getPosition());
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getPosition());
         })
         .addProperty("rotation", &Rigidbody::getRotation, (void(Rigidbody::*)(Quaternion))&Rigidbody::setRotation)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
@@ -6043,7 +6044,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addProperty("linearVelocity", &Rigidbody::getLinearVelocity, &Rigidbody::setLinearVelocity)
         .addFunction("getLinearVelocityXYZ", +[](lua_State* L) -> int {
-            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L, "Rigidbody")->getLinearVelocity());
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getLinearVelocity());
         })
         // sets linearVelocity from numbers
         .addFunction("setLinearVelocityXYZ", +[](Rigidbody* self, float x, float y, float z) {
