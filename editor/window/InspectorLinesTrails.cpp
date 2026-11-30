@@ -21,6 +21,7 @@
 #include "component/LineRendererComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "pixelart/PixelArtAssign.h"
 #include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
 #include "util/FileDialogs.h"
@@ -150,6 +151,7 @@ void editor::InspectorWindow::drawLineTextureRow(ComponentType cpType, SceneProj
     auto setTexture = [&](const std::string& path){
         ShaderTextures changed = textures;
         if (ShaderLibraryValues::setTexture(changed, LINE_BASE_TEXTURE_UNIFORM, path)){
+            editor::pixelart::applyAssignmentFilters(*project, changed, LINE_BASE_TEXTURE_UNIFORM);
             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                 new PropertyCmd<ShaderTextures>(project, sceneId, entity, cpType, "shaderTextures", changed));
         }

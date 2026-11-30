@@ -100,6 +100,7 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
         dampTargets.clear();
         dampTimes.clear();
         consumedTriggers.clear();
+        triggerAges.clear();
         layers.clear();
         clips.clear();
         controllerClipCount = 0;
@@ -113,6 +114,8 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
     dampTargets.assign(controller->parameters.size(), 0.0f);
     dampTimes.assign(controller->parameters.size(), 0.0f);
     consumedTriggers.assign(controller->parameters.size(), 0);
+    std::vector<float> oldTriggerAges = std::move(triggerAges);
+    triggerAges.assign(controller->parameters.size(), 0.0f);
     for (size_t i = 0; i < controller->parameters.size(); i++){
         const ParameterDef& p = controller->parameters[i];
         parameters[i] = p.type == AnimatorParameterType::Trigger ? 0.0f : p.defaultValue;
@@ -120,6 +123,7 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
             const int old = previous->findParameter(p.name);
             if (old >= 0 && (size_t)old < oldParameters.size() && previous->parameters[(size_t)old].type == p.type){
                 parameters[i] = oldParameters[(size_t)old];
+                if ((size_t)old < oldTriggerAges.size()) triggerAges[i] = oldTriggerAges[(size_t)old];
             }
         }
     }
@@ -170,7 +174,6 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
                 layers[l].current = oldLayers[l].next;
                 layers[l].current.state = state;
                 layers[l].current.entered = false;
-                layers[l].weight = oldLayers[l].weight;
                 kept = true;
             }
         }
@@ -181,11 +184,30 @@ void anim::AnimatorInstance::setController(const std::shared_ptr<const CompiledC
                 layers[l].current = oldLayers[l].current;
                 layers[l].current.state = state;
                 layers[l].current.entered = false;
-                layers[l].weight = oldLayers[l].weight;
                 kept = true;
             }
         }
-        if (!kept) resetLayer(l);
+        if (kept){
+            // the layer goes on as it was: its weight and a fade in flight too
+            layers[l].weight = oldLayers[l].weight;
+            layers[l].targetWeight = oldLayers[l].targetWeight;
+            layers[l].weightFadeSpeed = oldLayers[l].weightFadeSpeed;
+        }else{
+            layers[l].targetWeight = layers[l].weight;
+            resetLayer(l);
+        }
+    }
+
+    // what a script set before there was a controller (a start() that ran first)
+    if (!previous && !pendingLayerWeights.empty()){
+        std::vector<PendingLayerWeight> pending = std::move(pendingLayerWeights);
+        pendingLayerWeights.clear();
+        for (size_t l = 0; l < pending.size(); l++){
+            if (pending[l].fade < 0.0f) continue;
+            if (l < layers.size()) setLayerWeight((int)l, pending[l].weight, pending[l].fade);
+            else Log::warn("Animator: setLayerWeight(%d) before the controller loaded: %s has %d layer(s)", (int)l,
+                           controllerPath.c_str(), (int)layers.size());
+        }
     }
 }
 
@@ -272,6 +294,19 @@ int anim::AnimatorInstance::resolveBone(const std::string& pathOrSlot) const{
         return humanoid.valid ? humanoid.slotBones[(size_t)slot] : -1;
     }
     return rig.findBone(pathOrSlot);
+}
+
+int anim::AnimatorInstance::resolveBoneOrName(const std::string& bone) const{
+    const int found = resolveBone(bone);
+    if (found >= 0 || bone.empty() || bone.find('/') != std::string::npos) return found;
+    // a bare name ("mixamorig:RightHand"): the one bone of the rig with that name
+    int named = -1;
+    for (size_t i = 0; i < rig.bones.size(); i++){
+        if (rig.bones[i].name != bone) continue;
+        if (named >= 0) return -1;
+        named = (int)i;
+    }
+    return named;
 }
 
 bool anim::AnimatorInstance::humanoidSource(const AnimatorClipSlot& slot, const AnimatorComponent& component,
@@ -552,6 +587,7 @@ bool anim::AnimatorInstance::setFloat(const std::string& name, float value){
     parameters[(size_t)index] = value;
     velocities[(size_t)index] = 0.0f;
     dampTimes[(size_t)index] = 0.0f;
+    triggerAges[(size_t)index] = 0.0f;
     return true;
 }
 
@@ -590,6 +626,15 @@ bool anim::AnimatorInstance::setBool(const std::string& name, bool value){
 
 bool anim::AnimatorInstance::setTrigger(const std::string& name){
     return setFloat(name, 1.0f);
+}
+
+bool anim::AnimatorInstance::setTrigger(const std::string& name, float maxAge){
+    if (!setFloat(name, 1.0f)) return false;
+    const size_t index = (size_t)findParameter(name);
+    if (controller->parameters[index].type == AnimatorParameterType::Trigger && maxAge > 0.0f && std::isfinite(maxAge)){
+        triggerAges[index] = maxAge;
+    }
+    return true;
 }
 
 bool anim::AnimatorInstance::resetTrigger(const std::string& name){
@@ -654,21 +699,31 @@ bool anim::AnimatorInstance::crossFade(const std::string& stateName, float durat
     return true;
 }
 
-void anim::AnimatorInstance::setLayerWeight(int layer, float weight){
-    setLayerWeight(layer, weight, 0.0f);
+bool anim::AnimatorInstance::setLayerWeight(int layer, float weight){
+    return setLayerWeight(layer, weight, 0.0f);
 }
 
-void anim::AnimatorInstance::setLayerWeight(int layer, float weight, float fade){
-    if (layer < 0 || (size_t)layer >= layers.size() || !std::isfinite(weight)) return;
+bool anim::AnimatorInstance::setLayerWeight(int layer, float weight, float fade){
+    if (layer < 0 || !std::isfinite(weight)) return false;
+    if (!controller){
+        // no layers yet: the controller applies it when it loads (a script's start() before it)
+        if ((size_t)layer >= 1024) return false;
+        if ((size_t)layer >= pendingLayerWeights.size()) pendingLayerWeights.resize((size_t)layer + 1);
+        pendingLayerWeights[(size_t)layer].weight = weight;
+        pendingLayerWeights[(size_t)layer].fade = std::isfinite(fade) ? std::max(fade, 0.0f) : 0.0f;
+        return true;
+    }
+    if ((size_t)layer >= layers.size()) return false;
     AnimatorLayerRun& run = layers[(size_t)layer];
     run.targetWeight = layer == 0 ? 1.0f : std::min(std::max(weight, 0.0f), 1.0f);
     if (!(fade > 0.0f) || !std::isfinite(fade) || layer == 0){
         run.weight = run.targetWeight;
         run.weightFadeSpeed = 0.0f;
-        return;
+        return true;
     }
     // linear over `fade` seconds of the Animator's time (upstream's layer fades)
     run.weightFadeSpeed = std::fabs(run.targetWeight - run.weight) / fade;
+    return true;
 }
 
 void anim::AnimatorInstance::restart(){
@@ -1867,11 +1922,19 @@ void anim::AnimatorInstance::update(const AnimatorComponent& component, const An
         }
         advanceLayer(l, dt);
     }
-    // the triggers this update's transitions consumed
+    // the triggers this update's transitions consumed, and the ones whose max age ran out
+    // untaken (set with an age, they could fire in the update that set them)
     for (size_t i = 0; i < consumedTriggers.size() && i < parameters.size(); i++){
         if (consumedTriggers[i]){
             parameters[i] = 0.0f;
             consumedTriggers[i] = 0;
+            triggerAges[i] = 0.0f;
+        }else if (triggerAges[i] > 0.0f){
+            triggerAges[i] -= std::fabs(dt);
+            if (triggerAges[i] <= 0.0f){
+                parameters[i] = 0.0f;
+                triggerAges[i] = 0.0f;
+            }
         }
     }
     advanceMontages(dt, component);
@@ -2112,6 +2175,8 @@ size_t anim::AnimatorInstance::runtimeStateBytes() const{
     size_t bytes = sizeof(*this) - sizeof(rig) - sizeof(humanoid) - 7 * sizeof(Pose);
     bytes += parameters.capacity() * sizeof(float) + velocities.capacity() * sizeof(float);
     bytes += dampTargets.capacity() * sizeof(float) + dampTimes.capacity() * sizeof(float);
+    bytes += triggerAges.capacity() * sizeof(float);
+    bytes += pendingLayerWeights.capacity() * sizeof(PendingLayerWeight);
     bytes += layers.capacity() * sizeof(AnimatorLayerRun);
     bytes += montages.capacity() * sizeof(AnimatorMontageRun);
     for (const AnimatorMontageRun& run : montages){

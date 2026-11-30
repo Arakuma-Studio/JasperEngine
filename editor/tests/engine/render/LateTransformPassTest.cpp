@@ -243,6 +243,49 @@ TEST_F(LateTransformPassTest, SkinJointMovedInPostUpdatePosesThisFrame) {
     }
 }
 
+// an Animator's skin (its matrices written from its pose) whose joints it also writes: a joint
+// moved in onPostUpdate, after the Animator, poses the skin that frame (a bone a clip keys can be
+// overridden there, #323); one it does not write keeps the Animator's matrices
+TEST_F(LateTransformPassTest, AnimatorSkinJointMovedInPostUpdatePosesThisFrame) {
+    build("none");
+    const Entity joint = entity(scene, "Joint");
+    // two skins of the joint, both with the Animator's matrix (x -7); one Animator writes the
+    // joint's Transform, the other does not (Write Bones Exposed without it)
+    auto skin = [&](const std::string& name, bool writesJoints) {
+        const Entity skinned = entity(scene, name);
+        MeshComponent mesh;
+        mesh.loadCalled = true;
+        mesh.bonesMatrix.resize(1);
+        mesh.bonesMatrix[0] = Matrix4::translateMatrix(Vector3(-7, 0, 0));
+        scene->addComponent<MeshComponent>(skinned, mesh);
+        ModelComponent model;
+        model.needUpdateModel = false;
+        ModelSkinBinding binding;
+        binding.mesh = skinned;
+        binding.joints = {joint};
+        binding.inverseBindMatrices = {Matrix4()};
+        binding.animatorDriven = true;
+        binding.animatorWritesJoints = writesJoints;
+        model.skinBindings.push_back(binding);
+        scene->addComponent<ModelComponent>(skinned, model);
+        return skinned;
+    };
+    const Entity written = skin("Written", true);
+    const Entity unwritten = skin("Unwritten", false);
+    lua("JOINT = " + std::to_string(joint));
+
+    for (int f = 1; f <= 2; f++) {
+        frame();
+        SCOPED_TRACE("frame " + std::to_string(f));
+        const MeshComponent& posed = scene->getComponent<MeshComponent>(written);
+        ASSERT_TRUE(posed.bonesMatrix.validIndex(0));
+        EXPECT_NEAR(matrixOrigin(posed.bonesMatrix[0]).x, (float)f, 1e-4f);
+        const MeshComponent& kept = scene->getComponent<MeshComponent>(unwritten);
+        ASSERT_TRUE(kept.bonesMatrix.validIndex(0));
+        EXPECT_NEAR(matrixOrigin(kept.bonesMatrix[0]).x, -7.0f, 1e-4f) << "the Animator's matrix";
+    }
+}
+
 // nothing moved after the update: the pass does nothing (one compare)
 TEST_F(LateTransformPassTest, NothingMovedLateIsAPassThrough) {
     build("none");

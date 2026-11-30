@@ -44,8 +44,9 @@ written. `dismiss_crash_notice {id?}` is the notice's Dismiss (marks the report 
 
 ## Runaway Lua in Play
 
-A Lua function that does not return in Play stalls the editor. After
-`break_lua_after_s` (default 10, `set_hang_watchdog {break_lua_after_s}`), it raises
+A Lua function that does not return in Play stalls the editor. After it ran
+`break_lua_after_s` (default 10, `set_hang_watchdog {break_lua_after_s}`; its own CPU time, not
+an editor stall around it), it raises
 `script interrupted: <file>:<line> <function> ran for N s without returning (hang watchdog)`:
 a "Script crash" error in the Console (read_console), and Play goes on. Fix the loop.
 

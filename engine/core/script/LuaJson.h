@@ -51,7 +51,8 @@ namespace jasperengine::LuaJson {
     // left as it was either way.
     JASPERENGINE_API bool toJson(lua_State* L, int index, nlohmann::json& out, const EncodeOptions& opts, std::string& error);
     // json -> one Lua value pushed (empty arrays and objects get the Json.array / Json.object
-    // marker, so they encode back the same). Values nested deeper than MaxDepth (only a json
+    // marker, so they encode back the same; an empty array's marker holds only while it stays
+    // empty, then its keys decide). Values nested deeper than MaxDepth (only a json
     // built in C++ can have them: parse refuses them) become Json.null.
     JASPERENGINE_API void push(lua_State* L, const nlohmann::json& value, const DecodeOptions& opts = {});
 

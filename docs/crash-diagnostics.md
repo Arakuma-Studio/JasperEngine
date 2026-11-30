@@ -111,6 +111,9 @@ every 5 s while the stall lasts, and prints one "recovered after X s" line when 
 - **Runaway Lua (editor Play only).** Past Interrupt Runaway Lua In Play After, the watchdog
   makes the function raise `script interrupted: player.lua:12 update ran for 10.0 s without
   returning (hang watchdog)`: a script crash in the Console, and Play goes on. Games never do this.
+  The limit counts the Lua call's own time (from the first poll that saw it, in the main thread's
+  CPU time where the OS gives it), not the frame's stall: editor work before the call and a host
+  that did not run the editor are not the script's.
 - Games run the watchdog in Development Builds only (Project Settings › Player › Crash Handling).
   Mobile backgrounding pauses it.
 - Environment: `JASPERENGINE_HANG_WATCHDOG=0|1`, `JASPERENGINE_HANG_WATCHDOG_MS`,
