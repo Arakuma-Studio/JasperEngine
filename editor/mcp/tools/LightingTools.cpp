@@ -18,7 +18,6 @@
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/LightPresetCmd.h"
 #include "component/LightComponent.h"
-#include "component/Transform.h"
 #include "command/CommandGroup.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "EditorHost.h"
@@ -192,7 +191,7 @@ void applyLightPresetTool(const CallPtr& call) {
                 call->fail("parent: " + error);
                 return;
             }
-            if (!scene->scene->findComponent<Transform>(parent)) {
+            if (!McpRefs::hasComponent(scene, parent, ComponentType::Transform)) {
                 call->fail("parent \"" + scene->scene->getEntityName(parent) + "\" has no Transform: it cannot hold children.");
                 return;
             }

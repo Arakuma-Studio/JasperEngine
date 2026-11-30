@@ -248,7 +248,9 @@ async def test_cli_bake_wait_job(ed: Editor):
     scene, where the presets' Mixed Lamp shines on the Floor"""
     main = STATE["main"]
     await ed.call("set_properties", scene=main, entity="Floor", values={"mesh": {"contributeBakedLighting": True}})
-    await ed.call("save_scene", scene=main)
+    await ed.call("save_scene", scene=main, path="scenes/Main.scene")
+    await ed.call("edit_build_scenes", action="set_start", scene=main)
+    await ed.call("save_project")
     copy = ed.scratch.root / "cli-copy"
     shutil.copytree(ed.project, copy, ignore=shutil.ignore_patterns("*.lock", "lock", "build"))
     env = {k: v for k, v in os.environ.items() if k not in ("JASPER_MCP_URL", "JASPER_MCP_TOKEN", "DISPLAY")}
@@ -256,7 +258,7 @@ async def test_cli_bake_wait_job(ed: Editor):
 
     def cli() -> subprocess.CompletedProcess:
         return subprocess.run(harness.editor_command() + ["call", "--project", str(copy), "--json", "--wait-job", "bake_lighting",
-                                                          json.dumps({"mode": "full", "quality": "preview"})],
+                                                          json.dumps({"scene": "scenes/Main.scene", "mode": "full", "quality": "preview"})],
                               env=env, cwd=str(ed.scratch.root), capture_output=True, text=True, timeout=600)
 
     with ed.busy():
