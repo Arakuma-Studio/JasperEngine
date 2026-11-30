@@ -4,7 +4,8 @@ writes nothing and predicts exactly what the applied settings cook; set_model_im
 undo step and a cook job (wait false returns a job id); bad settings name the valid keys and write
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
 with the offenders when a budget is exceeded, passes within it, and refuses without a budget; a
-model that requires an extension the engine cannot read reports the loader's error (S53 R5).
+model that requires an extension the engine cannot read reports the loader's error (S53 R5);
+generate_lightmap_uvs (docs/specs/S104-baked-dynamic-lighting.md R77) is one value for every platform.
 
 The project is a copy of tools/fixtures/textures with a generated grid model added (a pure
 function of this file).
@@ -148,6 +149,25 @@ async def test_job_and_refused_while_playing(ed: Editor):
         await ed.call("inspect_models", paths=[GRID])
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_generate_lightmap_uvs(ed: Editor):
+    """S104 R68, R77: generate_lightmap_uvs is a settings key of every platform at once, and cooks."""
+    ed.require_tools(*TOOLS)
+    await add_grid(ed)
+    message = await ed.call("set_model_import_settings", paths=[GRID], platform="mobile",
+                            settings={"generate_lightmap_uvs": True}, expect_error=True)
+    ed.check("every platform" in message, message)
+    ed.check(stored(ed, GRID) is None, "the refused call wrote nothing")
+    applied = await ed.call("set_model_import_settings", paths=[GRID], settings={"generate_lightmap_uvs": True}, timeout=600)
+    ed.check_eq(applied["updated"], [GRID])
+    ed.check_eq(stored(ed, GRID).get("generateLightmapUvs"), True, "the sidecar holds the setting")
+    model = applied["models"][0]
+    ed.check_eq(model["cook"]["status"], "cooked", f"the cook with lightmap UVs: {model['cook']}")
+    report = (await ed.call("inspect_models", paths=[GRID], platform="web"))["models"][0]
+    ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "every platform resolves it")
+    await ed.call("undo", scope="project")
+    ed.check(stored(ed, GRID) is None, "undo removes it")
 
 
 async def test_render_budgets(ed: Editor):

@@ -1135,6 +1135,31 @@ Each milestone is one PR that leaves `main` shippable.
   (R11), so the bake cannot follow the shader's smoothstep between the two.
 - **`bounce_channels` 0 turns bounce off without a finding** (R47): no light raises
   `bounce_channel_overflow` when the scene asked for no bounce channel.
+- **A Discoball Point light changed to a Spot light loses its pattern** (R44). R44 refuses writing
+  `DISCOBALL` on a Spot light but says nothing of a type change. Changing the type of a Point light
+  whose pattern is `DISCOBALL` to Spot sets the pattern to `NONE` in the same undo step, as R10 does
+  for the mode; setting the type and `DISCOBALL` in one call is refused. The Inspector and
+  `set_properties` apply both rules (`editor/lighting/LightModeRules.h`); a scene file is read as it
+  is, and a Mixed Directional or Area light in a file draws as a Realtime one.
+- **`effectValue` is not a reflected field.** It is the frame's multiplier, recomputed every frame and
+  never saved (R5), like `resolvedIntensity`; Lua reads it (R79) and `get_lighting_info` reports it in
+  Play (R75). `set_properties` and `get_entity` do not list it.
+- **The Discoball's cone rows.** R42's "the cone fields" are the Light's `innerConeCos` and
+  `outerConeCos`; on a Point light with `DISCOBALL` they show in the Pattern group (a Spot light shows
+  them as before).
+- **Generate Lightmap UVs has no platform override** (R15, R68): a model sets it, else the one
+  project default (Project Settings > Mesh > Generate Lightmap UVs, `mesh.generate_lightmap_uvs`);
+  a platform block refuses it, as R17 needs the same set in every family. Its meta key is
+  `generateLightmapUvs` (its snake form is `generate_lightmap_uvs`); the C++ field keeps R15's name.
+- **Chart padding of a generated set** (R15): charts are 2/64 of the square apart (xatlas packs at
+  512² with 17 texels of padding), so 2 texels at the smallest square a receiver gets (64², R20)
+  and more at any larger one. A mesh the cook cannot split (vertices shared with another mesh, a
+  painted or non-triangle primitive) keeps the file's second set, with a warning in its record.
+- **A primitive is rebuilt from its geometry when Contribute Baked Lighting changes** (R16): a scene
+  keeps a primitive's buffers, not its shape, so the editor reads the shape back from them
+  (`MeshSystem::rebuildPrimitiveLightmap`); geometry no generator gives (edited by hand) is left as
+  it is, without a set. The capsule's lit build also leaves out the zero-area triangles its index
+  loop adds across each row's seam, which would span its chart.
 - **`mesh_missing_lightmap_uv` and `mesh_uv_overlap` fire only for contributors with Receive Shadows on**
   (R52, `editor/lighting/LightBakeFindings.cpp`): a contributor that only occludes never reads its lightmap
   UV set, so a warning about it would have no fix that changes anything.

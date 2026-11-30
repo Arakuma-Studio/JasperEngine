@@ -2862,6 +2862,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
         }
+        if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))
+                m.generateLightmapUVs = defaults.generateLightmapUVs;
+            ImGui::Checkbox("##MeshGenerateLightmapUvs", &m.generateLightmapUVs);
+            endSettingsRow("Models that do not set their own (Model Importer > Meshes): the cook unwraps each mesh into its "
+                           "second UV set, which baked lighting reads. A model whose material samples the second UV set "
+                           "refuses it.");
+        }
         if (settingsui::beginRow("mesh.fbx_submesh_order")) {
             static const char* const orderLabels[] = {"Material Slots", "Used Materials"};
             int value = (int)m.fbxSubmeshOrder;

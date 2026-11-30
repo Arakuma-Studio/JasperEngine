@@ -4,6 +4,7 @@
 #include "ModelCooker.h"
 
 #include "model/GltfDocument.h"
+#include "model/LightmapUnwrap.h"
 #include "model/ModelSourceDecode.h"
 
 #include "pool/MeshLodPool.h"
@@ -306,7 +307,14 @@ namespace {
         std::string filter = "NONE";
         std::vector<uint8_t> encoded;   // the filter's encoding (the codec's input) when filtered
         bool quantized = false;         // a lossy level changed its values
-        bool newAccessor = false;       // made by the cook (Normals and Tangents Calculate)
+        bool newAccessor = false;       // made by the cook (Normals and Tangents Calculate, Generate Lightmap UVs)
+        bool lightmap = false;          // Generate Lightmap UVs' TEXCOORD_1: 16 bits at every level (S104 R17)
+    };
+
+    // Generate Lightmap UVs' set of a primitive, per corner of its lists as the source has them
+    struct PrimitiveLightmap {
+        std::vector<float> lod0;                    // two floats per index of LOD 0
+        std::vector<std::vector<float>> authored;   // per folded MSFT_lod level
     };
 
     struct Group {
@@ -365,6 +373,8 @@ namespace {
         // the accessors of the attributes the cook removed (dropStreams)
         std::set<size_t> dropped;
         bool smoothingGroupsNoted = false;
+        // Generate Lightmap UVs, by primitive (an index into primitives)
+        std::map<size_t, PrimitiveLightmap> lightmaps;
 
         bool isCancelled() const { return cancelled && cancelled(); }
         bool collect(std::string& error);
@@ -387,6 +397,15 @@ namespace {
         // indexes every stream again (the corners that end up equal share a vertex)
         void setCornerStream(Group& group, std::vector<std::vector<uint32_t>>& lists, std::vector<std::vector<uint32_t>*>& listRefs,
                              const std::string& semantic, const std::vector<float>& values, int components);
+        // what makes a material of the model read the second UV set, as an error ("" when none does)
+        std::string secondSetClaim() const;
+        // Generate Lightmap UVs (S104 R15): each mesh's LOD 0 unwrapped into one square
+        bool unwrapLightmaps(std::string& error);
+        // the group's TEXCOORD_1 from its unwrapped corners (every stream split where it seams)
+        void applyLightmap(Group& group, std::vector<std::vector<uint32_t>>& lists, std::vector<std::vector<uint32_t>*>& listRefs,
+                           const std::vector<std::pair<size_t, size_t>>& levelOf);
+        // the levels of each mesh's TEXCOORD_1 as the source holds it, for the record
+        void recordSecondUvLevels();
         ModelGeometryStats sourceStats(std::string& error);
         ModelGeometryStats outputStats(const std::vector<View>& views);
         bool assemble(std::vector<uint8_t>& bin, std::vector<View>& views, std::string& error);
@@ -732,6 +751,281 @@ namespace {
         applyRemap(group, listRefs, remap, unique);
     }
 
+    std::string Cook::secondSetClaim() const{
+        const Json& root = doc.json();
+        const Json* materials = GltfDocument::arrayOf(root, "materials");
+        if (!materials)
+            return {};
+        std::set<size_t> used;
+        for (const Primitive& primitive : primitives){
+            size_t material = 0;
+            if (GltfDocument::getIndex(root["meshes"][primitive.mesh]["primitives"][primitive.index], "material", material) &&
+                    material < materials->size())
+                used.insert(material);
+        }
+        for (size_t m : used){
+            const Json& material = (*materials)[m];
+            std::string name = material.value("name", std::string());
+            if (name.empty())
+                name = "material " + std::to_string(m);
+            // every texture of the material (core and extension slots): the set it reads after
+            // KHR_texture_transform's own texCoord, and its transform
+            std::string slotOnSecond;
+            std::vector<std::array<double, 5>> firstSetTransforms;
+            bool anyTransform = false;
+            std::function<void(const Json&, const std::string&)> scan = [&](const Json& node, const std::string& key){
+                if (!node.is_object())
+                    return;
+                if (node.contains("index") && node["index"].is_number()){
+                    int set = node.value("texCoord", 0);
+                    std::array<double, 5> transform = {0.0, 0.0, 0.0, 1.0, 1.0};   // offset, rotation, scale
+                    const Json extensions = node.value("extensions", Json::object());
+                    if (extensions.is_object() && extensions.contains("KHR_texture_transform") && extensions["KHR_texture_transform"].is_object()){
+                        const Json& t = extensions["KHR_texture_transform"];
+                        if (t.contains("texCoord") && t["texCoord"].is_number_integer()) set = t["texCoord"].get<int>();
+                        const Json offset = t.value("offset", Json::array({0.0, 0.0}));
+                        const Json scale = t.value("scale", Json::array({1.0, 1.0}));
+                        if (offset.is_array() && offset.size() == 2 && offset[0].is_number() && offset[1].is_number()){
+                            transform[0] = offset[0].get<double>();
+                            transform[1] = offset[1].get<double>();
+                        }
+                        if (t.contains("rotation") && t["rotation"].is_number()) transform[2] = t["rotation"].get<double>();
+                        if (scale.is_array() && scale.size() == 2 && scale[0].is_number() && scale[1].is_number()){
+                            transform[3] = scale[0].get<double>();
+                            transform[4] = scale[1].get<double>();
+                        }
+                    }
+                    const bool identity = transform == std::array<double, 5>{0.0, 0.0, 0.0, 1.0, 1.0};
+                    anyTransform = anyTransform || !identity;
+                    if (set >= 1 && slotOnSecond.empty())
+                        slotOnSecond = key;
+                    if (set == 0 && std::find(firstSetTransforms.begin(), firstSetTransforms.end(), transform) == firstSetTransforms.end())
+                        firstSetTransforms.push_back(transform);
+                    return;
+                }
+                for (auto it = node.begin(); it != node.end(); ++it)
+                    scan(*it, it.key());
+            };
+            scan(material, "");
+            if (!slotOnSecond.empty())
+                return "Generate Lightmap UVs would replace the second UV set the material '" + name + "' samples (" + slotOnSecond +
+                       "): turn Generate Lightmap UVs off, or give that texture the first UV set and export again";
+            // the loader draws a second transform of the first set through the second set when
+            // the file has none (GltfNormalize's KHR_texture_transform bake)
+            if (anyTransform && firstSetTransforms.size() == 2)
+                return "Generate Lightmap UVs would take the second UV set the material '" + name + "' draws its second texture "
+                       "transform through: turn Generate Lightmap UVs off, or give the material's textures one transform and export again";
+        }
+        return {};
+    }
+
+    bool Cook::unwrapLightmaps(std::string& error){
+        if (!settings.generateLightmapUVs)
+            return true;
+        const std::string claim = secondSetClaim();
+        if (!claim.empty()){
+            error = request.assetPath + ": " + claim;
+            return false;
+        }
+        const Json& root = doc.json();
+        std::map<size_t, std::vector<size_t>> byMesh;
+        for (size_t p = 0; p < primitives.size(); p++)
+            byMesh[primitives[p].mesh].push_back(p);
+        std::map<size_t, std::string> refused;      // mesh -> why it keeps the file's second set
+        std::map<int, std::vector<float>> positions;
+        for (size_t p = 0; p < primitives.size(); p++){
+            const Primitive& primitive = primitives[p];
+            Group& group = groups[(size_t)primitive.group];
+            if (group.locked){
+                refused.emplace(primitive.mesh, group.lockReason);
+                continue;
+            }
+            if (!positions.count(primitive.group))
+                positions[primitive.group] = positionsOf(group);
+            if (positions[primitive.group].size() != group.vertexCount * 3)
+                refused.emplace(primitive.mesh, "its positions are not three floats");
+        }
+        // a group's vertices split for every mesh that draws them: one refused mesh refuses the others
+        auto spread = [&](){
+            for (bool changed = true; changed;){
+                changed = false;
+                for (const Group& group : groups){
+                    bool any = false;
+                    for (size_t p : group.primitives) any = any || refused.count(primitives[p].mesh) > 0;
+                    if (!any)
+                        continue;
+                    for (size_t p : group.primitives)
+                        changed = refused.emplace(primitives[p].mesh, "its vertices are shared with a mesh that cannot be unwrapped").second || changed;
+                }
+            }
+        };
+        spread();
+        for (const auto& [mesh, members] : byMesh){
+            if (refused.count(mesh))
+                continue;
+            std::vector<std::vector<uint32_t>> lists(members.size());
+            std::vector<LightmapUnwrapPrimitive> inputs(members.size());
+            std::string why;
+            for (size_t i = 0; i < members.size() && why.empty(); i++){
+                const Primitive& primitive = primitives[members[i]];
+                const Group& group = groups[(size_t)primitive.group];
+                if (primitive.indices){
+                    if (!doc.readIndices(*primitive.indices, lists[i], error))
+                        return false;
+                }else{
+                    lists[i].resize(group.vertexCount);
+                    for (size_t v = 0; v < group.vertexCount; v++) lists[i][v] = (uint32_t)v;
+                }
+                if (lists[i].size() % 3 != 0 || std::any_of(lists[i].begin(), lists[i].end(), [&](uint32_t v){ return v >= group.vertexCount; })){
+                    why = "its indices are not a triangle list over its vertices";
+                    break;
+                }
+                const std::vector<float>& groupPositions = positions[primitive.group];
+                inputs[i] = {groupPositions.data(), group.vertexCount, lists[i].data(), lists[i].size()};
+            }
+            std::vector<std::vector<float>> corners;
+            if (why.empty() && !unwrapLightmapUvs(inputs, corners, why) && why.empty())
+                why = "xatlas failed";
+            if (!why.empty()){
+                refused.emplace(mesh, why);
+                continue;
+            }
+            for (size_t i = 0; i < members.size(); i++){
+                const Primitive& primitive = primitives[members[i]];
+                PrimitiveLightmap& out = lightmaps[members[i]];
+                out.lod0 = std::move(corners[i]);
+                if (primitive.authored.empty())
+                    continue;
+                // a folded level's corner takes the set of the LOD 0 vertex it is, else the
+                // nearest one: the level samples the texels LOD 0 was baked into
+                const std::vector<float>& at = positions[primitive.group];
+                std::vector<int64_t> firstCorner(groups[(size_t)primitive.group].vertexCount, -1);
+                for (size_t c = 0; c < lists[i].size(); c++)
+                    if (firstCorner[lists[i][c]] < 0) firstCorner[lists[i][c]] = (int64_t)c;
+                std::vector<uint32_t> byX;
+                for (uint32_t v = 0; v < firstCorner.size(); v++)
+                    if (firstCorner[v] >= 0) byX.push_back(v);
+                std::sort(byX.begin(), byX.end(), [&](uint32_t a, uint32_t b){ return at[a * 3] < at[b * 3] || (at[a * 3] == at[b * 3] && a < b); });
+                auto nearest = [&](uint32_t v) -> uint32_t {
+                    const float* q = &at[(size_t)v * 3];
+                    size_t start = (size_t)(std::lower_bound(byX.begin(), byX.end(), q[0], [&](uint32_t a, float x){ return at[a * 3] < x; }) - byX.begin());
+                    uint32_t best = byX.empty() ? v : byX[std::min(start, byX.size() - 1)];
+                    double bestDistance = std::numeric_limits<double>::max();
+                    auto consider = [&](uint32_t candidate){
+                        const float* c = &at[(size_t)candidate * 3];
+                        const double d = (double)(c[0] - q[0]) * (c[0] - q[0]) + (double)(c[1] - q[1]) * (c[1] - q[1]) + (double)(c[2] - q[2]) * (c[2] - q[2]);
+                        if (d < bestDistance){ bestDistance = d; best = candidate; }
+                        return (double)(c[0] - q[0]) * (c[0] - q[0]);
+                    };
+                    for (size_t k = start; k < byX.size(); k++) if (consider(byX[k]) > bestDistance) break;
+                    for (size_t k = start; k-- > 0;) if (consider(byX[k]) > bestDistance) break;
+                    return best;
+                };
+                for (const std::vector<uint32_t>& level : primitive.authored){
+                    std::vector<float> uvs(level.size() * 2, 0.0f);
+                    for (size_t c = 0; c < level.size(); c++){
+                        const uint32_t v = level[c] < firstCorner.size() && firstCorner[level[c]] >= 0 ? level[c] : nearest(level[c]);
+                        if (v >= firstCorner.size() || firstCorner[v] < 0)
+                            continue;
+                        uvs[c * 2] = out.lod0[(size_t)firstCorner[v] * 2];
+                        uvs[c * 2 + 1] = out.lod0[(size_t)firstCorner[v] * 2 + 1];
+                    }
+                    out.authored.push_back(std::move(uvs));
+                }
+            }
+        }
+        // a mesh xatlas refused takes the meshes sharing its vertices with it
+        spread();
+        for (auto it = lightmaps.begin(); it != lightmaps.end();)
+            it = refused.count(primitives[it->first].mesh) ? lightmaps.erase(it) : std::next(it);
+        for (const auto& [mesh, why] : refused){
+            std::string name;
+            if (const Json* meshes = GltfDocument::arrayOf(root, "meshes"); meshes && mesh < meshes->size())
+                name = (*meshes)[mesh].value("name", std::string());
+            if (name.empty())
+                name = "mesh " + std::to_string(mesh);
+            record.warnings.push_back(name + " got no generated lightmap UVs (it keeps the file's second UV set, if any): " + why);
+        }
+        return true;
+    }
+
+    void Cook::applyLightmap(Group& group, std::vector<std::vector<uint32_t>>& lists, std::vector<std::vector<uint32_t>*>& listRefs,
+                             const std::vector<std::pair<size_t, size_t>>& levelOf){
+        for (size_t p : group.primitives)
+            if (!lightmaps.count(p))
+                return;
+        std::vector<float> values;
+        for (size_t i = 0; i < group.primitives.size(); i++){
+            const std::vector<float>& lod0 = lightmaps[group.primitives[i]].lod0;
+            values.insert(values.end(), lod0.begin(), lod0.end());
+        }
+        for (const auto& [owner, level] : levelOf){
+            const std::vector<float>& uvs = lightmaps[group.primitives[owner]].authored[level];
+            values.insert(values.end(), uvs.begin(), uvs.end());
+        }
+        // a morph target moves no lightmap UV: its TEXCOORD_1 offsets go with the set they moved
+        Json& root = doc.json();
+        for (auto it = group.streams.begin(); it != group.streams.end();){
+            if (it->semantic != "TEXCOORD_1" || it->target < 0){
+                ++it;
+                continue;
+            }
+            dropped.insert(it->accessor);
+            for (size_t p : group.primitives){
+                Json& json = root["meshes"][primitives[p].mesh]["primitives"][primitives[p].index];
+                if (json.contains("targets") && (size_t)it->target < json["targets"].size()) json["targets"][(size_t)it->target].erase("TEXCOORD_1");
+            }
+            it = group.streams.erase(it);
+        }
+        setCornerStream(group, lists, listRefs, "TEXCOORD_1", values, 2);
+        for (Stream& stream : group.streams){
+            if (stream.semantic != "TEXCOORD_1" || stream.target >= 0)
+                continue;
+            // already on the 16-bit grid (unwrapLightmapUvs): stored as it is in every family
+            const std::vector<float> floats = floatsOf(stream.data, stream.layout);
+            stream.data.resize(floats.size() * 2);
+            for (size_t i = 0; i < floats.size(); i++){
+                const uint16_t stored = (uint16_t)std::lround(std::clamp(floats[i], 0.0f, 1.0f) * 65535.0f);
+                std::memcpy(stream.data.data() + i * 2, &stored, 2);
+            }
+            stream.layout.componentType = gltf::UNSIGNED_SHORT;
+            stream.layout.normalized = true;
+            stream.layout.elementSize = 4;
+            stream.lightmap = true;
+            stream.quantized = true;
+        }
+    }
+
+    void Cook::recordSecondUvLevels(){
+        const Json& root = doc.json();
+        const Json* meshes = GltfDocument::arrayOf(root, "meshes");
+        record.secondUvLevels.assign(meshes ? meshes->size() : 0, 0);
+        std::vector<bool> seen(record.secondUvLevels.size(), false);
+        for (size_t p = 0; p < primitives.size(); p++){
+            const Primitive& primitive = primitives[p];
+            if (primitive.mesh >= record.secondUvLevels.size())
+                continue;
+            uint32_t levels = 0;
+            if (lightmaps.count(p)){
+                levels = 65535;
+            }else{
+                for (const auto& [semantic, accessor] : primitive.attributes){
+                    GltfAccessorLayout layout;
+                    std::string ignored;
+                    if (semantic != "TEXCOORD_1" || !doc.accessorLayout(accessor, layout, ignored))
+                        continue;
+                    levels = layout.componentType == gltf::FLOAT ? ModelCooker::kFloatUvLevels
+                           : layout.normalized && layout.componentType == gltf::UNSIGNED_SHORT ? 65535
+                           : layout.normalized && layout.componentType == gltf::UNSIGNED_BYTE ? 255 : 0;
+                }
+            }
+            uint32_t& out = record.secondUvLevels[primitive.mesh];
+            // a mesh is as coarse as its coarsest primitive, and has no set when one has none
+            out = seen[primitive.mesh] ? std::min(out, levels) : levels;
+            seen[primitive.mesh] = true;
+        }
+    }
+
     bool Cook::processGroup(Group& group, std::string& error){
         std::vector<std::vector<uint32_t>> lists(group.primitives.size());
         for (size_t i = 0; i < group.primitives.size(); i++){
@@ -771,6 +1065,8 @@ namespace {
         std::vector<std::vector<uint32_t>*> listRefs;
         for (std::vector<uint32_t>& list : lists)
             listRefs.push_back(&list);
+        // Generate Lightmap UVs first: every pass below sees its seams (S104 R15)
+        applyLightmap(group, lists, listRefs, levelOf);
         auto combined = [&](){
             std::vector<uint32_t> all;
             for (const std::vector<uint32_t>& list : lists)
@@ -1456,13 +1752,13 @@ namespace {
                 primitive.indexAccessor = *primitive.indices;
             }
         }
-        // the calculated normals and tangents of primitives that had none
+        // the calculated normals and tangents, and the lightmap UVs, of primitives that had none
         for (Group& group : groups){
             for (Stream& stream : group.streams){
                 if (!stream.newAccessor)
                     continue;
-                stream.accessor = addAccessor(Json{{"componentType", gltf::FLOAT}, {"count", stream.layout.count},
-                                                   {"type", stream.layout.components == 4 ? "VEC4" : "VEC3"}});
+                stream.accessor = addAccessor(Json{{"componentType", stream.layout.componentType}, {"count", stream.layout.count},
+                                                   {"type", gltf::typeName(stream.layout.components)}});
                 stream.newAccessor = false;
                 for (size_t p : group.primitives)
                     root["meshes"][primitives[p].mesh]["primitives"][primitives[p].index]["attributes"][stream.semantic] = stream.accessor;
@@ -1967,6 +2263,8 @@ namespace {
             record.diskBytes = glb.size();
             record.requiredExtensions = record.sourceExtensions;
             record.warnings.push_back("Shipped as it is: " + foreign.substr(1) + " refers to a bufferView from an extension the cook does not know");
+            if (settings.generateLightmapUVs)
+                record.warnings.push_back("Generate Lightmap UVs did nothing: the file ships as it is");
             return true;
         }
 
@@ -1981,6 +2279,12 @@ namespace {
             if (!readGroup(group, error))
                 return false;
             dropUnwanted(group);
+        }
+        // each mesh's lightmap UVs from its source triangles, the same in every family (S104 R17)
+        if (!unwrapLightmaps(error))
+            return false;
+        recordSecondUvLevels();
+        for (Group& group : groups){
             if (!group.locked && !processGroup(group, error))
                 return false;
             // the smoothing groups were for Normals Calculate: never shipped
@@ -2073,6 +2377,24 @@ ModelCooker::QuantizationBits ModelCooker::quantizationBits(MeshCompression comp
         case MeshCompression::High: return {12, 10, 8, 8};
         default: return {};
     }
+}
+
+uint32_t ModelCooker::secondUvLevels(uint32_t sourceLevels, MeshCompression compression){
+    // the lossy levels quantize float sets only (quantize: TEXCOORD_n of FLOAT); a generated set is 16 bits
+    const int bits = quantizationBits(compression).uv;
+    if (sourceLevels == kFloatUvLevels && bits > 0)
+        return (1u << bits) - 1u;
+    return sourceLevels;
+}
+
+uint32_t ModelCooker::coarsestSecondUvLevels(const ModelCookRecord& record, int mesh, const ModelImportSettings& settings,
+                                             const ModelProjectSettings& project){
+    if (mesh < 0 || (size_t)mesh >= record.secondUvLevels.size())
+        return 0;
+    uint32_t coarsest = std::numeric_limits<uint32_t>::max();
+    for (size_t f = 0; f < kModelFamilyCount; f++)
+        coarsest = std::min(coarsest, secondUvLevels(record.secondUvLevels[(size_t)mesh], settings.resolve((ModelFamily)f, project).meshCompression));
+    return coarsest;
 }
 
 bool ModelCooker::sourceFiles(const fs::path& source, std::vector<fs::path>& extra, std::string& error){

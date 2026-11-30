@@ -247,7 +247,8 @@ Json ModelAudit::resolvedJson(const ResolvedModelSettings& r){
             {"normals_weighting", normalsWeightingName(r.normalsWeighting.value_or(NormalsWeighting::AreaAndAngle))},
             {"smoothness_source", smoothnessSourceName(r.smoothnessSource)}, {"tangents", modelTangentsName(r.tangents)},
             {"generate_lods", generateLodsName(r.generateLods)},
-            {"lod_count", r.lodCount}, {"lod_reduction", lodReductionName(r.lodReduction)}, {"ship_source", r.shipSource}};
+            {"lod_count", r.lodCount}, {"lod_reduction", lodReductionName(r.lodReduction)}, {"ship_source", r.shipSource},
+            {"generate_lightmap_uvs", r.generateLightmapUVs}};
 }
 
 Json ModelAudit::storedJson(const ModelImportSettings& settings){

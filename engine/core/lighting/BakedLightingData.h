@@ -92,7 +92,7 @@ namespace jasperengine {
     // A Mixed light reaching a receiver (R23)
     struct BakedReceiverLight {
         uint32_t light = 0;             // index into BakedLightingData::lights
-        uint8_t meanCoverage = 0;       // over the receiver's texels, 0..255
+        uint8_t meanCoverage = 0;       // over the receiver's texels, 0..255; 0: the light reaches it only by bounce
     };
 
     // One baked receiver: a submesh of a contributor with a valid lightmap UV set
