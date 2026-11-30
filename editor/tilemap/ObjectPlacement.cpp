@@ -20,6 +20,7 @@
 #include "level/LevelQueries.h"
 #include "math/Matrix4.h"
 #include "mcp/McpRefs.h"
+#include "render/gizmo/FieldGizmos.h"
 #include "mcp/McpValues.h"
 #include "util/Prefab.h"
 #include "util/Util.h"
@@ -676,15 +677,19 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
         const Entity target = McpRefs::resolveEntity(sceneProject, Json{{"path", text}}, why);
         return target != NULL_ENTITY ? Json{{"id", target}} : value;
     };
-    // R46, R120: a cell's centre relative to the object, in the Grid's plane (vec2) or the layer's space (vec3)
+    // R46, R120: a cell's centre relative to the object, as the field gizmos read it: an offset from
+    // the object's world position (FieldGizmos' convention: rotation and scale do not apply), a vec2
+    // in the nearest Grid's plane
     const auto pointJson = [&](const LayerInfo& info, Entity entity, ScriptPropertyType type, CellCoord cell) -> Json {
-        const TilePoint at = positionToPlane(info.spec, scene->getComponent<Transform>(entity).position);
-        const TilePoint center = tilegrid::cellCenter(info.spec, cell);
-        const TilePoint offset{center.x - at.x, center.y - at.y};
-        if (type == ScriptPropertyType::Vector2) return Json::array({offset.x, offset.y});
-        float local[3] = {0.0f, 0.0f, 0.0f};
-        tilegrid::planeToLocal(info.spec, offset, local);
-        return Json::array({local[0], local[1], local[2]});
+        const Transform* layerTransform = scene->findComponent<Transform>(info.layer);
+        const Matrix4 model = layerTransform ? layerTransform->modelMatrix : Matrix4();
+        const Vector3 at = scene->getComponent<Transform>(entity).position;
+        const Vector3 centre = planeToPosition(info.spec, tilegrid::cellCenter(info.spec, cell), at);
+        const ScriptPropertyElement element = FieldGizmos::worldToPoint(model * at, FieldGizmos::planeOf(FieldGizmos::nearestGrid(scene, entity)),
+                                                                         type == ScriptPropertyType::Vector3, model * centre);
+        if (const Vector3* point = std::get_if<Vector3>(&element)) return Json::array({point->x, point->y, point->z});
+        if (const Vector2* point = std::get_if<Vector2>(&element)) return Json::array({point->x, point->y});
+        return nullptr;
     };
     const auto setValues = [&](Entity entity, const std::vector<McpValues::Change>& changes, const std::string& field) {
         auto* multi = new MultiPropertyCmd();

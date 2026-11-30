@@ -95,7 +95,7 @@ prefab says Cell Bottom, Cell Corner or None) on every layout.
   a GameObject reference property, a string is the `name` of an object placed in the same call (any op of it) or
   the path of a GameObject of the scene: place a switch and its door in one call and name the door; do not place,
   read ids and set them after. `{"cell": [x, y]}` on a vec2 / vec3 property and `{"cells": [[x, y], ...]}` on a list
-  of them become positions relative to the object (the cell's centre minus the object's position).
+  of them become the cells' centres as offsets from the object's world position, what the field gizmos draw.
 - A reference that resolves to nothing fails the call (`unresolved_reference`) and nothing is written, tiles included.
 - A prefab's `placement` block (written by the Tile Palette's Objects tab) adds rules: `maxPerLevel` instances per
   Level (per scene without one); past it `limit` Move Existing moves the existing one to the new cell (`moved: true`),

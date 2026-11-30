@@ -27,6 +27,8 @@
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
+#include "render/gizmo/FieldGizmos.h"
+#include "subsystem/TransformPropagation.h"
 #include "tilemap/LevelEdit.h"
 #include "tilemap/ObjectPlacement.h"
 #include "util/Prefab.h"
@@ -309,6 +311,40 @@ TEST_F(ObjectPlacement, ValuesAreOverridesAndReferencesByNameResolveInOneStep) {
     const op::PlaceResult again = place({item(lever, {3, 3}, {}, {{"door", scene()->getEntityName(grid) + "/" + scene()->getEntityName(layer) + "/Door A"}})});
     ASSERT_TRUE(again.ok()) << again.error.message;
     EXPECT_EQ(prop(again.placed[0].entity, "door")->valueRef<EntityReference>().entity, doorEntity);
+}
+
+// R46, R120: a `cells` value written by place is what the path gizmo draws on those cells, on a
+// Grid away from the origin (offsets from the object's world position, FieldGizmos' convention)
+TEST_F(ObjectPlacement, CellsValuesAreDrawnByThePathGizmoOnTheirCells) {
+    const fs::path lever = makePrefab("Lever", {"lever.lua"}, PrefabPlacement{});
+    scene()->getComponent<Transform>(grid).position = Vector3(100.0f, 50.0f, 0.0f);
+    scene()->getComponent<Transform>(grid).needUpdate = true;
+    updateWorldTransforms(*scene());
+    const op::PlaceResult placed = place({item(lever, {1, 1}, {}, {{"patrol", {{"cells", {{3, 1}, {3, 4}}}}}, {"spot", {{"cell", {0, 2}}}}})});
+    ASSERT_TRUE(placed.ok()) << placed.error.message;
+    updateWorldTransforms(*scene());
+    const auto lookup = [](const ScriptEntry&, const ScriptProperty& property) {
+        ScriptPropertyAttributes attributes;
+        if (property.name == "patrol") attributes.gizmo = ScriptPropertyGizmo::Path;
+        return attributes;
+    };
+    FieldGizmoSet set;
+    FieldGizmos::gather(scene(), {placed.placed[0].entity}, false, lookup, set);
+    ASSERT_EQ(set.polylines.size(), 1u);
+    ASSERT_EQ(set.polylines[0].count, 2u);
+    // the cells' centres in world space: the Grid's (100, 50) plus (3*16+8, 1*16+8) and (56, 72)
+    const Vector3 first = set.points[set.polylines[0].first];
+    const Vector3 second = set.points[set.polylines[0].first + 1];
+    EXPECT_NEAR(first.x, 156.0f, 1e-3f);
+    EXPECT_NEAR(first.y, 74.0f, 1e-3f);
+    EXPECT_NEAR(second.x, 156.0f, 1e-3f);
+    EXPECT_NEAR(second.y, 122.0f, 1e-3f);
+    // a single cell value lands on its cell too
+    const Vector3 origin = scene()->getComponent<Transform>(placed.placed[0].entity).worldPosition;
+    const ScriptPropertyElement spot = scriptPropertyElementOf(prop(placed.placed[0].entity, "spot")->value);
+    const Vector3 spotWorld = FieldGizmos::pointToWorld(origin, FieldGizmos::planeOf(&scene()->getComponent<GridComponent>(grid)), spot);
+    EXPECT_NEAR(spotWorld.x, 108.0f, 1e-3f);
+    EXPECT_NEAR(spotWorld.y, 90.0f, 1e-3f);
 }
 
 // R50, R124: an unresolved reference, an unknown prefab or property, a GameObject that is no Object
