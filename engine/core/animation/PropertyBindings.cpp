@@ -442,26 +442,7 @@ namespace {
             out[0] = (float)sprite->frame;
             return true;
         }
-        out[0] = -1.0f;
-        const Rect shown = sprite->needUpdateFrameRect ? sprite->pendingFrameRect : MeshSystem::spriteSourceRect(*sprite, *mesh);
-        const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
-        float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
-        MeshSystem::spriteSourceSize(*sprite, *mesh, textureW, textureH);
-        for (unsigned int id = 0; id < sprite->numFramesRect; id++){
-            Rect rect = sprite->framesRect[id].rect;
-            if (!shown.isNormalized() || rect.isNormalized()){
-                // compare like with like
-            }else if (textureW > 0 && textureH > 0){
-                rect = Rect(rect.getX() / textureW, rect.getY() / textureH, rect.getWidth() / textureW, rect.getHeight() / textureH);
-            }
-            const float eps = 1e-4f;
-            if (std::fabs(rect.getX() - shown.getX()) < eps && std::fabs(rect.getY() - shown.getY()) < eps &&
-                std::fabs(std::fabs(rect.getWidth()) - std::fabs(shown.getWidth())) < eps &&
-                std::fabs(std::fabs(rect.getHeight()) - std::fabs(shown.getHeight())) < eps){
-                out[0] = (float)id;
-                break;
-            }
-        }
+        out[0] = (float)MeshSystem::shownInlineFrame(*sprite, *mesh);
         return true;
     }
     // an index outside the frames is skipped (the binding warns once)

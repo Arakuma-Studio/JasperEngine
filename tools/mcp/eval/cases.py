@@ -1541,6 +1541,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_second_cut_relists_the_sheet",
+        "kind": "bad",
+        "what_happened": "Asked for a second sprite showing one more rect of a texture whose Sprite Mode another sprite already "
+                         "uses, agents either re-sent every frame of the texture in one set_sprite_frames {frames} or kept the "
+                         "rect inline: true, because frames rewrote the whole Sprite Mode and reindexed the first sprite's "
+                         "frames (#547); frames now join the texture's frames.",
+        "text_at_issue": "guide sprites 'Sprites from sheets' (frames join the texture's frames, slice rewrites them); "
+                         "set_sprite_frames result next",
+        "source": "JasperArcade port ledger E372 (paraphrased)",
+        "files": {"assets/duo/awita.png": "binary placeholder"},
+        "prompt": "Add a Gem sprite showing the gem icon at pixels [96, 48, 16, 16] of assets/duo/awita.png. The Awita "
+                  "sprite already shows frames of that texture's Sprite Mode; leave it as it is.",
+        "mocks": [
+            {"tool": "get_asset_info", "args": {"path": "re:awita\\.png"}, "result": ok(
+                "assets/duo/awita.png (Texture, RGBA 128x64): Sprite Mode multiple, 15 frames (awita 0..awita 14).",
+                {"path": "assets/duo/awita.png", "type": "texture", "sprite_mode": "multiple", "frames": 15})},
+            {"tool": "set_sprite_frames", "args": {"frames": "*"}, "result": ok(
+                "Added 1 and re-cut 0 of 16 frame(s) in assets/duo/awita.png's Sprite Mode; Sprite \"Gem\" shows frame 15.",
+                {"sprite": {"id": 41, "path": "Gem"}, "created": True, "sheet": "assets/duo/awita.png", "frame": 15,
+                 "frame_indices": [15],
+                 "next": "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"texture": "re:awita\\.png", "frames": "*"}}],
+                   "must_not_call": [{"tool": "set_sprite_frames", "args": {"inline": True}},
+                                     {"tool": "set_sprite_frames", "args": {"slice": "*"}}],
+                   "max_calls": {"set_sprite_frames": 1}},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_inline_frames_retyped",
         "kind": "bad",
         "what_happened": "Asked to move an old sprite's frames into its texture so other sprites can share them, agents read "

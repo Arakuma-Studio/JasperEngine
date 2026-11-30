@@ -120,9 +120,14 @@ unsigned int Sprite::getHeight() const{
 void Sprite::setFlipY(bool flipY){
     SpriteComponent& spritecomp = getComponent<SpriteComponent>();
 
-    spritecomp.automaticFlipY = false;
-    if (spritecomp.flipY != flipY){
-        spritecomp.flipY = flipY;
+    // Unity's Flip Y (#371), against the camera's orientation: the raw orientation flag is true on
+    // every world camera, so setting it showed nothing there
+    if (spritecomp.mirrorY != flipY){
+        spritecomp.mirrorY = flipY;
+        // an orientation set by hand (automaticFlipY off) turns with it
+        if (!spritecomp.automaticFlipY){
+            spritecomp.flipY = !spritecomp.flipY;
+        }
 
         spritecomp.needUpdateSprite = true;
         markChanged<SpriteComponent>();
@@ -170,7 +175,7 @@ Vector2 Sprite::getQuadSize() const{
 bool Sprite::isFlipY() const{
     SpriteComponent& spritecomp = getComponent<SpriteComponent>();
 
-    return spritecomp.flipY;
+    return spritecomp.mirrorY;
 }
 
 void Sprite::setTextureScaleFactor(float textureScaleFactor){
@@ -229,7 +234,8 @@ void Sprite::setTextureRect(Rect textureRect){
     MeshComponent& mesh = getComponent<MeshComponent>();
     SpriteComponent& spritecomp = getComponent<SpriteComponent>();
 
-    if (MeshSystem::changesSpriteInset(spritecomp, mesh.submeshes[0].textureRect, textureRect)){
+    if (MeshSystem::changesSpriteInset(spritecomp, mesh.submeshes[0].textureRect, textureRect) ||
+        MeshSystem::changesSpriteAutoSize(spritecomp, mesh, textureRect)){
         spritecomp.needUpdateSprite = true;
         markChanged<SpriteComponent>();
     }
@@ -486,11 +492,20 @@ std::shared_ptr<const SpriteSheetData> Sprite::getSheetData() const{
 }
 
 int Sprite::getFrameIndex() const{
-    return getComponent<SpriteComponent>().frame;
+    const SpriteComponent& spritecomp = getComponent<SpriteComponent>();
+    if (spritecomp.sheet.empty()){
+        // inline frames (#414): the frame drawn, as setFrame, a clip or startAnimation left it
+        return MeshSystem::shownInlineFrame(spritecomp, getComponent<MeshComponent>());
+    }
+    return spritecomp.frame;
 }
 
 std::string Sprite::getFrameName() const{
     const SpriteComponent& spritecomp = getComponent<SpriteComponent>();
+    if (spritecomp.sheet.empty()){
+        const int shown = MeshSystem::shownInlineFrame(spritecomp, getComponent<MeshComponent>());
+        return shown >= 0 ? spritecomp.framesRect[(size_t)shown].name : std::string();
+    }
     if (std::shared_ptr<const SpriteSheetData> sheet = getSheetData()){
         if (spritecomp.frame >= 0 && spritecomp.frame < sheet->frameCount()){
             return sheet->frames[(size_t)spritecomp.frame].name;

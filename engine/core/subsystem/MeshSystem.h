@@ -210,6 +210,9 @@ namespace jasperengine{
         static std::string spriteSourceTexture(const SpriteComponent& sprite, const MeshComponent& mesh);
         // the source texture's size (unchanged when the sprite draws from its own texture)
         static void spriteSourceSize(const SpriteComponent& sprite, const MeshComponent& mesh, float& width, float& height);
+        // the inline frame whose rect a legacy sprite shows, whoever set it (setFrame, a clip, a
+        // sprite animation): the first of equal rects; -1 when the rect is none of its frames
+        static int shownInlineFrame(const SpriteComponent& sprite, const MeshComponent& mesh);
         // What a Terrain needs of its height and blend maps, whatever a file said: a save and the
         // generated code hold them too (the editor applies them on load and before a save)
         static void applyTerrainMapSettings(TerrainComponent& terrain);
@@ -254,6 +257,9 @@ namespace jasperengine{
         static void restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded);
         // true when a frame of another size needs the sprite rebuilt for its texture scale factor
         static bool changesSpriteInset(const SpriteComponent& sprite, const Rect& oldRect, const Rect& newRect);
+        // true when a sprite sized by its frame (#549, SpriteComponent::isAutoSized) shows a frame of
+        // another size (a normalized rect)
+        static bool changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect);
         // The handedness (tangent w) of the flat 2D meshes (sprite, sprite grid, MeshPolygon,
         // Tilemap: N = +Z, T = +X along u): the bitangent cross(N, T) * w points up the image,
         // where v shrinks, so normal maps read OpenGL style (green up), as Lit. v shrinks toward

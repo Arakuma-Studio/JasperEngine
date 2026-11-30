@@ -369,13 +369,13 @@ TEST_F(Light2DNormalMapTest, MirroredFrameRect){
     }
 }
 
-// R10: flipY off on a world camera (the image upside down)
+// R10: Flip Y on a world camera (the image upside down; #371: Sprite.flipY is Unity's Flip Y)
 TEST_F(Light2DNormalMapTest, ManualFlipY){
     NormalScene s;
     Sprite& sprite = s.addSprite();
-    sprite.setFlipY(false);
+    sprite.setFlipY(true);
     s.addLight(LightSide::LEFT);
-    s.expectLitFromLightSide("flipY off");
+    s.expectLitFromLightSide("Flip Y");
 }
 
 // R11: the frame turns with the sprite: rotated 90 degrees, the image's up points to world -x

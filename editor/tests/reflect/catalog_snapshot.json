@@ -10880,6 +10880,7 @@
     "frameName",
     "framesRect",
     "height",
+    "mirrorY",
     "pivotPreset",
     "pixelRotation",
     "pixelsPerUnit",
@@ -10931,6 +10932,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -11018,6 +11024,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -33781,6 +33792,11 @@
     9,
     1024,
     false
+   ],
+   "mirrorY": [
+    0,
+    1024,
+    true
    ],
    "numFramesRect": [
     9,
