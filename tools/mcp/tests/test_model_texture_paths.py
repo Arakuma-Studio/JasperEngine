@@ -52,7 +52,7 @@ async def drawn_by(ed: Editor, scene, model) -> int:
     return info["mesh_nodes"][0]["drawn_by"]["id"]
 
 
-async def normal_texture(ed: Editor, scene, model) -> dict:
+async def normal_texture(ed: Editor, scene, model) -> dict | str:
     got = await ed.call("get_entity", scene=scene, entity=await drawn_by(ed, scene, model), components=["mesh"], properties=[NORMAL],
                         detail="values")
     return next(iter(got["components"].values()))[NORMAL]
@@ -137,6 +137,9 @@ async def test_cooked_external_image_is_named_by_its_path(ed: Editor):
     await ed.call("set_model", scene=scene, create={"name": "Box"}, path="assets/external/bumpy_box.gltf")
     await ed.call("save_scene", scene=scene)
     texture = await normal_texture(ed, scene, "Box")
-    ed.check_eq(texture.get("path"), "assets/external/normal.png", f"the cooked image is named by its assets path: {texture}")
+    # (the glTF's sampler names no filter, so the texture keeps the default ones since #657, and a
+    # texture at the default sampler reads back as its path alone)
+    path = texture if isinstance(texture, str) else texture.get("path")
+    ed.check_eq(path, "assets/external/normal.png", f"the cooked image is named by its assets path: {texture}")
     text = (ed.project / "scenes/External.scene").read_text()
     ed.check(str(ed.project.resolve()) not in text and str(ed.scratch.root) not in text, f"the scene names no absolute path:\n{text}")
