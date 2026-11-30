@@ -185,6 +185,9 @@ label, defaults to `name`), `type` (string, case-insensitive; default `float` if
 | any other string = a wrapper class name (see list below) | an instance of that wrapper class for the referenced entity; `nil` if unassigned | none |
 | any other string = a Lua script class name (e.g. `"Enemy"`) | that GameObject's `Enemy` script instance table (its `self`) | none |
 
+A changed `default` reaches values the scenes store only under `scripting.changed_property_defaults` = `follow`
+(older projects); `keep` (new projects) leaves them. A property the stored scene lacks starts at its default at runtime.
+
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
 

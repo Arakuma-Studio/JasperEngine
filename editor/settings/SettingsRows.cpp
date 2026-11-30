@@ -4112,6 +4112,25 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.changed_property_defaults";
+            s.type = "enum";
+            s.values = {"keep", "follow"};
+            s.description = "A script property's default changed in code: keep leaves every stored value (Unity); follow moves the "
+                            "values equal to the old default to the new one and logs each. Projects from before it follow.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->followsPropertyDefaults() ? "follow" : "keep"); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const std::string text = value.is_string() ? value.get<std::string>() : std::string();
+                if (text != "keep" && text != "follow") {
+                    error = "must be keep or follow";
+                    return false;
+                }
+                if (apply) ctx.project()->setChangedPropertyDefaults(text == "keep" ? ChangedPropertyDefaults::Keep : ChangedPropertyDefaults::Follow);
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -5120,6 +5139,7 @@ const Placement placements[] = {
     {"scripting.lua_dir", "Scripting", "", "Lua Directory", "lua"},
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
+    {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},

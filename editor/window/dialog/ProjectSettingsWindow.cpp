@@ -4511,6 +4511,24 @@ void ProjectSettingsWindow::drawScriptingSettings() {
                 " or MSVC " JASPERENGINE_CXX_FLOOR_MSVC
                 " (Visual Studio 2022) or newer. C++23 exports to Xcode need Xcode 16 or newer.");
         }
+
+        // applied at once, one undo step of the project (it decides what the next refresh writes)
+        if (settingsui::beginRow("scripting.changed_property_defaults")) {
+            static const char* const modes[] = {"Keep Stored Values", "Follow New Default"};
+            const int current = m_project->followsPropertyDefaults() ? 1 : 0;
+            int selected = current;
+            drawComboSetting("Changed Property Defaults", "##ChangedPropertyDefaults", modes, 2, selected,
+                Project::newProjectChangedPropertyDefaults == ChangedPropertyDefaults::Keep ? 0 : 1,
+                "When a script's code changes a property's default: Keep Stored Values leaves every value the scenes "
+                "and prefabs store (as Unity does); Follow New Default moves the values equal to the old default to the "
+                "new one (written with the next save) and lists them in the Console. Projects made before this setting follow.");
+            if (selected != current) {
+                auto* command = new ProjectSettingsValuesCmd(m_project, {{"scripting.changed_property_defaults", selected == 0 ? "keep" : "follow"}},
+                                                             "Change Changed Property Defaults");
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+            }
+        }
     });
 }
 
