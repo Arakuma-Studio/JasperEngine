@@ -10,6 +10,7 @@
 
 #include "InspectorTestCommon.h"
 
+#include "HtmlUIClock.h"
 #include "HtmlUIContext.h"
 
 #include <RmlUi/Core/Context.h>
@@ -378,6 +379,57 @@ TEST_F(AssertionsTest, TextFitsInATransformedBox){
     result = run(make(AssertKind::TextFits, "#cut"));
     ASSERT_EQ(result.failures.size(), 1u) << describe(result);
     EXPECT_NE(result.failures[0].message.find("text is cut by the overflow of"), std::string::npos) << describe(result);
+}
+
+// #609 (WS54): a badge positioned absolutely in a button's padding, by design, is a box of its own:
+// its text is measured against it, not against the button's content box; a static one still is
+TEST_F(AssertionsTest, TextFitsAbsoluteBadgeInThePadding){
+    load("badge", std::string(kLayoutCss) +
+         ".iap { position: absolute; left: 0; top: 0; width: 120px; height: 40px; padding: 8px 40px 8px 8px; }\n"
+         ".demo-tag { position: absolute; right: 3px; top: 3px; padding: 0 4px; font-size: 11px; line-height: 14px; }\n"
+         ".demo-tag.inline { position: static; }\n"
+         ".float { float: right; margin-right: -36px; font-size: 11px; }\n",
+         "<button class=\"iap\" id=\"abs\">x5<span class=\"demo-tag\">[demo]</span></button>\n"
+         "<button class=\"iap\" id=\"static\" style=\"top: 100px\">x5 <span class=\"demo-tag inline\">[demo] [demo] [demo]</span></button>\n"
+         "<button class=\"iap\" id=\"floated\" style=\"top: 200px\">x5<span class=\"float\">[demo]</span></button>\n");
+    AssertSpec spec = make(AssertKind::TextFits, "#abs");
+    spec.singleLine = true;
+    AssertResult result = run(spec);
+    EXPECT_TRUE(result.passed) << describe(result);
+    result = run(make(AssertKind::TextFits, "#floated"));
+    EXPECT_TRUE(result.passed) << describe(result);
+    // an inline badge in the line still lays out in the button's content box, and overflows it
+    spec.selector = "#static";
+    result = run(spec);
+    EXPECT_FALSE(result.passed) << describe(result);
+}
+
+// #609 (WS54): the elements a CSS transition is moving, which assert_ui waits for before measuring
+TEST_F(AssertionsTest, RunningTransitions){
+    struct PinnedClock {
+        PinnedClock(){ HtmlUIClock::setFixedTime(10.0); }
+        ~PinnedClock(){ HtmlUIClock::setFixedTime(std::nullopt); }
+    } pinned;
+    load("slide", std::string(kLayoutCss) +
+         "#panel { position: absolute; left: 1280px; top: 0; width: 300px; height: 100px; transition: left 0.24s linear; }\n"
+         "#panel.open { left: 980px; }\n"
+         "#hidden { display: none; }\n",
+         "<div id=\"panel\">panel</div><div id=\"hidden\"><div id=\"inner\"></div></div>\n");
+    EXPECT_TRUE(HtmlUIAssertions::runningTransitions(scene(), entity).empty());
+    Rml::ElementDocument* document = scene()->getSystem<UIDocumentSystem>()->getDocument(entity);
+    ASSERT_NE(document, nullptr);
+    document->GetElementById("panel")->SetClass("open", true);
+    double clock = 0;
+    EXPECT_EQ(HtmlUIAssertions::runningTransitions(scene(), entity, &clock), std::vector<std::string>{"#panel"});
+    EXPECT_DOUBLE_EQ(clock, 10.0);
+    // mid-way the panel reaches past the viewport, as the issue's assert_ui measured it
+    HtmlUIClock::setFixedTime(10.12);
+    EXPECT_EQ(HtmlUIAssertions::runningTransitions(scene(), entity).size(), 1u);
+    EXPECT_FALSE(run(make(AssertKind::WithinViewport, "#panel")).passed);
+    HtmlUIClock::setFixedTime(10.5);
+    EXPECT_TRUE(HtmlUIAssertions::runningTransitions(scene(), entity).empty());
+    AssertResult result = run(make(AssertKind::WithinViewport, "#panel"));
+    EXPECT_TRUE(result.passed) << describe(result);
 }
 
 TEST_F(AssertionsTest, NoOverlap){

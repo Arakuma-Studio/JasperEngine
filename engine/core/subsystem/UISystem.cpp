@@ -1142,6 +1142,23 @@ void UISystem::endButtonTransitions(){
     }
 }
 
+void UISystem::applyButtonUpdates(){
+    auto buttons = scene->getComponentArray<ButtonComponent>();
+    for (size_t i = 0; i < buttons->size(); i++){
+        ButtonComponent& button = buttons->getComponentFromIndex(i);
+        if (!button.needUpdateButton)
+            continue;
+        const Entity entity = buttons->getEntity(i);
+        ImageComponent* img = scene->findComponent<ImageComponent>(entity);
+        UIComponent* ui = scene->findComponent<UIComponent>(entity);
+        RectTransformComponent* layout = scene->findComponent<RectTransformComponent>(entity);
+        if (!img || !ui || !layout)
+            continue;
+        updateButton(entity, button, *img, *ui, *layout);
+        button.needUpdateButton = false;
+    }
+}
+
 void UISystem::updateButton(Entity entity, ButtonComponent& button, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
     if (!ui.loaded){
         // resolved here so that the copies swapped into ui.texture already match it
