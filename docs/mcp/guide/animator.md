@@ -121,8 +121,10 @@ montage ends there, itself: it loops). Play it with `control_animator {montage: 
 
 `GameObject:getAnimator()` (its Animation Player without one, nil without either):
 `setFloat(name, value [, dampTime, deltaTime])`,
-`setInteger`, `setBool`, `setTrigger`, `resetTrigger`, the getters, `play(state [, layer,
-normalizedTime])`, `crossFade(state, duration [, layer, offset])`, `crossFadeInFixedTime`,
+`setInteger`, `setBool`, `setTrigger(name [, maxAge])` (a trigger waits for a transition however
+long, Unity's rule; with `maxAge` seconds it is reset when none took it by then), `resetTrigger`,
+the getters (`getBool` on a trigger: true while it waits), `hasState(state [, layer])`,
+`play(state [, layer, normalizedTime])`, `crossFade(state, duration [, layer, offset])`, `crossFadeInFixedTime`,
 `getCurrentState(layer)` / `getNextState(layer)` (`name`, `fullPath`, `tag`, `normalizedTime`,
 `length`, `loop`, `speed`), `isInTransition([layer])`, `setLayerWeight(layer, weight [,
 fadeSeconds])`, upstream's names (`getCurrentStateName([layer])`, `getCurrentStateInfo` /
@@ -142,7 +144,8 @@ events also call the scripts' methods of the same name (`sendEventsToScripts`).
 Controller), `legacyRootDrift` (true on Animators saved before off meant in place: they keep the
 drift), `rootMotionBone`, `updateMode` (normal, animate_physics, unscaled_time),
 `cullingMode` (always_animate, cull_update_transforms, cull_completely), `writeBones` (all,
-exposed + `exposedBones`), `eventMode` (leader_only, all), `retarget` (auto, off), `clipOverrides`
+exposed + `exposedBones`: a script's `onPostUpdate` can override a bone the Animator writes, and
+the skin shows it that frame), `eventMode` (leader_only, all), `retarget` (auto, off), `clipOverrides`
 ([{original, replacement}]: the same controller with other clips) and `ik` (two_bone, fabrik,
 look_at, foot_ik, foot_lock constraints: bones as paths or humanoid slots, a target GameObject or
 Lua target, weight and an optional weight parameter; foot_ik raycasts the ground below each foot

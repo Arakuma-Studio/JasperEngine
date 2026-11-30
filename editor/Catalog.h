@@ -1018,7 +1018,7 @@ namespace jasperengine::editor{
                 if constexpr (std::is_same_v<T, ShadowDebugView>) return ShadowDebugView::NONE;
             }
             else if (propertyName == "global_illumination_color") {
-                if constexpr (std::is_same_v<T, Vector3>) return Color::linearTosRGB(d.globalIllumColor);
+                if constexpr (std::is_same_v<T, Vector3>) return d.globalIllumColorSRGB;
             }
             else if (propertyName == "global_illumination_intensity") {
                 if constexpr (std::is_same_v<T, float>) return d.globalIllumIntensity;

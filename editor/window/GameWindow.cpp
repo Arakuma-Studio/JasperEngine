@@ -286,7 +286,7 @@ void editor::GameWindow::syncSafeArea() {
         }
     }
 
-    // edit mode: the editor scenes lay UI out for the project canvas, as a Play at this size would
+    // edit mode: the editor scenes lay UI out for the canvas a Play at this size has
     if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
         Screen::setEditorReference((int)project->getCanvasWidth(), (int)project->getCanvasHeight(), renderWidth, renderHeight,
                                    project->getScalingMode());

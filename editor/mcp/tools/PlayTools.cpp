@@ -174,6 +174,8 @@ struct SessionRecord {
     size_t errors = 0;
     size_t warnings = 0;
     std::string crash;              // "Script crash in scene ..." message
+    // play start's owner: while it is set, other callers' Play changes are refused (refuseForeignPlay)
+    std::string owner;
     // when ended
     std::string endReason;          // stopped | crashed | failed_to_start | cancelled | stopped_outside_mcp
     double durationSeconds = 0.0;
@@ -678,6 +680,21 @@ SceneProject* gameViewScene(Project* project) {
     return project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()));
 }
 
+std::string playOwner(McpContext& ctx) {
+    observeSession(ctx);
+    return state().current.active ? state().current.owner : std::string();
+}
+
+bool refuseForeignPlay(const CallPtr& call, const std::string& what, bool hasForce) {
+    const std::string owner = playOwner(call->ctx());
+    const Json& args = call->args();
+    if (owner.empty() || args.value("owner", std::string()) == owner || (hasForce && args.value("force", false))) return false;
+    call->fail("Play is held by owner \"" + owner + "\" (its play start named it): " + what + " is refused. Pass owner: \"" + owner +
+               "\" if you are that client, or " + (hasForce ? "force: true to take it over." : "end it with play {action: \"stop\", force: true}."),
+               playStateJson(call->ctx()));
+    return true;
+}
+
 void setPlayClockOwnedByTests(bool owned) {
     state().clockOwnedByTests = owned;
 }
@@ -766,6 +783,7 @@ Json playStateJson(McpContext& ctx) {
         SceneProject* replacing = project->getReplacingMainScene(playId);
         out["scene_view_scene_id"] = replacing ? replacing->id : playId;
         if (s.current.active) out["session"] = sessionJson(s.current);
+        if (s.current.active && !s.current.owner.empty()) out["owner"] = s.current.owner;
     } else if (SceneProject* sp = defaultPlayScene(project)) {
         out["play_would_start"] = {{"id", sp->id}, {"name", sp->name}};
     }
@@ -1377,8 +1395,19 @@ int luaEvalGetScene(lua_State* L) {
 
 thread_local Clock::time_point evalDeadline;
 thread_local double evalTimeoutSeconds = 5.0;
+// while an eval runs, and the hook it replaced on the state
+thread_local bool evalRunning = false;
+thread_local lua_Hook evalReplacedHook = nullptr;
+thread_local int evalReplacedMask = 0;
+thread_local int evalReplacedCount = 0;
 
 void evalTimeoutHook(lua_State* L, lua_Debug*) {
+    if (!evalRunning) {
+        // a coroutine the eval made copied this hook (lua_newthread does) and runs on after the
+        // eval returned: it gets the hook it would have had without the eval (#513)
+        lua_sethook(L, evalReplacedHook, evalReplacedMask, evalReplacedCount);
+        return;
+    }
     if (Clock::now() > evalDeadline) {
         char message[192];
         snprintf(message, sizeof(message),
@@ -1459,9 +1488,14 @@ LuaEvalResult runLua(Project* project, SceneProject* scene, const std::string& c
     const int oldCount = lua_gethookcount(L);
     evalTimeoutSeconds = timeoutSeconds;
     evalDeadline = Clock::now() + std::chrono::milliseconds(static_cast<long long>(timeoutSeconds * 1000.0));
+    evalReplacedHook = oldHook;
+    evalReplacedMask = oldMask;
+    evalReplacedCount = oldCount;
     lua_sethook(L, evalTimeoutHook, LUA_MASKCOUNT, 10000);
 
+    evalRunning = true;
     status = LuaBinding::pcallWithTraceback(L, 0, LUA_MULTRET);
+    evalRunning = false;
 
     lua_sethook(L, oldHook, oldMask, oldCount);
     *contextBox = nullptr;
@@ -1877,6 +1911,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
         return;
     }
     observeSession(ctx);
+    state().current.owner = args.value("owner", std::string());
 
     JobPtr job = ctx.jobs().create("play", "Play \"" + sp->name + "\"");
     job->setProgress(-1.0, "Starting");
@@ -1977,6 +2012,7 @@ void playTool(const CallPtr& call) {
     observeSession(ctx);
     const std::string action = lowerCopy(args.value("action", ""));
     const Json sceneRef = args.contains("scene") ? args["scene"] : Json();
+    if (w3::refuseForeignPlay(call, "play " + action, true)) return;
     {
         std::string error;
         if (!applyTimeArgs(ctx, args, error)) {
@@ -3795,27 +3831,27 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "Control Play mode. start: saves modified scenes, builds C++ scripts (minutes), waits until "
-            "running; returns the state + console problems, or isError with compile/script errors. stop: "
-            "restores edit-time state, sums up the session. step: `frames` frames of a paused game. Script "
-            "errors stop play.\nClock (any "
-            "action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause (frozen between "
-            "calls but in wait / send_input / step).";
+            "start: saves modified scenes, builds C++ scripts (minutes), waits until running; returns state + "
+            "problems (isError on build/script errors). stop: restores edit-time state. step: `frames` "
+            "frames while paused. Script errors stop play.\nClock (any action; set = only it; kept): "
+            "time_scale, fixed_fps, auto_pause (runs only in wait / send_input / step).";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
-            {"scene", sceneRef("start: default the start scene (else selected).")},
-            {"wait", withDefault(boolean("start only; false: a job."), true)},
-            {"timeout_seconds", withDefault(number("start/stop: then return a job.", 1, 3600), 120)},
+            {"scene", sceneRef("start: default the start scene.")},
+            {"wait", withDefault(boolean("start; false: a job."), true)},
+            {"timeout_seconds", withDefault(number("start/stop: then a job.", 1, 3600), 120)},
             {"frames", withDefault(integer("", 1, 600), 1)},
             {"time_scale", withDefault(number("", 0, 100), 1)},
             {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
             {"auto_pause", withDefault(boolean(""), false)},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play-time edits (absent: get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or none of the play edits (else get_play_changes).",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
-            {"data", string("start: project, clean or a Tests/Data snapshot.")}
+            {"data", string("start: project, clean or a Tests/Data snapshot.")},
+            {"owner", string("start: claim the session (others then need it, or force).")},
+            {"force", boolean("")}
         }, {"action"});
         tool.handler = playTool;
         registry.addTool(std::move(tool));

@@ -778,7 +778,7 @@ namespace SoLoud
 	}
 
 #if defined(SOLOUD_SSE_INTRINSICS)
-	void Soloud::clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1)
+	void Soloud::clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1, unsigned int aFlags, float aPostClipScaler)
 	{
 		float vd = (aVolume1 - aVolume0) / aSamples;
 		float v = aVolume0;
@@ -786,7 +786,7 @@ namespace SoLoud
 		unsigned int samplequads = (aSamples + 3) / 4; // rounded up
 
 		// Clip
-		if (mFlags & CLIP_ROUNDOFF)
+		if (aFlags & CLIP_ROUNDOFF)
 		{
 			float nb = -1.65f;		__m128 negbound = _mm_load_ps1(&nb);
 			float pb = 1.65f;		__m128 posbound = _mm_load_ps1(&pb);
@@ -794,7 +794,7 @@ namespace SoLoud
 			float cs = -0.1f;		__m128 cubicscale = _mm_load_ps1(&cs);
 			float nw = -0.9862875f;	__m128 negwall = _mm_load_ps1(&nw);
 			float pw = 0.9862875f;	__m128 poswall = _mm_load_ps1(&pw);
-			__m128 postscale = _mm_load_ps1(&mPostClipScaler);
+			__m128 postscale = _mm_load_ps1(&aPostClipScaler);
 			TinyAlignedFloatBuffer volumes;
 			volumes.mData[0] = v;
 			volumes.mData[1] = v + vd;
@@ -850,7 +850,7 @@ namespace SoLoud
 		{
 			float nb = -1.0f;	__m128 negbound = _mm_load_ps1(&nb);
 			float pb = 1.0f;	__m128 posbound = _mm_load_ps1(&pb);
-			__m128 postscale = _mm_load_ps1(&mPostClipScaler);
+			__m128 postscale = _mm_load_ps1(&aPostClipScaler);
 			TinyAlignedFloatBuffer volumes;
 			volumes.mData[0] = v;
 			volumes.mData[1] = v + vd;
@@ -875,7 +875,7 @@ namespace SoLoud
 					f = _mm_max_ps(f, negbound);
 					f = _mm_min_ps(f, posbound);
 
-					//aDestBuffer.mData[d] = f1 * mPostClipScaler; d++;
+					//aDestBuffer.mData[d] = f1 * aPostClipScaler; d++;
 					f = _mm_mul_ps(f, postscale);
 					_mm_store_ps(&aDestBuffer.mData[d], f);
 					d += 4;
@@ -884,14 +884,14 @@ namespace SoLoud
 		}
 	}
 #else // fallback code
-	void Soloud::clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1)
+	void Soloud::clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1, unsigned int aFlags, float aPostClipScaler)
 	{
 		float vd = (aVolume1 - aVolume0) / aSamples;
 		float v = aVolume0;
 		unsigned int i, j, c, d;
 		unsigned int samplequads = (aSamples + 3) / 4; // rounded up
 		// Clip
-		if (mFlags & CLIP_ROUNDOFF)
+		if (aFlags & CLIP_ROUNDOFF)
 		{
 			c = 0;
 			d = 0;
@@ -910,10 +910,10 @@ namespace SoLoud
 					f3 = (f3 <= -1.65f) ? -0.9862875f : (f3 >= 1.65f) ? 0.9862875f : (0.87f * f3 - 0.1f * f3 * f3 * f3);
 					f4 = (f4 <= -1.65f) ? -0.9862875f : (f4 >= 1.65f) ? 0.9862875f : (0.87f * f4 - 0.1f * f4 * f4 * f4);
 
-					aDestBuffer.mData[d] = f1 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f2 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f3 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f4 * mPostClipScaler; d++;
+					aDestBuffer.mData[d] = f1 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f2 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f3 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f4 * aPostClipScaler; d++;
 				}
 			}
 		}
@@ -936,10 +936,10 @@ namespace SoLoud
 					f3 = (f3 <= -1) ? -1 : (f3 >= 1) ? 1 : f3;
 					f4 = (f4 <= -1) ? -1 : (f4 >= 1) ? 1 : f4;
 
-					aDestBuffer.mData[d] = f1 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f2 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f3 * mPostClipScaler; d++;
-					aDestBuffer.mData[d] = f4 * mPostClipScaler; d++;
+					aDestBuffer.mData[d] = f1 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f2 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f3 * aPostClipScaler; d++;
+					aDestBuffer.mData[d] = f4 * aPostClipScaler; d++;
 			}
 		}
 	}
@@ -2173,7 +2173,19 @@ namespace SoLoud
 				_controlfp(mSavedControl, _MCW_DN);
 #endif
 			}
-		} denormalFlush(!(mFlags & NO_FPU_REGISTER_CHANGE));
+		};
+
+		// JasperEngine local patch: the global state the mix reads (mFlags, the post-clip scaler, the
+		// global volume and its fader, the stream time) is read, or advanced, under the audio mutex the
+		// mix takes anyway, and the clip after the unlock uses that snapshot. Stock SoLoud read and
+		// wrote it outside the mutex, so setGlobalVolume, setPostClipScaler and a change of mFlags on
+		// another thread raced the mixer thread. The critical section gains only this bookkeeping.
+		lockAudioMutex_internal();
+		// JasperEngine local patch: the DSP clock (mMixedFrames), under the mutex its readers take
+		mMixedFrames += aSamples;
+		const unsigned int flags = mFlags;
+		const float postClipScaler = mPostClipScaler;
+		DenormalFlushScope denormalFlush(!(flags & NO_FPU_REGISTER_CHANGE));
 
 		float buffertime = aSamples / (float)mSamplerate;
 		float globalVolume[2];
@@ -2186,10 +2198,6 @@ namespace SoLoud
 			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
 		}
 		globalVolume[1] = mGlobalVolume;
-
-		lockAudioMutex_internal();
-		// JasperEngine local patch: the DSP clock (mMixedFrames), under the mutex its readers take
-		mMixedFrames += aSamples;
 
 		// Process faders. May change scratch size.
 		int i;
@@ -2273,9 +2281,9 @@ namespace SoLoud
 		
 		// Note: clipping channels*aStride, not channels*aSamples, so we're possibly clipping some unused data.
 		// The buffers should be large enough for it, we just may do a few bytes of unneccessary work.
-		clip_internal(mOutputScratch, mScratch, aStride, globalVolume[0], globalVolume[1]);
+		clip_internal(mOutputScratch, mScratch, aStride, globalVolume[0], globalVolume[1], flags, postClipScaler);
 
-		if (mFlags & ENABLE_VISUALIZATION)
+		if (flags & ENABLE_VISUALIZATION)
 		{
 			for (i = 0; i < MAX_CHANNELS; i++)
 			{

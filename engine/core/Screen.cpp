@@ -434,12 +434,21 @@ uint64_t Screen::getSafeAreaRevision(){
 }
 
 void Screen::setEditorReference(int canvasWidth, int canvasHeight, int screenWidth, int screenHeight, Scaling scaling){
-    if (canvasWidth == editorCanvasWidth && canvasHeight == editorCanvasHeight && screenWidth == editorScreenWidth &&
+    // the canvas a Play at that screen size has (Fit Width: the canvas's width at the screen's
+    // aspect), which edit mode lays UI out in as Play does (#610)
+    int playCanvasWidth = canvasWidth, playCanvasHeight = canvasHeight;
+    if (canvasWidth > 0 && canvasHeight > 0 && screenWidth > 0 && screenHeight > 0){
+        Rect viewRect;
+        Engine::computeViewLayout(screenWidth, screenHeight, canvasWidth, canvasHeight, scaling, playCanvasWidth, playCanvasHeight, viewRect);
+    }
+    playCanvasWidth = std::max(0, playCanvasWidth);
+    playCanvasHeight = std::max(0, playCanvasHeight);
+    if (playCanvasWidth == editorCanvasWidth && playCanvasHeight == editorCanvasHeight && screenWidth == editorScreenWidth &&
         screenHeight == editorScreenHeight && (int)scaling == editorScaling && safeAreaComputed){
         return;
     }
-    editorCanvasWidth = std::max(0, canvasWidth);
-    editorCanvasHeight = std::max(0, canvasHeight);
+    editorCanvasWidth = playCanvasWidth;
+    editorCanvasHeight = playCanvasHeight;
     editorScreenWidth = std::max(0, screenWidth);
     editorScreenHeight = std::max(0, screenHeight);
     editorScaling = (int)scaling;

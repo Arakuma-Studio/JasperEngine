@@ -1084,6 +1084,22 @@ bool ActionSystem::preparePlayer(Entity entity, AnimationPlayerComponent& player
             bindings.nextUnresolvedRetry = runtime.clock + UNRESOLVED_RETRY_SECONDS;
             resolvedAny = true;
         }
+        // a playing clip none of whose tracks finds its GameObject moves nothing: its paths name
+        // another hierarchy (#360), said once per state and clip (the retries stay quiet)
+        if (state.enabled && bindings.resolved && bindings.resolvedCount == 0 && !bindings.humanoidPath() &&
+                state.unboundWarned != bindings.clip.get()){
+            const std::vector<AnimationClip::Track>& tracks = bindings.clip->getTracks();
+            const auto sampled = std::find_if(tracks.begin(), tracks.end(), [](const AnimationClip::Track& track){
+                // (a property track that finds no component says so itself)
+                return track.isSampled() && !isHumanoidChannel(track.channel) && track.channel != ClipChannel::Property;
+            });
+            if (sampled != tracks.end()){
+                state.unboundWarned = bindings.clip.get();
+                Log::warn("Animation Player '%s': state '%s' plays but binds none of its %zu tracks: no GameObject under the player "
+                          "has the path '%s' (the clip names another hierarchy; its bone names must match the model's)",
+                          scene->getEntityName(entity).c_str(), state.name.c_str(), sampledTrackCount(bindings), sampled->path.c_str());
+            }
+        }
         // the bind stamp of script fields (spec P4), every update whatever the checks above did
         // (a frame that changed the hierarchy too): a reloaded, removed or reordered script binds
         // again (its declared type may have changed)
@@ -1319,13 +1335,20 @@ void ActionSystem::updatePlayers(double dt){
         anim::AnimationPlayerRuntime& runtime = anim::playerRuntime(player);
         runtime.clock += step;
 
-        // play automatically on the first update in a running scene (R44)
+        // play automatically on the first update in a running scene (R44), unless a script
+        // already played or stopped a state on the default clip's layer (Unity plays the default
+        // clip whatever the script started on the other layers)
         if (!player.started){
             player.started = true;
             if (player.playAutomatically && !runtime.states.empty()){
                 const std::string name = player.defaultClip.empty() ? runtime.states[0].name : player.defaultClip;
-                anim::playState(player, name, 0.0f, scene->getEntityName(entity));
+                const int index = runtime.findState(name);
+                const int layer = index >= 0 ? runtime.stateLayer(runtime.states[(size_t)index]) : -1;
+                if (std::find(runtime.scriptLayers.begin(), runtime.scriptLayers.end(), layer) == runtime.scriptLayers.end()){
+                    anim::playState(player, name, 0.0f, scene->getEntityName(entity));
+                }
             }
+            runtime.scriptLayers.clear();
         }
 
         if (!preparePlayer(entity, player, step, poolChanged)){

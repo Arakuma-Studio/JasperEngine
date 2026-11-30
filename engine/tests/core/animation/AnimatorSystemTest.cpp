@@ -172,6 +172,88 @@ TEST_F(AnimatorSystemTest, LayersWithMaskAndAdditive){
     EXPECT_EQ(object.getLayerIndex("Upper"), 1);
 }
 
+// #557: a layer weight a script set before the Animator had a controller is applied when it
+// loads (not the asset's), a reload of the controller keeps a weight fade going, and a layer the
+// controller does not have is warned once
+TEST_F(AnimatorSystemTest, LayerWeightsSetBeforeTheControllerAndAcrossAReload){
+    const std::string base = clip("base", hold("Hips", Vector3(1, 1, 0)));
+    const std::string upper = clip("upper", hold("Hips/Spine", Vector3(0, 2, 0)));
+    ControllerDef def = controller({}, {state("Base", base)});
+    LayerDef layer;
+    layer.name = "Upper";
+    layer.weight = 1.0f;
+    layer.machine.states.push_back(state("Upper", upper));
+    def.layers.push_back(layer);
+    const std::string path = controllerFile("c", def);
+
+    AnimatorComponent& component = animator("");
+    Animator object(&scene, root);
+    animtest::takeWarnings();
+    object.setLayerWeight(1, 0.25f);
+    EXPECT_TRUE(animtest::takeWarnings().empty()) << "no controller yet: the weight waits for it";
+    component.controller = path;
+    component.needsLoad = true;
+    step(0.0);
+    ASSERT_TRUE(instance().bound);
+    EXPECT_NEAR(object.getLayerWeight(1), 0.25f, 1e-6f) << "the script's weight, not the asset's 1";
+
+    // a fade in flight goes on through a reload of the controller
+    object.setLayerWeight(1, 1.0f, 1.0f);
+    step(0.25);
+    EXPECT_NEAR(object.getLayerWeight(1), 0.4375f, 1e-5f);
+    def.layers[0].machine.states.push_back(state("New", base));
+    animtest::writeAsset(path, writeController(def));
+    AnimatorAssetPool::invalidate(path);
+    step(0.25);
+    EXPECT_EQ(instance().controller->states.size(), 3u);
+    EXPECT_NEAR(object.getLayerWeight(1), 0.625f, 1e-5f);
+    step(1.0);
+    EXPECT_NEAR(object.getLayerWeight(1), 1.0f, 1e-6f);
+
+    // a layer the controller does not have: said once, by index or by name
+    animtest::takeWarnings();
+    object.setLayerWeight(5, 0.5f);
+    object.setLayerWeight(5, 0.5f);
+    object.setLayerWeight("Lower", 0.5f, 0.0f);
+    std::vector<std::string> warnings = animtest::takeWarnings();
+    ASSERT_EQ(warnings.size(), 2u);
+    EXPECT_NE(warnings[0].find("unknown layer \"5\""), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[1].find("unknown layer \"Lower\""), std::string::npos) << warnings[1];
+}
+
+// #587: a script names a bone by humanoid slot, by path, or by a name no other bone of the rig has;
+// an unknown one is warned once with the names a bone can have
+TEST_F(AnimatorSystemTest, BoneQueriesTakeAUniqueBoneName){
+    const Entity leftHand = node(spine, "Hand", Vector3(0.2f, 0, 0));
+    const Entity rightHand = node(leg, "Hand", Vector3(-0.2f, 0, 0));
+    (void)leftHand;
+    (void)rightHand;
+    ClipData data;
+    data.wrap = ClipWrapMode::Loop;
+    data.tracks = {track("Hips/Spine/Head", ClipChannel::Position, {key(0, {0, 0.4f, 0}), key(1, {0, 0.4f, 0})}),
+                   track("Hips/Spine/Hand", ClipChannel::Position, {key(0, {0.2f, 0, 0}), key(1, {0.2f, 0, 0})}),
+                   track("Hips/Leg/Hand", ClipChannel::Position, {key(0, {-0.2f, 0, 0}), key(1, {-0.2f, 0, 0})})};
+    animator(controllerFile("c", controller({}, {state("Pose", clip("pose", data))})));
+    step(0.0);
+    step(kAnimatorSystemDt);
+    Animator object(&scene, root);
+    ASSERT_TRUE(object.isLoaded());
+    EXPECT_TRUE(object.hasBone("Hips/Spine/Head"));
+    EXPECT_TRUE(object.hasBone("Head")) << "one bone has the name";
+    const Vector3 byName = object.getBonePosition("Head");
+    const Vector3 byPath = object.getBonePosition("Hips/Spine/Head");
+    EXPECT_NEAR(byName.y, byPath.y, 1e-6f);
+    EXPECT_NEAR(byPath.y, 1.7f, 1e-5f);
+    EXPECT_FALSE(object.hasBone("Hand")) << "two bones have the name: a path tells them apart";
+    EXPECT_TRUE(object.hasBone("Hips/Leg/Hand"));
+    animtest::takeWarnings();
+    object.getBonePosition("Hand");
+    object.getBonePosition("Hand");
+    std::vector<std::string> warnings = animtest::takeWarnings();
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_NE(warnings[0].find("unknown bone \"Hand\": name a humanoid slot (snake_case"), std::string::npos) << warnings[0];
+}
+
 // anim-properties on S21: a state's clip property tracks are written by the Animator (the
 // Animation Player's bindings and key space), a discrete one stepped, a layer blending with what
 // is under it (masks do not stop properties), and an entity keyed only by property tracks is not

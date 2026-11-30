@@ -990,9 +990,12 @@ IosAudioSession AudioSystem::iosSessionFromName(const std::string& name){
 void AudioSystem::applyOutputStage(){
     SoLoud::Soloud& soloud = getSoloud();
     const bool linear = config.outputStage == AudioOutputStage::Linear;
-    // the mixer reads both once per mix
+    // the mixer thread reads both once per mix, holding the audio mutex (a local patch,
+    // engine/libs/soloud/CMakeLists.txt); setPostClipScaler takes it itself
+    soloud.lockAudioMutex_internal();
     soloud.mFlags = linear ? (soloud.mFlags & ~(unsigned int)SoLoud::Soloud::CLIP_ROUNDOFF)
                            : (soloud.mFlags | (unsigned int)SoLoud::Soloud::CLIP_ROUNDOFF);
+    soloud.unlockAudioMutex_internal();
     soloud.setPostClipScaler(linear ? 1.0f : 0.95f);
     Log::print("Audio output stage: %s", config.outputStage == AudioOutputStage::Linear ? "linear" : "roundoff");
 }

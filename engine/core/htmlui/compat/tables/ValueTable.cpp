@@ -115,7 +115,7 @@ namespace {
         {"background-image", "image()", U, FF::None, U, "", "image function not supported; layer dropped (Warning)", "use url() or a gradient"},
         {"background-image", "effect()", R, FF::None, R, "jfx-<name>(...)", "a phase-5 UI effect (jasper://docs/html-ui-effects): a paint effect as an image layer (its paint area from background-clip); unknown names, parameters and values are reported (HTMLUI-FX-*)", ""},
         {"border-radius", "<percentage>", F, FF::PercentRadius, N, "9999px when >= 50%, else dropped", "percentages of the box's width and height, as in CSS (PercentRadius)", ""},
-        {"border-radius", "<h> / <v>", A, FF::None, A, "first radius", "elliptical radii use the horizontal radius (Warning)", ""},
+        {"border-radius", "<h> / <v>", A, FF::PercentRadius, N, "first radius", "elliptical a / b radii as in CSS (PercentRadius)", ""},
         {"border-style", "none", R, FF::BorderStyle, N, "width 0", "exact; passed through once the fork has BorderStyle", ""},
         {"border-style", "hidden", R, FF::BorderStyle, N, "width 0", "exact; passed through once the fork has BorderStyle", ""},
         {"border-style", "solid", R, FF::BorderStyle, N, "solid", "exact; passed through once the fork has BorderStyle", ""},

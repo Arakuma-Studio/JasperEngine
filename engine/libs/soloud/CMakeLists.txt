@@ -33,6 +33,14 @@
 # and Soloud::mBackendLatencyFrames holds the miniaudio device's period x periods (include/soloud.h,
 # src/core/soloud.cpp postinit_internal and mix_internal, src/backend/miniaudio/soloud_miniaudio.cpp):
 # AudioSystem::getDspTime and getOutputLatency, a rhythm game's clock.
+# The mix reads its global state (mFlags, the post-clip scaler, the global volume and its fader, the stream
+# time) under the audio mutex it already takes, and clips with that snapshot after the unlock; setGlobalVolume
+# and setPostClipScaler take the mutex (src/core/soloud.cpp mix_internal and clip_internal, include/soloud.h,
+# src/core/soloud_core_setters.cpp): stock SoLoud read that state outside the mutex, so those setters and
+# AudioSystem's output stage (mFlags, set under the mutex) raced the mixer thread (TSan,
+# PersistenceTest.PlayingSoundKeepsItsVoice). fadeGlobalVolume and getGlobalVolume still take no lock: the
+# engine calls neither. The NoSound backend's running flag is atomic (src/backend/nosound/soloud_nosound.cpp): its
+# mixing thread read it while deinit cleared it.
 # soloud.h declares OutputDebugStringA, which SOLOUD_ASSERT calls on MSVC, instead of including
 # <windows.h> (include/soloud.h): the engine's public headers include soloud.h, and windows.h's macros
 # (near, far, min, max, ERROR, TRANSPARENT...) broke the engine sources that include them.

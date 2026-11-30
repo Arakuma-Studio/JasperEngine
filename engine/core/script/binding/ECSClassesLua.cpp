@@ -1434,6 +1434,7 @@ void LuaBinding::registerECSClasses(lua_State *L){
 
     luabridge::getGlobalNamespace(L)
         .beginClass<PointData>("PointData")
+        .addConstructor<void()>()
         .addProperty("position", &PointData::position, &PointData::position)
         .addProperty("color", &PointData::color, &PointData::color)
         .addProperty("size", &PointData::size, &PointData::size)

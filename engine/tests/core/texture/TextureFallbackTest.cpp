@@ -3,8 +3,9 @@
 
 // What a device that cannot sample a cooked format gets (spec S14 AC9, R11, D5): with "no BPTC"
 // a BC7 file loads as RGBA8 and logs once; a browser with only S3TC transcodes Basis to BC1 /
-// BC3; with nothing compressed and the low-memory fallback on, RGB565 / RGBA4. The decodes are
-// checked against hand-built blocks, so no encoder is needed.
+// BC3; with nothing compressed and the low-memory fallback on, RGB565 / RGBA4; ASTC and ETC2 / EAC
+// decode on the CPU in every game that ships them. The decodes are checked against hand-built
+// blocks and the committed cooks of fixtures/texture_formats, so no encoder is needed.
 
 #include "texture/Ktx2.h"
 #include "texture/TextureData.h"
@@ -17,7 +18,11 @@
 
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -230,15 +235,100 @@ TEST(TextureFallback, NothingAvailableWithLowMemoryPicksRgb565AndRgba4){
     EXPECT_EQ(full.getGpuFormat(), F::RGBA8);
 }
 
-TEST(TextureFallback, UnavailableFormatsFailWithTheReason){
-    TextureFormatSupport none;
-    const std::vector<uint8_t> file = textureFallbackWriteFile(GpuTextureFormat::ASTC_4x4, 4, 4, {std::vector<uint8_t>(16, 0)});
-    TextureData data;
-    std::string error;
-    // the engine has no ASTC decoder (the editor registers one)
-    if (!TextureDecode::canDecode(GpuTextureFormat::ASTC_4x4)){
-        EXPECT_FALSE(data.loadKtx2(file.data(), (unsigned int)file.size(), 0, &none, false, &error));
-        EXPECT_NE(error.find("ASTC_4x4 is not supported by this GPU"), std::string::npos) << error;
+// An Android player whose GPU has no ASTC (an emulator's SwiftShader, a sideloaded install), and
+// any CPU reader of a cooked texture (the HTML UI's images), decode ASTC and ETC2 / EAC on the CPU:
+// the game builds had no decoder of either and drew nothing (#342)
+TEST(TextureFallback, AstcAndEtcTheGpuCannotSampleDecodeOnTheCpu){
+    // ASTC 4x4 void-extent (constant colour) block, LDR, UNORM16 red
+    const std::vector<uint8_t> astc = {0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+    // ETC2 RGBA8: EAC alpha (base 200, multiplier 0) and an individual-mode ETC1 colour block
+    // (both sub-blocks 0xA / 0x5 / 0x3, table 0, every index 0: + 2)
+    const std::vector<uint8_t> etc = {200, 0x00, 0, 0, 0, 0, 0, 0, 0xAA, 0x55, 0x33, 0x00, 0, 0, 0, 0};
+    TextureFallback::resetLogOnce();
+    for (const auto& [format, block, expected] : {std::tuple<GpuTextureFormat, std::vector<uint8_t>, std::array<int, 4>>{GpuTextureFormat::ASTC_4x4, astc, {255, 0, 0, 255}},
+                                                  std::tuple<GpuTextureFormat, std::vector<uint8_t>, std::array<int, 4>>{GpuTextureFormat::ETC2_RGBA8, etc, {172, 87, 53, 200}}}){
+        SCOPED_TRACE(gpuFormatName(format));
+        EXPECT_TRUE(TextureDecode::canDecode(format));
+        const std::vector<uint8_t> file = textureFallbackWriteFile(format, 4, 4, {block}, {{"JE.flags", "alpha"}});
+        const TextureFormatSupport noMobileFormats = everythingBut({GpuTextureFormat::ASTC_4x4, GpuTextureFormat::ETC2_RGBA8});
+        TextureData data;
+        std::string error;
+        ASSERT_TRUE(data.loadKtx2(file.data(), (unsigned int)file.size(), 0, &noMobileFormats, false, &error)) << error;
+        EXPECT_EQ(data.getGpuFormat(), GpuTextureFormat::RGBA8);
+        const uint8_t* p = data.getLevels()[0].data;
+        for (int texel = 0; texel < 16; texel++)
+            for (int c = 0; c < 4; c++)
+                EXPECT_EQ(p[texel * 4 + c], expected[c]) << "texel " << texel << " channel " << c;
+    }
+    for (size_t f = 0; f < kGpuTextureFormatCount; f++)
+        EXPECT_TRUE(TextureDecode::canDecode((GpuTextureFormat)f)) << gpuFormatName((GpuTextureFormat)f);
+}
+
+// ETC2's modes beyond ETC1 (Khronos Data Format 1.3, 21.1): T, H and planar blocks (the cook's
+// UASTC transcodes write none, a third-party KTX2 may)
+TEST(TextureFallback, Etc2TAndHAndPlanarBlocks){
+    auto decodeBlock = [](uint64_t bits){
+        std::vector<uint8_t> block(8);
+        for (int i = 0; i < 8; i++)
+            block[i] = (uint8_t)(bits >> (56 - 8 * i));
+        std::vector<uint8_t> out;
+        EXPECT_TRUE(TextureDecode::decode(GpuTextureFormat::ETC2_RGB8, 4, 4, block.data(), block.size(), out));
+        return out;
+    };
+    auto expectAll = [](const std::vector<uint8_t>& texels, int r, int g, int b, const char* what){
+        ASSERT_EQ(texels.size(), 64u) << what;
+        for (int i = 0; i < 16; i++){
+            EXPECT_EQ(texels[i * 4 + 0], r) << what << " texel " << i;
+            EXPECT_EQ(texels[i * 4 + 1], g) << what << " texel " << i;
+            EXPECT_EQ(texels[i * 4 + 2], b) << what << " texel " << i;
+            EXPECT_EQ(texels[i * 4 + 3], 255) << what << " texel " << i;
+        }
+    };
+    // T: colour 1 (0xA, 0x5, 0x3), colour 2 (0x4, 0x8, 0xC), distance 32; index 0 paints colour
+    // 1, index 3 colour 2 - distance
+    expectAll(decodeBlock(0xF25348CB00000000ull), 170, 85, 51, "T index 0");
+    expectAll(decodeBlock(0xF25348CBFFFFFFFFull), 36, 104, 172, "T index 3");
+    // H: colour 1 (0x9, 0x6, 0xA) >= colour 2 (0x2, 0x3, 0x4), distance 32; index 0 paints colour
+    // 1 + distance, index 1 colour 1 - distance
+    expectAll(decodeBlock(0x4B0D11A600000000ull), 185, 134, 202, "H index 0");
+    expectAll(decodeBlock(0x4B0D11A60000FFFFull), 121, 70, 138, "H index 1");
+    // planar: origin, horizontal and vertical colours equal (40, 100, 20 in 6/7/6 bits): flat
+    expectAll(decodeBlock(0x5148F252C8A51914ull), 162, 201, 81, "planar");
+}
+
+// The cooked fixtures of every ETC2 / EAC and ASTC format (made by the editor's encoders, with the
+// editor's reference decode of each level next to them: fixtures/texture_formats) decode in the
+// engine to exactly those bytes
+TEST(TextureFallback, CookedEtcAndAstcDecodeToTheReferenceBytes){
+    const std::filesystem::path dir = std::filesystem::path(JASPER_TEST_REPO_DIR) / "engine" / "tests" / "core" / "fixtures" / "texture_formats";
+    auto read = [](const std::filesystem::path& path){
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    using F = GpuTextureFormat;
+    for (GpuTextureFormat format : {F::ETC2_RGB8, F::ETC2_RGBA8, F::EAC_R11, F::EAC_RG11, F::ASTC_4x4, F::ASTC_5x5, F::ASTC_6x6,
+                                    F::ASTC_8x8, F::ASTC_10x10, F::ASTC_12x12}){
+        const std::string name = gpuFormatName(format);
+        SCOPED_TRACE(name);
+        const std::vector<uint8_t> file = read(dir / (name + ".ktx2"));
+        const std::vector<uint8_t> reference = read(dir / (name + ".decoded"));
+        ASSERT_FALSE(file.empty());
+        Ktx2Info info;
+        std::string error;
+        ASSERT_TRUE(Ktx2::parseInfo(file, file.size(), info, error)) << error;
+        ASSERT_EQ(info.format, format);
+        Ktx2MemorySource source(file);
+        Ktx2Image image;
+        ASSERT_TRUE(Ktx2::read(source, 0, image, error)) << error;
+        std::vector<uint8_t> decoded;
+        for (uint32_t level = 0; level < info.levelCount; level++){
+            std::vector<uint8_t> pixels;
+            ASSERT_TRUE(TextureDecode::decodeFaces(format, (int)info.levelWidth(level), (int)info.levelHeight(level), (int)info.faces,
+                                                   image.levels[level].data(), image.levels[level].size(), pixels)) << "level " << level;
+            decoded.insert(decoded.end(), pixels.begin(), pixels.end());
+        }
+        ASSERT_EQ(decoded.size(), reference.size());
+        EXPECT_TRUE(decoded == reference) << "the decode differs from the reference bytes";
     }
 }
 

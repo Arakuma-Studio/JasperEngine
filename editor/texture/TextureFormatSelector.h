@@ -63,6 +63,11 @@ namespace jasperengine::editor {
         // an explicit `format` value the selector accepts (GpuTextureFormat names, ETC1S, UASTC, UASTC_HDR)
         static bool isFormatName(const std::string& name);
         static std::vector<std::string> formatNames();
+        // The uncompressed formats an explicit format of this type can be (its prepared levels have
+        // the type's channels: a normal map RG8, a single channel R8, HDR data RGBA16F or RGB9E5);
+        // any block format can be asked for. A float source is an .hdr or .exr (a Lightmap's).
+        static std::vector<GpuTextureFormat> uncompressedFormats(TextureImportType type, bool floatSource);
+        static bool canStoreUncompressed(TextureImportType type, bool floatSource, GpuTextureFormat format);
         // the zstd level of an effort (R5: best 19, normal 15, fast 9)
         static int zstdLevel(TextureEffort effort);
         // block formats of this family need multiples of 4 at mip 0 (BC and ETC2, D3D11; the web

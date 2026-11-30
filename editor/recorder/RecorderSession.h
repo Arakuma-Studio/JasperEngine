@@ -48,12 +48,14 @@ namespace jasperengine::editor::recorder {
     // What the session needs of the editor (App)
     struct Host {
         std::function<bool()> isPlaying;                  // a play session updates (PLAYING or PAUSED)
+        std::function<bool()> isPlayPaused;               // ... and is PAUSED (the game frozen, its UI going on)
         std::function<bool()> isPlayStarting;             // a play session is loading
         std::function<bool(std::string&)> startPlay;
         std::function<void()> stopPlay;
         std::function<void()> resetUiDocuments;         // fresh Play: CSS starts at the recording's clock origin
         std::function<Framebuffer*()> gameFramebuffer;
         std::function<Scene*()> gameScene;                // the running game's (null when none)
+        std::function<bool(Scene*)> isEditScene;          // an open scene of the project (it outlives Play)
         std::function<void(int, int)> setGameRenderSize;  // 0, 0: the view's own
         std::function<void(int&, int&)> gameViewSize;
         std::function<std::string()> sceneName;
@@ -83,6 +85,10 @@ namespace jasperengine::editor::recorder {
         double wallSeconds = 0.0;
         size_t maxQueued = 0;
         std::filesystem::path output;     // the movie, or the sequence's folder (where it would be, on a failure)
+        std::filesystem::path requested;  // the movie's name asked for, when it existed and another was taken ("": none)
+        int64_t requestedFrames = -1;     // the frames asked for (-1: until stopped)
+        bool playEnded = false;           // Play ended before the last frame asked for (a script crash, a stop)
+        std::vector<std::string> consoleErrors;   // the last errors logged while it recorded (a script's)
         std::vector<std::filesystem::path> files;
         std::filesystem::path sidecar;
         double overriddenFixedFps = 0.0;  // MCP play's fixed_fps the recording replaced (0: none)
@@ -160,6 +166,8 @@ namespace jasperengine::editor::recorder {
 
         // called once (main thread) when the recording in progress has finished (MCP record_game)
         void setOnFinished(std::function<void(const Result&)> callback) { onFinished = std::move(callback); }
+        // called (main thread) after each recorded frame with the frames recorded so far (MCP get_job)
+        void setOnProgress(std::function<void(int64_t)> callback) { onProgress = std::move(callback); }
 
     private:
         struct Sink;
@@ -198,6 +206,15 @@ namespace jasperengine::editor::recorder {
         std::future<FfmpegInfo> ffmpegProbe;
         std::mutex mutex;
         std::function<void(const Result&)> onFinished;
+        std::function<void(int64_t)> onProgress;
+        // the log's last id when it started: the errors logged since are the result's
+        uint64_t logCursor = 0;
+        // the last time a game frame ran: a recording no frame comes to fails (a held or paused app)
+        std::chrono::steady_clock::time_point lastAdvance;
+        uint64_t stallFrames = 0;
+        // the scene the shadow debug view was set on, and what it had (restored at the end)
+        Scene* debugViewScene = nullptr;
+        int debugViewBefore = 0;
 
         std::string startWarning;
 
@@ -232,6 +249,9 @@ namespace jasperengine::editor::recorder {
         void releaseHold();
         void checkHold(const FrameMarks& before);
         void recordFrame();
+        void applyDebugView();
+        void restoreDebugView();
+        void checkStall();
         void beginRecording();
         void finish();
         void restoreEngine();
