@@ -2856,6 +2856,11 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, version, 0xf62e9c74u, Int),
     JE_RF(TilemapLayerComponent, enabled, 0x29852799u, Bool),
     JE_RF(TilemapLayerComponent, tileset, 0xaef943f4u, AssetPath),
+    JE_RF(TilemapLayerComponent, tileRules, 0x84169b23u, AssetPath),
+    JE_RF(TilemapLayerComponent, ruleLayer, 0xeeb4165bu, String),
+    JE_RF_ENTITY(TilemapLayerComponent, valueSource, 0xc89a3664u, Entity),
+    JE_RF(TilemapLayerComponent, enabledGroups, 0x171529f9u, Array),
+    JE_RF(TilemapLayerComponent, runtimeRules, 0x56f6b843u, Bool),
     JE_RF(TilemapLayerComponent, tint, 0xb4bb818du, Vector4),
     JE_RF(TilemapLayerComponent, mode, 0x5e09679bu, Enum),
     JE_RF(TilemapLayerComponent, chunkSize, 0x4dcc4cdcu, Int),
@@ -2865,6 +2870,8 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, seed, 0x5ef5fb7du, UInt),
     JE_RF(TilemapLayerComponent, gpuResidency, 0xa006c136u, Enum),
     JE_RF(TilemapLayerComponent, cells, 0xc612bda2u, Custom),
+    JE_RF(TilemapLayerComponent, bakedTiles, 0x6ffabb0cu, Custom),
+    JE_RF(TilemapLayerComponent, valueTable, 0xf6c050d3u, Custom),
 };
 const StructTable kBody_TilemapLayerComponent{"tilemaplayer", kBody_TilemapLayerComponent_fields, std::size(kBody_TilemapLayerComponent_fields)};
 
