@@ -80,7 +80,7 @@ bool Settings::operator==(const Settings& o) const {
            frameRate == o.frameRate && mode == o.mode && singleFrame == o.singleFrame && frameStart == o.frameStart && frameEnd == o.frameEnd &&
            timeStart == o.timeStart && timeEnd == o.timeEnd && exitPlayMode == o.exitPlayMode && recordOnPlay == o.recordOnPlay &&
            outputFolder == o.outputFolder && movieName == o.movieName && sequenceName == o.sequenceName && take == o.take &&
-           format == o.format && quality == o.quality && captureAudio == o.captureAudio;
+           format == o.format && quality == o.quality && captureAudio == o.captureAudio && overwrite == o.overwrite;
 }
 
 fs::path settingsFile(const fs::path& projectPath) {
@@ -118,6 +118,7 @@ bool load(const fs::path& file, Settings& settings, std::string& error) {
     readToken(root["format"], kFormats, settings.format);
     readToken(root["quality"], kQualities, settings.quality);
     readScalar(root["capture_audio"], settings.captureAudio);
+    readScalar(root["overwrite"], settings.overwrite);
     settings.frameRate = std::clamp(settings.frameRate, kMinFrameRate, kMaxFrameRate);
     settings.customWidth = std::clamp(settings.customWidth, kMinSize, kMaxSize);
     settings.customHeight = std::clamp(settings.customHeight, kMinSize, kMaxSize);
@@ -148,6 +149,7 @@ bool save(const fs::path& file, const Settings& s, std::string& error) {
     out << YAML::Key << "format" << YAML::Value << tokenOf(kFormats, s.format);
     out << YAML::Key << "quality" << YAML::Value << tokenOf(kQualities, s.quality);
     out << YAML::Key << "capture_audio" << YAML::Value << s.captureAudio;
+    out << YAML::Key << "overwrite" << YAML::Value << s.overwrite;
     out << YAML::EndMap;
     const io::WriteResult written = io::writeFileAtomic(file, std::string(out.c_str()) + "\n");
     if (!written.ok()) {
@@ -405,6 +407,7 @@ recorder::TestFaults parseTestFaults(const char* text) {
         else if (name == "png") faults.pngWrite = number;
         else if (name == "publish") faults.publish = true;
         else if (name == "hold-limit") faults.holdLimitMs = number;
+        else if (name == "stall-limit") faults.stallLimitMs = number;
         else if (name == "free") faults.freeBytes = number * 1024 * 1024;
     }
     return faults;

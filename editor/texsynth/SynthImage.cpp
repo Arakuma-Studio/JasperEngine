@@ -14,7 +14,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 
 // stb_image_write's in-memory PNG encoder: compiled into the engine (engine/libs/stb), declared
 // only in the implementation part of its header
@@ -93,6 +92,8 @@ namespace jasperengine::editor::texsynth {
         width = height = 0;
         // through an fs::path stream (a narrow path string is not the file's name on Windows
         // when it has non-ASCII characters); stb reads only the header
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) return false;
         std::ifstream file(path, std::ios::binary);
         if (!file) return false;
         stbi_io_callbacks callbacks;
@@ -113,13 +114,38 @@ namespace jasperengine::editor::texsynth {
         return stbi_info_from_callbacks(&callbacks, &file, &width, &height, &comp) != 0;
     }
 
-    bool loadImage(const fs::path& path, Image& out, std::string& error, std::string* sha1, int maxSide) {
+    bool readFileBytes(const fs::path& path, std::vector<uint8_t>& bytes, std::string& error) {
+        bytes.clear();
+        // a path typed into a field passes through directories on its way to a file: libstdc++'s
+        // filebuf opens a directory and then throws on the first read, so it is refused up front
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) {
+            error = (fs::is_directory(path, ec) ? "not a file: " : "cannot open ") + path.string();
+            return false;
+        }
+        const uintmax_t fileSize = fs::file_size(path, ec);
+        if (ec || fileSize > static_cast<uintmax_t>(INT32_MAX)) {
+            error = "cannot read " + path.string();
+            return false;
+        }
         std::ifstream file(path, std::ios::binary);
         if (!file) {
             error = "cannot open " + path.string();
             return false;
         }
-        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        bytes.resize(static_cast<size_t>(fileSize));
+        if (!bytes.empty() && !file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+            bytes.clear();
+            error = "cannot read " + path.string();
+            return false;
+        }
+        return true;
+    }
+
+    bool loadImage(const fs::path& path, Image& out, std::string& error, std::string* sha1, int maxSide) {
+        out = Image();
+        std::vector<uint8_t> bytes;
+        if (!readFileBytes(path, bytes, error)) return false;
         if (sha1) *sha1 = sha1Hex(bytes.data(), bytes.size());
         if (!loadImageFromMemory(bytes.data(), bytes.size(), out, error, maxSide)) {
             error = path.string() + ": " + error;

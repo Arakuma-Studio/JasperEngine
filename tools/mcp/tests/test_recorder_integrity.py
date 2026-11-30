@@ -14,6 +14,7 @@ a good recording.
   JASPER_TEXTURE_LOAD_DELAY_MS) and without (a load that ends within the frame it started in).
 """
 
+import asyncio
 import hashlib
 import json
 import math
@@ -386,6 +387,28 @@ async def test_real_full_disk():
             await check_play_goes_on(ed)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+async def test_stalled_recording_fails():
+    """A recording no game frame comes to (the app paused) fails saying why, instead of waiting for ever (#86)"""
+    async with Editor(create=True, name="Stall", env={"JASPER_TEST_RECORDER_FAIL": "stall-limit=1500"}) as ed:
+        await small_scene(ed)
+        await ed.call("play", action="start")
+        out = ed.scratch.root / "seq"
+        started = await ed.call("record_game", frames=100000, fps=30, format="png", width=64, height=64, output=str(out), exit_play=False,
+                                wait=False)
+        await ed.call("send_input", events=[{"type": "app", "action": "pause"}], frames_after=0)
+        state = started
+        for _ in range(600):
+            state = await ed.call("get_job", job_id=started["job_id"])
+            if state["status"] not in ("running", "pending"):
+                break
+            await asyncio.sleep(0.05)
+        ed.check_eq(state["status"], "failed", f"{json.dumps(state)[:600]}")
+        ed.check("no game frame ran for 1.5 s" in state["message"] and "the app is paused" in state["message"], f"it says why: {state['message']}")
+        ed.check_eq(state["result"].get("failed_step"), "stalled", f"{state['result']}")
+        await ed.call("send_input", events=[{"type": "app", "action": "resume"}], frames_after=0)
+        await check_play_goes_on(ed)
 
 
 # ---- R5: no stand-in frames

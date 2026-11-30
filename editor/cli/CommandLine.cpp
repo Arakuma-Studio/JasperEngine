@@ -3398,6 +3398,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             const ProjectChecks::LuaScriptCheck check = ProjectChecks::checkLuaScript(code, ProjectChecks::projectRelative(root, file), L);
             ProjectChecks::closeIsolatedLuaState(L);
             run.findings.insert(run.findings.end(), check.findings.begin(), check.findings.end());
+            run.findings.insert(run.findings.end(), check.warnings.begin(), check.warnings.end());
         }
         run.checked.push_back({"lua", count});
     }

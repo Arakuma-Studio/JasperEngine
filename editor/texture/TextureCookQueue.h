@@ -170,6 +170,11 @@ namespace jasperengine::editor {
         // textures picks another): the cooked-texture provider answers for it
         void setViewFamily(TextureFamily family);
         TextureFamily getViewFamily() const;
+        // Preferences > Uncompressed Desktop Previews (AppSettings): this queue's desktop cooks
+        // are uncompressed (TextureCookRequest::uncompressedPreview); a change recooks them. The
+        // batch of builds and reimports is not affected. Main thread.
+        void setUncompressedDesktopPreviews(bool uncompressed);
+        bool getUncompressedDesktopPreviews() const;
 
         // the settings of a texture as stored (or inferred when it has none), and when asked its
         // Pixel Art Cleanup recipe; any thread
@@ -206,6 +211,7 @@ namespace jasperengine::editor {
         uint64_t memoryBudget = 2ull << 30;
         uint64_t memoryInUse = 0;
         std::atomic<int> viewFamily{(int)TextureFamily::Desktop};
+        std::atomic<bool> uncompressedDesktopPreviews{false};
 
         mutable std::mutex mutex;           // entries, settings memo, inbox
         std::map<std::pair<std::string, int>, Entry> entries;

@@ -16,7 +16,7 @@ description: >
   statistics and changes and saves nothing.
 inputs:
   lane:
-    description: The cache's lane (linux, unit-core, unit-editor, asan-core, asan-editor, htmlui, smoke, web, android, windows-editor, windows-engine-glcore, windows-engine-d3d11, windows-engine-vulkan, windows-compile, macos; the nightly's own, tools/ci/plan_lanes.py NIGHTLY_OWN_CACHE)
+    description: The cache's lane (linux, unit-core, unit-editor, asan-core, asan-editor, htmlui, smoke, web, android, windows-editor, windows-engine-glcore, windows-engine-d3d11, windows-engine-vulkan, windows-compile, macos; the nightly's and the release's own, tools/ci/plan_lanes.py NIGHTLY_OWN_CACHE, RELEASE_OWN_CACHE)
     required: true
   max-size:
     description: The lane's cap (§10.2), what ccache-save cuts the saved entry to

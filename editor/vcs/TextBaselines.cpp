@@ -142,13 +142,15 @@ void TextBaselines::update(VcsService& service, std::span<const std::filesystem:
                 assign(entry.baseline, BaselineState::Pending, nullptr, revision, std::string());
             }
         }
-        if (entry.read) {
-            std::lock_guard<std::mutex> lock(entry.read->mutex);
-            if (entry.read->done) {
-                if (entry.read->state == BaselineState::Failed && entry.baseline.state != BaselineState::Failed) {
-                    Out::warning("Version control: no baseline for %s: %s", key.c_str(), entry.read->error.c_str());
+        // a reference of its own: once the job has let go, the reset below drops the last other one,
+        // and the guard still has to unlock the read's mutex
+        if (const std::shared_ptr<Read> read = entry.read) {
+            std::lock_guard<std::mutex> lock(read->mutex);
+            if (read->done) {
+                if (read->state == BaselineState::Failed && entry.baseline.state != BaselineState::Failed) {
+                    Out::warning("Version control: no baseline for %s: %s", key.c_str(), read->error.c_str());
                 }
-                assign(entry.baseline, entry.read->state, entry.read->lines, revision, entry.read->error);
+                assign(entry.baseline, read->state, read->lines, revision, read->error);
                 entry.read.reset();
             }
         }
