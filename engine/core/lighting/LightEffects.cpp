@@ -14,6 +14,7 @@
 #include "Scene.h"
 #include "component/LightComponent.h"
 #include "noise/NoiseCompat.h"
+#include "profiler/Profile.h"
 
 #include <cmath>
 
@@ -342,6 +343,8 @@ LightEffectParams LightEffects::paramsOf(const LightComponent& light){
 }
 
 int LightEffects::update(Scene& scene){
+    // R61's budget is per frame for 256 lights (tools/performance/baked_lighting_bench.py)
+    JE_PROFILE_SCOPE("Lighting.Effects");
     auto* lights = scene.getComponentArray<LightComponent>();
     if (!lights)
         return 0;

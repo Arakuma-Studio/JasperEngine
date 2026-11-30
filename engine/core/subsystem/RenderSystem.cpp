@@ -2279,6 +2279,8 @@ namespace {
 }
 
 void RenderSystem::updateObjectLights(){
+    // the light selection's own cost, which S104's bench reads (tools/performance/baked_lighting_bench.py)
+    JE_PROFILE_SCOPE("Lighting.ObjectLights");
     // a directional light that only changed direction (a turning sun)
     auto onlyTurned = [this](int index){
         const SceneLight& light = sceneLights[index];
