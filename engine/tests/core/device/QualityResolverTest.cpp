@@ -306,6 +306,34 @@ TEST_F(QualityResolverTest, SettingsJsonRoundTrip){
     EXPECT_EQ(back, DeviceSettings());
 }
 
+// #603: Project Settings > Quality > Forced Tier, per platform group: an optional key, a player
+// uses it instead of the detected tier; a simulated or set tier still wins, the editor applies none
+TEST_F(QualityResolverTest, ForcedTier){
+    DeviceSettings settings;
+    settings.forcedTier[(size_t)DevicePlatformGroup::Mobile] = DeviceTier::Low;
+    EXPECT_EQ(settings.toJson(), "{\"forced_tier\":{\"mobile\":\"low\"}}");
+    DeviceSettings back;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), back, error)) << error;
+    EXPECT_EQ(back, settings);
+    EXPECT_NE(back, DeviceSettings());
+    EXPECT_FALSE(back.forcedTier[(size_t)DevicePlatformGroup::Desktop].has_value());
+    EXPECT_FALSE(DeviceSettings::fromJson("{\"forced_tier\": {\"mobile\": \"potato\"}}", back, error));
+    ASSERT_TRUE(DeviceSettings::fromJson("{\"forced_tier\": {\"mobile\": null}}", back, error)) << error;
+    EXPECT_EQ(back, DeviceSettings());
+
+    DeviceDetection detection;
+    detection.detected = true;
+    detection.tier = DeviceTier::Ultra;
+    const std::optional<DeviceTier> none;
+    EXPECT_EQ(Device::pickTier(none, none, true, DeviceTier::Low, detection), DeviceTier::Low) << "a player: forced over detected";
+    EXPECT_EQ(Device::pickTier(none, none, true, none, detection), DeviceTier::Ultra) << "no forced tier: the detected one";
+    EXPECT_EQ(Device::pickTier(none, none, true, DeviceTier::Low, DeviceDetection()), DeviceTier::Low) << "before detection too";
+    EXPECT_EQ(Device::pickTier(none, DeviceTier::High, true, DeviceTier::Low, detection), DeviceTier::High) << "Device.setTier wins";
+    EXPECT_EQ(Device::pickTier(DeviceTier::Medium, DeviceTier::High, true, DeviceTier::Low, detection), DeviceTier::Medium) << "the simulation wins";
+    EXPECT_EQ(Device::pickTier(none, none, false, DeviceTier::Low, detection), none) << "the editor applies no tier by itself";
+}
+
 // culling-group-and-simulation-distance R16: Low 0.6, Medium 0.8, High and Ultra inherit 1; a
 // project cell wins and is kept in 0.25..1; never a thermal step's
 TEST_F(QualityResolverTest, SimulationDistanceCell){
