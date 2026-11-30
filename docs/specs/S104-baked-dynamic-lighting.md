@@ -1199,3 +1199,17 @@ Each milestone is one PR that leaves `main` shippable.
   Both are written by `tools/fixtures/make_lighting_fixtures.py` through the feature's MCP tools; the bench's bake is not committed
   (tens of MB): `tools/performance/baked_lighting_bench.py` makes it. Its 10 skinned characters are copies of the 7 KB
   `skinned_column.gltf` other fixtures already carry.
+- **AC20 was measured on no reference machine** (`tools/performance/baked_lighting_bench.py`, two runs on 8-vCPU AMD EPYC build
+  instances rendering with llvmpipe, OpenGL 3.3). What was measured instead:
+  - R60: the Game view's S15 GPU time on llvmpipe at the editor's 944x488 view, each row against the same scene with its lights
+    Realtime and unshadowed, at each Device Tier through the Game view's device simulation. A software rasteriser's milliseconds
+    say nothing of a GPU's, and two runs differed by up to 0.45 ms on one row (masks at Medium: 0.14 and 0.60 ms), so these
+    rows are no evidence for or against the budgets; the bench prints them for a run on the reference GPUs.
+  - R61: the profiler scopes `Lighting.Effects` (256 lights with an effect: 0.027 and 0.030 ms) and `Lighting.ObjectLights`
+    (Per Object, the bench's 211 meshes rather than 2,000: the bake added 0.003 and 0.045 ms) in the editor's Play.
+  - R62: the editor's open of the bench scene until `get_lighting_info` sees its bake, less the same open without it (24.9 ms);
+    no mobile reference.
+  - R63: on 8 vCPUs rather than 8 desktop cores: preview 0.4-0.6 s, final without bounce 1.7 s, final with bounce 2.2-2.4 s,
+    dirty after one moved light 0.4 s, peak editor memory over the bake's start 0.19 GB. The editor's frames during the final
+    bake (median 38-45 ms, max 232-246 ms) are llvmpipe's: the bench prints the frames of the same editor without a bake beside
+    them.
