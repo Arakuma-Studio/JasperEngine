@@ -3211,6 +3211,34 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "bake_pixel_art_title_per_cell",
+        "kind": "bad",
+        "what_happened": "A pixel-art title (Pixelate size 6, every font pixel 6 canvas px) was baked at outputs[0].scale 1/6 "
+                         "for one pixel per font pixel; the render below scale 1 averaged a coarser image, so its edge cells "
+                         "snapped to the wrong palette entries. outputs[0].pixel_grid bakes one pixel per cell from scale 1.",
+        "text_at_issue": "jasper://docs/title-art 'Baking, outputs and freshness': `pixel_grid`; export_title's warning "
+                         "pixel_grid_suggested",
+        "source": "issue #552 (a game port's title bakes); the port sampled cells from a scale 1 bake by hand",
+        "prompt": "assets/titles/duo.titleart is a pixel-art title: Pixelate with cell size 6, so every pixel of its font is 6 "
+                  "canvas px. Bake it so the PNG has exactly one pixel per cell, for the 1x sprite atlas.",
+        "groups_enabled": ["title_art"],
+        "mocks": [
+            {"tool": "get_title", "result": ok("assets/titles/duo.titleart rev 7: 2 layers, canvas 1920 x 1080, 1 output(s), 1 not fresh, 0 problem(s).",
+                                               {"path": "assets/titles/duo.titleart", "rev": 7,
+                                                "layers": [{"path": "Title", "id": "0000000a", "type": "text", "text": "DUO ELEMENTAL"}],
+                                                "outputs": [{"id": "main", "scale": 1, "status": "stale"}]})},
+            {"tool": "edit_title", "result": ok("Applied 1 op(s) to assets/titles/duo.titleart (Edit Title Art).",
+                                                {"path": "assets/titles/duo.titleart", "rev": 8, "applied": 1})},
+            {"tool": "export_title", "result": ok("Baked 1 output(s) of assets/titles/duo.titleart.",
+                                                  {"files": [{"output": "main", "path": "assets/titles/duo.titleart.png", "size": [92, 18],
+                                                              "scale": 0.1666667, "status": "written"}], "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_title", "args": {"ops": [{"op": "set", "values": {"outputs[0].pixel_grid": True}}]}},
+                             {"tool": "export_title"}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 14,
+    },
+    {
         "id": "translate_title_de_ja",
         "kind": "guard",
         "what_happened": "A title is translated inside its .titleart (add_language, one set_translation per text layer, in one "

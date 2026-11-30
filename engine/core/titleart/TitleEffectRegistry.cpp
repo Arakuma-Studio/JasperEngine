@@ -419,6 +419,15 @@ void titleart::normalizeParams(const std::vector<ParamDef>& params, Json& values
     values = std::move(out);
 }
 
+void titleart::stripOmittedParams(const std::vector<ParamDef>& params, Json& values) {
+    if (!values.is_object()) return;
+    for (const ParamDef& p : params) {
+        if (!p.omitDefault) continue;
+        auto it = values.find(p.key);
+        if (it != values.end() && *it == storedDefault(p)) values.erase(it);
+    }
+}
+
 uint32_t titleart::titleArtBakeVersion(const TitleArtDoc& doc) {
     std::set<std::string> effects, generators;
     std::function<void(const Json&)> collectEffects = [&](const Json& list) {
