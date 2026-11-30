@@ -11,7 +11,8 @@ run of the feature too:
   `candle` preset on one side and a Mixed Spot light with bounce on the other, a ball that does not
   contribute (the moving-object path), a camera, and its committed final bake at a low texel
   density. The candle's Effect Speed is 0, so it holds the level it has at time 0 and the game's
-  frame is the editor's at any time. A Lua script on the camera logs once both lights are BAKED in
+  frame is the editor's at any time (recorded at Device Tier Low, the tier the smoke test's software-rendered player
+  detects). A Lua script on the camera logs once both lights are BAKED in
   the game (smoke-expect.txt); smoke-golden.json holds the editor's frame of the scene (record_game)
   that the game's own frame must match (SMOKE_PLAY=1); runtimeShaders is off, so a baked lighting
   variant the build lacks is an error, not a run-time compile.
@@ -203,7 +204,13 @@ async def make_room() -> None:
         await ed.call("save_scene", scene=sid)
         await ed.call("save_project")
         frames = ed.scratch.root / "golden"
-        await ed.call("record_game", frames=1, format="png", width=WIDTH, height=HEIGHT, output=str(frames), timeout_seconds=900)
+        # the smoke test's player renders with llvmpipe, which it detects as Device Tier Low (Device::detect); the editor
+        # applies no detected tier, so the frame is recorded at the tier the game gets
+        await ed.call("set_device_simulation", tier="low", platform="desktop")
+        try:
+            await ed.call("record_game", frames=1, format="png", width=WIDTH, height=HEIGHT, output=str(frames), timeout_seconds=900)
+        finally:
+            await ed.call("set_device_simulation", tier="auto", platform="auto")
         golden = sorted(frames.rglob("*.png"))
         if not golden:
             raise RuntimeError("record_game wrote no frame")
