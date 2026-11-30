@@ -13,8 +13,13 @@
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
 #include "subsystem/RenderSystem.h"
+#include "script/LuaBinding.h"
+
+#include "lua.hpp"
 
 #include <gtest/gtest.h>
+
+#include <string>
 
 // the tests in Pixel Art's namespace: a file-scope using-directive would reach the next source of a
 // unity unit (docs/testing.md, Unity build)
@@ -198,6 +203,34 @@ TEST(ScreenTransitionController, OnCoveredMayStartAnother){
     EXPECT_EQ(ScreenTransition::getPhase(), TransitionPhase::REVEAL);
     ScreenTransition::update(0.5);
     EXPECT_TRUE(inner.isDone());
+    ScreenTransition::reset();
+}
+
+// #359: Lua's options carry the rim's own colours (TransitionOptions.rampColors), over the project's
+// ramp; a bad list is an error naming the field
+TEST(ScreenTransitionController, LuaOptionsTakeRampColors){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const auto run = [L](const char* code){
+        if (luaL_loadstring(L, code) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK){
+            std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "(error)";
+            lua_pop(L, 1);
+            return error;
+        }
+        return std::string();
+    };
+
+    ScreenTransition::reset();
+    ASSERT_EQ(run("Transition.cover('fade', 0.5, {color = '#000000', rampColors = {'#102030', Vector4(1, 0.5, 0, 1)}})"), "");
+    const std::vector<Rgba8> expected = {Rgba8{0x10, 0x20, 0x30, 255}, Rgba8{255, 128, 0, 255}};
+    EXPECT_EQ(ScreenTransition::getRampColors(), expected);
+
+    std::string error = run("Transition.cover('fade', 0.5, {ramp_colors = {'#102030', 'blue'}})");
+    EXPECT_NE(error.find("rampColors[2] must be"), std::string::npos) << error;
+    error = run("Transition.cover('fade', 0.5, {rampColors = {}})");
+    EXPECT_NE(error.find("rampColors must list 1..16"), std::string::npos) << error;
+    error = run("Transition.cover('fade', 0.5, {rampColors = '#102030'})");
+    EXPECT_NE(error.find("rampColors must be a list"), std::string::npos) << error;
     ScreenTransition::reset();
 }
 

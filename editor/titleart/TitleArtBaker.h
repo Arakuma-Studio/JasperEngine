@@ -105,6 +105,8 @@ namespace jasperengine::editor {
         bool cancelled = false;
         std::unique_ptr<titleart::TitleRenderJob> rendering;
         TitleBakeStatus status;
+        // the Pixelate grid of the pixel_grid outputs (cell 0: none of them bakes on it)
+        TitlePixelGrid pixelGrid;
         // S87: the set being baked ("" = the source) and the sets after it
         std::string language;
         std::vector<std::string> pendingLanguages;

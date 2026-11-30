@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "RagdollWizardDialog.h"
+#include "util/TextFit.h"
 #include "component/Transform.h"
 
 #include "Project.h"
@@ -91,7 +92,7 @@ void editor::RagdollWizardDialog::show(){
     EditorModal::error(error);
 
     ImGui::Text("Ragdoll of \"%s\"", scene->getEntityName(root).c_str());
-    ImGui::TextDisabled("A Rigidbody, collider and joint on each bone, and a Ragdoll on this GameObject");
+    editor::textfit::wrappedDisabled("A Rigidbody, collider and joint on each bone, and a Ragdoll on this GameObject");
     ImGui::Separator();
 
     auto nameOf = [scene](Entity e){

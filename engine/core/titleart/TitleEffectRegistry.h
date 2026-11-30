@@ -104,6 +104,9 @@ namespace jasperengine::titleart {
         bool light = false;                         // a colour of light: S84's schemes map it onto light_ramp
         std::vector<ParamDef> rows;                 // RowArray: the params of one row
         size_t maxRows = 0;                         // RowArray: 0 = no limit
+        // left out of the document text and the content hashes while it holds its default (a
+        // param added after documents were saved: theirs stay byte-identical and fresh)
+        bool omitDefault = false;
     };
 
     // What a pass reads besides its input: the layer content without effects, its distance
@@ -297,6 +300,8 @@ namespace jasperengine::titleart {
     // each checked and clamped (warnings with JSON paths under `path`), unknown keys kept, keys
     // sorted
     JASPERENGINE_API void normalizeParams(const std::vector<ParamDef>& params, Json& values, const std::string& path, NormalizeContext& context);
+    // the params marked omitDefault that hold their default, removed (normalizeParams puts them back)
+    JASPERENGINE_API void stripOmittedParams(const std::vector<ParamDef>& params, Json& values);
     // one value checked against its definition: true when it is valid (possibly clamped, with a
     // warning); false when it cannot be (the caller keeps the default)
     JASPERENGINE_API bool normalizeParamValue(const ParamDef& param, Json& value, const std::string& path, NormalizeContext& context);

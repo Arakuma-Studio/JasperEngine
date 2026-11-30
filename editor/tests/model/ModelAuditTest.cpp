@@ -69,4 +69,46 @@ TEST(ModelAudit, AnUnreadRequiredExtensionFailsAndShowsOneFinding){
     closeProject(*project);
 }
 
+// The cook's surface checks (ModelCookRecord::openMeshes, facetedMeshes) as Audit issues: open
+// edges always informational (#585: a kit pillar without its top), faceted normals offering
+// Normals Calculate while the normals are imported (#376)
+TEST(ModelAudit, OpenEdgesAndFacetedNormalsAreInformational){
+    ModelAuditRow row;
+    row.assetPath = "models/kit.glb";
+    row.headerRead = true;
+    row.hasState = true;
+    row.state.status = ModelCookStatus::Cooked;
+    row.state.record.openMeshes = {"Pillar: 4 open edges"};
+    row.state.record.facetedMeshes = {"Bottle: 15 of 16 soft edges drawn hard"};
+    row.resolved.normals = ModelNormals::Import;
+    auto find = [](const std::vector<ModelIssue>& issues, const std::string& code) -> const ModelIssue* {
+        for (const ModelIssue& issue : issues)
+            if (issue.code == code) return &issue;
+        return nullptr;
+    };
+
+    std::vector<ModelIssue> issues = ModelAudit::issues(row);
+    const ModelIssue* open = find(issues, "mesh-open-edges");
+    ASSERT_NE(open, nullptr);
+    EXPECT_EQ(open->severity, "info");
+    EXPECT_EQ(open->fix, ModelIssue::Fix::None);
+    EXPECT_NE(open->message.find("Pillar: 4 open edges"), std::string::npos) << open->message;
+    const ModelIssue* faceted = find(issues, "mesh-faceted");
+    ASSERT_NE(faceted, nullptr);
+    EXPECT_EQ(faceted->severity, "info");
+    EXPECT_EQ(faceted->fix, ModelIssue::Fix::Settings);
+    EXPECT_EQ(faceted->settings, Json({{"normals", "calculate"}}));
+    EXPECT_NE(faceted->message.find("Bottle"), std::string::npos) << faceted->message;
+
+    // calculated normals have nothing to fix; a stale record tells nothing until its recook
+    row.resolved.normals = ModelNormals::Calculate;
+    EXPECT_EQ(find(ModelAudit::issues(row), "mesh-faceted"), nullptr);
+    row.state.stale = true;
+    EXPECT_EQ(find(ModelAudit::issues(row), "mesh-open-edges"), nullptr);
+
+    const nlohmann::json record = nlohmann::json::parse(ModelAudit::recordJson(row.state.record).dump());
+    EXPECT_EQ(record["open_meshes"], nlohmann::json::array({"Pillar: 4 open edges"}));
+    EXPECT_EQ(record["faceted_meshes"], nlohmann::json::array({"Bottle: 15 of 16 soft edges drawn hard"}));
+}
+
 }  // namespace ModelAuditTest_cpp

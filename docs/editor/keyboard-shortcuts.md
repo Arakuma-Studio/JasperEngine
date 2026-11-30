@@ -38,10 +38,18 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Rename | F2 | Editor |
 | Delete | Delete / Backspace | Editor |
 | Frame Selected | F | Editor |
+| Search Hierarchy | Ctrl+F | Hierarchy |
+| Select Previous GameObject | Up | Hierarchy |
+| Select Next GameObject | Down | Hierarchy |
+| Select First GameObject | Home | Hierarchy |
+| Select Last GameObject | End | Hierarchy |
+| Collapse or Select Parent | Left | Hierarchy |
+| Expand or Select First Child | Right | Hierarchy |
 | Search All... | Ctrl+K | Global |
 | Play | Ctrl+P | Global |
 | Pause | Ctrl+Shift+P | Global |
 | Step | Ctrl+Alt+P | Global |
+| Preferences... | Ctrl+, | Editor |
 
 ## Play Mode
 
@@ -160,9 +168,11 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Cycle Overlapping Objects | Ctrl+Mouse Wheel | Scene View |
 | Measure: Snap to Vertices | Hold V | Scene View |
 | Fly Through (3D) | Right Mouse + W/A/S/D/Q/E | Scene View |
-| Orbit (3D) | Alt+Left Drag | Scene View |
-| Pan | Middle Drag (2D: also Space+Left Drag) | Scene View |
-| Zoom | Mouse Wheel | Scene View |
+| Orbit (3D) | Alt+Left Drag / Alt+Two-Finger Drag | Scene View |
+| Pan | Middle Drag / Two-Finger Drag (2D: also Space+Left Drag) | Scene View |
+| Zoom | Mouse Wheel / Pinch / Ctrl+Two-Finger Drag | Scene View |
+| Turn Around the Pivot (3D) | Two-Finger Rotate | Scene View |
+| Frame Selected or All | Two-Finger Double Tap | Scene View |
 | Drop (Physics) | Hold Space | Scene View |
 | Snap onto Surfaces (Physics) | Shift+Left Drag | Scene View |
 | Cancel Gesture | Escape | Scene View |
@@ -355,7 +365,8 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Select All Assets | Ctrl+A | Project |
 | Delete Assets | Delete / Backspace | Project |
 | Rename Asset | F2 | Project |
-| Resize Items | Ctrl+Mouse Wheel | Project |
+| Search Assets | Ctrl+F | Project |
+| Resize Items | Ctrl+Mouse Wheel / Pinch | Project |
 
 ## Title Designer
 
@@ -440,6 +451,7 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Command | Shortcut | Context |
 |---|---|---|
 | Copy Message | Ctrl+C | Console |
+| Search Messages | Ctrl+F | Console |
 
 ## Curve
 

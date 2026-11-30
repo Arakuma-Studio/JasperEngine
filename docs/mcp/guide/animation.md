@@ -291,7 +291,7 @@ frame". Two Animators keying one GameObject's property: the later Animator's val
 | `sprite` | `frame` (index, stepped: Unity's sprite swap) |
 | `light` | `color`, `intensity`, `range`, `innerConeCos`, `outerConeCos` (keys: the full cone angle in degrees, Unity's Spot Angle; not a cosine, not the half angle) |
 | `light2d` | `color`, `intensity`, `range`, `falloff`, `height` |
-| `camera` | `yfov`, `near`, `far`, `left`, `right`, `bottom`, `top` |
+| `camera` | `yfov` (radians), `near`, `far`, `left`, `right`, `bottom`, `top` |
 | `audiosource` | `volume`, `speed` (pitch), `pan` |
 | `fog` | `color`, `density`, `linearStart`, `linearEnd` |
 | `skybox` / `progressbar` | `color` / `value` |

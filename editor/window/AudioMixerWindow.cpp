@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioMixerWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "Theme.h"
@@ -879,7 +880,7 @@ void AudioMixerWindow::drawPopups() {
         } else {
             const size_t count = AudioMixerDocument::subtree(def, group->id).size();
             ImGui::Text("Delete '%s'%s?", group->name.c_str(), count > 1 ? (" and its " + std::to_string(count - 1) + " subgroup(s)").c_str() : "");
-            ImGui::TextDisabled("Its Audio Sources play through Master until a group of that name exists again.");
+            textfit::wrappedDisabled("Its Audio Sources play through Master until a group of that name exists again.");
             EditorModal::message("Delete '" + group->name + "'" + (count > 1 ? " and its " + std::to_string(count - 1) + " subgroup(s)" : std::string()) +
                                  "? Its Audio Sources play through Master until a group of that name exists again.");
             if (EditorModal::button("Delete", "yes")) {
@@ -930,7 +931,7 @@ void AudioMixerWindow::show() {
     if (!loaded) {
         if (!loadError.empty()) {
             ImGui::TextWrapped("%s does not read: %s", FileUtils::pathToGenericUtf8(project->normalizeToAssetsRelative(file)).c_str(), loadError.c_str());
-            ImGui::TextDisabled("Fix the file (undo, or edit it as text); the game plays through an implicit Master meanwhile.");
+            textfit::wrappedDisabled("Fix the file (undo, or edit it as text); the game plays through an implicit Master meanwhile.");
         } else if (chosenFile.empty()) {
             ImGui::TextWrapped("The project has no Audio Mixer: every sound plays through an implicit Master at 0 dB.");
             if (ImGui::Button(ICON_FA_SLIDERS " Create Audio Mixer")) {

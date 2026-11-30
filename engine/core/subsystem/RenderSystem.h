@@ -83,6 +83,8 @@ namespace jasperengine{
 	// S52 (component/SpriteBatchComponent.h)
 	struct SpriteBatchComponent;
 	struct SpriteBatchState;
+	// a Transform's world pose (subsystem/TransformPropagation.h)
+	struct TransformPose;
 
 	namespace particles { struct CompiledEffect; struct ParticleRenderData; struct ParticleSystemState; class EmitterRuntime; }
 	// Legacy u_fs_lighting, declared by forks written before per-object lights: filled per
@@ -4446,6 +4448,19 @@ namespace jasperengine{
 		// propagates what moved and runs the transform stage for it. Nothing moved: one compare.
 		LateTransformResult updateLateTransforms();
 		void updateCamera(CameraComponent& camera, Transform& transform);
+		// What updateCamera builds, without writing anything: the projection from the camera's
+		// settings (clips: left, right, bottom, top in place of its own), the view from a pose of
+		// its Transform (the local values and parent from `transform`, the world ones from `world`)
+		struct CameraMatrices{
+			Matrix4 projection;
+			Matrix4 view;
+			Vector3 direction;
+			Vector3 right;
+			Vector3 worldTarget;
+			Vector3 steadyWorldUp;
+		};
+		static void composeCameraMatrices(const CameraComponent& camera, const Transform& transform, const TransformPose& world,
+		                                  CameraMatrices& out, const float* clips = nullptr);
 		void updateMirrors(Entity mainCameraEntity);
 		Entity createMirrorCamera(Entity mirrorEntity);
 		Entity getMirrorCamera(Entity mirrorEntity) const;

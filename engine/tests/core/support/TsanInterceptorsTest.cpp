@@ -61,6 +61,12 @@ namespace {
         if (levels == 0) std::longjmp(jumpBack, 1);
         jumpNext(levels - 1);
     }
+
+    // setjmp in a frame of its own with no locals: the caller's loop counter is not in the frame longjmp
+    // returns to, which GCC warns it may clobber (-Wclobbered)
+    void jumpOnce(){
+        if (setjmp(jumpBack) == 0) jumpFrom(3);
+    }
 }
 
 // Each jump leaves four frames TSan's shadow stack did not unwind: 100,000 of them ran past its end,
@@ -68,7 +74,7 @@ namespace {
 TEST(TsanInterceptors, LongjmpOutOfNestedCallsUnwinds){
     volatile int jumps = 0;
     for (int i = 0; i < 100000; i++) {
-        if (setjmp(jumpBack) == 0) jumpFrom(3);
+        jumpOnce();
         jumps = jumps + 1;
     }
     EXPECT_EQ(jumps, 100000);

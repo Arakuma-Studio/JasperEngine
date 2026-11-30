@@ -67,6 +67,10 @@ namespace jasperengine {
         static int luaGetScriptInChildren(lua_State* L);
         static int luaGetScriptsInChildren(lua_State* L);
         static int luaGetScriptInParent(lua_State* L);
+        // Unity's GetComponent<T>() by a component wrapper's name: has it, the wrapper or nil
+        static int luaHasComponent(lua_State* L);
+        static int luaGetComponent(lua_State* L);
+        static int luaSceneHasComponent(lua_State* L);
         static int luaFind(lua_State* L);
         static int luaFindWithTag(lua_State* L);
         static int luaFindGameObjectsWithTag(lua_State* L);

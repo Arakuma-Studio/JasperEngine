@@ -5,6 +5,7 @@
 
 #include "TestPaths.h"
 #include "support/AllocationCounter.h"
+#include "titleart/TitleArtHash.h"
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtSchema.h"
 #include "titleart/TitleEffectRegistry.h"
@@ -93,6 +94,40 @@ TEST_F(TitleArtIOTest, EveryMemberIsWrittenWithItsDefault) {
     expected.push_back("scene_3d");     // S86's member (null in a 2D document)
 #endif
     EXPECT_EQ(order, expected);
+}
+
+// #552's additions (Pixelate's `sample`, an output's `pixel_grid`) are left out of the text and the
+// content hashes while they hold their default: a document saved before them stays byte-identical,
+// so its bakes stay fresh, and its renders keep their cache keys
+TEST_F(TitleArtIOTest, AddedMembersAtTheirDefaultAreLeftOut) {
+    TitleArtDoc doc = makeNewTitleArt();
+    doc.root["layers"][0]["effects"] = Json::array({Json{{"type", "pixelate"}, {"enabled", true}, {"params", Json{{"size", 6}}}}});
+    normalizeTitleArt(doc, nullptr);
+    ASSERT_EQ(doc.root["layers"][0]["effects"][0]["params"]["sample"], "average") << "normalize puts the default in the tree";
+    ASSERT_EQ(doc.root["outputs"][0]["pixel_grid"], false);
+    const std::string text = writeTitleArt(doc);
+    EXPECT_EQ(text.find("\"sample\""), std::string::npos);
+    EXPECT_EQ(text.find("\"pixel_grid\""), std::string::npos);
+    EXPECT_NE(text.find("\"align\": \"canvas\""), std::string::npos) << "the other params are still written";
+
+    // the hashes of a tree without the param (an earlier build's) are the same
+    TitleArtDoc earlier = doc;
+    earlier.root["layers"][0]["effects"][0]["params"].erase("sample");
+    const std::string layer = doc.root["layers"][0].value("id", std::string());
+    EXPECT_EQ(hashTitleArt(doc).layers[layer].effects, hashTitleArt(earlier).layers[layer].effects);
+    EXPECT_EQ(hashTitleArt(doc).document, hashTitleArt(earlier).document);
+
+    // a value that differs is written and hashed
+    TitleArtDoc changed = doc;
+    changed.root["layers"][0]["effects"][0]["params"]["sample"] = "center";
+    changed.root["outputs"][0]["pixel_grid"] = true;
+    const std::string changedText = writeTitleArt(changed);
+    EXPECT_NE(changedText.find("\"sample\": \"center\""), std::string::npos);
+    EXPECT_NE(changedText.find("\"pixel_grid\": true"), std::string::npos);
+    EXPECT_NE(hashTitleArt(changed).layers[layer].effects, hashTitleArt(doc).layers[layer].effects);
+    const TitleArtParseResult reread = parseTitleArt(changedText);
+    ASSERT_TRUE(reread.ok);
+    EXPECT_EQ(writeTitleArt(reread.doc), changedText);
 }
 
 TEST_F(TitleArtIOTest, EveryLayerTypeTakesItsDefaults) {

@@ -7,6 +7,8 @@
 // .ttc faces, variable axes, system fonts and Google Fonts.
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -154,7 +156,7 @@ void TitleDesignerWindow::drawFontRow(const std::vector<std::string>& layers, bo
     }
     // R58: a system font copied into the project carries a note
     if (!font.empty() && font.path.rfind(titlefonts::SYSTEM_FONTS_FOLDER, 0) == 0) {
-        ImGui::TextDisabled("System font: check its licence before you ship a game with it");
+        textfit::wrappedDisabled("System font: check its licence before you ship a game with it");
     }
     // R24: when the editor font lacks characters of the text, the text drawn in the layer's own font
     const std::string text = str(*layer, "text");
@@ -238,7 +240,7 @@ void TitleDesignerWindow::drawFontPicker() {
         ImGui::OpenPopup("Font###fontpicker");
         fontPickerOpen = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(520, 560), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(520, 560)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("Font###fontpicker")) {
         if (!fontHovered.empty()) {
             fontHovered.clear();

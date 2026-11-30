@@ -255,7 +255,7 @@ screenshot {view: "game"}
 never shaken. `offsetPosition` and `offsetRotation` on the CameraShaker give the offset of this
 frame.
 
-**What is shaken.** The drawn view is: picking (`screenToRay`), `getViewMatrix()` and
+**What is shaken.** The drawn view is: picking (`screenToRay`), `worldToScreenPoint()`, `getViewMatrix()` and
 `getWorldDirection()` / `getWorldUp()` / `getWorldRight()` follow the shaken view, as they would
 in Unity where the shaker moves the camera. The camera's `direction`, `right`, `target` and
 Transform stay steady, and so does the 3D audio listener (it hears from the unshaken pose).

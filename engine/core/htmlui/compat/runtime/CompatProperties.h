@@ -40,7 +40,7 @@ namespace jasperengine::htmlui::compat {
         StrokeDasharray,     // stroke-dasharray: none | the list as a string
         TextEffect,          // text-effect: none | <function>#, per-character animation (HtmlTextEffects)
         TextEffectIteration, // text-effect-iteration: infinite | <integer>
-        TextEffectTime,      // text-effect-time: ui | game
+        TextEffectTime,      // text-effect-time: auto | ui | game | pausable
         Count
     };
 

@@ -2245,7 +2245,7 @@ std::vector<Setting> mcpSettingsTable() {
                 const std::string family = modelFamilyName((ModelFamily)f);
                 // each R8 setting's default for models that do not set it ("" = the built-in default)
                 for (const std::string& metaKey : modelSettingKeys()) {
-                    // the FBX conversion's keys are each model's own
+                    // the model-only keys (the FBX conversion's, Scale Factor) are each model's own
                     if (isModelOnlySettingKey(metaKey)) continue;
                     const std::vector<std::string>& choices = modelEnumValues(metaKey);
                     const bool isBool = metaKey == "weldVertices" || metaKey == "shipSource";
@@ -4690,6 +4690,30 @@ std::vector<Setting> mcpSettingsTable() {
         }
         {
             Setting s;
+            s.key = "preferences.scene_view.two_finger_drag";
+            s.type = "enum";
+            s.values = {"pan", "zoom"};
+            s.preference = true;
+            s.description = "Scene View: what a trackpad's two-finger drag does in the Scene view and the other pannable views "
+                            "(pan; zoom: as a mouse wheel). A pinch zooms either way.";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().twoFingerZoom ? "zoom" : "pan"); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pan" && value.get<std::string>() != "zoom")) {
+                    error = "must be pan or zoom";
+                    return false;
+                }
+                if (apply) {
+                    SceneViewSettings settings = AppSettings::getSceneViewSettings();
+                    settings.twoFingerZoom = value.get<std::string>() == "zoom";
+                    AppSettings::setSceneViewSettings(settings);
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
+            Setting s;
             s.key = "preferences.project_hub_at_startup";
             s.type = "enum";
             s.values = {"when_no_project", "always"};
@@ -5143,6 +5167,7 @@ const Placement placements[] = {
     {"preferences.sound_browser_match_loudness", "General", "Sound Browser", "Match Loudness", "sound browser audition loudness lufs"},
     {"preferences.textures.uncompressed_previews", "General", "Textures", "Uncompressed Desktop Previews", "texture cook bc7 bc1 compression software renderer llvmpipe ci uncompressed rgba8 preview"},
     {"preferences.project_hub_at_startup", "General", "", "Show Project Hub at Startup", "project hub startup launcher templates"},
+    {"preferences.scene_view.two_finger_drag", "Scene View", "Navigation", "Two-Finger Drag", "trackpad touchpad gesture pinch scroll pan zoom magic mouse"},
     {"preferences.cjk_font_language", "General", "Editor Font", "CJK Font Language", "cjk chinese japanese korean kanji hanja han font language glyphs"},
     {"preferences.cmake_path", "External Tools", "Desktop Build", "CMake", "cmake executable"},
     {"preferences.build_c_compiler", "External Tools", "Desktop Build", "Compiler", "compiler kit c"},
@@ -5372,7 +5397,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Scripting", SettingsScope::Preference, 3, "hot reload during play external script editor"},
         {"Undo", SettingsScope::Preference, 4, "undo redo history"},
         {"Lattice", SettingsScope::Preference, 5, "lattice cage deformer"},
-        {"Scene View", SettingsScope::Preference, 6, "picking pick drop surface rulers animation preview particles"},
+        {"Scene View", SettingsScope::Preference, 6, "navigation trackpad touchpad pinch picking pick drop surface rulers animation preview particles"},
         {"External Tools", SettingsScope::Preference, 7, "cmake compiler emscripten ffmpeg"},
         {"Logging", SettingsScope::Preference, 8, "log levels"},
         {"Pixel Art", SettingsScope::Preference, 9, "sprite preview agent edits highlight"},

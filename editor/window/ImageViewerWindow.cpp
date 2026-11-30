@@ -4,6 +4,7 @@
 #include "ImageViewerWindow.h"
 
 #include "Backend.h"
+#include "widget/CanvasNavigation.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "Log.h"
@@ -261,7 +262,9 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
         : std::clamp(instance.zoom, MIN_ZOOM, MAX_ZOOM);
 
     ImGuiIO& io = ImGui::GetIO();
-    if (canvasHovered && io.MouseWheel != 0.0f) {
+    // a wheel or a pinch zooms at the pointer, a two-finger drag pans, a two-finger double tap fits
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), canvasHovered);
+    if (nav.zoomNotches() != 0.0f) {
         const ImVec2 oldImageSize(imageWidth * displayScale, imageHeight * displayScale);
         const ImVec2 oldImageMin(
             canvasCenter.x - oldImageSize.x * 0.5f + instance.pan.x,
@@ -274,7 +277,7 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
         );
 
         instance.zoom = std::clamp(
-            displayScale * std::pow(1.15f, io.MouseWheel),
+            displayScale * std::pow(1.15f, nav.zoomNotches()),
             MIN_ZOOM,
             MAX_ZOOM
         );
@@ -294,7 +297,7 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
         instance.pan.y += anchoredNewImageMin.y - centeredNewImageMin.y;
     }
 
-    if (canvasHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (canvasHovered && (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || nav.frame)) {
         instance.fitToWindow = true;
         instance.pan = ImVec2(0.0f, 0.0f);
         displayScale = fitScale;
@@ -303,13 +306,15 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
                                  ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f);
         const bool middlePanning = canvasHovered &&
                                    ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f);
-        if (leftPanning || middlePanning) {
+        const bool trackpadPanning = nav.panX != 0.0f || nav.panY != 0.0f;
+        if (leftPanning || middlePanning || trackpadPanning) {
             if (instance.fitToWindow) {
                 instance.zoom = displayScale;
                 instance.fitToWindow = false;
             }
-            instance.pan.x += io.MouseDelta.x;
-            instance.pan.y += io.MouseDelta.y;
+            const ImVec2 delta = trackpadPanning && !leftPanning && !middlePanning ? ImVec2(nav.panX, nav.panY) : io.MouseDelta;
+            instance.pan.x += delta.x;
+            instance.pan.y += delta.y;
         }
     }
 
@@ -381,7 +386,7 @@ void editor::ImageViewerWindow::show() {
             ImGui::SetNextWindowFocus();
             instance.focusRequested = false;
         }
-        ImGui::SetNextWindowSize(ImVec2(720.0f, 520.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(editor::Theme::dpi(ImVec2(720.0f, 520.0f)), ImGuiCond_FirstUseEver);
 
         std::string visibleTitle = instance.filepath.filename().string();
         if (visibleTitle.empty()) {

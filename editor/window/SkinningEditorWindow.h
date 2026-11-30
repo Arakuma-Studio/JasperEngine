@@ -73,6 +73,7 @@ namespace jasperengine::editor {
         Tool tool = Tool::CreateBone;
         int selectedBone = -1;
         float zoom = 4.0f;
+        ImVec2 pan = ImVec2(0.0f, 0.0f);    // screen points the frame sits off the canvas centre
         bool fitRequested = true;
         bool showMesh = true;
         bool showWeights = true;
