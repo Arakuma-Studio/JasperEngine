@@ -1205,6 +1205,9 @@ async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Ed
     sid = O["scene"]
     gem = await scene_prefab(ed, sid, "Gem")
     ed.check("placement" not in (ed.project / gem).read_text(), "a prefab without a block")
+    # the palette follows the selection's Grid: the Object Layer selected again shows its Objects tab
+    await ed.call("select_entities", scene=sid, entities=[O["layer"]])
+    await ui_input.frames(ed, 4)
     start = await project_entry(ed, "Gem.prefab")
     # the floating palette may cover the Project window's entry: then it moves up by its title bar
     close = await ui(ed).find("#CLOSE", PALETTE)
