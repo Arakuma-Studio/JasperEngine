@@ -247,9 +247,11 @@ def binary_facts_bytes(data: bytes, what: str = "the binary") -> dict:
     raise ValueError(f"{what}: not an ELF, PE, Mach-O or wasm binary")
 
 
-# the sections that hold no code or data of the game: debug information, notes and ids differ per build
+# the sections that hold no code or data of the game: debug information, notes and ids differ per build; lld's
+# .relro_padding is the zero fill from the RELRO segment's end to its page boundary, so its size follows where that
+# end falls (two builds whose RELRO data differ by 32 bytes pad by 3,488 and 2,992)
 VOLATILE = re.compile(r"(^|,)(\.?debug|__debug|\.note|\.gnu_debuglink|\.comment|\.symtab|\.strtab|\.build.id|custom:name|"
-                      r"custom:external_debug_info|custom:producers|\.reloc$)")
+                      r"custom:external_debug_info|custom:producers|\.reloc$|\.relro_padding$)")
 
 
 def compare(prebuilt: dict, local: dict, tolerance: float = SECTION_TOLERANCE) -> list[str]:

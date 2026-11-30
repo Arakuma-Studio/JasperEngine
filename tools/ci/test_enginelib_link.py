@@ -192,6 +192,13 @@ class Compare(unittest.TestCase):
             self.assertTrue(any(text in p for p in problems), (text, problems))
 
 
+    def test_the_relro_page_padding_is_not_compared(self):
+        # (the run that found it: every section within 0.16 %, .relro_padding 3,488 against 2,992)
+        a = {**self.base, "sections": {**self.base["sections"], ".relro_padding": 3488}}
+        b = {**self.base, "sections": {**self.base["sections"], ".relro_padding": 2992}}
+        self.assertEqual(el.compare(a, b), [])
+
+
 class Units(unittest.TestCase):
     def test_only_the_games_units(self):
         with tempfile.TemporaryDirectory() as d:
