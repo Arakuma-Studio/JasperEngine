@@ -32,8 +32,8 @@ namespace jasperengine::editor {
     class LightPresetCmd {
     public:
         // The last spec milestone whose fields draw (R9: a preset whose milestone has not landed is
-        // not listed): 1, the effects. The patterns' presets join when M3 lands.
-        static constexpr int LANDED_MILESTONE = 1;
+        // not listed): 3, the effects and the patterns
+        static constexpr int LANDED_MILESTONE = 3;
 
         // The presets the menus and the tool offer, in menu order
         static std::vector<const LightPreset*> listed();

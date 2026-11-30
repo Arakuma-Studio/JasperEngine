@@ -393,6 +393,35 @@ TEST(LightBakerTest, UncoveredTexelsTakeTheirChart){
 
 // ---- channels and lists (AC8)
 
+// R14, R38: a scene whose contributors only occlude (every lit mesh moves) bakes no page and gives
+// no light a channel, but each light its depth tile, and its lights are BAKED: a file the writer takes
+TEST(LightBakerTest, NoReceiversBakesDepthTilesOnly){
+    LightBakeInput input = baseInput(4.0f, LightBakeQuality::FINAL);
+    LightBakeContributor wall;
+    wall.entity = 1;
+    LightBakeSubmesh occluder = surface(true, false);
+    addQuad(wall, occluder, Vector3(0, 0, 2), Vector3(0, 0, -4), Vector3(0, 3, 0), 0, 0, 1, 1);
+    wall.submeshes.push_back(occluder);
+    input.contributors.push_back(wall);
+    input.lights.push_back(pointLight(10, Vector3(-2, 1, 0), 6.0f));
+    input.lights.back().bakeBounce = true;
+    const LightBakeResult result = bakeOk(input);
+    const BakedLightingData& data = result.data;
+    EXPECT_EQ(data.pageCount, 0);
+    EXPECT_TRUE(data.layers.empty());
+    EXPECT_TRUE(data.receivers.empty());
+    ASSERT_EQ(data.lights.size(), 1u);
+    EXPECT_EQ(data.lights[0].maskChannel, -1);
+    EXPECT_EQ(data.lights[0].bounceChannel, -1);
+    EXPECT_EQ(data.lights[0].state, LightBakeState::BAKED);
+    EXPECT_EQ(data.lights[0].depthTile, 0);
+    EXPECT_GT(data.depthAtlasSize, 0);
+    EXPECT_EQ(result.report.channelsUsed, 0);
+    EXPECT_TRUE(result.findings.channelOverflows.empty());
+    std::string error;
+    EXPECT_TRUE(bakedlighting::validate(data, error)) << error;
+}
+
 TEST(LightBakerTest, DisjointLightsShareAChannel){
     LightBakeInput input = baseInput(4.0f, LightBakeQuality::PREVIEW);
     LightBakeContributor strip = floorAt(1, 0, 0, 0, 40.0f);

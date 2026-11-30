@@ -27,6 +27,8 @@ namespace jasperengine {
 
 namespace jasperengine::editor {
 
+    class Project;
+
     // Why a light is STALE (R30), as bits
     enum LightStaleReason : uint32_t {
         LIGHT_STALE_LIGHT_MOVED = 1u << 0,
@@ -85,8 +87,10 @@ namespace jasperengine::editor {
     // are the baked ones), so a later move or removal knows where it was; a change whose old
     // bounds are unknown, and that was no receiver, stales every light ("when in doubt", §2).
     // The scene's world transforms must be current (the editor updates them first).
+    // A contributor still loading (LightBakeCollector::loadingReason with `project`) is compared by
+    // its transform alone: its geometry is not there to compare yet.
     LightBakeStaleness computeLightBakeStaleness(const Scene& scene, const BakedLightingData* data,
-                                                 std::unordered_map<Entity, AABB>& bakedBounds);
+                                                 std::unordered_map<Entity, AABB>& bakedBounds, const Project* project = nullptr);
 
     // R11's comparison of one light with its baked inputs: the reasons it is stale for its own
     // inputs (LIGHT_* bits); `movedBy` receives its distance from the baked position
