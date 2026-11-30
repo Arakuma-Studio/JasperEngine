@@ -421,6 +421,11 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Measure distances: drag from A to B (Esc ends it)";
     b.add("sceneView.deleteMeasure", "Delete Measure", C::SceneView, "Delete", "Backspace").description =
         "Delete the selected measure (while one is selected)";
+    // S104 R116: the depth whose Levels the Level frames edit (a Level or Level World selected)
+    b.add("sceneView.levelDepthUp", "Level Depth Up", C::SceneView, "PageUp").description =
+        "With a Level or Level World selected: edit the Levels one depth up (the others are dimmed)";
+    b.add("sceneView.levelDepthDown", "Level Depth Down", C::SceneView, "PageDown").description =
+        "With a Level or Level World selected: edit the Levels one depth down (the others are dimmed)";
     // S75 R25: rebindable, no default key
     b.add("navigation.pathTester", "Path Tester", C::SceneView).description =
         "Query navigation paths in the Scene view: Shift+click the start, click the end (Esc ends it)";

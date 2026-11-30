@@ -280,4 +280,39 @@ Vector4 newLevelColor(Scene* scene) {
     return leastUsedColor(used);
 }
 
+bool hasTransform(Scene* scene, Entity entity) {
+    return scene && scene->findComponent<Transform>(entity) != nullptr;
+}
+
+Entity parentOf(Scene* scene, Entity entity) {
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->parent : NULL_ENTITY;
+}
+
+Vector3 localPositionOf(Scene* scene, Entity entity) {
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->position : Vector3(0.0f, 0.0f, 0.0f);
+}
+
+Vector3 worldPositionOf(Scene* scene, Entity entity) {
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->worldPosition : Vector3(0.0f, 0.0f, 0.0f);
+}
+
+Matrix4 worldMatrixOf(Scene* scene, Entity entity) {
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->modelMatrix : Matrix4();
+}
+
+std::vector<Entity> descendantsOf(Scene* scene, Entity entity) {
+    std::vector<Entity> out;
+    if (!hasTransform(scene, entity)) return out;
+    auto transforms = scene->getComponentArray<Transform>();
+    // the Transform array holds a branch contiguously, parents first
+    const size_t first = transforms->getIndex(entity);
+    const size_t last = scene->findBranchLastIndex(entity);
+    for (size_t i = first + 1; i <= last && i < transforms->size(); i++) out.push_back(transforms->getEntity(i));
+    return out;
+}
+
 }

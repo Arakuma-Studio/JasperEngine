@@ -159,6 +159,8 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Toggle Pick Lock | L | Scene View |
 | Measure | M | Scene View |
 | Delete Measure | Delete / Backspace | Scene View |
+| Level Depth Up | PageUp | Scene View |
+| Level Depth Down | PageDown | Scene View |
 | Recall Camera Bookmark 1 | Shift+1 | Scene View |
 | Store Camera Bookmark 1 | Ctrl+Shift+1 | Scene View |
 | Recall Camera Bookmark 2 | Shift+2 | Scene View |

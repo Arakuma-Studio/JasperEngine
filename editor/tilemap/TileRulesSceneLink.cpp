@@ -9,7 +9,7 @@
 #include "Scene.h"
 #include "Theme.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "object/Camera.h"
 #include "render/SceneRender.h"
 #include "render/SceneRender2D.h"
@@ -38,7 +38,8 @@ using namespace jasperengine::editor::tilemap;
     Vector3 planeToWorld(const TileLayerContext& context, TilePoint point) {
         float local[3] = {0.0f, 0.0f, 0.0f};
         tilegrid::planeToLocal(context.spec, point, local);
-        return context.transform->modelMatrix * Vector3(local[0], local[1], local[2]);
+        // the layer's world matrix without its Transform's header (tools/check_fanout.py)
+        return levels::worldMatrixOf(context.scene, context.entity) * Vector3(local[0], local[1], local[2]);
     }
 
     // the rule data a Rule layer solves with and its rule layer's index; false when it has none
