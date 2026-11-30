@@ -155,6 +155,11 @@ namespace jasperengine{
         int16_t bases = -1;       // lightDataBases
         int16_t occlusion = -1;   // contactViewport, contactParams, capsuleParams
         int16_t lights2D = -1;    // lights2DAmbient, lights2DAtlasInfo
+        // S104's baked receiver members (includes/lights.glsl LIGHT_DATA_BAKED): bakedPlacement,
+        // bakedLayers, bakedParams; the block form's bakedLights; the block's whole size
+        int16_t baked = -1;
+        int16_t bakedLights = -1;
+        uint16_t size = 0;
     };
 
     struct JASPERENGINE_API SubmeshExtraPass{
@@ -350,6 +355,8 @@ namespace jasperengine{
         // the records form's tail in its lights' block
         std::pair<int, int> slotLightRecords = {-1, -1};
         LightDataTail lightDataTail;
+        // u_bakedLighting of a baked receiver variant (S104, includes/baked_lighting.glsl)
+        std::pair<int, int> slotBakedLighting = {-1, -1};
 
         int slotVSDepthParams = -1;
         unsigned int sizeVSDepthParams = 0; // reflected: an older fork declares the block without mvpMatrix
