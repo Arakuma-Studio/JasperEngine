@@ -861,14 +861,14 @@ namespace {
             return false;
         }
         const std::vector<MeshShaderEnvironment>& environments;
-        std::shared_ptr<const BakedLightingData> bake;
-        // the receiver field of the submesh being collected (receiverField)
-        uint8_t bakedInput = 0;
         // the post colour bit's states, for the points, lines and sky (meshes: environments)
         const std::vector<bool>& postColor;
         std::set<ShaderKey>& keys;
         // where a Title Art Renderer's document is read (its animations' variants)
         const fs::path& projectRoot;
+        // S104: the scene's bake, and the receiver field of the submesh being collected (receiverField)
+        std::shared_ptr<const BakedLightingData> bake;
+        uint8_t bakedInput = 0;
 
         // The effective custom shader: the component's, the scene default, or built-in, with
         // the features the component enables and the define of its blend mode
