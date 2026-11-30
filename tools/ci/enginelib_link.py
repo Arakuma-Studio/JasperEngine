@@ -417,6 +417,12 @@ def ensure_toolchains(ns) -> None:
     print(f"ok: the pinned {group} toolchains in {ns.toolchains}")
 
 
+def platform_archives(directory: Path, platform: str) -> list[Path]:
+    """The platform's engine library archives in `directory`: not their -symbols.zip, which the packager writes beside
+    them and which holds no enginelib-info.json (the editor and enginelib_fetch.py leave it out too)."""
+    return sorted(p for p in directory.glob(f"jasperengine-enginelib-{platform}-*.zip") if not p.name.endswith("-symbols.zip"))
+
+
 def check_units(build: Build, infos: list[dict]) -> None:
     """AC3: the prebuilt build compiled the game's units only, and says which."""
     targets = set().union(*(library_targets(i) for i in infos))
@@ -532,7 +538,7 @@ def main(argv: list[str]) -> int:
     try:
         if ns.run_only:
             return run_only(ns)
-        infos = enginelib_fetch.extract(sorted(ns.archives.glob(f"jasperengine-enginelib-{ns.platform}-*.zip")), ns.libs)
+        infos = enginelib_fetch.extract(platform_archives(ns.archives, ns.platform), ns.libs)
         if not infos:
             raise Failure(f"no jasperengine-enginelib-{ns.platform}-*.zip in {ns.archives}")
         print(f"ok: {len(infos)} archive(s) unpacked into {ns.libs}: {', '.join(i['id'] for i in infos)}")

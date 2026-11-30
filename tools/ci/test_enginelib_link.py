@@ -253,6 +253,16 @@ class Fetch(unittest.TestCase):
                     ef.extract([z], d / "libs")
             self.assertEqual(list((d / "libs").iterdir()), [])
 
+    def test_the_symbols_archive_beside_it_is_not_taken(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            z = enginelib_zip(d, "linux-x64-glcore-release", {"lib/libjasperengine.a": b"!<arch>\n"})
+            with zipfile.ZipFile(d / "jasperengine-enginelib-linux-x64-glcore-release-1-symbols.zip", "w") as s:
+                s.writestr("libjasperengine.debug", b"dwarf")
+            enginelib_zip(d, "web-wasm32-gles3-release", {"lib/libjasperengine.a": b"!<arch>\n"})
+            self.assertEqual(el.platform_archives(d, "linux"), [z])
+            self.assertEqual(ef.extract(el.platform_archives(d, "linux"), d / "libs")[0]["id"], "linux-x64-glcore-release")
+
     def test_the_game_binary(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "game-out"
