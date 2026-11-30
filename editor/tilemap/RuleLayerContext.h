@@ -12,6 +12,7 @@
 
 #include "ecs/Entity.h"
 #include "subsystem/TilemapValues.h"
+#include "tilemap/TileGridLayout.h"
 #include "tilemap/TileRuleSolver.h"
 #include "tilemap/TileRules.h"
 #include "tilemap/TileRulesPool.h"
