@@ -15,10 +15,10 @@
 #include "component/MeshComponent.h"
 #include "cook/LightBakeCook.h"
 #include "jobs/JobSystem.h"
-#include "navigation/NavigationEditor.h"
 #include "subsystem/TransformPropagation.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -137,9 +137,28 @@ namespace jasperengine::editor {
                 if (lbeInside(file, project->getAssetsPath())) return file;
             }
         }
-        // the NavMesh bake's folder (assets/<scene dir>/<SceneName>/), named after the scene
-        const fs::path folder = NavigationEditor::defaultAssetPath(project, sceneProject, NULL_ENTITY, "LightBake", "lightbake").parent_path();
-        return folder / ("LightBake-" + folder.filename().string() + bakedlighting::FILE_EXTENSION);
+        // the NavMesh bake's folder, assets/<scene dir>/<SceneName>/ (a scene inside the assets folder
+        // keeps its own folder), named after the scene
+        fs::path sceneDir;
+        std::string sceneName = sceneProject.name;
+        if (!sceneProject.filepath.empty()){
+            fs::path scenePath = sceneProject.filepath;
+            if (scenePath.is_absolute()){
+                std::error_code ec;
+                scenePath = fs::relative(scenePath, project->getProjectPath(), ec);
+            }
+            sceneDir = scenePath.parent_path();
+            sceneName = scenePath.stem().string();
+            const fs::path assetsRelative = project->getAssetsPath().lexically_normal().lexically_relative(project->getProjectPath().lexically_normal());
+            if (!assetsRelative.empty() && lbeInside(project->getProjectPath() / sceneDir, project->getAssetsPath())){
+                sceneDir = sceneDir.lexically_relative(assetsRelative);
+                if (sceneDir == ".") sceneDir.clear();
+            }
+        }
+        std::string safe;
+        for (char c : sceneName) safe += (std::isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.') ? c : '_';
+        if (safe.empty() || safe == "." || safe == "..") safe = "Scene";
+        return (project->getAssetsPath() / sceneDir / safe / ("LightBake-" + safe + bakedlighting::FILE_EXTENSION)).lexically_normal();
     }
 
     LightBakeEditor::SceneState* LightBakeEditor::stateOf(Project* project, uint32_t sceneId){
@@ -375,7 +394,7 @@ namespace jasperengine::editor {
             outcome.reason = "the bake settings changed";
         }else if (!stale.contributors.empty()){
             const LightBakeContributorChange& first = stale.contributors.front();
-            const std::string name = scene.getEntityName(first.entity);
+            const std::string name = scene.isEntityCreated(first.entity) ? scene.getEntityName(first.entity) : std::string();
             outcome.reason = std::string("a contributor changed: '") + (name.empty() ? "Entity " + std::to_string(first.entity) : name) + "' (" +
                              lightStaleReasonNames(first.reasons).front() + ")";
             if (stale.contributors.size() > 1) outcome.reason += " and " + std::to_string(stale.contributors.size() - 1) + " more";

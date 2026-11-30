@@ -39,7 +39,7 @@ namespace jasperengine::editor {
         }
 
         std::string lbfName(const Scene& scene, Entity entity){
-            const std::string name = scene.getEntityName(entity);
+            const std::string name = scene.isEntityCreated(entity) ? scene.getEntityName(entity) : std::string();
             return "'" + (name.empty() ? "Entity " + std::to_string(entity) : name) + "'";
         }
 
