@@ -242,6 +242,11 @@ uint64_t TextureCooker::workingBytes(const TextureSourceAnalysis& analysis, cons
 bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& request, TextureCookPlan& out, std::string& error){
     out = TextureCookPlan();
     out.resolved = request.settings.resolve(request.family, request.project);
+    if (request.uncompressedPreview){
+        out.resolved.quality = TextureCookQuality::None;
+        out.resolved.format.clear();
+        out.resolved.rdo = -1.0f;
+    }
     out.resolved.cpuReadable = request.cpuReadable || out.resolved.readable;
     out.resolved.cpuReason = request.cpuReadable ? request.cpuReason : (out.resolved.readable ? "Read/Write" : "");
     const bool cube = out.resolved.shape == TextureShape::Cube;
@@ -293,9 +298,14 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     inputs.width = width;
     inputs.height = height;
     out.choice = TextureFormatSelector::select(inputs);
-    if (request.settings.maxSize && std::max(out.analysis.width, out.analysis.height) > out.resolved.maxSize)
+    // a clamp by the family's default Max Size is said as one by an explicit Max Size is
+    if (std::max(out.analysis.width, out.analysis.height) > out.resolved.maxSize){
+        const TexturePlatformSettings& platform = request.settings.platforms[(size_t)request.family];
+        const bool explicitMax = request.settings.maxSize || (platform.override && platform.maxSize);
         out.choice.warnings.push_back(std::to_string(out.analysis.width) + "x" + std::to_string(out.analysis.height) +
-                                      " is clamped to " + std::to_string(width) + "x" + std::to_string(height) + " by Max Size");
+                                      " is clamped to " + std::to_string(width) + "x" + std::to_string(height) + " by Max Size " +
+                                      std::to_string(out.resolved.maxSize) + (explicitMax ? "" : " (the default; raise it to keep the size)"));
+    }
     if (step && out.analysis.stepState != "applied"){
         const std::string why = out.analysis.stepState == "guarded" ? "needs a person (" + out.analysis.stepGuard + ")" : out.analysis.stepGuard;
         out.choice.warnings.push_back("Pixel Art Cleanup did not run: " + why + ". The source is cooked as it is.");

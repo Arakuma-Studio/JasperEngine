@@ -4,7 +4,7 @@
 // Spec S14 AC8 `texture_formats`: every cooked fixture (fixtures/texture_formats/<FORMAT>.ktx2, made
 // by the editor's TextureFormatFixtures test with the CPU decode of each level next to it) is
 // loaded as the runtime loads it: natively when the device samples the format, else through the
-// R11 fallback. Each level is drawn one texel per pixel with nearest sampling, read back, and
+// R11 fallback (the engine's CPU decoders, ASTC and ETC2 included). Each level is drawn one texel per pixel with nearest sampling, read back, and
 // compared with the CPU decode: within 1/255 per channel (the shader's sRGB decode and encode
 // round trip is the only change; 2/255 for a native S3TC decode, whose interpolation is the
 // implementation's). Runs on the headless device (glcore, and Vulkan on lavapipe).
@@ -32,7 +32,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <map>
 
 namespace TextureFormatsGpuTest_cpp {
 
@@ -41,21 +40,6 @@ using namespace jasperengine::test;
 namespace fs = std::filesystem;
 
 namespace {
-
-    // the decoded levels of the fixture being loaded, by size: what the editor's ASTC / ETC2
-    // decoder gives (this binary has none), served to the fallback through TextureDecode
-    std::map<std::pair<int, int>, std::vector<uint8_t>>& formatFixtureLevels(){
-        static std::map<std::pair<int, int>, std::vector<uint8_t>> levels;
-        return levels;
-    }
-
-    bool formatFixtureDecoder(GpuTextureFormat, int width, int height, const uint8_t*, size_t, std::vector<uint8_t>& out){
-        auto it = formatFixtureLevels().find({width, height});
-        if (it == formatFixtureLevels().end())
-            return false;
-        out = it->second;
-        return true;
-    }
 
     std::vector<uint8_t> formatRead(const fs::path& path){
         std::ifstream in(path, std::ios::binary);
@@ -199,8 +183,7 @@ TEST_F(TextureFormatsGpu, CookedFixturesSampleLikeTheirCpuDecode){
         ASSERT_TRUE(Ktx2::parseInfo(bytes, bytes.size(), info, error)) << error;
         const GpuTextureFormat decodedFormat = TextureDecode::decodedFormat(info.format);
 
-        // each level's CPU decode, by size, and the fallback decoder serving them
-        formatFixtureLevels().clear();
+        // where each level's CPU decode starts; the fallback decodes with the engine's own decoders
         std::vector<size_t> offsets;
         size_t at = 0;
         const size_t texelBytes = gpuFormatInfo(decodedFormat).bytesPerBlock;
@@ -209,11 +192,9 @@ TEST_F(TextureFormatsGpu, CookedFixturesSampleLikeTheirCpuDecode){
             offsets.push_back(at);
             const size_t size = (size_t)w * h * texelBytes;
             ASSERT_LE(at + size, decoded.size());
-            formatFixtureLevels()[{w, h}] = std::vector<uint8_t>(decoded.begin() + (long)at, decoded.begin() + (long)(at + size));
             at += size;
         }
-        if (!TextureDecode::canDecode(info.format))
-            TextureDecode::registerDecoder(info.format, formatFixtureDecoder);
+        ASSERT_TRUE(TextureDecode::canDecode(info.format));
 
         TextureData data;
         ASSERT_TRUE(data.loadKtx2(bytes.data(), (unsigned int)bytes.size(), 0, pass == 0 ? &device : &uncompressed, false, &error)) << error;

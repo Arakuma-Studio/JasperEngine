@@ -662,7 +662,8 @@ const EnumOptions& waterWakeResolutionOptions() {
 const EnumOptions& uiRenderModeOptions() {
     static const EnumOptions options = {
         {(int)UIRenderMode::OVERLAY, "overlay", "Screen Space - Overlay"},
-        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"}
+        {(int)UIRenderMode::CAMERA, "camera", "Screen Space - Camera"},
+        {(int)UIRenderMode::OVERLAY_ABOVE_LAYERS, "overlay_above_layers", "Screen Space - Overlay (Above Layers)"}
     };
     return options;
 }
@@ -3793,7 +3794,8 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 Command* cmd = nullptr;
                 if (endsWith(propertyName, "shaderTextures")) {
                     std::vector<std::pair<std::string, Texture>> textures;
-                    if (shaderTexturesFromJson(project, scene, manifest.get(), library, value, textures, why, editedKeys)) {
+                    const auto* current = static_cast<const std::vector<std::pair<std::string, Texture>>*>(property.ref);
+                    if (shaderTexturesFromJson(project, scene, manifest.get(), library, value, textures, why, editedKeys, current)) {
                         cmd = new PropertyCmd<std::vector<std::pair<std::string, Texture>>>(project, sceneId, entity, component, propertyName, textures, onChanged);
                     }
                 } else if (endsWith(propertyName, "shaderFeatures")) {

@@ -488,7 +488,8 @@ namespace SoLoud
 		// Perform 3d audio calculation for array of voices
 		void update3dVoices_internal(unsigned int *aVoiceList, unsigned int aVoiceCount);
 		// Clip the samples in the buffer
-		void clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1);
+		// (JasperEngine local patch: the flags and post-clip scaler of the mix's snapshot, read under the audio mutex)
+		void clip_internal(AlignedFloatBuffer &aBuffer, AlignedFloatBuffer &aDestBuffer, unsigned int aSamples, float aVolume0, float aVolume1, unsigned int aFlags, float aPostClipScaler);
 		// Remove all non-active voices from group
 		void trimVoiceGroup_internal(handle aVoiceGroupHandle);
 		// Get pointer to the zero-terminated array of voice handles in a voice group

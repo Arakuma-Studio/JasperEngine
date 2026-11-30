@@ -2778,6 +2778,49 @@ void NavigationSystem::move(Entity entity, const Vector3& offset) {
     }
 }
 
+void NavigationSystem::resetAgents() {
+    if (!runtime)
+        return;
+    Runtime& r = *runtime;
+    for (auto& entry : r.agents) {
+        Runtime::Agent& agent = entry.second;
+        if (agent.placed && !agent.onGrid && agent.crowdIndex >= 0) {
+            auto surface = r.surfaces.find(agent.surface);
+            if (surface != r.surfaces.end() && surface->second.crowd)
+                surface->second.crowd->removeAgent(agent.crowdIndex);
+        }
+        auto grid = r.grids.find(agent.surface);
+        if (grid != r.grids.end()) {
+            grid->second.reservations.release((uint32_t)entry.first);
+            for (uint32_t& holder : grid->second.occupancy) {
+                if (holder == (uint32_t)entry.first)
+                    holder = 0;
+            }
+        }
+        if (NavMeshAgentComponent* component = scene->findComponent<NavMeshAgentComponent>(entry.first)) {
+            // what the agent's runtime state was before anything placed it
+            const NavMeshAgentComponent fresh;
+            component->destination = fresh.destination;
+            component->hasPath = fresh.hasPath;
+            component->isStopped = fresh.isStopped;
+            component->pathPending = fresh.pathPending;
+            component->pathStatus = fresh.pathStatus;
+            component->remainingDistance = fresh.remainingDistance;
+            component->velocity = fresh.velocity;
+            component->desiredVelocity = fresh.desiredVelocity;
+            component->nextPosition = fresh.nextPosition;
+            component->isOnNavMesh = fresh.isOnNavMesh;
+            component->isOnOffMeshLink = fresh.isOnOffMeshLink;
+            component->stuckTime = fresh.stuckTime;
+            component->lastPathFailure = fresh.lastPathFailure;
+        }
+    }
+    r.agents.clear();
+    r.gridRequests.clear();
+    r.events.clear();
+    r.orderDirty = true;
+}
+
 void NavigationSystem::completeOffMeshLink(Entity entity) {
     NavMeshAgentComponent* agent = scene->findComponent<NavMeshAgentComponent>(entity);
     if (!agent || !runtime)

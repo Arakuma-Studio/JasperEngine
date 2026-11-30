@@ -885,7 +885,6 @@ namespace jasperengine::editor{
         // the orientation comes from PresentationSettings (Player > Resolution and Presentation)
         bool abiArmeabiV7a = true;
         bool abiArm64V8a = true;
-        bool abiX86 = true;
         bool abiX86_64 = true;
         std::set<std::string> permissions;
         AndroidInternetAccess internetAccess = AndroidInternetAccess::Auto;
@@ -1341,6 +1340,9 @@ namespace jasperengine::editor{
 
         mutable std::mutex playSessionMutex;
         std::shared_ptr<PlaySession> activePlaySession;
+        int busyFrames = 0;
+        std::string busyFramesLabel;
+        static constexpr int kBusyFramesAfterLoad = 5;
         double lastStopCpuMs = 0.0;
         size_t closedSceneScriptReads = 0;
 
@@ -1382,6 +1384,8 @@ namespace jasperengine::editor{
         // The GameObjects a click and the box select from in a scene the Scene view draws:
         // the authored ones, and while it runs what the game made in it
         std::vector<Entity> getPickableEntities(const SceneProject* sceneProject) const;
+        // The game's main camera, before the scene's scripts init (they read scene.camera)
+        void setRuntimeCamera(const PlayRuntimeScene& entry);
         void prepareRuntimeScene(PlayRuntimeScene& entry);
         // the Scene view's picking (editor/picking) reads the pickable GameObjects and their bounds
         friend class ScenePicker;
@@ -2614,6 +2618,12 @@ namespace jasperengine::editor{
         // The autosave interval in effect for a scene (it doubles when encoding it is slow)
         float getAutosaveInterval(uint32_t sceneId) const;
 
+        // The editor frames after a scene opened or the game started: their first draws load its
+        // documents and make its pipelines, known long work the editor loop tells the hang
+        // watchdog of (a busy scope per frame). takeBusyFrame: this frame's label, or empty
+        void holdBusyFrames(int frames, const std::string& label);
+        std::string takeBusyFrame();
+
         // What the next scene load does with a usable crash backup, instead of asking the host
         // (MCP open_scene recovery=...); cleared by that load
         void setNextRecoveryChoice(RecoveryChoice choice);
@@ -2689,8 +2699,9 @@ namespace jasperengine::editor{
         // takes the file's current values, as a scene's do when it opens: a prefab follows its
         // linked materials wherever it is read (Prefab Mode, instances, Play's templates, the cook
         // and the export; S98 REQ-29). The prefab file is written only when the prefab is saved.
-        // updateRender: the registry draws (its meshes reload what changed). True when one changed.
-        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false) const;
+        // updateRender: the registry draws (its meshes reload what changed). document: names the
+        // scene or prefab in one warning when values saved in it were replaced. True when one changed.
+        bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
@@ -3021,13 +3032,14 @@ namespace jasperengine::editor{
 
         // the declared properties of every script in the scene, from the saved files (one cache
         // for the pass when none is given)
-        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr);
+        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Returns true when a script property definition changed. inMemoryContent: the code being
-        // edited of the file at inMemoryPath. cache: shared by the calls of one pass
+        // edited of the file at inMemoryPath. cache: shared by the calls of one pass. markModified
+        // false: the lists only follow the script files (written with the next save, as a load does)
         // A value that held its property's old default takes the new one (logged: by the cache's
         // pass when one is given, else at once)
         bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
-                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr);
+                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr, bool markModified = true);
         // Every script of a registry (a prefab asset's) refreshed the same way; owner names it in the log
         bool updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache);
         // updateScriptProperties of the prefab assets loaded (their instances are made from them),

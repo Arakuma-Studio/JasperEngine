@@ -2608,7 +2608,9 @@ namespace jasperengine{
 		// the transform stage (S95 REQ-5): what update() builds from the propagated world matrices,
 		// run again by updateLateTransforms for what moved after it. Each reads the needUpdate
 		// flags of the propagation; the bool ones say whether a mesh's bounds need making
-		bool updateSkinBindingBones();
+		// late: the late pass, where an Animator's skin whose joints it writes follows a joint
+		// moved after it (onPostUpdate)
+		bool updateSkinBindingBones(bool late = false);
 		void updateCameraView(CameraComponent& camera, Transform& cameraTransform, Entity cameraEntity);
 		void updateInstancedMeshView(Entity entity, MeshComponent& mesh, InstancedMeshComponent& instmesh, Transform& transform,
 		                             CameraComponent& mainCamera, Transform& mainCameraTransform, bool batchSort, bool batchSortChanged);
@@ -3794,6 +3796,17 @@ namespace jasperengine{
 		float overlayCanvasWidth = 0.0f;
 		float overlayCanvasHeight = 0.0f;
 		void documentsCanvas(const CameraComponent& camera, float& width, float& height) const;
+		// #571 (UIRenderMode::OVERLAY_ABOVE_LAYERS): the main camera's screen documents, held back from
+		// its frame until every scene has drawn (drawDocumentsAboveLayers), with the view they go to
+		struct DocumentsAboveLayers {
+			bool pending = false;
+			Framebuffer* target = nullptr;   // the view's framebuffer, nullptr: the swapchain
+			Rect viewRect;
+			float canvasWidth = 0.0f;
+			float canvasHeight = 0.0f;
+		};
+		DocumentsAboveLayers documentsAboveLayers;
+		CameraRender documentsAboveLayersPass;
 
 		// user post-process chain
 		void loadPostProcess();
@@ -3963,6 +3976,11 @@ namespace jasperengine{
 			uint64_t targetsCreated = 0;    // layer targets created or resized since the scene started
 		};
 		const CanvasGroupRenderStats& getCanvasGroupRenderStats() const { return lastCanvasGroupRenderStats; }
+
+		// #571: composites the screen documents of a scene in UIRenderMode::OVERLAY_ABOVE_LAYERS over the
+		// view its frame drew, in a pass of their own; the engine calls it once every scene of the
+		// frame (or of an editor view) has drawn, bottom scene first. Nothing in the other modes
+		void drawDocumentsAboveLayers();
 
 		// S41: the layout of the Pixel Perfect Camera driving the main camera (null: none), and
 		// whether the scene's objects draw pixel-snapped variants

@@ -83,7 +83,7 @@ embedded in a `.glb` or a data URI stay in the model.
 
 | field | values | notes |
 |---|---|---|
-| `type` | default, normal, sprite, ui, lightmap, single_channel, hdr | inferred: normal slots, sprites/tilemaps/particles, UI images, occlusion slots, .hdr/.exr |
+| `type` | default, normal, sprite, ui, lightmap, single_channel, hdr | inferred: normal slots, sprites/tilemaps/particles, UI images, occlusion slots, .hdr/.exr; a shader's `@texture ... linear` slot infers `srgb: false`, a `@texture ... lookup` slot `quality: none`, `mipmaps: false`, `streamable: false` |
 | `shape` | 2d, cube | cube: one file holding a 4:3 or 3:4 cross |
 | `srgb` | bool | colour vs data; normal, single_channel, lightmap and hdr default to data |
 | `alphaSource` | input, from_gray, none | |
@@ -121,6 +121,13 @@ swaps in place. A source change on disk or a settings edit cancels the texture's
 queues them again. The status bar shows `Cooking textures 12/40` with Cancel; the Project
 window badges queued, cooking and failed textures.
 
+Preferences > General > Textures > Uncompressed Desktop Previews (`settings.yaml`
+`textures.uncompressed_previews`, MCP `preferences.textures.uncompressed_previews`) makes those
+desktop cooks uncompressed (RGBA8 + Zstd, a key of their own): a software renderer (llvmpipe on a
+CI machine or a harness) decodes BC7 / BC1 per texel fetch, 15-20x the cost of RGBA8 in a shader
+that samples a texture several times per fragment. The cook report then shows those cooks; builds
+cook BC as always.
+
 ## The runtime
 
 - **Loads** read the KTX2's metadata and its mip tail (the levels of at most 64 px, at the start
@@ -129,8 +136,10 @@ window badges queued, cooking and failed textures.
   included); single-threaded web builds transcode on the main thread, everything while the scenes
   load, then in 4 ms slices of each frame (UASTC in bands of 32 block rows, ETC1S a level at a
   time).
-- **Fallbacks**: a desktop GPU without a cooked BC format gets it decoded on the CPU (bcdec);
-  the web transcodes to the first format its browser samples: ETC1S colour to ETC2 > BC1/BC3,
+- **Fallbacks**: a desktop GPU without a cooked BC format gets it decoded on the CPU (bcdec),
+  and an Android GPU without ASTC or ETC2 (an emulator, a sideloaded install) the same way
+  (astcenc's decompressor, linked into Android players, and the engine's ETC2 / EAC decoder), as
+  is every texture a CPU reader takes from a cook (the HTML UI's images); the web transcodes to the first format its browser samples: ETC1S colour to ETC2 > BC1/BC3,
   UASTC colour to ASTC 4x4 > BC7 > ETC2 > BC3/BC1, normal maps to BC5 > EAC RG11 > ASTC 4x4
   (UASTC) > RG8, single channel to BC4 > EAC R11 > ASTC 4x4 (UASTC) > R8, HDR to BC6H > RGB9E5 >
   RGBA16F, then uncompressed (every WebGL2 device with ASTC or BPTC has ETC2 or S3TC too, so ETC1S

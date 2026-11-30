@@ -31,6 +31,7 @@ namespace jasperengine {
         bool startQueued = false;    // waiting in the start queue
         bool destroying = false;     // being destroyed or unloaded: it is never enabled again
         bool destroyed = false;      // onDestroy ran (or was not due): no more messages
+        uint64_t viewChangesAtInit = 0;   // Engine::getViewChangeCount() before its init
     };
 
     // Unity's MonoBehaviour lifecycle for Lua and C++ scripts (script-lifecycle spec 6), on the
