@@ -273,14 +273,14 @@ TEST_F(LevelFramesTest, AThumbnailDrawsTheLayersTopLast) {
     leveloverview::thumbnailSize(scene, level, levelframes::THUMBNAIL_MAX_SIDE, width, height);
     EXPECT_EQ(width, 4) << "one pixel per cell";
     EXPECT_EQ(height, 2);
-    pixelart::PixelImage image(width, height);
+    editor::pixelart::PixelImage image(width, height);
     leveloverview::drawLevel(scene, level, image, 0, 0, width, height, fakeColors());
     // row 0 is the top row (y 1): cell (3, 1) holds the top layer's tile 5
-    EXPECT_EQ(image.at(3, 0), (pixelart::PixelRgba{50, 205, 0, 255}));
-    EXPECT_EQ(image.at(0, 0), (pixelart::PixelRgba{10, 245, 0, 255}));
+    EXPECT_EQ(image.at(3, 0), (editor::pixelart::PixelRgba{50, 205, 0, 255}));
+    EXPECT_EQ(image.at(0, 0), (editor::pixelart::PixelRgba{10, 245, 0, 255}));
     // the bottom row: (0, 0) has the top layer's tile, (1, 0) only the bottom one's
-    EXPECT_EQ(image.at(0, 1), (pixelart::PixelRgba{50, 205, 0, 255}));
-    EXPECT_EQ(image.at(1, 1), (pixelart::PixelRgba{10, 245, 0, 255}));
+    EXPECT_EQ(image.at(0, 1), (editor::pixelart::PixelRgba{50, 205, 0, 255}));
+    EXPECT_EQ(image.at(1, 1), (editor::pixelart::PixelRgba{10, 245, 0, 255}));
 }
 
 TEST_F(LevelFramesTest, AThumbnailGoesStaleExactlyWhenItsPictureChanges) {
@@ -334,7 +334,7 @@ TEST_F(LevelFramesTest, AThumbnailBuildsWithinItsBudget) {
     for (int run = 0; run < 5; run++) {
         const auto start = std::chrono::steady_clock::now();
         leveloverview::thumbnailSize(scene, level, levelframes::THUMBNAIL_MAX_SIDE, width, height);
-        pixelart::PixelImage image(width, height);
+        editor::pixelart::PixelImage image(width, height);
         leveloverview::drawLevel(scene, level, image, 0, 0, width, height, colors);
         best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         EXPECT_EQ(image.at(width / 2, height / 2)[3], 255) << "drawn";
@@ -385,15 +385,15 @@ TEST_F(LevelFramesTest, TheOverviewListsNeighboursSpansAndCounts) {
 
     // the image: the same scene, the same bytes
     double scale = 0.0;
-    const pixelart::PixelImage image = leveloverview::overviewImage(scene, overview, fakeColors(), 1024, scale);
+    const editor::pixelart::PixelImage image = leveloverview::overviewImage(scene, overview, fakeColors(), 1024, scale);
     EXPECT_EQ(image.width(), 80) << "one pixel per cell of the smallest Grid";
     EXPECT_EQ(image.height(), 22);
     EXPECT_DOUBLE_EQ(scale, 1.0);
-    const pixelart::PixelImage again = leveloverview::overviewImage(scene, overview, fakeColors(), 1024, scale);
+    const editor::pixelart::PixelImage again = leveloverview::overviewImage(scene, overview, fakeColors(), 1024, scale);
     EXPECT_EQ(image.hash(), again.hash());
     EXPECT_EQ(image.encodePng(), again.encodePng());
     // capped: the longest side at most maxSide
-    const pixelart::PixelImage small = leveloverview::overviewImage(scene, overview, fakeColors(), 40, scale);
+    const editor::pixelart::PixelImage small = leveloverview::overviewImage(scene, overview, fakeColors(), 40, scale);
     EXPECT_EQ(small.width(), 40);
     EXPECT_DOUBLE_EQ(scale, 0.5);
 }
