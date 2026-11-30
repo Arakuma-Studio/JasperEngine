@@ -63,7 +63,8 @@ with sRGB 0-1 colours, at most 8 keys of each. Errors name the path (`keys[2][4]
 ## Recording the game
 
 `record_game` records the Game view as a job: it enters Play when needed, runs the game at
-exactly 1/fps per frame (frame k is game time k/fps, the same on every machine) and writes:
+exactly 1/fps per frame (frame k is game time k/fps; `Time.time`, `Time.frameCount` and the
+shader clock start at 0 with Play, so two takes of a scene see the same clocks) and writes:
 
 - `format: "png"`: a sequence `Recordings/<Scene>_<Take>/frame_0000.png...` (no FFmpeg needed);
 - `"mp4"` (H.264) or `"mov"` (ProRes 422 HQ): through the user's FFmpeg (`JASPER_FFMPEG`,
