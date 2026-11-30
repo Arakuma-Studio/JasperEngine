@@ -78,11 +78,14 @@
 #include "component/DialogueRunnerComponent.h"
 #include "component/WheelColliderComponent.h"
 #include "component/VehicleDrivetrainComponent.h"
+#include "component/TilemapCollider2DComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/MapImportComponent.h"
 #include "component/ObjectLayerComponent.h"
 #include "particles/ParticleEffectCodec.h"
+#include "support/EditorTestSupport.h"
 #include "reflect/Reflect.h"
 #include "component/ActionComponent.h"
 
@@ -751,6 +754,131 @@ TEST(StreamComponent, ScriptEnumPropertiesRoundTrip){
     EXPECT_EQ(std::get<ScriptPropertyList>(decoded.scripts[0].properties[1].value), std::get<ScriptPropertyList>(drops.value));
     EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::ScriptComponent, &decoded)), text);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// S104 AC28 (R133, R135): the Tile Rules fields of a Tilemap Layer round-trip in the §6.3 shape
+// (asset reference with its GUID, Value Source as a GameObject id, baked tiles per chunk) and of a
+// collider (source values); a layer and a collider saved under S50 re-save byte for byte (every
+// new field left out at its default)
+TEST(StreamComponent, TilemapRuleFieldsRoundTripAndS50LayersResaveIdentical){
+    TilemapLayerComponent layer;
+    layer.tileset = AssetRef("tiles/cave.tileset");
+    layer.tileRules = AssetRef("tiles/cave.tilerules", Guid::parse("0d5bb8bd3d2c4c559a641c9e0b8f2a11"));
+    layer.ruleLayer = "Walls";
+    layer.valueSource = 14;
+    layer.enabledGroups = {"Plants"};
+    layer.seed = 7;
+    TileEntry entry;
+    entry.value = makeCellValue(5, TILE_FLIP_X);
+    entry.order = 1;
+    entry.offsetX = -3;
+    entry.offsetY = 4;
+    entry.alpha = 128;
+    const TileEntry entries[] = {entry};
+    layer.bakedTiles.edit().replaceAt(CellCoord{-2, 3}, entries);
+    const YAML::Node node = reflect::encodeValue(ComponentType::TilemapLayerComponent, &layer);
+    EXPECT_EQ(node["tileRules"].as<std::string>(), "tiles/cave.tilerules");
+    EXPECT_EQ(node["tileRulesGuid"].as<std::string>(), "0d5bb8bd3d2c4c559a641c9e0b8f2a11");
+    EXPECT_EQ(node["ruleLayer"].as<std::string>(), "Walls");
+    EXPECT_EQ(node["valueSource"].as<unsigned int>(), 14u);
+    EXPECT_EQ(node["enabledGroups"][0].as<std::string>(), "Plants");
+    EXPECT_FALSE(node["runtimeRules"]) << "false is the default";
+    ASSERT_TRUE(node["bakedTiles"].IsMap());
+    EXPECT_TRUE(node["bakedTiles"]["-1,0"]) << "R135: keyed by chunk (32-cell chunks)";
+    EXPECT_FALSE(node["valueTable"]) << "R138: never in a scene file";
+    TilemapLayerComponent decoded = reflect::decodeValue<TilemapLayerComponent>(ComponentType::TilemapLayerComponent, node);
+    EXPECT_EQ(decoded.tileRules, layer.tileRules);
+    EXPECT_EQ(decoded.ruleLayer, "Walls");
+    EXPECT_EQ(decoded.valueSource, (Entity)14);
+    EXPECT_EQ(decoded.enabledGroups, layer.enabledGroups);
+    ASSERT_EQ(decoded.bakedTiles.read().at(CellCoord{-2, 3}).size(), 1u);
+    EXPECT_EQ(decoded.bakedTiles.read().at(CellCoord{-2, 3})[0].offsetX, -3);
+    EXPECT_EQ(decoded.bakedTiles.read().at(CellCoord{-2, 3})[0].alpha, 128);
+    EXPECT_TRUE(decoded.bakedTiles == layer.bakedTiles);
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::TilemapLayerComponent, &decoded)), YAML::Dump(node));
+    TilemapLayerComponent values;
+    values.tileRules = AssetRef("tiles/cave.tilerules");
+    values.runtimeRules = true;
+    const YAML::Node valuesNode = reflect::encodeValue(ComponentType::TilemapLayerComponent, &values);
+    EXPECT_TRUE(valuesNode["runtimeRules"].as<bool>());
+    EXPECT_TRUE(reflect::decodeValue<TilemapLayerComponent>(ComponentType::TilemapLayerComponent, valuesNode).runtimeRules);
+
+    TilemapCollider2DComponent collider;
+    collider.source = TileColliderSource::Values;
+    const YAML::Node colliderNode = reflect::encodeValue(ComponentType::TilemapCollider2DComponent, &collider);
+    EXPECT_EQ(colliderNode["source"].as<std::string>(), "values");
+    EXPECT_EQ(reflect::decodeValue<TilemapCollider2DComponent>(ComponentType::TilemapCollider2DComponent, colliderNode).source, TileColliderSource::Values);
+
+    // S50's shape (tools/fixtures/reflection-parity/AllComponents.scene), with a tileset
+    const char* s50Layer = R"(version: 1
+enabled: false
+tileset: tiles/forest.tileset
+tilesetGuid: 6f1c7b0e1a2b4c3d8e9f0a1b2c3d4e5f
+tint: [0.5, 0.6, 0.7, 0.8]
+mode: individual
+chunkSize: 32
+tileAnchor: [0.5, 0.25]
+animationSpeed: 2.5
+dualGrid: true
+seed: 9
+gpuResidency: always
+chunks:
+  "-1,2": "BYAIAQAAAA=="
+)";
+    const YAML::Node oldLayer = YAML::Load(s50Layer);
+    const TilemapLayerComponent s50 = reflect::decodeValue<TilemapLayerComponent>(ComponentType::TilemapLayerComponent, oldLayer);
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::TilemapLayerComponent, &s50)), YAML::Dump(oldLayer));
+    const char* s50Collider = R"(enabled: false
+source: terrain
+solidTerrains:
+  - Water
+  - Lava
+geometry: polygons
+merge: false
+offset: [1.5, 2.5]
+friction: 0.25
+restitution: 0.5
+categoryBits: 2
+maskBits: 4
+groupIndex: -3
+contactEvents: false
+sensorEvents: true
+enableHitEvents: true
+)";
+    const YAML::Node oldCollider = YAML::Load(s50Collider);
+    const TilemapCollider2DComponent s50c = reflect::decodeValue<TilemapCollider2DComponent>(ComponentType::TilemapCollider2DComponent, oldCollider);
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::TilemapCollider2DComponent, &s50c)), YAML::Dump(oldCollider));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// S104 AC28 (R136): a layer whose .tilerules is missing keeps its values and fields, re-saves them,
+// and the load report says what waits for it
+TEST(StreamComponent, TilemapMissingTileRulesKeepsValuesAndReports){
+    TileCells plane(8);
+    plane.setTerrainValue(CellCoord{1, 1}, 2);
+    plane.setTerrainValue(CellCoord{2, 1}, 2);
+    const std::string chunk = plane.encodeChunk(ChunkCoord{0, 0});
+    const std::string text = "formatVersion: 1\nid: 78\nname: Values\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_2d\nmainCamera: 0\n"
+                             "entities:\n  - type: Entity\n    entity: 1001\n    name: Logic\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+                             "      tilemaplayer:\n        version: 1\n        tileRules: missing/cave.tilerules\n        runtimeRules: true\n"
+                             "        chunks:\n          \"0,0\": \"" + chunk + "\"\n";
+    jasperengine::editor::test::DecodedScene decoded = jasperengine::editor::test::decodeSceneText(text);
+    ASSERT_TRUE(decoded.scene);
+    const TilemapLayerComponent* layer = decoded.scene->scene->findComponent<TilemapLayerComponent>(1001);
+    ASSERT_NE(layer, nullptr);
+    EXPECT_EQ(layer->cells.read().getTerrainValue(CellCoord{2, 1}), 2) << "the values stay";
+    EXPECT_TRUE(layer->runtimeRules);
+    const LoadIssue* issue = nullptr;
+    for (const LoadIssue& each : decoded.report.issues)
+        if (each.field == "tileRules") issue = &each;
+    ASSERT_NE(issue, nullptr);
+    EXPECT_EQ(issue->fate, LoadIssueFate::Info);
+    EXPECT_NE(issue->message.find("tile_rules_missing"), std::string::npos) << issue->message;
+    EXPECT_NE(issue->message.find("2 values"), std::string::npos) << issue->message;
+    EXPECT_EQ(issue->value, "missing/cave.tilerules");
+    const std::string saved = jasperengine::editor::test::encodeSceneText(decoded);
+    EXPECT_NE(saved.find("missing/cave.tilerules"), std::string::npos);
+    EXPECT_NE(saved.find(chunk), std::string::npos) << "the values are saved as they are";
 }
 
 TEST(StreamComponent, LevelComponentsReadTheSpecsSceneData){

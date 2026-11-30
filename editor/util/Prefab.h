@@ -24,6 +24,8 @@ namespace jasperengine{
 
 namespace jasperengine::editor {
 
+struct PrefabPlacement;   // util/PrefabPlacement.h
+
 // What one prefab instance changes on one of its prefab's GameObjects (Unity's
 // PropertyModifications and friends, per object). See editor/project/PREFABS.md.
 struct PrefabObjectOverrides {
@@ -219,6 +221,10 @@ public:
     // the copies it embeds, as it did (the file's followMaterialFiles: false, stamped by its
     // migration and written back on save)
     bool followMaterialFiles = true;
+    // The file's `placement` block (S104 R49, PREFABS.md "Placement block"): editor-only data the
+    // Tile Palette's Objects tab and the place operation read; none when the file has none (a
+    // variant then uses its base's, tilemap/ObjectPlacement.h)
+    std::shared_ptr<const PrefabPlacement> placement;
     // What the asset's file load could not read (docs/data-safety.md): with dropped issues
     // outstanding, its saves are gated (Project::savePrefabToDisk)
     LoadReport loadReport;

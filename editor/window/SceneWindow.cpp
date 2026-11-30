@@ -9,6 +9,7 @@
 #include "SceneWindow.h"
 #include "scenetool/SceneTool.h"
 #include "tilemap/CreateTilemap.h"
+#include "tilemap/ObjectPlacementTool.h"
 #include "render/gizmo/FieldGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
@@ -1184,8 +1185,13 @@ void editor::SceneWindow::updatePrefabDrag(SceneProject* sceneProject, const std
     }
 
     SceneSurfaceHit surface;
-    const Vector3 position = getPrefabDropPosition(sceneProject, x, y, keepZ, &surface);
+    Vector3 position = getPrefabDropPosition(sceneProject, x, y, keepZ, &surface);
     const bool onSurface = sceneProject->sceneType == SceneType::SCENE_3D;
+    // S104 R112: in 2D, over a Grid with an Object Layer, the drop snaps by the place rule and goes
+    // under the layer (tilemap/ObjectPlacementTool.h)
+    const Entity objectLayer = onSurface ? NULL_ENTITY : tilemap::objectDropLayer(project, sceneProject);
+    const Ray objectRay = sceneProject->sceneRender->screenToRay(x, y);
+    if (objectLayer != NULL_ENTITY) tilemap::objectDropPosition(project, sceneProject, objectLayer, objectRay, prefabs.front(), position);
     const bool align = AppSettings::getSceneViewSettings().alignToSurface || ImGui::GetIO().KeyAlt;
     if (prefabDragPreview) {
         if (Transform* transform = sceneProject->scene->findComponent<Transform>(prefabDragPreview->getRootEntity())) {
@@ -1221,6 +1227,11 @@ void editor::SceneWindow::updatePrefabDrag(SceneProject* sceneProject, const std
 
     // The drop: the preview goes, the real instances come as one undo step
     cancelPrefabDrag();
+    if (objectLayer != NULL_ENTITY) {
+        tilemap::objectDrop(project, sceneProject, objectLayer, objectRay, prefabs);
+        focusSceneWindow(*sceneProject);
+        return;
+    }
     std::vector<ImportPrefabCmd*> commands;
     for (const fs::path& prefab : prefabs) {
         ImportPrefabCmd* cmd = new ImportPrefabCmd(project, sceneProject->id, prefab, NULL_ENTITY, true);
@@ -3635,6 +3646,8 @@ void editor::SceneWindow::show() {
                     drawNavigationHud(sceneProject, canvasMin, canvasAvail);
                     drawDrawModeOverlays(sceneProject, canvasMin, ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y));
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
+                    // S104: the frames of placed objects that draw nothing
+                    tilemap::drawObjectFrames(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // an item over the image again, after the panel's widgets: the drop targets
                     // below (BeginDragDropTarget) take the last item, and an empty one a line
                     // lower would make them unreachable and give the canvas a scrollbar (which

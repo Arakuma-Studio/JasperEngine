@@ -1209,3 +1209,224 @@ async def test_tile_rules_window(ed: Editor):
         await ui(ed).release_all()
         await close_window(ed, RULES_WINDOW)
     ed.check(len(rows) == 2, f"two groups at the end: {[g['name'] for g in rows]}")
+# ---- S104 M7, objects on the grid (docs/specs/S104-level-design.md R96, R98 to R100, R112; the
+# objects part of AC26): an Object Layer made from the menu and from the palette, the Objects tab,
+# place, drag, duplicate, limits, right-drag erase, Alt+click pick, the lock and the Project
+# window's drops, driven like a person
+
+O: dict = {}
+O_CENTER = (96.0, 96.0)
+O_ZOOM = 1.0
+
+
+def write_placement(ed: Editor, prefab: str, block: str) -> None:
+    """A prefab file's placement block on disk (what the Objects tab writes), its time past the
+    editor's last write so the change is picked up"""
+    path = ed.project / prefab
+    previous = path.stat().st_mtime_ns
+    path.write_text(path.read_text().rstrip("\n") + "\nplacement:\n" + block)
+    stamp = path.stat()
+    os.utime(path, ns=(stamp.st_atime_ns, max(previous, stamp.st_mtime_ns) + 2_000_000_000))
+
+
+async def scene_prefab(ed: Editor, sid: int, name: str) -> str:
+    """A prefab of one empty GameObject (it draws nothing, so the view frames it), its source deleted"""
+    entity = (await ed.call("create_entity", scene=sid, name=name))["entity_id"]
+    path = f"assets/art/{name}.prefab"
+    await ed.call("create_prefab", scene=sid, entity=entity, path=path)
+    await ed.call("delete_entities", scene=sid, entities=[entity])
+    return path
+
+
+async def o_rect(ed: Editor) -> dict:
+    if "rect" not in O:
+        result = await ed.call_raw("screenshot", {"view": "scene", "scene": O["scene"], "max_width": 0})
+        O["rect"] = result.structured["view_rect_in_window"]
+    return O["rect"]
+
+
+async def ocell(ed: Editor, col: float, row: float) -> tuple[int, int]:
+    """The window pixel of a cell's centre in the objects scene (16 world units a cell, 1 a pixel)"""
+    rect = await o_rect(ed)
+    x = rect["width"] / 2 + ((col + 0.5) * CELL - O_CENTER[0]) / O_ZOOM
+    y = rect["height"] / 2 - ((row + 0.5) * CELL - O_CENTER[1]) / O_ZOOM
+    return ui(ed).at(rect, (x, y))
+
+
+async def o_objects(ed: Editor) -> dict:
+    """(x, y) -> the prefab names of the objects standing in that cell"""
+    read = await ed.call("get_tilemap", scene=O["scene"], entity=O["grid"], include_tiles=True)
+    cells: dict = {}
+    for item in read.get("objects", []):
+        cells.setdefault(tuple(item["cell"]), []).append(Path(item["prefab"]).stem if item.get("prefab") else None)
+    return cells
+
+
+async def o_undo_names(ed: Editor) -> list[str]:
+    got = await ed.call("get_undo_history", scene=O["scene"], scope="scene", limit=200)
+    return [entry["name"] for entry in reversed(got["entries"])]
+
+
+def frames_drawn(ed: Editor) -> int | None:
+    """How many object frames the Scene view drew in the last frame (its probe name)"""
+    for name in ed.ui_items():
+        if name.startswith("objects.frames."):
+            return int(name.rsplit(".", 1)[1])
+    return None
+
+
+async def test_objects_tab_place_drag_and_duplicate(ed: Editor):
+    """R48, R96, R112: an Object Layer's row makes the palette show the Objects tab; Paint places the
+    chosen prefab at the clicked cell, the same press drags it, a press on an object drags it and
+    Ctrl+drag duplicates it, each one undo step; objects that draw nothing get a frame in their colour"""
+    sid = (await ed.call("create_scene", name="Objects", type="2d"))["scene"]["id"]
+    O["scene"] = sid
+    await ed.call("select_scene", scene=sid)
+    coin = await scene_prefab(ed, sid, "Coin")
+    hero = await scene_prefab(ed, sid, "Hero")
+    write_placement(ed, coin, "  color: [0.95, 0.8, 0.25, 1]\n")
+    write_placement(ed, hero, "  color: [0.9, 0.3, 0.3, 1]\n  maxPerLevel: 1\n  limit: moveexisting\n")
+    await ed.call("sync_files", paths=[coin, hero])
+    O["coin"], O["hero"] = coin, hero
+    await ed.call("run_command", id="gameobject.create.2DObject.objectLayer")
+    layer = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    parent = (await ed.call("get_entity", scene=sid, entity=layer)).get("parent")
+    O["layer"], O["grid"] = layer, parent if isinstance(parent, int) else parent["id"]
+    await ed.call("run_command", id="window.tilePalette")
+    await ed.call("set_scene_camera", scene=sid, center=list(O_CENTER), zoom=O_ZOOM)
+    ui(ed).focus()
+    await ui_input.frames(ed, 6)
+    await ui(ed).reveal("##layerRow.Objects", PALETTE)
+    await click_item(ed, "##objectPrefab.Coin")
+    await tool(ed, "Paint")
+    await shot104(ed, "objects-tab")
+
+    await ui(ed).click(await ocell(ed, 2, 2))
+    ed.check_eq((await o_objects(ed)).get((2, 2)), ["Coin"], "a click placed a Coin in the cell")
+    ed.check_eq((await o_undo_names(ed))[-1], "Place Coin", "its step")
+
+    steps = len(await o_undo_names(ed))
+    await ui(ed).drag(await ocell(ed, 4, 2), await ocell(ed, 6, 3), steps=8)
+    objects = await o_objects(ed)
+    ed.check((4, 2) not in objects and objects.get((6, 3)) == ["Coin"], f"the press placed a Coin and dragged it to (6, 3): {objects}")
+    names = await o_undo_names(ed)
+    ed.check_eq((len(names) - steps, names[-1]), (1, "Place Coin"), f"place and drag are one step: {names}")
+
+    await ui(ed).drag(await ocell(ed, 2, 2), await ocell(ed, 2, 5), steps=8)
+    objects = await o_objects(ed)
+    ed.check((2, 2) not in objects and objects.get((2, 5)) == ["Coin"], f"a press on the Coin dragged it: {objects}")
+    ed.check(len(await o_undo_names(ed)) == len(names) + 1 and (await o_undo_names(ed))[-1].startswith("Move "), "one Move step")
+
+    await ui(ed).drag(await ocell(ed, 2, 5), await ocell(ed, 8, 5), steps=8, modifier="ctrl")
+    objects = await o_objects(ed)
+    ed.check(objects.get((2, 5)) == ["Coin"] and objects.get((8, 5)) == ["Coin"], f"Ctrl+drag duplicated the Coin: {objects}")
+    ed.check((await o_undo_names(ed))[-1].startswith("Duplicate "), "one Duplicate step")
+
+    await ui(ed).move(await ocell(ed, 12, 12))
+    await ui_input.frames(ed, 4)
+    ed.check_eq(frames_drawn(ed), 3, "each Coin, which draws nothing, has its frame")
+    await shot104(ed, "objects-placed-frames")
+
+
+async def test_objects_limits_erase_pick_and_lock(ed: Editor):
+    """R51 through the tool: Move Existing moves the Hero there is (a duplicate too), Prevent
+    refuses; R98 a right drag erases the objects whose cell it crosses; R99 Alt+click picks an
+    object's prefab; R100 a locked Object Layer refuses"""
+    sid = O["scene"]
+    await click_item(ed, "##objectPrefab.Hero")
+    await tool(ed, "Paint")
+    await ui(ed).click(await ocell(ed, 1, 1))
+    await ui(ed).click(await ocell(ed, 9, 1))
+    heroes = [xy for xy, names in (await o_objects(ed)).items() if "Hero" in names]
+    ed.check_eq(heroes, [(9, 1)], "Max Per Level 1, Move Existing: the second click moved the Hero")
+    await ui(ed).drag(await ocell(ed, 9, 1), await ocell(ed, 9, 3), steps=8, modifier="ctrl")
+    heroes = [xy for xy, names in (await o_objects(ed)).items() if "Hero" in names]
+    ed.check_eq(heroes, [(9, 3)], "a Ctrl+drag past the limit moves it instead of duplicating")
+
+    # Prevent, chosen in the tab: one undo step on the project history, written in the prefab
+    await click_item(ed, "Limit##objectLimit")
+    await ui(ed).click_item("Prevent", "##Combo")
+    await ui_input.frames(ed, 4)
+    ed.check("limit: prevent" in (ed.project / O["hero"]).read_text(), "the tab wrote the block's limit")
+    steps = len(await o_undo_names(ed))
+    await ui(ed).drag(await ocell(ed, 9, 3), await ocell(ed, 10, 3), steps=8, modifier="ctrl")
+    ed.check("limit_reached" in await status_message(ed), f"the duplicate is refused: {await status_message(ed)!r}")
+    await ui(ed).click(await ocell(ed, 3, 8))
+    heroes = [xy for xy, names in (await o_objects(ed)).items() if "Hero" in names]
+    ed.check_eq(heroes, [(9, 3)], "Prevent: still one Hero, where it was")
+    ed.check_eq(len(await o_undo_names(ed)), steps, "the refusals left no step")
+
+    await ui(ed).drag(await ocell(ed, 0, 5), await ocell(ed, 9, 5), steps=10, button="3")
+    objects = await o_objects(ed)
+    ed.check((2, 5) not in objects and (8, 5) not in objects and objects.get((6, 3)) == ["Coin"], f"the right drag erased row 5 only: {objects}")
+    ed.check_eq((await o_undo_names(ed))[-1], "Erase Objects", "one Erase Objects step")
+
+    await ui(ed).click(await ocell(ed, 6, 3), modifier="alt")
+    ed.check("Layer: Objects" in await status_message(ed), f"Alt+click picked on the Object Layer: {await status_message(ed)!r}")
+    await ui(ed).click(await ocell(ed, 0, 7))
+    ed.check_eq((await o_objects(ed)).get((0, 7)), ["Coin"], "the picked prefab, a Coin, is the brush")
+
+    await click_item(ed, "##layerLock.Objects")
+    steps = len(await o_undo_names(ed))
+    await ui(ed).click(await ocell(ed, 5, 7))
+    ed.check((5, 7) not in await o_objects(ed), "the locked layer was not placed on")
+    ed.check("is locked" in await status_message(ed), f"the status says why: {await status_message(ed)!r}")
+    ed.check_eq(len(await o_undo_names(ed)), steps, "no step")
+    await shot104(ed, "objects-locked-layer")
+    await click_item(ed, "##layerLock.Objects")
+
+    # a prefab dropped from the Project window snaps to the cell under the Object Layer
+    await close_window(ed, PALETTE)
+    start = await project_entry(ed, "Coin.prefab")
+    await ed.call("focus_window", window="scene")
+    await ui(ed).drag(start, await ocell(ed, 3, 7))
+    await ui_input.frames(ed, 4)
+    objects = await o_objects(ed)
+    ed.check_eq(objects.get((3, 7)), ["Coin"], f"the drop landed in cell (3, 7): {objects}")
+    dropped = next(o for o in (await ed.call("get_tilemap", scene=sid, entity=O["grid"], include_tiles=True))["objects"] if o["cell"] == [3, 7])
+    position = (await ed.call("get_entity", scene=sid, entity=dropped["entity"]["id"], components=["transform"]))["components"]["transform"]["position"]
+    ed.check_eq([round(position[0], 3), round(position[1], 3)], [56.0, 120.0], "at the cell's centre (Cell Center snap)")
+    await ed.call("run_command", id="window.tilePalette")
+    await ui_input.frames(ed, 4)
+
+
+async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Editor):
+    """R112: a prefab dragged from the Project window into the Objects tab gets a placement block (one
+    step of the project history); the layers list makes an Object Layer under the Grid"""
+    sid = O["scene"]
+    gem = await scene_prefab(ed, sid, "Gem")
+    ed.check("placement" not in (ed.project / gem).read_text(), "a prefab without a block")
+    # the palette follows the selection's Grid: the Object Layer selected again shows its Objects tab
+    await ed.call("select_entities", scene=sid, entities=[O["layer"]])
+    await ui_input.frames(ed, 4)
+    start = await project_entry(ed, "Gem.prefab")
+    # the floating palette may cover the Project window's entry: then it moves up by its title bar
+    close = await ui(ed).find("#CLOSE", PALETTE)
+    first = await ui(ed).find("###tool_Select", PALETTE)
+    ed.check(close is not None and first is not None, "the palette's title bar and toolbar")
+    right, top = ui(ed).centre(close["rect"])
+    left = ui(ed).at(first["rect"])[0]
+    bottom = top + 460
+    if left - 16 <= start[0] <= right + 16 and top - 16 <= start[1] <= bottom:
+        await ui(ed).drag((right - 120, top), (right - 120, ui(ed).at([0, 70])[1]), steps=8)
+        await ui_input.frames(ed, 4)
+    box = (await ui(ed).reveal("##objectFilter", PALETTE))["rect"]
+    await ui(ed).drag(start, ui(ed).at(box, (box["width"] / 2, box["height"] + 40)), steps=12)
+    await ui_input.frames(ed, 6)
+    ed.check("placement:" in (ed.project / gem).read_text(), "the drop gave Gem a placement block")
+    listed = [i for i in (await ed.call("find_ui_item", label="##objectPrefab.Gem", window=PALETTE)).get("items", []) if i.get("visible", True)]
+    ed.check(bool(listed), "the Objects tab lists Gem")
+    project_steps = [e["name"] for e in (await ed.call("get_undo_history", scope="project", limit=50))["entries"]]
+    ed.check(any(name == "Add Placement Gem" for name in project_steps), f"one step of the project history: {project_steps[:5]}")
+    await shot104(ed, "objects-tab-dropped")
+
+    await ed.call("select_entities", scene=sid, entities=[O["grid"]])
+    await ui_input.frames(ed, 4)
+    await click_item(ed, "##addObjectLayer")
+    await ui_input.frames(ed, 4)
+    made = (await ed.call("get_selection", scene=sid))["entities"][0]
+    ed.check(made["id"] != O["layer"], f"a second Object Layer: {made}")
+    got = await ed.call("get_entity", scene=sid, entity=made["id"])
+    ed.check("objectlayer" in got["components"], f"it is an Object Layer: {list(got['components'])}")
+    ed.check(bool(await ui(ed).find(f"##layerRow.{made['name']}", PALETTE)), "its row in the layers list")
+    ed.check(bool(await ui(ed).find("##objectFilter", PALETTE)), "made active: the Objects tab shows")

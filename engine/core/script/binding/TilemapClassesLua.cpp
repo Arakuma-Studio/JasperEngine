@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Grid tilemaps in Lua (docs/specs/S50-grid-tilemap.md R80, §6.4): Grid, TilemapLayer, Tileset,
-// TileFlip and TileGridLayout. Lua is compiled as C: luaL_error longjmps over C++ frames, so
+// TileFlip and TileGridLayout; Values layers and Rule layers (docs/specs/S104-level-design.md R125,
+// §6.4). Lua is compiled as C: luaL_error longjmps over C++ frames, so
 // functions that raise errors do their work in helpers and raise only from frames holding nothing
 // with a destructor.
 
@@ -21,9 +22,11 @@
 #include "math/Vector3.h"
 #include "object/tilemap/Grid.h"
 #include "object/tilemap/TilemapLayer.h"
+#include "tilemap/TileRules.h"
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -76,15 +79,36 @@ namespace {
         return 2;
     }
 
+    // S104 R2: a Values layer refuses tile and terrain writes with values_layer
+    bool tileWriteAllowed(TilemapLayer* layer, const char* what, TilemapErrorText& error) {
+        if (!layer->isValuesLayer()) return true;
+        tilemapCopyError(error, "TilemapLayer: " + tilemapvalues::valuesLayerError(what));
+        return false;
+    }
+
     int layerSetCell(lua_State* L) {
         TilemapLayer* layer = tilemapLayerOf(L);
+        TilemapErrorText error;
+        if (!tileWriteAllowed(layer, "setCell", error)) return luaL_error(L, "%s", error);
         layer->setCell((int)luaL_checkinteger(L, 2), (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4),
                        (uint32_t)luaL_optinteger(L, 5, 0));
         return 0;
     }
 
+    int layerEraseCell(lua_State* L) {
+        TilemapLayer* layer = tilemapLayerOf(L);
+        TilemapErrorText error;
+        if (!tileWriteAllowed(layer, "eraseCell", error)) return luaL_error(L, "%s", error);
+        layer->eraseCell((int)luaL_checkinteger(L, 2), (int)luaL_checkinteger(L, 3));
+        return 0;
+    }
+
     int layerFill(lua_State* L) {
         TilemapLayer* layer = tilemapLayerOf(L);
+        {
+            TilemapErrorText error;
+            if (!tileWriteAllowed(layer, "fill", error)) return luaL_error(L, "%s", error);
+        }
         const CellCoord a{(int32_t)luaL_checkinteger(L, 2), (int32_t)luaL_checkinteger(L, 3)};
         const CellCoord b{(int32_t)luaL_checkinteger(L, 4), (int32_t)luaL_checkinteger(L, 5)};
         const CellRect rect = CellRect::of(a, b);
@@ -182,6 +206,150 @@ namespace {
         return 0;
     }
 
+    // ---- S104 Values layers and Rule layers (R125, §6.4)
+
+    // a value argument: a name, a number, or nil / 0 (erase)
+    bool valueArgument(lua_State* L, int index, TilemapLayer* layer, int& out, TilemapErrorText& error) {
+        if (lua_isnoneornil(L, index)) {
+            out = TILE_VALUE_EMPTY;
+            return true;
+        }
+        if (lua_isinteger(L, index)) {
+            out = (int)lua_tointeger(L, index);
+            return true;
+        }
+        if (lua_type(L, index) != LUA_TSTRING) {
+            tilemapCopyError(error, "TilemapLayer: a value is a name, a number, or nil to erase");
+            return false;
+        }
+        std::string failure;
+        out = tilemapvalues::valueByName(layer->getValueTable(), lua_tostring(L, index), failure);
+        if (out == TILE_VALUE_EMPTY) {
+            tilemapCopyError(error, "TilemapLayer: " + failure);
+            return false;
+        }
+        return true;
+    }
+
+    bool applyValues(lua_State* L, const CellRect& rect, int argument, TileValueWrite& written, TilemapErrorText& error) {
+        TilemapLayer* layer = tilemapLayerOf(L);
+        int value = TILE_VALUE_EMPTY;
+        if (!valueArgument(L, argument, layer, value, error)) return false;
+        std::string failure;
+        if (!layer->fillValue(rect.minX, rect.minY, rect.maxX, rect.maxY, value, failure, &written)) {
+            tilemapCopyError(error, "TilemapLayer: " + failure);
+            return false;
+        }
+        return true;
+    }
+
+    // layer:setValue(x, y, value) -> the cells left out by the layer's bounds (clipped_cells)
+    int layerSetValue(lua_State* L) {
+        TilemapErrorText error;
+        TileValueWrite written;
+        const CellCoord cell{(int32_t)luaL_checkinteger(L, 2), (int32_t)luaL_checkinteger(L, 3)};
+        if (!applyValues(L, CellRect::of(cell, cell), 4, written, error)) return luaL_error(L, "%s", error);
+        lua_pushinteger(L, (lua_Integer)written.clipped);
+        return 1;
+    }
+
+    int layerFillValue(lua_State* L) {
+        TilemapErrorText error;
+        TileValueWrite written;
+        const CellCoord a{(int32_t)luaL_checkinteger(L, 2), (int32_t)luaL_checkinteger(L, 3)};
+        const CellCoord b{(int32_t)luaL_checkinteger(L, 4), (int32_t)luaL_checkinteger(L, 5)};
+        if (!applyValues(L, CellRect::of(a, b), 6, written, error)) return luaL_error(L, "%s", error);
+        lua_pushinteger(L, (lua_Integer)written.clipped);
+        return 1;
+    }
+
+    // layer.valueTable: {value, name, color, group, collision, direction, navArea} per value
+    luabridge::LuaRef layerValueTable(const TilemapLayer* layer, lua_State* L) {
+        luabridge::LuaRef list = luabridge::newTable(L);
+        const TileValueTableRef table = layer->getValueTable();
+        if (!table.known()) return list;
+        static const char* const kDirections[] = {"up", "down", "left", "right"};
+        int i = 1;
+        for (const TileValueDef& def : *table.values) {
+            luabridge::LuaRef entry = luabridge::newTable(L);
+            entry["value"] = def.value;
+            entry["name"] = def.name;
+            entry["color"] = def.color;
+            if (!def.group.empty()) entry["group"] = def.group;
+            entry["collision"] = std::string(tilerules::collisionName(def.collision));
+            if (def.collision == TileValueCollision::OneWay) entry["direction"] = std::string(kDirections[(int)def.oneWay & 3]);
+            if (def.navArea >= 0) entry["navArea"] = def.navArea;
+            list[i++] = entry;
+        }
+        return list;
+    }
+
+    bool applyGroup(lua_State* L, TilemapErrorText& error) {
+        TilemapLayer* layer = tilemapLayerOf(L);
+        const std::string group = luaL_checkstring(L, 2);
+        const bool enabled = lua_isnoneornil(L, 3) ? true : lua_toboolean(L, 3) != 0;
+        std::string failure;
+        if (!layer->setRuleGroupEnabled(group, enabled, failure)) {
+            tilemapCopyError(error, "TilemapLayer: " + failure);
+            return false;
+        }
+        return true;
+    }
+
+    int layerSetRuleGroupEnabled(lua_State* L) {
+        TilemapErrorText error;
+        if (!applyGroup(L, error)) return luaL_error(L, "%s", error);
+        return 0;
+    }
+
+    bool applyRefreshRules(lua_State* L, TilemapErrorText& error) {
+        TilemapLayer* layer = tilemapLayerOf(L);
+        std::string failure;
+        bool ok = false;
+        if (lua_isnoneornil(L, 2)) {
+            ok = layer->refreshRules(failure);
+        } else {
+            const CellCoord a{(int32_t)luaL_checkinteger(L, 2), (int32_t)luaL_checkinteger(L, 3)};
+            const CellCoord b{(int32_t)luaL_checkinteger(L, 4), (int32_t)luaL_checkinteger(L, 5)};
+            ok = layer->refreshRules(CellRect::of(a, b), failure);
+        }
+        if (!ok) tilemapCopyError(error, "TilemapLayer: " + failure);
+        return ok;
+    }
+
+    int layerRefreshRules(lua_State* L) {
+        TilemapErrorText error;
+        if (!applyRefreshRules(L, error)) return luaL_error(L, "%s", error);
+        return 0;
+    }
+
+    // layer:getGeneratedTiles(x, y) -> {tile, flags, offsetX, offsetY, alpha, order} per entry, the top first
+    int layerGetGeneratedTiles(lua_State* L) {
+        TilemapLayer* layer = tilemapLayerOf(L);
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        const std::vector<TileEntry> entries = layer->getGeneratedTiles(x, y);
+        lua_createtable(L, (int)entries.size(), 0);
+        for (size_t i = 0; i < entries.size(); i++) {
+            const TileEntry& entry = entries[i];
+            lua_createtable(L, 0, 6);
+            lua_pushinteger(L, cellValueTile(entry.value));
+            lua_setfield(L, -2, "tile");
+            lua_pushinteger(L, (lua_Integer)(entry.value & TILE_TRANSFORM_MASK));
+            lua_setfield(L, -2, "flags");
+            lua_pushinteger(L, entry.offsetX);
+            lua_setfield(L, -2, "offsetX");
+            lua_pushinteger(L, entry.offsetY);
+            lua_setfield(L, -2, "offsetY");
+            lua_pushnumber(L, (lua_Number)entry.alpha / 255.0);
+            lua_setfield(L, -2, "alpha");
+            lua_pushinteger(L, entry.order);
+            lua_setfield(L, -2, "order");
+            lua_rawseti(L, -2, (lua_Integer)(i + 1));
+        }
+        return 1;
+    }
+
     int gridWorldToCell(lua_State* L) {
         Grid* grid = tilemapGridOf(L);
         const CellCoord cell = grid->worldToCell(vectorAt(L, 2));
@@ -266,7 +434,7 @@ void LuaBinding::registerTilemapClasses(lua_State *L){
         .addProperty("usedRect", &TilemapLayer::getUsedRectArea)
         .addFunction("getCell", &layerGetCell)
         .addFunction("setCell", &layerSetCell)
-        .addFunction("eraseCell", &TilemapLayer::eraseCell)
+        .addFunction("eraseCell", &layerEraseCell)
         .addFunction("fill", &layerFill)
         .addFunction("clear", &TilemapLayer::clear)
         .addFunction("worldToCell", &layerWorldToCell)
@@ -276,6 +444,15 @@ void LuaBinding::registerTilemapClasses(lua_State *L){
         .addFunction("fillTerrain", &layerFillTerrain)
         .addFunction("getTerrain", &TilemapLayer::getTerrain)
         .addFunction("refreshAutotile", &layerRefresh)
+        .addProperty("valueTable", &layerValueTable)
+        .addFunction("setValue", &layerSetValue)
+        .addFunction("fillValue", &layerFillValue)
+        .addFunction("getValue", &TilemapLayer::getValue)
+        .addFunction("getValueName", &TilemapLayer::getValueName)
+        .addFunction("findValue", &TilemapLayer::findValue)
+        .addFunction("setRuleGroupEnabled", &layerSetRuleGroupEnabled)
+        .addFunction("refreshRules", &layerRefreshRules)
+        .addFunction("getGeneratedTiles", &layerGetGeneratedTiles)
         .addFunction("getTilemapLayerComponent", &TilemapLayer::getComponent<TilemapLayerComponent>)
         .endClass();
 #endif //DISABLE_LUA_BINDINGS

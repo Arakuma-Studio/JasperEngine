@@ -839,6 +839,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/SceneCooker.cpp
     ${EDITOR_DIR}/cook/TerrainWorldCooker.cpp
     ${EDITOR_DIR}/cook/VoxelVolumeCook.cpp
+    ${EDITOR_DIR}/cook/TileRulesCook.cpp
     ${EDITOR_DIR}/voxel/VoxelAssetFile.cpp
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
     ${EDITOR_DIR}/voxel/VoxelProjectSettings.cpp
@@ -1730,6 +1731,8 @@ include(${EDITOR_DIR}/pixelart/PixelArtEditorSources.cmake)
 include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
 # levels (S104): the Level components' reflection and the Level edits
 include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
+# objects on the grid (S104): the placement block, the place operation and tool, the place op
+include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)

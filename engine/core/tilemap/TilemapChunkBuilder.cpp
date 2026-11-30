@@ -51,6 +51,10 @@ namespace{
         CellCoord cell;
         uint32_t value = 0;
         const TileRenderInfo* info = nullptr;
+        // an entry's (S104 R37): its pixel offset and alpha
+        int16_t offsetX = 0;
+        int16_t offsetY = 0;
+        uint8_t alpha = 255;
     };
 
     // shift: the layer's tilegrid::tileShift, the same for every tile of a build
@@ -64,10 +68,11 @@ namespace{
         const TileQuad quad = transformedQuad(tile, flags);
         // R8: the image's bottom-left at a rectangle's anchor, its bottom-centre at the others'
         double baseX = anchor.x * ppu;
-        const double baseY = anchor.y * ppu + tile.offsetY;
+        double baseY = anchor.y * ppu + tile.offsetY;
         if (params.grid.layout != TileGridLayout::Rectangle)
             baseX -= quad.width * 0.5;
-        baseX += tile.offsetX;
+        baseX += tile.offsetX + placed.offsetX;
+        baseY += placed.offsetY;
         double left = baseX + quad.x0, right = baseX + quad.x1;
         double bottom = baseY + quad.y0, top = baseY + quad.y1;
         if (params.snapEdges){
@@ -101,7 +106,7 @@ namespace{
         c1[0] = axisYu; c1[1] = xz ? 0.0f : axisYv; c1[2] = xz ? -axisYv : 0.0f; c1[3] = 0.0f;
         c2[0] = 0.0f; c2[1] = xz ? 1.0f : 0.0f; c2[2] = xz ? 0.0f : 1.0f; c2[3] = 0.0f;
         c3[0] = ou; c3[1] = xz ? 0.0f : ov; c3[2] = xz ? -ov : 0.0f; c3[3] = 1.0f;
-        out.color = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+        out.color = Vector4(1.0f, 1.0f, 1.0f, placed.alpha == 255 ? 1.0f : (float)placed.alpha / 255.0f);
         out.textureRect = tilechunk::tileUvRect(tile, flags);
         if (pivot)
             *pivot = Vector2(ou, ov);
@@ -172,24 +177,70 @@ void tilechunk::build(const TilemapChunkParams& params, ChunkCoord coord, Sprite
     std::vector<PlacedCell> placed;
     // one page (the usual tileset) needs no grouping by page
     bool severalPages = false;
+    // S104: an entry with an offset reaches past its cell; a cell drawing more than one tile
+    // stacks them, in an order a grouping by page must not break
+    bool offsetEntries = false;
+    bool stacked = false;
     const TileChunk* chunk = params.cells->chunk(coord);
-    if (chunk){
-        placed.reserve(chunk->nonEmpty);
-        const int size = params.cells->getChunkSize();
-        const CellCoord origin = params.cells->chunkOrigin(coord);
+    const TileEntryChunk* entryChunk = params.entries ? params.entries->chunk(coord) : nullptr;
+    const int size = params.cells->getChunkSize();
+    const CellCoord origin = params.cells->chunkOrigin(coord);
+    auto place = [&](int index, uint32_t value, int16_t offsetX, int16_t offsetY, uint8_t alpha){
+        const TileRenderInfo* info = params.tileset->tile(cellValueTile(value));
+        if (!info)
+            return false;                // R90 (S104 R25): a missing id draws nothing and keeps its cell
+        severalPages = severalPages || (!placed.empty() && placed.front().info->page != info->page);
+        placed.push_back({CellCoord{origin.x + index % size, origin.y + index / size}, value, info, offsetX, offsetY, alpha});
+        return true;
+    };
+    if (entryChunk && params.entries->getChunkSize() != size)
+        entryChunk = nullptr;            // the layer resizes its stores to its chunk size first
+    if (chunk || entryChunk){
+        placed.reserve((chunk ? chunk->nonEmpty : 0u) + (entryChunk ? entryChunk->entries.size() : 0u));
+        size_t next = 0;                 // the first entry not drawn yet (sorted by cell, then order)
         for (int i = 0; i < size * size; i++){
-            const uint32_t value = chunk->cells[(size_t)i];
-            if (cellValueEmpty(value))
+            const uint32_t value = chunk ? chunk->cells[(size_t)i] : 0u;
+            bool drew = false;
+            if (!cellValueEmpty(value))
+                drew = place(i, value, 0, 0, 255);
+            if (!entryChunk)
                 continue;
-            const TileRenderInfo* info = params.tileset->tile(cellValueTile(value));
-            if (!info)
-                continue;                // R90: a missing id draws nothing and keeps its cell
-            severalPages = severalPages || (!placed.empty() && placed.front().info->page != info->page);
-            placed.push_back({CellCoord{origin.x + i % size, origin.y + i / size}, value, info});
+            const std::vector<TileEntry>& entries = entryChunk->entries;
+            while (next < entries.size() && entries[next].cellIndex < (uint16_t)i)
+                next++;
+            size_t end = next;
+            while (end < entries.size() && entries[end].cellIndex == (uint16_t)i)
+                end++;
+            if (next == end)
+                continue;
+            // R26: a tile painted on a Rule layer's cell hides the generated tiles anchored there
+            if (params.cellsHideEntries && !cellValueEmpty(value)){
+                next = end;
+                continue;
+            }
+            // R36: bottom to top in reverse rule order (a higher order first); entries of one
+            // order (a stamp's tiles, a rule's variants) keep the order they were added in
+            size_t groupEnd = end;
+            while (groupEnd > next){
+                size_t groupStart = groupEnd - 1;
+                while (groupStart > next && entries[groupStart - 1].order == entries[groupEnd - 1].order)
+                    groupStart--;
+                for (size_t e = groupStart; e < groupEnd; e++){
+                    const TileEntry& entry = entries[e];
+                    if (!place(i, entry.value, entry.offsetX, entry.offsetY, entry.alpha))
+                        continue;
+                    offsetEntries = offsetEntries || entry.offsetX != 0 || entry.offsetY != 0;
+                    stacked = stacked || drew;
+                    drew = true;
+                }
+                groupEnd = groupStart;
+            }
+            next = end;
         }
     }
-    // R32: where tiles may overlap the painter's order wins; otherwise one draw per page
-    bool overlap = params.individual || tilegrid::layoutOverlaps(params.grid);
+    // R32: where tiles may overlap the painter's order wins; otherwise one draw per page (S104
+    // R36: entries with offsets, or stacks across pages, take the painter's path too)
+    bool overlap = params.individual || tilegrid::layoutOverlaps(params.grid) || offsetEntries || (stacked && severalPages);
     const double ppu = params.pixelsPerUnit;
     if (!overlap){
         const double cellW = params.grid.cellWidth * ppu, cellH = params.grid.cellHeight * ppu;
@@ -201,7 +252,8 @@ void tilechunk::build(const TilemapChunkParams& params, ChunkCoord coord, Sprite
         }
     }
     if (overlap){
-        std::sort(placed.begin(), placed.end(), [&](const PlacedCell& a, const PlacedCell& b){
+        // stable: the tiles of one cell keep their stacking order
+        std::stable_sort(placed.begin(), placed.end(), [&](const PlacedCell& a, const PlacedCell& b){
             return tilegrid::painterLess(params.grid, a.cell, b.cell);
         });
     }else if (severalPages){

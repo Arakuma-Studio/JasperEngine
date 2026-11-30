@@ -1770,6 +1770,9 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
+    // an edited scene's Rule layers re-solve on every change of what they read (S104 R33); a Play
+    // copy is a game's
+    if (auto tilemaps = scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
 
     SceneRender* sceneRender = nullptr;
     switch (type) {
@@ -5259,6 +5262,10 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
 
     restartFluids(runtime->scene);
 
+    // S104 R9, R138: the game's rules: a Rule layer re-solves value writes only with its Values
+    // layer's Runtime Rules (play reuses the edit-time Scene, whose Tilemap system is in Edit mode)
+    if (auto tilemaps = runtime->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(false);
+
     // T1 R77, R78: a terrain the game may edit draws from copies of its maps from the start, so
     // the edit scene's terrain and the files keep what was authored
     auto runtimeTerrains = runtime->scene->getComponentArray<TerrainComponent>();
@@ -7570,6 +7577,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         }
 
         pauseEngineScene(sceneProject->scene, true);
+        // back to editing: Rule layers re-solve on every change again (S104 R33)
+        if (auto tilemaps = sceneProject->scene->findSystem<TilemapSystem>()) tilemaps->setEditMode(true);
         // the wakes the game left go with it (paused, the system would hold them in edit mode)
         if (auto water = sceneProject->scene->findSystem<WaterInteractionSystem>()) water->clearWakes();
         applyEditCanvasScale(sceneProject->scene, sceneProject->sceneType, sceneProject->sceneRender);

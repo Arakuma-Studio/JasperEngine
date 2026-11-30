@@ -1002,11 +1002,13 @@ void prepare<SpriteBatchComponent>(SpriteBatchComponent& batch, Entity, CloneCon
 }
 
 template<>
-void prepare<TilemapLayerComponent>(TilemapLayerComponent& layer, Entity, CloneContext&) {
+void prepare<TilemapLayerComponent>(TilemapLayerComponent& layer, Entity, CloneContext& ctx) {
     // the cells are shared until one of the copies writes (TileCellsRef); chunks and GPU buffers
     // are the copy's own
     layer.state.reset();
     layer.needUpdate = true;
+    // a Rule layer copied with its Values layer reads the copy (S104 R3)
+    layer.valueSource = ctx.remap(layer.valueSource);
 }
 
 template<>

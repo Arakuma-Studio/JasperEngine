@@ -5316,6 +5316,18 @@
 		4A534E536BA9F6548D15E601 /* WorldLevel.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */; };
 		4A534E53A75621BFA34FF845 /* LevelClassesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532E68D926691DD156 /* LevelClassesLua.cpp */; };
 		4A534E532A3643BD832CA765 /* LevelWorldSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */; };
+		4A534E53A9BA52E70A88D1FE /* ScriptPropertyAttributes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */; };
+		4A534E53BEBA8549031402B6 /* TilemapValues.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53D6AF37CD5751AB91 /* TilemapValues.cpp */; };
+		4A534E539521E0E5684A91DF /* TileEntries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A824984607AA850E /* TileEntries.cpp */; };
+		4A534E53DB6920099CD69CD6 /* TileRuleSolver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53FD069B05AC940723 /* TileRuleSolver.cpp */; };
+		4A534E532A0BAE51E903A6D9 /* TileRules.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5319D41C84B0ED850E /* TileRules.cpp */; };
+		4A534E53DDB962917F7B60B4 /* TileRulesPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53D992F53040D9477E /* TileRulesPool.cpp */; };
+		4A534E53335E796D0463AFAA /* ScriptPropertyAttributes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */; };
+		4A534E53CBC5F3B6F5660FF0 /* TilemapValues.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53D6AF37CD5751AB91 /* TilemapValues.cpp */; };
+		4A534E53366B08129BBE35A8 /* TileEntries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A824984607AA850E /* TileEntries.cpp */; };
+		4A534E537D366A4708940CBB /* TileRuleSolver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53FD069B05AC940723 /* TileRuleSolver.cpp */; };
+		4A534E53B6EAC18286E83DC2 /* TileRules.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5319D41C84B0ED850E /* TileRules.cpp */; };
+		4A534E53DF74F419E0423BF7 /* TileRulesPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53D992F53040D9477E /* TileRulesPool.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10141,6 +10153,12 @@
 		4A534E535AE0B71CBBB773AB /* WorldLevel.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = WorldLevel.cpp; sourceTree = "<group>"; };
 		4A534E532E68D926691DD156 /* LevelClassesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelClassesLua.cpp; sourceTree = "<group>"; };
 		4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LevelWorldSystem.cpp; sourceTree = "<group>"; };
+		4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ScriptPropertyAttributes.cpp; sourceTree = "<group>"; };
+		4A534E53D6AF37CD5751AB91 /* TilemapValues.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TilemapValues.cpp; sourceTree = "<group>"; };
+		4A534E53A824984607AA850E /* TileEntries.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TileEntries.cpp; sourceTree = "<group>"; };
+		4A534E53FD069B05AC940723 /* TileRuleSolver.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TileRuleSolver.cpp; sourceTree = "<group>"; };
+		4A534E5319D41C84B0ED850E /* TileRules.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TileRules.cpp; sourceTree = "<group>"; };
+		4A534E53D992F53040D9477E /* TileRulesPool.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TileRulesPool.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -13179,6 +13197,7 @@
 				4A534E4730038C346CB914ED /* UIDocumentSystemStyle.cpp */,
 				4A534E47BDD7A4206548595D /* UIDocumentSystemWorld.cpp */,
 				4A534E53EAC1C55F829B96E6 /* LevelWorldSystem.cpp */,
+				4A534E53D6AF37CD5751AB91 /* TilemapValues.cpp */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -14462,6 +14481,7 @@
 				4A534E4740FD2A72CFB10C16 /* AsyncOwner.h */,
 				4A534E475225092D13912A39 /* DataAsset.cpp */,
 				4A534E47EB6EE9407F1511D5 /* DataAsset.h */,
+				4A534E53C0BEEA1DA8DA691E /* ScriptPropertyAttributes.cpp */,
 			);
 			path = script;
 			sourceTree = "<group>";
@@ -16811,6 +16831,10 @@
 				4A534E53277315E5936B6637 /* TilemapMeshAccess.cpp */,
 				4A534E5345C30F4A0E857488 /* Tileset.cpp */,
 				4A534E533BA28D46BECD39D0 /* TilesetPool.cpp */,
+				4A534E53A824984607AA850E /* TileEntries.cpp */,
+				4A534E53FD069B05AC940723 /* TileRuleSolver.cpp */,
+				4A534E5319D41C84B0ED850E /* TileRules.cpp */,
+				4A534E53D992F53040D9477E /* TileRulesPool.cpp */,
 			);
 			path = tilemap;
 			sourceTree = "<group>";
@@ -20725,6 +20749,12 @@
 				4A534E536BA9F6548D15E601 /* WorldLevel.cpp in Sources */,
 				4A534E53A75621BFA34FF845 /* LevelClassesLua.cpp in Sources */,
 				4A534E532A3643BD832CA765 /* LevelWorldSystem.cpp in Sources */,
+				4A534E53335E796D0463AFAA /* ScriptPropertyAttributes.cpp in Sources */,
+				4A534E53CBC5F3B6F5660FF0 /* TilemapValues.cpp in Sources */,
+				4A534E53366B08129BBE35A8 /* TileEntries.cpp in Sources */,
+				4A534E537D366A4708940CBB /* TileRuleSolver.cpp in Sources */,
+				4A534E53B6EAC18286E83DC2 /* TileRules.cpp in Sources */,
+				4A534E53DF74F419E0423BF7 /* TileRulesPool.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21836,6 +21866,12 @@
 				4A534E53919FCC45547619CD /* WorldLevel.cpp in Sources */,
 				4A534E53B8786F18B535C6D8 /* LevelClassesLua.cpp in Sources */,
 				4A534E535703C916A113D6F5 /* LevelWorldSystem.cpp in Sources */,
+				4A534E53A9BA52E70A88D1FE /* ScriptPropertyAttributes.cpp in Sources */,
+				4A534E53BEBA8549031402B6 /* TilemapValues.cpp in Sources */,
+				4A534E539521E0E5684A91DF /* TileEntries.cpp in Sources */,
+				4A534E53DB6920099CD69CD6 /* TileRuleSolver.cpp in Sources */,
+				4A534E532A0BAE51E903A6D9 /* TileRules.cpp in Sources */,
+				4A534E53DDB962917F7B60B4 /* TileRulesPool.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -18,6 +18,8 @@
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/CreateTilemap.h"
+#include "tilemap/LevelEdit.h"
+#include "tilemap/ObjectPlacementTool.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapSceneTools.h"
@@ -183,13 +185,12 @@ void TilePaletteWindow::gridLayers(SceneProject*& sceneProject, Entity& grid, st
     } else if (system) {
         grid = system->findGrid(selected[0]);
     }
-    auto components = scene->getComponentArray<TilemapLayerComponent>();
+    // the Grid's Tilemap Layers and (S104) Object Layers
     std::vector<std::pair<std::string, Entity>> named;
-    for (size_t i = 0; i < components->size(); i++) {
-        const Entity entity = components->getEntity(i);
-        if (system && system->findGrid(entity) != grid) continue;
+    forEachLayer(scene, [&](Entity entity, TileLayerKind) {
+        if (system && system->findGrid(entity) != grid) return;
         named.emplace_back(scene->getEntityName(entity), entity);
-    }
+    });
     std::sort(named.begin(), named.end());
     for (auto& [name, entity] : named) layers.push_back(entity);
 }
@@ -209,7 +210,8 @@ void TilePaletteWindow::syncActiveLayerFromSelection() {
     syncedSelection = selected;
     if (selectionChanged) {
         for (Entity entity : selected) {
-            if (!sceneProject->scene->findComponent<TilemapLayerComponent>(entity)) continue;
+            TileLayerKind kind;
+            if (!layerKindOf(sceneProject->scene, entity, kind)) continue;
             if (std::find(layers.begin(), layers.end(), entity) != layers.end() || layers.empty()) {
                 tools.setActiveLayer(sceneProject->id, entity);
                 return;
@@ -238,8 +240,14 @@ void TilePaletteWindow::createLayer(SceneProject* sceneProject, Entity grid) {
     Entity tilesetSource = NULL_ENTITY;
     if (!layers.empty()) {
         const bool activeHere = tools.activeScene() == sceneProject->id && std::find(layers.begin(), layers.end(), tools.activeLayer()) != layers.end();
-        const std::vector<TileLayerRow> rows = gridLayerRows(*sceneProject, grid);
-        tilesetSource = activeHere ? tools.activeLayer() : (rows.empty() ? layers.front() : rows.front().entity);
+        // the top tile layer when the active one is no tile layer of this Grid (an Object Layer)
+        tilesetSource = layers.front();
+        for (const TileLayerRow& row : gridLayerRows(*sceneProject, grid)) {
+            if (row.kind != TileLayerKind::Tiles) continue;
+            tilesetSource = row.entity;
+            break;
+        }
+        if (activeHere) tilesetSource = tools.activeLayer();
     }
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t mark = history->mark();
@@ -339,6 +347,18 @@ void TilePaletteWindow::drawLayers() {
     }
     if (moved != NULL_ENTITY && target != NULL_ENTITY) reorderLayers(project, sceneProject->id, rows, moved, target);
     if (grid != NULL_ENTITY && ImGui::SmallButton(ICON_FA_PLUS " Layer##addLayer")) createLayer(sceneProject, grid);
+    // S104 R48, R96: an Object Layer under the Grid, made the active layer (the Objects tab)
+    if (grid != NULL_ENTITY) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_CUBES " Object Layer##addObjectLayer")) {
+            const Entity made = leveledit::createObjectLayer(project, sceneProject->id, grid, false);
+            if (made != NULL_ENTITY) {
+                project->setSelectedEntity(sceneProject->id, made);
+                tools.setActiveLayer(sceneProject->id, made);
+            }
+        }
+        ImGui::SetItemTooltip("Add an Object Layer: prefabs placed on the Grid go under it");
+    }
 }
 
 void TilePaletteWindow::drawActiveTilemap() {
@@ -674,7 +694,16 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
 void TilePaletteWindow::drawBody() {
     TilemapTools& tools = TilemapTools::get();
     const TileLayerContext context = tools.resolve();
-    if (!context.layer) {
+    if (ObjectBrush::targetsObjects()) {
+        // S104 R96, R112: an Object Layer's tab
+        if (ImGui::BeginTabBar("##TilePaletteObjectTabs")) {
+            if (ImGui::BeginTabItem("Objects")) {
+                ObjectBrush::get().drawTab(project);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    } else if (!context.layer) {
         ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
     } else if (!context.tileset) {
         // a set path that does not load says why, rather than "no Tileset"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 
 import pngdiff
 from harness import REPO, Editor
@@ -506,3 +507,162 @@ async def test_convert_after_a_draw_keeps_negative_positions(ed: Editor):
     cells = await ed.call("get_tilemap", scene=sid, entity=entity, include_tiles=True)
     got = sorted((c[0], c[1], c[2]) for c in cells["cells"])
     ed.check_eq(got, [(-2, -1, 1), (0, 0, 0)], "the cells of the stored positions")
+
+
+# ---- S104 objects on the grid (docs/specs/S104-level-design.md R119 `place`, R120, R121 objects,
+# R124; the place part of AC22): a legend of prefabs with names, values and a reference by name,
+# `cell` / `cells` values, the read-back under include_tiles, each new error kind with its fix, and
+# the whole call rolled back when a later op fails
+
+LEVER_LUA = """local Lever = {
+    properties = {
+        { name = "door", type = "entity" },
+        { name = "speed", type = "float", default = 1 },
+        { name = "spot", type = "vec2" },
+        { name = "patrol", type = "list", of = "vec2" },
+    }
+}
+return Lever
+"""
+DOOR_LUA = """local Door = { properties = { { name = "hp", type = "int", default = 3 } } }
+return Door
+"""
+
+
+def add_placement(ed: Editor, prefab: str, block: str) -> None:
+    """A prefab file's placement block written on disk (what the Objects tab writes), its time past
+    the editor's last write so the change is picked up"""
+    path = ed.project / prefab
+    previous = path.stat().st_mtime_ns
+    path.write_text(path.read_text().rstrip("\n") + "\nplacement:\n" + block)
+    stamp = path.stat()
+    os.utime(path, ns=(stamp.st_atime_ns, max(previous, stamp.st_mtime_ns) + 2_000_000_000))
+
+
+async def object_prefab(ed: Editor, sid: int, name: str, lua: str | None) -> str:
+    """A prefab of one GameObject (with a Lua script), its scene source deleted again"""
+    entity = (await ed.call("create_entity", scene=sid, name=name))["entity_id"]
+    if lua:
+        await ed.call("create_script", scene=sid, kind="lua", name=name, content=lua, entity=entity)
+    path = f"prefabs/{name}.prefab"
+    await ed.call("create_prefab", scene=sid, entity=entity, path=path)
+    await ed.call("delete_entities", scene=sid, entities=[entity])
+    return path
+
+
+async def objects_of(ed: Editor, sid: int, grid: int) -> list:
+    return (await ed.call("get_tilemap", scene=sid, entity=grid, include_tiles=True)).get("objects", [])
+
+
+async def test_place_with_a_legend_values_and_a_reference(ed: Editor):
+    sid = await scene(ed, "Objects")
+    lever = await object_prefab(ed, sid, "Lever", LEVER_LUA)
+    door = await object_prefab(ed, sid, "Door", DOOR_LUA)
+    steps = await undo_count(ed, sid)
+    # the Grid, its tiles and its objects in one call: the Object Layer is made on first use
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Cave"}, tileset=TILESET, cell_size=[16, 16], ops=[
+        {"op": "paint", "grid": "aaaaaaaa", "legend": {"a": 0}},
+        {"op": "place", "layer": "Objects", "at": [0, 1],
+         "legend": {"L": {"prefab": lever, "name": "Lever B",
+                          "values": {"door": "Door A", "speed": 5, "spot": {"cell": [4, 3]}, "patrol": {"cells": [[1, 1], [2, 1]]}}},
+                    "D": {"prefab": door, "name": "Door A"}, "d": door},
+         "grid": [".L....D", "d......"]}])
+    ed.check_eq(await undo_count(ed, sid) - steps, 1, "tiles, layer and objects are one undo step")
+    objects = made["objects"]
+    ed.check_eq([(o["prefab"], o["cell"], o["layer"]) for o in objects],
+                [(lever, [1, 2], "Objects"), (door, [6, 2], "Objects"), (door, [0, 1], "Objects")], f"the objects in reading order: {objects}")
+    ed.check_eq([o["name"] for o in objects[:2]], ["Lever B", "Door A"], "named as the legend says")
+    ed.check(all(o["entity"]["id"] for o in objects), f"each with its GameObject: {objects}")
+    grid = made["grid"]["id"]
+    lever_id, door_id = objects[0]["entity"]["id"], objects[1]["entity"]["id"]
+
+    read = {o["name"]: o for o in await objects_of(ed, sid, grid)}
+    ed.check_eq(sorted(read), ["Door", "Door A", "Lever B"], f"get_tilemap include_tiles lists the Grid's objects: {sorted(read)}")
+    values = read["Lever B"]["values"]
+    ed.check_eq(values.get("door", {}).get("id"), door_id, f"the reference by name became the door: {values}")
+    ed.check_eq(values.get("speed"), 5, "speed")
+    # the lever stands at cell (1, 2)'s centre (24, 40): cell (4, 3)'s centre (72, 56) is (48, 16) from it
+    ed.check_eq(values.get("spot"), [48, 16], f"a cell value is a position relative to the object: {values}")
+    ed.check_eq(values.get("patrol"), [[0, -16], [16, -16]], f"cells values too: {values}")
+    ed.check_eq(read["Door A"]["values"], {}, "a door with no values differs in nothing")
+    ed.check_eq((read["Lever B"]["cell"], read["Lever B"]["layer"], read["Lever B"]["prefab"]), ([1, 2], "Objects", lever), "cell, layer, prefab")
+    scripts = (await ed.call("list_scripts", scene=sid, entity=lever_id))["scripts"][0]
+    ed.check_eq(next(p["value"] for p in scripts["properties"] if p["name"] == "speed"), 5, "the value is set on the instance")
+
+    # the same objects read back the same (R129)
+    ed.check_eq(await objects_of(ed, sid, grid), await objects_of(ed, sid, grid), "a stable read-back")
+    await ed.call("undo", scene=sid)
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Cave"))["count"], 0, "one undo takes the Grid and its objects")
+
+
+async def test_place_errors_name_their_fix(ed: Editor):
+    sid = await scene(ed, "PlaceErrors")
+    lever = await object_prefab(ed, sid, "Lever2", LEVER_LUA)
+    boss = await object_prefab(ed, sid, "Boss", None)
+    add_placement(ed, boss, "  maxPerLevel: 1\n  limit: prevent\n")
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Arena"}, tileset=TILESET, cell_size=[16, 16], ops=[
+        {"op": "set", "cells": [[0, 0, 0]]}, {"op": "place", "prefab": boss, "at": [2, 2]}])
+    grid = made["grid"]["id"]
+    layer_name = made["tilemap"]["name"]
+    steps = await undo_count(ed, sid)
+    base = {"scene": sid, "entity": grid}
+    cases = [
+        ({"op": "place", "layer": layer_name, "prefab": lever, "at": [0, 0]}, "not_object_layer", "ops[0].layer"),
+        ({"op": "place", "prefab": "prefabs/Nope.prefab", "at": [0, 0]}, "unknown_prefab", "ops[0].prefab"),
+        ({"op": "place", "prefab": lever, "at": [0, 0], "values": {"colour": 2}}, "unknown_property", "ops[0].values.colour"),
+        ({"op": "place", "prefab": lever, "at": [0, 0], "values": {"door": "Nowhere"}}, "unresolved_reference", "ops[0].values.door"),
+        ({"op": "place", "prefab": boss, "at": [5, 5]}, "limit_reached", "ops[0].prefab"),
+    ]
+    for op, kind, field in cases:
+        error = await errors_of(ed, "edit_tilemap", {**base, "ops": [op]})
+        ed.check_eq(error["kind"], kind, f"{kind}: {error}")
+        ed.check_eq(error.get("field"), field, f"{kind} names the op's field: {error}")
+    ed.check("list_prefabs" in (await errors_of(ed, "edit_tilemap", {**base, "ops": [cases[1][0]]}))["fix"], "unknown_prefab's fix names list_prefabs")
+    ed.check("speed" in (await errors_of(ed, "edit_tilemap", {**base, "ops": [cases[2][0]]}))["fix"], "unknown_property's fix lists the properties")
+    error = await errors_of(ed, "edit_tilemap", {**base, "ops": [{"op": "place", "at": [0, 0], "grid": "XX",
+                                                                  "legend": {"X": {"prefab": lever, "name": "Twin"}}}]})
+    ed.check_eq(error["kind"], "invalid_value", f"a named legend entry is one object: {error}")
+    ed.check_eq(await undo_count(ed, sid), steps, "no failing call left a step")
+    ed.check_eq(len(await objects_of(ed, sid, grid)), 1, "and no object")
+
+
+async def test_place_rolls_back_with_a_failing_later_op(ed: Editor):
+    sid = await scene(ed, "PlaceRollback")
+    door = await object_prefab(ed, sid, "Door3", DOOR_LUA)
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Hall"}, tileset=TILESET, cell_size=[16, 16], ops=[{"op": "set", "cells": [[0, 0, 0]]}])
+    grid, layer = made["grid"]["id"], made["tilemap"]["id"]
+    tiles = (await ed.call("get_tilemap", scene=sid, entity=layer, include_tiles=True))["cells"]
+    steps = await undo_count(ed, sid)
+    # a place, then a paint that fails: neither lands
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "entity": grid, "ops": [
+        {"op": "place", "prefab": door, "at": [1, 1]}, {"op": "fill", "tile": "nope", "from": [0, 0], "to": [3, 3]}]})
+    ed.check_eq(error["kind"], "unknown_tile", f"the later op's error: {error}")
+    # a paint, then a place whose reference resolves to nothing (found at the commit): neither lands
+    error = await errors_of(ed, "edit_tilemap", {"scene": sid, "entity": grid, "ops": [
+        {"op": "fill", "tile": 1, "from": [0, 0], "to": [3, 3]}, {"op": "place", "prefab": door, "at": [1, 1], "name": "D"},
+        {"op": "place", "prefab": door, "at": [2, 1], "values": {"hp": "many"}}]})
+    ed.check_eq(error["kind"], "invalid_value", f"a value of the wrong type: {error}")
+    ed.check_eq(await objects_of(ed, sid, grid), [], "no object was left")
+    ed.check_eq((await ed.call("get_tilemap", scene=sid, entity=layer, include_tiles=True))["cells"], tiles, "nor a painted cell")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Objects"))["count"], 0, "nor the Object Layer the call would have made")
+    ed.check_eq(await undo_count(ed, sid), steps, "and no undo step")
+    # preview: the plan, nothing written
+    preview = await ed.call("edit_tilemap", scene=sid, entity=grid, preview=True, ops=[{"op": "place", "prefab": door, "at": [1, 1], "name": "Ghost"}])
+    ed.check_eq([(o["cell"], o.get("name")) for o in preview["objects"]], [([1, 1], "Ghost")], f"the preview lists what it would place: {preview['objects']}")
+    ed.check_eq(await objects_of(ed, sid, grid), [], "a preview places nothing")
+
+
+async def test_place_on_a_grid_of_object_layers_alone(ed: Editor):
+    sid = await scene(ed, "OnlyObjects")
+    await ed.call("select_scene", scene=sid)
+    door = await object_prefab(ed, sid, "Door4", DOOR_LUA)
+    await ed.call("run_command", id="gameobject.create.2DObject.objectLayer")
+    layer = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    parent = (await ed.call("get_entity", scene=sid, entity=layer)).get("parent")
+    grid = parent if isinstance(parent, int) else parent["id"]
+    placed = await ed.call("edit_tilemap", scene=sid, entity=layer, ops=[{"op": "place", "prefab": door, "at": [3, -2], "values": {"hp": 7}}])
+    ed.check_eq([(o["cell"], o["layer"]) for o in placed["objects"]], [([3, -2], "Objects")], f"placed on the existing layer: {placed}")
+    read = await ed.call("get_tilemap", scene=sid, entity=grid, include_tiles=True)
+    ed.check_eq(read["layers"], [], "the Grid has no Tilemap Layer")
+    ed.check_eq([(o["cell"], o["values"]) for o in read["objects"]], [([3, -2], {"hp": 7})], f"its objects: {read}")
+    ed.check("objects" not in await ed.call("get_tilemap", scene=sid, entity=grid), "objects only with include_tiles")

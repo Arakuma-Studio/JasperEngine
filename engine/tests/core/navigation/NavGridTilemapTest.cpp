@@ -4,7 +4,8 @@
 // AC14 (docs/specs/S50-grid-tilemap.md R51): a NavGrid whose source is a Tilemap Layer takes each
 // cell's area from the tile at its centre: the tile's nav_area wins, else S19's tile-name table,
 // else walkable; an empty cell takes emptyCellArea. The tile at a point is the drawn one: on a
-// dual-grid layer, half a cell down-left (R27).
+// dual-grid layer, half a cell down-left (R27). S104 AC7 (R7): a Values layer gives each value's
+// nav_area; a solid value without one is not walkable, any other cell the default area.
 
 #include "NavTestUtil.h"
 
@@ -13,6 +14,7 @@
 #include "component/TilemapLayerComponent.h"
 #include "object/navigation/NavGrid.h"
 #include "object/tilemap/TilemapLayer.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
 
 #include <memory>
@@ -135,6 +137,46 @@ TEST_F(NavGridTilemapTest, TileAnchorGivesTheDrawnTile) {
     EXPECT_EQ(navGrid.getCellArea(GridCell{1, 0}), 3);
     EXPECT_EQ(navGrid.getCellArea(GridCell{2, 1}), nav::AREA_NOT_WALKABLE);
     EXPECT_EQ(navGrid.getCellArea(GridCell{3, 1}), 4);
+}
+
+// S104 R7: a Values layer as the source: nav_area first, a solid value without one blocks, every
+// other cell (an empty one, a value without an area) is walkable; the table missing fails the
+// rebuild with the reason (R136)
+TEST_F(NavGridTilemapTest, ValuesLayerAreasComeFromTheValueTable) {
+    const char* const rulesPath = "nav-grid-values.tilerules";
+    auto rules = std::make_shared<TileRulesData>();
+    TileValueDef* wall = rules->addValue("Wall");
+    wall->collision = TileValueCollision::Solid;
+    TileValueDef* mud = rules->addValue("Mud");
+    mud->navArea = 4;
+    TileValueDef* rock = rules->addValue("Rock");
+    rock->collision = TileValueCollision::Solid;
+    rock->navArea = 2;
+    rules->addValue("Grass");
+    TileRulesPool::set(rulesPath, rules);
+    TilemapLayerComponent& component = layer->getComponent<TilemapLayerComponent>();
+    component.tileset = AssetRef();
+    component.tileRules = AssetRef(rulesPath);
+    std::string error;
+    // row 0: Wall, Mud, Rock, Grass; row 1: empty, Wall, empty, empty
+    ASSERT_TRUE(layer->setValue(0, 0, 1, error)) << error;
+    ASSERT_TRUE(layer->setValue(1, 0, 2, error));
+    ASSERT_TRUE(layer->setValue(2, 0, 3, error));
+    ASSERT_TRUE(layer->setValue(3, 0, 4, error));
+    ASSERT_TRUE(layer->setValue(1, 1, 1, error));
+    resolveTransforms(*scene);
+    NavGrid navGrid(scene.get(), grid);
+    ASSERT_TRUE(navGrid.rebuild());
+    EXPECT_EQ(navGrid.getCellArea(GridCell{0, 0}), nav::AREA_NOT_WALKABLE) << "a solid value without an area";
+    EXPECT_EQ(navGrid.getCellArea(GridCell{1, 0}), 4) << "nav_area";
+    EXPECT_EQ(navGrid.getCellArea(GridCell{2, 0}), 2) << "nav_area wins over solid";
+    EXPECT_EQ(navGrid.getCellArea(GridCell{3, 0}), nav::AREA_WALKABLE) << "a value without an area";
+    EXPECT_EQ(navGrid.getCellArea(GridCell{0, 1}), nav::AREA_WALKABLE) << "an empty cell: the default area, not the tile table's emptyCellArea";
+    EXPECT_EQ(navGrid.getCellArea(GridCell{1, 1}), nav::AREA_NOT_WALKABLE);
+
+    component.tileRules = AssetRef("nav-grid-missing.tilerules");
+    EXPECT_FALSE(navGrid.rebuild()) << "R136: the kinds are unknown";
+    TileRulesPool::invalidate(rulesPath);
 }
 
 }  // namespace NavGridTilemapTest_cpp

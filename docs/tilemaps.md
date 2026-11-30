@@ -1,7 +1,9 @@
 # Grid tilemaps
 
 Build levels from tiles on a grid: rectangle, isometric, staggered isometric and hexagonal layouts,
-terrain autotiling, tile collision and animation, chunked rendering with no tile limit.
+terrain autotiling, tile collision and animation, chunked rendering with no tile limit. Use values
+and Tile Rules for levels a game reads (what each cell is, with the art, colliders and navigation
+following from it), and terrains for maps painted by hand.
 
 ## Concepts
 
@@ -59,10 +61,70 @@ Paint a tile by hand over terrain with Keep Terrain on to lock that one cell.
 Set per-tile collision in the Tileset Editor: Full, Alpha (traced from the tile's pixels) or Custom
 polygons, each Solid, One Way or Sensor. Add a **Tilemap Collider 2D** to the layer's GameObject (a
 static Rigidbody2D comes with it). Source Tiles uses each tile's shapes; Source Terrain makes solid
-terrains of a Dual Grid or LDtk IntGrid layer collide cell by cell. Geometry Outlines makes merged
+terrains of a Dual Grid or LDtk IntGrid layer collide cell by cell; Source Values builds a Values
+layer's cells by their value's collision (see Values). Geometry Outlines makes merged
 chains; a body resting on them slides across chunk borders without catching. Outlines have no area,
 so an overlap test at a point inside solid ground misses: use Geometry Polygons when your game
 queries points inside walls.
+
+## Values
+
+A **Values layer** says what each cell *is* (solid, ladder, water) instead of how it looks. It is a
+Tilemap Layer with a **Tile Rules** asset (`.tilerules`) and an empty **Rule Layer**: each cell holds a
+value of the asset's table, by name and colour. A Values layer needs no tileset, holds no tiles (a tile
+or terrain write on it fails with `values_layer`) and draws nothing in the game.
+
+Each value has a collision kind: none, Solid, One Way (with a direction) or Sensor, and may have a
+navigation area. A **Tilemap Collider 2D** with Source **Values** on the Values layer builds merged
+shapes for the solid cells, one-way edges and sensor polygons; a NavGrid whose source is the Values
+layer takes each value's area, and a solid value without one is not walkable.
+
+Values are numbers 1 to 254 that never change once given, so renaming a value keeps every scene that
+uses it. A Values layer under a Level only stores values inside the Level's rectangle; writes outside
+it are dropped and counted.
+
+```lua
+local values = TilemapLayer(scene, valuesEntity)
+values:setValue(4, -2, "Solid")            -- a name or a number; 0 or nil erases
+values:fillValue(0, 0, 9, 3, "Water")
+local n = values:getValue(4, -2)           -- 0 when empty
+print(values:getValueName(n), values:findValue("Solid"))
+for _, v in ipairs(values.valueTable) do print(v.value, v.name, v.collision) end
+```
+
+`setValue` and `fillValue` return how many cells fell outside the layer's Level.
+
+## Tile Rules
+
+A **Rule layer** draws tiles chosen from the values: a Tilemap Layer with the same Tile Rules asset, a
+**Rule Layer** naming one of its rule layers, a **Value Source** pointing at the Values layer (under the
+same Grid) and its own tileset. Several Rule layers can read one Values layer (walls, shadows,
+decorations). Each rule matches a pattern of values around a cell and adds one of its tiles or stamps,
+with optional pixel offsets, jitter and alpha; rules run in order and the first rule is drawn on top.
+**Enabled Groups** turns on optional groups per layer, for example plants on one level only. Rule
+layers need a Rectangle or Isometric Grid.
+
+The generated tiles are never saved in the scene: the editor works them out when the scene opens and
+whenever a value, the asset or the tileset changes. A tile painted on a Rule layer's cell hides the
+generated tiles of that cell; erase it to see them again. Building the game stores the generated tiles
+and each Values layer's value table in the exported scene, so the game draws and collides without the
+`.tilerules` and solves nothing when a level loads.
+
+Turn on **Runtime Rules** on a Values layer when the game changes values while it runs and the art
+should follow: the Rule layers reading it then re-tile the cells around each change, and its
+`.tilerules` ships with the game. With it off, value changes in Play still update the collider, the
+art keeps its tiles, and the first change logs a warning naming the checkbox.
+
+```lua
+local walls = TilemapLayer(scene, wallsEntity)
+walls:setRuleGroupEnabled("Plants", true)  -- needs Runtime Rules on its Values layer in a game
+walls:refreshRules()                        -- or walls:refreshRules(x0, y0, x1, y1)
+for _, t in ipairs(walls:getGeneratedTiles(4, -2)) do print(t.tile, t.alpha, t.offsetX, t.offsetY) end
+local tile, cx, cy = walls:getCellAt(player.position)   -- a generated tile counts, by its cell
+```
+
+Imported maps can also carry **baked tiles**: stacked, off-grid or translucent tiles saved on a layer
+without Tile Rules. They draw over the layer's cells, and painting a cell replaces them.
 
 ## Animated tiles
 
@@ -161,6 +223,45 @@ print(layer.cellCount, grid.cellSize, grid.layout)
 ```
 
 Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
+
+## Objects
+
+Gameplay objects (the player, coins, doors, switches) are ordinary prefab instances placed on a
+Grid's cells. They live under an **Object Layer**, a child of the Grid: GameObject > 2D Object >
+Object Layer, or **+ Object Layer** in the Tile Palette's layers list. Its Snap says where an object
+stands in its cell: Cell Center (default), Cell Bottom (the middle of the cell's bottom edge, for a
+character standing on a tile), Cell Corner (the cell's anchor) or None (where it was dropped). It
+works the same on rectangle, isometric and hexagon Grids.
+
+Make the Object Layer the active layer (its row in the Tile Palette, or select it in the Hierarchy)
+and the palette shows the **Objects** tab: the prefabs that have a placement block, with a filter
+box, their thumbnails and colours. Drag a prefab from the Project window into the tab to give it a
+block. With a prefab chosen:
+
+- Paint: a click places an instance in the cell under the pointer, and the same press drags it to
+  another cell. A press on a placed object drags it; Ctrl+drag duplicates it.
+- Shift+drag, the Eraser or a right-button drag erase the objects whose cell the drag crosses.
+- The Picker, or Alt+click on any layer, picks an object's prefab (Alt+click also makes its layer
+  the active one).
+- A locked layer refuses all of them. Each gesture is one undo step.
+- A prefab dragged from the Project window into the Scene view while an Object Layer is active (or
+  a Grid with one is selected) snaps the same way and goes under the layer.
+
+The block's settings, under the list (each change is one undo step):
+
+- **Color**: the object's frame in the Scene view when it draws nothing (no sprite or mesh).
+- **Snap**: overrides the layer's.
+- **Max Per Level** and **Limit**: how many instances one Level may hold (the scene, without a
+  Level; 0 is no limit), and what placing one more does: Move Existing moves the one there is to
+  the new cell, Prevent refuses.
+- **Chain**: a GameObject reference property of the prefab's scripts. While you place instances,
+  each new one is set on that property of the one placed before it (a patrol route, a chain of
+  platforms).
+
+The block is stored in the prefab file, for the editor only; a Prefab Variant without one uses its
+base's. Script values you give a placed object are overrides of that object only: its other
+properties keep following the prefab. Nothing here adds a component to your game: a placed object
+is a prefab instance like any other, so Lua sees it as one.
 
 ## Levels and Level Worlds
 
