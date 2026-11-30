@@ -692,6 +692,161 @@ TEST(ModelCook, SmoothingGroupsFromFbx){
         [](const std::string& w){ return w.find("no smoothing groups") != std::string::npos; }), gltfCooked.record.warnings.end());
 }
 
+// ---------------------------------------------------------------- Model Audit surface checks (#585, #376)
+
+namespace {
+
+    // a 16-sided tube's side (no caps): its two rims are open; `flat` gives each side face its own
+    // normal (faceted), else every corner the radial one (smooth)
+    fs::path writeTube(const ScratchDir& scratch, bool flat, const std::string& name){
+        GltfBuild build;
+        std::vector<float> positions, normals;
+        std::vector<uint32_t> indices;
+        constexpr int sides = 16;
+        for (int i = 0; i < sides; i++){
+            // (the last side ends on the first side's corners, bit for bit)
+            const float a0 = 6.2831853f * (float)i / sides, a1 = 6.2831853f * (float)((i + 1) % sides) / sides;
+            const float mid = 6.2831853f * ((float)i + 0.5f) / sides;
+            const uint32_t base = (uint32_t)(positions.size() / 3);
+            const std::pair<float, float> corners[4] = {{a0, 0.0f}, {a1, 0.0f}, {a1, 1.0f}, {a0, 1.0f}};
+            for (const auto& [angle, y] : corners){
+                positions.insert(positions.end(), {std::cos(angle), y, std::sin(angle)});
+                const float n = flat ? mid : angle;
+                normals.insert(normals.end(), {std::cos(n), 0.0f, std::sin(n)});
+            }
+            indices.insert(indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+        }
+        GJson primitive = {{"attributes", {{"POSITION", build.addFloats(positions, 3, gltf::ARRAY_BUFFER, true)},
+                                           {"NORMAL", build.addFloats(normals, 3, gltf::ARRAY_BUFFER)}}},
+                           {"indices", build.addIndices(indices, gltf::UNSIGNED_SHORT)}};
+        build.json["meshes"].push_back({{"name", "Tube"}, {"primitives", {primitive}}});
+        build.json["nodes"] = GJson::array({{{"mesh", 0}}});
+        return writeSource(scratch, build.glb(), name);
+    }
+
+}
+
+TEST(ModelCook, RecordsOpenEdgesAndFacetedNormals){
+    ScratchDir scratch("model-cook-surface");
+    ResolvedModelSettings settings = modelCookSettingsOf(OptimizeMesh::Everything, MeshCompression::Lossless);
+    settings.smoothingAngle = 60.0f;
+    Cooked cooked;
+
+    // a closed cube of 24 corners (hard 90 degree edges: none soft): nothing to report
+    ASSERT_TRUE(cookModel(writeLitCube(scratch), settings, cooked));
+    EXPECT_TRUE(cooked.record.openMeshes.empty());
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+
+    // a flat shaded tube: two open rims of 16 edges, its 16 soft edges all drawn hard
+    const fs::path flat = writeTube(scratch, true, "flat_tube.glb");
+    ASSERT_TRUE(cookModel(flat, settings, cooked));
+    EXPECT_EQ(cooked.record.openMeshes, std::vector<std::string>{"Tube: 32 open edges"});
+    EXPECT_EQ(cooked.record.facetedMeshes, std::vector<std::string>{"Tube: 16 of 16 soft edges drawn hard"});
+    // the record keeps them
+    ModelCookRecord read;
+    cooked.record.key = "k";
+    ASSERT_TRUE(ModelCookRecord::fromJson(cooked.record.toJson(), read));
+    EXPECT_EQ(read.openMeshes, cooked.record.openMeshes);
+    EXPECT_EQ(read.facetedMeshes, cooked.record.facetedMeshes);
+
+    // Normals Calculate makes its own: nothing faceted to tell
+    ResolvedModelSettings calculate = settings;
+    calculate.normals = ModelNormals::Calculate;
+    ASSERT_TRUE(cookModel(flat, calculate, cooked));
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+    EXPECT_EQ(cooked.record.openMeshes.size(), 1u);
+
+    // the smooth tube's soft edges share their normals
+    ASSERT_TRUE(cookModel(writeTube(scratch, false, "smooth_tube.glb"), settings, cooked));
+    EXPECT_TRUE(cooked.record.facetedMeshes.empty());
+
+    // three lone triangles whose primitives share their index accessor: measured too, as the file has them
+    GltfBuild apart;
+    const size_t shared = apart.addIndices({0, 1, 2}, gltf::UNSIGNED_SHORT);
+    GJson primitives = GJson::array();
+    for (int p = 0; p < 3; p++){
+        const float x = 10.0f * (float)p;
+        primitives.push_back({{"attributes", {{"POSITION", apart.addFloats({x, 0, 0, x + 1, 0, 0, x, 1, 0}, 3, gltf::ARRAY_BUFFER, true)}}},
+                              {"indices", shared}});
+    }
+    apart.json["meshes"].push_back({{"name", "Apart"}, {"primitives", primitives}});
+    apart.json["nodes"] = GJson::array({{{"mesh", 0}}});
+    ASSERT_TRUE(cookModel(writeSource(scratch, apart.glb(), "apart.glb"), settings, cooked));
+    EXPECT_EQ(cooked.record.openMeshes, std::vector<std::string>{"Apart: 9 open edges"});
+}
+
+// ---------------------------------------------------------------- Scale Factor (#95)
+
+TEST(ModelCook, ScaleFactorScalesPositionsTranslationsBindsAndKeys){
+    ScratchDir scratch("model-cook-scale");
+    GltfBuild build;
+    const std::vector<float> positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    GJson primitive = {{"attributes", {{"POSITION", build.addFloats(positions, 3, gltf::ARRAY_BUFFER, true)}}},
+                       {"indices", build.addIndices({0, 1, 2}, gltf::UNSIGNED_SHORT)}};
+    primitive["targets"] = GJson::array({{{"POSITION", build.addFloats({0, 0.5f, 0, 0, 0.5f, 0, 0, 0.5f, 0}, 3, gltf::ARRAY_BUFFER, true)}}});
+    const std::vector<uint16_t> joints(12, 0);
+    const size_t jointView = build.addView(joints.data(), joints.size() * 2, gltf::ARRAY_BUFFER);
+    primitive["attributes"]["JOINTS_0"] = build.addAccessor(jointView, gltf::UNSIGNED_SHORT, 3, "VEC4");
+    primitive["attributes"]["WEIGHTS_0"] = build.addFloats({1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, 4, gltf::ARRAY_BUFFER);
+    build.json["meshes"].push_back({{"name", "Tri"}, {"primitives", {primitive}}, {"weights", {0.0}}});
+    // the bone's inverse bind: a quarter turn about z, then down 2
+    const size_t bind = build.addFloats({0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, -2, 0, 1}, 16, 0);
+    build.json["accessors"][bind]["type"] = "MAT4";
+    build.json["accessors"][bind]["count"] = 1;
+    const float turn = 0.70710678f;
+    build.json["nodes"] = GJson::array({
+        {{"name", "Root"}, {"matrix", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1}}, {"children", {1, 2}}},
+        {{"name", "Tri"}, {"mesh", 0}, {"skin", 0}, {"translation", {0.0, 1.0, 0.0}}},
+        {{"name", "Bone"}, {"translation", {0.0, 2.0, 0.0}}, {"rotation", {0.0, 0.0, turn, turn}}, {"scale", {2.0, 2.0, 2.0}}}});
+    build.json["skins"] = GJson::array({{{"joints", {2}}, {"inverseBindMatrices", bind}}});
+    const size_t times = build.addFloats({0.0f, 1.0f}, 1, 0, true);
+    const size_t moves = build.addFloats({0, 2, 0, 0, 4, 0}, 3, 0);
+    const size_t turns = build.addFloats({0, 0, 0, 1, 0, 0, turn, turn}, 4, 0);
+    build.json["animations"] = GJson::array({{{"name", "Lift"},
+        {"samplers", {{{"input", times}, {"output", moves}, {"interpolation", "LINEAR"}}, {{"input", times}, {"output", turns}, {"interpolation", "LINEAR"}}}},
+        {"channels", {{{"sampler", 0}, {"target", {{"node", 2}, {"path", "translation"}}}}, {{"sampler", 1}, {"target", {{"node", 2}, {"path", "rotation"}}}}}}}});
+    build.json["scenes"] = GJson::array({{{"nodes", {0}}}});
+    build.json["scene"] = 0;
+    const fs::path source = writeSource(scratch, build.glb(), "scaled.glb");
+
+    ResolvedModelSettings settings = modelCookSettingsOf(OptimizeMesh::Nothing, MeshCompression::Off);
+    settings.scaleFactor = 2.0f;
+    Cooked cooked;
+    ASSERT_TRUE(cookModel(source, settings, cooked));
+    const GJson& root = cooked.doc.json();
+    int components = 0;
+    auto expectFloats = [&](size_t accessor, const std::vector<float>& expected, const char* what){
+        const std::vector<float> values = floats(cooked.doc, accessor, components);
+        ASSERT_EQ(values.size(), expected.size()) << what;
+        for (size_t i = 0; i < values.size(); i++)
+            EXPECT_NEAR(values[i], expected[i], 1e-6f) << what << " " << i;
+    };
+    expectFloats(attribute(cooked.doc, 0, 0, "POSITION"), {0, 0, 0, 2, 0, 0, 0, 2, 0}, "positions");
+    expectFloats(root["meshes"][0]["primitives"][0]["targets"][0]["POSITION"].get<size_t>(), {0, 1, 0, 0, 1, 0, 0, 1, 0}, "morph deltas");
+    EXPECT_EQ(root["accessors"][attribute(cooked.doc, 0, 0, "POSITION")]["max"], GJson({2.0, 2.0, 0.0}));
+    // node translations; rotations and the nodes' own scales stay
+    EXPECT_DOUBLE_EQ(root["nodes"][0]["matrix"][12].get<double>(), 6.0);
+    EXPECT_DOUBLE_EQ(root["nodes"][0]["matrix"][0].get<double>(), 1.0);
+    EXPECT_EQ(root["nodes"][1]["translation"], GJson({0.0, 2.0, 0.0}));
+    EXPECT_EQ(root["nodes"][2]["translation"], GJson({0.0, 4.0, 0.0}));
+    EXPECT_EQ(root["nodes"][2]["scale"], GJson({2.0, 2.0, 2.0}));
+    EXPECT_NEAR(root["nodes"][2]["rotation"][3].get<double>(), turn, 1e-6);
+    // the inverse bind's translation, not its turn; translation keys, not rotation keys
+    expectFloats(bind, {0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, -4, 0, 1}, "inverse bind");
+    expectFloats(moves, {0, 4, 0, 0, 8, 0}, "translation keys");
+    expectFloats(turns, {0, 0, 0, 1, 0, 0, turn, turn}, "rotation keys");
+    EXPECT_EQ(structure(root), structure(GltfDocument::Json::parse(std::string(build.json.dump()))));
+
+    // 1 is the file's size and the key it always had; another factor is another cook
+    ResolvedModelSettings plain = settings;
+    plain.scaleFactor = 1.0f;
+    EXPECT_EQ(plain.canonical().find("scaleFactor"), std::string::npos);
+    EXPECT_NE(plain.canonical(), settings.canonical());
+    Cooked unscaled;
+    ASSERT_TRUE(cookModel(source, plain, unscaled));
+    EXPECT_EQ(unscaled.doc.json()["nodes"][2]["translation"], GJson({0.0, 2.0, 0.0}));
+}
+
 TEST(ModelCook, TangentsCalculateMikkt){
     // a quad facing +Z, u along +X and the glTF v (down the image) along -Y
     ScratchDir scratch("model-cook-tangents");

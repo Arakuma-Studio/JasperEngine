@@ -143,7 +143,8 @@ Json ModelCookRecord::toJson() const{
             {"lodPrimitives", lodPrimitives}, {"lods", lodsJson}, {"modelSize", modelSize}, {"positionError", positionError},
             {"passThrough", passThrough}, {"requiredExtensions", requiredExtensions}, {"sourceExtensions", sourceExtensions},
             {"keptOrder", keptOrder}, {"warnings", warnings}, {"diagnostics", diagnosticsJson}, {"transcoded", transcoded},
-            {"authoredLodPrimitives", authoredLodPrimitives}, {"cookMs", cookMs}};
+            {"authoredLodPrimitives", authoredLodPrimitives}, {"openMeshes", openMeshes}, {"facetedMeshes", facetedMeshes},
+            {"cookMs", cookMs}};
 }
 
 bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
@@ -180,6 +181,8 @@ bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
     }
     out.transcoded = stringsOf(json, "transcoded");
     out.authoredLodPrimitives = json.value("authoredLodPrimitives", 0);
+    out.openMeshes = stringsOf(json, "openMeshes");
+    out.facetedMeshes = stringsOf(json, "facetedMeshes");
     out.cookMs = json.value("cookMs", 0.0);
     return !out.key.empty();
 }

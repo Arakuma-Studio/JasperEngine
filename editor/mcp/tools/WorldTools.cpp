@@ -6216,6 +6216,23 @@ void createParticlesTool(const CallPtr& call) {
 
 // ================================================================== models
 
+// what each submesh of a model's mesh was built from, in submesh order (not the file's: #290,
+// #569): submesh_materials, the material's name, and submesh_slots, the source's slot (an FBX's
+// material slot, an OBJ's .mtl material, else the glTF primitive); none when no load built them
+void addSubmeshSources(Scene* scene, Entity meshEntity, unsigned int submeshes, Json& out) {
+    MeshSystem* meshSystem = scene->getSystem<MeshSystem>().get();
+    Json materials = Json::array(), slots = Json::array();
+    for (unsigned int s = 0; s < submeshes; s++) {
+        MeshSystem::SubmeshSource source;
+        if (!meshSystem || !meshSystem->getSubmeshSource(meshEntity, s, source)) return;
+        materials.push_back(source.material);
+        slots.push_back(source.fbxSlot >= 0 ? source.fbxSlot : source.primitive);
+    }
+    if (submeshes == 0) return;
+    out["submesh_materials"] = materials;
+    out["submesh_slots"] = slots;
+}
+
 Json modelInfoJson(const Target& target, Entity entity) {
     Scene* scene = target.engineScene();
     ModelComponent& model = scene->getComponent<ModelComponent>(entity);
@@ -6224,7 +6241,10 @@ Json modelInfoJson(const Target& target, Entity entity) {
         if (item.second != NULL_ENTITY && scene->isEntityCreated(item.second)) {
             Json m = entityJson(target, item.second);
             m["node"] = item.first;
-            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) m["submeshes"] = mesh->numSubmeshes;
+            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) {
+                m["submeshes"] = mesh->numSubmeshes;
+                addSubmeshSources(scene, item.second, mesh->numSubmeshes, m);
+            }
             meshes.push_back(m);
         }
     }
@@ -6233,11 +6253,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
             if (mesh->numSubmeshes > 0) {
                 Json m = entityJson(target, entity);
                 m["submeshes"] = mesh->numSubmeshes;
-                // an OBJ's submeshes are not in its usemtl order: the .mtl material of each (#569)
-                if (model.objModel) {
-                    const std::vector<std::string> names = MeshSystem::getObjSubmeshMaterialNames(*model.objModel);
-                    if (names.size() == mesh->numSubmeshes) m["submesh_materials"] = names;
-                }
+                addSubmeshSources(scene, entity, mesh->numSubmeshes, m);
                 meshes.push_back(m);
             }
         }
