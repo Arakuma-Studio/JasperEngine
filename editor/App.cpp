@@ -132,6 +132,8 @@
 #include "window/vcs/VcsUi.h"
 #include "window/InputActionsWindow.h"
 #include "navigation/NavigationWindow.h"
+#include "lighting/LightingWindow.h"
+#include "lighting/LightingActions.h"
 #include "voxel/VoxelBrushTool.h"
 #include "window/VoxelCreateDialog.h"
 #include "window/VoxelEditWindow.h"
@@ -369,6 +371,7 @@ editor::App::App(){
     StatusBar::setVersionControlSegment([this]() { vcsUi->drawStatusBarSegment(); });
     inputActionsWindow = new InputActionsWindow(&project);
     navigationWindow = new NavigationWindow(&project);
+    lightingWindow = new LightingWindow(&project);
     voxelEditWindow = new VoxelEditWindow(&project);
     voxelSliceView = new VoxelSliceView(&project);
     playModeChangesWindow = new PlayModeChangesWindow(&project);
@@ -906,6 +909,9 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         menuSubmenu("AI", {
             catalogItem("window.navigation", windowMenuLabel(NavigationWindow::WINDOW_NAME))
         }),
+        menuSubmenu("Rendering", {
+            catalogItem("window.lighting", windowMenuLabel(LightingWindow::WINDOW_NAME))
+        }),
         menuSubmenu("Assets", {
             catalogItem("window.missingAssets", windowMenuLabel(MissingAssetsWindow::WINDOW_NAME)),
             catalogItem("window.assetReferences", windowMenuLabel(AssetReferencesWindow::WINDOW_NAME)),
@@ -1222,6 +1228,13 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleNavigation:
             showEditorWindow(navigationWindow);
+            break;
+        case AppMenuCommand::ToggleLighting:
+            showEditorWindow(lightingWindow);
+            break;
+        case AppMenuCommand::GenerateLighting:
+            // the bake job logs a refusal (Play, no contributor...) and keeps it as the scene's last result
+            lightingui::startBake(&project, project.getSelectedSceneId(), LightBakeRunMode::DIRTY);
             break;
         case AppMenuCommand::TogglePlayModeChanges:
             showEditorWindow(playModeChangesWindow);
@@ -2006,6 +2019,24 @@ void editor::App::showFooter(){
             bar.tooltip = job->title() + " (MCP " + job->id() + ")\nEstimated " + mcp::formatJobDuration(estimate.seconds) + " from the " +
                           (estimate.basis == "history" ? "last runs" : "cost model") + ", " + estimate.confidence + " confidence; " +
                           mcp::formatJobDuration(elapsed) + " elapsed";
+            jobBars.push_back(std::move(bar));
+        }
+        // S104 R72: a light bake the Lighting window or the Inspector started, like a job with an
+        // estimate; one bake_lighting started is an MCP job already, shown above
+        LightBakeEditor& lightBakes = LightBakeEditor::get();
+        bool mcpLightBake = false;
+        for (const mcp::JobPtr& job : mcp::McpServer::get().jobs().list()) {
+            if (!job->finished() && job->kind().find("light") != std::string::npos && job->kind().find("bake") != std::string::npos) mcpLightBake = true;
+        }
+        for (uint32_t bakingScene : mcpLightBake || !lightBakes.isBusy() ? std::vector<uint32_t>() : lightBakes.runningScenes()) {
+            LightBakeProgress bake;
+            if (jobBars.size() == 2 || !lightBakes.progress(bakingScene, bake)) continue;
+            JobBar bar;
+            bar.share = bake.fraction;
+            bar.overlay = bake.title + " \xC2\xB7 " + (bake.remaining >= 0.5 ? mcp::formatJobDuration(bake.remaining) + " left" : std::string("finishing"));
+            bar.tooltip = bake.title + " (" + lightingui::bakePhaseLabel(bake.phase) + ")\nEstimated " + mcp::formatJobDuration(bake.estimate.seconds) +
+                          " from the " + (bake.estimate.basis == "history" ? "last runs" : "cost model") + ", " + bake.estimate.confidence +
+                          " confidence; " + mcp::formatJobDuration(bake.elapsed) + " elapsed\nCancel: Window > Rendering > Lighting";
             jobBars.push_back(std::move(bar));
         }
         const float jobBarWidth = Theme::dpi(300.0f);
@@ -3385,6 +3416,7 @@ void editor::App::show(){
     vcsUi->show();
     inputActionsWindow->show();
     navigationWindow->show();
+    lightingWindow->show();
     playModeChangesWindow->show();
     bookmarksWindow->show();
     savedDataWindow->show();
@@ -4489,6 +4521,13 @@ void editor::App::engineRender(){
     NavigationEditor::get().update(&project);
     // light bakes of the stopped scenes: landed and saved (.lightbake), and their staleness (S104 R18, R30)
     LightBakeEditor::get().update(&project);
+    // Preview Effects (S104 R66): the Scene view redraws while a scene runs its effects in edit mode
+    for (const SceneProject& sceneProject : project.getScenes()) {
+        if (sceneProject.scene && sceneProject.scene->isLightEffectsPreview()) {
+            requestFrame();
+            break;
+        }
+    }
     // V1 R10: painted meshes a reimport changed, transferred (nothing without a Vertex Colors component)
     tickVertexColors(&project);
     // T5: a bake renders a view a frame, and asks for the next one so an idle editor goes on
