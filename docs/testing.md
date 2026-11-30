@@ -1725,6 +1725,9 @@ PR or in the queue, about 100 in the nightly).
   does not have (a PR that changes `docker/`, until its merge runs `images.yml`) is built in the job
   from the registry's layer cache and logs `is not in the registry; building it`, then
   `image: built <ref> in <n> s`; a missing tag is asked for once, any other pull failure twice.
+  On a Namespace runner the build runs on Namespace's remote builder (the runner's current buildx
+  builder), which the run's jobs share; elsewhere on a `docker-container` builder of the job's own
+  (the `docker` driver cannot read a registry cache).
   `images.yml` pushes zstd layers, which unpack about 4 times as fast as gzip (Docker 23 or later
   pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally); tags pushed before that stay gzip until
   the weekly rebuild.
@@ -1901,6 +1904,26 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
   `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
   committed.
+- **Setup on Namespace** (measured by NS probe runs 46476128091, 46478579543 and 46480815159 on a
+  probe branch, 2026-11-30):
+  - Image builds: the image action builds an unpublished tag on Namespace's remote builder, not on a
+    builder of its own, which would bypass it (Namespace's docs: no `docker/setup-buildx-action` on
+    their runners). With every layer changed, the linux image took 211 s there and 18 s in the next job
+    of the run, against 270 s in each job on a `docker-container` builder. `images.yml` stays on
+    GitHub's runners, so it keeps `docker/setup-buildx-action` and the registry's layer cache, which the
+    remote builder reads too.
+  - Homebrew: the macOS jobs install their tools in one `brew install`, with
+    `HOMEBREW_NO_INSTALL_CLEANUP`: 10 s against 19 s. `namespacelabs/nscloud-cache-action`'s `brew`
+    mode is not used: it hides the image's Homebrew cache, so brew fetched a newer formula index and
+    then failed to pour `ca-certificates` (`undefined method '[]' for nil`).
+  - Not used: the git mirror (`nscloud-git-mirror-<N>gb` with `namespacelabs/nscloud-checkout-action`).
+    The mirror needs a cache volume (`changes` and `lint` have none), a checkout with it must
+    `dissociate` or git in the build images cannot read the objects, and none of 8 jobs on 3 OSes found
+    a mirror an earlier job had committed. A cold mirror cost 22-28 s on Linux (`actions/checkout`: 14 s),
+    46-50 s on Windows (17) and 19 s on macOS (12); a warm one saved 5 s on a depth-1 checkout and 15 s
+    on `changes`' full history.
+  - Not needed: action downloads take 0.1-0.2 s each on Namespace, with or without a cache volume
+    (about 1 s on GitHub's runners), and the jobs' `uv` installs take 1-2 s. No job runs apt on the runner.
 - **When Namespace is down**: `tools/ci/runner_dispatch.py` calls an OS down when one of its Namespace
   jobs has waited 10 min (`NAMESPACE_DOWN_WAIT`) while none of that OS runs there: an outage, the app
   uninstalled, or a plan not enabled. A full concurrency limit is not down, since jobs are running. The
