@@ -717,7 +717,9 @@ void editor::mcp::registerMeshTools(McpRegistry& registry) {
                 {"rest_pose", stringEnum("", {"node_values", "first_frame"})},
                 {"rest_pose_take", string("")},
                 {"material_creation_mode", stringEnum("FBX: none imports no materials or textures.", {"import", "none"})}
-            })},
+            // open: the handler takes every model import key (generate_lightmap_uvs too, S104 R77)
+            // and names the valid ones for an unknown one, so the listing stays at its budget
+            }, {}, true)},
             {"platform", platform},
             {"reset", array(string(""), "Settings back to their defaults.")},
             {"wait", withDefault(boolean(""), true)}

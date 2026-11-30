@@ -38,7 +38,7 @@ namespace {
 
     // a textured, normal-mapped baked receiver (masks and bounce) under shadowing point and spot
     // lights at a High-filter tier, with what takes fragment textures (IBL, SSAO, the post colour)
-    LimitsCase heavyBakedLit(int lightCapacity, bool tiled, const std::vector<std::string>& extraDefines = {}){
+    LimitsCase heavyBakedLit(int lightCapacity, bool tiled, const std::vector<std::string>& extraDefines = {}, bool receiver = true){
         SubmeshShaderInputs inputs;
         inputs.texCoord1 = true;
         inputs.texCoord2 = true;
@@ -46,8 +46,12 @@ namespace {
         inputs.tangent = true;
         inputs.baseColorTexture = true;
         inputs.normalTexture = true;
-        inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
+        inputs.bakedLighting = receiver ? (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE : 0;
         MeshShaderEnvironment environment;
+        // (a scene with depth tiles and a patterned light: 'Lpt' on every lit variant, field 1 on the
+        // meshes that are not receivers)
+        environment.bakedDepthTiles = true;
+        environment.lightPatterns = true;
         environment.lights = true;
         environment.lightCapacity = lightCapacity;
         environment.shadows = true;
@@ -173,6 +177,20 @@ TEST(ShaderVariantLimitsTest, BakedLitFitsGles3UniformVectors){
     expectWithinGles3(tiled);
     const LimitsCompiled vulkan = limitsCompile(heavyBakedLit(16, false), ShaderBackend::Vulkan);
     EXPECT_TRUE(hasBakedTexture(vulkan)) << vulkan.log;
+    // R38, R54: a mesh that is not a receiver reads the depth atlas instead (one texture, one sampler),
+    // with the second per-light vector of the depth tiles and the patterns
+    for (int capacity : {4, 16}){
+        const LimitsCase depth = heavyBakedLit(capacity, false, {}, false);
+        ASSERT_EQ(ShaderPool::getBakedLighting(depth.properties), ShaderPool::BakedLighting::DEPTH_TILES);
+        ASSERT_NE(depth.properties & ShaderPool::getLightPatternsProperty(), 0u);
+        LimitsCompiled compiled = limitsCompile(depth, ShaderBackend::GLES3);
+        EXPECT_GE(compiled.data.getTextureIndexByName("u_bakedDepth").first, 0) << compiled.log;
+        EXPECT_FALSE(hasBakedTexture(compiled));
+        expectWithinGles3(compiled);
+    }
+    LimitsCompiled tiledDepth = limitsCompile(heavyBakedLit(16, true, {}, false), ShaderBackend::GLES3);
+    EXPECT_GE(tiledDepth.data.getTextureIndexByName("u_bakedDepth").first, 0) << tiledDepth.log;
+    expectWithinGles3(tiledDepth);
 }
 
 // R55: a variant past the bind limits gives up PCSS's raw view and the light profiles first, and its
