@@ -38,7 +38,10 @@ a controller, load the same way (the player's controller moved to an Animator).
    the Project window onto the graph: each becomes a state. The first state is the layer's
    default (orange). Right-click a state > Make Transition, then click the target state.
 4. Add parameters in the Parameters tab, select a transition and give it conditions in the
-   Inspector (Speed Greater 0.1, a trigger Jump...).
+   Inspector (Speed Greater 0.1, a trigger Jump...). A trigger stays set until a transition that
+   tests it is taken, however late (Unity's rule): a Jump set while no transition can take it
+   fires when one first can. `setTrigger(name, maxAge)` from Lua resets it when no transition took
+   it within `maxAge` seconds; `getBool(name)` is true while it waits.
 5. Press **Preview** in the Animator window to run the controller in edit mode (the scene comes
    back when it stops), or press Play. While playing, the window shows the active state's
    progress, the transition's on its arrow, and the parameters: edit them there to test.
@@ -83,6 +86,12 @@ else its humanoid body part (click the parts on the figure: head, body, arms, ha
 root; a part can weigh a fraction), else the mask's **Default**. **Root Hierarchy** also gives the
 root part the GameObject and what lies between it and the hips. Animation Player layers use the
 same masks. The **Preview Model** builds the transform tree and figure from a model or prefab.
+
+An Override layer whose current state has no motion (an Empty state waiting for a one-shot) does not
+leave the layers below alone: at its weight it holds the bones its mask covers in the model's rest
+pose. Give such a layer weight 0 while it has nothing to play (`setLayerWeight(layer, 0)`, or a
+weight of 0 in the controller and a fade in when the one-shot starts), or give its idle state the
+base layer's clip.
 
 ### Mesh Space Rotation
 

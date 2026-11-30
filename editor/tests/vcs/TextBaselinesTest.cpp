@@ -10,7 +10,10 @@
 
 #include "vcs/TextBaselines.h"
 
+#include "jobs/JobSystem.h"
+
 #include <algorithm>
+#include <atomic>
 
 namespace TextBaselinesTest_cpp {
 
@@ -152,6 +155,35 @@ TEST(TextBaselines, ProviderCallsCounted) {
     EXPECT_EQ(baselines.get(files[0]).state, BaselineState::None);
 }
 #endif
+
+// A read adopted after its job is gone: the cache holds the read's last reference when it takes the
+// result, and the read (its mutex with it) must outlive the lock taken to look at it. Red under
+// SANITIZE=thread (a heap-use-after-free on the unlock) without the fix.
+TEST(TextBaselines, AdoptsAReadItsJobHasReleased) {
+    VcsSandbox box;
+    const fs::path repo = box.gitRepo("repo", {{"a.lua", "a\n"}});
+    VcsService service;
+    service.open(repo, repo / ".jasperengine", box.settings(), false);
+    ASSERT_TRUE(pumpUntil(service, [&]() { return service.snapshot() != nullptr; })) << service.stateMessage();
+
+    TextBaselines baselines;
+    const std::vector<fs::path> files = {repo / "a.lua"};
+    std::atomic<bool> read{false};
+    baselines.update(service, files, [&]() { read = true; });
+    ASSERT_EQ(baselines.get(files[0]).state, BaselineState::Pending);
+    // the job's closure, and its reference to the read, are destroyed before the channel counts it done
+    jobs::JobChannel& channel = jobs::system().processChannel();
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!(read && channel.getRunning() == 0 && channel.getQueued() == 0) && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(read);
+    ASSERT_EQ(channel.getRunning(), 0u);
+    baselines.update(service, files);
+    const TextBaseline& adopted = baselines.get(files[0]);
+    ASSERT_EQ(adopted.state, BaselineState::Ready) << adopted.error;
+    EXPECT_EQ(*adopted.lines, (std::vector<std::string>{"a", ""}));
+}
 
 TEST(TextBaselines, Classify) {
     EXPECT_EQ(TextBaselines::classify("text\n"), BaselineState::Ready);

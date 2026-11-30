@@ -305,10 +305,12 @@ namespace jasperengine::editor::mcp {
         // one parameter: a number, 1-4 numbers or (colour kinds) "#RRGGBB[AA]" sRGB
         static bool shaderParamFromJson(const ShaderManifestProperty* property, const std::string& member, const Json& value, Vector4& out, std::string& error);
         static Json shaderTexturesToJson(Project* project, SceneProject* scene, const std::vector<std::pair<std::string, Texture>>& textures);
-        // image paths only (a camera's render texture is refused); checkedKeys as above
+        // image paths only (a camera's render texture is refused); checkedKeys as above. An image
+        // not in `current` under its uniform takes its import's Filter Mode unless the value names filters
         static bool shaderTexturesFromJson(Project* project, SceneProject* scene, const ShaderManifest* manifest, bool library, const Json& value,
                                            std::vector<std::pair<std::string, Texture>>& out, std::string& error,
-                                           const std::set<std::string>* checkedKeys = nullptr);
+                                           const std::set<std::string>* checkedKeys = nullptr,
+                                           const std::vector<std::pair<std::string, Texture>>* current = nullptr);
         static Json shaderFeaturesToJson(const std::vector<std::string>& features);
         // a list replaces `inout`; an object {define: bool} edits it (ShaderLibraryValues::setFeature)
         static bool shaderFeaturesFromJson(const std::string& shader, const ShaderManifest* manifest, bool library, const Json& value,

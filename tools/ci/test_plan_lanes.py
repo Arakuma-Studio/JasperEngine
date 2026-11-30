@@ -1139,12 +1139,13 @@ class WorkflowRunners(unittest.TestCase):
                 self.assertEqual(pl.namespace_os(labels), os_)
                 self.assertTrue(pl.by_job(pl.NAMESPACE_SHAPES, job), job)
                 self.assertIn(f"{m.group(2)}x{m.group(3)}", NAMESPACE_LISTED[os_], job)
-                # the release build has no cache volume; a nightly job's is its own or a CI lane's it never commits
+                # a release job has no cache volume but its own (RELEASE_OWN_CACHE); a nightly job's is its own
+                # or a CI lane's it never commits
                 tags = [l for l in labels if l.startswith("nscloud-cache-tag-")]
                 if job in pl.NIGHTLY_CI_CACHE:
                     self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{pl.NIGHTLY_CI_CACHE[job]}"], job)
                     self.assertIn("nscloud-cache-exp-do-not-commit", labels, job)
-                elif job in pl.NIGHTLY_OWN_CACHE:
+                elif job in pl.NIGHTLY_OWN_CACHE + pl.RELEASE_OWN_CACHE:
                     self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{job}"], job)
                     self.assertNotIn("nscloud-cache-exp-do-not-commit", labels, job)
                     self.assertIn("nscloud-cache-allow-commit-from-main", labels, job)
@@ -1155,6 +1156,8 @@ class WorkflowRunners(unittest.TestCase):
         self.assertLessEqual(set(pl.NIGHTLY_CI_CACHE.values()), set(pl.NAMESPACE_CACHE.values()))
         self.assertFalse(set(pl.NIGHTLY_OWN_CACHE) & set(pl.NAMESPACE_CACHE.values()))
         self.assertLessEqual({*pl.NIGHTLY_CI_CACHE, *pl.NIGHTLY_OWN_CACHE}, set(pl.WORKFLOW_JOBS["nightly"]))
+        self.assertFalse(set(pl.RELEASE_OWN_CACHE) & set(pl.NAMESPACE_CACHE.values()))
+        self.assertLessEqual(set(pl.RELEASE_OWN_CACHE), set(pl.WORKFLOW_JOBS["build-release"]))
 
     def test_the_workflows_read_every_key_with_their_hosted_fallback(self):
         root = HERE.parent.parent
@@ -1309,6 +1312,50 @@ class NightlyCaches(unittest.TestCase):
                 continue
             self.assertEqual(inputs is not None, routed, (name, entry["key"]))
         self.assertNotIn("ccache", workflow_jobs(self.nightly)["mcp"][0]["block"].replace("no ccache entry", ""))
+
+
+class ReleaseCaches(unittest.TestCase):
+    """build-release.yml's Android players (tools/ci/plan_lanes.py ANDROID_RELEASE_VARIANTS, RELEASE_OWN_CACHE):
+    one job per release variant, each with a ccache volume of its own that a release of main commits. Before
+    them one runner built the five variants one after another, nearly cold, in 2 h 40 min (nightly
+    46192772195)."""
+
+    root = HERE.parent.parent
+    release = (root / ".github/workflows/build-release.yml").read_text()
+
+    def test_android_variants_are_variants_json_and_the_matrix(self):
+        names = tuple(v["name"] for v in json.loads((self.root / "engine/player/variants.json").read_text())["variants"])
+        self.assertEqual(pl.ANDROID_RELEASE_VARIANTS, names)
+        self.assertEqual([e["key"] for e in workflow_jobs(self.release)["players-android"]],
+                         [f"release-players-android-{v}" for v in names])
+        job = workflow_jobs(self.release)["players-android"][0]["block"]
+        # the development flavour (stable) is the full player: its variant's job alone builds it
+        self.assertIn("PLAYER_FLAVOURS: ${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' "
+                      "|| 'release' }}", job)
+        self.assertIn("name: player-archives-android-${{ matrix.variant }}", job)
+        # every consumer takes every variant's archives
+        self.assertNotIn("name: player-archives-android\n", self.release)
+        self.assertIn("pattern: player-archives-android-*\n          path: build/player-archives\n          merge-multiple: true",
+                      self.release)
+
+    def test_a_release_build_has_its_own_volume_within_the_volume(self):
+        # as the nightly's own (NightlyCaches): its cap is max-size, saved on its volume only, never off it
+        rest_gb = 5.4
+        seen = set()
+        for name, entries in workflow_jobs(self.release).items():
+            for entry in entries:
+                key, inputs = entry["key"], restore_inputs(entry)
+                if key not in pl.RELEASE_OWN_CACHE:
+                    continue
+                seen.add(key)
+                self.assertEqual(inputs["lane"], key)
+                self.assertNotIn("volume-max-size", inputs, key)
+                cap = float(re.fullmatch(r"(\d+(?:\.\d+)?)G", inputs["max-size"]).group(1))
+                self.assertLessEqual(2 * cap + rest_gb, pl.NAMESPACE_CACHE_GB, key)
+                self.assertRegex(entry["block"], r"uses: \./\.github/actions/ccache-save\n        if: \$\{\{ !cancelled\(\) && "
+                                                 r"env\.JASPER_CCACHE_VOLUME == '1' \}\}\n        with:\n          lane: "
+                                                 + re.escape("release-players-android-${{ matrix.variant }}"), key)
+        self.assertEqual(seen, set(pl.RELEASE_OWN_CACHE))
 
 
 class Selection(unittest.TestCase):

@@ -71,6 +71,13 @@
 
 using namespace jasperengine;
 
+namespace jasperengine
+{
+    // nil given for an enum (EnumWrapper below), read as its 0: a warning naming the script line,
+    // once per line. A misspelled enum member (MaterialDepthWrite.OFF) is nil
+    JASPERENGINE_API void warnNilEnumValue(lua_State* L);
+}
+
 namespace luabridge
 {
 
@@ -87,15 +94,21 @@ namespace luabridge
 
         // A number outside the enum's underlying type raises (a Lua -1 for an unsigned enum was
         // cast into the enum: undefined behaviour, UBSan's "not a valid value for type"); every
-        // value of the underlying type is one, as each bound enum has a fixed one. A value that is
-        // not a number reads 0, as before
+        // value of the underlying type is one, as each bound enum has a fixed one. A missing
+        // argument reads 0, as before; nil too, with a warning (it is what a misspelled enum
+        // member gives); any other value that is not a number raises (it read 0 silently)
         static auto get(lua_State* L, int index) -> std::enable_if_t<std::is_enum_v<T>, luabridge::TypeResult<T>>
         {
             using U = std::underlying_type_t<T>;
             static_assert(requires { T{U{}}; }, "a Lua-bound enum needs a fixed underlying type (enum Name : int): "
                                                 "without one a value outside its enumerators' bits is undefined");
-            if (lua_type(L, index) != LUA_TNUMBER)
+            const int type = lua_type(L, index);
+            if (type == LUA_TNIL)
+                jasperengine::warnNilEnumValue(L);
+            if (type == LUA_TNONE || type == LUA_TNIL)
                 return static_cast<T>(U{});
+            if (type != LUA_TNUMBER)
+                return luabridge::makeErrorCode(luabridge::ErrorCode::InvalidTypeCast);
             if (! luabridge::is_integral_representable_by<U>(L, index))
                 return luabridge::makeErrorCode(luabridge::ErrorCode::IntegerDoesntFitIntoLuaInteger);
             return static_cast<T>(static_cast<U>(lua_tointeger(L, index)));

@@ -12,6 +12,10 @@
   with a next naming rest_pose; set_model_import_settings rest_pose: first_frame imports that pose.
 - F39: a clip-only FBX (a skeleton and a take, Unity's Model@Clip.fbx) imports, and an Animation
   Player on the rigged model plays its take.
+- OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
+  the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
+  it and how to keep the link (#568); create_entity's material values survive the async OBJ load
+  (#48); get_model_info names each OBJ submesh's .mtl material, as they are not in usemtl order (#569).
 
 The models are variants of editor/tests/fixtures/rigged_cube.fbx written here.
 """
@@ -19,6 +23,7 @@ The models are variants of editor/tests/fixtures/rigged_cube.fbx written here.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 
@@ -236,3 +241,104 @@ async def test_clip_only_fbx_plays_on_the_rig(ed: Editor):
     bone = next((b for b in r.structured["bound"] if b["path"].endswith("Bone")), None)
     ed.check(bone is not None, f"Bone is bound: {r.structured['bound']!r}")
     await ed.call_raw("preview_animation", {"animation": rig, "action": "stop"})
+
+
+# Three triangles, their usemtl order (Panel, Frame, Floor) neither the .mtl's nor its reverse
+PARTS_OBJ = ("mtllib parts.mtl\n"
+             "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 2 0 0\nv 3 0 0\nv 2 1 0\nv 4 0 0\nv 5 0 0\nv 4 1 0\nvn 0 0 1\n"
+             "usemtl Panel\nf 1//1 2//1 3//1\nusemtl Frame\nf 4//1 5//1 6//1\nusemtl Floor\nf 7//1 8//1 9//1\n")
+PARTS_MTL = {"Floor": [0.0, 1.0, 0.0], "Frame": [1.0, 0.0, 0.0], "Panel": [0.0, 0.0, 1.0]}
+PLAIN_OBJ = "mtllib plain.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl Plain\nf 1//1 2//1 3//1\n"
+WATER = [0.2, 0.4, 0.6, 1.0]
+
+
+async def obj_models(ed: Editor):
+    if S.get("objs"):
+        return
+    incoming = ed.scratch.root / "incoming-obj"
+    incoming.mkdir(parents=True, exist_ok=True)
+    (incoming / "parts.obj").write_text(PARTS_OBJ)
+    (incoming / "parts.mtl").write_text("".join(f"newmtl {name}\nKd {r} {g} {b}\n" for name, (r, g, b) in PARTS_MTL.items()))
+    (incoming / "plain.obj").write_text(PLAIN_OBJ)
+    (incoming / "plain.mtl").write_text("newmtl Plain\nKd 1 1 1\n")
+    await ed.call("import_files", sources=[str(incoming / n) for n in ("parts.obj", "parts.mtl", "plain.obj", "plain.mtl")],
+                  to_dir="assets/models")
+    await ed.call("create_material", path="materials/water.material", values={"baseColorFactor": WATER})
+    S["objs"] = True
+
+
+async def submesh_material(ed: Editor, entity, index: int) -> dict:
+    got = await ed.call("get_entity", entity=entity, components=["mesh"], properties=[f"submeshes[{index}].material"])
+    return harness.find_key(got, f"submeshes[{index}].material") or {}
+
+
+def close(a, b) -> bool:
+    return len(a) == len(b) and all(abs(x - y) < 1e-3 for x, y in zip(a, b))
+
+
+async def test_set_model_keeps_the_material_link(ed: Editor):
+    await obj_models(ed)
+    model = (await ed.call("create_entity", type="model", name="Water", model="assets/models/plain.obj"))["entity_id"]
+    await model_info(ed, model)
+    await ed.call("link_material", entity=model, submesh=0, material="materials/water.material")
+
+    # #567: another file keeps submesh 0's link, its values with it; the others take the file's
+    await ed.call("set_model", entity=model, path="assets/models/parts.obj")
+    linked = await submesh_material(ed, model, 0)
+    ed.check_eq(linked.get("file"), "materials/water.material", f"the link is kept: {linked!r}")
+    ed.check(close(linked["baseColorFactor"], WATER), f"... with the .material's values, not the .mtl's: {linked!r}")
+    for index in (1, 2):
+        other = await submesh_material(ed, model, index)
+        ed.check("file" not in other, f"submesh {index} was never linked: {other!r}")
+    await ed.call("undo")
+    linked = await submesh_material(ed, model, 0)
+    ed.check_eq(linked.get("file"), "materials/water.material", "one undo")
+    ed.check(close(linked["baseColorFactor"], WATER), f"{linked!r}")
+
+    # a link whose submesh the new file does not have is gone, not reported on a later submesh 2
+    await ed.call("set_model", entity=model, path="assets/models/parts.obj")
+    await ed.call("link_material", entity=model, submesh=2, material="materials/water.material")
+    await ed.call("set_model", entity=model, path="assets/models/plain.obj")
+    await ed.call("set_model", entity=model, path="assets/models/parts.obj")
+    stale = await submesh_material(ed, model, 2)
+    ed.check("file" not in stale, f"the dropped link is not reported: {stale!r}")
+    ed.check(not close(stale["baseColorFactor"], WATER), f"{stale!r}")
+
+    # set_model needs the Mesh it loads into
+    bare = (await ed.call("create_entity", type="empty", name="Bare"))["entity_id"]
+    await ed.call("add_component", entity=bare, component="model")
+    await ed.check_error("set_model", entity=bare, path="assets/models/plain.obj", contains="add_component mesh")
+
+
+async def test_set_properties_says_it_unlinked(ed: Editor):
+    await obj_models(ed)
+    cube = (await ed.call("create_entity", type="cube", name="Tinted"))["entity_id"]
+    await ed.call("link_material", entity=cube, material="materials/water.material")
+    r = await ed.call("set_properties", entity=cube, values={"mesh": {"submeshes[0].material.baseColorFactor": [1, 1, 1, 1]}})
+    ed.check_in("materials/water.material", r.get("next", ""), f"#568: the unlink is said: {r!r}")
+    ed.check_in("override: true", r.get("next", ""), "... with the way that keeps the link")
+    r = await ed.call("set_properties", entity=cube, values={"mesh": {"submeshes[0].material.baseColorFactor": [1, 0, 1, 1]}})
+    ed.check("next" not in r, f"an unlinked material's edit says nothing: {r!r}")
+
+
+async def test_create_entity_values_survive_the_obj_load(ed: Editor):
+    await obj_models(ed)
+    for name, values in (("Indexed", {"mesh": {"submeshes[0].material.shader": "library:unlit"}}),
+                         ("Listed", {"mesh": {"submeshes": [{"material": {"shader": "library:unlit"}}]}})):
+        model = (await ed.call("create_entity", type="model", name=name, model="assets/models/plain.obj", values=values))["entity_id"]
+        await model_info(ed, model)
+        await ed.call("wait", frames=5)
+        material = await submesh_material(ed, model, 0)
+        ed.check_in("unlit", json.dumps(material.get("shader")), f"#48 ({name}): the value passed at creation is kept: {material!r}")
+
+
+async def test_obj_submeshes_name_their_materials(ed: Editor):
+    await obj_models(ed)
+    model = (await ed.call("create_entity", type="model", name="Parts", model="assets/models/parts.obj"))["entity_id"]
+    info = await model_info(ed, model)
+    names = info["meshes"][0].get("submesh_materials")
+    ed.check(names and sorted(names) == sorted(PARTS_MTL), f"#569: each submesh's .mtl material: {info['meshes']!r}")
+    for index, name in enumerate(names):
+        material = await submesh_material(ed, model, index)
+        ed.check(close(material["baseColorFactor"][:3], PARTS_MTL[name]), f"submesh {index} is {name}: {material!r}")
+
