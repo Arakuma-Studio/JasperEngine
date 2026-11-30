@@ -73,7 +73,7 @@ namespace {
             if (name == "startRotationZ") return "main.startRotation";
             if (name == "duration" || name == "looping" || name == "prewarm" || name == "startDelay" || name == "maxParticles" ||
                 name == "simulationSpace" || name == "simulationSpeed" || name == "scalingMode" || name == "useUnscaledTime" ||
-                name == "stopAction" || name == "emitterVelocityMode")
+                name == "stopAction" || name == "emitterVelocityMode" || name == "cullingMode")
                 return name;   // the effect's own fields (Unity puts them in Main)
             if (name == "randomSeed") return "seed";
         }
@@ -207,8 +207,11 @@ namespace {
                     c = value.unsafe_cast<particles::MinMaxCurve>();
                 }else if (value.isInstance<Curve>()){
                     c = particles::MinMaxCurve::fromCurve(value.unsafe_cast<Curve>(), 1.0f);
+                }else if (value.isTable() && value["min"].isNumber() && value["max"].isNumber()){
+                    // {min = a, max = b}: a random between two constants, as the stubs type it
+                    c = particles::MinMaxCurve::twoConstants(value["min"].unsafe_cast<float>(), value["max"].unsafe_cast<float>());
                 }else{
-                    why = "a number, a MinMaxCurve or an AnimationCurve";
+                    why = "a number, a MinMaxCurve, an AnimationCurve or {min = a, max = b}";
                     return false;
                 }
                 if (degrees){
@@ -647,6 +650,8 @@ void LuaBinding::registerParticleClasses(lua_State* L){
     enumNamespace(L, "ParticleSystemScalingMode", {{"Hierarchy", "hierarchy"}, {"Local", "local"}, {"Shape", "shape"}});
     enumNamespace(L, "ParticleSystemStopAction", {{"None", "none"}, {"Disable", "disable"}, {"Destroy", "destroy"}, {"Callback", "callback"}});
     enumNamespace(L, "ParticleSystemEmitterVelocityMode", {{"Transform", "transform"}, {"Rigidbody", "rigidbody"}});
+    enumNamespace(L, "ParticleSystemCullingMode", {{"Automatic", "automatic"}, {"Pause", "pause"}, {"PauseAndCatchUp", "pauseAndCatchUp"},
+                                                   {"AlwaysSimulate", "alwaysSimulate"}});
     enumNamespace(L, "ParticleSystemGravitySource", {{"Physics3D", "physics3D"}, {"Physics2D", "physics2D"}});
     enumNamespace(L, "ParticleSystemInheritVelocityMode", {{"Initial", "initial"}, {"Current", "current"}});
     enumNamespace(L, "ParticleSystemShapeType", {{"Sphere", "sphere"}, {"Hemisphere", "hemisphere"}, {"Cone", "cone"}, {"Box", "box"},

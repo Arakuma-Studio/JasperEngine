@@ -135,11 +135,11 @@ double secondsSince(Clock::time_point start) {
 constexpr double kStallSeconds = 60.0;
 
 struct FrameProgress {
-    uint64_t frames = Engine::getGameFrames();
+    uint64_t frames = Engine::getTotalGameFrames();
     Clock::time_point at = Clock::now();
 
     bool stalled() {
-        const uint64_t now = Engine::getGameFrames();
+        const uint64_t now = Engine::getTotalGameFrames();
         if (now != frames) {
             frames = now;
             at = Clock::now();
@@ -166,7 +166,7 @@ struct SessionRecord {
     Clock::time_point startTime;
     bool reachedPlaying = false;
     bool stopRequested = false;     // stopped through the play tool
-    uint64_t framesPlaying = 0;     // game frames (Engine::getGameFrames since the session began)
+    uint64_t framesPlaying = 0;     // game frames (Engine::getTotalGameFrames since the session began)
     bool ranFirstFrame = false;     // a game frame updated the running scene (afterGameFrame)
     uint64_t engineFramesBase = 0;
     double engineTimeBase = 0.0;
@@ -414,8 +414,8 @@ void observeSession(McpContext& ctx) {
         record.startLogId = s.pendingStartLogId ? s.pendingStartLogId : Out::lastLogId();
         record.scanCursor = record.startLogId;
         record.startTime = Clock::now();
-        record.engineFramesBase = Engine::getGameFrames();
-        record.engineTimeBase = Engine::getGameTime();
+        record.engineFramesBase = Engine::getTotalGameFrames();
+        record.engineTimeBase = Engine::getTotalGameTime();
         s.pendingStartLogId = 0;
         s.current = record;
         applyTimeSettings();
@@ -428,8 +428,8 @@ void observeSession(McpContext& ctx) {
             s.current.reachedPlaying = true;
         }
         if (playId != NULL_PROJECT_SCENE) {
-            s.current.framesPlaying = Engine::getGameFrames() - std::min(Engine::getGameFrames(), s.current.engineFramesBase);
-            s.current.gameTime = std::max(0.0, Engine::getGameTime() - s.current.engineTimeBase);
+            s.current.framesPlaying = Engine::getTotalGameFrames() - std::min(Engine::getTotalGameFrames(), s.current.engineFramesBase);
+            s.current.gameTime = std::max(0.0, Engine::getTotalGameTime() - s.current.engineTimeBase);
         }
         if (playId == NULL_PROJECT_SCENE) {
             SessionRecord& r = s.current;
@@ -2104,14 +2104,14 @@ void playTool(const CallPtr& call) {
     // auto_pause: the game stays "playing" and runs exactly `frames` frames
     if (state().time.autoPause && sp->playState == ScenePlayState::PLAYING) {
         auto advance = std::make_shared<Advance>();
-        const uint64_t base = Engine::getGameFrames();
+        const uint64_t base = Engine::getTotalGameFrames();
         advance->acquire(ctx);
         auto progress = std::make_shared<FrameProgress>();
         auto stalled = std::make_shared<bool>(false);
         call->waitUntil([call, playId, base, frames, done, progress, stalled]() {
             McpContext& cx = call->ctx();
             observeSession(cx);
-            *done = static_cast<int>(Engine::getGameFrames() - base);
+            *done = static_cast<int>(Engine::getTotalGameFrames() - base);
             if (cx.project()->getPlaySessionSceneId() != playId || *done >= frames) return true;
             *stalled = progress->stalled();
             return *stalled;
@@ -3024,7 +3024,7 @@ struct InputRun {
     uint64_t cursor = 0;
     Clock::time_point start;
     std::string error;
-    uint64_t gameFrame = 0;         // Engine::getGameFrames() when the run last advanced
+    uint64_t gameFrame = 0;         // Engine::getTotalGameFrames() when the run last advanced
     uint64_t frameIndex = 0;        // the frames the run has seen (its player's count)
     bool finished = false;
     bool fromFile = false;          // send_input {file}: errors name the event
@@ -3044,7 +3044,7 @@ bool advanceInput(InputRun& run, bool newFrame) {
     if (run.finished) return true;
     // the game frames that ran since the run last advanced (a call is polled once per editor
     // frame, which need not run exactly one game frame)
-    const uint64_t gameFrame = Engine::getGameFrames();
+    const uint64_t gameFrame = Engine::getTotalGameFrames();
     uint64_t elapsed = newFrame ? gameFrame - run.gameFrame : 0;
     run.gameFrame = gameFrame;
     // an app paused by an `app` event does not update (as on a device): the editor's frames
@@ -3202,7 +3202,7 @@ std::shared_ptr<InputRun> newInputRun(const CallPtr& call, std::shared_ptr<const
     run->playId = ctx.project()->getPlaySessionSceneId();
     run->cursor = Out::lastLogId();
     run->start = Clock::now();
-    run->gameFrame = Engine::getGameFrames();
+    run->gameFrame = Engine::getTotalGameFrames();
     run->fromFile = fromFile;
     input::PlayOptions options;
     options.simulateTouch = ctx.project()->isSimulateTouch();
@@ -3385,7 +3385,7 @@ void sendInputTool(const CallPtr& call) {
             return *afterLeft == 0 && *run->shotsPending == 0;
         }
         // frames_after: game frames after the last step
-        const uint64_t gameFrame = Engine::getGameFrames();
+        const uint64_t gameFrame = Engine::getTotalGameFrames();
         int elapsed = static_cast<int>(gameFrame - run->gameFrame);
         run->gameFrame = gameFrame;
         if (elapsed == 0 && Engine::isPaused()) elapsed = 1;
@@ -3500,11 +3500,11 @@ void waitTool(const CallPtr& call) {
     ws->cursor = Out::lastLogId();
     ws->serial = state().current.serial;
     ws->start = Clock::now();
-    ws->engineFrames = Engine::getGameFrames();
-    ws->engineTime = Engine::getGameTime();
+    ws->engineFrames = Engine::getTotalGameFrames();
+    ws->engineTime = Engine::getTotalGameTime();
     ws->stepping = pausedSteps;
     ws->stallGuard = stallGuard;
-    ws->progressGameTime = Engine::getGameTime();
+    ws->progressGameTime = Engine::getTotalGameTime();
     ws->progressGameAt = ws->start;
     if (playing) ws->advance.acquire(ctx);
     if (pausedSteps) project->step(playId);
@@ -3535,8 +3535,8 @@ void waitTool(const CallPtr& call) {
             bool stalled = ws->progress.stalled();
             // a game_seconds cap alone also needs the game time to run (time scale 0 stops it)
             if (gameSeconds > 0.0 && frames <= 0) {
-                if (Engine::getGameTime() != ws->progressGameTime) {
-                    ws->progressGameTime = Engine::getGameTime();
+                if (Engine::getTotalGameTime() != ws->progressGameTime) {
+                    ws->progressGameTime = Engine::getTotalGameTime();
                     ws->progressGameAt = Clock::now();
                 } else if (secondsSince(ws->progressGameAt) >= kStallSeconds) {
                     stalled = true;
@@ -3559,10 +3559,10 @@ void waitTool(const CallPtr& call) {
             return false;
         }
         // game frames while it plays; editor frames otherwise
-        ws->frames = playing ? static_cast<int>(Engine::getGameFrames() - ws->engineFrames) : ws->ticks;
+        ws->frames = playing ? static_cast<int>(Engine::getTotalGameFrames() - ws->engineFrames) : ws->ticks;
         // the condition first: with it, seconds / game_seconds / frames are caps
         const bool capReached = (frames > 0 && ws->frames >= frames) || (seconds > 0.0 && secondsSince(ws->start) >= seconds) ||
-                                (gameSeconds > 0.0 && Engine::getGameTime() - ws->engineTime >= gameSeconds - 1e-9);
+                                (gameSeconds > 0.0 && Engine::getTotalGameTime() - ws->engineTime >= gameSeconds - 1e-9);
         if (!until.empty() && ((++ws->polls % pollEvery) == 0 || capReached)) {
             SceneProject* scene = p->getScene(playId);
             if (scene && scene->playState == ScenePlayState::PLAYING) {
@@ -3587,7 +3587,7 @@ void waitTool(const CallPtr& call) {
             ws->reason = "seconds";
             return true;
         }
-        if (gameSeconds > 0.0 && Engine::getGameTime() - ws->engineTime >= gameSeconds - 1e-9) {
+        if (gameSeconds > 0.0 && Engine::getTotalGameTime() - ws->engineTime >= gameSeconds - 1e-9) {
             ws->reason = "game_seconds";
             return true;
         }
@@ -3625,7 +3625,7 @@ void waitTool(const CallPtr& call) {
         if (query.limit == 0) console.nextCursor = Out::lastLogId();
 
         Json data = w3::playStateJson(c);
-        const double gameAdvanced = Engine::getGameTime() - ws->engineTime;
+        const double gameAdvanced = Engine::getTotalGameTime() - ws->engineTime;
         data["reason"] = ws->reason;
         data["elapsed_seconds"] = round3(secondsSince(ws->start));
         data["frames"] = ws->frames;

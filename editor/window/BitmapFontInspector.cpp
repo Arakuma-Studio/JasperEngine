@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "BitmapFontInspector.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Project.h"
@@ -436,7 +437,7 @@ void BitmapFontInspector::drawGrid(){
                 if (ImGui::Selectable(label.c_str(), selectedGlyph == codepoints[i], 0, ImVec2(cell, cell))) selectedGlyph = codepoints[i];
             }
         }else{
-            ImGui::TextDisabled("No sheet or cell size: set the sheet and Cell Size, or Detect.");
+            textfit::wrappedDisabled("No sheet or cell size: set the sheet and Cell Size, or Detect.");
         }
         return;
     }
@@ -789,7 +790,7 @@ void BitmapFontInspector::drawPreview(){
 
 void BitmapFontInspector::drawReport(){
     if (!font){
-        ImGui::TextDisabled("The font does not load (see the errors above).");
+        textfit::wrappedDisabled("The font does not load (see the errors above).");
         return;
     }
     ImGui::Text("%d glyphs, %d cells used, %d empty", report.glyphs, report.cellsUsed, report.cellsEmpty);

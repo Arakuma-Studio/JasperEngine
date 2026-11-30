@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "LocalizationTablesWindow.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -117,13 +119,13 @@ void LocalizationTablesWindow::drawTableList() {
         }
     }
     for (const std::string& error : errors) ImGui::TextColored(kMissing, "%s", error.c_str());
-    if (tables.empty()) ImGui::TextDisabled("No String Tables: Create > Localization > String Table.");
+    if (tables.empty()) textfit::wrappedDisabled("No String Tables: Create > Localization > String Table.");
 }
 
 void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
     drawToolbar(set);
     // Add Entry, Add Language, search and filters
-    ImGui::SetNextItemWidth(160.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     ImGui::InputTextWithHint("##newKey", "menu.play", newKey, sizeof(newKey));
     ImGui::SameLine();
     ImGui::BeginDisabled(!l10n::isValidKey(newKey) || set.table.find(newKey));
@@ -133,7 +135,7 @@ void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(80.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
     ImGui::InputTextWithHint("##newLanguage", "de", newLanguage, sizeof(newLanguage));
     ImGui::SameLine();
     ImGui::BeginDisabled(!TitleArtLanguage::isValid(newLanguage));
@@ -142,7 +144,7 @@ void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
         newLanguage[0] = '\0';
     }
     ImGui::EndDisabled();
-    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(200.0f));
     ImGui::InputTextWithHint("##search", "Search keys and texts", search, sizeof(search));
     ImGui::SameLine();
     ImGui::Checkbox("Missing", &filterMissing);
@@ -159,12 +161,12 @@ void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
         ImGui::TableSetupScrollFreeze(1, 1);
         ImGui::TableSetupColumn("Key");
         ImGui::TableSetupColumn("Context");
-        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, 40.0f);
+        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(40.0f));
         for (const std::string& code : languages) {
             ImGui::TableSetupColumn((code == set.table.sourceLanguage ? code + " (source)" : code).c_str());
         }
         if (pseudoPreview) ImGui::TableSetupColumn("en-XA (Pseudo)");
-        ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(60.0f));
         ImGui::TableHeadersRow();
         for (const l10n::TableEntry& entry : set.table.entries) {
             bool match = containsText(entry.key, search) || containsText(entry.text, search);
@@ -312,7 +314,7 @@ void LocalizationTablesWindow::drawToolbar(l10n::StringTableSet& set) {
     // Rename Key: the table and its translations, one undo step; the references it leaves are listed
     if (ImGui::BeginPopup("Rename Key##l10n")) {
         ImGui::Text("Rename %s to", global.c_str());
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         ImGui::InputText("##renameTo", renameTo, sizeof(renameTo));
         const bool valid = l10n::isValidKey(renameTo) && !set.table.find(renameTo);
         ImGui::BeginDisabled(!valid);
@@ -482,7 +484,7 @@ void LocalizationTablesWindow::drawMisses() {
     }
     const std::vector<Localization::Miss> misses = Localization::getMisses();
     if (misses.empty()) {
-        ImGui::TextDisabled("No misses this Play (untranslated, unknown or stale keys appear here while playing).");
+        textfit::wrappedDisabled("No misses this Play (untranslated, unknown or stale keys appear here while playing).");
         return;
     }
     if (ImGui::BeginTable("##misses", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
@@ -490,7 +492,7 @@ void LocalizationTablesWindow::drawMisses() {
         ImGui::TableSetupColumn("Language");
         ImGui::TableSetupColumn("Kind");
         ImGui::TableSetupColumn("Where");
-        ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 50.0f);
+        ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(50.0f));
         ImGui::TableHeadersRow();
         for (const Localization::Miss& miss : misses) {
             ImGui::TableNextRow();
@@ -523,7 +525,7 @@ void LocalizationTablesWindow::show() {
     if (ImGui::BeginTabBar("##localizationTabs")) {
         if (ImGui::BeginTabItem("Tables")) {
             if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_Resizable)) {
-                ImGui::TableSetupColumn("##list", ImGuiTableColumnFlags_WidthFixed, 160.0f);
+                ImGui::TableSetupColumn("##list", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(160.0f));
                 ImGui::TableSetupColumn("##grid");
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();

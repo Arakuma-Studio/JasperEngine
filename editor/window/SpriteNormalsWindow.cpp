@@ -3,6 +3,7 @@
 
 #include "SpriteNormalsWindow.h"
 #include "component/TilemapComponent.h"
+#include "widget/CanvasNavigation.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -3956,8 +3957,16 @@ void SpriteNormalsWindow::drawCanvas(const ImVec2& size) {
     }
 
     // ---- input
-    float wheel = io.MouseWheel;
-    if (wheel == 0.0f && io.KeyShift) wheel = io.MouseWheelH;
+    // a pinch's notch acts as a wheel notch, a two-finger drag pans, a two-finger double tap fits
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##SpriteNormalsCanvasNavigation"), hovered, navOptions);
+    float wheel = nav.wheelY;
+    if (wheel == 0.0f && io.KeyShift) wheel = nav.wheelX;
+    if (wheel == 0.0f) wheel = nav.zoom;
+    pan.x += nav.panX;
+    pan.y += nav.panY;
+    if (nav.frame) fitRequested = true;
     if (hovered && wheel != 0.0f) {
         if (io.KeyShift && paintInput) {
             // the brush size: 1 px a notch, 4 with Ctrl

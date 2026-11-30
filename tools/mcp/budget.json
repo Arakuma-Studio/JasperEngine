@@ -96,8 +96,8 @@
     },
     "exceptions": {
         "set_model_import_settings": {
-            "limit": 1737,
-            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1798,
+            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own)"
         },
         "configure_game_view": {
             "limit": 1617,

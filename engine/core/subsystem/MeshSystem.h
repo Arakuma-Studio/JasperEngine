@@ -171,6 +171,13 @@ namespace jasperengine{
         bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
+        // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
+        // by name, so a re-export that reorders the nodes keeps every joint on its bone; a node
+        // change the saved GameObjects cannot cover is logged as an error
+        void remapNodesByName(ModelComponent& model);
+        // The same reload gives the saved bones the file's joint slot, inverse bind and bind pose;
+        // a bone still at its saved bind pose moves to the file's
+        void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
         TextureFilter convertFilter(int filter, TextureFilter unset);
@@ -236,6 +243,9 @@ namespace jasperengine{
         static bool usesTextureRect(const Submesh& submesh);
         // Puts the fields a model load must keep (Submesh::overrideFields) on a loaded submesh
         static void applySubmeshOverride(const Submesh& saved, Submesh& submesh);
+        // The SubmeshOverrideFlags of the material fields that differ between the two: what a
+        // runtime material write (Mesh::setMaterial) must flag for a model load to keep it
+        static uint64_t changedMaterialFields(const Material& from, const Material& to);
         // The edited lobes over the ones a load made: all of them (one override bit), but a map
         // that is still the file's keeps the loaded texture, which knows how to make its pixels
         // (a map packed from two of the file's images, TexturePack)
@@ -290,6 +300,19 @@ namespace jasperengine{
         std::map<int, Entity> getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const;
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
+        // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
+        // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
+        // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
+        // OBJ follows its .mtl newmtl order reversed, not its usemtl order, #569): the scenes'
+        // per-submesh values depend on that order, so it stays, and this says which submesh is
+        // which. False for a mesh no model load built or a model whose file is not loaded.
+        struct SubmeshSource {
+            int node = -1;
+            int primitive = -1;
+            std::string material;
+            int fbxSlot = -1;
+        };
+        bool getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const;
         bool hasCustomMeshParenting(Entity modelEntity, const ModelComponent& model) const;
 
         // Canonical form of a model path: the same file spelled in different ways maps to one key.
@@ -328,11 +351,6 @@ namespace jasperengine{
         // chunk), so a lone mesh node bakes its whole global transform into the vertices
         bool loadGLTF(Entity entity, const std::string filename, bool asyncLoad=false, bool skipEntities=false, bool changeRootTransform=true, bool bakeSceneRoot=false);
         bool loadOBJ(Entity entity, const std::string filename, bool asyncLoad=false);
-        // The .mtl material each submesh of an OBJ load was built from, by submesh index (empty
-        // names for a file without materials). The load orders submeshes by the .mtl's newmtl
-        // order, reversed, not by the file's usemtl order: the scenes' per-submesh values depend on
-        // that order, so it stays, and these names say which submesh is which (#569)
-        static std::vector<std::string> getObjSubmeshMaterialNames(const ObjModelData& obj);
         // A copy a system places and draws instanced (a foliage or spline chunk; the editor's
         // shader variant collector probes one the same way): an .obj, or a glTF/FBX with its node
         // transforms baked and no skeleton, at rest as static geometry (no skin, the blend shapes'

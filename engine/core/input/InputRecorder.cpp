@@ -289,7 +289,7 @@ bool InputRecorder::begin(const RecordOptions& options, std::string& error){
     s.buffer->header = options.header;
     s.buffer->header.kind = ScriptKind::Recording;
     s.buffer->textPool.reserve(64 * 1024);
-    s.startFrames = Engine::getGameFrames();
+    s.startFrames = Engine::getTotalGameFrames();
     s.bytes = 0;
     s.truncated = false;
     s.pointerKnown = false;
@@ -358,7 +358,7 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
         }
         if (s.recording && !unmoved && !(event.kind == RecordKind::KeyDown && (event.flags & 1))) {
             RecordedInput& buffer = *s.buffer;
-            const uint32_t frame = static_cast<uint32_t>(Engine::getGameFrames() - s.startFrames);
+            const uint32_t frame = static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
             // consecutive mouse moves of a frame: the last one (all of them while the pointer is captured)
             RecordedEvent* last = buffer.count ? &buffer.chunks.back()[(buffer.count - 1) % CHUNK_RECORDS] : nullptr;
             RecordedEvent* slot = nullptr;
@@ -417,7 +417,7 @@ void InputRecorder::afterUpdate(){
         std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.recording || s.options.checkpointFrames <= 0)
             return;
-        frame = static_cast<uint32_t>(Engine::getGameFrames() - s.startFrames);
+        frame = static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
         if (frame == 0 || frame % static_cast<uint32_t>(s.options.checkpointFrames) != 0)
             return;
         probes = s.probePaths;
@@ -436,7 +436,7 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
     std::shared_ptr<RecordedInput> buffer = std::move(s.buffer);
     buffer->header.checkpoints = std::move(s.checkpoints);
     buffer->header.truncated = s.truncated;
-    buffer->header.frames = s.truncated ? s.truncatedFrame : static_cast<uint32_t>(Engine::getGameFrames() - s.startFrames);
+    buffer->header.frames = s.truncated ? s.truncatedFrame : static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
     s.checkpoints.clear();
     s.recording = false;
     s.buffer.reset();
@@ -447,7 +447,7 @@ std::shared_ptr<RecordedInput> InputRecorder::end(){
 uint32_t InputRecorder::frame(){
     RecorderState& s = recorder();
     std::lock_guard<std::mutex> lock(s.mutex);
-    return s.buffer ? static_cast<uint32_t>(Engine::getGameFrames() - s.startFrames) : 0;
+    return s.buffer ? static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames) : 0;
 }
 
 size_t InputRecorder::events(){

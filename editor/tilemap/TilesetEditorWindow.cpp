@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "tilemap/TilesetEditorWindow.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -608,7 +609,7 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
     if (!runtime) return;
     const TileRenderInfo* info = runtime->tile(first.id);
     if (!info) return;
-    ImGui::TextDisabled("Click adds a point (snapped to pixels); drag moves it; right-click removes it");
+    textfit::wrappedDisabled("Click adds a point (snapped to pixels); drag moves it; right-click removes it");
     TileCollision& collision = first.collision;
     if (ImGui::SmallButton("Add Polygon")) {
         forSelected("Add Collision Polygon", [&](TileDef& tile) {
@@ -710,7 +711,7 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
 
 void TilesetEditorWindow::drawAnimation(TileDef& first) {
     if (!ImGui::CollapsingHeader("Animation")) return;
-    ImGui::TextDisabled("Frames play on the game clock (the layer's Animation Speed)");
+    textfit::wrappedDisabled("Frames play on the game clock (the layer's Animation Speed)");
     bool randomStart = first.randomStart;
     if (ImGui::Checkbox("Random Start##randomStart", &randomStart)) {
         const bool value = randomStart;

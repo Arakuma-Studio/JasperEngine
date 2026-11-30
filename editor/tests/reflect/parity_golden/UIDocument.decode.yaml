@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 18763ce0fb420c98
+digest e8674e47d43e6f77
 --- 0
 enabled: true
 filename: ""
@@ -20,6 +20,7 @@ renderMode: world
 textureHeight: 5
 inputSurface: 135
 msaaSamples: 8
+updateMode: game
 pixelsPerUnit: 43
 billboard: true
 --- 2
@@ -31,6 +32,7 @@ textureWidth: 1
 textureHeight: 5
 pixelRatio: 3160.6855
 msaaSamples: 7
+updateMode: pausable
 pixelsPerUnit: 3336.5671
 --- 3
 enabled: true
@@ -69,6 +71,7 @@ textureHeight: 11
 inputSurface: 222
 pixelRatio: 97
 gamepadCursor: true
+updateMode: game
 pixelsPerUnit: -0.75702757
 billboard: true
 --- 7

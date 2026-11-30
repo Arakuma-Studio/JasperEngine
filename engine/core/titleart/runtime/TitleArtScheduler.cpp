@@ -82,6 +82,8 @@ namespace {
 
         bool loadImage(const ResolvedTitleAsset& asset, TitleImageData& out, std::string* error) const override{
             TextureData data;
+            // the pixels are copied out below: the decode is freed with `data` (a TextureData owns none by default)
+            data.setDataOwned(true);
             if (!asset.found || !data.loadTextureFromFile(asset.path.c_str())){
                 if (error) *error = "cannot read the image " + asset.assetPath;
                 return false;

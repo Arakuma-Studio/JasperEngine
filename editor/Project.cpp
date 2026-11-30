@@ -18,6 +18,7 @@
 #include "pixelart/ScreenTransition.h"
 #include "util/ScriptPropertyCache.h"
 #include "util/ProjectChecks.h"
+#include "asset/AssetTypes.h"
 #include "asset/ModelSubAssets.h"
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
@@ -6419,9 +6420,11 @@ bool editor::Project::isNonAssetTopLevelDir(const std::string& name) {
 bool editor::Project::isNonAssetDir(const fs::path& dir) const {
     const std::string name = FileUtils::pathToUtf8(dir.filename());
     if (name.empty() || name[0] == '.' || name == "build") return true;
+    std::error_code ec;
+    // another project inside this one (a sample, a test project) holds none of this project's assets
+    if (AssetTypes::isNestedProject(dir) && !fs::equivalent(dir, projectPath, ec)) return true;
     const bool testRootName = name == "Tests" || name == "GameTests";
     if (name != "Recordings" && name != "EditorSettings" && !testRootName) return false;
-    std::error_code ec;
     if (!fs::equivalent(dir.parent_path(), projectPath, ec)) return false;
     // a Tests folder is an asset folder until it holds tests.yaml (old projects keep their assets)
     return !testRootName || gametests::isTestRoot(projectPath, dir);
@@ -11462,6 +11465,20 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 // T5 R62: a clone's store comes from the file, so the file holds what the Terrain has now
                 TreeDataFile::flushAll(this);
                 applyDebugSettingsForPlay();
+                // the game's clocks start with Play, as an exported game's start with its process:
+                // Time.time, Time.frameCount and the rest carry nothing of edit time into it, and
+                // neither do the played scenes' clocks (the water's, which edit time may run) nor
+                // their physics worlds (the played scene plays in place: its worlds ran the last
+                // Play), whose bodies are made again in new worlds before the scripts start
+                Engine::restartGameClocks();
+                for (const auto& entry : runtimeScenesToInitialize) {
+                    Scene* scene = runtimeSceneOf(entry);
+                    if (!scene) continue;
+                    scene->setSceneTime(0.0);
+                    PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
+                    physics->restartWorlds();
+                    physics->load();
+                }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
 
@@ -11486,6 +11503,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     // the edit-time scene plays in place: its Particle Systems start as loaded
                     // ones (the Scene view's preview stopped or played some), before any script
                     scene->getSystem<ParticleSubsystem>()->resetForPlay();
+                    // and its UI Documents start as loaded ones: a one-shot CSS animation run in edit mode plays again (#65)
+                    scene->getSystem<UIDocumentSystem>()->reloadDocumentsForPlay();
                     setRuntimeCamera(entry);
                     if (hasCppScripts) {
                         conector.init(scene);

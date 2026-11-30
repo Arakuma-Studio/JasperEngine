@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "FrameDebuggerWindow.h"
+#include "util/TextFit.h"
 
 #include "App.h"
 #include "AppSettings.h"
@@ -284,7 +285,7 @@ void FrameDebuggerWindow::drawPassDetail(const PassRecord& pass){
 
 void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     if (pass.swapchain){
-        ImGui::TextDisabled("Swapchain pass: it draws into the window, which has no image to preview.");
+        textfit::wrappedDisabled("Swapchain pass: it draws into the window, which has no image to preview.");
         return;
     }
     // the attachments there are

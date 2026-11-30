@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
 #include "titleart/anim/TitleAnimationPanel.h"
 
 #include "App.h"
@@ -1150,7 +1151,7 @@ void TitleDesignerWindow::showContents() {
         focusRequested = false;
     }
     bool stillOpen = true;
-    ImGui::SetNextWindowSize(ImVec2(1280, 760), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(1280, 760)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(WINDOW_NAME, &stillOpen, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         focused = false;
         rectValid = false;

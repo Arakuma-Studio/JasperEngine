@@ -56,6 +56,18 @@ namespace jasperengine::editor {
         ModelCookRecord record;
     };
 
+    // How a mesh's triangles meet (Model Audit: open edges, faceted normals), with the corners
+    // welded by position: the edges one triangle uses, and the soft edges (two triangles meeting
+    // between 1 degree and the Smoothing Angle) whose corners take another normal on each side
+    struct MeshSurfaceStats {
+        size_t edges = 0;
+        size_t openEdges = 0;
+        size_t softEdges = 0;
+        size_t splitSoftEdges = 0;
+        // nearly every soft edge drawn hard (one normal per triangle), on enough of them to tell
+        bool faceted() const { return softEdges >= 8 && splitSoftEdges * 20 >= softEdges * 19; }
+    };
+
     class ModelCooker {
     public:
         // .gltf, .glb and .fbx (an FBX cooks from its import); OBJ loads through the loader's
@@ -72,6 +84,10 @@ namespace jasperengine::editor {
         // The cook without a cache: the glb and its record (the key left empty)
         static bool cookToMemory(const ModelCookRequest& request, std::vector<uint8_t>& glb, ModelCookRecord& record, std::string& error,
                                  const std::function<bool()>& cancelled = nullptr);
+
+        // `positions` and `normals` hold three floats a corner, three corners a triangle; without
+        // normals no soft edge is counted
+        static MeshSurfaceStats measureSurface(const std::vector<float>& positions, const std::vector<float>& normals, float smoothingAngle);
 
         // The bits each lossy level keeps: position, texture coordinate, normal/tangent, colour
         struct QuantizationBits { int position = 0, uv = 0, normal = 0, color = 0; };

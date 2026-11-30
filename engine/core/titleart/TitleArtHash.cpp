@@ -4,6 +4,7 @@
 #include "TitleArtHash.h"
 #include "TitleArtIO.h"
 #include "TitleArtSchema.h"
+#include "TitleEffectRegistry.h"
 
 #include <map>
 #include <vector>
@@ -124,6 +125,13 @@ namespace {
                         break;
                     case ValueType::Id:
                         break;
+                    case ValueType::EffectParams: {
+                        // a param left out at its default hashes as it did before it existed
+                        Json params = value;
+                        if (const EffectDef* def = findEffect(obj.value("type", std::string()))) stripOmittedParams(def->params, params);
+                        append(t, scope, at, writeTitleArtJson(params));
+                        break;
+                    }
                     default:
                         append(t, scope, at, writeTitleArtJson(value), m->type == ValueType::Color);
                         break;
