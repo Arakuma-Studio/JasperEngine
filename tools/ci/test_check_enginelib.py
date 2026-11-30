@@ -242,10 +242,10 @@ class ReleaseWorkflow(unittest.TestCase):
             block = self.job(name)
             self.assertIn("      ENGINELIB: '1'\n", block, name)
             self.assertIn("tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives", block, name)
-            self.assertIn(f"name: enginelib-archives-{artifact}\n", block, name)
-            self.assertIn("build/players/archives/jasperengine-enginelib-*.zip", block, name)
-            self.assertIn(f"name: player-archives-{artifact}\n          path: |\n            build/players/archives/*.zip\n"
-                          "            !build/players/archives/jasperengine-enginelib-*", block, name)
+            # one folder each: upload-artifact roots a multi-path artifact at the paths' common folder, which
+            # would put the zips below enginelibs/archives/ where the nightly's jobs look for them at the top
+            self.assertIn(f"name: enginelib-archives-{artifact}\n          path: build/enginelibs/archives/*.zip\n", block, name)
+            self.assertIn(f"name: player-archives-{artifact}\n          path: build/players/archives/*.zip\n", block, name)
 
     def test_the_table_and_the_release_hold_them(self):
         for name in ("player-hashes", "publish"):

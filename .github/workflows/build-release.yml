@@ -131,21 +131,17 @@ jobs:
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
-      # shards download them alone (build_linux_player.sh writes the Linux ones beside the players' until WS-A's move)
+      # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enginelib-archives-linux-${{ matrix.backend }}
-          path: |
-            build/enginelibs/archives/*.zip
-            build/players/archives/jasperengine-enginelib-*.zip
+          path: build/enginelibs/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-archives-linux-${{ matrix.backend }}
-          path: |
-            build/players/archives/*.zip
-            !build/players/archives/jasperengine-enginelib-*
+          path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: ./.github/actions/report
@@ -190,21 +186,17 @@ jobs:
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh players-web-enginelib-check 'tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives'
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
-      # shards download them alone (build_linux_player.sh writes the Linux ones beside the players' until WS-A's move)
+      # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enginelib-archives-web
-          path: |
-            build/enginelibs/archives/*.zip
-            build/players/archives/jasperengine-enginelib-*.zip
+          path: build/enginelibs/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-archives-web
-          path: |
-            build/players/archives/*.zip
-            !build/players/archives/jasperengine-enginelib-*
+          path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: ./.github/actions/report
@@ -260,21 +252,17 @@ jobs:
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh "players-android-$PLAYER_VARIANTS-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
-      # shards download them alone (build_linux_player.sh writes the Linux ones beside the players' until WS-A's move)
+      # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enginelib-archives-android-${{ matrix.variant }}
-          path: |
-            build/enginelibs/archives/*.zip
-            build/players/archives/jasperengine-enginelib-*.zip
+          path: build/enginelibs/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-archives-android-${{ matrix.variant }}
-          path: |
-            build/players/archives/*.zip
-            !build/players/archives/jasperengine-enginelib-*
+          path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       # the volume's only: trimmed to the run's working set, cut to its cap on a schedule; never an
@@ -345,21 +333,17 @@ jobs:
           BACKEND: ${{ matrix.backend }}
         run: tools/ci/logged.sh "players-windows-$BACKEND-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
-      # shards download them alone (build_linux_player.sh writes the Linux ones beside the players' until WS-A's move)
+      # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enginelib-archives-windows-${{ matrix.backend }}
-          path: |
-            build/enginelibs/archives/*.zip
-            build/players/archives/jasperengine-enginelib-*.zip
+          path: build/enginelibs/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-archives-windows-${{ matrix.backend }}
-          path: |
-            build/players/archives/*.zip
-            !build/players/archives/jasperengine-enginelib-*
+          path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: ./.github/actions/report
@@ -413,21 +397,17 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: tools/ci/logged.sh "players-apple-$TARGET-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
-      # shards download them alone (build_linux_player.sh writes the Linux ones beside the players' until WS-A's move)
+      # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: enginelib-archives-apple-${{ matrix.target }}
-          path: |
-            build/enginelibs/archives/*.zip
-            build/players/archives/jasperengine-enginelib-*.zip
+          path: build/enginelibs/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-archives-apple-${{ matrix.target }}
-          path: |
-            build/players/archives/*.zip
-            !build/players/archives/jasperengine-enginelib-*
+          path: build/players/archives/*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: ./.github/actions/report

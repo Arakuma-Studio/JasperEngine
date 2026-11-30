@@ -1396,8 +1396,8 @@ jobs:
     env:
       JASPER_CI_REPRO: >-
         ENGINELIB=1 PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players &&
-        tools/ci/enginelib_check.sh build/players/archives &&
-        tools/build.sh exec linux python3 tools/ci/enginelib_link.py --platform linux --backend glcore --archives build/players/archives --compare-local
+        tools/ci/enginelib_check.sh build/enginelibs/archives build/players/archives &&
+        tools/build.sh exec linux python3 tools/ci/enginelib_link.py --platform linux --backend glcore --archives build/enginelibs/archives --compare-local
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -1427,13 +1427,13 @@ jobs:
         run: >-
           tools/ci/logged.sh enginelib-linux-build 'ENGINELIB=1 PLAYER_FLAVOURS=release PLAYER_BACKENDS=glcore PLAYER_VARIANTS=full
           PLAYER_ZIP=1 tools/build.sh players'
-      # (build_linux_player.sh writes the Linux archive's zip beside the player's)
+      # (the engine library zip is in build/enginelibs/archives; the player's, which R2's coverage check reads, in build/players/archives)
       - name: The archive's checks (AC2)
-        run: tools/ci/logged.sh enginelib-linux-check 'tools/ci/enginelib_check.sh build/players/archives'
+        run: tools/ci/logged.sh enginelib-linux-check 'tools/ci/enginelib_check.sh build/enginelibs/archives build/players/archives'
       - name: A game linked against it, and against the shared tree (AC3, AC6)
         run: >-
           tools/ci/logged.sh enginelib-linux-link 'tools/build.sh exec linux python3 tools/ci/enginelib_link.py
-          --platform linux --backend glcore --archives build/players/archives --compare-local'
+          --platform linux --backend glcore --archives build/enginelibs/archives --compare-local'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
