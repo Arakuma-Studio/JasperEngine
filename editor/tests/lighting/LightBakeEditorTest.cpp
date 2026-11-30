@@ -22,6 +22,8 @@
 #include "subsystem/TransformPropagation.h"
 #include "support/TestTempDir.h"
 
+#include "LogCapture.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -231,7 +233,7 @@ TEST_F(LightBakeEditorTest, DirtyRetracesOnlyTheMovedLight){
     EXPECT_EQ(channelBytes(*after, b), bBefore) << "the light that did not move keeps its texels";
     EXPECT_NE(channelBytes(*after, a), aBefore) << "the moved light was traced again";
     ASSERT_NE(status(a), nullptr);
-    EXPECT_EQ(status(a)->state, LightBakeState::BAKED);
+    EXPECT_EQ(status(a)->state, LightBakeState::BAKED);    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // AC10, R25: a contributor change makes a dirty bake run in full, and it says why
@@ -536,7 +538,7 @@ TEST_F(LightBakeEditorTest, BuildShipsStaleLightWithoutBakedData){
     cook::setUnbakedLightsProvider(nullptr);
     ASSERT_EQ(plan.size(), 1u);
     EXPECT_EQ(plan.begin()->second.baked, (std::set<Entity>{kept}));
-    EXPECT_EQ(plan.begin()->second.names.count(moved), 1u) << "the build report lists it";
+    EXPECT_EQ(plan.begin()->second.names.count(moved), 1u) << "the build report lists it";    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // AC17, R50-R52: each code fires on a scene made for it, with its severity, a message and a fix
