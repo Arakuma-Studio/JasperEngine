@@ -139,7 +139,7 @@ TEST_F(BakedLightingVariants, BakeFileListsItsVariants){
     data.depthTileSize = 32;
     data.depthAtlasSize = 34;
     data.depth.assign(34 * 34, 0x3C00);
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     const std::filesystem::path file = dir.file("Main.lightbake");
     std::string error;
     ASSERT_TRUE(bakedlighting::writeFile(file, data, bakedlighting::FileForm::Player, nullptr, error)) << error;
