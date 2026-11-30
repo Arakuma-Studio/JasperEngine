@@ -24046,16 +24046,23 @@
    "key": "tilemaplayer",
    "known_keys": [
     "animationSpeed",
+    "bakedTiles",
     "chunkSize",
     "chunks",
     "dualGrid",
     "enabled",
+    "enabledGroups",
     "gpuResidency",
     "mode",
+    "ruleLayer",
+    "runtimeRules",
     "seed",
     "tileAnchor",
+    "tileRules",
     "tileset",
     "tint",
+    "valueSource",
+    "valueTable",
     "version"
    ],
    "name": "TilemapLayerComponent",
@@ -24063,6 +24070,11 @@
     "animationSpeed": [
      2,
      0,
+     true
+    ],
+    "bakedTiles": [
+     15,
+     144115188075855872,
      true
     ],
     "cellCount": [
@@ -24095,6 +24107,16 @@
      144115188075855872,
      true
     ],
+    "enabledGroups": [
+     15,
+     144115188075855872,
+     true
+    ],
+    "generatedTiles": [
+     9,
+     0,
+     false
+    ],
     "gpuResidency": [
      13,
      0,
@@ -24102,6 +24124,21 @@
     ],
     "mode": [
      13,
+     144115188075855872,
+     true
+    ],
+    "ruleLayer": [
+     1,
+     144115188075855872,
+     true
+    ],
+    "ruleSolves": [
+     9,
+     0,
+     false
+    ],
+    "runtimeRules": [
+     0,
      144115188075855872,
      true
     ],
@@ -24115,6 +24152,11 @@
      144115188075855872,
      true
     ],
+    "tileRules": [
+     18,
+     144115188075855872,
+     true
+    ],
     "tileset": [
      18,
      144115188075855872,
@@ -24122,6 +24164,16 @@
     ],
     "tint": [
      6,
+     144115188075855872,
+     true
+    ],
+    "valueSource": [
+     16,
+     144115188075855872,
+     true
+    ],
+    "valueTable": [
+     15,
      144115188075855872,
      true
     ],
@@ -24137,6 +24189,11 @@
      0,
      true
     ],
+    "bakedTiles": [
+     15,
+     144115188075855872,
+     true
+    ],
     "cellCount": [
      9,
      0,
@@ -24167,6 +24224,16 @@
      144115188075855872,
      true
     ],
+    "enabledGroups": [
+     15,
+     144115188075855872,
+     true
+    ],
+    "generatedTiles": [
+     9,
+     0,
+     false
+    ],
     "gpuResidency": [
      13,
      0,
@@ -24174,6 +24241,21 @@
     ],
     "mode": [
      13,
+     144115188075855872,
+     true
+    ],
+    "ruleLayer": [
+     1,
+     144115188075855872,
+     true
+    ],
+    "ruleSolves": [
+     9,
+     0,
+     false
+    ],
+    "runtimeRules": [
+     0,
      144115188075855872,
      true
     ],
@@ -24187,6 +24269,11 @@
      144115188075855872,
      true
     ],
+    "tileRules": [
+     18,
+     144115188075855872,
+     true
+    ],
     "tileset": [
      18,
      144115188075855872,
@@ -24194,6 +24281,16 @@
     ],
     "tint": [
      6,
+     144115188075855872,
+     true
+    ],
+    "valueSource": [
+     16,
+     144115188075855872,
+     true
+    ],
+    "valueTable": [
+     15,
      144115188075855872,
      true
     ],
@@ -24233,6 +24330,11 @@
       1,
       "terrain",
       "Terrain"
+     ],
+     [
+      2,
+      "values",
+      "Values"
      ]
     ]
    },
@@ -34924,6 +35026,11 @@
     0,
     true
    ],
+   "bakedTiles": [
+    15,
+    144115188075855872,
+    true
+   ],
    "cellCount": [
     9,
     0,
@@ -34954,6 +35061,16 @@
     144115188075855872,
     true
    ],
+   "enabledGroups": [
+    15,
+    144115188075855872,
+    true
+   ],
+   "generatedTiles": [
+    9,
+    0,
+    false
+   ],
    "gpuResidency": [
     13,
     0,
@@ -34961,6 +35078,21 @@
    ],
    "mode": [
     13,
+    144115188075855872,
+    true
+   ],
+   "ruleLayer": [
+    1,
+    144115188075855872,
+    true
+   ],
+   "ruleSolves": [
+    9,
+    0,
+    false
+   ],
+   "runtimeRules": [
+    0,
     144115188075855872,
     true
    ],
@@ -34974,6 +35106,11 @@
     144115188075855872,
     true
    ],
+   "tileRules": [
+    18,
+    144115188075855872,
+    true
+   ],
    "tileset": [
     18,
     144115188075855872,
@@ -34981,6 +35118,16 @@
    ],
    "tint": [
     6,
+    144115188075855872,
+    true
+   ],
+   "valueSource": [
+    16,
+    144115188075855872,
+    true
+   ],
+   "valueTable": [
+    15,
     144115188075855872,
     true
    ],
