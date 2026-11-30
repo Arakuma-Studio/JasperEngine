@@ -738,7 +738,9 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
             considered[c].shadowed = shadowed;
 
             block.lightPosition[lightCount] = Vector4(candidates[c].position, point ? 1.0f : 2.0f);
-            block.lightColor[lightCount] = Vector4(light.color * (light.intensity * light.volumetricIntensity), light.range);
+            // the light effect's multiplier (S104 R5) scales the fog's share too (the choice
+            // above keeps the authored intensity)
+            block.lightColor[lightCount] = Vector4(light.color * (light.intensity * light.effectValue * light.volumetricIntensity), light.range);
             block.lightSpot[lightCount] = Vector4(light.worldDirection, 0.0f);
             block.lightCone[lightCount] = Vector4(light.innerConeCos, light.outerConeCos, shadowed ? (float)light.shadowMapIndex : -1.0f, 0.0f);
             lightCount++;

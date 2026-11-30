@@ -2357,6 +2357,16 @@ std::vector<Setting> mcpSettingsTable() {
                             m.preserveHierarchyForNewModels = flag;
                             return true;
                         });
+            meshSetting("mesh.generate_lightmap_uvs", "bool",
+                        "Generate Lightmap UVs of models that do not set their own: the cook unwraps each mesh into its second UV "
+                        "set for baked lighting.",
+                        [](const ModelProjectSettings& m) { return Json(m.generateLightmapUVs); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.generateLightmapUVs = flag;
+                            return true;
+                        });
             meshSetting("mesh.material_creation_mode", "enum",
                         "Material Creation Mode of FBX models that do not set their own: import, or none (no materials or textures).",
                         [](const ModelProjectSettings& m) { return Json(materialCreationModeName(m.materialCreationMode)); },

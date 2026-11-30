@@ -46,6 +46,7 @@
 #include "render/LodFade.h"
 #include "render/AmbientGradient.h"
 #include "render/FogResolve.h"
+#include "lighting/LightEffects.h"
 #include <cfloat>
 #include <optional>
 #include "htmlui/HtmlUIClock.h"
@@ -2179,7 +2180,10 @@ void RenderSystem::updateSceneLights(){
         // an Area Light ranks and folds as what it gives far away in front: luminance x area, in
         // its front hemisphere (cone cos 1 .. 0)
         const float areaSize = area ? light.getAreaSize() : 1.0f;
-        sceneLight.color_intensity = Vector4(light.resolvedColor.x, light.resolvedColor.y, light.resolvedColor.z, light.resolvedIntensity * areaSize);
+        // the light effect's multiplier (S104 R5) after the photometric resolve: pixel, vertex
+        // and SH-folded lights all read these two (active stays on the authored intensity)
+        const float drawnIntensity = light.resolvedIntensity * light.effectValue;
+        sceneLight.color_intensity = Vector4(light.resolvedColor.x, light.resolvedColor.y, light.resolvedColor.z, drawnIntensity * areaSize);
         sceneLight.cone_shadow = area ? Vector4(1.0f, 0.0f, (float)light.shadowMapIndex, (float)light.shadowCascades)
                                       : Vector4(light.innerConeCos, light.outerConeCos, (float)light.shadowMapIndex, (float)light.shadowCascades);
         sceneLight.spot_mask = Vector4(light.worldUp.x, light.worldUp.y, light.worldUp.z, spotMask ? light.spotMaskAspect : 0.0f);
@@ -2188,8 +2192,8 @@ void RenderSystem::updateSceneLights(){
         const bool spot = light.type == LightType::SPOT;
         sceneLight.packed[0] = Vector4(position.x, position.y, position.z, directional ? 0.0f : 1.0f + std::max(light.range, 0.0f));
         sceneLight.packed[1] = Vector4(light.worldDirection.x, light.worldDirection.y, light.worldDirection.z, spot ? light.innerConeCos : -2.0f);
-        sceneLight.packed[2] = Vector4(light.resolvedColor.x * light.resolvedIntensity, light.resolvedColor.y * light.resolvedIntensity,
-                                       light.resolvedColor.z * light.resolvedIntensity, spot ? light.outerConeCos : -2.0f);
+        sceneLight.packed[2] = Vector4(light.resolvedColor.x * drawnIntensity, light.resolvedColor.y * drawnIntensity,
+                                       light.resolvedColor.z * drawnIntensity, spot ? light.outerConeCos : -2.0f);
         const Vector2 up = octahedralEncode(light.worldUp);
         sceneLight.packed[3] = Vector4(up.x, up.y, spotMask ? light.spotMaskAspect : 0.0f, 0.0f);
         if (area){
@@ -5251,7 +5255,7 @@ void RenderSystem::fillFrameBlock(frame_t& frame, const CameraComponent& camera,
         Vector3 towardsLight = Vector3(-light.worldDirection.x, -light.worldDirection.y, -light.worldDirection.z);
         if (towardsLight.length() > 0.0f)
             towardsLight.normalize();
-        frame.mainLightDirection = Vector4(towardsLight, light.resolvedIntensity);
+        frame.mainLightDirection = Vector4(towardsLight, light.resolvedIntensity * light.effectValue);  // S104 R5
         frame.mainLightColor = Vector4(light.resolvedColor, 1.0f);
     }
 
@@ -19534,6 +19538,10 @@ void RenderSystem::update(double dt){
     }
 
     resolveLights();
+    // S104 light effects (lighting/LightEffects.h): each light's effectValue for this frame, read
+    // where the intensity is uploaded (updateSceneLights, the main light, the fog, particles); a
+    // scene without an effect evaluates nothing
+    LightEffects::update(*scene);
     loadLights(numLights);
     updateSpotMaskAtlas(numLights);
     updateLightProfiles();

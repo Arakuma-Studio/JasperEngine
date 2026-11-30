@@ -689,6 +689,9 @@ namespace jasperengine{
         bool contributeBakedLighting = false;
         // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
         float lightmapScale = 1.0f;
+        // runtime (editor): the contributeBakedLighting a built-in primitive's lightmap UV set was
+        // last matched to; MeshSystem builds the primitive again when they differ (S104 R16)
+        bool primitiveLightmapMatched = false;
 
         // authored (saved): transparent drawn when autoTransparency is off
         bool transparent = false;

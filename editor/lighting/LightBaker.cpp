@@ -1070,19 +1070,24 @@ namespace jasperengine::editor::lightbake {
                 for (size_t k = 0; k < lightCount; k++){
                     const RunLight& light = lights[w.lights[k]];
                     if (!light.trace || light.channel < 0) continue;
+                    // listed when it reaches the receiver by direct light or by bounce (R32 selects only
+                    // listed lights); a mean of 0 means bounce only, else it is kept at 1 or more
                     uint64_t inRange = 0, sum = 0;
-                    bool any = false;
+                    bool direct = false, bounced = false;
+                    const bool hasBounce = light.bounceChannel >= 0 && !w.bounce.empty();
                     for (size_t t = 0; t < receiver.texels.size(); t++){
                         const Vector3 d = receiver.texels[t].position - light.input.position;
                         if (dot(d, d) >= light.range2) continue;
                         inRange++;
                         const uint8_t c = w.coverage[t * lightCount + k];
                         sum += c;
-                        any = any || c > 0;
+                        direct = direct || c > 0;
+                        // as stored: a factor that encodes to 0 adds no light
+                        bounced = bounced || (hasBounce && bakedlighting::encodeBounce(w.bounce[t * lightCount + k], light.bounceScale) > 0);
                     }
-                    if (!any) continue;
-                    const uint64_t mean = (sum + inRange / 2) / inRange;
-                    baked.lights.push_back({w.lights[k], (uint8_t)std::clamp<uint64_t>(mean, 1, 255)});
+                    if (!direct && !bounced) continue;
+                    const uint64_t mean = direct ? std::clamp<uint64_t>((sum + inRange / 2) / inRange, 1, 255) : 0;
+                    baked.lights.push_back({w.lights[k], (uint8_t)mean});
                     reached[w.lights[k]]++;
                 }
                 std::sort(baked.lights.begin(), baked.lights.end(), [](const BakedReceiverLight& a, const BakedReceiverLight& b){ return a.light < b.light; });

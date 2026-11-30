@@ -4484,16 +4484,40 @@ static void dropMeshAssetLink(MeshComponent& mesh){
     mesh.loadedMeshAsset.clear();
 }
 
+// S104 R16: a primitive whose mesh contributes to baked lighting gets a lightmap UV set (TEXCOORD2,
+// glTF's TEXCOORD_1) of analytic charts inside [0,1]², kPrimitiveLightmapGap apart: 2 texels at
+// the smallest square the bake gives a receiver (64 texels). Without it the primitive keeps the
+// layout and the bytes it always had.
+static constexpr float kPrimitiveLightmapGap = 2.0f / 64.0f;
+static constexpr float kPrimitiveLightmapMargin = 1.0f / 64.0f;
+static constexpr float kPrimitiveLightmapSide = 1.0f - 2.0f * kPrimitiveLightmapMargin;
+
+// t in [0,1] across the square's inside
+static float primitiveLightmapSpan(float t){
+    return kPrimitiveLightmapMargin + t * kPrimitiveLightmapSide;
+}
+
+// a buffer keeps its attributes across clear(): a set left from a lit build goes with all of them
+static void primitiveLightmapClear(MeshComponent& mesh){
+    if (!mesh.contributeBakedLighting && mesh.buffer.getAttribute(AttributeType::TEXCOORD2))
+        mesh.buffer.clearAll();
+    else
+        mesh.buffer.clear();
+}
+
 void MeshSystem::createPlane(MeshComponent& mesh, float width, float depth, unsigned int tiles){
     dropMeshAssetLink(mesh);
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
 
     float halfWidth = width / 2.0;
     float halfDepth = depth / 2.0;
@@ -4522,6 +4546,15 @@ void MeshSystem::createPlane(MeshComponent& mesh, float width, float depth, unsi
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
 
+    if (lightmap){
+        // one chart: x along u, z along v
+        Attribute* attLightmap = mesh.buffer.getAttribute(AttributeType::TEXCOORD2);
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(0.0f), primitiveLightmapSpan(0.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(0.0f), primitiveLightmapSpan(1.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(1.0f), primitiveLightmapSpan(1.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(1.0f), primitiveLightmapSpan(0.0f)));
+    }
+
     static const uint16_t indices_array[] = {
         0,  1,  2,
         0,  2,  3,
@@ -4549,14 +4582,18 @@ void MeshSystem::createGrid(MeshComponent& mesh, float width, float depth, unsig
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
 
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
     Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
     Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
+    Attribute* attLightmap = lightmap ? mesh.buffer.getAttribute(AttributeType::TEXCOORD2) : nullptr;
 
     const unsigned int row = segments + 1;
     for (unsigned int iz = 0; iz <= segments; iz++){
@@ -4566,6 +4603,8 @@ void MeshSystem::createGrid(MeshComponent& mesh, float width, float depth, unsig
             mesh.buffer.addVector3(attVertex, Vector3((tx - 0.5f) * width, 0.0f, (tz - 0.5f) * depth));
             mesh.buffer.addVector2(attTexcoord, Vector2(tx * tiles, tz * tiles));
             mesh.buffer.addVector3(attNormal, Vector3(0.0f, 1.0f, 0.0f));
+            if (attLightmap)
+                mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(tx), primitiveLightmapSpan(tz)));
         }
     }
 
@@ -4602,11 +4641,15 @@ void MeshSystem::createWall(MeshComponent& mesh, float width, float height, unsi
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
 
     float halfWidth = width / 2.0;
     float halfHeight = height / 2.0;
@@ -4635,6 +4678,15 @@ void MeshSystem::createWall(MeshComponent& mesh, float width, float height, unsi
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
 
+    if (lightmap){
+        // one chart: x along u, y along v
+        Attribute* attLightmap = mesh.buffer.getAttribute(AttributeType::TEXCOORD2);
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(0.0f), primitiveLightmapSpan(0.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(1.0f), primitiveLightmapSpan(0.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(1.0f), primitiveLightmapSpan(1.0f)));
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(0.0f), primitiveLightmapSpan(1.0f)));
+    }
+
     static const uint16_t indices_array[] = {
         0,  1,  2,
         0,  2,  3,
@@ -4657,11 +4709,15 @@ void MeshSystem::createBox(MeshComponent& mesh, float width, float height, float
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
 
     float halfWidth = width / 2.0;
     float halfHeight = height / 2.0;
@@ -4784,6 +4840,27 @@ void MeshSystem::createBox(MeshComponent& mesh, float width, float height, float
         mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
     }
 
+    if (lightmap){
+        // six charts in three columns and two rows, each face's corners where its texture's are
+        static const float corners[6][4][2] = {
+            {{0, 1}, {1, 1}, {1, 0}, {0, 0}},   // front
+            {{0, 1}, {1, 1}, {1, 0}, {0, 0}},   // back
+            {{0, 1}, {0, 0}, {1, 0}, {1, 1}},   // left
+            {{0, 1}, {0, 0}, {1, 0}, {1, 1}},   // right
+            {{0, 1}, {1, 1}, {1, 0}, {0, 0}},   // top
+            {{0, 0}, {1, 0}, {1, 1}, {0, 1}},   // bottom
+        };
+        const float cellWidth = (kPrimitiveLightmapSide - 2.0f * kPrimitiveLightmapGap) / 3.0f;
+        const float cellHeight = (kPrimitiveLightmapSide - kPrimitiveLightmapGap) / 2.0f;
+        Attribute* attLightmap = mesh.buffer.getAttribute(AttributeType::TEXCOORD2);
+        for (int face = 0; face < 6; face++){
+            const float u0 = kPrimitiveLightmapMargin + (float)(face % 3) * (cellWidth + kPrimitiveLightmapGap);
+            const float v0 = kPrimitiveLightmapMargin + (float)(face / 3) * (cellHeight + kPrimitiveLightmapGap);
+            for (int k = 0; k < 4; k++)
+                mesh.buffer.addVector2(attLightmap, Vector2(u0 + corners[face][k][0] * cellWidth, v0 + corners[face][k][1] * cellHeight));
+        }
+    }
+
     static const uint16_t indices_array[] = {
             // front
             0,  1,  2,
@@ -4822,16 +4899,22 @@ void MeshSystem::createSphere(MeshComponent& mesh, float radius, unsigned int sl
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
 
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
+
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
     Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
     Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
     Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    // one chart: the latitude and longitude grid
+    Attribute* attLightmap = lightmap ? mesh.buffer.getAttribute(AttributeType::TEXCOORD2) : nullptr;
 
     float x, y, z, xz;                              // vertex position
     float nx, ny, nz, lengthInv = 1.0f / radius;    // vertex normal
@@ -4872,6 +4955,9 @@ void MeshSystem::createSphere(MeshComponent& mesh, float radius, unsigned int sl
 
             // vertex color (white)
             mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+
+            if (attLightmap)
+                mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan((float)j / slices), primitiveLightmapSpan((float)i / stacks)));
         }
     }
 
@@ -4917,16 +5003,30 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
 
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
+
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
     Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
     Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
     Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    // three charts: the caps as discs side by side along the bottom, the side strip above them
+    Attribute* attLightmap = lightmap ? mesh.buffer.getAttribute(AttributeType::TEXCOORD2) : nullptr;
+    const float capCell = (kPrimitiveLightmapSide - kPrimitiveLightmapGap) / 2.0f;
+    const float sideBottom = kPrimitiveLightmapMargin + capCell + kPrimitiveLightmapGap;
+    const float sideHeight = 1.0f - kPrimitiveLightmapMargin - sideBottom;
+    auto capLightmap = [&](int cap, float cx, float cz){
+        const float centerU = kPrimitiveLightmapMargin + capCell * 0.5f + (float)cap * (capCell + kPrimitiveLightmapGap);
+        const float centerV = kPrimitiveLightmapMargin + capCell * 0.5f;
+        mesh.buffer.addVector2(attLightmap, Vector2(centerU + cx * capCell * 0.5f, centerV + cz * capCell * 0.5f));
+    };
 
     float x, y, z;                                  // vertex position
     float radius;                                   // radius for each stack
@@ -4947,6 +5047,8 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
             mesh.buffer.addVector3(attNormal, Vector3(sideNormals[k], sideNormals[k+1], sideNormals[k+2]));
             mesh.buffer.addVector2(attTexcoord, Vector2(1.0f - (float)j / slices, t));
             mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (attLightmap)
+                mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan((float)j / slices), sideBottom + (float)i / stacks * sideHeight));
         }
     }
 
@@ -4959,6 +5061,8 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
     mesh.buffer.addVector3(attNormal, Vector3(0, -1, 0));
     mesh.buffer.addVector2(attTexcoord, Vector2(0.5f, 0.5f));
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (attLightmap)
+        capLightmap(0, 0.0f, 0.0f);
     for(int i = 0, j = 0; i < slices; ++i, j += 3){
         x = unitCircleVertices[j];
         z = unitCircleVertices[j+2];
@@ -4966,6 +5070,8 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
         mesh.buffer.addVector3(attNormal, Vector3(0, -1, 0));
         mesh.buffer.addVector2(attTexcoord, Vector2(x * 0.5f + 0.5f, -z * 0.5f + 0.5f));
         mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (attLightmap)
+            capLightmap(0, x, z);
     }
 
     // remember where the base vertices start
@@ -4977,6 +5083,8 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
     mesh.buffer.addVector3(attNormal, Vector3(0, 1, 0));
     mesh.buffer.addVector2(attTexcoord, Vector2(0.5f, 0.5f));
     mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (attLightmap)
+        capLightmap(1, 0.0f, 0.0f);
     for(int i = 0, j = 0; i < slices; ++i, j += 3){
         x = unitCircleVertices[j];
         z = unitCircleVertices[j+2];
@@ -4984,6 +5092,9 @@ void MeshSystem::createCylinder(MeshComponent& mesh, float baseRadius, float top
         mesh.buffer.addVector3(attNormal, Vector3(0, 1, 0));
         mesh.buffer.addVector2(attTexcoord, Vector2(-x * 0.5f + 0.5f, -z * 0.5f + 0.5f));
         mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+        // a cone's tip is a ring of one point: its triangles cover nothing
+        if (attLightmap)
+            capLightmap(1, topRadius > 0.0f ? x : 0.0f, topRadius > 0.0f ? z : 0.0f);
     }
 
     std::vector<uint16_t> indices;
@@ -5049,16 +5160,26 @@ void MeshSystem::createCapsule(MeshComponent& mesh, float baseRadius, float topR
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
 
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
+
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
     Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
     Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
     Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    // one chart: the rows of both hemispheres, top to bottom, the band between them included
+    Attribute* attLightmap = lightmap ? mesh.buffer.getAttribute(AttributeType::TEXCOORD2) : nullptr;
+    const int lightmapRows = (int)stacks + 2;
+    auto rowLightmap = [&](int row, int j){
+        mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan((float)j / slices), primitiveLightmapSpan((float)row / (lightmapRows - 1))));
+    };
 
     float stackAngle = 2 * M_PI / slices;
 
@@ -5078,6 +5199,8 @@ void MeshSystem::createCapsule(MeshComponent& mesh, float baseRadius, float topR
             mesh.buffer.addVector3(attNormal, Vector3(x / topRadius, y / topRadius, z / topRadius));
             mesh.buffer.addVector2(attTexcoord, Vector2(s, t));
             mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (attLightmap)
+                rowLightmap(i, j);
         }
     }
 
@@ -5097,23 +5220,44 @@ void MeshSystem::createCapsule(MeshComponent& mesh, float baseRadius, float topR
             mesh.buffer.addVector3(attNormal, Vector3(x / baseRadius, y / baseRadius, z / baseRadius));
             mesh.buffer.addVector2(attTexcoord, Vector2(s, t));
             mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (attLightmap)
+                rowLightmap((int)stacks / 2 + 1 + (i - (int)stacks / 2), j);
         }
     }
 
     std::vector<uint16_t> indices;
 
-    for (int i = 0; i < (stacks + 1); ++i) {
-        for (int j = 0; j < (slices + 1); ++j) {
-            int first = (i * (slices + 1)) + j;
-            int second = first + slices + 1;
+    if (lightmap){
+        // the quads between the rows only: the triangles the loop below adds across each row's
+        // seam (no area, but across the whole chart) and past the last row would cover texels
+        for (int row = 0; row + 1 < lightmapRows; ++row) {
+            for (int j = 0; j < (int)slices; ++j) {
+                int first = (row * (slices + 1)) + j;
+                int second = first + slices + 1;
 
-            indices.push_back(first);
-            indices.push_back(first + 1);
-            indices.push_back(second);
+                indices.push_back(first);
+                indices.push_back(first + 1);
+                indices.push_back(second);
 
-            indices.push_back(second);
-            indices.push_back(first + 1);
-            indices.push_back(second + 1);
+                indices.push_back(second);
+                indices.push_back(first + 1);
+                indices.push_back(second + 1);
+            }
+        }
+    }else{
+        for (int i = 0; i < (stacks + 1); ++i) {
+            for (int j = 0; j < (slices + 1); ++j) {
+                int first = (i * (slices + 1)) + j;
+                int second = first + slices + 1;
+
+                indices.push_back(first);
+                indices.push_back(first + 1);
+                indices.push_back(second);
+
+                indices.push_back(second);
+                indices.push_back(first + 1);
+                indices.push_back(second + 1);
+            }
         }
     }
 
@@ -5134,16 +5278,22 @@ void MeshSystem::createTorus(MeshComponent& mesh, float radius, float ringRadius
     mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
     mesh.numSubmeshes = 1;
 
-    mesh.buffer.clear();
+    primitiveLightmapClear(mesh);
     mesh.buffer.addAttribute(AttributeType::POSITION, 3);
     mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
     mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
     mesh.buffer.addAttribute(AttributeType::COLOR, 4);
 
+    const bool lightmap = mesh.contributeBakedLighting;
+    if (lightmap)
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
+
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
     Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
     Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
     Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    // one chart: the rings along u, the sides along v
+    Attribute* attLightmap = lightmap ? mesh.buffer.getAttribute(AttributeType::TEXCOORD2) : nullptr;
 
     const float two_pi = 2.0f * M_PI;
     const float dv = 1.0f / sides;
@@ -5173,6 +5323,8 @@ void MeshSystem::createTorus(MeshComponent& mesh, float radius, float ringRadius
             mesh.buffer.addVector3(attNormal, Vector3(spx - ipx, spy - ipy, spz - ipz));
             mesh.buffer.addVector2(attTexcoord, Vector2(ring * du, side * dv));
             mesh.buffer.addVector4(attColor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+            if (attLightmap)
+                mesh.buffer.addVector2(attLightmap, Vector2(primitiveLightmapSpan(ring * du), primitiveLightmapSpan(side * dv)));
         }
     }
 
@@ -5202,6 +5354,129 @@ void MeshSystem::createTorus(MeshComponent& mesh, float radius, float ringRadius
 
     if (mesh.loaded)
         mesh.needReload = true;
+}
+
+// an interleaved attribute as floats (a primitive's are all FLOAT)
+static bool primitiveLightmapRead(InterleavedBuffer& buffer, AttributeType type, unsigned int elements, std::vector<float>& out){
+    Attribute* attribute = buffer.getAttribute(type);
+    const unsigned char* data = buffer.getData();
+    const size_t stride = buffer.getStride();
+    const size_t count = buffer.getCount();
+    if (!attribute || !data || attribute->getDataType() != AttributeDataType::FLOAT || attribute->getElements() != elements ||
+            stride == 0 || attribute->getOffset() + elements * sizeof(float) > stride || count * stride > buffer.getSize())
+        return false;
+    out.resize(count * elements);
+    for (size_t v = 0; v < count; v++)
+        std::memcpy(&out[v * elements], data + v * stride + attribute->getOffset(), elements * sizeof(float));
+    return true;
+}
+
+bool MeshSystem::rebuildPrimitiveLightmap(MeshComponent& mesh){
+    if (mesh.numSubmeshes != 1 || mesh.numExternalBuffers != 0 || !mesh.meshAsset.empty() ||
+            mesh.submeshes[0].primitiveType != PrimitiveType::TRIANGLES)
+        return false;
+    std::vector<float> positions, uvs;
+    if (!primitiveLightmapRead(mesh.buffer, AttributeType::POSITION, 3, positions) ||
+            !primitiveLightmapRead(mesh.buffer, AttributeType::TEXCOORD1, 2, uvs) || positions.size() < 12)
+        return false;
+    const size_t count = positions.size() / 3;
+    const bool colored = mesh.buffer.getAttribute(AttributeType::COLOR) != nullptr;
+    float extent = 1.0f;
+    for (float value : positions) extent = std::max(extent, std::fabs(value));
+    float tiling = 1.0f;
+    for (float value : uvs) tiling = std::max(tiling, std::fabs(value));
+    const float tolerance = 1e-4f * extent;
+    auto at = [&](size_t v, int c){ return positions[v * 3 + (size_t)c]; };
+    auto colocated = [&](size_t a, size_t b){
+        return std::fabs(at(a, 0) - at(b, 0)) <= tolerance && std::fabs(at(a, 1) - at(b, 1)) <= tolerance && std::fabs(at(a, 2) - at(b, 2)) <= tolerance;
+    };
+    auto whole = [](float value){ return (unsigned int)std::max(1L, std::lround(value)); };
+
+    // the shapes this geometry may be, with the parameters read back from it
+    std::vector<std::function<void(MeshComponent&)>> shapes;
+    if (!colored){
+        const size_t side = (size_t)std::lround(std::sqrt((double)count));
+        if (side >= 2 && side * side == count){
+            const float width = -2.0f * at(0, 0), depth = -2.0f * at(0, 2);
+            const unsigned int tiles = whole(uvs[(count - 1) * 2]);
+            shapes.push_back([=, this](MeshComponent& m){ createGrid(m, width, depth, (unsigned int)side - 1, tiles); });
+        }
+    }else if (count == 4){
+        const unsigned int tiles = whole(tiling);
+        const float a = 2.0f * std::fabs(at(0, 0)), b = 2.0f * std::fabs(at(0, 1)), c = 2.0f * std::fabs(at(0, 2));
+        shapes.push_back([=, this](MeshComponent& m){ createPlane(m, a, c, tiles); });
+        shapes.push_back([=, this](MeshComponent& m){ createWall(m, a, b, tiles); });
+    }else if (count == 24){
+        const float a = 2.0f * std::fabs(at(0, 0)), b = 2.0f * std::fabs(at(0, 1)), c = 2.0f * std::fabs(at(0, 2));
+        const unsigned int tiles = whole(uvs[1]);
+        shapes.push_back([=, this](MeshComponent& m){ createBox(m, a, b, c, tiles); });
+    }else{
+        // a pole: the sphere's and the capsule's first row is one point
+        size_t pole = 1;
+        while (pole < count && colocated(pole, 0)) pole++;
+        if (pole >= 4 && count % pole == 0){
+            const unsigned int slices = (unsigned int)pole - 1;
+            const size_t rows = count / pole;
+            const float radius = at(0, 1);
+            shapes.push_back([=, this](MeshComponent& m){ createSphere(m, radius, slices, (unsigned int)rows - 1); });
+            // the capsule's hemispheres have stacks / 2 + 1 and stacks - stacks / 2 + 1 rows
+            const size_t stacks = rows - 2;
+            if (stacks >= 2){
+                // their rows at the band: r = radius * sin(theta) at the first vertex (x 0, z -r)
+                const float theta = (float)((stacks / 2) * M_PI / stacks);
+                const float sine = std::sin(theta);
+                if (sine > 0.0f){
+                    const float top = -at((stacks / 2) * pole, 2) / sine;
+                    const float base = -at((stacks / 2 + 1) * pole, 2) / sine;
+                    const float height = 2.0f * (at(0, 1) - top);
+                    shapes.push_back([=, this](MeshComponent& m){ createCapsule(m, base, top, height, slices, (unsigned int)stacks); });
+                }
+            }
+        }
+        // the cylinder's first row is a ring at one height
+        size_t ring = 1;
+        while (ring < count && at(ring, 1) == at(0, 1)) ring++;
+        if (ring >= 4 && count % ring == 0 && count / ring >= 4){
+            const unsigned int slices = (unsigned int)ring - 1;
+            const size_t stacks = count / ring - 3;
+            // the first vertex of a ring is (0, y, -radius)
+            const float base = -at(0, 2), height = -2.0f * at(0, 1);
+            const float top = -at(ring * (stacks + 2) + 1, 2);
+            shapes.push_back([=, this](MeshComponent& m){ createCylinder(m, base, top, height, slices, (unsigned int)stacks); });
+        }
+        // the torus' first row closes on its first vertex
+        size_t loop = 1;
+        while (loop < count && !colocated(loop, 0)) loop++;
+        if (loop >= 3 && loop < count && count % (loop + 1) == 0){
+            const unsigned int rings = (unsigned int)loop;
+            const unsigned int sides = (unsigned int)(count / (loop + 1)) - 1;
+            const float sine = sides >= 3 ? sinf((1.0f * 2.0f * (float)M_PI) / (float)sides) : 0.0f;
+            if (sine != 0.0f){
+                const float ringRadius = at(loop + 1, 1) / sine;
+                const float radius = ringRadius - at(0, 2);
+                shapes.push_back([=, this](MeshComponent& m){ createTorus(m, radius, ringRadius, sides, rings); });
+            }
+        }
+    }
+
+    for (const auto& shape : shapes){
+        MeshComponent probe;
+        shape(probe);
+        std::vector<float> probePositions, probeUvs;
+        if (!primitiveLightmapRead(probe.buffer, AttributeType::POSITION, 3, probePositions) ||
+                !primitiveLightmapRead(probe.buffer, AttributeType::TEXCOORD1, 2, probeUvs) ||
+                probePositions.size() != positions.size() || probeUvs.size() != uvs.size() ||
+                (probe.buffer.getAttribute(AttributeType::COLOR) != nullptr) != colored)
+            continue;
+        bool same = true;
+        for (size_t i = 0; i < positions.size() && same; i++) same = std::fabs(probePositions[i] - positions[i]) <= tolerance;
+        for (size_t i = 0; i < uvs.size() && same; i++) same = std::fabs(probeUvs[i] - uvs[i]) <= 1e-4f * tiling;
+        if (!same)
+            continue;
+        shape(mesh);
+        return true;
+    }
+    return false;
 }
 
 // A thumbnail: off the main thread, images capped (setImageDecodeMaxDimension), never a game's model
@@ -8111,6 +8386,17 @@ void MeshSystem::update(double dt){
                 mesh.needReload = true;
             }
         }
+
+#ifdef JASPERENGINE_EDITOR
+        // S104 R16: Contribute Baked Lighting turned on or off builds a built-in primitive again
+        // with or without its lightmap UV set (a game bakes nothing, so only the editor does)
+        if (mesh.primitiveLightmapMatched != mesh.contributeBakedLighting){
+            mesh.primitiveLightmapMatched = mesh.contributeBakedLighting;
+            const bool hasSet = mesh.buffer.getAttribute(AttributeType::TEXCOORD2) != nullptr;
+            if (hasSet != mesh.contributeBakedLighting)
+                rebuildPrimitiveLightmap(mesh);
+        }
+#endif
     }
 
 }

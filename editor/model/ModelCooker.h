@@ -13,6 +13,10 @@
 //     with other users keeps its vertex order (both are reported); a primitive painted with vertex
 //     colors keeps both and is welded nowhere, so its paint's order is every family's.
 //   - Normals Calculate: area-weighted, with the Smoothing Angle as the crease.
+//   - Generate Lightmap UVs (S104 R15): each mesh's LOD 0 unwrapped by xatlas (LightmapUnwrap)
+//     into TEXCOORD_1, before every other pass and from the source alone, so every family gets the
+//     same set; stored as 16-bit normalized values at every level (R17). Refused when a material
+//     reads the second set.
 //   - Index Format, Generate LODs (JE_mesh_lods, built with MeshLodPool::buildLevels: contract
 //     C1/C2), Mesh Compression (KHR_meshopt_compression, KHR_mesh_quantization for the lossy
 //     levels: positions as EXPONENTIAL floats, normals and tangents OCTAHEDRAL).
@@ -76,6 +80,18 @@ namespace jasperengine::editor {
         // The bits each lossy level keeps: position, texture coordinate, normal/tangent, colour
         struct QuantizationBits { int position = 0, uv = 0, normal = 0, color = 0; };
         static QuantizationBits quantizationBits(MeshCompression compression);
+
+        // S104 R17: the quantisation levels (steps across [0,1]) of a mesh's second UV set. A float
+        // set counts as 2^24; a generated one is 16 bits (65535) in every family and level.
+        static constexpr uint32_t kFloatUvLevels = 1u << 24;
+        // a family's, from a record's secondUvLevels entry and that family's Mesh Compression
+        static uint32_t secondUvLevels(uint32_t sourceLevels, MeshCompression compression);
+        // the coarsest family's for mesh `mesh` of a model (any family's record: the entries are
+        // the source's), with the settings that resolve each family's compression; 0 when the
+        // record does not know the mesh or it has no second set. The baker caps a receiver's
+        // square at a quarter of it.
+        static uint32_t coarsestSecondUvLevels(const ModelCookRecord& record, int mesh, const ModelImportSettings& settings,
+                                               const ModelProjectSettings& project);
     };
 
 }
