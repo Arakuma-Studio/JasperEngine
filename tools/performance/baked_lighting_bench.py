@@ -124,6 +124,8 @@ async def bake(ed: Editor, scene, pid: int | None = None, watch: bool = False, *
     before = rss_bytes(pid)
     peak = before
     frames: dict[int, float] = {}
+    # with watch: a CPU capture across the bake, to show where a slow editor frame's time goes
+    capture = asyncio.ensure_future(ed.call("capture_profile", frames=90, gpu=False)) if watch else None
     start = time.perf_counter()
     started = await ed.call("bake_lighting", scene=scene, wait=False, **args)
     job = started
@@ -143,7 +145,13 @@ async def bake(ed: Editor, scene, pid: int | None = None, watch: bool = False, *
             raise Broken(f"bake_lighting {args}: {json.dumps(job)[:2000]}")
         job = job.get("result", job)
     wall = time.perf_counter() - start
-    return {"report": job, "wall_s": wall, "rss_before": before, "rss_peak": peak, "editor_frames_ms": list(frames.values())}
+    worst = None
+    if capture is not None:
+        captured = await capture
+        tree = await ed.call("get_cpu_profile", capture_id=captured["capture_id"], frame="worst", view="tree", max_rows=30)
+        worst = {"frame_ms": tree.get("frame_ms"), "rows": [{k: r.get(k) for k in ("name", "depth", "total_ms", "self_ms")}
+                                                           for r in tree.get("rows", [])]}
+    return {"worst_frame": worst, "report": job, "wall_s": wall, "rss_before": before, "rss_peak": peak, "editor_frames_ms": list(frames.values())}
 
 
 def check_baked(report: dict, lights: int, what: str) -> None:
@@ -424,6 +432,12 @@ def report(rows: dict, host: dict, broken: list, notes: list) -> None:
             print(f"| R63 editor frames without a bake (baseline): {len(idle)} frames, median {statistics.median(idle):.1f} ms, "
                   f"max {max(idle):.1f} ms | | | |")
         line("R63 editor frame time during a bake (max)", max(editor), EDITOR_FRAME_BUDGET_MS, "ms")
+        worst = (rows.get("bake_final_bounce") or {}).get("worst_frame")
+        if worst:
+            print(f"\nthe slowest editor frame of a CPU capture across the final bake: {worst['frame_ms']} ms; its main-thread scopes:")
+            for row in worst["rows"]:
+                if (row.get("total_ms") or 0) >= 0.5:
+                    print(f"  {'  ' * (row.get('depth') or 0)}{row['name']}: {row['total_ms']} ms (self {row['self_ms']})")
     else:
         line("R63 editor frame time during a bake (max)", None, EDITOR_FRAME_BUDGET_MS, "ms")
     final = (rows.get("bake_final_bounce") or {}).get("report")
