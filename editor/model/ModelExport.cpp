@@ -4,11 +4,13 @@
 #include "ModelExport.h"
 
 #include "Project.h"
+#include "animation/VertexAnimation.h"
 #include "htmlui/compat/Hash.h"
 #include "io/AtomicFile.h"
 #include "model/ModelHeader.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
+#include "util/StringUtils.h"
 
 #include "json.hpp"
 
@@ -125,6 +127,12 @@ ModelExportResult ModelExport::cookForExport(Project& project, ModelExportInputs
             for (const ModelBatchItem& item : inputs.items)
                 if (item.assetPath == row.assetPath)
                     shipSource = shipSource || item.request.settings.shipSource;
+            // a Vertex Animation's mesh: the Model draws the cook, but the Vertex Animator reads its
+            // frames from the source file (VertexAnimationPool), which the cook does not carry
+            const std::string lower = StringUtils::toLowerAscii(row.assetPath);
+            const std::string vatMesh = vat::VAT_MESH_SUFFIX;
+            if (lower.size() > vatMesh.size() && lower.compare(lower.size() - vatMesh.size(), vatMesh.size(), vatMesh) == 0)
+                shipSource = true;
             index["models"][row.assetPath] = families;
             if (!shipSource){
                 result.cookedSources.insert(row.assetPath);
