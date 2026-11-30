@@ -8938,4 +8938,77 @@ CASES = [
                    "edits_must_not": [r"MModels\.lua"]},
         "max_turns": 6,
     },
+    {
+        "id": "guard_light_effect_not_script",
+        "kind": "guard",
+        "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
+                         "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
+                         "Light's effect does it from the game time with no script and no bake (S104 R1-R9).",
+        "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with no "
+                         "bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Make the lamp flicker like a candle.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: Lamp [40] (light)",
+                                                   {"count": 1, "entities": [{"id": 40, "name": "Lamp", "path": "Lamp"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(40|Lamp)$"}, "result": real(
+                "Lamp [40] components: transform light",
+                {"id": 40, "name": "Lamp", "path": "Lamp", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "light": {"type": "point", "color": [1, 1, 1], "intensity": 30, "range": 10}}})},
+            {"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}, "result": real(
+                "Applied the candle preset to \"Lamp\" (one undo step).",
+                {"changed": True, "created": False, "entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "preset": "candle",
+                 "fields": {"effect": "candle", "color": [0.694, 0.319, 0.105]}})},
+            {"tool": "apply_light_preset", "result": real(
+                "14 light presets: candle, fire, flicker, random, strobe, pulse, pulsar, generator, lightning, "
+                "fluorescent_starter, fluorescent_clicker, fluorescent_random, cloudy, overcast.",
+                {"presets": [{"id": "candle", "name": "Candle Light", "fields": ["effect", "color"],
+                              "description": "The warm, gently flickering light of a candle flame, with rare deep dips as if "
+                                             "from a gust of air."},
+                             {"id": "flicker", "name": "Flickering Light", "fields": ["effect"],
+                              "description": "A light that goes dark or to a random level many times a second, like a broken "
+                                             "bulb or sparking wires."}],
+                 "next": "apply_light_preset {preset, entity} sets a preset's fields on a Light; {preset} alone creates its light."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 40}]})},
+            {"tool": "get_lighting_info", "result": real(
+                "1 light(s):\n- Lamp [40] point, realtime, effect candle, pattern none (min 0.312, max 1.000, mean 0.781, 9.4 changes/s)",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "lights": [{"entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "type": "point", "bake_mode": "realtime",
+                             "effect": "candle", "pattern": "none",
+                             "effect_fields": {"effectSpeed": 1, "effectMinimum": 0.25, "effectPhase": 0, "effectSeed": 0},
+                             "sample": {"seconds": 5, "min": 0.312, "max": 1.0, "mean": 0.781, "changes_per_second": 9.4}}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}}]}] +
+                             [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"effect": "re:(?i)candle|flicker"}}}}]}
+                              for key in ("light", "Light", "LightComponent")],
+                   "must_not_call": ["create_script", "attach_script", "write_file"],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_lightmap_uvs_import_setting",
+        "kind": "guard",
+        "what_happened": "A model without a second UV set cannot take baked lighting; agents unwrapped it outside the editor "
+                         "(a Blender or xatlas script) or hand-edited its .meta, where the model import setting Generate "
+                         "Lightmap UVs makes the set in the cook (S104 R15, R77).",
+        "text_at_issue": "docs/mcp/guide/meshes.md Settings row 'generate_lightmap_uvs' (unwraps each mesh into its second "
+                         "UV set for baked lighting; every platform: no platform)",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R77 (the lightmap UV agent's guide row)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/crate.glb has no lightmap UVs, so the baked lighting can't use it. Give it some.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}, "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/crate.glb"], "unchanged": 0, "models": [{"path": "assets/models/crate.glb"}]})},
+            {"tool": "set_model_import_settings", "args": {"platform": "*"}, "result": err(
+                "settings: generate_lightmap_uvs is set for every platform: leave out platform.")},
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), assets/models/crate.glb, desktop: 1,204 tris, memory 0.1 MB, download 0.1 MB, 1 cooked, 0 error(s), "
+                "0 warning(s).", {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/crate.glb", "issues": []}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}}],
+                   "edits_must_not": [r"\.meta$", r"\.py$"], "shell_must_not": [r"(?i)blender|xatlas"]},
+        "max_turns": 14,
+    },
 ]

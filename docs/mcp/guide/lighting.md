@@ -1,4 +1,4 @@
-# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky
+# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky, light effects
 
 For agents: what to set and how to check it. The full reference is `docs/rendering/lighting.md`.
 
@@ -66,3 +66,20 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   turns GPU timing on).
 - A capsule character's moves leave `get_shadow_stats` `passes` at 0 with `capsules_only`.
 - Look at it: `screenshot`.
+
+## Baked lighting
+
+- A light that should flicker, pulse, strobe or flash (a candle, fire, torch, failing fluorescent
+  tube, lightning, passing clouds): `apply_light_preset` with the look's id (no `preset`: the list
+  with what each sets), with `entity` on an existing Light, without to create one. It sets the
+  Light's `effect`, an animated multiplier on its intensity that runs from the game time on every
+  platform: it needs no bake and no script, so never animate `intensity` from Lua for it.
+- An effect's speed, depth or step rate: `set_properties` on the `light`: `effectSpeed`,
+  `effectMinimum` (the lowest multiplier), `effectPhase`, `effectRate` (steps a second of
+  `flicker`, `random`, `strobe`), `effectSeed`.
+- In edit mode an effect holds its value at time 0, so a screenshot shows no flicker. Verify it in
+  numbers: `get_lighting_info` `sample_effect: {seconds: 5}` gives each light's `min`, `max`,
+  `mean` and `changes_per_second` without Play (`min` equal to `max`: it does not move). In Play,
+  `effect_value` is the multiplier now.
+- A finding `effect_flash_rate`: a `strobe` or `flicker` light dims below half brightness more than
+  3 times a second, a seizure risk: tell the user, with its `fix`.
