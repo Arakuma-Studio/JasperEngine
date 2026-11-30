@@ -2208,12 +2208,19 @@ collector takes it, the entity is destroyed. Keep it (e.g. in `self`) as long as
 should exist, or set `entityOwned = false` to leave the entity to the scene. A wrapper collected
 after its scene ended (play stop, scene change) does nothing: the scene destroyed the entity.
 
+A wrapper kept after its GameObject was destroyed, or after its scene was unloaded (a module
+table across a scene load), raises a Lua error on any call ("GameObject 12 no longer exists: it
+was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
+`exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
+answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+
 ### 4.1 EntityHandle (base of everything)
 
 | Member | Kind |
 |---|---|
 | `scene` | ro, Scene |
 | `entity` | ro, integer |
+| `exists` | ro: false once the GameObject was destroyed or its scene unloaded |
 | `name` | rw |
 | `tag` | rw (tag must exist in Project Settings) |
 | `layer` | rw integer |
@@ -2610,13 +2617,14 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `sample()` | applies the current times once (e.g. paused) |
 | `isPlaying()`, `isPlaying(name)` | bool; false for a `once` state that ended (held) |
 | `getState(name)` | an `AnimationState` (below) |
-| `addClip(path [, name [, options]])` | appends an entry (`name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
+| `addClip(path [, name [, options]])` | appends an entry (`path` relative to the assets folder, `"anim/walk.anim"`; the editor's `"assets/anim/walk.anim"` is read the same way; `name` empty or nil = the file stem / model clip name); false when the name is taken. `options`: `{retarget = bool (play a generic clip as a humanoid clip, from its source model), mirror = bool, footIK = bool, layer = int}` (other keys or types are an error) |
 | `removeClip(name)`, `getClipCount()`, `getClipName(i)` | `getClipName` is 0-based, `""` out of range |
 | `speed`, `defaultClip`, `defaultFadeTime`, `playAutomatically`, `enabled` | rw; `speed` multiplies every state (negative plays backwards); `enabled = false`: time stops, nothing is written |
 | `poseFrameRate` | rw, fps (0 = smooth): every track holds on whole steps from its previous key (each key shows at its time), fades step too; events fire at their true times |
 | `applyRootMotion` | rw bool (Unity's Apply Root Motion): the base layer's clip root motion moves the GameObject; off, a clip with a `root_motion` block plays in place |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on players saved before that rule) |
 | `isLoaded()` | every clip loaded and bound |
+| `getState(name).trackCount`, `getState(name).boundTracks` | the clip's tracks and how many found their GameObject: 0 bound of several plays and moves nothing (the clip names another hierarchy, the Console warns once) |
 | `getAnimatedProperties(name)` | the state's bound property tracks, `{"path:component.property", ...}` (debugging; empty while its clip loads). A clip animating a script field sets `self.<field>` (read it in `onUpdate`; a write of yours there is overwritten by the clip in the same frame, as in Unity) |
 | `onEvent` | rw, a function called with ONE `AnimationEvent` (below) per clip event |
 | `onFinish` | rw, a function called with the state name when a `once` state ends, and once when a `clamp_forever` state first reaches its end (never for loop / ping_pong); fires on a zero-weight layer too |
@@ -2625,7 +2633,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `addLayer(name [, weight [, blend [, mask]]])` | appends an authored layer (`blend` `"override"` or `"additive"`, `mask` an asset-relative `.mask`); its index, or -1 when the name is taken |
 | `removeLayer(layer)` | not the base layer; its clip entries move to layer 0 (warning); bool |
 | `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | runtime weight 0..1, fading linearly over `fade` s (scaled time); the getter returns the current, possibly fading, value; layer 0 is always 1 |
-| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it); a layer whose mask is missing contributes nothing |
+| `setLayerMask(layer, path)`, `getLayerMask(layer)` | runtime Avatar Mask (`""` clears it; a path as `addClip`'s); a layer whose mask is missing contributes nothing |
 | `setLayerBlendMode(layer, mode)`, `getLayerBlendMode(layer)` | runtime `"override"` / `"additive"` (layer 0: always override) |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | authored Mesh Space Rotation (the Inspector's checkbox): bones where the layer's mask starts or stops keep its direction relative to the character; ignored on layer 0 and additive layers |
 | `stopLayer(layer [, fade])` | fades every state of the layer out (instant without a fade) and clears its queue |
@@ -2633,7 +2641,7 @@ to play a sound from code use `Audio.play`, and react to clip events as below.
 | `hasController()` | bool: the player hands over to an Animator with a controller |
 | `setFloat(name, v [, dampTime])`, `getFloat(name)` | a controller parameter; `dampTime` > 0 eases toward `v` with SmoothDamp, a set without it snaps |
 | `setInteger(name, v)`, `getInteger(name)`, `setBool(name, b)`, `getBool(name)` | the other parameter types; a wrong type warns once and converts (`setBool` on a trigger sets it, `setFloat` on an int rounds) |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires |
+| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition reading it fires (`getBool` reads it meanwhile) |
 | `hasParameter(name)`, `getParameterType(name)` | bool; `"float"`, `"int"`, `"bool"`, `"trigger"` (`""` when unknown) |
 | `getCurrentStateName([layer])` | the layer's current state, without the layer prefix (`""` when none) |
 | `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | a `ControllerStateInfo` (below); the next state is valid only during a transition |
@@ -2674,8 +2682,8 @@ changes): rw `time`, `normalizedTime`, `speed` (the state's own), `weight`, `wra
 `"loop"`, `"ping_pong"`, `"clamp_forever"`; `"default"` = the entry's), `enabled` (false pauses),
 `layer` (a runtime move: time and weight are kept, the tracks re-mask), `mirror` and `footIK` (humanoid
 clips: runtime overrides of the entry's Mirror / Foot IK; `resetMirror()` / `resetFootIK()` go back to
-the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted);
-`isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
+the entry's); ro `name`, `clip`, `length`, `isHumanoid` (a humanoid clip, or a generic one retargeted),
+`trackCount` and `boundTracks` (humanoid tracks aside; 0 / 0 while the clip loads); `isValid()`; `addMixingTransform(path [, recursive=true])`, `removeMixingTransform(path)`,
 `clearMixingTransforms()` (Unity's legacy AddMixingTransform: with any, the state animates only
 those paths, below them too unless `recursive` is false; multiplied with the layer's mask). An
 unknown name reads defaults and writes nothing.
@@ -2817,14 +2825,15 @@ controller does not have warn once and do nothing.
 | `controller` | rw, the `.controller` path (assets-relative); a change reloads it, parameters and states of the same names carry over |
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
-| `setInteger`, `getInteger`, `setBool`, `getBool` | |
-| `setTrigger(name)`, `resetTrigger(name)` | a trigger stays set until a transition uses it |
+| `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
+| `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
 | `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
 | `isInTransition([layer])` | layer 0 by default |
-| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1 |
+| `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
 | `getCurrentStateName([layer])`, `getCurrentStateInfo([layer])`, `getNextStateInfo([layer])` | the names of the Animation Player's controller calls (scripts written for them run as they are): the state's name, a `ControllerStateInfo` |
 | `playInLayer(state, layer [, normalizedTime])`, `crossFadeInLayer(state, seconds, layer)` | `play` and `crossFadeInFixedTime` by those names |
@@ -2835,7 +2844,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(slotOrPath)`, `getBonePosition(slotOrPath)`, `getBoneRotation(slotOrPath)` | world space, from the last evaluated pose; humanoid slots (`"left_hand"`) or paths |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -3744,7 +3753,9 @@ makes a GameObject with one.
 ### 4.18 Other wrappers (partial)
 
 - `Points`: `addPoint(...)`, `updatePoint(i, ...)`, `removePoint(i)`, `clearPoints()`,
-  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`.
+  `getNumPoints()`, `setTexture(path)`, rw `maxPoints`, `enabled`. `getPoint(i)` (0-based) gives a
+  copy (`PointData`: rw `position`, `color`, `size`, `rotation`, `textureRect`, `visible`): a change
+  goes back with `updatePoint(i, point)`; `PointData()` makes one for `addPoint`.
   `addSpriteFrame([id,] [name,] rect)` takes the rect in UV units (0..1), not pixels as
   `Sprite:addFrame` does; a rect outside them logs one warning per Points.
 - `LineRenderer` (Unity's LineRenderer, jasper://docs/lines-trails): the polyline:
@@ -4104,6 +4115,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `frame`, `gameTime`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
+
+A misspelled member is nil: given for an enum, nil reads as the enum's first value (0) and logs a
+warning naming the script line (once per line); a string, a boolean or a table raises an error.
 
 | Namespace | Values |
 |---|---|

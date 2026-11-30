@@ -3651,8 +3651,8 @@ bool MeshSystem::loadGLTFTexture(int textureIndex, ModelComponent& model, Textur
         auto applySampler = [&](){
             if (tex.sampler >= 0 && isValidGLTFIndex(tex.sampler, model.gltfModel->samplers)){
                 tinygltf::Sampler &sampler = model.gltfModel->samplers[tex.sampler];
-                texture.setMinFilter(convertFilter(sampler.minFilter));
-                texture.setMagFilter(convertFilter(sampler.magFilter));
+                texture.setMinFilter(convertFilter(sampler.minFilter, texture.getMinFilter()));
+                texture.setMagFilter(convertFilter(sampler.magFilter, texture.getMagFilter()));
                 texture.setWrapU(convertWrap(sampler.wrapS));
                 texture.setWrapV(convertWrap(sampler.wrapT));
             }else if (tex.sampler >= 0){
@@ -4052,7 +4052,7 @@ Entity MeshSystem::generateSketetalStructure(Entity entity, ModelComponent& mode
     return bone;
 }
 
-TextureFilter MeshSystem::convertFilter(int filter){
+TextureFilter MeshSystem::convertFilter(int filter, TextureFilter unset){
     if (filter==TINYGLTF_TEXTURE_FILTER_NEAREST){
         return TextureFilter::NEAREST;
     }else if (filter==TINYGLTF_TEXTURE_FILTER_LINEAR){
@@ -4067,7 +4067,9 @@ TextureFilter MeshSystem::convertFilter(int filter){
         return TextureFilter::LINEAR_MIPMAP_LINEAR;
     }
 
-    return TextureFilter::NEAREST;
+    // a sampler may leave its filters out (glTF lets the viewer choose; the FBX import's carry only
+    // the wrap modes): the texture keeps the filter it has, as one without a sampler does
+    return unset;
 }
 
 TextureWrap MeshSystem::convertWrap(int wrap){

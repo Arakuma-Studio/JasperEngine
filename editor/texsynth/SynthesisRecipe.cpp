@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -526,13 +525,13 @@ namespace jasperengine::editor::texsynth {
     }
 
     std::optional<std::string> readRecipeText(const fs::path& path, std::string* error, const char* keyword, RecipeReadError* origin) {
-        std::ifstream file(path, std::ios::binary);
-        if (!file) {
-            if (error) *error = "cannot open " + path.string();
+        std::vector<uint8_t> bytes;
+        std::string problem;
+        if (!readFileBytes(path, bytes, problem)) {
+            if (error) *error = problem;
             if (origin) *origin = RecipeReadError::File;
             return std::nullopt;
         }
-        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         return readRecipeTextFromPng(bytes.data(), bytes.size(), error, keyword, origin);
     }
 
@@ -620,11 +619,9 @@ namespace jasperengine::editor::texsynth {
             if (hashFile) {
                 hash = hashFile(state.resolved);
             } else {
-                std::ifstream file(state.resolved, std::ios::binary);
-                if (file) {
-                    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                    hash = sha1Hex(bytes.data(), bytes.size());
-                }
+                std::vector<uint8_t> bytes;
+                std::string problem;
+                if (readFileBytes(state.resolved, bytes, problem)) hash = sha1Hex(bytes.data(), bytes.size());
             }
             if (hash.empty()) state.state = "missing";
             else state.state = hash == jsonString(entry, "sha1") ? "unchanged" : "changed";

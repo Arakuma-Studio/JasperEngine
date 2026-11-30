@@ -852,10 +852,30 @@ TEST(TexSynth, OversizedInputsAreRefusedBeforeDecoding) {
     fs::remove_all(dir);
 }
 
+// The Texture Synthesis window reloads the Example field on every keystroke: a partial path that
+// names a directory is an error, never an exception out of the stream (#119)
+TEST(TexSynth, DirectoryPathsAreAnErrorNotAnException) {
+    const fs::path dir = tempDir();
+    fs::create_directories(dir / "assets" / "tex");
+    Image image;
+    std::string error;
+    EXPECT_FALSE(loadImage(dir / "assets", image, error));
+    EXPECT_NE(error.find("not a file"), std::string::npos) << error;
+    EXPECT_TRUE(image.empty());
+    EXPECT_FALSE(loadImage(dir / "assets" / "te", image, error));
+    EXPECT_NE(error.find("cannot open"), std::string::npos) << error;
+    int width = 1, height = 1;
+    EXPECT_FALSE(probeImage(dir / "assets" / "tex", width, height));
+    EXPECT_EQ(width, 0);
+    fs::remove_all(dir);
+}
+
 // Not under ASan: the address-space limit is the process size plus 40 MB, and an ASan process's
-// size is its shadow reservation (terabytes): nothing would fail. ASan's allocator also aborts on
-// an allocation it cannot make instead of failing it, which is what this checks the handling of.
-#if defined(__linux__) && !defined(JASPERENGINE_SANITIZE_ADDRESS) && !defined(__SANITIZE_ADDRESS__)
+// size is its shadow reservation (terabytes): nothing would fail. Not under TSan or ASan for what
+// this checks: their operator new aborts on an allocation it cannot make instead of throwing
+// std::bad_alloc, whatever allocator_may_return_null says (that lets malloc return null only).
+#if defined(__linux__) && !defined(JASPERENGINE_SANITIZE_ADDRESS) && !defined(__SANITIZE_ADDRESS__) \
+    && !defined(JASPERENGINE_SANITIZE_THREAD) && !defined(__SANITIZE_THREAD__)
 // In a process of its own (jasperengine-texsynth-oom, built next to this binary, see
 // standalone/SynthesisOutOfMemory.cpp): an address-space limit makes the synthesis' allocations
 // fail, and the result is a failed status, not a terminate

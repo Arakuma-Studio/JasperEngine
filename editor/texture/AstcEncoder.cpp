@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
-#include <mutex>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -150,28 +149,4 @@ namespace {
 const ITextureEncoder& editor::astcTextureEncoder(){
     static const AstcEncoder encoder;
     return encoder;
-}
-
-bool editor::decodeAstcLevel(GpuTextureFormat format, int width, int height, const uint8_t* data, size_t size, std::vector<uint8_t>& out){
-    const GpuFormatInfo& info = gpuFormatInfo(format);
-    if (format < GpuTextureFormat::ASTC_4x4 || size < gpuFormatLevelBytes(format, width, height))
-        return false;
-    // one context per block size, decode only; LDR (the engine samples UNORM, D7)
-    static std::mutex mutex;
-    static astcenc_context* contexts[kGpuTextureFormatCount] = {};
-    std::lock_guard<std::mutex> lock(mutex);
-    astcenc_context*& context = contexts[(size_t)format];
-    if (!context){
-        astcenc_config config;
-        if (astcenc_config_init(ASTCENC_PRF_LDR, info.blockDim, info.blockDim, 1, ASTCENC_PRE_FAST, ASTCENC_FLG_DECOMPRESS_ONLY, &config) != ASTCENC_SUCCESS ||
-            astcenc_context_alloc(&config, 1, &context, nullptr) != ASTCENC_SUCCESS)
-            return false;
-    }
-    out.resize((size_t)width * (size_t)height * 4);
-    void* slices[1] = {out.data()};
-    astcenc_image image{(unsigned int)width, (unsigned int)height, 1, ASTCENC_TYPE_U8, slices};
-    const astcenc_swizzle swizzle{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
-    const bool ok = astcenc_decompress_image(context, data, size, &image, &swizzle, 0) == ASTCENC_SUCCESS;
-    astcenc_decompress_reset(context);
-    return ok;
 }

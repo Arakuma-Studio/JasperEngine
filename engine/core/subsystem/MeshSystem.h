@@ -180,7 +180,7 @@ namespace jasperengine{
         void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
-        TextureFilter convertFilter(int filter);
+        TextureFilter convertFilter(int filter, TextureFilter unset);
         TextureWrap convertWrap(int wrap);
 
         // Terrain
@@ -301,9 +301,11 @@ namespace jasperengine{
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
-        // node's mesh (the loader lists them last first: submesh i of n is primitive n-1-i), that
-        // primitive's material name, and an FBX import's material slot (-1 without). False for a
-        // mesh no model load built or a model whose file is not loaded.
+        // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
+        // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
+        // OBJ follows its .mtl newmtl order reversed, not its usemtl order, #569): the scenes'
+        // per-submesh values depend on that order, so it stays, and this says which submesh is
+        // which. False for a mesh no model load built or a model whose file is not loaded.
         struct SubmeshSource {
             int node = -1;
             int primitive = -1;

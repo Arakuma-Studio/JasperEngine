@@ -1048,7 +1048,6 @@ bool McpAutoSync::takeJournal(std::vector<Change>& found, bool settling) {
 }
 
 void McpAutoSync::afterCall(McpContext& ctx, const std::string& tool, std::chrono::system_clock::time_point start) {
-    if (writingCalls > 0) writingCalls--;
     bool rebased = false;
     if (tool == "sync_files" || !ensureRoot(ctx, &rebased) || rebased) return;
 

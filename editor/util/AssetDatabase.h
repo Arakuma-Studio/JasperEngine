@@ -343,7 +343,8 @@ namespace jasperengine::editor {
         std::mutex strandMutex;                  // creating / dropping the strand
         std::atomic<bool> hashStop{false};
         std::atomic<bool> hashingEnabled{true};
-        bool readOnly = false;
+        // atomic: the cache's background save reads it while a project's asset roots change
+        std::atomic<bool> readOnly{false};
         std::atomic<bool> savePending{false};
         std::atomic<bool> cacheDirty{false};
         jobs::SerialQueue& strand();

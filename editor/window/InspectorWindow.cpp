@@ -8539,6 +8539,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         }
     }
 
+
     for (int s = 0; s < numSubmeshes; s++){
         ImGui::PushID(s);
         bool submeshGenerated = false;
@@ -8550,12 +8551,18 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
             }
         }
         std::string submeshLabel = submeshGenerated ? ("Submesh " + std::to_string(s) + " (Internal)") : ("Submesh " + std::to_string(s));
-        // a model's submesh names what it was built from (the file lists them in another order)
+        // a model's submesh names the material and slot it was built from: the order is not the file's
+        // (an OBJ's usemtl order #569, a glTF's or FBX's primitives #290)
         MeshSystem::SubmeshSource source;
         if (!submeshGenerated && entities.size() == 1 &&
                 sceneProject->scene->getSystem<MeshSystem>()->getSubmeshSource(entities[0], (unsigned int)s, source)) {
-            submeshLabel += " - " + (source.material.empty() ? std::string() : source.material + " ") +
-                            (source.fbxSlot >= 0 ? "(FBX slot " + std::to_string(source.fbxSlot) + ")" : "(primitive " + std::to_string(source.primitive) + ")");
+            std::string detail = source.material;
+            const bool obj = sceneProject->scene->findComponent<ModelComponent>(entities[0]) &&
+                             sceneProject->scene->findComponent<ModelComponent>(entities[0])->objModel;
+            if (!obj)
+                detail += (detail.empty() ? "" : ", ") + (source.fbxSlot >= 0 ? "FBX slot " + std::to_string(source.fbxSlot)
+                                                                                 : "primitive " + std::to_string(source.primitive));
+            if (!detail.empty()) submeshLabel += " (" + detail + ")";
         }
         separatorText(submeshLabel.c_str());
 

@@ -88,8 +88,9 @@ models.
   `"<model>.fbx#<take>"`.
 - An FBX imports material slot `i` as its mesh's primitive `i`. An empty slot keeps its index. Older projects
   keep `mesh.fbx_submesh_order` `used_materials`: the used slots in order.
-- A mesh lists its primitives last first: of `n` submeshes, submesh `i` draws primitive `n-1-i`.
-  `get_model_info`'s `meshes[].submesh_sources` gives each submesh's `primitive`, `material` and `fbx_slot`.
+- Submeshes are not in the file's order: of `n` primitives, submesh `i` draws primitive `n-1-i`, and an OBJ
+  follows its `.mtl` materials in reverse, not its `usemtl` order. `get_model_info`'s `meshes[]` gives each
+  submesh's `submesh_materials` (name) and `submesh_slots` (FBX slot, OBJ material or glTF primitive).
 - `scale_factor` (Unity's Scale Factor) resizes a model once, for every copy and export: `0.01` turns
   centimetres into metres. A copy placed before keeps its parts' saved positions: place it again.
 
