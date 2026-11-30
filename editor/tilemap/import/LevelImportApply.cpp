@@ -359,7 +359,6 @@ namespace jasperengine::editor::tilemapimport {
             std::set<int> usedTilesets;
             std::vector<RuleFile> rules;
             std::map<std::string, PrefabChoice> prefabs;   // by identifier
-            std::map<std::string, std::vector<ImportFieldDef>> prefabFields;   // generated: what their scripts declare
             std::vector<TextFile> texts;
             std::string levelClass;                // R78: "<Project>Level"; "" when the levels have no fields
             fs::path levelScript;                  // absolute
@@ -482,7 +481,7 @@ namespace jasperengine::editor::tilemapimport {
                     choice.scriptExists = !script.empty() || plannedScripts.count(cls);
                     const fs::path scriptFile = script.empty() ? luaDir / (cls + ".lua") : script;
                     choice.script = project->normalizeToLuaRelative(scriptFile).generic_string();
-                    std::vector<ImportFieldDef> defs = fieldDefsOf(plan, sites, identifier);
+                    const std::vector<ImportFieldDef> defs = fieldDefsOf(plan, sites, identifier);
                     if (script.empty() && !plannedScripts.count(cls)) {
                         files.texts.push_back({scriptFile, fieldsScriptText(cls, defs, plan.format == "ldtk" ? "an LDtk entity" : "a Tiled object class"), "script", "write"});
                         plannedScripts.insert(cls);
@@ -490,7 +489,6 @@ namespace jasperengine::editor::tilemapimport {
                             if (reservedPropertyName(def.name)) files.notes.push_back(identifier + "." + def.name + ": every script has a property of that name, so the generated script leaves it out");
                         }
                     }
-                    files.prefabFields[identifier] = std::move(defs);
                     if (const ImportEntityDef* def = entityDefOf(plan, identifier)) {
                         entityPlacement(*def, &files.notes);
                         if (def->hasTile) {
@@ -959,7 +957,7 @@ namespace jasperengine::editor::tilemapimport {
             std::error_code ec;
             for (auto& [identifier, choice] : files.prefabs) {
                 if (choice.from != "generated" || fs::exists(project->getProjectPath() / choice.prefab, ec)) continue;
-                auto* create = new CreateEntityCmd(project, sceneId, luaIdentifier(identifier), EntityCreationType::GAMEOBJECT, NULL_ENTITY);
+                auto* create = new CreateEntityCmd(project, sceneId, luaIdentifier(identifier), EntityCreationType::GAMEOBJECT, Entity(NULL_ENTITY));
                 create->setQuiet(true);
                 if (!add(create, "make the prefab " + choice.prefab)) return false;
                 const Entity temp = create->getEntity();

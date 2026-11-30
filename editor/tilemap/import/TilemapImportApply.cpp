@@ -116,7 +116,7 @@ namespace jasperengine::editor::tilemapimport {
 
         // The tileset document, its images assets-relative and by GUID (they may move later)
         std::string tilesetDocument(Project* project, const ImportTileset& tileset, const fs::path& assets, const fs::path& mapDir, const ImportPlan& plan,
-                                    std::vector<std::string>& warnings, TilesetData* written = nullptr) {
+                                    std::vector<std::string>& warnings, TilesetData* written) {
             TilesetData data = tileset.data;
             for (TilesetSource& source : data.sources) {
                 // an Aseprite plan's source is an assets-relative path already
@@ -324,7 +324,7 @@ namespace jasperengine::editor::tilemapimport {
             items.push_back({files[i].absolute, detail::tilesetDocument(project, plan.tilesets[i], assets, mapDir, plan, result.warnings, &written)});
             for (std::unique_ptr<Command>& command : tilemap::sourceImageImportCommands(project, files[i].absolute, written, result.imageNotes))
                 imports.push_back(std::move(command));
-            result.detail::tilesetFiles.push_back(files[i].assetPath);
+            result.tilesetFiles.push_back(files[i].assetPath);
         }
 
         CommandHistory* history = CommandHandle::get(target.sceneId);
@@ -455,7 +455,7 @@ namespace jasperengine::editor::tilemapimport {
                     imports.push_back(std::move(command));
                 items.push_back({files[i].absolute, std::move(document)});
             }
-            result.detail::tilesetFiles.push_back(files[i].assetPath);
+            result.tilesetFiles.push_back(files[i].assetPath);
         }
 
         CommandHistory* history = CommandHandle::get(sceneId);

@@ -1179,7 +1179,7 @@ void registerTilesetTools(McpRegistry& registry) {
             {"linked", boolean("")},
             {"levels", stringEnum("", {"scene", "prefabs"})},
             {"auto_layers", stringEnum("", {"baked", "rules"})},
-            {"prefabs", Json{{"type", "object"}}},
+            {"prefabs", anyObject("")},
             {"upgrade", entityRef()},
             {"output", boolean("")}
         }, {"file"});
