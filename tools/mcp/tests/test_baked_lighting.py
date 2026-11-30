@@ -246,6 +246,9 @@ async def test_stale_after_move_not_after_colour(ed: Editor):
     # into the scene's runtime)
     for mode in ("baked_shadow_mask", "lightmap_texel_density", "baked_bounce", "shaded"):
         await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": mode})
+    # the Lighting window (R66) is one focus_window names
+    shown = await ed.call_raw("focus_window", {"window": "lighting"})
+    ed.check(not shown.is_error, f"focus_window lighting: {shown.text[:300]}")
 
 
 async def test_cli_bake_wait_job(ed: Editor):

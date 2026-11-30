@@ -2026,7 +2026,7 @@ void editor::App::showFooter(){
         LightBakeEditor& lightBakes = LightBakeEditor::get();
         bool mcpLightBake = false;
         for (const mcp::JobPtr& job : mcp::McpServer::get().jobs().list()) {
-            if (!job->finished() && job->kind().find("light") != std::string::npos && job->kind().find("bake") != std::string::npos) mcpLightBake = true;
+            if (!job->finished() && job->kind() == "bake_lighting") mcpLightBake = true;
         }
         for (uint32_t bakingScene : mcpLightBake || !lightBakes.isBusy() ? std::vector<uint32_t>() : lightBakes.runningScenes()) {
             LightBakeProgress bake;
