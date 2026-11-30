@@ -5,6 +5,8 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/TilemapPixelArt.cpp
     ${EDITOR_DIR}/tilemap/import/ImportJsonReader.cpp
     ${EDITOR_DIR}/tilemap/import/LdtkImporter.cpp
+    ${EDITOR_DIR}/tilemap/import/LdtkLevelDesign.cpp
+    ${EDITOR_DIR}/tilemap/import/LdtkRules.cpp
     ${EDITOR_DIR}/tilemap/import/TiledImporter.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapFromAseprite.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapImportApply.cpp
