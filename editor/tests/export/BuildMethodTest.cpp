@@ -9,11 +9,14 @@
 #include "Exporter.h"
 #include "Generator.h"
 #include "Project.h"
+#include "export/AndroidNativeBuild.h"
+#include "export/EngineLibrary.h"
 #include "platform/AndroidPackager.h"
 #include "platform/IosProject.h"
 #include "players/PlayerRuntimes.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
 #include <gtest/gtest.h>
@@ -909,6 +912,356 @@ TEST(IosBuild, WithoutAMacTheXcodeProjectIsTheResult) {
     EXPECT_EQ(std::string((std::istreambuf_iterator<char>(pbxproj)), std::istreambuf_iterator<char>()),
               "PRODUCT_BUNDLE_IDENTIFIER = com.example.game; DEVELOPMENT_TEAM = \"ABCDE12345\";");
 }
+#endif
+
+}  // namespace build_method_test
+
+// S103: every Android build with native code is made in the editor (docs/specs/S103-android-compile-in-editor.md)
+
+namespace build_method_test {
+
+    BuildMethodChoice androidChoice(Project& project, BuildMethod method = BuildMethod::Auto) {
+        ExportConfig config = configFor(BuildPlatform::Android);
+        config.method = method;
+        return Exporter::chooseBuildMethod(&project, config, nullptr);
+    }
+
+}
+
+namespace build_method_test {
+
+// R2, AC5: each NativeNeeds Android reason maps to its route (red before S103: no route, every
+// Android reason was a reason to export the Android Studio project)
+TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
+    TestTempDir dir("build-method-route");
+    auto project = projectIn(dir.path());
+    EXPECT_EQ(androidChoice(*project).androidRoute, AndroidRoute::None) << "a prebuilt build has no route";
+
+    // the fast route: C++ (scripts, native plugins), ProjectBuild.cmake, forced Compile
+    EXPECT_EQ(androidChoice(*project, BuildMethod::Compile).androidRoute, AndroidRoute::Repack);
+    TestTempDir::write(dir / "ProjectBuild.cmake", "# build\n");
+    EXPECT_EQ(androidChoice(*project).androidRoute, AndroidRoute::Repack);
+    fs::remove(dir / "ProjectBuild.cmake");
+    TestTempDir::write(dir / "plugins/native/cpp/Steam.cpp", "int steam;\n");
+    BuildMethodChoice choice = androidChoice(*project);
+    EXPECT_EQ(choice.method, BuildMethod::Compile);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Repack);
+    EXPECT_TRUE(choice.androidTemplateReasons.empty());
+    TestTempDir::write(dir / "scripts/Player.cpp", "int player;\n");
+    project->setScriptDirs({dir / "scripts"});
+    EXPECT_EQ(androidChoice(*project).androidRoute, AndroidRoute::Repack);
+    // the other platforms have no route
+    EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), linuxConfig(), nullptr).androidRoute, AndroidRoute::None);
+
+    // the template route: whatever needs Gradle, with or without C++ beside it
+    const std::pair<const char*, const char*> files[] = {
+        {"plugins/native/android/java/com/me/Ads.java", "Java/Kotlin plugins"},
+        {"plugins/native/android/Ads.kt", "Java/Kotlin plugins"},
+        {"plugins/native/android/libs/sdk.aar", "Android plugin libraries"},
+        {"plugins/native/android/libs/sdk.jar", "Android plugin libraries"},
+        {"plugins/native/android/res/values/strings.xml", "Android plugin resources, manifest and R8 rules"},
+        {"plugins/native/android/AndroidManifest.xml", "Android plugin resources, manifest and R8 rules"},
+        {"plugins/native/android/proguard-rules.pro", "Android plugin resources, manifest and R8 rules"},
+        {"plugins/native/android/google-services.json", "Gradle plugin config files"},
+        {"plugins/native/android/agconnect-services.json", "Gradle plugin config files"},
+    };
+    for (const auto& [file, reason] : files) {
+        TestTempDir::write(dir / file, "x\n");
+        choice = androidChoice(*project);
+        EXPECT_EQ(choice.androidRoute, AndroidRoute::Template) << file;
+        ASSERT_EQ(choice.androidTemplateReasons.size(), 1u) << file;
+        EXPECT_NE(choice.androidTemplateReasons.front().find(reason), std::string::npos) << choice.androidTemplateReasons.front();
+        EXPECT_NE(choice.androidTemplateReasons.front().find(file), std::string::npos) << choice.androidTemplateReasons.front();
+        fs::remove(dir / file);
+    }
+    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    auto settingRoute = [&](const char* expected) {
+        choice = androidChoice(*project);
+        EXPECT_EQ(choice.androidRoute, AndroidRoute::Template) << expected;
+        ASSERT_FALSE(choice.androidTemplateReasons.empty()) << expected;
+        EXPECT_NE(choice.androidTemplateReasons.front().find(expected), std::string::npos) << choice.androidTemplateReasons.front();
+        android = AndroidProjectSettings();
+    };
+    android.gradleDependencies = {"com.example:sdk:1.0"};
+    settingRoute("android.gradle_dependencies");
+    android.gradleRepositories = {"https://maven.example.com"};
+    settingRoute("android.gradle_repositories");
+    android.gradleProperties = {"android.useAndroidX=true"};
+    settingRoute("android.gradle_properties");
+    android.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
+    settingRoute("android.gradle_plugins");
+    android.manifestXml = "<uses-permission android:name=\"android.permission.CAMERA\" tools:node=\"remove\"/>";
+    settingRoute("android.manifest_xml uses tools: merge rules");
+    android.manifestApplicationXml = "<meta-data android:name=\"k\" tools:replace=\"android:value\"/>";
+    settingRoute("android.manifest_application_xml uses tools: merge rules");
+    // a drop-in plugin folder's (R19-R22): its C++ takes the fast route, its Android code and its
+    // plugin.yaml's SDKs the template route
+    fs::remove_all(dir / "plugins");
+    TestTempDir::write(dir / "plugins/native/AdMob/plugin.yaml", "schemaVersion: 1\nname: AdMob\n");
+    TestTempDir::write(dir / "plugins/native/AdMob/cpp/Ads.cpp", "int ads;\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Repack);
+    EXPECT_TRUE(hasReason(choice, "plugins/native/AdMob/cpp/Ads.cpp")) << (choice.reasons.empty() ? "" : choice.reasons.front());
+    TestTempDir::write(dir / "plugins/native/AdMob/android/AdsPlugin.kt", "class AdsPlugin\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    EXPECT_TRUE(hasReason(choice, "plugins/native/AdMob/android/AdsPlugin.kt")) << (choice.reasons.empty() ? "" : choice.reasons.front());
+    fs::remove(dir / "plugins/native/AdMob/android/AdsPlugin.kt");
+    TestTempDir::write(dir / "plugins/native/AdMob/plugin.yaml",
+                       "schemaVersion: 1\nname: AdMob\nandroid:\n  gradle_dependencies: [\"com.google.android.gms:play-services-ads:24.1.0\"]\n");
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Template);
+    EXPECT_TRUE(hasReason(choice, "play-services-ads:24.1.0")) << (choice.reasons.empty() ? "" : choice.reasons.back());
+    fs::remove_all(dir / "plugins/native/AdMob");
+    TestTempDir::write(dir / "plugins/native/cpp/Steam.cpp", "int steam;\n");
+    // what the repack carries stays the fast route's
+    android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
+    android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
+    choice = androidChoice(*project);
+    EXPECT_EQ(choice.androidRoute, AndroidRoute::Repack);
+    EXPECT_TRUE(choice.androidTemplateReasons.empty());
+    EXPECT_STREQ(androidRouteName(AndroidRoute::Repack), "repack");
+    EXPECT_STREQ(androidRouteName(AndroidRoute::Template), "template");
+}
+
+// R3, D2: the native library is configured with the NDK's toolchain and the arguments the Gradle
+// template passes, read from the one file both read
+TEST(BuildMethod, AndroidNativeConfigureMatchesTheGradleTemplate) {
+    const fs::path repo = JASPER_TEST_REPO_DIR;
+    const std::vector<std::string> shared = androidnative::readCMakeArgs(repo / "engine/workspaces/androidstudio/cmake-args.txt");
+    EXPECT_NE(std::find(shared.begin(), shared.end(), "-DANDROID_STL=c++_shared"), shared.end());
+    EXPECT_NE(std::find(shared.begin(), shared.end(), "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"), shared.end());
+    EXPECT_TRUE(std::none_of(shared.begin(), shared.end(), [](const std::string& arg) { return arg.empty() || arg[0] == '#'; }));
+    const std::string gradle = TestTempDir::read(repo / "engine/workspaces/androidstudio/app/build.gradle");
+    EXPECT_NE(gradle.find("cmake-args.txt"), std::string::npos) << "the Gradle template reads the same arguments";
+    EXPECT_EQ(gradle.find("arguments \"-DANDROID_STL=c++_shared\""), std::string::npos) << "and repeats none of them";
+
+    androidnative::NativeTools tools;
+    tools.ndk = "/sdk/ndk/28.2.13676358";
+    tools.toolchainFile = tools.ndk / "build/cmake/android.toolchain.cmake";
+    tools.cmake = "/sdk/cmake/3.22.1/bin/cmake";
+    tools.ninja = "/sdk/cmake/3.22.1/bin/ninja";
+    tools.ndkRevision = "28.2.13676358";
+    androidnative::Configure configure;
+    configure.abi = "x86_64";
+    configure.minSdk = 24;
+    configure.sourceDir = "/tree";
+    configure.buildDir = "/tree/build-android-x86_64";
+    configure.sharedArgs = shared;
+    configure.packageDirs["game-activity"] = "/tree/prefab-config/x86_64/game-activity";
+    std::vector<std::string> argv = androidnative::configureArguments(tools, configure);
+    auto has = [&argv](const std::string& arg) { return std::find(argv.begin(), argv.end(), arg) != argv.end(); };
+    EXPECT_EQ(argv.front(), tools.cmake.string()) << "the pinned CMake, not one from PATH";
+    EXPECT_TRUE(has("-DCMAKE_TOOLCHAIN_FILE=/sdk/ndk/28.2.13676358/build/cmake/android.toolchain.cmake"));
+    EXPECT_TRUE(has("-DCMAKE_MAKE_PROGRAM=/sdk/cmake/3.22.1/bin/ninja"));
+    EXPECT_TRUE(has("-DANDROID_ABI=x86_64"));
+    EXPECT_TRUE(has("-DANDROID_PLATFORM=android-24"));
+    EXPECT_TRUE(has("-DANDROID_STL=c++_shared"));
+    EXPECT_TRUE(has("-DCMAKE_BUILD_TYPE=RelWithDebInfo")) << "the plugin's build type of a release variant";
+    EXPECT_TRUE(has("-Dgame-activity_DIR=/tree/prefab-config/x86_64/game-activity"));
+    EXPECT_FALSE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
+    EXPECT_TRUE(std::none_of(argv.begin(), argv.end(), [](const std::string& a) { return a.rfind("-DJASPERENGINE_PREBUILT_ENGINE", 0) == 0; }));
+    // a Development Build is the template's debug variant; an archive configures S102 R7's prebuilt mode
+    configure.development = true;
+    configure.prebuiltEngine = "/libs/android-x86_64-gles3-development";
+    argv = androidnative::configureArguments(tools, configure);
+    EXPECT_TRUE(has("-DJASPERENGINE_DEVELOPMENT_BUILD=ON"));
+    EXPECT_TRUE(has("-DJASPERENGINE_HTMLUI_DEBUGGER=ON"));
+    EXPECT_TRUE(has("-DJASPERENGINE_PREBUILT_ENGINE=/libs/android-x86_64-gles3-development"));
+    // a tree of another ABI, NDK, minSdk or engine library is configured again
+    const std::string kit = androidnative::kitId(tools, configure);
+    configure.minSdk = 26;
+    EXPECT_NE(androidnative::kitId(tools, configure), kit);
+
+    EXPECT_EQ(androidnative::abiTriple("arm64-v8a"), "aarch64-linux-android");
+    EXPECT_EQ(androidnative::abiTriple("armeabi-v7a"), "arm-linux-androideabi");
+    EXPECT_EQ(androidnative::abiTriple("x86_64"), "x86_64-linux-android");
+    EXPECT_EQ(androidnative::builtLibrary("/b").generic_string(), "/b/lib/libjasperengine-android.so");
+}
+
+// S102 R2, R5 for Android: each ABI finds its own archive by the archive's arch name (arm64-v8a ->
+// arm64), and the build reports the ABIs together (S102 R12)
+TEST(BuildMethod, AndroidAbisFindTheirArchivesAndReportTogether) {
+    TestTempDir dir("android-enginelib");
+    EngineLibraryEnvironment environment;
+    environment.editorVersion = "v9.9.9";
+    environment.releaseEditor = true;
+    environment.variants = {{"full", "", {"physics3d", "physics2d", "htmlui"}}};
+    static const char* const sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    environment.hashes = {{"enginelib-android-arm64-gles3-release", sha, 80ull << 20},
+                          {"enginelib-android-x64-gles3-release", sha, 85ull << 20}};
+    environment.installRoot = dir / "enginelibs";
+    environment.probe = [](BuildPlatform platform, const toolchains::ProbeContext&) {
+        std::vector<toolchains::Probe> probes;
+        for (const std::string& tool : EngineLibrary::toolsFor(platform)) {
+            toolchains::Probe probe;
+            probe.tool = tool;
+            probe.status = toolchains::Status::Ready;
+            probes.push_back(probe);
+        }
+        return probes;
+    };
+    EngineLibraryInfo info;
+    info.id = "android-arm64-gles3-release";
+    info.engineVersion = "v9.9.9";
+    info.flavour = "release";
+    info.modules = {"physics3d", "physics2d", "htmlui"};
+    info.backend = "gles3";
+    info.buildType = "Release";
+    info.cxxStandard = 20;
+    info.toolchain.kind = "ndk";
+    info.files["lib/libjasperengine.a"] = {sha256Hex(std::string("objects")), 7};
+    TestTempDir::write(dir / "enginelibs" / info.id / "enginelib-info.json", info.toJson());
+    TestTempDir::write(dir / "enginelibs" / info.id / "lib" / "libjasperengine.a", "objects");
+
+    EngineLibraryRequest request;
+    request.platform = BuildPlatform::Android;
+    request.backend = "gles3";
+    request.modules = {"physics3d"};
+    request.arch = EngineLibrary::androidArch("arm64-v8a");
+    EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+    EXPECT_EQ(selection.use, EngineLibraryUse::Prebuilt) << selection.summary();
+    EXPECT_EQ(selection.id, "android-arm64-gles3-release");
+    EXPECT_TRUE(selection.installed());
+    // the ABI's own name names no archive (the mistake this guards)
+    request.arch = "arm64-v8a";
+    EXPECT_NE(EngineLibrary::select(request, environment).use, EngineLibraryUse::Prebuilt);
+    // x86_64's is in the release, not installed: downloaded by the build
+    request.arch = EngineLibrary::androidArch("x86_64");
+    selection = EngineLibrary::select(request, environment);
+    EXPECT_EQ(selection.id, "android-x64-gles3-release");
+    EXPECT_EQ(selection.downloadBytes, 85ull << 20);
+
+    std::string state, id;
+    std::vector<std::string> reasons;
+    androidEngineLibraryResult({{"arm64-v8a", true, "android-arm64-gles3-release", {}, ""}, {"x86_64", true, "android-x64-gles3-release", {}, ""}},
+                               state, id, reasons);
+    EXPECT_EQ(state, "prebuilt");
+    EXPECT_EQ(id, "android-arm64-gles3-release, android-x64-gles3-release");
+    EXPECT_TRUE(reasons.empty());
+    androidEngineLibraryResult({{"arm64-v8a", true, "android-arm64-gles3-release", {}, ""}, {"x86_64", false, "", {}, "fingerprint mismatch: x"}},
+                               state, id, reasons);
+    EXPECT_EQ(state, "local");
+    EXPECT_TRUE(id.empty());
+    EXPECT_EQ(reasons, std::vector<std::string>{"x86_64: fingerprint mismatch: x"});
+    androidEngineLibraryResult({{"x86_64", false, "", {}, ""}}, state, id, reasons);
+    EXPECT_EQ(state, "local");
+    EXPECT_EQ(reasons, std::vector<std::string>{"Compile Locally chosen"});
+}
+
+// R5: stripped with the flags of AGP's strip task; a release bundle's debug metadata where Play reads it
+TEST(BuildMethod, AndroidLibrariesAreStrippedAsGradleStripsThem) {
+    androidnative::NativeTools tools;
+    tools.llvmStrip = "/ndk/bin/llvm-strip";
+    tools.llvmObjcopy = "/ndk/bin/llvm-objcopy";
+    EXPECT_EQ(androidnative::stripArguments(tools, "/b/lib.so", "/b/out/lib.so"),
+              (std::vector<std::string>{"/ndk/bin/llvm-strip", "--strip-unneeded", "-o", "/b/out/lib.so", "/b/lib.so"}));
+    EXPECT_EQ(androidnative::debugMetadataArguments(tools, "/b/lib.so", "/b/lib.so.dbg"),
+              (std::vector<std::string>{"/ndk/bin/llvm-objcopy", "--only-keep-debug", "/b/lib.so", "/b/lib.so.dbg"}));
+    EXPECT_EQ(androidnative::debugMetadataPath("arm64-v8a", "libjasperengine-android.so"),
+              "com.android.tools.build.debugsymbols/arm64-v8a/libjasperengine-android.so.dbg");
+}
+
+// R4: GameActivity's and Swappy's prefab packages become the CMake packages find_package reads,
+// for the build's ABI only
+TEST(BuildMethod, AndroidPrefabPackagesImportEachModule) {
+    TestTempDir dir("android-prefab");
+    const fs::path prefab = dir / "aar" / "prefab";
+    TestTempDir::write(prefab / "prefab.json", R"({"name": "game-activity", "schema_version": 2, "dependencies": []})");
+    TestTempDir::write(prefab / "modules/game-activity_static/include/game-activity/GameActivity.h", "#pragma once\n");
+    TestTempDir::write(prefab / "modules/game-activity_static/libs/android.x86_64/libgame-activity_static.a", "!<arch>\n");
+    TestTempDir::write(prefab / "modules/game-activity_static/libs/android.arm64-v8a/libgame-activity_static.a", "!<arch>\n");
+    TestTempDir::write(prefab / "modules/arm_only/include/a.h", "\n");
+    TestTempDir::write(prefab / "modules/arm_only/libs/android.arm64-v8a/libarm_only.so", "\x7f" "ELF");
+    androidnative::PrefabPackage package;
+    std::string error;
+    ASSERT_TRUE(androidnative::readPrefabPackage(prefab, package, error)) << error;
+    EXPECT_EQ(package.name, "game-activity");
+    std::map<std::string, fs::path> dirs;
+    ASSERT_TRUE(androidnative::writePrefabConfig(package, "x86_64", dir / "out", dirs, error)) << error;
+    ASSERT_EQ(dirs.count("game-activity"), 1u);
+    const std::string config = TestTempDir::read(dirs["game-activity"] / "game-activityConfig.cmake");
+    EXPECT_NE(config.find("add_library(game-activity::game-activity_static STATIC IMPORTED)"), std::string::npos) << config;
+    EXPECT_NE(config.find("android.x86_64/libgame-activity_static.a"), std::string::npos) << config;
+    EXPECT_EQ(config.find("android.arm64-v8a"), std::string::npos) << "another ABI's library: " << config;
+    EXPECT_EQ(config.find("arm_only"), std::string::npos) << "a module without this ABI: " << config;
+    EXPECT_TRUE(fs::is_regular_file(dirs["game-activity"] / "game-activityConfigVersion.cmake"));
+    EXPECT_FALSE(androidnative::readPrefabPackage(dir / "aar", package, error)) << "not a prefab folder";
+
+    // the template's pins, from Google's Maven
+    ASSERT_EQ(androidnative::pinnedAars().size(), 2u);
+    EXPECT_EQ(androidnative::mavenAarUrl(androidnative::pinnedAars()[0].coordinate),
+              "https://dl.google.com/android/maven2/androidx/games/games-activity/3.0.5/games-activity-3.0.5.aar");
+    EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
+                  .find(std::string("\"") + androidnative::pinnedAars()[1].coordinate + "\""), std::string::npos)
+        << "the AAR the template pins";
+}
+
+#ifndef _WIN32
+// R6: the player template repacked with the editor-built libraries, the content at the assets
+// root its library reads, and a release bundle's native debug metadata
+TEST(AndroidPackage, CompiledLibrariesReplaceThePlayers) {
+    FakeAndroid android;
+    ScopedVariable store("FAKE_STORE", "android"), key("FAKE_KEY", "android"), alias("FAKE_ALIAS", "androiddebugkey");
+    // the fake tools' package holds the content at the root
+    std::string zipError;
+    ZipWriter zip;
+    ASSERT_TRUE(zip.open(android.dir / "package.zip", zipError)) << zipError;
+    ASSERT_TRUE(zip.add("AndroidManifest.xml", "x", 1, true, zipError)) << zipError;
+    for (const char* entry : {"assets/project.bin", "game_content/assets/project.bin"}) ASSERT_TRUE(zip.add(entry, "content", 7, false, zipError));
+    ASSERT_TRUE(zip.finish(zipError)) << zipError;
+    TestTempDir::write(android.dir / "built" / "libjasperengine-android.so", "game");
+    TestTempDir::write(android.dir / "built" / "libc++_shared.so", "cxx");
+    android.package.nativeLibraries["x86_64"] = {android.dir / "built" / "libjasperengine-android.so", android.dir / "built" / "libc++_shared.so"};
+    android.package.contentFolder.clear();
+    ASSERT_TRUE(android.build()) << android.error;
+    EXPECT_TRUE(fs::is_regular_file(android.package.workDir / "assets" / "project.bin"));
+    EXPECT_FALSE(fs::exists(android.package.workDir / "assets" / "game"));
+    // the package's libraries: the built ones, not the runtime's
+    ZipReader assembled;
+    ASSERT_TRUE(assembled.open(android.package.workDir / "unaligned.apk", zipError)) << zipError;
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(assembled.read("lib/x86_64/libjasperengine-android.so", bytes, zipError)) << zipError;
+    EXPECT_EQ(std::string(bytes.begin(), bytes.end()), "game");
+    EXPECT_TRUE(assembled.read("lib/x86_64/libc++_shared.so", bytes, zipError)) << zipError;
+
+    android.package.format = AndroidFormat::Aab;
+    android.package.output = android.dir / "out" / "Game.aab";
+    TestTempDir::write(android.dir / "built" / "libjasperengine-android.so.dbg", "debug");
+    const std::string where = androidnative::debugMetadataPath("x86_64", "libjasperengine-android.so");
+    android.package.bundleMetadata[where] = android.dir / "built" / "libjasperengine-android.so.dbg";
+    ASSERT_TRUE(android.build()) << android.error;
+    EXPECT_NE(android.tools().find("--metadata-file=" + where + ":" + (android.dir / "built" / "libjasperengine-android.so.dbg").string()),
+              std::string::npos) << android.tools();
+}
+
+
+// R2, R15, AC5: no Android reason sends the user to Android Studio any more (red before S103: "then
+// Android Studio"); a missing managed tool fails the build with the command that installs it, and
+// an NDK of another version in the environment is not taken (D4)
+TEST(BuildMethod, AndroidNativeCodeBuildsInTheEditor) {
+    TestTempDir dir("build-method-android");
+    TestTempDir::write(dir / "game/plugins/native/cpp/Steam.cpp", "int steam;\n");
+    auto project = projectIn(dir / "game");
+    ScopedVariable toolchainsRoot("JASPER_TOOLCHAINS_DIR", (dir / "toolchains").string());
+    // an SDK with another NDK where the environment points: never used on its own
+    TestTempDir::write(dir / "user-sdk/ndk/27.0.12077973/source.properties", "Pkg.Revision = 27.0.12077973\n");
+    ScopedVariable androidHome("ANDROID_HOME", (dir / "user-sdk").string());
+    for (BuildMethod method : {BuildMethod::Auto, BuildMethod::Compile}) {
+        Exporter exporter;
+        ExportConfig config = configFor(BuildPlatform::Android);
+        config.method = method;
+        config.destinationDir = dir / "out";
+        EXPECT_FALSE(exporter.exportProject(project.get(), config));
+        const std::string error = exporter.getProgress().errorMessage;
+        EXPECT_EQ(error.find("Android Studio"), std::string::npos) << error;
+        EXPECT_EQ(error.find("Export source"), std::string::npos) << error;
+        EXPECT_NE(error.find("jasperengine-editor toolchains install android"), std::string::npos) << error;
+        EXPECT_NE(error.find("NDK"), std::string::npos) << error;
+        EXPECT_EQ(exporter.getResult().androidRoute, AndroidRoute::Repack);
+    }
+}
+
 #endif
 
 }  // namespace build_method_test

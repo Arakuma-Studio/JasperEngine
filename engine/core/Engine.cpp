@@ -123,6 +123,7 @@
 
 #include "sokol_time.h"
 #include "PlatformConfig.h"
+#include "player/GameRunner.h"
 #include "player/RunControl.h"
 #include "render/FrameReadback.h"
 #if defined(__APPLE__)
@@ -3347,6 +3348,8 @@ void Engine::systemShutdown(){
     InputActions::unload();
     // the persistent scene's scripts (their onDestroy ran above) are released, and it goes
     SceneManager::destroyPersistentScene();
+    // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
+    player::endGame();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 

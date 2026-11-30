@@ -76,8 +76,10 @@ bool fetchPinned(const PinnedDownload& download, const std::function<bool()>& ca
         client.setTimeoutSeconds(download.attemptSeconds);
         client.setMaxFileSize(download.maxBytes);
         std::atomic<bool> done{false};
+        const uint64_t had = sizeOf(partial);
         std::thread watcher([&]() {
             while (!done.load()) {
+                if (download.progress) download.progress(had + client.receivedBytes());
                 if (cancelled && cancelled()) {
                     client.cancel();
                     return;

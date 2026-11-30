@@ -147,13 +147,31 @@ namespace {
             return it != mocks.end() && it->second->push(L);
         }
 
-        // require("native_mocks.<plugin>") when the file exists; a table result is the mock
+        // require("native_mocks.<plugin>") when the file exists, else the plugin folder's mock
+        // (NativeBridge::setMockFiles); a table result is the mock
         bool autoLoad(lua_State* L, const std::string& plugin){
-            if (!isModuleName(plugin) || !mockFileExists(plugin)) return false;
+            if (!isModuleName(plugin)) return false;
             const int top = lua_gettop(L);
-            const std::string module = "native_mocks." + plugin;
-            lua_getglobal(L, "require");
-            lua_pushlstring(L, module.data(), module.size());
+            std::string module = "native_mocks." + plugin;
+            if (mockFileExists(plugin)){
+                lua_getglobal(L, "require");
+                lua_pushlstring(L, module.data(), module.size());
+            } else {
+                const std::string file = NativeBridge::mockFile(plugin);
+                if (file.empty()) return false;
+                module = file;
+                Data data;
+                data.open(file.c_str());
+                const std::string chunk = "@" + file;
+                if (data.getMemPtr() == nullptr ||
+                    luaL_loadbuffer(L, reinterpret_cast<const char*>(data.getMemPtr()), data.length(), chunk.c_str()) != LUA_OK){
+                    if (data.getMemPtr() == nullptr) lua_pushstring(L, "cannot read the file");
+                    Log::error("Native: loading the mock %s failed: %s", file.c_str(), LuaBinding::getLuaStackErrorString(L, -1).c_str());
+                    lua_settop(L, top);
+                    return false;
+                }
+                lua_pushlstring(L, module.data(), module.size());
+            }
             if (LuaBinding::pcallWithTraceback(L, 1, 1) != LUA_OK){
                 Log::error("Native: loading the mock %s failed: %s", module.c_str(), LuaBinding::getLuaStackErrorString(L, -1).c_str());
                 lua_settop(L, top);

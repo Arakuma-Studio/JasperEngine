@@ -195,7 +195,9 @@ class NightlyWiringTest(unittest.TestCase):
         players = job(release, "players-linux")
         self.assertIn("name: player-archives-linux-${{ matrix.backend }}", players)
         self.assertIn("name: Players (Linux ${{ matrix.backend }})", players)
-        self.assertIn("path: build/players/archives/*.zip", players)
+        # the player archives; the engine library archives of the same folder (S102 R1) go in an artifact of their own
+        upload = players.split("name: player-archives-linux-${{ matrix.backend }}")[1]
+        self.assertIn("build/players/archives/*.zip", upload)
         # (the caller's job name prefixes the reusable workflow's: "Nightly release / Players (Linux glcore)")
         self.assertIn("\n  release:\n    name: Nightly release\n", self.nightly)
 

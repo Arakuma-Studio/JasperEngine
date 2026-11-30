@@ -833,6 +833,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/ProceduralMaterialCommand.cpp
     ${EDITOR_DIR}/cli/TestCommand.cpp
     ${EDITOR_DIR}/cli/ShippingCommands.cpp
+    ${EDITOR_DIR}/cli/ToolchainsCommand.cpp
     ${EDITOR_DIR}/cli/TitleArtCli.cpp
     ${EDITOR_DIR}/cook/RuntimeFieldsEmitter.cpp
     ${EDITOR_DIR}/cook/GameConfig.cpp
@@ -860,7 +861,12 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/toolchains/Toolchains.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
+    ${EDITOR_DIR}/toolchains/ToolchainInstallTask.cpp
     ${EDITOR_DIR}/platform/AndroidPackager.cpp
+    ${EDITOR_DIR}/platform/AndroidSdkTemplate.cpp
     ${EDITOR_DIR}/platform/AndroidIcons.cpp
     ${EDITOR_DIR}/platform/WindowsResources.cpp
     ${EDITOR_DIR}/platform/MacBundle.cpp
@@ -964,9 +970,14 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/HierarchyVisibilityGutter.cpp
     ${EDITOR_DIR}/Exporter.cpp
     ${EDITOR_DIR}/ExporterPrebuilt.cpp
+    ${EDITOR_DIR}/ExporterEngineLibrary.cpp
     ${EDITOR_DIR}/ShippingTypes.cpp
+    ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
+    ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/export/EngineLibrary.cpp
     ${EDITOR_DIR}/export/ExportFiles.cpp
+    ${EDITOR_DIR}/export/ExporterAndroid.cpp
     ${EDITOR_DIR}/export/SizeBudget.cpp
     ${EDITOR_DIR}/util/BuildDiagnostics.cpp
 
@@ -1089,6 +1100,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeExportAndroid.cpp
     ${EDITOR_DIR}/util/CMakeText.cpp
     ${EDITOR_DIR}/util/VersionControlFiles.cpp
+    ${EDITOR_DIR}/util/NativePluginMerge.cpp
     ${EDITOR_DIR}/util/NativePlugins.cpp
     ${EDITOR_DIR}/util/ApplePrivacy.cpp
     ${EDITOR_DIR}/util/NativeNeeds.cpp
@@ -1633,6 +1645,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp
     ${EDITOR_DIR}/command/type/RenameFileCmd.cpp
     ${EDITOR_DIR}/command/type/CreateDirCmd.cpp

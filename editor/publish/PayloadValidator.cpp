@@ -178,6 +178,10 @@ namespace {
         std::string assets = bundle ? "base/assets/game/" : "assets/game/";
         if (bundle && names.count(std::string(platform::kAndroidContentPack) + "/manifest/AndroidManifest.xml"))
             assets = std::string(platform::kAndroidContentPack) + "/assets/game/";
+        // an Android Compile build's library reads the assets root, as a Gradle-built game does
+        // (docs/specs/S103-android-compile-in-editor.md R6)
+        const std::string assetsRoot = assets.substr(0, assets.size() - std::string("game/").size());
+        if (!names.count(assets + "content-manifest.json") && names.count(assetsRoot + "content-manifest.json")) assets = assetsRoot;
         size_t storedLibraries = 0, compressedLibraries = 0;
         for (const ZipEntryInfo& entry : zip.entries()) {
             if (entry.name.rfind(libs, 0) != 0 || fs::path(entry.name).extension() != ".so") continue;

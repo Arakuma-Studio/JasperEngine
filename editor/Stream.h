@@ -472,6 +472,9 @@ namespace jasperengine::editor {
         // The workspace supplies the per-user half of the project (tabs, cameras,
         // viewport toggles); project.yaml no longer carries it. See Workspace.h.
         static void decodeProject(Project* project, const YAML::Node& node, const Workspace& workspace);
+        // An Info.plist value as project.yaml and plugin.yaml write it (ios.plist_entries): a list
+        // of strings, {string: text}, a quoted string, or true/false, an integer, a real or text
+        static bool decodeNativePlistValue(const YAML::Node& node, NativePlistValue& out);
         // android.orientation of an older project.yaml as the shared Player orientation (false: none)
         static bool migrateAndroidOrientation(const std::string& value, PresentationSettings& presentation);
 

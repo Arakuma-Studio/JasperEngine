@@ -361,5 +361,38 @@ class Repository(unittest.TestCase):
             self.assertNotIn("core/tilemap/TileCells.cpp", contracted)
 
 
+class PrebuiltMode(unittest.TestCase):
+    """S102 R9: the export's "engine from the xcframework" mode of the iOS app stays linkable"""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(xs.PROJECT, encoding="utf-8") as f:
+            cls.text = f.read()
+        cls.project_dir = os.path.dirname(os.path.dirname(xs.PROJECT))
+        ios = dict(xs.TARGETS)["jasperengine-ios"]
+        cls.ios_sources, _ = xs.apple_sources(xs.ENGINE, dict(xs.APPLE, **xs.MODULES, **ios), xs.ENGINE_LIBRARIES)
+
+    def errors(self, text=None, ios_sources=None):
+        return xs.prebuilt_mode_errors(xs.parse_pbxproj(text or self.text), self.project_dir, xs.ENGINE,
+                                       self.ios_sources if ios_sources is None else ios_sources)
+
+    def test_the_repository_template_holds(self):
+        self.assertEqual(self.errors(), [])
+        self.assertIn("core/pool/ShaderPool.cpp", xs.per_game_units(xs.ENGINE))
+
+    def test_an_app_source_cmake_puts_in_the_library_would_link_twice(self):
+        errors = self.errors(ios_sources=self.ios_sources + ["platform/apple/ios/main.m"])
+        self.assertTrue(any("platform/apple/ios/main.m" in e and "twice" in e for e in errors), errors)
+
+    def test_a_per_game_unit_cmake_does_not_compile(self):
+        errors = self.errors(ios_sources=[s for s in self.ios_sources if s != "core/pool/ShaderPool.cpp"])
+        self.assertTrue(any(e.startswith("core/pool/ShaderPool.cpp: a per-game unit") for e in errors), errors)
+
+    def test_the_app_without_the_engine_link_cannot_swap_it(self):
+        line = next(l for l in self.text.splitlines(True) if "libjasperengine-ios.a in Frameworks */," in l)
+        errors = self.errors(text=self.text.replace(line, "", 1))
+        self.assertTrue(any("links libjasperengine-ios.a 0 times" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()
