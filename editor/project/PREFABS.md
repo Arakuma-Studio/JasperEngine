@@ -1466,8 +1466,9 @@ placement:
   (`objectplacement::placementOf` follows `getPrefabFileBase`); `ownPlacementOf` reads the
   prefab's own. Giving a variant a block of its own (the Objects tab's first edit of it) stops
   following the base's.
-- **Reading.** `placementOf(project, path)`: a loaded asset answers from memory, any other prefab
-  from its file, parsed again only when the file's time or size changes. `placeablePrefabs`
+- **Reading.** `placementOf(project, path)` reads the files (the prefab's, then its bases'), parsed
+  again only when a file's time or size changes: `setPlacement` writes the file at once, and a block
+  written there by hand (an agent's `write_file`) counts before the asset reloads. `placeablePrefabs`
   lists the project's prefabs that have one (their own or a base's).
 - **Writing.** `setPlacement(project, path, block | none, stepName, error)`: one
   `PrefabPlacementCmd` on the project history, which sets `Prefab::placement` and writes the file

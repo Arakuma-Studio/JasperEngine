@@ -46,8 +46,8 @@ namespace jasperengine::editor::objectplacement {
     // ---- the placement block (R49)
 
     // the block a prefab is placed with: its own, else the nearest base's along its variant chain;
-    // none when no prefab of the chain has one. Loaded prefabs answer from memory, others from their
-    // file (read again when its time or size changes)
+    // none when no prefab of the chain has one. Read from the prefab files (again when a file's time
+    // or size changes), so a block written there by hand counts at once
     std::optional<PrefabPlacement> placementOf(Project* project, const std::filesystem::path& prefab);
     // the prefab's own block, its bases not looked at
     std::optional<PrefabPlacement> ownPlacementOf(Project* project, const std::filesystem::path& prefab);

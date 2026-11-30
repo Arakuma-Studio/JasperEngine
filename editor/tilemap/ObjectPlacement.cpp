@@ -194,12 +194,9 @@ using namespace placementdetail;
 
 std::optional<PrefabPlacement> ownPlacementOf(Project* project, const fs::path& prefab) {
     if (!project || prefab.empty()) return std::nullopt;
-    const fs::path relative = relativeOf(project, prefab);
-    // a loaded asset knows (a block set since it loaded is in memory and its file alike)
-    if (const Prefab* asset = project->getPrefab(relative); asset && asset->registry) {
-        return asset->placement ? std::optional<PrefabPlacement>(*asset->placement) : std::nullopt;
-    }
-    return fileBlock(project->getProjectPath() / relative);
+    // the file is the truth: setPlacement writes it at once (memory and file alike), and a block an
+    // agent or another tool writes there is seen before the asset reloads
+    return fileBlock(project->getProjectPath() / relativeOf(project, prefab));
 }
 
 std::optional<PrefabPlacement> placementOf(Project* project, const fs::path& prefab) {
