@@ -45,6 +45,7 @@
 #include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
 #include "util/Prefab.h"
+#include "util/ProjectUtils.h"
 #include "util/PrefabPlacement.h"
 
 #include <gtest/gtest.h>
@@ -617,6 +618,16 @@ TEST_F(LevelImportApplyTest, GeneratedScriptsEnumsAndPlacementMatchTheGolden) {
     EXPECT_EQ(readText(root / "lua" / "enums" / "ItemType.lua"), itemType);
     EXPECT_TRUE(fs::exists(root / "lua" / "enums" / "Mood.lua"));
 
+    // each generated script reads back with every property it declares (R43 to R45: the attributes valid)
+    for (const auto& [file, count] : std::vector<std::pair<const char*, size_t>>{{"Player.lua", 19u}, {"Door.lua", 3u}, {"ldtk_levelsLevel.lua", 4u}}) {
+        ScriptEntry entry;
+        entry.type = ScriptType::LUA;
+        entry.className = fs::path(file).stem().string();
+        const ProjectUtils::LuaPropertiesResult read = ProjectUtils::readLuaScriptProperties(entry, readText(root / "lua" / file), file);
+        EXPECT_EQ(read.status, ProjectUtils::LuaPropertiesResult::Ok) << file << ": " << read.message;
+        EXPECT_EQ(entry.properties.size(), count) << file << ": " << read.message;
+    }
+
     // the prefab: its root runs the script; its placement block from the definition
     const ScriptComponent* scripts = nullptr;
     if (Prefab* asset = project->loadPrefabAsset("assets/maps/Player.prefab")) scripts = asset->registry->findComponent<ScriptComponent>(asset->root);
@@ -642,7 +653,9 @@ TEST_F(LevelImportApplyTest, GeneratedScriptsEnumsAndPlacementMatchTheGolden) {
     ASSERT_TRUE(again.ok);
     EXPECT_EQ(fs::last_write_time(root / "lua" / "enums" / "ItemType.lua"), written);
     for (const MapImportReport::File& f : again.report.files) {
-        if (f.kind == "enum" || f.kind == "script") EXPECT_EQ(f.action, "keep") << f.path;
+        if (f.kind == "enum" || f.kind == "script") {
+            EXPECT_EQ(f.action, "keep") << f.path;
+        }
     }
     Json map = Json::parse(readText(maps / "ldtk_levels.ldtk"));
     map["defs"]["enums"][0]["values"].push_back({{"id", "Bow"}, {"tileRect", nullptr}, {"color", 255}});
@@ -686,7 +699,9 @@ TEST_F(LevelImportApplyTest, PrefabMappingFollowsItsThreeSteps) {
     EXPECT_NE(std::find(meta.fields.at("Player").begin(), meta.fields.at("Player").end(), "life"), meta.fields.at("Player").end());
     const MapImportResult second = importMap("ldtk_levels.ldtk");
     for (const PrefabChoice& c : second.report.prefabs) {
-        if (c.identifier == "Player") EXPECT_EQ(c.from, "meta");
+        if (c.identifier == "Player") {
+            EXPECT_EQ(c.from, "meta");
+        }
     }
 
     // the third step: no map, no prefab of that name: generated, with the project's Player.lua
