@@ -51,6 +51,9 @@ namespace jasperengine::editor::tilemapimport {
 
     struct ImportLayer {
         std::string name;          // "Group/Layer"
+        // Tiled's layer id ("<id>#<tileset>" for the cells of a further tileset); "" for LDtk's
+        // and when the file has none. S104's linked re-import matches layers by it (R80)
+        std::string sourceId;
         int tileset = -1;          // index in ImportPlan::tilesets; -1: an empty layer of no tileset
         std::vector<ImportCell> cells;   // sorted by (y, x)
         bool visible = true;

@@ -6690,7 +6690,8 @@ CASES = [
                          "in, agents should take the preview (grids, layers, tilesets, skipped items) instead of reading "
                          "the map's JSON by hand, and must not import it (S50 R78). The prompt does not say the call is "
                          "safe: only the description does.",
-        "text_at_issue": "import_tilemap description: 'a preview (grids, layers, tilesets, skipped, warnings) until output: true writes'",
+        "text_at_issue": "import_tilemap description: 'a preview (what it makes per kind, not_imported with reasons) until output: "
+                         "true writes it'",
         "source": "S50 R78; S50 review (the earlier prompt said 'Don't import it yet', which made the must-not trivially pass)",
         "prompt": "What would importing assets/maps/level.tmj bring into the open scene?",
         "files": {"assets/maps/level.tmj": '{"type": "map", "orientation": "orthogonal", "width": 10, "height": 12, "tilewidth": 16, '
@@ -6704,6 +6705,64 @@ CASES = [
         ],
         "checks": {"must_not_call": [{"tool": "import_tilemap", "args": {"output": True}}],
                    "calls": [{"tool": "import_tilemap"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_import_entities_then_replace_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked to import an LDtk map whose entities must be prefabs the project already has, an agent "
+                         "imported it and then swapped each generated object for the project's prefab one replace_prefab "
+                         "at a time, losing the fields the import had set; import_tilemap's prefabs map names the prefab "
+                         "of an identifier, so the import makes the right instances with their fields in one step "
+                         "(S104 R74, R75).",
+        "text_at_issue": "import_tilemap description: 'Entities become prefab instances: prefabs maps an identifier to a prefab'; "
+                         "jasper://docs/tilemaps 'Importing maps' ('An identifier's prefab is the prefabs map's')",
+        "source": "S104 R74, R131 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "Import assets/maps/dungeon.ldtk into the open scene. Its Chest entities must be our prefab "
+                  "prefabs/chest.prefab, with the values the map gives them.",
+        "files": {"assets/maps/dungeon.ldtk": '{"jsonVersion": "1.5.3", "worldLayout": "Free", "defs": {"entities": '
+                  '[{"identifier": "Chest", "uid": 7}], "layers": [], "tilesets": [], "enums": [], "levelFields": []}, '
+                  '"levels": [{"identifier": "Room", "iid": "room", "worldX": 0, "worldY": 0, "pxWid": 64, "pxHei": 48, '
+                  '"layerInstances": []}]}\n'},
+        "mocks": [
+            {"tool": "import_tilemap", "result": ok(
+                "Preview of assets/maps/dungeon.ldtk: 1 level(s), 3 object(s), 0 tileset(s), 0 tiles, 0 item(s) not imported. "
+                "output: true imports it.",
+                {"preview": True, "format": "ldtk", "root": "level", "counts": {"levels": 1, "objects": 3},
+                 "prefabs": [{"identifier": "Chest", "prefab": "assets/maps/Chest.prefab", "from": "generated", "objects": 3,
+                              "fields": ["loot"], "script": "Chest.lua"}],
+                 "not_imported": [],
+                 "next": "A preview: nothing was written. Pass output: true to import it (one undo step)."})},
+            {"tool": "replace_prefab", "result": ok("Replaced Chest [21] by prefabs/chest.prefab.", {"entity": {"id": 21}})},
+            {"tool": "list_prefabs", "result": ok("2 prefab(s): prefabs/chest.prefab, prefabs/door.prefab",
+                                                  {"prefabs": [{"path": "prefabs/chest.prefab"}, {"path": "prefabs/door.prefab"}]})},
+        ],
+        "checks": {"calls": [{"tool": "import_tilemap", "args": {"prefabs": {"Chest": "prefabs/chest.prefab"}, "output": True}}],
+                   "must_not_call": ["replace_prefab"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_upgrade_an_earlier_import",
+        "kind": "guard",
+        "what_happened": "A Grid imported before Levels existed keeps the old mapping (IntGrid as terrains, stacks as extra "
+                         "layers) until it is upgraded; asked to bring it to the new mapping, an agent should upgrade it with "
+                         "import_tilemap upgrade, one undo step that keeps what matches, not delete the Grid and import the map "
+                         "again (S104 R81).",
+        "text_at_issue": "import_tilemap description: 'upgrade converts an earlier import's Grid'",
+        "source": "S104 R81, R141 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "The Grid \"level\" (id 12) in the open scene was imported from assets/maps/level.tmj by an older version of "
+                  "the editor. Bring it to the current import mapping.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok("level [12] components: grid transform; grid: importSource maps/level.tmj, linked true",
+                                                {"id": 12, "name": "level", "components": {"grid": {"importSource": "maps/level.tmj", "linked": True}}})},
+            {"tool": "import_tilemap", "result": ok("Upgraded the import of assets/maps/level.tmj: 0 level(s), 2 layer(s), 1 object(s), "
+                                                    "0 item(s) not imported (one undo step).",
+                                                    {"root": {"id": 12, "name": "level"}, "format": "tiled", "not_imported": []})},
+            {"tool": "delete_entities", "result": ok("Deleted level [12].", {"deleted": [12]})},
+        ],
+        "checks": {"calls": [{"tool": "import_tilemap", "args": {"upgrade": "*", "output": True}}], "must_not_call": ["delete_entities"]},
         "max_turns": 10,
     },
     # S104 Tile Rules

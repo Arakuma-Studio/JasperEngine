@@ -23,7 +23,9 @@
 #include "tilemap/TerrainTemplates.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "tilemap/import/TilemapImportApply.h"
+#include "util/Util.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
 
@@ -854,36 +856,103 @@ Problem importProblem(const ti::ImportProblem& p) {
     return out;
 }
 
-Json reportJson(const ti::ImportReport& report) {
+// R82: what an import makes per kind, and every source item it does not import with the reason
+Json mapReportJson(const ti::MapImportReport& report) {
+    Json worlds = Json::array();
+    for (const ti::MapImportReport::World& world : report.worlds) worlds.push_back({{"name", world.name}, {"layout", world.layout}, {"levels", world.levels}});
+    Json levels = Json::array();
+    int layerCount = 0;
+    for (const ti::MapImportReport::Level& level : report.levels) {
+        Json layers = Json::array();
+        for (const auto& [name, kind] : level.layers) layers.push_back({{"name", name}, {"kind", kind}});
+        layerCount += static_cast<int>(level.layers.size());
+        Json item = {{"name", level.name}, {"rect", {McpValues::number(static_cast<float>(level.x)), McpValues::number(static_cast<float>(level.y)),
+                                                      McpValues::number(static_cast<float>(level.width)), McpValues::number(static_cast<float>(level.height))}},
+                     {"depth", level.depth}, {"layers", layers}, {"objects", level.objects}};
+        if (!level.world.empty()) item["world"] = level.world;
+        levels.push_back(std::move(item));
+    }
     Json grids = Json::array();
-    for (const ti::ImportReport::Grid& grid : report.grids) grids.push_back({{"name", grid.name}, {"layers", grid.layers}});
+    for (const ti::ImportReport::Grid& grid : report.grids) {
+        grids.push_back({{"name", grid.name}, {"layers", grid.layers}});
+        layerCount += static_cast<int>(grid.layers.size());
+    }
     Json tilesets = Json::array();
     for (const ti::ImportReport::Tileset& tileset : report.tilesets) tilesets.push_back({{"name", tileset.name}, {"file", tileset.file}});
-    Json skipped = Json::array();
-    for (const ti::ImportSkipped& item : report.skipped) skipped.push_back({{"kind", item.kind}, {"name", item.name}, {"count", item.count}});
-    const ti::ImportCounts& c = report.counts;
-    return {{"grids", grids},
-            {"tilesets", tilesets},
-            {"skipped", skipped},
-            {"warnings", report.warnings},
-            {"counts", {{"grids", c.grids}, {"layers", c.layers}, {"tilesets", c.tilesets}, {"images", c.images}, {"tiles", c.tiles}, {"terrain_cells", c.terrainCells},
-                         {"skipped", c.skipped}, {"warnings", c.warnings}}}};
+    Json rules = Json::array();
+    for (const ti::MapImportReport::RuleAsset& rule : report.ruleAssets) {
+        Json item = {{"name", rule.name}, {"file", rule.file}, {"values", rule.values}, {"rule_layers", rule.ruleLayers}};
+        if (!rule.inexactLayers.empty()) item["inexact_layers"] = rule.inexactLayers;
+        if (!rule.notes.empty()) item["notes"] = rule.notes;
+        rules.push_back(std::move(item));
+    }
+    Json prefabs = Json::array();
+    for (const ti::PrefabChoice& choice : report.prefabs) {
+        Json item = {{"identifier", choice.identifier}, {"prefab", choice.prefab}, {"from", choice.from}, {"objects", choice.objects}, {"fields", choice.fields}};
+        if (!choice.script.empty()) item["script"] = choice.script;
+        prefabs.push_back(std::move(item));
+    }
+    Json files = Json::array();
+    for (const ti::MapImportReport::File& file : report.files) files.push_back({{"kind", file.kind}, {"path", file.path}, {"action", file.action}});
+    Json notImported = Json::array();
+    for (const ti::ImportNote& note : report.notImported) notImported.push_back({{"kind", note.kind}, {"name", note.name}, {"reason", note.reason}, {"count", note.count}});
+    Json out = {{"format", report.format}, {"root", report.root}, {"tilesets", tilesets}, {"tile_rules", rules}, {"prefabs", prefabs}, {"files", files},
+                {"not_imported", notImported}, {"warnings", report.warnings},
+                {"counts", {{"worlds", report.worlds.size()}, {"levels", report.levels.size()}, {"grids", report.grids.size()}, {"layers", layerCount},
+                            {"tilesets", report.tilesets.size()}, {"tile_rules", report.ruleAssets.size()}, {"tiles", report.tiles}, {"values", report.values},
+                            {"baked_tiles", report.bakedTiles}, {"objects", report.objects}, {"not_imported", report.notImported.size()},
+                            {"warnings", report.warnings.size()}}}};
+    if (!report.worlds.empty()) out["worlds"] = worlds;
+    if (!report.levels.empty()) out["levels"] = levels;
+    if (!report.grids.empty()) out["grids"] = grids;
+    return out;
 }
 
-// runs the apply step and writes its result; runs on the main thread
-Json importApplyResult(const ti::ImportResult& result, SceneProject* sceneProject) {
-    Json grids = Json::array();
-    for (Entity grid : result.grids) grids.push_back(McpRefs::entityJson(sceneProject, grid));
-    Json layers = Json::array();
-    for (Entity layer : result.layers) layers.push_back(McpRefs::entityJson(sceneProject, layer));
-    Json out = {{"grids", grids}, {"layers", layers}, {"tileset_files", result.tilesetFiles}, {"warnings", result.warnings}};
-    if (!result.prefab.empty()) out["prefab"] = result.prefab;
-    if (!result.imageNotes.empty()) {
-        std::string next;
-        for (const std::string& note : result.imageNotes) next += (next.empty() ? "" : " ") + note;
-        out["next"] = next;
+// the import's result, read on the main thread
+Json mapImportResultJson(Project* project, const ti::MapImportResult& result, SceneProject* sceneProject) {
+    const auto entities = [&](const std::vector<Entity>& list) {
+        Json out = Json::array();
+        for (Entity entity : list) {
+            if (sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)) out.push_back(McpRefs::entityJson(sceneProject, entity));
+        }
+        return out;
+    };
+    Json out = mapReportJson(result.report);
+    out["levels"] = entities(result.levels);
+    out["layers"] = entities(result.layers);
+    out["objects"] = entities(result.objects);
+    out["removed"] = result.removed.size();
+    out["files"] = result.files;
+    Json tilesetFiles = Json::array();
+    for (const std::string& file : result.files) {
+        if (Util::isTilesetFile(file)) tilesetFiles.push_back(project->normalizeToAssetsRelative(project->getProjectPath() / file).generic_string());
     }
+    out["tileset_files"] = tilesetFiles;
+    // S50's field: the Grid a Tiled map makes
+    out["grids"] = result.report.format == "ldtk" ? Json::array() : entities({result.root});
+    if (result.root != NULL_ENTITY && sceneProject) out["root"] = McpRefs::entityJson(sceneProject, result.root);
+    if (!result.prefab.empty()) out["prefab"] = result.prefab;
+    if (!result.levelPrefabs.empty()) out["level_prefabs"] = result.levelPrefabs;
+    if (!result.report.notImported.empty()) out["next"] = "not_imported lists what the map holds and the import left out, with each reason.";
     return out;
+}
+
+// prefabs: {identifier: path}
+bool prefabMapIn(const Json& args, std::map<std::string, std::string>& out, Problem& error) {
+    if (!argIn(args, "prefabs")) return true;
+    const Json& map = args["prefabs"];
+    if (!map.is_object()) {
+        error = tilesetProblem("invalid_value", "prefabs", "prefabs is an object {identifier: prefab path}", "pass {\"Door\": \"prefabs/door.prefab\"}");
+        return false;
+    }
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        if (!it.value().is_string()) {
+            error = tilesetProblem("invalid_value", "prefabs." + it.key(), "the prefab of " + it.key() + " is not a path", "give a project-relative .prefab path");
+            return false;
+        }
+        out[it.key()] = it.value().get<std::string>();
+    }
+    return true;
 }
 
 void importTilemapTool(const CallPtr& call) {
@@ -908,54 +977,97 @@ void importTilemapTool(const CallPtr& call) {
 
     std::string refError;
     SceneProject* sceneProject = McpRefs::resolveScene(project, args.contains("scene") ? args["scene"] : Json(), refError);
-    const bool toPrefab = argIn(args, "prefab");
-    if (!sceneProject && !toPrefab) {
-        failProblems(call, "Which scene?", {tilesetProblem("invalid_value", "scene", refError.empty() ? "no scene is open" : refError, "open a scene first, or pass prefab")});
+    if (!sceneProject) {
+        failProblems(call, "Which scene?", {tilesetProblem("invalid_value", "scene", refError.empty() ? "no scene is open" : refError, "open a scene first")});
         return;
     }
-    ti::ImportTarget target;
-    target.project = project;
-    target.sceneId = sceneProject ? sceneProject->id : 0;
-    target.mapFile = absolute;
-    target.linked = boolIn(args, "linked");
+    ti::MapImportOptions options;
+    options.project = project;
+    options.sceneId = sceneProject->id;
+    options.mapFile = absolute;
+    options.linked = boolIn(args, "linked");
+    const std::string levels = argIn(args, "levels") && args["levels"].is_string() ? args["levels"].get<std::string>() : std::string("scene");
+    const std::string autoLayers = argIn(args, "auto_layers") && args["auto_layers"].is_string() ? args["auto_layers"].get<std::string>() : std::string("baked");
+    if (levels != "scene" && levels != "prefabs") {
+        failProblems(call, "Nothing was imported:", {tilesetProblem("invalid_value", "levels", "levels is \"scene\" or \"prefabs\"", "pass levels: \"scene\" (the default) or \"prefabs\"")});
+        return;
+    }
+    if (autoLayers != "baked" && autoLayers != "rules") {
+        failProblems(call, "Nothing was imported:", {tilesetProblem("invalid_value", "auto_layers", "auto_layers is \"baked\" or \"rules\"", "pass auto_layers: \"baked\" (the default) or \"rules\"")});
+        return;
+    }
+    options.levels = levels == "prefabs" ? ti::LevelsAs::Prefabs : ti::LevelsAs::Scene;
+    options.autoLayers = autoLayers == "rules" ? MapAutoLayers::Rules : MapAutoLayers::Baked;
+    if (options.linked && options.levels == ti::LevelsAs::Prefabs) {
+        failProblems(call, "Nothing was imported:", {tilesetProblem("invalid_value", "levels", "levels: \"prefabs\" cannot be linked: a linked import rewrites its Levels in the scene",
+                                                                      "pass linked: false to write the Levels as prefabs, or drop levels to keep them linked")});
+        return;
+    }
+    Problem error;
+    if (!prefabMapIn(args, options.prefabs, error)) {
+        failProblems(call, "Nothing was imported:", {error});
+        return;
+    }
     if (argIn(args, "parent")) {
-        if (!sceneProject) {
-            failProblems(call, "Which scene?", {tilesetProblem("invalid_value", "parent", "parent needs a scene", "pass scene")});
-            return;
-        }
-        target.parent = McpRefs::resolveEntity(sceneProject, args["parent"], refError);
-        if (target.parent == NULL_ENTITY) {
+        options.parent = McpRefs::resolveEntity(sceneProject, args["parent"], refError);
+        if (options.parent == NULL_ENTITY) {
             failProblems(call, "Which parent?", {tilesetProblem("invalid_value", "parent", refError, "give an existing GameObject")});
             return;
         }
     }
-    if (argIn(args, "tilesets_dir") && !McpRefs::resolveProjectWritePath(project, args["tilesets_dir"].get<std::string>(), target.tilesetsDir, pathError)) {
+    if (argIn(args, "tilesets_dir") && !McpRefs::resolveProjectWritePath(project, args["tilesets_dir"].get<std::string>(), options.tilesetsDir, pathError)) {
         failProblems(call, "Where do the tilesets go?", {tilesetProblem("invalid_value", "tilesets_dir", pathError, "give a project-relative folder")});
         return;
     }
-    if (toPrefab && !McpRefs::resolveProjectWritePath(project, args["prefab"].get<std::string>(), target.prefab, pathError)) {
-        failProblems(call, "Where does the prefab go?", {tilesetProblem("invalid_value", "prefab", pathError, "give a project-relative .prefab path")});
-        return;
+    if (argIn(args, "prefab")) {
+        fs::path prefab;
+        if (!McpRefs::resolveProjectWritePath(project, args["prefab"].get<std::string>(), prefab, pathError)) {
+            failProblems(call, "Where does the prefab go?", {tilesetProblem("invalid_value", "prefab", pathError, "give a project-relative .prefab path")});
+            return;
+        }
+        std::error_code ec;
+        if (fs::exists(prefab, ec)) {
+            failProblems(call, "Nothing was imported:", {tilesetProblem("invalid_value", "prefab", "a file already exists at " + args["prefab"].get<std::string>(), "pick another prefab path")});
+            return;
+        }
+        options.prefab = project->normalizeToProjectRelative(prefab);
     }
     if (argIn(args, "level")) {
-        target.grid = args["level"].get<std::string>();
-        const bool found = std::any_of(plan->grids.begin(), plan->grids.end(), [&](const ti::ImportGrid& grid) { return grid.name == target.grid; });
+        options.level = args["level"].get<std::string>();
+        const bool found = std::any_of(plan->levels.begin(), plan->levels.end(), [&](const ti::ImportLevel& level) { return level.name == options.level; });
         if (!found) {
             std::string names;
-            for (const ti::ImportGrid& grid : plan->grids) names += (names.empty() ? "" : ", ") + grid.name;
-            failProblems(call, "Which level?", {tilesetProblem("parse", "level", "the map has no level \"" + target.grid + "\"", "use one of: " + names)});
+            for (const ti::ImportLevel& level : plan->levels) names += (names.empty() ? "" : ", ") + level.name;
+            failProblems(call, "Which level?", {tilesetProblem("invalid_value", "level", "the map has no level \"" + options.level + "\"", names.empty() ? "drop level: the map has no levels" : "use one of: " + names)});
+            return;
+        }
+    }
+    // R81: an earlier import's Grid, converted to this mapping
+    Entity upgrade = NULL_ENTITY;
+    if (argIn(args, "upgrade")) {
+        upgrade = McpRefs::resolveEntity(sceneProject, args["upgrade"], refError);
+        if (upgrade == NULL_ENTITY || !ti::isEarlierImport(sceneProject->scene, upgrade)) {
+            failProblems(call, "Nothing was upgraded:", {tilesetProblem("invalid_value", "upgrade", upgrade == NULL_ENTITY ? refError : "the GameObject is no Grid of an earlier (S50) import",
+                                                                          "name a Grid that has an Import Source and no Map Import above it")});
             return;
         }
     }
 
-    const ti::ImportReport report = ti::previewReport(*plan, target);
+    ti::ImportProblem planProblem;
+    const ti::MapImportReport report = ti::previewMapImport(*plan, options, &planProblem);
+    if (!planProblem.kind.empty()) {
+        failProblems(call, "Nothing was imported:", {importProblem(planProblem)});
+        return;
+    }
     if (!boolIn(args, "output")) {
-        Json data = reportJson(report);
+        Json data = mapReportJson(report);
         data["preview"] = true;
-        data["next"] = "A preview: nothing was written. Pass output: true to import it (one undo step).";
-        const ti::ImportCounts& c = report.counts;
-        call->ok("Preview of " + fileArg + ": " + std::to_string(c.grids) + " grid(s), " + std::to_string(c.layers) + " layer(s), " + std::to_string(c.tilesets) +
-                     " tileset(s), " + std::to_string(c.tiles) + " tiles. output: true imports it.", data);
+        data["next"] = upgrade != NULL_ENTITY ? "A preview: nothing was written. Pass output: true to upgrade the Grid (one undo step)."
+                                             : "A preview: nothing was written. Pass output: true to import it (one undo step).";
+        const std::string made = report.format == "ldtk" ? std::to_string(report.levels.size()) + " level(s), " + std::to_string(report.objects) + " object(s), "
+                                                         : std::to_string(report.grids.size()) + " grid(s), " + std::to_string(report.objects) + " object(s), ";
+        call->ok("Preview of " + fileArg + ": " + made + std::to_string(report.tilesets.size()) + " tileset(s), " + std::to_string(report.tiles) + " tiles, " +
+                     std::to_string(report.notImported.size()) + " item(s) not imported. output: true imports it.", data);
         return;
     }
     if (call->ctx().isPlaying()) {
@@ -963,23 +1075,26 @@ void importTilemapTool(const CallPtr& call) {
         return;
     }
 
-    const auto finish = [plan, target, sceneProject, fileArg](std::string& text, Json& data, Problem& error) {
-        const ti::ImportResult result = ti::apply(*plan, target);
+    const uint32_t sceneId = sceneProject->id;
+    const auto finish = [plan, options, upgrade, sceneId, project, fileArg](std::string& text, Json& data, Problem& failure) {
+        const ti::MapImportResult result = upgrade != NULL_ENTITY ? ti::upgradeImport(project, sceneId, upgrade) : ti::applyMapImport(*plan, options);
         if (!result.ok) {
-            error = importProblem(result.problem);
+            failure = importProblem(result.problem);
             return false;
         }
-        data = importApplyResult(result, target.prefab.empty() ? sceneProject : nullptr);
-        text = "Imported " + fileArg + ": " + std::to_string(result.grids.size()) + " grid(s), " + std::to_string(result.layers.size()) + " layer(s) (one undo step).";
+        data = mapImportResultJson(project, result, project->getScene(sceneId));
+        text = std::string(upgrade != NULL_ENTITY ? "Upgraded the import of " : "Imported ") + fileArg + ": " + std::to_string(result.levels.size()) + " level(s), " +
+               std::to_string(result.layers.size()) + " layer(s), " + std::to_string(result.objects.size()) + " object(s), " +
+               std::to_string(result.report.notImported.size()) + " item(s) not imported (one undo step).";
         return true;
     };
 
-    if (report.counts.tiles <= kImportJobCells) {
+    if (report.tiles + report.values + report.bakedTiles <= kImportJobCells) {
         std::string text;
         Json data;
-        Problem error;
-        if (!finish(text, data, error)) {
-            failProblems(call, "Nothing was imported:", {error});
+        Problem failure;
+        if (!finish(text, data, failure)) {
+            failProblems(call, "Nothing was imported:", {failure});
             return;
         }
         call->ok(text, data);
@@ -995,9 +1110,9 @@ void importTilemapTool(const CallPtr& call) {
         std::optional<UndoOriginScope> attribution;
         if (origin) attribution.emplace(*origin);
         Json data;
-        Problem error;
-        if (finish(*state, data, error)) job->succeed(*state, data);
-        else job->fail(problemsLines("Nothing was imported:", {error}), Json{{"errors", problemsJsonOf({error})}});
+        Problem failure;
+        if (finish(*state, data, failure)) job->succeed(*state, data);
+        else job->fail(problemsLines("Nothing was imported:", {failure}), Json{{"errors", problemsJsonOf({failure})}});
     });
     call->detach();
     replyWhenJobDone(call, job, true, kImportJobWaitSeconds, [state](const McpJob& finished) {
@@ -1051,9 +1166,9 @@ void registerTilesetTools(McpRegistry& registry) {
         tool.name = "import_tilemap";
         tool.title = "Import Tilemap";
         tool.description =
-            "Imports a Tiled (.tmj, .tmx) or LDtk (.ldtk) map: a preview (grids, layers, tilesets, skipped, warnings) until "
-            "output: true writes the .tileset files and GameObjects (or prefab) in one undo step. linked re-imports "
-            "on file change. Mappings: jasper://docs/tilemaps.";
+            "Imports a Tiled (.tmj, .tmx) or LDtk (.ldtk) map: a preview (what it makes per kind, not_imported with reasons) until "
+            "output: true writes it in one undo step. Entities become prefab instances: prefabs maps an identifier to a prefab. "
+            "linked re-imports on file change; upgrade converts an earlier import's Grid. Mappings: jasper://docs/tilemaps.";
         tool.inputSchema = object({
             {"file", string("Project-relative map.")},
             {"level", string("LDtk level name.")},
@@ -1062,6 +1177,10 @@ void registerTilesetTools(McpRegistry& registry) {
             {"prefab", assetPath("")},
             {"tilesets_dir", string("")},
             {"linked", boolean("")},
+            {"levels", stringEnum("", {"scene", "prefabs"})},
+            {"auto_layers", stringEnum("", {"baked", "rules"})},
+            {"prefabs", Json{{"type", "object"}}},
+            {"upgrade", entityRef()},
             {"output", boolean("")}
         }, {"file"});
         tool.annotations.idempotent = false;

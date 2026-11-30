@@ -21,6 +21,7 @@
 #include "tilemap/TilemapCellsCmd.h"
 #include "util/UIProbe.h"
 #include "window/StatusBar.h"
+#include "tilemap/import/LevelImportApply.h"
 
 #include <algorithm>
 #include <cmath>
@@ -224,7 +225,8 @@ TileLayerContext TilemapTools::resolveLayer(uint32_t sceneId, Entity entity) con
         context.spec = system->layerSpec(entity, *layer);
     }
     if (context.grid != NULL_ENTITY) {
-        if (const GridComponent* grid = scene->findComponent<GridComponent>(context.grid)) context.linked = grid->linked;
+        // S50's linked Grid, or a linked Map Import above it (S104 R80)
+        context.linked = tilemapimport::linkedCells(scene, context.grid);
     }
     if (!layer->tileset.path.empty()) context.tileset = TilesetPool::get(layer->tileset.path);
     return context;

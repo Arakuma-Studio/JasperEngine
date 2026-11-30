@@ -47,6 +47,7 @@
 #include "pixelart/PaletteSwapChecks.h"
 #include "registry/TagManager.h"
 #include "subsystem/MeshSystem.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
 #include "util/Prefab.h"
@@ -80,6 +81,20 @@ Json playerWrapNames() {
 }
 
 using namespace schema;
+
+// S104 R80: a property a linked map owns is refused (locked_linked) until the import is unlinked
+bool refuseMapOwned(const CallPtr& call, Project* project, SceneProject* scene, const std::vector<Entity>& entities, ComponentType component,
+                    const std::string& property) {
+    for (Entity entity : entities) {
+        if (!tilemapimport::fileOwned(project, scene, entity, component, property)) continue;
+        const std::string field = McpRefs::componentName(component) + "." + property;
+        const std::string message = tilemapimport::lockedLinkedMessage(field);
+        call->fail(message, Json{{"errors", Json::array({Json{{"kind", "locked_linked"}, {"field", field}, {"message", message},
+                                                              {"fix", "edit the source map, or set the import root's mapimport.linked to false"}}})}});
+        return true;
+    }
+    return false;
+}
 
 constexpr size_t ELIDE_CHARS = 400;
 
@@ -593,6 +608,9 @@ void setPropertiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    for (const McpValues::Change& change : changes) {
+        if (refuseMapOwned(call, project, scene, entities, change.component, change.property)) return;
+    }
     error = profileSetFogFieldError(project, scene, entities, changes);
     if (!error.empty()) {
         call->fail(error);
@@ -742,6 +760,9 @@ void setTransformTool(const CallPtr& call) {
     if (!args.contains("position") && !args.contains("rotation") && !args.contains("scale")) {
         call->fail("Pass position, rotation and/or scale.");
         return;
+    }
+    for (const char* key : {"position", "rotation", "scale"}) {
+        if (args.contains(key) && refuseMapOwned(call, project, scene, entities, ComponentType::Transform, key)) return;
     }
     Scene* registry = scene->scene;
     const uint32_t sceneId = scene->id;

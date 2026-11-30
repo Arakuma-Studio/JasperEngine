@@ -8,6 +8,7 @@
 #include "pixelart/FontPixelReport.h"
 #include "SceneWindow.h"
 #include "scenetool/SceneTool.h"
+#include "tilemap/import/MapImportDialog.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/ObjectPlacementTool.h"
 #include "render/gizmo/FieldGizmoView.h"
@@ -790,6 +791,15 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                             if (!PhysicsMaterialAssets::applyToObject(project, sceneProject->id, selEntity, droppedAssetPath, error)) {
                                 Out::warning("%s", error.c_str());
                             }
+                            focusSceneWindow(*sceneProject);
+                        }
+                    }
+                } else if (Util::isTilemapImportFile(droppedRelativePath)) {
+                    // S104 R117: a Tiled or LDtk map opens its import dialog
+                    if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
+                        if (ImGui::AcceptDragDropPayload("resource_files")) {
+                            if (!insideAssets) Backend::getApp().registerOutsideAssetsAlert(receivedStrings[0]);
+                            else tilemapimport::MapImportDialog::get().open(project, sceneProject->id, receivedStrings[0], NULL_ENTITY);
                             focusSceneWindow(*sceneProject);
                         }
                     }

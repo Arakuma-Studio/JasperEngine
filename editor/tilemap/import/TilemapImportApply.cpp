@@ -24,6 +24,7 @@
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetPool.h"
 #include "tilemap/import/LdtkImporter.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "tilemap/import/TiledImporter.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
@@ -52,6 +53,10 @@ namespace jasperengine::editor::tilemapimport {
             return result;
         }
 
+    }
+
+    namespace detail {
+
         bool readTextFile(const fs::path& path, std::string& out) {
             std::ifstream in(path, std::ios::binary);
             if (!in) return false;
@@ -73,12 +78,6 @@ namespace jasperengine::editor::tilemapimport {
             }
             return out.empty() ? std::string("tileset") : out;
         }
-
-        // where a plan tileset's file goes, and its source images as assets-relative paths
-        struct TilesetFile {
-            fs::path absolute;
-            std::string assetPath;
-        };
 
         bool isBeneath(const fs::path& path, const fs::path& root) {
             const std::string relative = path.lexically_normal().lexically_relative(root.lexically_normal()).generic_string();
@@ -134,6 +133,11 @@ namespace jasperengine::editor::tilemapimport {
             return tileset::write(data);
         }
 
+    }
+
+    namespace {
+
+
         std::vector<const ImportGrid*> selectedGrids(const ImportPlan& plan, const std::string& name) {
             std::vector<const ImportGrid*> out;
             for (const ImportGrid& grid : plan.grids) {
@@ -141,6 +145,10 @@ namespace jasperengine::editor::tilemapimport {
             }
             return out;
         }
+
+    }
+
+    namespace detail {
 
         Command* writeTilesetsCommand(Project* project, std::vector<WriteFilesCmd::Item> items, const std::string& name) {
             auto command = std::make_unique<WriteFilesCmd>(std::move(items), [project](const std::vector<fs::path>& changed) {
@@ -154,25 +162,16 @@ namespace jasperengine::editor::tilemapimport {
             return command.release();
         }
 
-        // Runs commands into one undo step, undoing them all when one fails
-        class ImportStep {
-        public:
-            ImportStep(CommandHistory* history): history(history), start(history->mark()) {}
-            bool add(Command* command) { return history->addCommandNoMerge(command); }
-            void rollback() { while (history->position() > start && history->undo()) {} }
-            bool changed() const { return history->position() > start; }
-            void commit(const std::string& label) { history->groupSince(start, label); }
-
-        private:
-            CommandHistory* history;
-            size_t start;
-        };
-
         // the world units (pixels / Pixels Per Unit) the Grid and layer fields hold, as the
         // legacy conversion stores them
         double worldUnits(double pixels) {
             return pixels / static_cast<double>(Engine::getPixelsPerUnit());
         }
+
+    }
+
+    namespace {
+
 
         void addGridFields(MultiPropertyCmd& cmd, Project* project, uint32_t sceneId, Entity entity, const ImportGrid& grid, const std::string& importSource, bool linked) {
             const float ppu = static_cast<float>(Engine::getPixelsPerUnit());
@@ -185,7 +184,7 @@ namespace jasperengine::editor::tilemapimport {
             cmd.addPropertyCmd<std::string>(project, sceneId, entity, ComponentType::GridComponent, "importSource", importSource);
             add(linked, "linked");
             cmd.addPropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "position",
-                                        Vector3(static_cast<float>(worldUnits(grid.originX)), static_cast<float>(worldUnits(grid.originY)), 0.0f));
+                                        Vector3(static_cast<float>(detail::worldUnits(grid.originX)), static_cast<float>(detail::worldUnits(grid.originY)), 0.0f));
         }
 
         void addLayerFields(MultiPropertyCmd& cmd, Project* project, uint32_t sceneId, Entity entity, const ImportLayer& layer, const std::string& tilesetFile, int order) {
@@ -193,9 +192,13 @@ namespace jasperengine::editor::tilemapimport {
             cmd.addPropertyCmd<bool>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "enabled", layer.visible);
             cmd.addPropertyCmd<Vector4>(project, sceneId, entity, ComponentType::TilemapLayerComponent, "tint", Vector4(1.0f, 1.0f, 1.0f, layer.opacity));
             cmd.addPropertyCmd<Vector3>(project, sceneId, entity, ComponentType::Transform, "position",
-                                        Vector3(static_cast<float>(worldUnits(layer.offsetX)), static_cast<float>(worldUnits(layer.offsetY)), 0.0f));
+                                        Vector3(static_cast<float>(detail::worldUnits(layer.offsetX)), static_cast<float>(detail::worldUnits(layer.offsetY)), 0.0f));
             cmd.addPropertyCmd<int32_t>(project, sceneId, entity, ComponentType::MeshComponent, "sortingOrder", order);
         }
+
+    }
+
+    namespace detail {
 
         std::vector<TileCellChange> changesFromEmpty(const std::vector<ImportCell>& cells) {
             std::vector<TileCellChange> changes;
@@ -239,6 +242,11 @@ namespace jasperengine::editor::tilemapimport {
             return changes;
         }
 
+    }
+
+    namespace {
+
+
         std::string mapSourcePath(Project* project, const fs::path& mapFile) {
             return project->normalizeToAssetsRelative(mapFile).generic_string();
         }
@@ -247,7 +255,7 @@ namespace jasperengine::editor::tilemapimport {
         const char* const kDependencyExtensions[] = {".tsj", ".tsx", ".ldtkl"};
 
         bool extensionIn(const fs::path& path, const char* const* list, size_t count) {
-            const std::string ext = lowerExtension(path);
+            const std::string ext = detail::lowerExtension(path);
             return std::any_of(list, list + count, [&](const char* e) { return ext == e; });
         }
 
@@ -255,7 +263,7 @@ namespace jasperengine::editor::tilemapimport {
 
     bool loadPlan(Project* project, const fs::path& mapFile, ImportPlan& out, std::vector<ImportProblem>& problems, std::vector<fs::path>* filesRead) {
         std::string text;
-        if (!readTextFile(mapFile, text)) {
+        if (!detail::readTextFile(mapFile, text)) {
             ImportProblem p;
             p.message = "cannot read " + mapFile.generic_string();
             p.file = mapFile.generic_string();
@@ -268,12 +276,12 @@ namespace jasperengine::editor::tilemapimport {
         const fs::path assets = project ? project->getAssetsPath() : dir;
         const FileReader reader = [dir, assets, filesRead](const std::string& relative, std::string& data) {
             const fs::path path = (dir / relative).lexically_normal();
-            if (!isBeneath(path, assets) || !readTextFile(path, data)) return false;
+            if (!detail::isBeneath(path, assets) || !detail::readTextFile(path, data)) return false;
             if (filesRead) filesRead->push_back(path);
             return true;
         };
         const std::string name = mapFile.filename().generic_string();
-        return lowerExtension(mapFile) == ".ldtk" ? parseLdtk(text, name, reader, out, problems) : parseTiled(text, name, reader, out, problems);
+        return detail::lowerExtension(mapFile) == ".ldtk" ? parseLdtk(text, name, reader, out, problems) : parseTiled(text, name, reader, out, problems);
     }
 
     ImportReport previewReport(const ImportPlan& plan, const ImportTarget& target) {
@@ -288,7 +296,7 @@ namespace jasperengine::editor::tilemapimport {
             report.grids.push_back(std::move(g));
         }
         if (target.project) {
-            const std::vector<TilesetFile> files = tilesetFiles(plan, target, {});
+            const std::vector<detail::TilesetFile> files = detail::tilesetFiles(plan, target, {});
             for (size_t i = 0; i < files.size(); i++) report.tilesets.push_back({plan.tilesets[i].data.name, files[i].assetPath});
         }
         return report;
@@ -308,24 +316,24 @@ namespace jasperengine::editor::tilemapimport {
 
         const fs::path mapDir = target.mapFile.parent_path();
         const fs::path assets = project->getAssetsPath();
-        std::vector<TilesetFile> files = tilesetFiles(plan, target, {});
+        std::vector<detail::TilesetFile> files = detail::tilesetFiles(plan, target, {});
         std::vector<WriteFilesCmd::Item> items;
         std::vector<std::unique_ptr<Command>> imports;
         for (size_t i = 0; i < files.size(); i++) {
             TilesetData written;
-            items.push_back({files[i].absolute, tilesetDocument(project, plan.tilesets[i], assets, mapDir, plan, result.warnings, &written)});
+            items.push_back({files[i].absolute, detail::tilesetDocument(project, plan.tilesets[i], assets, mapDir, plan, result.warnings, &written)});
             for (std::unique_ptr<Command>& command : tilemap::sourceImageImportCommands(project, files[i].absolute, written, result.imageNotes))
                 imports.push_back(std::move(command));
-            result.tilesetFiles.push_back(files[i].assetPath);
+            result.detail::tilesetFiles.push_back(files[i].assetPath);
         }
 
         CommandHistory* history = CommandHandle::get(target.sceneId);
-        ImportStep step(history);
+        detail::ImportStep step(history);
         const auto fail = [&](const char* what) {
             step.rollback();
             return applyFailure(std::move(result), std::string("the import could not ") + what, "check the project's files, then try again");
         };
-        if (!items.empty() && !step.add(writeTilesetsCommand(project, std::move(items), "Write Imported Tilesets"))) return fail("write the tileset files");
+        if (!items.empty() && !step.add(detail::writeTilesetsCommand(project, std::move(items), "Write Imported Tilesets"))) return fail("write the tileset files");
         for (std::unique_ptr<Command>& command : imports) {
             if (!step.add(command.release())) return fail("set a tileset image's import settings");
         }
@@ -354,7 +362,7 @@ namespace jasperengine::editor::tilemapimport {
                 auto layerFields = std::make_unique<MultiPropertyCmd>();
                 addLayerFields(*layerFields, project, target.sceneId, layerEntity, layer, tilesetFile, static_cast<int>(order));
                 if (!step.add(layerFields.release())) return fail("set a layer's fields");
-                if (!layer.cells.empty() && !step.add(new tilemap::TilemapCellsCmd(project, target.sceneId, layerEntity, changesFromEmpty(layer.cells), "Import Tilemap Cells"))) return fail("write a layer's cells");
+                if (!layer.cells.empty() && !step.add(new tilemap::TilemapCellsCmd(project, target.sceneId, layerEntity, detail::changesFromEmpty(layer.cells), "Import Tilemap Cells"))) return fail("write a layer's cells");
             }
         }
 
@@ -433,30 +441,30 @@ namespace jasperengine::editor::tilemapimport {
         target.project = project;
         target.sceneId = sceneId;
         target.mapFile = mapFile;
-        const std::vector<TilesetFile> files = tilesetFiles(plan, target, kept);
+        const std::vector<detail::TilesetFile> files = detail::tilesetFiles(plan, target, kept);
         const fs::path assets = project->getAssetsPath();
         std::vector<WriteFilesCmd::Item> items;
         std::vector<std::unique_ptr<Command>> imports;
         for (int index : usedTilesets) {
             const size_t i = static_cast<size_t>(index);
             TilesetData written;
-            std::string document = tilesetDocument(project, plan.tilesets[i], assets, mapFile.parent_path(), plan, result.warnings, &written);
+            std::string document = detail::tilesetDocument(project, plan.tilesets[i], assets, mapFile.parent_path(), plan, result.warnings, &written);
             std::string existing;
-            if (!readTextFile(files[i].absolute, existing) || existing != document) {
+            if (!detail::readTextFile(files[i].absolute, existing) || existing != document) {
                 for (std::unique_ptr<Command>& command : tilemap::sourceImageImportCommands(project, files[i].absolute, written, result.imageNotes))
                     imports.push_back(std::move(command));
                 items.push_back({files[i].absolute, std::move(document)});
             }
-            result.tilesetFiles.push_back(files[i].assetPath);
+            result.detail::tilesetFiles.push_back(files[i].assetPath);
         }
 
         CommandHistory* history = CommandHandle::get(sceneId);
-        ImportStep step(history);
+        detail::ImportStep step(history);
         const auto fail = [&](const char* what) {
             step.rollback();
             return applyFailure(std::move(result), std::string("the re-import could not ") + what, "check the project's files, then try again");
         };
-        if (!items.empty() && !step.add(writeTilesetsCommand(project, std::move(items), "Write Imported Tilesets"))) return fail("write the tileset files");
+        if (!items.empty() && !step.add(detail::writeTilesetsCommand(project, std::move(items), "Write Imported Tilesets"))) return fail("write the tileset files");
         for (std::unique_ptr<Command>& command : imports) {
             if (!step.add(command.release())) return fail("set a tileset image's import settings");
         }
@@ -489,14 +497,14 @@ namespace jasperengine::editor::tilemapimport {
                 result.layers.push_back(layerEntity);
                 const TilemapLayerComponent& current = scene->getComponent<TilemapLayerComponent>(layerEntity);
                 const Transform* transform = scene->findComponent<Transform>(layerEntity);
-                const Vector3 position(static_cast<float>(worldUnits(layer.offsetX)), static_cast<float>(worldUnits(layer.offsetY)), 0.0f);
+                const Vector3 position(static_cast<float>(detail::worldUnits(layer.offsetX)), static_cast<float>(detail::worldUnits(layer.offsetY)), 0.0f);
                 const Vector4 tint(1.0f, 1.0f, 1.0f, layer.opacity);
                 if (current.tileset.path != tilesetFile || current.enabled != layer.visible || current.tint != tint || (tilemapmesh::hasMesh(scene, layerEntity) && tilemapmesh::sortingOrder(scene, layerEntity) != static_cast<int>(order)) || (transform && transform->position != position)) {
                     auto fields = std::make_unique<MultiPropertyCmd>();
                     addLayerFields(*fields, project, sceneId, layerEntity, layer, tilesetFile, static_cast<int>(order));
                     if (!step.add(fields.release())) return fail("update a layer");
                 }
-                changes = changesFrom(current.cells.read(), layer.cells);
+                changes = detail::changesFrom(current.cells.read(), layer.cells);
             } else {
                 auto* createLayer = new CreateEntityCmd(project, sceneId, layer.name, EntityCreationType::TILEMAP_LAYER, gridEntity);
                 createLayer->setQuiet(true);
@@ -506,7 +514,7 @@ namespace jasperengine::editor::tilemapimport {
                 auto fields = std::make_unique<MultiPropertyCmd>();
                 addLayerFields(*fields, project, sceneId, layerEntity, layer, tilesetFile, static_cast<int>(order));
                 if (!step.add(fields.release())) return fail("set a layer's fields");
-                changes = changesFromEmpty(layer.cells);
+                changes = detail::changesFromEmpty(layer.cells);
             }
             if (!changes.empty() && !step.add(new tilemap::TilemapCellsCmd(project, sceneId, layerEntity, std::move(changes), "Reimport Tilemap Cells"))) return fail("write a layer's cells");
         }
@@ -565,6 +573,8 @@ namespace jasperengine::editor::tilemapimport {
             if (result.ok) Out::info("[Tilemap] Re-imported %s", grid->importSource.path.c_str());
             else Out::warning("[Tilemap] %s: %s (kept the previous version)", grid->importSource.path.c_str(), result.problem.message.c_str());
         }
+        // S104's imports (R80): the Map Import roots, matched by their source's GUID
+        mapImportSourcesChanged(project, std::vector<fs::path>(files.begin(), files.end()));
     }
 
 }
