@@ -179,3 +179,178 @@ async def test_inspector_draws_property_attributes(ed: Editor):
     ed.check("inspector.scriptPropertyError.speed" not in ed.ui_items(), "the value is back in range")
     ed.check("inspector.scriptPropertyError.door" in ed.ui_items(), "the unset required door stays marked")
     await fields_shot(ed, "inspector-fields-edited")
+
+
+# ---- S104 R45, R46, R113, R114 (AC26's gizmo part): the Scene view's field gizmos, a path's point
+# handles with snapping, Pick in Scene. Positions come from the UI probe (the handles, the rings and
+# the error marks name themselves), so the view's zoom and layout do not matter.
+
+WALKER = """local Walker = {
+    properties = {
+        { name = "patrol", type = "list", of = "vec2", gizmo = "path" },
+        { name = "target", type = "entity", gizmo = "link" },
+    }
+}
+return Walker
+"""
+
+SHOWCASE = """local Showcase = {
+    properties = {
+        { name = "sight", type = "float", default = 1.5, gizmo = "radius", unit = "cells" },
+        { name = "room", type = "vec2", default = {48, 32}, gizmo = "area" },
+        { name = "spots", type = "list", of = "vec2", gizmo = "points" },
+        { name = "ring", type = "list", of = "vec2", gizmo = "loop" },
+        { name = "friend", type = "entity", gizmo = "link" },
+        { name = "hp", type = "int", default = 7, gizmo = "label" },
+        { name = "colour", type = "color3", default = {1, 0.6, 0.1}, gizmo = "tint" },
+        { name = "key", type = "entity", required = true },
+    }
+}
+return Showcase
+"""
+FIELD_SCENE: dict = {}
+
+
+async def field_scene(ed: Editor) -> int:
+    """A 2D scene: a Grid of 16 px cells (Level) holding Walker at (8, 8) with a two-point patrol on
+    cell centres, and Door at (40, 40); made once for the tests below"""
+    if "scene" in FIELD_SCENE:
+        await ed.call("select_scene", scene=FIELD_SCENE["scene"])
+        return FIELD_SCENE["scene"]
+    sid = (await ed.call("create_scene", name="Field Gizmos", type="2d"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("create_entity", scene=sid, name="Level", type="empty", components=["grid"])
+    await ed.call("create_entity", scene=sid, name="Walker", type="empty", parent="Level", position=[8, 8, 0])
+    await ed.call("create_entity", scene=sid, name="Door", type="empty", parent="Level", position=[40, 40, 0])
+    await ed.call("create_script", kind="lua", name="Walker", content=WALKER, entity="Walker")
+    await ed.call("set_script_properties", entity="Walker", values={"patrol": [[0, 0], [16, 0]]})
+    await ed.call("set_scene_camera", scene=sid, center=[32, 24], zoom=0.25)
+    # a saved scene: the workspace keeps the view settings of scenes with a file
+    await ed.call("save_scene", scene=sid, path="scenes/FieldGizmos")
+    FIELD_SCENE["scene"] = sid
+    return sid
+
+
+async def scene_probe(ed: Editor, ui, name: str, frames: int = 60) -> list:
+    for _ in range(max(1, frames // 2)):
+        rect = ed.ui_items().get(name)
+        if rect:
+            return rect
+        await ui.frames(2)
+    ed.fail(f"{name} is never drawn: {sorted(k for k in ed.ui_items() if k.startswith('scene.'))}")
+
+
+def close(a, b, tolerance: float = 0.01) -> bool:
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b)) and len(a) == len(b)
+
+
+async def undo_count(ed: Editor, sid: int) -> int:
+    """the applied steps (a new step drops the redo tail an undo left)"""
+    return len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200, include_redo=False))["entries"])
+
+
+async def test_scene_view_drags_a_path_point_with_snapping(ed: Editor):
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    sid = await field_scene(ed)
+    await ed.call("select_entities", scene=sid, entities=["Walker"])
+    await ui.frames(6)
+    h0 = await scene_probe(ed, ui, "scene.fieldHandle.patrol.0")
+    h1 = await scene_probe(ed, ui, "scene.fieldHandle.patrol.1")
+    # the two handles are 16 world units apart along x: the view's pixels per unit
+    ppu = (centre(h1)[0] - centre(h0)[0]) / 16.0
+    ed.check(ppu > 0.5, f"the handles are drawn apart: {h0} {h1}")
+    before = await undo_count(ed, sid)
+
+    # to (24 + 35, 8 + 18) = (59, 26): the cell (3, 1), whose centre is (56, 24), 48 and 16 from Walker
+    start = ui.at(list(centre(h1)))
+    await ui.drag(start, (start[0] + int(35 * ppu), start[1] - int(18 * ppu)), steps=12)
+    await ui.frames(4)
+    patrol = field_value(await scripts_of(ed, "Walker"), "patrol")
+    ed.check(close(patrol[1], [48, 16]), f"the point snapped to a cell centre, local to Walker (R46): {patrol}")
+    ed.check(close(patrol[0], [0, 0]), f"the other point stays: {patrol}")
+    ed.check_eq(await undo_count(ed, sid), before + 1, "the drag is one undo step")
+    ed.check_eq(field_value(await scripts_of(ed, "Walker"), "target"), None, "nothing else changed")
+    await fields_shot(ed, "scene-path-dragged")
+
+    await ed.call("undo", scope="scene")
+    patrol = field_value(await scripts_of(ed, "Walker"), "patrol")
+    ed.check(close(patrol[1], [16, 0]), f"one undo puts the point back: {patrol}")
+
+    # Ctrl: no snapping. To (24 + 5, 8 + 3): local (21, 3), where a snap would keep (16, 0)
+    await ui.frames(4)
+    h1 = await scene_probe(ed, ui, "scene.fieldHandle.patrol.1")
+    start = ui.at(list(centre(h1)))
+    await ui.drag(start, (start[0] + int(5 * ppu), start[1] - int(3 * ppu)), steps=8, modifier="ctrl")
+    await ui.frames(4)
+    patrol = field_value(await scripts_of(ed, "Walker"), "patrol")
+    slack = 2.0 / ppu + 0.5
+    ed.check(abs(patrol[1][0] - 21) <= slack and abs(patrol[1][1] - 3) <= slack, f"Ctrl moves the point freely: {patrol}")
+    await ed.call("undo", scope="scene")
+
+
+async def test_pick_in_scene_assigns_a_reference(ed: Editor):
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    sid = await field_scene(ed)
+    await ed.call("select_entities", scene=sid, entities=["Walker"])
+    await ed.call("focus_window", window="inspector")
+    await ui.frames(6)
+    before = await undo_count(ed, sid)
+
+    await ui.click(ui.at(list(centre(await reveal(ed, ui, "inspector.pickInScene.target")))))
+    await ui.frames(6)
+    ring = await scene_probe(ed, ui, "scene.pickTarget.Door")
+    ed.check("scene.pickTarget.Walker" not in ed.ui_items(), "the referrer itself is not offered")
+    await fields_shot(ed, "scene-pick-rings")
+    await ui.click(ui.at(list(centre(ring))))
+    await ui.frames(6)
+    target = field_value(await scripts_of(ed, "Walker"), "target")
+    ed.check(isinstance(target, dict) and target.get("name") == "Door", f"the click assigned Door: {target}")
+    ed.check_eq(await undo_count(ed, sid), before + 1, "one undo step")
+    selection = await ed.call("get_selection", scene=sid)
+    ed.check_eq([e["name"] for e in selection["entities"]], ["Walker"], "the pick selected nothing")
+    ed.check("scene.pickTarget.Door" not in ed.ui_items(), "the pick ended")
+    # the link's arrow is drawn now; the shot shows it
+    await fields_shot(ed, "scene-link-assigned")
+
+    await ed.call("undo", scope="scene")
+    ed.check_eq(field_value(await scripts_of(ed, "Walker"), "target"), None, "undo unsets it")
+
+    # Esc cancels with nothing assigned
+    await ui.click(ui.at(list(centre(await reveal(ed, ui, "inspector.pickInScene.target")))))
+    ring = await scene_probe(ed, ui, "scene.pickTarget.Door")
+    await ui.move(ui.at(list(centre(ring))))
+    await ui.key("Escape")
+    await ui.frames(6)
+    ed.check("scene.pickTarget.Door" not in ed.ui_items(), "Esc ended the pick")
+    ed.check_eq(field_value(await scripts_of(ed, "Walker"), "target"), None, "Esc assigned nothing")
+
+
+async def test_field_gizmos_toggle_draws_every_object_and_error_marks(ed: Editor):
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    sid = await field_scene(ed)
+    await ed.call("create_entity", scene=sid, name="Showcase", type="empty", parent="Level", position=[88, 24, 0])
+    await ed.call("create_script", kind="lua", name="Showcase", content=SHOWCASE, entity="Showcase")
+    await ed.call("set_script_properties", entity="Showcase",
+                  values={"spots": [[-24, 24], [-8, 24]], "ring": [[24, -8], [40, -8], [32, 8]], "friend": "Door"})
+    await ed.call("select_entities", scene=sid, entities=[])
+    await ui.frames(6)
+    # off with nothing selected: nothing is drawn (R91), not even an error mark
+    ed.check("scene.fieldError.Showcase" not in ed.ui_items(), "Field Gizmos off and nothing selected draw nothing")
+
+    made = await ed.call("set_scene_camera", scene=sid, display={"field_gizmos": True}, center=[56, 24], zoom=0.4)
+    ed.check(made.get("display", {}).get("field_gizmos") is True, f"the flag reads back: {made.get('display')}")
+    workspace = (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
+    ed.check("fieldGizmos: true" in workspace, "Field Gizmos is saved with the user's workspace")
+    await scene_probe(ed, ui, "scene.fieldError.Showcase")
+    ed.check("scene.fieldHandle.patrol.0" not in ed.ui_items(), "handles are for the selected object only")
+    await fields_shot(ed, "scene-field-gizmos-all")
+
+    await ed.call("set_scene_camera", scene=sid, display={"field_gizmos": False})
+    await ui.frames(6)
+    ed.check("scene.fieldError.Showcase" not in ed.ui_items(), "off again: gone")
+    await ed.call("select_entities", scene=sid, entities=["Showcase"])
+    await scene_probe(ed, ui, "scene.fieldError.Showcase")
+    await fields_shot(ed, "scene-field-gizmos-selected")

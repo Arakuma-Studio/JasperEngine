@@ -61,6 +61,9 @@ namespace jasperengine::editor{
         bool showStats = false;
         // Frame Checks (S99 R9): the view's findings listed at its corner, refreshed twice a second
         bool frameChecks = false;
+        // Gizmos > Field Gizmos (S104 R113): every GameObject's script-field gizmos, not only the
+        // selected ones' (FieldGizmoView)
+        bool fieldGizmos = false;
     };
 
 }
