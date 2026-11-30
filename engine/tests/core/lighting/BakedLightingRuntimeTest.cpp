@@ -282,6 +282,33 @@ TEST(BakedLightingCore, BakeWithoutReceiversAccepted){
     EXPECT_FALSE(room.runtime().isReceiver(room.floor.getEntity(), 0));
 }
 
+// R38: with no receiver baked, a light with a depth tile still samples it: a mesh that is no
+// receiver takes its shadow from the tile, with no mask channel
+TEST(BakedLightingCore, NoReceiversShadowsFromTheTile){
+    BakedRoom room;
+    room.data->receivers.clear();
+    room.data->pageCount = 0;
+    room.data->pageSize = 0;
+    room.data->maskLayersPerPage = 0;
+    room.data->bounceLayersPerPage = 0;
+    room.data->layers.clear();
+    room.data->depthTileSize = 32;
+    room.data->depthAtlasSize = 68;
+    room.data->depth.assign(68u * 68u, 0x3C00);
+    for (size_t i = 0; i < room.data->lights.size(); i++){
+        room.data->lights[i].maskChannel = -1;
+        room.data->lights[i].bounceChannel = -1;
+        room.data->lights[i].depthTile = (int)i;
+    }
+    room.runtime().setData(room.data);
+    BakedLightingRuntime::LightSampling sampling;
+    ASSERT_TRUE(room.runtime().getLightSampling(room.lightA.getEntity(), sampling));
+    EXPECT_EQ(sampling.maskChannel, -1);
+    EXPECT_EQ(sampling.bounceChannel, -1);
+    EXPECT_EQ(sampling.depthTile, 0);
+    EXPECT_FALSE(room.runtime().isSamplingReceiver(room.other.getEntity())) << "the mesh takes the tile, not a mask";
+}
+
 // R32: the coverage a folded light is scaled by is the mesh's mean, weighted by its receivers' texels
 TEST(BakedLightingCore, ShFoldScaledByMeanCoverage){
     BakedRoom room;

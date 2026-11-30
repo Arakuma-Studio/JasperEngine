@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "lighting/LightingTransforms.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "component/AnimationComponent.h"
 #include "component/AnimationPlayerComponent.h"
@@ -19,7 +20,6 @@
 #include "component/RotationTweenComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/SplineAnimateComponent.h"
-#include "component/Transform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +27,7 @@
 #include <cstring>
 #include <iterator>
 #include <set>
+#include <utility>
 
 namespace jasperengine::editor {
 
@@ -68,8 +69,7 @@ namespace jasperengine::editor {
                         lbfFind<ScaleTweenComponent>(scene, current)){
                     return current == entity ? "a tween" : "a tween on " + lbfName(scene, current);
                 }
-                const Transform* transform = lbfFind<Transform>(scene, current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = lightingtransform::parentOf(scene, current);
             }
             return "";
         }
@@ -80,8 +80,7 @@ namespace jasperengine::editor {
             for (Entity current = entity; current != NULL_ENTITY;){
                 const ModelComponent* model = lbfFind<ModelComponent>(scene, current);
                 if (model && !model->filename.empty()) return model->filename.path;
-                const Transform* transform = lbfFind<Transform>(scene, current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = lightingtransform::parentOf(scene, current);
             }
             return "";
         }
@@ -252,8 +251,8 @@ namespace jasperengine::editor {
                 "The scene's bake is a preview: 1 sample a texel and no bounce light", Json::object(), lbfBakeFix(Json{{"quality", "final"}}));
         }
 
-        // no_contributors
-        if (!lights.empty() && contributors.empty()){
+        // no_contributors (not while a mesh with the switch is still loading)
+        if (!lights.empty() && contributors.empty() && LightBakeCollector::loadingContributors(scene, input.project).empty()){
             add("no_contributors", LightBakeFindingSeverity::Error, NULL_ENTITY,
                 "No mesh contributes to baked lighting, so the Mixed lights have nothing to bake: turn on Contribute Baked "
                 "Lighting on the static meshes",
@@ -261,10 +260,16 @@ namespace jasperengine::editor {
         }
 
         // mesh_missing_lightmap_uv, mesh_uv_overlap: receivers only (an occluder needs no lightmap UVs)
+        // Each is reported on the entity that holds the switch (a Model's own, for the meshes of its
+        // nodes): the one the Inspector shows and a fix writes; `details.mesh` names the mesh
         auto meshes = scene.getComponentArray<MeshComponent>();
+        std::set<std::pair<std::string, Entity>> reportedUv;
         for (Entity entity : contributors){
             const MeshComponent& mesh = *meshes->findComponent(entity);
             if (!mesh.receiveShadows) continue;
+            const Entity owner = LightBakeCollector::contributionOwner(scene, entity);
+            // its lightmap set may still be on its way (R18)
+            if (!LightBakeCollector::loadingReason(scene, entity, input.project).empty()) continue;
             LightmapUvState state = LightBakeCollector::uvState(scene, entity);
             Json submeshes = Json::array();
             if (last){
@@ -278,15 +283,17 @@ namespace jasperengine::editor {
                 }
             }
             if (state == LightmapUvState::VALID) continue;
-            Json details{{"problem", lbfUvProblemName(state)}};
+            const char* code = state == LightmapUvState::MISSING ? "mesh_missing_lightmap_uv" : "mesh_uv_overlap";
+            if (!reportedUv.insert({code, owner}).second) continue;
+            Json details{{"problem", lbfUvProblemName(state)}, {"mesh", entity}};
             if (!submeshes.empty()) details["submeshes"] = submeshes;
             if (state == LightmapUvState::MISSING){
-                add("mesh_missing_lightmap_uv", LightBakeFindingSeverity::Warning, entity,
-                    lbfName(scene, entity) + " has no lightmap UV set (a second UV set): it occludes but is lit as a moving object",
+                add(code, LightBakeFindingSeverity::Warning, owner,
+                    lbfName(scene, owner) + " has no lightmap UV set (a second UV set): it occludes but is lit as a moving object",
                     std::move(details), lbfUvFix(scene, entity, input.project));
             }else{
-                add("mesh_uv_overlap", LightBakeFindingSeverity::Warning, entity,
-                    lbfName(scene, entity) + "'s lightmap UV set " +
+                add(code, LightBakeFindingSeverity::Warning, owner,
+                    lbfName(scene, owner) + "'s lightmap UV set " +
                         (state == LightmapUvState::OUT_OF_RANGE ? "leaves the unit square" : "overlaps itself") +
                         ": it occludes but is lit as a moving object",
                     std::move(details), lbfUvFix(scene, entity, input.project));
@@ -294,9 +301,11 @@ namespace jasperengine::editor {
         }
 
         // contributor_can_move
-        for (Entity entity : contributors){
-            const std::string mover = lbfMover(scene, entity);
-            if (mover.empty()) continue;
+        std::set<Entity> reportedMovers;
+        for (Entity contributor : contributors){
+            const std::string mover = lbfMover(scene, contributor);
+            const Entity entity = LightBakeCollector::contributionOwner(scene, contributor);
+            if (mover.empty() || !reportedMovers.insert(entity).second) continue;
             add("contributor_can_move", LightBakeFindingSeverity::Warning, entity,
                 lbfName(scene, entity) + " contributes to baked lighting but has " + mover +
                     ": its baked shadows stay where it was baked when it moves",
@@ -425,9 +434,9 @@ namespace jasperengine::editor {
             for (const BakedLight& baked : data->lights){
                 if (baked.state != LightBakeState::BAKED) continue;
                 const LightComponent* light = lightArray->findComponent(baked.entity);
-                const Transform* transform = lbfFind<Transform>(scene, baked.entity);
-                if (!light || !transform) continue;
-                const float moved = (transform->worldPosition - baked.position).length();
+                Vector3 position;
+                if (!light || !lightingtransform::worldPosition(scene, baked.entity, position)) continue;
+                const float moved = (position - baked.position).length();
                 const bool demoted = runtime ? runtime->isLightDemoted(baked.entity)
                                              : moved > bakedlighting::POSITION_TOLERANCE || light->range > baked.range;
                 if (!demoted) continue;
@@ -439,10 +448,10 @@ namespace jasperengine::editor {
             }
             std::set<Entity> moved;
             for (const BakedReceiver& receiver : data->receivers){
-                const Transform* transform = lbfFind<Transform>(scene, receiver.entity);
-                if (!transform || moved.count(receiver.entity)) continue;
+                Matrix4 matrix;
+                if (!lightingtransform::modelMatrix(scene, receiver.entity, matrix) || moved.count(receiver.entity)) continue;
                 const bool offPlace = runtime ? !runtime->isSamplingReceiver(receiver.entity)
-                                              : std::memcmp((const float*)transform->modelMatrix, receiver.worldTransform, sizeof(receiver.worldTransform)) != 0;
+                                              : std::memcmp((const float*)matrix, receiver.worldTransform, sizeof(receiver.worldTransform)) != 0;
                 if (!offPlace) continue;
                 moved.insert(receiver.entity);
                 add("light_demoted", LightBakeFindingSeverity::Info, receiver.entity,

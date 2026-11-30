@@ -5,11 +5,11 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "lighting/LightingTransforms.h"
 #include "buffer/Buffer.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
-#include "component/Transform.h"
 #include "io/Data.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightmapUvCheck.h"
@@ -61,9 +61,9 @@ namespace jasperengine::editor {
         }
 
         void lbcMatrix(const Scene& scene, Entity entity, float out[16]){
-            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            const Transform* transform = lbcFind<Transform>(scene, entity);
-            std::memcpy(out, transform ? (const float*)transform->modelMatrix : identity, sizeof(float) * 16);
+            Matrix4 matrix;
+            lightingtransform::modelMatrix(scene, entity, matrix);
+            std::memcpy(out, (const float*)matrix, sizeof(float) * 16);
         }
 
         // MaterialAlphaMode resolved as the renderer resolves AUTO (RenderSystem's usesAlphaBlend
@@ -291,8 +291,7 @@ namespace jasperengine::editor {
                 }
                 return project.normalizeToAssetsRelative(absolute).generic_string();
             }
-            const Transform* transform = lbcFind<Transform>(scene, current);
-            current = transform ? transform->parent : NULL_ENTITY;
+            current = lightingtransform::parentOf(scene, current);
         }
         return "";
     }
@@ -337,8 +336,87 @@ namespace jasperengine::editor {
         for (size_t i = 0; i < meshes->size(); i++){
             if (isContributor(meshes->getComponentFromIndex(i))) out.push_back(meshes->getEntity(i));
         }
+        // a Model's switch on its own (empty) mesh covers the meshes of its nodes
+        auto models = scene.getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++){
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.meshNodesMapping.empty()) continue;
+            const MeshComponent* own = meshes->findComponent(models->getEntity(i));
+            if (!own || !own->enabled || !own->contributeBakedLighting) continue;
+            for (const auto& [node, child] : model.meshNodesMapping){
+                (void)node;
+                const MeshComponent* mesh = child != models->getEntity(i) ? meshes->findComponent(child) : nullptr;
+                if (mesh && mesh->enabled && mesh->numSubmeshes > 0) out.push_back(child);
+            }
+        }
         std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
         return out;
+    }
+
+    std::string LightBakeCollector::loadingReason(const Scene& scene, Entity entity, const Project* project){
+        if (const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity)){
+            if (!mesh->meshAsset.empty() && mesh->loadedMeshAsset != mesh->meshAsset.path) return "its mesh asset is not read yet";
+            // MeshSystem adds or drops a built-in primitive's lightmap set on its next update
+            if (mesh->primitiveLightmapMatched != mesh->contributeBakedLighting) return "its lightmap UV set is not built yet";
+        }
+        for (Entity current = entity; current != NULL_ENTITY; current = lightingtransform::parentOf(scene, current)){
+            const ModelComponent* model = lbcFind<ModelComponent>(scene, current);
+            if (!model || model->filename.empty()) continue;
+            if (model->needUpdateModel) return "its model is loading";
+            // the editor draws a model's Desktop cook once it is done (Generate Lightmap UVs lives there)
+            if (project && ModelCookQueue::get().getProject() == project){
+                const std::string path = modelOf(scene, entity, *project);
+                if (!path.empty() && ModelCookQueue::get().isPending(path, ModelFamily::Desktop)) return "its model is cooking";
+            }
+            break;
+        }
+        return "";
+    }
+
+    std::vector<std::pair<Entity, std::string>> LightBakeCollector::loadingContributors(const Scene& scene, const Project* project){
+        std::vector<Entity> candidates;
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            if (mesh.enabled && mesh.contributeBakedLighting) candidates.push_back(meshes->getEntity(i));
+        }
+        for (Entity entity : contributors(scene)) candidates.push_back(entity);
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        std::vector<std::pair<Entity, std::string>> out;
+        for (Entity entity : candidates){
+            std::string why = loadingReason(scene, entity, project);
+            if (!why.empty()) out.push_back({entity, std::move(why)});
+        }
+        return out;
+    }
+
+    Entity LightBakeCollector::contributionOwner(const Scene& scene, Entity entity){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        const MeshComponent* mesh = meshes->findComponent(entity);
+        if (!mesh) return NULL_ENTITY;
+        if (mesh->contributeBakedLighting) return entity;
+        // a mesh node: the Model above it that maps it
+        for (Entity current = entity; current != NULL_ENTITY;){
+            const ModelComponent* model = lbcFind<ModelComponent>(scene, current);
+            if (model && current != entity){
+                for (const auto& [node, child] : model->meshNodesMapping){
+                    (void)node;
+                    if (child != entity) continue;
+                    const MeshComponent* own = meshes->findComponent(current);
+                    return own && own->contributeBakedLighting ? current : NULL_ENTITY;
+                }
+            }
+            current = lightingtransform::parentOf(scene, current);
+        }
+        return NULL_ENTITY;
+    }
+
+    float LightBakeCollector::lightmapScaleOf(const Scene& scene, Entity entity, const MeshComponent& mesh){
+        const Entity owner = contributionOwner(scene, entity);
+        const MeshComponent* own = owner != NULL_ENTITY && owner != entity ? lbcFind<MeshComponent>(scene, owner) : nullptr;
+        return own ? own->lightmapScale : mesh.lightmapScale;
     }
 
     LightBakeLight LightBakeCollector::lightInputs(const Scene& scene, Entity entity, const LightComponent& light){
@@ -350,9 +428,9 @@ namespace jasperengine::editor {
         out.bakeBounce = light.bakeBounce;
         out.spot = light.type == LightType::SPOT;
         out.outerConeCos = out.spot ? light.outerConeCos : -1.0f;
-        if (const Transform* transform = lbcFind<Transform>(scene, entity)){
-            out.position = transform->worldPosition;
-            Vector3 direction = transform->worldRotation * light.direction;
+        Quaternion rotation;
+        if (lightingtransform::worldPosition(scene, entity, out.position) && lightingtransform::worldRotation(scene, entity, rotation)){
+            Vector3 direction = rotation * light.direction;
             const float length = direction.length();
             out.direction = length > 0.0f ? direction / length : Vector3(0.0f, 0.0f, -1.0f);
         }
@@ -381,15 +459,19 @@ namespace jasperengine::editor {
         return hash.h;
     }
 
-    uint64_t LightBakeCollector::contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh){
+    uint32_t LightBakeCollector::transformHash(const Scene& scene, Entity entity){
         float matrix[16];
         lbcMatrix(scene, entity, matrix);
-        const uint64_t transform = hashContent64(matrix, sizeof(matrix), 0x5452414Eu);
+        return (uint32_t)(hashContent64(matrix, sizeof(matrix), 0x5452414Eu) & 0xFFFFFFFFull);
+    }
+
+    uint64_t LightBakeCollector::contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh){
+        const uint64_t transform = transformHash(scene, entity);
 
         LbcHash content(0x434F4E54u);
         content.put(lbcGeometryContent(mesh));
-        content.put(mesh.contributeBakedLighting);
-        content.put(mesh.lightmapScale);
+        content.put(contributionOwner(scene, entity) != NULL_ENTITY);
+        content.put(lightmapScaleOf(scene, entity, mesh));
         content.put(mesh.castShadows);
         content.put(mesh.receiveShadows);
         content.put(mesh.numSubmeshes);
@@ -402,9 +484,9 @@ namespace jasperengine::editor {
 
     bool LightBakeCollector::worldBounds(const Scene& scene, Entity entity, const MeshComponent& mesh, AABB& out){
         if (mesh.aabb.isNull() || mesh.aabb.isInfinite()) return false;
-        const Transform* transform = lbcFind<Transform>(scene, entity);
+        Matrix4 matrix;
         out = mesh.aabb;
-        if (transform) out.transform(transform->modelMatrix);
+        if (lightingtransform::modelMatrix(scene, entity, matrix)) out.transform(matrix);
         return true;
     }
 
@@ -462,7 +544,7 @@ namespace jasperengine::editor {
             LightBakeContributor contributor;
             contributor.entity = entity;
             lbcMatrix(scene, entity, contributor.worldTransform);
-            contributor.lightmapScale = mesh.lightmapScale;
+            contributor.lightmapScale = lightmapScaleOf(scene, entity, mesh);
             contributor.lightmapUvLevels = uvLevels(scene, entity, options.project);
 
             LbcVertexReader reader{contributor};

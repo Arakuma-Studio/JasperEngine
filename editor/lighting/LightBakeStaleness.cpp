@@ -125,7 +125,7 @@ namespace jasperengine::editor {
     }
 
     LightBakeStaleness computeLightBakeStaleness(const Scene& scene, const BakedLightingData* data,
-                                                 std::unordered_map<Entity, AABB>& bakedBounds){
+                                                 std::unordered_map<Entity, AABB>& bakedBounds, const Project* project){
         LightBakeStaleness out;
         const std::vector<Entity> lights = LightBakeCollector::bakedLights(scene);
         out.lights.reserve(lights.size());
@@ -169,7 +169,10 @@ namespace jasperengine::editor {
                 const uint64_t old = found->second;
                 stored.erase(found);
                 if (LightBakeCollector::transformPart(hash) != LightBakeCollector::transformPart(old)) touch.reasons |= LIGHT_STALE_MESH_MOVED;
-                if (LightBakeCollector::contentPart(hash) != LightBakeCollector::contentPart(old)) touch.reasons |= LIGHT_STALE_MESH_CHANGED;
+                if (LightBakeCollector::contentPart(hash) != LightBakeCollector::contentPart(old) &&
+                        LightBakeCollector::loadingReason(scene, entity, project).empty()){
+                    touch.reasons |= LIGHT_STALE_MESH_CHANGED;
+                }
                 if (!touch.reasons){
                     if (hasBounds) bakedBounds[entity] = now;
                     continue;
@@ -181,9 +184,13 @@ namespace jasperengine::editor {
             touches[entity] = std::move(touch);
         }
         for (const auto& [entity, hash] : stored){
-            (void)hash;
             Touch touch;
             touch.reasons = LIGHT_STALE_MESH_REMOVED;
+            // not a contributor now because its geometry is still loading: only its place counts
+            if (scene.isEntityCreated(entity) && !LightBakeCollector::loadingReason(scene, entity, project).empty()){
+                if (LightBakeCollector::transformHash(scene, entity) == LightBakeCollector::transformPart(hash)) continue;
+                touch.reasons = LIGHT_STALE_MESH_MOVED;
+            }
             addOld(entity, touch);
             touches[entity] = std::move(touch);
         }

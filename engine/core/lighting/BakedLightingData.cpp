@@ -143,8 +143,9 @@ namespace {
 
     // What indexes into the atlas and the light table (checked once the payload is known to fit)
     bool validateLightBakeEntries(const BakedLightingData& data, std::string& error) {
-        const int maskChannels = data.maskLayersPerPage * 4;
-        const int bounceChannels = data.bounceLayersPerPage * 4;
+        // no page, no channel: a bake without receivers keeps only its lights' depth tiles
+        const int maskChannels = data.pageCount > 0 ? data.maskLayersPerPage * 4 : 0;
+        const int bounceChannels = data.pageCount > 0 ? data.bounceLayersPerPage * 4 : 0;
         const int tilesPerRow = data.depthTilesPerRow();
         const int tiles = tilesPerRow * tilesPerRow;
         for (size_t i = 0; i < data.lights.size(); i++) {

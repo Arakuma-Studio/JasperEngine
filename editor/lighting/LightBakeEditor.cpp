@@ -17,7 +17,7 @@
 #include "jobs/JobSystem.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "subsystem/RenderSystem.h"
-#include "subsystem/TransformPropagation.h"
+#include "lighting/LightingTransforms.h"
 
 #include <algorithm>
 #include <cctype>
@@ -50,6 +50,9 @@ namespace jasperengine::editor {
         jobs::TaskRef task;
 
         bool cancelRequested = false;
+        // waiting for its contributors to load (R18): no job yet, `options` says what to start
+        bool waiting = false;
+        StartOptions options;
         LightBakeOutcome outcome;       // mode, quality, ran, reason, estimate: known at start
         std::vector<DoneFn> callbacks;
         std::string sceneName;
@@ -244,8 +247,8 @@ namespace jasperengine::editor {
 
     void LightBakeEditor::refreshStaleness(SceneProject& sceneProject, SceneState& state){
         // world values a frame has not propagated yet (an edit made this tick, a headless editor)
-        updateWorldTransforms(*sceneProject.scene);
-        state.staleness = computeLightBakeStaleness(*sceneProject.scene, state.data.get(), state.bakedBounds);
+        lightingtransform::updateWorldValues(*sceneProject.scene);
+        state.staleness = computeLightBakeStaleness(*sceneProject.scene, state.data.get(), state.bakedBounds, state.project);
         // R13, R86: a stale light draws as a Realtime light here, as the build ships it
         if (BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime()){
             if (runtime->hasData()){
@@ -345,8 +348,9 @@ namespace jasperengine::editor {
         const Run& run = *it->second.run;
         const LightBakeQuality quality = run.outcome.quality;
         out.title = "Bake lighting of '" + run.sceneName + "'";
-        out.phase = (LightBakePhase)run.job->phase.load(std::memory_order_relaxed);
-        out.phaseFraction = std::clamp(run.job->phaseFraction.load(std::memory_order_relaxed), 0.0f, 1.0f);
+        // (waiting for its contributors: the start of the collect phase)
+        out.phase = run.job ? (LightBakePhase)run.job->phase.load(std::memory_order_relaxed) : LightBakePhase::COLLECT;
+        out.phaseFraction = run.job ? std::clamp(run.job->phaseFraction.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
         float total = 0.0f, done = 0.0f;
         for (int p = 0; p < LIGHT_BAKE_PHASE_COUNT; p++){
             const float weight = lbePhaseWeight((LightBakePhase)p, quality);
@@ -415,7 +419,46 @@ namespace jasperengine::editor {
             return true;
         }
 
-        updateWorldTransforms(scene);
+        // R18: a snapshot only of contributors that finished loading (a mesh asset read, a model
+        // loaded and cooked, a primitive's lightmap set built): until then the bake waits in update()
+        const std::vector<std::pair<Entity, std::string>> loading = LightBakeCollector::loadingContributors(scene, project);
+        if (!loading.empty()){
+            auto run = std::make_shared<Run>();
+            run->waiting = true;
+            run->options = options;
+            run->options.onDone = nullptr;
+            run->outcome = outcome;
+            run->sceneName = sceneProject->name;
+            run->scene = sceneProject->scene;
+            run->started = std::chrono::steady_clock::now();
+            if (options.onDone) run->callbacks.push_back(std::move(options.onDone));
+            state->run = std::move(run);
+            Backend::getApp().requestFrame();
+            return true;
+        }
+        std::vector<DoneFn> callbacks;
+        if (options.onDone) callbacks.push_back(std::move(options.onDone));
+        return begin(project, sceneProject, state, options, std::move(callbacks), false, refused, estimate);
+    }
+
+    bool LightBakeEditor::begin(Project* project, SceneProject* sceneProject, SceneState* state, const StartOptions& options,
+                                std::vector<DoneFn> callbacks, bool deferred, LightBakeOutcome* refused, mcp::JobEstimate* estimate){
+        LightBakeOutcome outcome;
+        outcome.mode = options.mode;
+        outcome.quality = options.quality;
+        Scene& scene = *sceneProject->scene;
+        auto refuse = [&](const std::string& code, const std::string& error){
+            outcome.errorCode = code;
+            outcome.error = error;
+            keep(*state, sceneProject->name, outcome);
+            if (refused) *refused = outcome;
+            // a start that waited for its contributors already said yes: its callers hear the refusal
+            if (deferred){
+                for (DoneFn& callback : callbacks) callback(outcome);
+            }
+            return false;
+        };
+        lightingtransform::updateWorldValues(scene);
         readData(project, *sceneProject, *state);
         const std::vector<Entity> lights = LightBakeCollector::bakedLights(scene);
         if (LightBakeCollector::contributors(scene).empty()){
@@ -513,7 +556,7 @@ namespace jasperengine::editor {
         run->sceneName = sceneProject->name;
         run->scene = sceneProject->scene;
         run->started = std::chrono::steady_clock::now();
-        if (options.onDone) run->callbacks.push_back(std::move(options.onDone));
+        run->callbacks = std::move(callbacks);
 
         jobs::SubmitOptions submitOptions;
         submitOptions.lane = jobs::Lane::Background;
@@ -538,7 +581,7 @@ namespace jasperengine::editor {
         const auto it = scenes.find(sceneId);
         if (it == scenes.end() || !it->second.run) return false;
         it->second.run->cancelRequested = true;
-        it->second.run->job->cancel.store(true, std::memory_order_relaxed);
+        if (it->second.run->job) it->second.run->job->cancel.store(true, std::memory_order_relaxed);
         return true;
     }
 
@@ -662,7 +705,8 @@ namespace jasperengine::editor {
         }
         for (auto it = scenes.begin(); it != scenes.end();){
             SceneState& state = it->second;
-            if (state.run && state.run->task.isReady()) land(project, state);
+            if (state.run && state.run->waiting) pollWaiting(project, state);
+            if (state.run && !state.run->waiting && state.run->task.isReady()) land(project, state);
             SceneProject* sceneProject = project->getScene(it->first);
             const bool open = sceneProject && sceneProject->scene && sceneProject->scene == state.scene;
             if (!open){
@@ -691,9 +735,52 @@ namespace jasperengine::editor {
         if (isBusy()) Backend::getApp().requestFrame();
     }
 
+    void LightBakeEditor::pollWaiting(Project* project, SceneState& state){
+        std::shared_ptr<Run> run = state.run;
+        SceneProject* sceneProject = project->getScene(state.sceneId);
+        const bool open = sceneProject && sceneProject->scene == run->scene && state.scene == run->scene;
+        LightBakeOutcome outcome = run->outcome;
+        if (open && !run->cancelRequested && sceneProject->playState == ScenePlayState::STOPPED){
+            const std::vector<std::pair<Entity, std::string>> loading = LightBakeCollector::loadingContributors(*sceneProject->scene, project);
+            if (loading.empty()){
+                state.run.reset();
+                std::vector<DoneFn> callbacks = std::move(run->callbacks);
+                begin(project, sceneProject, &state, run->options, std::move(callbacks), true, nullptr, nullptr);
+                if (state.run) state.run->started = run->started;
+                return;
+            }
+            if (lbeSeconds(run->started) < run->options.readyTimeoutSeconds) return;
+            outcome.errorCode = "not_ready";
+            outcome.error = "the contributors did not finish loading in " + std::to_string((int)run->options.readyTimeoutSeconds) +
+                            " s, so nothing was baked:";
+            for (size_t i = 0; i < loading.size() && i < 8; i++){
+                const Entity entity = loading[i].first;
+                const std::string name = sceneProject->scene->isEntityCreated(entity) ? sceneProject->scene->getEntityName(entity) : std::string();
+                outcome.error += std::string(i ? "," : "") + " '" + (name.empty() ? "Entity " + std::to_string(entity) : name) + "' (" + loading[i].second + ")";
+            }
+            if (loading.size() > 8) outcome.error += " and " + std::to_string(loading.size() - 8) + " more";
+        }else if (run->cancelRequested){
+            outcome.cancelled = true;
+            outcome.errorCode = "cancelled";
+            outcome.error = "the bake was cancelled; nothing changed";
+        }else if (!open){
+            outcome.errorCode = "scene_closed";
+            outcome.error = "the scene closed before the bake began: nothing was written";
+        }else{
+            outcome.errorCode = "playing";
+            outcome.error = "the scene entered Play mode before the bake began: bake again in edit mode";
+        }
+        state.run.reset();
+        outcome.seconds = lbeSeconds(run->started);
+        if (open) keep(state, run->sceneName, outcome);
+        else Out::error("Baked lighting of '%s': %s", run->sceneName.c_str(), outcome.error.c_str());
+        for (DoneFn& callback : run->callbacks) callback(outcome);
+    }
+
     void LightBakeEditor::wait(Project* project, uint32_t sceneId){
         const auto it = scenes.find(sceneId);
-        if (it == scenes.end() || !it->second.run) return;
+        // (a start still waiting for its contributors needs the editor's frames: update() begins it)
+        if (it == scenes.end() || !it->second.run || it->second.run->waiting) return;
         it->second.run->task.wait();
         update(project);
     }

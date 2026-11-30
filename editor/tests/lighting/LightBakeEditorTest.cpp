@@ -9,9 +9,13 @@
 #include "Out.h"
 #include "Project.h"
 #include "Scene.h"
+#include "Engine.h"
 #include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
+#include "command/type/ModelLoadCmd.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/PositionTweenComponent.h"
 #include "component/Transform.h"
 #include "cook/LightBakeCook.h"
@@ -20,6 +24,7 @@
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightBakeFindings.h"
 #include "lighting/LightBakeStaleness.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "support/TestTempDir.h"
 
@@ -82,6 +87,8 @@ namespace {
         mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), 6, (char*)&indices[0], sizeof(uint16_t));
         mesh.aabb = box;
         mesh.contributeBakedLighting = true;
+        // as MeshSystem's update leaves it: the lightmap set matched to the switch (R16, R18)
+        mesh.primitiveLightmapMatched = true;
         mesh.castShadows = true;
         mesh.receiveShadows = receives;
         return entity;
@@ -552,6 +559,142 @@ TEST_F(LightBakeEditorTest, LandedBakeReachesTheRuntime){
     EXPECT_FALSE(runtime->hasData());
     EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::NOT_BAKED);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R14, R52 (a model asset, both layouts): a Model with Contribute Baked Lighting on and no second UV
+// set gets mesh_missing_lightmap_uv on the Model, with Generate Lightmap UVs as its fix; its mesh
+// still occludes in a bake. With Preserve Hierarchy the mesh is a child entity and the switch the
+// Model's own (empty) mesh
+TEST_F(LightBakeEditorTest, ModelWithoutLightmapUvsIsFoundAndOccludes){
+    struct SyncLoads {
+        const bool async = Engine::isAsyncLoading();
+        SyncLoads(){ Engine::setAsyncLoading(false); }
+        ~SyncLoads(){ Engine::setAsyncLoading(async); }
+    } syncLoads;
+    const fs::path model = project->getAssetsPath() / "models" / "box.gltf";
+    fs::create_directories(model.parent_path());
+    fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/shader-library-export/assets/models/box.gltf", model,
+                  fs::copy_options::overwrite_existing);
+    const std::string projectRelative = project->normalizeToProjectRelative(model).generic_string();
+    addLight(*scene, "Lamp", Vector3(0, 1.5f, 0), 6.0f);
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    for (bool hierarchy : {false, true}){
+        SCOPED_TRACE(hierarchy ? "preserve hierarchy" : "mesh on the Model");
+        CreateEntityCmd* create = new CreateEntityCmd(project.get(), sceneProject->id, "Crate", EntityCreationType::MODEL);
+        create->setQuiet(true);
+        history->addCommandNoMerge(create);
+        const Entity crate = create->getEntity();
+        scene->getComponent<ModelComponent>(crate).preserveHierarchy = hierarchy;
+        history->addCommandNoMerge(new ModelLoadCmd(project.get(), sceneProject->id, crate, model.generic_string()));
+        ASSERT_FALSE(scene->getComponent<ModelComponent>(crate).loadedFilename.empty());
+        scene->getComponent<MeshComponent>(crate).contributeBakedLighting = true;
+        // (MeshSystem's next update would match it; none runs here)
+        scene->getComponent<MeshComponent>(crate).primitiveLightmapMatched = true;
+
+        Entity geometry = crate;
+        for (const auto& [node, child] : scene->getComponent<ModelComponent>(crate).meshNodesMapping){
+            (void)node;
+            geometry = child;
+        }
+        EXPECT_EQ(geometry != crate, hierarchy) << "the layout under test";
+        const std::vector<Entity> contributors = LightBakeCollector::contributors(*scene);
+        EXPECT_TRUE(std::count(contributors.begin(), contributors.end(), geometry)) << "the mesh with the geometry contributes";
+        EXPECT_EQ(LightBakeCollector::contributionOwner(*scene, geometry), crate);
+
+        const std::vector<LightBakeFinding>* findings = editor().findings(project.get(), sceneProject->id, true);
+        ASSERT_NE(findings, nullptr);
+        const auto found = std::find_if(findings->begin(), findings->end(), [&](const LightBakeFinding& f){
+            return f.code == "mesh_missing_lightmap_uv" && f.entity == crate;
+        });
+        ASSERT_NE(found, findings->end()) << "on the Model, where the Inspector shows it";
+        EXPECT_EQ(found->fix.tool, "set_model_import_settings");
+        EXPECT_EQ(found->fix.arguments["paths"], mcp::Json::array({projectRelative}));
+        EXPECT_EQ(found->fix.arguments["settings"]["generate_lightmap_uvs"], true);
+
+        // R14: it occludes, and receives nothing (it is lit as a moving object)
+        const std::shared_ptr<LightBakeInput> input = LightBakeCollector::collect(*scene, LightBakeCollector::Options());
+        const auto contributor = std::find_if(input->contributors.begin(), input->contributors.end(),
+                                              [&](const LightBakeContributor& c){ return c.entity == geometry; });
+        ASSERT_NE(contributor, input->contributors.end());
+        EXPECT_TRUE(contributor->lightmapUVs.empty());
+        ASSERT_FALSE(contributor->submeshes.empty());
+        EXPECT_TRUE(contributor->submeshes[0].occludes);
+        EXPECT_FALSE(contributor->submeshes[0].indices.empty());
+    }
+}
+
+// R18: a bake started right after a load waits until its contributors are ready (a built-in
+// primitive's lightmap set not built yet, a model still loading), then snapshots them all; past its
+// timeout it fails naming what never became ready
+TEST_F(LightBakeEditorTest, BakeWaitsForContributorsToLoad){
+    struct SyncLoads {
+        const bool async = Engine::isAsyncLoading();
+        SyncLoads(){ Engine::setAsyncLoading(false); }
+        ~SyncLoads(){ Engine::setAsyncLoading(async); }
+    } syncLoads;
+    MeshSystem& meshes = *scene->getSystem<MeshSystem>();
+    // a Plane saved before its lightmap set was built (as a scene saved in the same frame as the switch)
+    const Entity floor = scene->createEntity();
+    scene->setEntityName(floor, "Floor");
+    scene->addComponent<Transform>(floor, Transform());
+    scene->addComponent<MeshComponent>(floor, MeshComponent());
+    meshes.createPlane(scene->getComponent<MeshComponent>(floor), 16.0f, 4.0f);
+    scene->getComponent<MeshComponent>(floor).contributeBakedLighting = true;
+    // a Model whose load is still to run
+    const fs::path model = project->getAssetsPath() / "models" / "box.gltf";
+    fs::create_directories(model.parent_path());
+    fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/shader-library-export/assets/models/box.gltf", model,
+                  fs::copy_options::overwrite_existing);
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    CreateEntityCmd* create = new CreateEntityCmd(project.get(), sceneProject->id, "Crate", EntityCreationType::MODEL);
+    create->setQuiet(true);
+    history->addCommandNoMerge(create);
+    const Entity crate = create->getEntity();
+    history->addCommandNoMerge(new ModelLoadCmd(project.get(), sceneProject->id, crate, model.generic_string()));
+    scene->getComponent<MeshComponent>(crate).contributeBakedLighting = true;
+    scene->getComponent<ModelComponent>(crate).needUpdateModel = true;
+    addLight(*scene, "Lamp", Vector3(-1, 1.5f, 0), 4.0f);
+
+    const std::vector<std::pair<Entity, std::string>> loading = LightBakeCollector::loadingContributors(*scene, project.get());
+    EXPECT_EQ(loading.size(), 2u);
+    LightBakeOutcome landed;
+    bool done = false;
+    LightBakeEditor::StartOptions options;
+    options.mode = LightBakeRunMode::FULL;
+    options.quality = LightBakeQuality::PREVIEW;
+    options.onDone = [&](const LightBakeOutcome& outcome){ landed = outcome; done = true; };
+    ASSERT_TRUE(editor().start(project.get(), sceneProject->id, options));
+    editor().update(project.get());
+    EXPECT_TRUE(editor().isRunning(sceneProject->id)) << "waiting, nothing snapshot";
+    LightBakeProgress progress;
+    ASSERT_TRUE(editor().progress(sceneProject->id, progress));
+    EXPECT_EQ(progress.phase, LightBakePhase::COLLECT);
+
+    meshes.update(0.0);     // the editor's next frame: the lightmap set built, the model loaded
+    EXPECT_TRUE(LightBakeCollector::loadingContributors(*scene, project.get()).empty());
+    editor().update(project.get());
+    editor().wait(project.get(), sceneProject->id);
+    ASSERT_TRUE(done);
+    ASSERT_TRUE(landed.ok) << landed.error;
+    ASSERT_TRUE(data());
+    ASSERT_EQ(data()->receivers.size(), 1u) << "the Floor receives";
+    EXPECT_EQ(data()->receivers[0].entity, floor);
+    const bool crateBaked = std::any_of(data()->contributors.begin(), data()->contributors.end(),
+                                        [&](const BakedContributorHash& c){ return LightBakeCollector::contributionOwner(*scene, c.entity) == crate; });
+    EXPECT_TRUE(crateBaked) << "the Crate occludes";
+
+    // a model that never finishes loading: the bake fails at its timeout, naming it
+    scene->getComponent<ModelComponent>(crate).needUpdateModel = true;
+    EXPECT_FALSE(hasCode(*editor().findings(project.get(), sceneProject->id, true), "bake_stale"))
+        << "a contributor still loading is not changed or removed";
+    done = false;
+    options.readyTimeoutSeconds = 0.0;
+    options.onDone = [&](const LightBakeOutcome& outcome){ landed = outcome; done = true; };
+    ASSERT_TRUE(editor().start(project.get(), sceneProject->id, options));
+    editor().update(project.get());
+    ASSERT_TRUE(done);
+    EXPECT_EQ(landed.errorCode, "not_ready");
+    EXPECT_NE(landed.error.find("'Crate' (its model is loading)"), std::string::npos) << landed.error;
 }
 
 // R86, the end to end path of ExportTest.StaleLightShipsWithoutBakedData: the build asks the

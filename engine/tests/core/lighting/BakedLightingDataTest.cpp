@@ -199,6 +199,30 @@ TEST(BakedLightingDataTest, RoundTrip) {
     EXPECT_TRUE(read.layers.empty());
 }
 
+// R14, R38: a bake without receivers (no page, no layer) keeps its lights' depth tiles, and no
+// light may name a channel there
+TEST(BakedLightingDataTest, NoReceiversRoundTrip) {
+    BakedLightingData data;
+    data.depthTileSize = 32;
+    data.depthAtlasSize = 68;
+    data.depth.assign(68u * 68u, 0x3C00);
+    data.lights = {light(10, -1, 0), light(11, -1, 1)};
+    for (BakedLight& l : data.lights) l.bounceChannel = -1;
+    std::string error;
+    ASSERT_TRUE(bakedlighting::validate(data, error)) << error;
+    BakedLightingData read;
+    ASSERT_TRUE(bakedlighting::decode(encoded(data, bakedlighting::FileForm::Editor, &testZstd), read, error)) << error;
+    expectSame(data, read, true);
+    EXPECT_EQ(read.pageCount, 0);
+    EXPECT_TRUE(read.layers.empty());
+
+    // a channel with no page to hold it is refused, whatever the layers per page say
+    data.maskLayersPerPage = 1;
+    data.lights[0].maskChannel = 0;
+    EXPECT_FALSE(bakedlighting::validate(data, error));
+    EXPECT_NE(error.find("mask channel 0 of 0"), std::string::npos) << error;
+}
+
 TEST(BakedLightingDataTest, NewerVersionRefusedWithBothVersions) {
     std::vector<uint8_t> bytes = encoded(sample(), bakedlighting::FileForm::Editor, &testZstd);
     bytes[4] = static_cast<uint8_t>(BakedLightingData::VERSION + 1);

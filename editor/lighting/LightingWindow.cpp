@@ -9,12 +9,12 @@
 #include "Theme.h"
 #include "App.h"
 #include "component/LightComponent.h"
-#include "component/Transform.h"
 #include "external/IconsFontAwesome6.h"
 #include "lighting/BakedLightingData.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightingActions.h"
+#include "lighting/LightingTransforms.h"
 #include "mcp/JobEstimate.h"
 #include "util/FileUtils.h"
 #include "window/SceneWindow.h"
@@ -420,10 +420,11 @@ void LightingWindow::drawSceneBadges(Project* project, SceneProject& sceneProjec
         const std::string marks = lwMarks(light);
         if (!mixed && marks.empty()) continue;
         const Entity entity = lights->getEntity(i);
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (!transform || !transform->visible || !scene->isEntityActiveInHierarchy(entity)) continue;
+        Vector3 position;
+        if (!lightingtransform::isVisible(*scene, entity) || !lightingtransform::worldPosition(*scene, entity, position) ||
+                !scene->isEntityActiveInHierarchy(entity)) continue;
         float sx = 0.0f, sy = 0.0f;
-        if (!toScreen(transform->worldPosition, sx, sy) || sx < canvasMin.x || sy < canvasMin.y || sx > canvasMin.x + canvasSize.x ||
+        if (!toScreen(position, sx, sy) || sx < canvasMin.x || sy < canvasMin.y || sx > canvasMin.x + canvasSize.x ||
                 sy > canvasMin.y + canvasSize.y) {
             continue;
         }
