@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "CodeEditor.h"
+#include "Theme.h"
 #include "component/ScriptComponent.h"
 #include "io/watch/LinkedFolders.h"
 #include "EditorModal.h"
@@ -812,8 +813,8 @@ void editor::CodeEditor::showSettingsButton() {
 
     if (ImGui::BeginPopup("CodeEditorSettingsPopup")) {
         if (ImGui::BeginTable("code_editor_settings_table", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 120.0f);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, editor::Theme::dpi(120.0f));
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, editor::Theme::dpi(80.0f));
 
             float fontSize = AppSettings::getCodeEditorFontSize();
             bool defChanged = std::fabs(fontSize - AppSettings::defaultCodeEditorFontSize) > 1e-4f;
@@ -1753,7 +1754,7 @@ void editor::CodeEditor::show() {
 
         std::string windowTitle = getWindowTitle(instance);
 
-        ImGui::SetNextWindowSize(ImVec2(800, 600), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(editor::Theme::dpi(ImVec2(800, 600)), ImGuiCond_FirstUseEver);
         if (instance.pendingWindowFocus) {
             ImGui::SetNextWindowFocus();
             instance.pendingWindowFocus = false;

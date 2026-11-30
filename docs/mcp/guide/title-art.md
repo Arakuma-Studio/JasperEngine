@@ -93,7 +93,8 @@ ops are below (Languages; Import and export).
 
 - Outputs (`outputs[i]`): `content` all, layers, ink, glow or mask; `scale`; `trim` with
   `padding`; `round_to` (4 for block-compressed textures); `bit_depth` 8 or 16; `alpha_bleed`;
-  `max_size`. Configure them with `edit_title` (`set {"outputs[0].scale": 2}`).
+  `max_size`; `pixel_grid` (a pixel-art title: one pixel per Pixelate cell at any size, instead of
+  a fractional `scale`). Configure them with `edit_title` (`set {"outputs[0].scale": 2}`).
 - `logo.titleart` bakes `logo.titleart.png` (main), `logo.titleart.<id>.png` and the sidecar
   `logo.titleart.bake.json` (frame, origin, outputs, alpha bounds). Every output shares one trimmed
   frame, so layered parts register exactly. The PNGs are ordinary textures: place them like any

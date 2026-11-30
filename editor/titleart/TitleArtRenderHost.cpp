@@ -100,8 +100,16 @@ std::shared_ptr<FontFace> EditorTitleAssetResolver::loadFont(const titleart::Res
     const auto key = std::make_pair(asset.path + "@" + std::to_string(asset.revision), faceIndex);
     auto it = fonts.find(key);
     if (it != fonts.end()) return it->second;
+    // read from the plain file system, not FontFace::loadFile: its engine File needs the System
+    // singleton, which the headless `check` has not (it aborted there)
+    std::string bytes;
+    if (!assetio::readFile(fs::path(asset.path), bytes)) {
+        if (error) *error = "Font file not found: " + asset.path;
+        return nullptr;
+    }
     // Title Art draws outlines through HarfBuzz, so a face stb_truetype cannot rasterize (CFF2) opens
-    std::shared_ptr<FontFace> face = FontFace::loadFile(asset.path, faceIndex, error, FontFaceRasterizer::Optional);
+    std::shared_ptr<FontFace> face = FontFace::loadMemory(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), faceIndex, true,
+                                                          asset.path, error, FontFaceRasterizer::Optional);
     if (face) fonts[key] = face;
     return face;
 }

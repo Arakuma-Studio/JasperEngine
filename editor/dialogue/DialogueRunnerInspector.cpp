@@ -6,6 +6,7 @@
 // Node (a click selects it in the Dialogue window) and Advance / the option buttons, to test by hand.
 
 #include "window/InspectorWindow.h"
+#include "Theme.h"
 
 #include "command/CommandHandle.h"
 #include "command/type/PropertyCmd.h"
@@ -36,7 +37,7 @@ void editor::InspectorWindow::drawDialogueRunnerComponent(ComponentType cpType, 
         UIProbe::item("inspector.dialoguerunner.open");
         ImGui::SameLine();
         const std::vector<std::string> entries = dialogues::entriesOf(project, path);
-        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SetNextItemWidth(editor::Theme::dpi(160.0f));
         const std::string shown = component->startEntry.empty() ? std::string("Start Entry: (default)") : "Start Entry: " + component->startEntry;
         if (ImGui::BeginCombo("##dialogue_entries", shown.c_str())) {
             std::vector<std::string> choices = {""};

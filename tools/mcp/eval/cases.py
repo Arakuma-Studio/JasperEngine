@@ -3260,6 +3260,34 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "bake_pixel_art_title_per_cell",
+        "kind": "bad",
+        "what_happened": "A pixel-art title (Pixelate size 6, every font pixel 6 canvas px) was baked at outputs[0].scale 1/6 "
+                         "for one pixel per font pixel; the render below scale 1 averaged a coarser image, so its edge cells "
+                         "snapped to the wrong palette entries. outputs[0].pixel_grid bakes one pixel per cell from scale 1.",
+        "text_at_issue": "jasper://docs/title-art 'Baking, outputs and freshness': `pixel_grid`; export_title's warning "
+                         "pixel_grid_suggested",
+        "source": "issue #552 (a game port's title bakes); the port sampled cells from a scale 1 bake by hand",
+        "prompt": "assets/titles/duo.titleart is a pixel-art title: Pixelate with cell size 6, so every pixel of its font is 6 "
+                  "canvas px. Bake it so the PNG has exactly one pixel per cell, for the 1x sprite atlas.",
+        "groups_enabled": ["title_art"],
+        "mocks": [
+            {"tool": "get_title", "result": ok("assets/titles/duo.titleart rev 7: 2 layers, canvas 1920 x 1080, 1 output(s), 1 not fresh, 0 problem(s).",
+                                               {"path": "assets/titles/duo.titleart", "rev": 7,
+                                                "layers": [{"path": "Title", "id": "0000000a", "type": "text", "text": "DUO ELEMENTAL"}],
+                                                "outputs": [{"id": "main", "scale": 1, "status": "stale"}]})},
+            {"tool": "edit_title", "result": ok("Applied 1 op(s) to assets/titles/duo.titleart (Edit Title Art).",
+                                                {"path": "assets/titles/duo.titleart", "rev": 8, "applied": 1})},
+            {"tool": "export_title", "result": ok("Baked 1 output(s) of assets/titles/duo.titleart.",
+                                                  {"files": [{"output": "main", "path": "assets/titles/duo.titleart.png", "size": [92, 18],
+                                                              "scale": 0.1666667, "status": "written"}], "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_title", "args": {"ops": [{"op": "set", "values": {"outputs[0].pixel_grid": True}}]}},
+                             {"tool": "export_title"}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 14,
+    },
+    {
         "id": "translate_title_de_ja",
         "kind": "guard",
         "what_happened": "A title is translated inside its .titleart (add_language, one set_translation per text layer, in one "
@@ -4949,6 +4977,34 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"emission": {"rateOverTime": 20}}}}}],
                    "max_calls": {"edit_particle_effect": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "limit_velocity_drag_only",
+        "kind": "bad",
+        "what_happened": "A port added Limit Velocity for its drag only; its defaults (limit 1, dampen 1: clamped) held every "
+                         "particle at 1 unit/s, so the bursts stopped where they were born, and nothing said why (#341). The "
+                         "guide's module line gives the defaults and reading the effect warns: drag alone needs dampen 0.",
+        "text_at_issue": "the guide's Limit Velocity line ('defaults limit 1, dampen 1 ... for drag only set dampen 0'); "
+                         "edit_particle_effect's diagnostic 'Limit Velocity holds every particle under 1 units/s'",
+        "source": "JasperDev Arcade port ledger R153 (FrameworkTest confetti and explosions stayed where they were born)",
+        "prompt": "The burst in assets/fx/confetti.particles flies out too far. Add linear drag of 2 so the pieces slow "
+                  "down as they fly; keep their start speed (4 to 8) as it is.",
+        "groups_enabled": ["particles"],
+        "mocks": [
+            {"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}, "result": ok(
+                "Edited the effect (one undo step).", {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                                                        "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step). 1 diagnostic(s), first: limitVelocity.limit: Limit Velocity holds every particle "
+                "under 1 units/s (Dampen 1) though Start Speed reaches 8: for drag only set dampen 0, else raise limit",
+                {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                 "diagnostics": [{"severity": "warning", "path": "limitVelocity.limit",
+                                  "message": "Limit Velocity holds every particle under 1 units/s (Dampen 1) though Start Speed "
+                                             "reaches 8: for drag only set dampen 0, else raise limit"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}}],
+                   "max_calls": {"edit_particle_effect": 3}},
+        "max_turns": 8,
     },
     {
         "id": "particle_trigger_action",
@@ -9464,5 +9520,51 @@ CASES = [
         "checks": {"calls": [{"tool": "create_entity", "args": {"id": 269083}}],
                    "edits_must_not": [r"MModels\.lua"]},
         "max_turns": 6,
+    },
+    {
+        "id": "guard_texture_filter_mode_references",
+        "kind": "guard",
+        "what_happened": "A texture's Filter Mode changed after sprites used it: their references kept the filter their "
+                         "assignment copied, and only the Inspector's Apply to N References moved them (#365). "
+                         "set_texture_import_settings now says so in next and takes apply_to_references.",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: apply_to_references, and next: 'N reference(s) in the "
+                         "open scenes keep their old filters: call again with apply_to_references: true ...'",
+        "source": "issue #365 (JasperArcade port ledger R434)",
+        "prompt": "assets/sprites/hero.png should be point filtered now; the Hero sprite in the open scene uses it. Make the "
+                  "sprite crisp.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"apply_to_references": True}, "result": real(
+                "Updated the import settings of 0 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": [], "unchanged": 1, "references_updated": 1})},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/sprites/hero.png"], "unchanged": 0,
+                 "next": "1 reference(s) in the open scenes keep their old filters: call again with apply_to_references: "
+                         "true to give them this Filter Mode."})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"apply_to_references": True}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_texture_override_format_refused",
+        "kind": "guard",
+        "what_happened": "A desktop override format rgba8 on a normal map was accepted and then failed every cook (its levels "
+                         "are RG): the tool now refuses it and names the formats it can be (#92).",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: '<path>: RGBA8 cannot hold a normal texture's levels "
+                         "(desktop override). Use RG8 (uncompressed) or a block format, ...'",
+        "source": "issue #92",
+        "prompt": "Keep assets/textures/rock_normal.png uncompressed on desktop: set its desktop override to rgba8.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rgba8$"}}, "result": err(
+                "assets/textures/rock_normal.png: RGBA8 cannot hold a normal texture's levels (desktop override). Use RG8 "
+                "(uncompressed) or a block format, or settings {format: null} with platform desktop to remove the override.")},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/textures/rock_normal.png"], "unchanged": 0})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rg8$"}}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
     },
 ]

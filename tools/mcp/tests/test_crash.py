@@ -251,6 +251,30 @@ async def test_notice_after_abnormal_exit():
         ed.check(killed and killed[0]["handled"], f"it stays handled: {reports['reports']}")
 
 
+async def test_sigterm_is_a_clean_exit():
+    """#82: SIGTERM asks for the clean exit, which removes the session marker, so the next start
+    reports no unexpected close (the marker of a dead process is what it reports)."""
+    root = Path(tempfile.mkdtemp(prefix="jasper-sigterm-root-"))
+    env = {"JASPERENGINE_CRASH_REPORT_DIR": str(root)}
+    ed = Editor(create=True, name="Sigterm CI", env=env)
+    await ed.__aenter__()
+    try:
+        session = (await ed.call("get_crash_reports"))["session"]
+        pid = int(session.rsplit("-", 1)[1])
+        marker = root / "sessions" / f"{pid}.json"
+        ed.check(marker.is_file(), "the session marker exists while it runs")
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 120   # a hang guard: the exit waits for nothing slow
+        while marker.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        ed.check(not marker.exists(), "SIGTERM ended the session cleanly: its marker is gone")
+        abnormal = [r for r in (root / "reports").glob("*") if r.name == session]
+        ed.check(not abnormal, f"no report of the stopped session: {abnormal}")
+    finally:
+        await ed.close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 async def test_notice_after_crash():
     with tempfile.TemporaryDirectory(prefix="jasper-segv-root-") as root_text:
         root = Path(root_text)

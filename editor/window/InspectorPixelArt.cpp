@@ -6,6 +6,7 @@
 // Game view's size (the live one in Play) and the warnings. Every edit is one scene undo step.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
@@ -114,5 +115,5 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
 
     // R5: a layer scene's camera (a HUD drawn over the main scene) takes the main scene's layout
     if (pixelart::isLayerScene(*project, sceneProject->id))
-        ImGui::TextDisabled("Layer scene: takes the main scene's layout and draws on its grid directly (Upscale Render Texture is ignored).");
+        editor::textfit::wrappedDisabled("Layer scene: takes the main scene's layout and draws on its grid directly (Upscale Render Texture is ignored).");
 }

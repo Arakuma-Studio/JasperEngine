@@ -81,4 +81,23 @@ TEST(ProjectNonAssetDirs, TestsFolderNeedsItsMarker) {
     project.releaseScenes();
 }
 
+// #517: a folder holding its own project.yaml is another project, at any depth; the root is not
+TEST(ProjectNonAssetDirs, NestedProjectIsSkipped) {
+    TestTempDir dir("nested-project");
+    const fs::path root = dir.path() / "Game";
+    Project project;
+    project.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
+    const fs::path top = project.getProjectPath();
+    fs::create_directories(top / "tools" / "sample");
+    EXPECT_FALSE(project.isNonAssetDir(top / "tools" / "sample"));
+    std::ofstream(top / "tools" / "sample" / "project.yaml") << "name: Sample\n";
+    EXPECT_TRUE(project.isNonAssetDir(top / "tools" / "sample"));
+    EXPECT_FALSE(project.isNonAssetDir(top / "tools"));
+    EXPECT_FALSE(project.isNonAssetDir(top)) << "the project's own root holds project.yaml too";
+    for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
+    project.releaseScenes();
+}
+
 }  // namespace ProjectNonAssetDirsTest_cpp

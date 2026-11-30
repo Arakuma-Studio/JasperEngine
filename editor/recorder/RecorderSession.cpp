@@ -841,7 +841,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     debugViewScene = nullptr;
     drawn = FrameMarks();
     // the game frames from now on are the recording's (frame 0: the first one Play runs)
-    gameFramesAtStart = Engine::getGameFrames();
+    gameFramesAtStart = Engine::getTotalGameFrames();
     gameFramesSeen = gameFramesAtStart;
     stallFrames = gameFramesAtStart;
     previousFixedUiTime = HtmlUIClock::getFixedTime();
@@ -922,7 +922,7 @@ void RecorderSession::prepareFrame() {
     if (!recording() || !host.isPlaying()) return;
     applyDebugView();
     if (Engine::isSimulationHeld() || Engine::isPaused()) return;
-    const uint64_t frames = Engine::getGameFrames();
+    const uint64_t frames = Engine::getTotalGameFrames();
     const uint64_t index = frames >= gameFramesAtStart ? frames - gameFramesAtStart : 0;
     HtmlUIClock::setFixedTime(recordingUiStart + (double)index / current.frameRate + RECORDER_BOUNDARY_NUDGE);
     // game time moves by the scaled step of each recorded frame (Engine.timeScale read per frame)
@@ -1003,7 +1003,7 @@ void RecorderSession::captureFrame() {
     const FrameMarks before = drawn;
     drawn = readMarks();
     const bool drawnReady = drawnWithAllReady(before, drawn);
-    const uint64_t frames = Engine::getGameFrames();
+    const uint64_t frames = Engine::getTotalGameFrames();
     // frames run while Play is not running (none should) are not the recording's
     if (!host.isPlaying()) {
         if (currentState == State::Arming) {
@@ -1113,7 +1113,7 @@ void RecorderSession::recordFrame() {
 // saying what holds the game, rather than wait for ever
 void RecorderSession::checkStall() {
     const Clock::time_point now = Clock::now();
-    const uint64_t frames = Engine::getGameFrames();
+    const uint64_t frames = Engine::getTotalGameFrames();
     if (holdingFrame || frames != stallFrames) {
         stallFrames = frames;
         lastAdvance = now;

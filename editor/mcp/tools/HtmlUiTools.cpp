@@ -50,6 +50,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -69,6 +70,8 @@ constexpr size_t MAX_DIAGNOSTICS = 50;
 constexpr size_t MAX_TEXT = 12000;
 constexpr size_t MAX_FAILURES = 20;
 constexpr size_t MAX_DOCUMENTS_LISTED = 10;
+// assert_ui waits this long for running CSS transitions to end before it measures (#609)
+constexpr int TRANSITION_WAIT_MS = 3000;
 constexpr int DEFAULT_IMAGE_WIDTH = 768;
 
 std::string lowerCopy(std::string text) {
@@ -1332,6 +1335,153 @@ Json rectJson(const hui::InspectRect& r) {
     return box1(r);
 }
 
+void runAssertions(const CallPtr& call, const DocTarget& target, const std::vector<hui::AssertSpec>& specs,
+                   const std::vector<std::pair<double, double>>& viewports, const std::string& mode,
+                   const std::vector<std::string>& languages) {
+    const Json& args = call->args();
+    Project* project = call->ctx().project();
+    SceneProject* sp = targetScene(project, target);
+    DocumentView view;
+    std::string error;
+    if (!documentView(project, sp, target.entity, view, error)) {
+        call->fail(error);
+        return;
+    }
+    const double currentW = std::round(view.info.width), currentH = std::round(view.info.height);
+    std::vector<std::pair<double, double>> sizes = viewports;
+    if (sizes.empty()) sizes.emplace_back(currentW, currentH);
+
+    struct Run {
+        size_t check;
+        double width, height;
+        bool current;
+        hui::AssertResult result;
+        std::string language;
+    };
+    std::vector<Run> runs;
+    std::vector<Outline> matchedOutlines;   // screenshot always: what the checks matched (current layout)
+    if (!languages.empty() && !isPlaying(project)) l10n::refreshEditorLocalization(project);
+    // the language for the layout, then back (TitleArt's global: nothing is remembered)
+    const std::string previousLanguage = TitleArtLanguage::global();
+    const std::vector<std::string> runLanguages = languages.empty() ? std::vector<std::string>{std::string()} : languages;
+    for (const std::string& language : runLanguages) {
+        if (!language.empty()) TitleArtLanguage::setGlobal(language);
+        for (const auto& size : sizes) {
+            const double w = size.first, h = size.second;
+            // another language lays out again even at the current size
+            const bool current = w == currentW && h == currentH && language.empty();
+            auto runAll = [&]() {
+                for (size_t i = 0; i < specs.size(); i++) {
+                    runs.push_back({i, w, h, current, hui::HtmlUIAssertions::run(sp->scene, target.entity, specs[i]), language});
+                }
+            };
+            if (current) {
+                runAll();
+            } else if (!hui::HtmlUIInspector::withViewport(sp->scene, target.entity, static_cast<float>(w), static_cast<float>(h),
+                                                           runAll, error)) {
+                if (!languages.empty()) TitleArtLanguage::setGlobal(previousLanguage);
+                call->fail(error);
+                return;
+            }
+        }
+    }
+    if (!languages.empty()) TitleArtLanguage::setGlobal(previousLanguage);
+    for (const Run& run : runs) {
+        if (!run.result.error.empty()) {
+            call->fail("checks[" + std::to_string(run.check) + "] (" + specs[run.check].selector + "): " + run.result.error);
+            return;
+        }
+    }
+    if (mode == "always") {
+        for (const hui::AssertSpec& spec : specs) {
+            for (const std::string& selector : {spec.selector, spec.with}) {
+                if (selector.empty()) continue;
+                std::vector<hui::InspectElement> found;
+                bool more = false;
+                std::string ignored;
+                if (!hui::HtmlUIInspector::query(sp->scene, target.entity, selector, 0, 50, found, more, ignored)) continue;
+                for (const hui::InspectElement& e : found) {
+                    if (!e.flags.hidden && !e.flags.zeroSize) matchedOutlines.push_back(outline(e.border, CYAN));
+                }
+            }
+        }
+    }
+
+    Json checks = Json::array();
+    size_t passed = 0;
+    std::string lines;
+    std::vector<Outline> failureOutlines;
+    bool otherViewportFailures = false;
+    for (const Run& run : runs) {
+        const hui::AssertSpec& spec = specs[run.check];
+        const std::string type = assertKindNames()[static_cast<size_t>(spec.kind)];
+        const std::string at = viewportText(run.width, run.height) + (run.language.empty() ? std::string() : " " + run.language);
+        Json failures = Json::array();
+        for (size_t f = 0; f < run.result.failures.size(); f++) {
+            const hui::AssertFailure& failure = run.result.failures[f];
+            if (f < MAX_FAILURES) {
+                Json item = {{"ref", failure.ref}, {"message", failure.message}, {"rect", rectJson(failure.rect)}};
+                if (!failure.otherRef.empty()) {
+                    item["other_ref"] = failure.otherRef;
+                    item["other_rect"] = rectJson(failure.otherRect);
+                }
+                failures.push_back(item);
+                lines += "\nFAIL " + type + " \"" + spec.selector + "\" @" + at + ": " + failure.ref + ": " + failure.message;
+            }
+            if (run.current) {
+                if (!failure.otherRef.empty()) failureOutlines.push_back(outline(failure.otherRect, AMBER));
+                failureOutlines.push_back(outline(failure.rect, RED));
+            } else {
+                otherViewportFailures = true;
+            }
+        }
+        if (run.result.failures.size() > MAX_FAILURES) {
+            lines += "\n... " + std::to_string(run.result.failures.size() - MAX_FAILURES) + " more failures of " + type + " \"" +
+                     spec.selector + "\" @" + at;
+        }
+        if (!run.result.inconclusive.empty()) {
+            std::string refs;
+            for (const std::string& ref : run.result.inconclusive) refs += (refs.empty() ? "" : ", ") + ref;
+            lines += "\nINCONCLUSIVE " + type + " \"" + spec.selector + "\" @" + at + ": " + refs +
+                     " (the backdrop is an image, a gradient or the transparent page: pass background)";
+        }
+        Json item = {{"index", run.check}, {"type", type}, {"selector", spec.selector},
+                     {"viewport", Json::array({std::lround(run.width), std::lround(run.height)})},
+                     {"passed", run.result.passed}, {"matched", run.result.matched}, {"failures", failures},
+                     {"inconclusive", run.result.inconclusive}};
+        if (!run.language.empty()) item["language"] = run.language;
+        if (run.result.failures.size() > MAX_FAILURES) item["failures_truncated"] = true;
+        checks.push_back(item);
+        if (run.result.passed) passed++;
+    }
+    const size_t total = runs.size();
+    Json data = {{"document", view.json}, {"passed", passed == total}, {"failed", total - passed}, {"total", total},
+                 {"checks", checks}};
+    std::string text = "assert_ui: " + std::to_string(passed) + "/" + std::to_string(total) + " passed." + lines;
+    const std::vector<std::string> moving = hui::HtmlUIAssertions::runningTransitions(sp->scene, target.entity);
+    if (!moving.empty()) {
+        data["transitions_running"] = moving;
+        text += "\nMeasured while CSS transitions still ran on " + moving.front() +
+                (moving.size() > 1 ? " and " + std::to_string(moving.size() - 1) + " more" : std::string()) +
+                " (the UI clock is held, or they outlast " + std::to_string(TRANSITION_WAIT_MS / 1000) + " s).";
+    }
+    ToolResult result = ToolResult::success(text, data);
+
+    const bool currentFailures = !failureOutlines.empty();
+    const bool image = mode == "always" || (mode == "on_failure" && currentFailures);
+    if (otherViewportFailures && mode != "never") {
+        result.text += "\nFailures at other viewports have no image (the Game view shows the current layout, " +
+                       viewportText(currentW, currentH) + ").";
+    }
+    if (!image) {
+        call->reply(std::move(result));
+        return;
+    }
+    std::vector<Outline> outlines = std::move(matchedOutlines);
+    outlines.insert(outlines.end(), failureOutlines.begin(), failureOutlines.end());
+    replyWithImage(call, std::move(result), target, std::move(outlines), maxWidthArg(args));
+}
+
 void assertUiTool(const CallPtr& call) {
     const Json& args = call->args();
     if (!args.contains("checks") || !args["checks"].is_array() || args["checks"].empty()) {
@@ -1395,141 +1545,23 @@ void assertUiTool(const CallPtr& call) {
     }
 
     withDocument(call, [call, specs, viewports, mode, languages](const DocTarget& target) {
-        const Json& args = call->args();
-        Project* project = call->ctx().project();
-        SceneProject* sp = targetScene(project, target);
-        DocumentView view;
-        std::string error;
-        if (!documentView(project, sp, target.entity, view, error)) {
-            call->fail(error);
+        SceneProject* sp = targetScene(call->ctx().project(), target);
+        double start = 0;
+        if (!sp || hui::HtmlUIAssertions::runningTransitions(sp->scene, target.entity, &start).empty()) {
+            runAssertions(call, target, specs, viewports, mode, languages);
             return;
         }
-        const double currentW = std::round(view.info.width), currentH = std::round(view.info.height);
-        std::vector<std::pair<double, double>> sizes = viewports;
-        if (sizes.empty()) sizes.emplace_back(currentW, currentH);
-
-        struct Run {
-            size_t check;
-            double width, height;
-            bool current;
-            hui::AssertResult result;
-            std::string language;
-        };
-        std::vector<Run> runs;
-        std::vector<Outline> matchedOutlines;   // screenshot always: what the checks matched (current layout)
-        if (!languages.empty() && !isPlaying(project)) l10n::refreshEditorLocalization(project);
-        // the language for the layout, then back (TitleArt's global: nothing is remembered)
-        const std::string previousLanguage = TitleArtLanguage::global();
-        const std::vector<std::string> runLanguages = languages.empty() ? std::vector<std::string>{std::string()} : languages;
-        for (const std::string& language : runLanguages) {
-            if (!language.empty()) TitleArtLanguage::setGlobal(language);
-            for (const auto& size : sizes) {
-                const double w = size.first, h = size.second;
-                // another language lays out again even at the current size
-                const bool current = w == currentW && h == currentH && language.empty();
-                auto runAll = [&]() {
-                    for (size_t i = 0; i < specs.size(); i++) {
-                        runs.push_back({i, w, h, current, hui::HtmlUIAssertions::run(sp->scene, target.entity, specs[i]), language});
-                    }
-                };
-                if (current) {
-                    runAll();
-                } else if (!hui::HtmlUIInspector::withViewport(sp->scene, target.entity, static_cast<float>(w), static_cast<float>(h),
-                                                               runAll, error)) {
-                    if (!languages.empty()) TitleArtLanguage::setGlobal(previousLanguage);
-                    call->fail(error);
-                    return;
-                }
-            }
-        }
-        if (!languages.empty()) TitleArtLanguage::setGlobal(previousLanguage);
-        for (const Run& run : runs) {
-            if (!run.result.error.empty()) {
-                call->fail("checks[" + std::to_string(run.check) + "] (" + specs[run.check].selector + "): " + run.result.error);
-                return;
-            }
-        }
-        if (mode == "always") {
-            for (const hui::AssertSpec& spec : specs) {
-                for (const std::string& selector : {spec.selector, spec.with}) {
-                    if (selector.empty()) continue;
-                    std::vector<hui::InspectElement> found;
-                    bool more = false;
-                    std::string ignored;
-                    if (!hui::HtmlUIInspector::query(sp->scene, target.entity, selector, 0, 50, found, more, ignored)) continue;
-                    for (const hui::InspectElement& e : found) {
-                        if (!e.flags.hidden && !e.flags.zeroSize) matchedOutlines.push_back(outline(e.border, CYAN));
-                    }
-                }
-            }
-        }
-
-        Json checks = Json::array();
-        size_t passed = 0;
-        std::string lines;
-        std::vector<Outline> failureOutlines;
-        bool otherViewportFailures = false;
-        for (const Run& run : runs) {
-            const hui::AssertSpec& spec = specs[run.check];
-            const std::string type = assertKindNames()[static_cast<size_t>(spec.kind)];
-            const std::string at = viewportText(run.width, run.height) + (run.language.empty() ? std::string() : " " + run.language);
-            Json failures = Json::array();
-            for (size_t f = 0; f < run.result.failures.size(); f++) {
-                const hui::AssertFailure& failure = run.result.failures[f];
-                if (f < MAX_FAILURES) {
-                    Json item = {{"ref", failure.ref}, {"message", failure.message}, {"rect", rectJson(failure.rect)}};
-                    if (!failure.otherRef.empty()) {
-                        item["other_ref"] = failure.otherRef;
-                        item["other_rect"] = rectJson(failure.otherRect);
-                    }
-                    failures.push_back(item);
-                    lines += "\nFAIL " + type + " \"" + spec.selector + "\" @" + at + ": " + failure.ref + ": " + failure.message;
-                }
-                if (run.current) {
-                    if (!failure.otherRef.empty()) failureOutlines.push_back(outline(failure.otherRect, AMBER));
-                    failureOutlines.push_back(outline(failure.rect, RED));
-                } else {
-                    otherViewportFailures = true;
-                }
-            }
-            if (run.result.failures.size() > MAX_FAILURES) {
-                lines += "\n... " + std::to_string(run.result.failures.size() - MAX_FAILURES) + " more failures of " + type + " \"" +
-                         spec.selector + "\" @" + at;
-            }
-            if (!run.result.inconclusive.empty()) {
-                std::string refs;
-                for (const std::string& ref : run.result.inconclusive) refs += (refs.empty() ? "" : ", ") + ref;
-                lines += "\nINCONCLUSIVE " + type + " \"" + spec.selector + "\" @" + at + ": " + refs +
-                         " (the backdrop is an image, a gradient or the transparent page: pass background)";
-            }
-            Json item = {{"index", run.check}, {"type", type}, {"selector", spec.selector},
-                         {"viewport", Json::array({std::lround(run.width), std::lround(run.height)})},
-                         {"passed", run.result.passed}, {"matched", run.result.matched}, {"failures", failures},
-                         {"inconclusive", run.result.inconclusive}};
-            if (!run.language.empty()) item["language"] = run.language;
-            if (run.result.failures.size() > MAX_FAILURES) item["failures_truncated"] = true;
-            checks.push_back(item);
-            if (run.result.passed) passed++;
-        }
-        const size_t total = runs.size();
-        Json data = {{"document", view.json}, {"passed", passed == total}, {"failed", total - passed}, {"total", total},
-                     {"checks", checks}};
-        std::string text = "assert_ui: " + std::to_string(passed) + "/" + std::to_string(total) + " passed." + lines;
-        ToolResult result = ToolResult::success(text, data);
-
-        const bool currentFailures = !failureOutlines.empty();
-        const bool image = mode == "always" || (mode == "on_failure" && currentFailures);
-        if (otherViewportFailures && mode != "never") {
-            result.text += "\nFailures at other viewports have no image (the Game view shows the current layout, " +
-                           viewportText(currentW, currentH) + ").";
-        }
-        if (!image) {
-            call->reply(std::move(result));
-            return;
-        }
-        std::vector<Outline> outlines = std::move(matchedOutlines);
-        outlines.insert(outlines.end(), failureOutlines.begin(), failureOutlines.end());
-        replyWithImage(call, std::move(result), target, std::move(outlines), maxWidthArg(args));
+        // a transition is moving the layout (a panel sliding in): measure where it ends
+        const auto began = std::chrono::steady_clock::now();
+        call->waitUntil([call, target, start, began]() {
+            SceneProject* now = targetScene(call->ctx().project(), target);
+            double clock = start;
+            if (!now || hui::HtmlUIAssertions::runningTransitions(now->scene, target.entity, &clock).empty()) return true;
+            // a held clock (Play's auto_pause, a pinned UI time, a Game Time document outside Play) ends none
+            return clock == start && std::chrono::steady_clock::now() - began > std::chrono::milliseconds(300);
+        }, TRANSITION_WAIT_MS, [call, target, specs, viewports, mode, languages](bool) {
+            runAssertions(call, target, specs, viewports, mode, languages);
+        });
     });
 }
 

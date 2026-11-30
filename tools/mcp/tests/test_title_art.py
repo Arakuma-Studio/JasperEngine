@@ -514,6 +514,48 @@ async def test_bake_stale(ed: Editor):
     ed.check_in("document", out.get("changed", []), "saying the document changed")
 
 
+async def test_bake_pixel_grid(ed: Editor):
+    """#552: a Pixelate title baked below scale 1 averages a coarser render than scale 1 draws (the
+    bake suggests pixel_grid); with outputs[0].pixel_grid each cell is one pixel, the frame whole
+    cells, each pixel the scale 1 render at its cell's centre."""
+    await setup(ed)
+    path = "assets/titles/pixel.titleart"
+    await create(ed, path, text="PIXEL")
+    await need_renderer(ed, path)
+    await ed.call("edit_title", path=path, bake="never", ops=[
+        {"op": "add_effect", "layer": "Title", "type": "pixelate", "params": {"size": 6, "levels": 2}},
+        {"op": "add_effect", "layer": "Title", "type": "outline", "params": {"width": 6, "color": "#ff0000"}},
+        {"op": "set", "values": {"outputs[0].scale": 1 / 6, "outputs[0].round_to": 1}}])
+    coarse = await ed.call("export_title", path=path)
+    ed.check(any(w.startswith("pixel_grid_suggested") and "outputs[0].pixel_grid" in w for w in coarse["warnings"]),
+             f"a bake below scale 1 suggests pixel_grid: {coarse['warnings']}")
+    await ed.call("edit_title", path=path, bake="never", ops=[{"op": "set", "values": {"outputs[0].pixel_grid": True}}])
+    baked = await ed.call("export_title", path=path)
+    ed.check(not any(w.startswith("pixel_grid") for w in baked["warnings"]), f"no pixel_grid warning: {baked['warnings']}")
+    f = baked["files"][0]
+    x0, y0, fw, fh = f["frame"]
+    # the canvas (1920 x 1080) centre is a line: the frame is whole 6 px cells
+    ed.check_eq(((x0 - 960) % 6, (y0 - 540) % 6, fw % 6, fh % 6), (0, 0, 0, 0), f"the frame is whole cells: {f['frame']}")
+    ed.check_eq(f["size"], [fw // 6, fh // 6], "one pixel per cell")
+    ed.check(abs(f["scale"] - 1 / 6) < 1e-6, f"the recipe's scale is 1 / cell: {f['scale']}")
+    cells = pngdiff.load(str(ed.project / f["path"]))
+    saved = await ed.call("render_title", path=path, save_path="renders/pixel_grid_full.png", max_width=1920, image="none")
+    full = pngdiff.load(str(ed.project / saved["saved_to"]))
+    ed.check_eq((full[0], full[1]), (1920, 1080), "render_title draws the canvas at scale 1")
+    wrong, opaque = 0, 0
+    for j in range(cells[1]):
+        for i in range(cells[0]):
+            a = cells[2][(j * cells[0] + i) * 4:(j * cells[0] + i) * 4 + 4]
+            sx, sy = x0 + 6 * i + 3, y0 + 6 * j + 3
+            b = full[2][(sy * full[0] + sx) * 4:(sy * full[0] + sx) * 4 + 4]
+            opaque += a[3] == 255
+            if abs(a[3] - b[3]) > 2 or (a[3] > 0 and any(abs(a[c] - b[c]) > 2 for c in range(3))):
+                wrong += 1
+    ed.check(opaque > 0, "the cells show the title")
+    ed.check_eq(wrong, 0, "every pixel is the scale 1 render at its cell's centre")
+    ed.check_eq((await ed.call("get_title", path=path))["outputs"][0]["status"], "fresh", "fresh after the bake")
+
+
 async def test_auto_bake(ed: Editor):
     """AC27 (Auto Bake): with title_art.auto_bake an edit rebakes existing outputs, not as an undo step."""
     await setup(ed)

@@ -64,7 +64,8 @@ namespace jasperengine::editor::vat{
     };
 
     struct VatMeshData{
-        // per vertex; positions are the rest pose (Vertices: the offsets' reference; Bones: bind pose)
+        // per vertex; positions are the rest pose (Vertices: the offsets' reference; Bones: the bind
+        // pose in its bind space, computeVatBake)
         std::vector<float> positions;   // 3 per vertex
         std::vector<float> normals;     // 3 per vertex or empty
         std::vector<float> tangents;    // 4 per vertex (w = sign) or empty

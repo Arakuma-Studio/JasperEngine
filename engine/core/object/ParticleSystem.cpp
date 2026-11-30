@@ -12,6 +12,7 @@
 #include "particles/ParticleEffectLibrary.h"
 #include "particles/ParticleModules.h"
 #include "subsystem/ParticleSubsystem.h"
+#include "util/Angle.h"
 
 #include <algorithm>
 #include <functional>
@@ -892,6 +893,7 @@ void ParticleSystem::setRotationInitializer(Quaternion minRotation, Quaternion m
 
     partAnim.rotationInitializer.minRotation = minRotation;
     partAnim.rotationInitializer.maxRotation = maxRotation;
+    partAnim.rotationInitializer.hasAngles = false;
 }
 
 void ParticleSystem::setRotationInitializer(float minRotation, float maxRotation){
@@ -900,6 +902,9 @@ void ParticleSystem::setRotationInitializer(float minRotation, float maxRotation
 
     partAnim.rotationInitializer.minRotation = Quaternion(0, 0, minRotation);
     partAnim.rotationInitializer.maxRotation = Quaternion(0, 0, maxRotation);
+    partAnim.rotationInitializer.hasAngles = true;
+    partAnim.rotationInitializer.minAngle = Angle::radToDeg(Angle::defaultToRad(minRotation));
+    partAnim.rotationInitializer.maxAngle = Angle::radToDeg(Angle::defaultToRad(maxRotation));
 }
 
 void ParticleSystem::setRotationModifier(float fromTime, float toTime, float fromRotation, float toRotation){

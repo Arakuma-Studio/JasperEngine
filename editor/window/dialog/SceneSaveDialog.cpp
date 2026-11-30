@@ -150,7 +150,7 @@ void SceneSaveDialog::show() {
     bool popupOpen = EditorModal::begin("Save Scene##SaveSceneModal", nullptr, flags);
 
     if (popupOpen) {
-        if (ImGui::BeginChild("DirectoryBrowser", ImVec2(300, 200), true)) {
+        if (ImGui::BeginChild("DirectoryBrowser", editor::Theme::dpi(ImVec2(300, 200)), true)) {
             static ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable;
 
             if (ImGui::BeginTable("DirectoryTree", 1, tableFlags)) {

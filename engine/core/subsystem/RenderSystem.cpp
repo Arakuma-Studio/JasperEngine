@@ -13859,7 +13859,7 @@ void RenderSystem::documentsCanvas(const CameraComponent& camera, float& width, 
     width = 0.0f;
     height = 0.0f;
 #ifdef JASPERENGINE_EDITOR
-    // the editor's Game view outside Play frames the project canvas while the documents keep the
+    // the editor's Game view outside Play frames its game canvas while the documents keep the
     // layout the editor gave them: an Auto Resize UI or 2D camera's clip rectangle is the canvas
     // the view shows, which the documents' canvas pixels are placed in. A game lays its documents
     // out in the canvas its camera covers (they fill the viewport), and a Pixel Perfect Camera

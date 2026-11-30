@@ -8,6 +8,7 @@
 // Hovering a row previews that version as a transient state.
 
 #include "TitleDesignerWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "command/CommandHistory.h"
@@ -40,7 +41,7 @@ namespace {
 void TitleDesignerWindow::drawHistory() {
     JE_PROFILE_SCOPE("TD drawHistory");
     if (newerVersion()) {
-        ImGui::TextDisabled("Written by a newer JasperEngine: nothing to show here");
+        textfit::wrappedDisabled("Written by a newer JasperEngine: nothing to show here");
         return;
     }
     if (!doc.isOpen() || !project) {

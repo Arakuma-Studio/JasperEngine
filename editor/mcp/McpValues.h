@@ -356,6 +356,8 @@ namespace jasperengine::editor::mcp {
         // Asset references: stored (assets-relative) <-> project-relative
         static std::string assetPathToJson(Project* project, const std::string& stored);
         static bool assetPathFromJson(Project* project, const std::string& projectRelative, std::string& stored, std::string& error);
+        // that, or the stored (assets-relative) form of an existing file: a reference either form names
+        static bool storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error);
 
         // ---- YAML <-> JSON ---------------------------------------------------------------
 

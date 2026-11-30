@@ -920,6 +920,34 @@ async def test_assert_contrast_background(ed: Editor):
     await ed.call("delete_entities", scene=S["scene"], entities=[entity])
 
 
+SLIDE_HTML = """<!DOCTYPE html>
+<html><head><link rel="stylesheet" href="slide.css"></head>
+<body><div id="panel"><button class="iap" id="iap">x5<span class="demo-tag">[demo]</span></button></div></body></html>
+"""
+SLIDE_CSS = """* { margin: 0; padding: 0; }
+#panel { position: absolute; left: 1280px; top: 0; width: 300px; height: 200px; transition: left 1.5s linear; }
+#panel.open { left: 980px; }
+.iap { position: absolute; left: 10px; top: 10px; width: 120px; height: 40px; padding: 8px 40px 8px 8px; font-size: 16px; }
+.demo-tag { position: absolute; right: 3px; top: 3px; padding: 0 4px; font-size: 11px; line-height: 14px; }
+"""
+
+
+async def test_assert_waits_for_transitions(ed: Editor):
+    """#609 (WS54): assert_ui right after a change measures where the CSS transitions it started end,
+    not the panel mid-slide; text_fits takes an absolutely positioned badge as a box of its own."""
+    await ensure_scene(ed)
+    made = await document(ed, "assets/ui/slide.html", SLIDE_HTML, "assets/ui/slide.css", SLIDE_CSS)
+    entity = made["entity"]["id"]
+    name = made["entity"]["name"]
+    await ed.call("eval_lua", allow_edit_mode=True, scene=S["scene"],
+                  code=f"UIDocument(scene, entity('{name}')):getElementById('panel'):setClass('open', true) return true")
+    r = await ed.call_raw("assert_ui", {"entity": entity, "screenshot": "never", "checks": [
+        {"type": "within_viewport", "selector": "#panel"}, {"type": "text_fits", "selector": "#iap", "single_line": True}]})
+    ed.check(not r.is_error and r.structured["passed"], f"measured after the slide, the badge in its own box: {r.text}")
+    ed.check("transitions_running" not in r.structured, f"nothing moves any more: {r.structured.get('transitions_running')}")
+    await ed.call("delete_entities", scene=S["scene"], entities=[entity])
+
+
 # ---------------------------------------------------------------------------- play: models, send_input target
 
 async def play_scene(ed: Editor) -> None:

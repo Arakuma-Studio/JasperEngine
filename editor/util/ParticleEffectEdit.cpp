@@ -10,6 +10,8 @@
 #include "component/ParticleSystemComponent.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "texture/TextureFilterMode.h"
+#include "texture/TextureImportSettings.h"
 #include "util/AssetDatabase.h"
 
 #include <filesystem>
@@ -61,7 +63,40 @@ Json ParticleEffectEdit::diff(const Json& before, const Json& after) {
     return patch;
 }
 
-Command* ParticleEffectEdit::build(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, const Edit& edit) {
+particles::ParticleTextureFilter ParticleEffectEdit::textureFilterOf(const Project& project, const std::string& texture) {
+    if (texture.empty()) return particles::ParticleTextureFilter::Default;
+    const fs::path absolute = project.getAssetsPath() / fs::path(texture);
+    std::error_code ec;
+    if (!fs::is_regular_file(absolute, ec)) return particles::ParticleTextureFilter::Default;
+    TextureImportSettings settings;
+    TextureImportSettings::load(absolute.string(), settings);
+    // a texture without a Filter Mode of its own samples as the project's default: Default says that
+    if (!settings.filterMode && !settings.pixelArt) return particles::ParticleTextureFilter::Default;
+    switch (settings.resolvedFilterMode(project.getDefaultFilterMode())) {
+        case TextureFilterMode::Point: return particles::ParticleTextureFilter::Point;
+        case TextureFilterMode::Trilinear: return particles::ParticleTextureFilter::Trilinear;
+        case TextureFilterMode::Bilinear: default: return particles::ParticleTextureFilter::Bilinear;
+    }
+}
+
+namespace {
+
+    // the edit, then the import Filter Mode of a texture it assigned (unless it set the Filter Mode too)
+    ParticleEffectEdit::Edit withTextureFilter(const Project* project, const ParticleEffectEdit::Edit& edit) {
+        return [project, &edit](particles::ParticleEffectDocument& document) {
+            const std::string texture = document.renderer.texture;
+            const particles::ParticleTextureFilter filter = document.renderer.textureFilter;
+            if (!edit(document)) return false;
+            if (document.renderer.texture != texture && document.renderer.textureFilter == filter)
+                document.renderer.textureFilter = ParticleEffectEdit::textureFilterOf(*project, document.renderer.texture);
+            return true;
+        };
+    }
+
+}
+
+Command* ParticleEffectEdit::build(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, const Edit& userEdit) {
+    const Edit edit = withTextureFilter(project, userEdit);
     SceneProject* sceneProject = project->getScene(sceneId);
     if (!sceneProject || !sceneProject->scene) return nullptr;
     Scene* scene = sceneProject->scene;
@@ -94,7 +129,8 @@ Command* ParticleEffectEdit::build(Project* project, uint32_t sceneId, const std
     return multi.release();
 }
 
-Command* ParticleEffectEdit::buildAsset(Project* project, const std::string& assetPath, const Edit& edit) {
+Command* ParticleEffectEdit::buildAsset(Project* project, const std::string& assetPath, const Edit& userEdit) {
+    const Edit edit = withTextureFilter(project, userEdit);
     particles::ParticleEffectDocument document;
     if (!readAsset(assetPath, document)) return nullptr;
     const std::string before = particles::ParticleEffectCodec::write(document);

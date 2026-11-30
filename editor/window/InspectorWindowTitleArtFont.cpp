@@ -8,6 +8,7 @@
 // (import.font.embeddingAcknowledged in its .meta, one undo step per toggle).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "Theme.h"
@@ -102,7 +103,7 @@ void editor::InspectorWindow::drawFontAsset(const fs::path& asset) {
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("Title Art (Realtime and Glyph Atlas titles ship their fonts)");
+    textfit::wrappedDisabled("Title Art (Realtime and Glyph Atlas titles ship their fonts)");
     const std::string metaStamp = stampOf(SetAssetMetaCmd::metaPathOf(asset));
     if (metaStamp != state.metaStamp || state.metaStamp.empty()) {
         state.metaStamp = metaStamp;
