@@ -18,7 +18,6 @@
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
 #include "level/LevelQueries.h"
 #include "mcp/McpValues.h"
 #include "support/EditorTestSupport.h"
@@ -114,7 +113,7 @@ namespace {
         }
 
         void setRect(Entity level, Vector2 at, Vector2 size) {
-            scene->getComponent<Transform>(level).position = Vector3(at.x, at.y, 0.0f);
+            levels::setLocalPosition(scene, level, Vector3(at.x, at.y, 0.0f));
             scene->getComponent<LevelComponent>(level).size = size;
         }
 
@@ -310,12 +309,12 @@ TEST_F(LevelFramesTest, AThumbnailGoesStaleExactlyWhenItsPictureChanges) {
     const uint64_t resized = leveloverview::contentSignature(scene, level);
     EXPECT_NE(resized, tinted);
     // the Grid moved inside it
-    scene->getComponent<Transform>(grid).position = Vector3(1.0f, 0.0f, 0.0f);
+    levels::setLocalPosition(scene, grid, Vector3(1.0f, 0.0f, 0.0f));
     refresh();
     EXPECT_NE(leveloverview::contentSignature(scene, level), resized);
     // moving the whole Level moves its Grid with it: the picture is the same
     const uint64_t placed = leveloverview::contentSignature(scene, level);
-    scene->getComponent<Transform>(level).position = Vector3(-50.0f, 7.0f, 0.0f);
+    levels::setLocalPosition(scene, level, Vector3(-50.0f, 7.0f, 0.0f));
     refresh();
     EXPECT_EQ(leveloverview::contentSignature(scene, level), placed);
 }

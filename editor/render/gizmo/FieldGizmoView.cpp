@@ -10,7 +10,6 @@
 #include "command/type/PropertyCmd.h"
 #include "component/GridComponent.h"
 #include "component/ScriptComponent.h"
-#include "component/Transform.h"
 #include "math/AABB.h"
 #include "math/Plane.h"
 #include "math/Ray.h"

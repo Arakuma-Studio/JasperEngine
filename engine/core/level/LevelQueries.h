@@ -20,6 +20,7 @@
 #include <vector>
 
 namespace jasperengine{
+    class EntityRegistry;
     class Scene;
     struct LevelWorldComponent;
 }
@@ -84,6 +85,13 @@ namespace jasperengine::levels {
     JASPERENGINE_API Matrix4 worldMatrixOf(Scene* scene, Entity entity);
     // every GameObject below `entity`, parents before children
     JASPERENGINE_API std::vector<Entity> descendantsOf(Scene* scene, Entity entity);
+    // the same local read in any registry (a prefab asset's)
+    JASPERENGINE_API Vector3 localPositionOf(EntityRegistry* registry, Entity entity);
+    // a live preview's write (the object placement tool's drag): the local position, the world
+    // values computed again next frame; not an undo step, the gesture's command is
+    JASPERENGINE_API void setLocalPosition(Scene* scene, Entity entity, const Vector3& position);
+    // every world value computed now, for what reads them before a frame ran (tests, a fresh instance)
+    JASPERENGINE_API void updateWorldValues(Scene* scene);
 
 }
 

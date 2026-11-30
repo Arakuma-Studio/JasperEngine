@@ -6,7 +6,7 @@
 #include "Scene.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "players/ModuleUsage.h"
 #include "subsystem/TilemapValues.h"
 #include "tilemap/TileRuleSolver.h"
@@ -26,9 +26,7 @@ namespace {
         Entity current = entity;
         while (current != NULL_ENTITY) {
             if (scene->findComponent<GridComponent>(current)) return current;
-            const Transform* transform = scene->findComponent<Transform>(current);
-            if (!transform) break;
-            current = transform->parent;
+            current = levels::parentOf(scene, current);
         }
         return NULL_ENTITY;
     }
