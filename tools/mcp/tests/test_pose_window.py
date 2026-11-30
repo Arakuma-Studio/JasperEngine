@@ -14,7 +14,10 @@ import re
 import shutil
 import subprocess
 
+from pathlib import Path
+
 import harness
+import ui_input
 from harness import Editor
 
 # the harness owns the Xvfb so xdotool can press real keys in the editor window (keyboard undo).
@@ -627,3 +630,103 @@ async def test_delete_goes_to_the_window_not_the_scene(ed: Editor):
     ed.check_eq(len(harness.find_key(await ed.call("find_entities", name="Hero*"), "entities") or []), heroes, "the GameObject stays")
     await ed.call("undo", scope="project")
     ed.check_eq((await state(ed))["pose_count"], poses, "one undo step")
+
+
+# -- the new GUI with real input (#115, #114, #117): xdotool clicks the rects find_ui_item reports;
+# the screenshots go to SHOTS (default build/test-results/pose-window-gui/, JASPER_POSE_WINDOW_SHOTS
+# overrides it)
+
+SHOTS = harness.REPO / "build" / "test-results" / "pose-window-gui"
+POSE_WINDOW = "Pose Animation"
+AVATAR_WINDOW = "Avatar Configuration"
+
+
+async def shot(ed: Editor, name: str) -> None:
+    shots = Path(os.environ.get("JASPER_POSE_WINDOW_SHOTS", SHOTS))
+    shots.mkdir(parents=True, exist_ok=True)
+    await ed.screenshot("editor", shots / f"{name}.png", focus=False, max_width=0)
+
+
+async def console_errors(ed: Editor, since: int) -> list:
+    r = await ed.call("read_console", since=since, levels=["error", "fatal"])
+    return [e.get("message", "") for e in harness.find_key(r, "entries") or []]
+
+
+async def console_cursor(ed: Editor) -> int:
+    return (await ed.call("read_console", limit=1)).get("next_cursor", 0)
+
+
+async def test_hands_section_presets_with_real_input(ed: Editor):
+    """#117: the Pose tab's Hands section: the right hand's preset combo set to Fist, then Point;
+    the pose's hands follow; undo gives the old shape back"""
+    ui = ui_input.Ui(ed)
+    since = await console_cursor(ed)
+    await focus(ed, entity="Hero", path=WALK, index=0, tab="Pose")
+    ui.focus()
+    await ui.click_revealed("Hands", POSE_WINDOW)
+    before = (await ed.call("get_pose_animation", path=WALK, poses=[0]))["poses"][0].get("hands")
+    # the second hand's preset combo (left first)
+    for preset, expected in (("Fist", {"thumb": 0.8, "index": 1, "middle": 1, "ring": 1, "little": 1, "spread": 0}),
+                             ("Point", {"thumb": 0.8, "index": 0, "middle": 1, "ring": 1, "little": 1, "spread": 0})):
+        await ui.click_revealed("##HandPreset", POSE_WINDOW, index=1)
+        await ui.click_item(preset)
+        await ui.frames(4)
+        hands = (await ed.call("get_pose_animation", path=WALK, poses=[0]))["poses"][0].get("hands", {})
+        ed.check_eq(hands.get("right"), expected, f"{preset}: {hands}")
+        await shot(ed, f"hands_{preset.lower()}")
+    await ed.call("undo", scope="project", steps=2)
+    ed.check_eq((await ed.call("get_pose_animation", path=WALK, poses=[0]))["poses"][0].get("hands"), before, "two undo steps")
+    ed.check_eq(await console_errors(ed, since), [], "no errors")
+
+
+async def test_import_poses_from_a_clip_with_real_input(ed: Editor):
+    """#115: right-click the + card, Import Poses from Clip..., a model's clip typed in, Import: the
+    clip's poses replace the animation's (one undo step)"""
+    ui = ui_input.Ui(ed)
+    since = await console_cursor(ed)
+    st = (await focus(ed, entity="Hero", path=WALK, index=0, tab="Pose"))["state"]
+    poses = st["pose_count"]
+    ui.focus()
+    await ui.click_revealed("##add", POSE_WINDOW, button="3")
+    await ui.click_item("Import Poses from Clip...")
+    await ui.click_item("Clip", "PoseFromClip")
+    await ui.type("assets/models/hero_animated.gltf#Walk")
+    await ui.key("Return")
+    await ui.frames(6)
+    await shot(ed, "import_dialog")
+    await ui.click_item("Import", "PoseFromClip")
+    await ui.frames(6)
+    got = await ed.call("get_pose_animation", path=WALK, detail="summary")
+    ed.check_eq(got["pose_count"], 8, f"8 poses from the Walk clip: {got.get('pose_count')}")
+    ed.check(all(p["name"].startswith("Walk ") for p in got["poses"]), f"named after the clip: {[p['name'] for p in got['poses']]}")
+    await shot(ed, "import_done")
+    await ed.call("undo", scope="project")
+    ed.check_eq((await state(ed))["pose_count"], poses, "one undo step")
+    ed.check_eq(await console_errors(ed, since), [], "no errors")
+
+
+async def test_avatar_turns_the_palms_with_real_input(ed: Editor):
+    """#114: a hand twisted 40 degrees in the Avatar: the rig report's palms hint names the fix; the
+    Avatar's Turn Palms to the Body, then Apply, clears it; undo brings the twist back"""
+    ui = ui_input.Ui(ed)
+    since = await console_cursor(ed)
+    await ed.call("edit_pose_animation", ops=[{"op": "set_humanoid", "model": HERO, "twist": {"left_hand": 40}}])
+    rig = (await ed.call("get_pose_animation", path=WALK, detail="summary"))["rig"]
+    ed.check("left_hand: 0" in rig.get("palms", ""), f"the hint names the twist that undoes it: {rig}")
+    await focus(ed, entity="Hero", path=WALK, index=0, tab="Pose")
+    ui.focus()
+    await ui.click_item("Avatar...", POSE_WINDOW)
+    await ui.click_item("Pose", AVATAR_WINDOW)
+    await ui.frames(6)
+    await shot(ed, "avatar_palms_off")
+    await ui.click_revealed("Turn Palms to the Body", AVATAR_WINDOW)
+    await ui.click_revealed("Apply", AVATAR_WINDOW)
+    await ui.frames(6)
+    await shot(ed, "avatar_palms_turned")
+    rig = (await ed.call("get_pose_animation", path=WALK, detail="summary"))["rig"]
+    ed.check("palms" not in rig, f"no hint once the palms face the body: {rig}")
+    await ed.call("undo", scope="project")
+    rig = (await ed.call("get_pose_animation", path=WALK, detail="summary"))["rig"]
+    ed.check("palms" in rig, f"undo: the twist is back: {rig}")
+    await ed.call("undo", scope="project")
+    ed.check_eq(await console_errors(ed, since), [], "no errors")
