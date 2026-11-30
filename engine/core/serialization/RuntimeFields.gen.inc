@@ -2454,6 +2454,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, slopeBlend, 0xe27ab4fbu, Float),
     JE_RF(SplineExtrudeComponent, stationSpacing, 0x8a5860c0u, Float),
     JE_RF(SplineExtrudeComponent, collision, 0x9236fa57u, Enum),
+    JE_RF(SplineExtrudeComponent, chainSide, 0xc7b610adu, Enum),
 };
 const StructTable kBody_SplineExtrudeComponent{"splineextrude", kBody_SplineExtrudeComponent_fields, std::size(kBody_SplineExtrudeComponent_fields)};
 

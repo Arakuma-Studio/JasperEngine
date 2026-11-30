@@ -2613,7 +2613,7 @@ OVERRIDES.update({
         'doc': ["The cell's tile id (-1: empty) and its flag bits (TileFlip)."],
         'overloads': [([('x', 'integer'), ('y', 'integer')], 'integer, integer')]},
     ('TilemapLayer', 'setCell'): {
-        'doc': ['Writes a cell: a tile id (-1 erases) and TileFlip bits; the touched chunk rebuilds once this frame.'],
+        'doc': ['Writes a cell: a tile id (-1 erases) and TileFlip bits; the touched chunk redraws once this frame, and a Tilemap Collider 2D has its colliders from the next physics step.'],
         'overloads': [([('x', 'integer'), ('y', 'integer'), ('tile', 'integer'), ('flags?', 'integer')], '')]},
     ('TilemapLayer', 'fill'): {
         'doc': ['Fills the inclusive rectangle of cells with one tile (-1 erases), at most 1,000,000 cells.'],

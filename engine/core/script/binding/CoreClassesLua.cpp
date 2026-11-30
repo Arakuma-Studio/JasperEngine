@@ -4322,6 +4322,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("physics2DContactHertz", &Scene::getPhysics2DContactHertz, &Scene::setPhysics2DContactHertz)
         .addProperty("physics2DContactDampingRatio", &Scene::getPhysics2DContactDampingRatio, &Scene::setPhysics2DContactDampingRatio)
         .addProperty("physics2DContactPushSpeed", &Scene::getPhysics2DContactPushSpeed, &Scene::setPhysics2DContactPushSpeed)
+        .addProperty("physics2DContactOffset", &Scene::getPhysics2DContactOffset, &Scene::setPhysics2DContactOffset)
         .addProperty("physics2DJointHertz", &Scene::getPhysics2DJointHertz, &Scene::setPhysics2DJointHertz)
         .addProperty("physics2DJointDampingRatio", &Scene::getPhysics2DJointDampingRatio, &Scene::setPhysics2DJointDampingRatio)
         .addProperty("physics2DBounceThreshold", &Scene::getPhysics2DBounceThreshold, &Scene::setPhysics2DBounceThreshold)

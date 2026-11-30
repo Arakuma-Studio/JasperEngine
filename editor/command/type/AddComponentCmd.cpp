@@ -65,6 +65,18 @@ bool editor::AddComponentCmd::execute() {
                     }
                 }
             }
+            // a Tilemap Collider 2D writes its colliders into its GameObject's Rigidbody 2D: one comes
+            // with it, static (its default), unless the GameObject cannot hold one (a Character
+            // Controller 2D), where the collider warns that it has no body
+            if (componentType == ComponentType::TilemapCollider2DComponent){
+                const std::vector<ComponentType> has = Catalog::findComponents(scene, entity);
+                if (std::find(has.begin(), has.end(), ComponentType::Rigidbody2DComponent) == has.end() &&
+                        Catalog::getComponentConflict(scene, entity, ComponentType::Rigidbody2DComponent).empty()){
+                    ProjectUtils::addEntityComponent(scene, entity, ComponentType::Rigidbody2DComponent, sceneProject->entities);
+                    project->recordPrefabComponentAdded(sceneId, entity, ComponentType::Rigidbody2DComponent);
+                    required.emplace_back(entity, ComponentType::Rigidbody2DComponent);
+                }
+            }
             // a Title Art Renderer draws through an Image (UI) or a Sprite (world): with neither, the
             // one the scene calls for comes in the same undo step (S81 R1)
             if (componentType == ComponentType::TitleArtRendererComponent && TitleArtSystem::spaceOf(scene, entity) == titleart::TitleArtSpace::None){
