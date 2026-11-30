@@ -90,6 +90,7 @@ const ToolModule TOOL_MODULES[] = {
     {registerParticleTools, "Particles: effects and playback", "particles"},   // S20
     {registerTilesetTools, "Tilemaps: tilesets and map import", "tilemaps"},   // S50
     {registerTileRulesTools, "Tilemaps: Tile Rules", "tilemaps"},   // S104
+    {registerLevelCheckTools, "Tilemaps: level checks", "tilemaps"},   // S104
     {registerPaletteTools, "Pixel art: palettes", "pixel_art"},   // S43
     {registerPixelArtTools, "Pixel art: the validator", "pixel_art"},   // S42
     {registerPixelFxTools, "Pixel art: effect contact sheets and checks", "pixel_art"},   // S48
