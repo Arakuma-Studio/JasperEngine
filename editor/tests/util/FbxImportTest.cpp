@@ -635,6 +635,35 @@ TEST(FbxImport, SubmeshOrderFollowsMaterialSlots) {
     EXPECT_EQ(FbxImporter::getImportId(used), FbxImporter::getSourceId(project.fbx));
 }
 
+TEST(FbxImport, AnImportFromBeforeSlotOrderHasTheUsedMaterialsId) {
+    // Before S94 F42 the importer (version 1, no options in its marker) made the Used Materials
+    // order, and the scenes saved "1-<hash>" for its parts: both are the parts an older project,
+    // migrated to Used Materials, imports now. Red before: a migrated project's export took every
+    // scene holding such an id for one saved before its FBX changed, and a save kept writing it.
+    FbxImporter::setDefaultUsedMaterialsOrder(false);
+    const std::string slotsId = FbxImporter::getSourceId(fixture);
+    ASSERT_EQ(std::count(slotsId.begin(), slotsId.end(), '-'), 1) << slotsId;
+    auto importOf = [&](int version) {
+        tinygltf::Value::Object file{{"path", tinygltf::Value(fixture.filename().string())},
+                                     {"hash", tinygltf::Value(slotsId.substr(slotsId.find('-') + 1))}};
+        tinygltf::Value::Object marker{{"version", tinygltf::Value(version)},
+                                       {"files", tinygltf::Value(tinygltf::Value::Array{tinygltf::Value(file)})}};
+        tinygltf::Model model;
+        model.asset.extras = tinygltf::Value(tinygltf::Value::Object{{"jasperengineFbxImport", tinygltf::Value(marker)}});
+        return model;
+    };
+    EXPECT_EQ(FbxImporter::getImportId(importOf(2)), slotsId) << "an import without options follows the material slots";
+
+    FbxImporter::setDefaultUsedMaterialsOrder(true);
+    struct RestoreOrder {
+        ~RestoreOrder() { FbxImporter::setDefaultUsedMaterialsOrder(false); }
+    } restoreOrder;
+    const std::string usedId = FbxImporter::getSourceId(fixture);
+    // the form the scenes store (StreamMigrations.SceneV8FbxImportIdsNameUsedMaterials migrates to it)
+    ASSERT_EQ(usedId, slotsId + "-aa19623c");
+    EXPECT_EQ(FbxImporter::getImportId(importOf(1)), usedId);
+}
+
 TEST(FbxImport, SkinnedGeometricTransform) {
     // CLEIVER's case (R22): the skinned mesh has a geometric translation and its parents a
     // pre-rotation and a non-unit scale. The import's bind pose must skin where ufbx does.

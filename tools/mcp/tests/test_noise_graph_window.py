@@ -203,15 +203,17 @@ async def test_closed_costs_nothing(ed: Editor):
     await open_in_project_window(ed, ui, Path(GRAPH).name)
     await wait_probe(ed, ui, "noisegraph.node.n1")
     await ui.frames(30)
-    tab = await ui.find(WINDOW)
-    ed.check(tab is not None, "the window's tab")
-    tab_rect = tab.get("rect", tab)
+    # the window's panel, by its toolbar's Apply: find_ui_item finds a window by its name only where
+    # it draws a title bar, and docked it draws a tab instead
+    apply = await ui.find("Apply", WINDOW)
+    ed.check(apply is not None and "window_rect" in apply, f"the window's toolbar: {apply}")
+    panel = apply["window_rect"]
     # its tab's close button, as a person closes it (test_undo_ui.py's dock_close_button finds them the same way)
     buttons = [i["rect"] for i in (await ed.call("find_ui_item", label="#CLOSE"))["items"] if i.get("visible", True)]
     on_tab = [b for b in buttons
-              if tab_rect["y"] <= b["y"] + b["height"] / 2 <= tab_rect["y"] + tab_rect["height"]
-              and tab_rect["x"] <= b["x"] + b["width"] / 2 <= tab_rect["x"] + tab_rect["width"] + b["width"]]
-    ed.check(on_tab, f"a close button on the {WINDOW} tab {tab_rect}: {buttons}")
+              if panel["x"] <= b["x"] + b["width"] / 2 <= panel["x"] + panel["width"]
+              and panel["y"] - 2 * b["height"] - 8 <= b["y"] + b["height"] / 2 <= panel["y"] + 2 * b["height"] + 8]
+    ed.check(on_tab, f"a close button on the {WINDOW} tab, at the top of its panel {panel}: {buttons}")
     # the window's own textures, its memory record: the editor's GPU texture total also moves with what a closed
     # tab reveals behind it (the Project window's thumbnails)
     opened = await ed.call("get_memory_stats", prefix="Texture.NoiseGraph")

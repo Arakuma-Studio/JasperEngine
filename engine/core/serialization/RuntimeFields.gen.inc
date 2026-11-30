@@ -2237,6 +2237,7 @@ const FieldEntry kBody_CharacterControllerComponent_fields[] = {
     JE_RF(CharacterControllerComponent, pushBodies, 0xd9c38d8eu, Bool),
     JE_RF(CharacterControllerComponent, movingPlatforms, 0x07b788d0u, Bool),
     JE_RF(CharacterControllerComponent, inheritPlatformYaw, 0x383f8e01u, Bool),
+    JE_RF(CharacterControllerComponent, pushedByKinematics, 0x3bd8dbf0u, Bool),
     JE_RF(CharacterControllerComponent, detectCollisions, 0x157454b4u, Bool),
     JE_RF(CharacterControllerComponent, characterCollisions, 0x3f2d6684u, Bool),
     JE_RF(CharacterControllerComponent, enhancedEdgeRemoval, 0xd94665e7u, Bool),
@@ -2454,6 +2455,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, slopeBlend, 0xe27ab4fbu, Float),
     JE_RF(SplineExtrudeComponent, stationSpacing, 0x8a5860c0u, Float),
     JE_RF(SplineExtrudeComponent, collision, 0x9236fa57u, Enum),
+    JE_RF(SplineExtrudeComponent, chainSide, 0xc7b610adu, Enum),
 };
 const StructTable kBody_SplineExtrudeComponent{"splineextrude", kBody_SplineExtrudeComponent_fields, std::size(kBody_SplineExtrudeComponent_fields)};
 

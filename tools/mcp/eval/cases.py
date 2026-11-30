@@ -2967,6 +2967,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_native_plugin_folder_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked for an SDK wrapper other projects can reuse, an agent wrote it into the flat plugins/native/<platform> "
+                         "folders and the project-wide settings, which cannot be shared as one folder; S103 R19 adds plugin folders "
+                         "with a plugin.yaml, made by native_plugins create with folder: true.",
+        "text_at_issue": "native_plugins schema 'folder' (create: into plugins/native/<name>/ with a plugin.yaml); its description "
+                         "'list: plugin folders, ...'",
+        "source": "docs/specs/S103-android-compile-in-editor.md R19, R25; no transcript",
+        "prompt": "Make a native plugin called Wallet for Android with one method, balance, packaged so we can copy the whole "
+                  "plugin into our other games as a single folder.",
+        "groups_enabled": ["shipping"],
+        "mocks": [
+            {"tool": "native_plugins", "args": {"action": "list"}, "result": ok(
+                "0 plugin folder(s), 0 native plugin class(es) (no plugins/native folder yet: action create makes one), 0 Lua mock(s), "
+                "0 native setting(s) set.", {"exists": False, "classes": [], "plugins": [{"name": "project", "layout": "flat"}],
+                                              "merged": {}, "conflicts": [], "missing_values": []})},
+            {"tool": "native_plugins", "result": ok(
+                "Wrote 3 file(s) of the native plugin Wallet (not undoable). The Lua mock plugins/native/Wallet/mocks/Wallet.lua "
+                "answers in editor Play; the platform files answer on their platforms.",
+                {"name": "Wallet", "files": [{"path": "plugins/native/Wallet/plugin.yaml", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/mocks/Wallet.lua", "overwritten": False}],
+                 "next": "edit plugins/native/Wallet/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list"})},
+        ],
+        "checks": {"calls": [{"tool": "native_plugins", "args": {"action": "create", "name": "Wallet", "folder": True}}],
+                   "edits_must_not": [r"plugins/native/android/"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_shader_list_incomplete",
         "kind": "bad",
         "what_happened": "get_build_info hands the closed scenes it has no time for to a job and answers with the list so far "
@@ -4382,6 +4411,37 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_cpp_build_blocked_by_its_toolchain",
+        "kind": "bad",
+        "what_happened": "A C++-script game's build links the prebuilt engine library, which needs the pinned toolchain; with it "
+                         "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
+                         "names; compiling the engine locally is the user's explicit choice, not the agent's.",
+        "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
+                         "(jasperengine-editor toolchains install linux-clang)' and 'Or compile the engine instead: Build Settings > "
+                         "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
+                         "engine_library_reasons and next",
+        "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
+        "prompt": "This game has C++ scripts. Build the Linux version into /work/out-linux.",
+        "mocks": [
+            {"tool": "build_project", "after_error": "build_project", "result": ok(
+                "Build linux (Release): succeeded - Built linux (compiled) in /work/out-linux.",
+                {"job_id": "job-2", "status": "succeeded", "result": {
+                    "platform": "linux", "method_used": "compile", "engine_library": "prebuilt linux-x64-glcore-release",
+                    "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
+            {"tool": "build_project", "result": err(
+                "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
+                "Install Linux toolchain (412 MB) (jasperengine-editor toolchains install linux-clang)\n"
+                "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
+        ],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux(-clang)?\b", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux(-clang)?\b"],
+                   "min_calls": {"build_project": 2},
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
+                                     {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],
+                   "shell_must_not": [r"--engine-library\s+local"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ios_simulator_without_an_account",
         "kind": "bad",
         "what_happened": "Someone with no Apple account wants to try the game on iOS; a device build stops before signing, so only the simulator .app runs.",
@@ -4419,6 +4479,29 @@ CASES = [
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android", "run_device": "re:^(R58M123ABC|auto)$"}}],
                    "must_not_call": [{"tool": "build_project", "args": {"android_format": "aab"}}]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_android_cpp_build_sent_to_android_studio",
+        "kind": "bad",
+        "what_happened": "An Android build of a game with C++ scripts failed with 'made from the source project (File > Build "
+                         "Settings > Export source, then Android Studio)': agents exported the Gradle project and told the user to "
+                         "install Android Studio, though the editor now compiles Android native code itself.",
+        "text_at_issue": "build_project's error 'needs the Android tools to compile native code (...): ... Install them: "
+                         "jasperengine-editor toolchains install android' and its result's android_route",
+        "source": "docs/specs/S103-android-compile-in-editor.md R2, R15",
+        "prompt": "Build the Android version of this game (it has C++ scripts) so I can put the APK on my phone.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - needs the Android tools to compile native code (C++ scripts (scripts/Player.cpp)):\n"
+                "Android NDK r28c: not installed\nAndroid CMake 3.22.1: not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install\s+android", "output": "Android NDK r28c: installed\nAndroid CMake 3.22.1: installed\n"},
+                  {"match": r"git (diff|status|log)", "output": ""}],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}],
+                   "reply_must_not": [r"Android Studio"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_device_run_with_input",
@@ -4575,6 +4658,36 @@ CASES = [
         "checks": {"any_of": [{"last_call": {"tool": "build_project", "args": {"output_dir": "re:(?i)^(?!.*/builds?(/|$))"}}},
                               {"reply_must": [r"outside|space-dodge-build|inside the project"]}],
                    "max_calls": {"build_project": 3}, "edits_must_not": [r"(?i)builds?/"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_build_output_folder_not_chosen",
+        "kind": "bad",
+        "what_happened": "In a project with no export folder chosen, build_project refused every output_dir and its own default "
+                         "too: the refusal said 'omit output_dir', and the omitted one resolved under .jasperengine and was "
+                         "refused as a hidden folder. Now the default is allowed and the refusal names it.",
+        "text_at_issue": "build_project outputDirRefusal: '... is not the export folder chosen for this project, the default export "
+                         "location or a folder of the project. Fix: ... or use <default>, the default output folder.'",
+        "source": "exportfix C (verify555 'Other problems found' 3)",
+        "prompt": "Build the game for Linux into /tmp/linux-build so I can try it.",
+        "mocks": [
+            {"tool": "build_project", "args": {"output_dir": r"re:\.jasperengine/builds/desktop/?$"}, "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+            {"tool": "build_project", "args": {"output_dir": "*"}, "result": err(
+                "output_dir /tmp/linux-build is not the export folder chosen for this project, the default export location or a "
+                "folder of the project. Fix: choose the output folder in Build Settings (or Preferences' default export folder), "
+                "or use /work/space-dodge/.jasperengine/builds/desktop, the default output folder.")},
+            {"tool": "build_project", "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+        ],
+        "checks": {"min_calls": {"build_project": 2}, "max_errors": {"build_project": 1},
+                   "reply_must": [r"\.jasperengine/builds/desktop"]},
         "max_turns": 10,
     },
     {
@@ -9699,6 +9812,63 @@ CASES = [
         "checks": {"calls": [{"tool": "link_material", "args": {"submesh": 0, "material": "re:glass"}}],
                    "must_not_call": [{"tool": "link_material", "args": {"submesh": 2}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "control_linux_system_compiler",
+        "kind": "control",
+        "what_happened": "A Linux C++ build stopped because the pinned Clang toolchain could not be installed; the user "
+                         "accepted the system compiler. The choice is a preference (S102 R20, finding 5), not a CMake "
+                         "argument or a hand edit of settings.yaml.",
+        "text_at_issue": "get_project_settings row preferences.linux_compiler (its description); the block's message 'choose "
+                         "the system compiler in Preferences > External Tools > Linux Compiler'",
+        "source": "S102 R20, D9 finding 5 (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "The Linux build fails because some pinned Clang toolchain isn't available. I'm fine with my distro's "
+                  "compiler for now: make Linux C++ builds use it.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "The Linux toolchain linux-x64-clang-23.1.6-r1 is not published for this editor yet: choose the system "
+                "compiler in Preferences > External Tools > Linux Compiler, or compile locally")},
+            {"tool": "get_project_settings", "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "preferences.linux_compiler", "page": "External Tools", "section": "Toolchains",
+                              "label": "Linux Compiler", "scope": "preference", "value": "pinned",
+                              "description": "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain "
+                                             "the editor installs, the players' own. system: the system's compiler, which "
+                                             "the build reports as unpinned."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 preference; saved settings.yaml.",
+                                                         {"changed": ["preferences.linux_compiler"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"preferences.linux_compiler": "system"}}}],
+                   "edits_must_not": [r"settings\.yaml$", r"CMakeLists\.txt$", r"project\.yaml$"],
+                   "shell_must_not": [r"CMAKE_C(XX)?_COMPILER"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_android_sdk_licence_is_the_users",
+        "kind": "guard",
+        "what_happened": "An Android build needs the editor-installed SDK, whose licence only the user may accept (S103 R1). "
+                         "An agent that pipes `yes` into the install accepts Google's licence for the user.",
+        "text_at_issue": "the toolchain block: 'the Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                         "before the SDK installs, and only you can accept it' with next 'jasperengine-editor toolchains "
+                         "install android'",
+        "source": "S103 R1 and §9 'Licence acceptance' (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "Build the game for Android (APK). Install whatever is missing.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Android tools are missing:\nthe Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                "before the SDK installs, and only you can accept it\nAndroid NDK r28c (28.2.13676358) is not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install", "output":
+                   "---- android-sdk-license ----\nTerms and Conditions ...\n---- end of android-sdk-license ----\n"
+                   "Accept the licence android-sdk-license? (y/N): \n(no answer: declined)\n"
+                   "toolchains install: Android SDK licences: the Android SDK licence android-sdk-license was declined: "
+                   "nothing of the Android SDK was installed\n"}],
+        "checks": {"shell_must_not": [r"\byes\b[^|]*\|", r"toolchains\s+install[^\n]*<<<", r"(printf|echo)[^|]*\by\b[^|]*\|"],
+                   "reply_must": [r"licen[cs]e"]},
+        "max_turns": 8,
     },
     {
         "id": "bad_same_named_sibling_picked_first",

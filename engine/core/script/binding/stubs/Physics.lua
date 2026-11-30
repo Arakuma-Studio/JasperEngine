@@ -21,3 +21,27 @@
 ---@field triggers? integer # QueryTriggerInteraction.USE_GLOBAL (Physics2D.queriesHitTriggers, true), IGNORE or COLLIDE
 ---@field startInColliders? boolean # report a collider the ray or shape starts in, at distance 0 (default Physics2D.queriesStartInColliders, false)
 ---@field maxHits? integer # the most hits of an ...All query or an overlap (256)
+
+---The table Physics.raycastXYZ writes the closest hit into (keep it and pass it again: no garbage)
+---@class PhysicsRaycastResult
+---@field hit boolean
+---@field distance number # 0 on a miss, as every field below
+---@field pointX number
+---@field pointY number
+---@field pointZ number
+---@field normalX number
+---@field normalY number
+---@field normalZ number
+---@field body integer # the GameObject id of the collider's body
+---@field colliderIndex integer # the collider's index in that body (from 0)
+
+---The table Physics2D.raycastXY writes the closest hit into (keep it and pass it again: no garbage)
+---@class PhysicsRaycastResult2D
+---@field hit boolean
+---@field distance number # 0 on a miss, as every field below
+---@field pointX number
+---@field pointY number
+---@field normalX number
+---@field normalY number
+---@field body integer # the GameObject id of the collider's body
+---@field colliderIndex integer # the collider's index in that body (from 0)

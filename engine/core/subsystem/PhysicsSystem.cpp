@@ -36,6 +36,8 @@
 #include "subsystem/VehicleSystem.h"
 #include "util/JoltPhysicsAux.h"
 #include "util/MeshTriangles.h"
+#include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/RagdollComponent.h"
 #include "pool/PhysicsMaterialPool.h"
 #include "physics/PhysicsMaterial.h"
@@ -4384,6 +4386,43 @@ void PhysicsSystem::load(){
 #endif
 }
 
+void PhysicsSystem::loadForScripts(){
+#ifdef JASPERENGINE_PHYSICS_3D
+    // the models of colliders still loading, read on this thread (as the editor's synchronous
+    // model reloads do): a body made later is one the scripts' queries miss. Collected first, a
+    // model load makes and removes entities
+    std::vector<Entity> models;
+    auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+    for (size_t i = 0; i < bodies3d->size(); i++){
+        const Entity entity = bodies3d->getEntity(i);
+        for (const Collider3D& collider : bodies3d->getComponentFromIndex(i).colliders){
+            if (!isShapeSourceLoading(entity, collider)){
+                continue;
+            }
+            for (Entity current = collider.sourceEntity == NULL_ENTITY ? entity : collider.sourceEntity; current != NULL_ENTITY;){
+                const ModelComponent* model = scene->findComponent<ModelComponent>(current);
+                if (model && model->needUpdateModel && std::find(models.begin(), models.end(), current) == models.end()){
+                    models.push_back(current);
+                }
+                const Transform* transform = scene->findComponent<Transform>(current);
+                current = transform ? transform->parent : NULL_ENTITY;
+            }
+        }
+    }
+    for (Entity entity : models){
+        ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+        MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+        if (model && mesh && model->needUpdateModel){
+            const bool wasAsync = Engine::isAsyncLoading();
+            Engine::setAsyncLoading(false);
+            scene->getSystem<MeshSystem>()->createOrUpdateModel(entity, *model, *mesh);
+            Engine::setAsyncLoading(wasAsync);
+        }
+    }
+#endif
+    load();
+}
+
 void PhysicsSystem::restartWorlds(){
 #ifdef JASPERENGINE_PHYSICS_2D
     if (!steppingWorld2D && b2World_IsValid(world2D)){
@@ -4585,6 +4624,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                                                                                   b2Joint_GetBodyB(joint.joint), pointsToMeterScale2D));
                 }
             }
+            // where the platforms the 2D controllers stand on are before the step
+            characters2D->preStep();
             steppingWorld2D = true;
             {
                 // what the PreSolve and filter callbacks destroy goes after the step
@@ -4681,6 +4722,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                 if (simulate){
                     bodyInterface.AddBody(body.body, body.type == BodyType::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
                 }else{
+                    // what rests on it falls (Unity): Jolt leaves a sleeping body on a floor it removes asleep
+                    wakeAround3D(body.body);
                     bodyInterface.RemoveBody(body.body);
                 }
             }

@@ -143,7 +143,8 @@ return Terminal
 - `getTargetTexture()` returns a `Framebuffer` (RGBA8, **straight alpha**, top-left origin,
   linear filtering), `nil` for a screen document. It is the same object while the component
   exists: give it to the mesh once. Size and ratio changes apply at once; a `renderMode`
-  change at the next load.
+  change at the next load. `setTexture` fills the mesh shader's main texture (an unlit screen:
+  `library:unlit`'s `u_baseTexture`); `setShaderTexture(uniform, texture)` fills another slot.
 - The texture is redrawn only when the document changed. A hidden document leaves a
   transparent texture; a texture document is not drawn over the screen.
 - Pointer input: a press that no screen document and no component UI took is cast as a ray

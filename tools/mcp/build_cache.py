@@ -23,7 +23,7 @@ The cache cannot hide a bug:
   NOTICE.md, LICENSE, the Linux image's docker/linux.Dockerfile and this file; the exact CMake
   arguments; the compiler, linker, CMake and Ninja versions; the compiler environment (CC, CXX,
   CFLAGS, ...); and the editor version the runtime is locked to.
-- The runtimes are a test's, not a shipped one's: no GCC link-time optimisation
+- The runtimes are a test's, not a shipped one's: no link-time optimisation (Clang ThinLTO since S102 R20)
   (-DJASPERENGINE_RELEASE_LTO=OFF; the rest of the release link, sections, hidden visibility and
   split symbols, as shipped). LTO costs a release runtime's link most of its build time and
   changes nothing a test of the game checks; the suite's compiled release game
@@ -90,11 +90,11 @@ FLAVOURS = ("release", "development")
 # engine, its vendored libraries and engine/notices.json; the rest is the build and packaging,
 # and the recipe of the Linux image it is built in (its compiler, its system headers)
 SOURCE_ROOTS = ("engine", "tools/players", "tools/performance", "tools/ci/check-notices.py", "NOTICE.md", "LICENSE",
-                "docker/linux.Dockerfile", "tools/mcp/build_cache.py")
+                "docker/linux.Dockerfile", "tools/toolchains/linux-clang.json", "tools/mcp/build_cache.py")
 SKIP_DIRS = {".git", "__pycache__"}
 BUILD_SCRIPT = REPO / "tools" / "players" / "build_linux_player.sh"
 # the build options of the runtimes: those of `tools/build.sh players` without a sanitizer, unity
-# build or warnings-as-errors (none of which a shipped runtime has), and without GCC's link-time
+# build or warnings-as-errors (none of which a shipped runtime has), and without link-time
 # optimisation (a test's runtime; the module docstring says which tests keep it)
 CMAKE_ARGS = ("-DJASPERENGINE_SANITIZE=", "-DJASPERENGINE_UNITY_BUILD=OFF", "-DJASPERENGINE_RELEASE_LTO=OFF")
 COMPILER_ENV = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
@@ -133,6 +133,31 @@ def runtime_id(backend: str, flavour: str) -> str:
 def players_dir(backend: str, flavour: str) -> Path:
     """The players directory (JASPER_PLAYERS_DIR) that holds only this runtime once it is built."""
     return cache_root() / runtime_id(backend, flavour) / "players"
+
+
+# The engine library a compiled game links (docs/specs/S102-prebuilt-engine-library.md R5, AC8, R17). A run
+# that has engine library archives names their folder in JASPER_ENGINE_LIBS_DIR (the nightly: its own release's;
+# a pull request under R17's override: the last nightly's, with ENGINE_LIBS_ANY_VERSION lifting the version
+# lock of a dev editor). The editor reads both and JASPER_ENGINE_LIBRARY (auto, prebuilt, local)
+ENGINE_LIBS_DIR = "JASPER_ENGINE_LIBS_DIR"
+ENGINE_LIBS_ANY_VERSION = "JASPER_ENGINE_LIBS_ANY_VERSION"
+ENGINE_LIBRARY = "JASPER_ENGINE_LIBRARY"
+
+
+def engine_library_env(local: bool, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """JASPER_ENGINE_LIBRARY for a compile test's editor (AC8). local: the files that check the compile path
+    itself (test_build.py's LTO game, test_compile_without_modules.py, test_build_parity.py) always compile the
+    engine, whatever archives the run has. The others link the run's archives when it has them: strictly
+    (prebuilt: a fallback fails the build with its reasons, so a nightly cannot pass AC8 by compiling), unless
+    the archives are another version's (R17's override on a pull request), whose fingerprint may not match the
+    change: auto, which falls back to compiling and says why. With no archives the editor's own choice
+    (a dev editor without archives compiles)."""
+    environ = os.environ if environ is None else environ
+    if local:
+        return {ENGINE_LIBRARY: "local"}
+    if not environ.get(ENGINE_LIBS_DIR):
+        return {}
+    return {ENGINE_LIBRARY: "auto" if environ.get(ENGINE_LIBS_ANY_VERSION) == "1" else "prebuilt"}
 
 
 def player_env(backend: str = "glcore", flavour: str = "release") -> dict[str, str]:

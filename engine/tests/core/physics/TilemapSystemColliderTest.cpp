@@ -230,6 +230,59 @@ TEST_F(TilemapSystemColliders, UnrelatedEditsKeepRestingContacts) {
     EXPECT_FALSE(physics->getContactSummary2D(box).empty());
 }
 
+// #416: cells set between frames (the frame update has not run since) collide in the very next
+// fixed step, as do cells set in Engine.onFixedUpdate (before the scene's systems step): the
+// colliders follow the cell store, not the layer's frame update
+TEST_F(TilemapSystemColliders, CellsSetBetweenFramesCollideInTheNextStep) {
+    floor();
+    frame(2);
+    // the top of what lies under x (units), -1 when the ray down finds nothing
+    auto topAt = [this](float x) {
+        const b2RayResult hit = b2World_CastRayClosest(physics->getWorld2D(), {x / 64.0f, 200.0f / 64.0f}, {0.0f, -300.0f / 64.0f},
+                                                       b2DefaultQueryFilter());
+        return hit.hit ? hit.point.y * 64.0f : -1.0f;
+    };
+    // the engine's fixed step: every system's, the Tilemap System's before Physics'
+    scene->getScheduler().setEnabled("TilemapSystem", true);
+    auto fixedStepOnly = [this]() {
+        Input::beginFixedStep();
+        scene->fixedUpdate(SYSTEM_DT);
+        Input::endFixedStep();
+    };
+    ASSERT_NEAR(topAt(56.0f), 32.0f, 0.05f) << "the floor's top, two cells high";
+
+    layer->setCell(3, 4, 0);
+    fixedStepOnly();
+    EXPECT_NEAR(topAt(56.0f), 80.0f, 0.05f) << "the first step after the edit has the new tile";
+
+    layer->eraseCell(3, 4);
+    layer->eraseCell(3, 1);
+    fixedStepOnly();
+    EXPECT_NEAR(topAt(56.0f), 16.0f, 0.05f) << "and no longer the erased ones";
+
+    // the frame update after it finds nothing left to rebuild
+    const uint64_t built = state().chunksBuilt;
+    frame();
+    EXPECT_EQ(state().chunksBuilt, built);
+}
+
+// #546: a Tilemap Collider 2D without a Rigidbody 2D generates nothing and says so, once
+TEST_F(TilemapSystemColliders, MissingBodyWarnsOnce) {
+    const test::LogCapture log;
+    const char* missing = "has no Rigidbody 2D";
+    scene->removeComponent<Rigidbody2DComponent>(layer->getEntity());
+    floor();
+    frame(3);
+    EXPECT_EQ(collider().generatedChains, 0u);
+    EXPECT_EQ(log.count(D_LOG_WARN, missing), 1u);
+    Rigidbody2DComponent body;
+    body.type = BodyType::STATIC;
+    scene->addComponent<Rigidbody2DComponent>(layer->getEntity(), body);
+    frame(2);
+    EXPECT_GT(collider().generatedChains, 0u) << "a body added later gets the colliders";
+    EXPECT_EQ(log.count(D_LOG_WARN, missing), 1u);
+}
+
 // R62: a disabled collider takes its colliders away once, not every frame
 TEST_F(TilemapSystemColliders, DisabledColliderReleasesOnce) {
     floor();

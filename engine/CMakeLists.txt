@@ -3,6 +3,9 @@
 # setting (editor/Generator.cpp). The first entry is the default.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/JasperEngineToolchain.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/JasperEnginePaths.cmake)
+# the prebuilt engine library (docs/specs/S102-prebuilt-engine-library.md): its fingerprint, the
+# archive's manifest and a game's configure against an archive
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/JasperEngineLibrary.cmake)
 # Android: JASPERENGINE_ANDROID_JOBS caps the compiles and links at once (tools/build.sh: as many as the
 # memory holds, tools/ci/build_jobs.py), where the Gradle plugin runs Ninja with cores + 2. From the
 # environment, not a CMake argument of app/build.gradle: the plugin names its build folder
@@ -25,6 +28,12 @@ elseif("$CACHE{JASPERENGINE_CXX_STANDARD}" STREQUAL "17")
     set(JASPERENGINE_CXX_STANDARD 20 CACHE STRING "C++ standard for the engine, editor and project" FORCE)
     set_property(CACHE JASPERENGINE_CXX_STANDARD PROPERTY STRINGS ${JASPERENGINE_CXX_STANDARDS})
 endif()
+
+# A game built against an installed engine library archive (docs/specs/S102-prebuilt-engine-library.md
+# R7): the archive's root. The configure runs as a shared-tree one, compares the fingerprints (a
+# mismatch fails it with the first differing input), and links the archive's libraries in place of
+# the engine's and the vendored ones: only the game's units and the per-game units compile.
+set(JASPERENGINE_PREBUILT_ENGINE "" CACHE PATH "Link the engine library archive installed in this folder instead of compiling the engine")
 
 option(JASPERENGINE_PHYSICS_2D "Enable Box2D-based 2D physics" ON)
 option(JASPERENGINE_PHYSICS_3D "Enable Jolt-based 3D physics" ON)
@@ -178,14 +187,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
     # Player > Crash Handling (the Exporter sets them; PlatformConfig.h has the defaults). Whether
     # the crash handler and the hang watchdog are compiled in at all stays a definition of the
-    # whole build (core/Engine.cpp leaves their code out when off).
+    # whole build (core/Engine.cpp leaves their code out when off). Always defined, ON by default as
+    # Engine.cpp's own default, so a player and a game that keeps the defaults compile the engine
+    # with the same definitions (the prebuilt engine library's fingerprint, S102 R7).
     foreach(crashSetting JASPERENGINE_CRASH_HANDLER JASPERENGINE_CRASH_HANG_WATCHDOG)
-        if(DEFINED ${crashSetting})
-            if(${crashSetting})
-                add_definitions("-D${crashSetting}=1")
-            else()
-                add_definitions("-D${crashSetting}=0")
-            endif()
+        if(NOT DEFINED ${crashSetting} OR ${crashSetting})
+            add_definitions("-D${crashSetting}=1")
+        else()
+            add_definitions("-D${crashSetting}=0")
         endif()
     endforeach()
     foreach(crashSetting JASPERENGINE_CRASH_LOG_TAIL JASPERENGINE_CRASH_DUMP_WITH_HEAP JASPERENGINE_CRASH_WEB_OVERLAY
@@ -318,7 +327,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         endif()
         set(JASPERENGINE_PLAYER_ID "${jePlayerId}" CACHE STRING
             "The player's runtime id (set from the platform, backend, flavour and variant)" FORCE)
-        add_definitions("-DJASPERENGINE_PLAYER" "-DJASPERENGINE_PLAYER_ID=\"${JASPERENGINE_PLAYER_ID}\"")
+        # on the player's own sources and on core/player/ContentManifest.cpp, a per-game unit (R6
+        # of docs/specs/S102-prebuilt-engine-library.md), not the whole tree: the engine library and
+        # the vendored ones compile as a Compile build's do, so the player's objects make its engine
+        # library archive
+        set(JASPERENGINE_PLAYER_DEFINITIONS JASPERENGINE_PLAYER "JASPERENGINE_PLAYER_ID=\"${JASPERENGINE_PLAYER_ID}\"")
         message(STATUS "Player runtime ${JASPERENGINE_PLAYER_ID}")
     endif()
 
@@ -513,8 +526,18 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(CMAKE_SHARED_LINKER_FLAGS
             "${CMAKE_SHARED_LINKER_FLAGS} -u Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
 
-        find_package(game-activity REQUIRED CONFIG)
-        find_package(games-frame-pacing REQUIRED CONFIG)
+        # GameActivity and Swappy: the AARs' prefab packages Gradle hands the tree, else the static
+        # libraries an engine library archive carries (S103 R4)
+        set(JASPERENGINE_ANDROID_PREFAB_DIR "" CACHE PATH "GameActivity and Swappy from this folder of an engine library archive (android/prefab) instead of Gradle's prefab packages")
+        if(JASPERENGINE_PREBUILT_ENGINE AND NOT JASPERENGINE_ANDROID_PREFAB_DIR)
+            set(JASPERENGINE_ANDROID_PREFAB_DIR "${JASPERENGINE_PREBUILT_ENGINE}/android/prefab")
+        endif()
+        if(JASPERENGINE_ANDROID_PREFAB_DIR)
+            jasperengine_enginelib_android_prefab("${JASPERENGINE_ANDROID_PREFAB_DIR}")
+        else()
+            find_package(game-activity REQUIRED CONFIG)
+            find_package(games-frame-pacing REQUIRED CONFIG)
+        endif()
 
         list(APPEND PLATFORM_LIBS
             ${OPENGL_LIB}
@@ -920,8 +943,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 
     include_directories(${PLATFORM_ROOT})
-    include_directories(${PROJECT_ROOT})
-    include_directories(${PROJECT_ROOT}/scripts)
+    # the project's own folders reach the game executable only (below, ahead of the engine's): the
+    # engine library compiles the same for every project (S102 R7), and no project header shadows
+    # an engine one in it
 
     # A Debug-type export is a development build (Engine.isDevelopmentBuild, the debug overlay's
     # "development" mode): the generated init reads it. Multi-config generators (Xcode, Visual
@@ -1081,8 +1105,8 @@ include_directories(SYSTEM libs/bcdec)
 #   - every function and datum in its own section, and the linker drops what nothing reaches;
 #   - hidden visibility: no symbol leaves the binary but what the platform looks up (Android:
 #     platform/android/exports.map, the JNI and GameActivity entry points);
-#   - Clang with lld (Android): ThinLTO, and identical code folding of the functions whose
-#     address is not taken (--icf=safe).
+#   - Clang with lld (Android, and Linux's pinned toolchain, cmake/JasperLinuxClang.cmake): ThinLTO,
+#     and identical code folding of the functions whose address is not taken (--icf=safe).
 # Static registrations survive: an initializer is reached from .init_array, a GC and LTO root.
 # Not for the editor, the tests, sanitizer or Development builds (their backtraces name every
 # function), nor the web: wasm-ld already drops unreferenced code and exports only
@@ -1099,7 +1123,8 @@ if(jasperengineShippedGame AND NOT JASPERENGINE_DEVELOPMENT_BUILD)
 endif()
 option(JASPERENGINE_RELEASE_LINK "A release game's size-optimised link (sections, hidden visibility, ThinLTO and ICF with lld)"
     ${JASPERENGINE_RELEASE_LINK_DEFAULT})
-# GCC's link-time optimisation in that link (Linux release games; Android's Clang has ThinLTO).
+# Link-time optimisation in that link of a Linux release game: ThinLTO with the pinned Clang toolchain
+# (docs/specs/S102-prebuilt-engine-library.md R20), GCC's LTO with GCC; Android's always has ThinLTO.
 # A first configure takes its default from the environment when JASPERENGINE_RELEASE_LTO is set there
 # (OFF: a game built for a test, e.g. the MCP suite's compiled games but the one that checks LTO,
 # docs/testing.md; the link then takes a minute instead of a quarter of an hour)
@@ -1107,7 +1132,11 @@ set(jasperengineReleaseLtoDefault ON)
 if(DEFINED ENV{JASPERENGINE_RELEASE_LTO})
     set(jasperengineReleaseLtoDefault "$ENV{JASPERENGINE_RELEASE_LTO}")
 endif()
-option(JASPERENGINE_RELEASE_LTO "The release link of a GCC Linux game with link-time optimisation" ${jasperengineReleaseLtoDefault})
+option(JASPERENGINE_RELEASE_LTO "The release link of a Linux game with link-time optimisation (Clang ThinLTO or GCC LTO)" ${jasperengineReleaseLtoDefault})
+# Android's ThinLTO (below). OFF compiles machine code: the tree an Android engine library archive is
+# made from, whose bitcode passes R14's 150 MB (docs/specs/S102-prebuilt-engine-library.md §9;
+# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off.
+option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ON)
 # A shipped game (a prebuilt player or a Compile build, release or Development) ships stripped:
 # it is built with debug information, which the link's post-build step moves into the build
 # tree's symbols/ (desktop: <exe>.debug with a debug link, <exe>.dSYM, the PDB). Publish prepare
@@ -1145,14 +1174,17 @@ if(JASPERENGINE_RELEASE_LINK)
             # what the Java side and GameActivity look up in libjasperengine-android.so
             add_link_options("LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/platform/android/exports.map")
         endif()
-        if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            # the NDK links with lld: ThinLTO (its llvm-ar archives the bitcode objects), its cache
-            # for the relinks, and safe identical code folding (Clang emits the address-
-            # significance tables it needs by default). Set directly: CMake's check_ipo_supported
-            # probes with a project that falls back to ld.gold, which cannot load LLVM's plugin.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang"
+           AND ((ANDROID AND JASPERENGINE_ANDROID_THINLTO) OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND JASPERENGINE_LINUX_TOOLCHAIN AND JASPERENGINE_RELEASE_LTO)))
+            # the NDK and the pinned Linux toolchain link with lld: ThinLTO (their llvm-ar archives
+            # the bitcode objects), its cache for the relinks, and safe identical code folding (Clang
+            # emits the address-significance tables it needs by default). Set directly: CMake's
+            # check_ipo_supported probes with a project that falls back to ld.gold, which cannot
+            # load LLVM's plugin. Another Clang on Linux may have no lld: it links without LTO.
             add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-flto=thin>)
             add_link_options(-flto=thin "LINKER:--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache" LINKER:--icf=safe)
             set(jasperengineLto "ThinLTO, --icf=safe")
+            set(JASPERENGINE_ENGINELIB_LTO thin)
         elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND JASPERENGINE_RELEASE_LTO)
             # GCC's LTO (docs/specs/S34-player-size.md D7): the whole program optimised at the link,
             # identical functions folded (-fipa-icf across units), its partitions compiled by as
@@ -1162,6 +1194,13 @@ if(JASPERENGINE_RELEASE_LINK)
             add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-flto=auto>)
             add_link_options(-flto=auto)
             set(jasperengineLto "GCC LTO")
+            set(JASPERENGINE_ENGINELIB_LTO gcc)
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND JASPERENGINE_LINUX_TOOLCHAIN)))
+            # machine code through lld (an engine library archive's tree, a game built for a test): the
+            # same safe identical code folding as with ThinLTO, so a game linked against the archive and
+            # one compiled from the engine fold alike (docs/specs/S102-prebuilt-engine-library.md AC6)
+            add_link_options(LINKER:--icf=safe)
+            set(jasperengineLto "no LTO, --icf=safe")
         else()
             set(jasperengineLto "no LTO")
         endif()
@@ -2382,6 +2421,34 @@ if(DEFINED JASPERENGINE_EDITOR_VERSION)
         SKIP_UNITY_BUILD_INCLUSION ON)
 endif()
 
+# The per-game units (docs/specs/S102-prebuilt-engine-library.md R6): engine sources whose objects
+# depend on the game's build rather than on the engine's configuration, so a game compiles them itself
+# even when it links a prebuilt engine library. ShaderPool and ShaderVariantCompiler include the game's
+# generated shader headers (shaders/), ContentManifest the player's id, and the other four the editor
+# version (JASPERENGINE_VERSION_STRING, JASPERENGINE_ABI_VERSION). The platform main and launcher
+# sources and the project's runtime settings (S33 R5) are the game executable's own already. This is
+# the one list: an archive build leaves these out of the library it ships (enginelib/per-game.txt,
+# tools/players/package_enginelib.py), and a game's prebuilt configure compiles them.
+set(JASPERENGINE_PER_GAME_SRCS
+    core/pool/ShaderPool.cpp
+    core/shader/ShaderVariantCompiler.cpp
+    core/player/ContentManifest.cpp
+    core/net/Http.cpp
+    core/audio/AudioCapture.cpp
+    core/save/SaveGameStore.cpp
+    core/script/ToolchainFingerprint.cpp
+)
+foreach(perGameSource IN LISTS JASPERENGINE_PER_GAME_SRCS)
+    if(NOT perGameSource IN_LIST JASPERENGINE_SRCS)
+        message(FATAL_ERROR "JASPERENGINE_PER_GAME_SRCS names ${perGameSource}, which is not an engine source (R6)")
+    endif()
+endforeach()
+# each its own object, which the archive build can take out of the engine library
+set_source_files_properties(${JASPERENGINE_PER_GAME_SRCS} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+if(JASPERENGINE_PLAYER_DEFINITIONS)
+    set_property(SOURCE core/player/ContentManifest.cpp APPEND PROPERTY COMPILE_DEFINITIONS ${JASPERENGINE_PLAYER_DEFINITIONS})
+endif()
+
 add_library(
     jasperengine
 
@@ -2835,6 +2902,39 @@ if(JASPERENGINE_SHARED AND JASPERENGINE_PHYSICS_3D)
     jasperengine_link_whole_archive(jasperengine joltphysics)
 endif()
 
+# The prebuilt engine library (docs/specs/S102-prebuilt-engine-library.md), shipped games only: a
+# player tree writes the manifest its archive is packaged from (R1), and a game configured with
+# JASPERENGINE_PREBUILT_ENGINE checks the fingerprint (R7) and links the archive. The fingerprint
+# reads one engine C++ unit and one vendored C unit.
+option(JASPERENGINE_ENGINELIB_MANIFEST "Write the engine library archive's manifest (enginelib/ in the build tree)" ${JASPERENGINE_PLAYER})
+set(jasperengineFingerprintUnits
+    ENGINE jasperengine ${CMAKE_CURRENT_SOURCE_DIR}/core/Engine.cpp
+    VENDORED lua ${CMAKE_CURRENT_SOURCE_DIR}/libs/lua/lapi.c)
+if(JASPERENGINE_PREBUILT_ENGINE OR JASPERENGINE_ENGINELIB_MANIFEST)
+    if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR JASPERENGINE_SHARED OR JASPERENGINE_TESTS OR JASPERENGINE_HTMLUI_TESTS)
+        message(FATAL_ERROR "JASPERENGINE_PREBUILT_ENGINE and JASPERENGINE_ENGINELIB_MANIFEST are for a game's or a player's build (cmake -S engine), without the tests")
+    endif()
+    set(jasperenginePerGame "")
+    get_target_property(jasperengineSources jasperengine SOURCES)
+    foreach(perGameSource IN LISTS JASPERENGINE_PER_GAME_SRCS)
+        if(perGameSource IN_LIST jasperengineSources)
+            list(APPEND jasperenginePerGame ${perGameSource})
+        endif()
+    endforeach()
+endif()
+if(JASPERENGINE_PREBUILT_ENGINE)
+    # what the per-game units include that the build generates
+    set(jasperengineGeneratedForPerGame "")
+    if(JASPERENGINE_RUNTIME_SHADERS)
+        list(APPEND jasperengineGeneratedForPerGame ${JASPERENGINE_SHADERLIB_HEADER})
+    endif()
+    jasperengine_enginelib_use_prebuilt(ROOT "${JASPERENGINE_PREBUILT_ENGINE}" TARGET jasperengine ${jasperengineFingerprintUnits}
+        PER_GAME ${jasperenginePerGame} KEEP_SOURCES ${jasperengineGeneratedForPerGame})
+elseif(JASPERENGINE_ENGINELIB_MANIFEST)
+    jasperengine_enginelib_write_manifest(ROOT jasperengine ${jasperengineFingerprintUnits} PER_GAME ${jasperenginePerGame}
+        GAME_UNITS ${PLATFORM_SOURCE})
+endif()
+
 # =============================================================
 # STANDALONE EXECUTABLE BUILD
 # Only runs when this file is used as the top-level build.
@@ -2940,7 +3040,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     jasperengine_target_unity_build(${APP_NAME})
     jasperengine_target_pch(${APP_NAME})
     # the project's runtime settings (above), for its platform main and its own sources
-    target_compile_definitions(${APP_NAME} PRIVATE ${JASPERENGINE_APP_DEFINITIONS})
+    target_compile_definitions(${APP_NAME} PRIVATE ${JASPERENGINE_APP_DEFINITIONS} ${JASPERENGINE_PLAYER_DEFINITIONS})
+    target_include_directories(${APP_NAME} BEFORE PRIVATE ${PROJECT_ROOT} ${PROJECT_ROOT}/scripts)
     jasperengine_stage_asan_runtime(${APP_NAME})
 
     # Project script roots are injected here by the editor Exporter. They are

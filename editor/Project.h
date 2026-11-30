@@ -914,6 +914,8 @@ namespace jasperengine::editor{
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
         std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
+        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
+        std::vector<std::string> gradlePlugins;
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
@@ -1153,6 +1155,9 @@ namespace jasperengine::editor{
         // test root as tests/ (export: includeTests, default off; release builds leave it out)
         bool includeTests = false;
         std::string buildMethod = "auto";
+        // Build Settings > Engine Library (docs/specs/S102-prebuilt-engine-library.md R11, R15): auto, prebuilt or local
+        // (build.engineLibrary, default auto)
+        std::string engineLibrary = "auto";
         bool packContent = false;
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
@@ -1181,6 +1186,8 @@ namespace jasperengine::editor{
         // the project's additions to the Apple privacy manifest (iOS and macOS): apple.privacy
         ApplePrivacy::Manifest applePrivacy;
         AndroidProjectSettings androidProjectSettings;
+        // the per-project values of the drop-in native plugins (S103 R21): plugin -> value -> text
+        std::map<std::string, std::map<std::string, std::string>> nativePluginValues;
         CommandHistory projectHistory;
         uint64_t selectionGesture = 1;
         bool selectionGestureHeld = false;
@@ -1481,6 +1488,8 @@ namespace jasperengine::editor{
         // Who references what (S04): closed files from disk, documents with unsaved edits from memory
         AssetIndex assetIndex;
         MissingAssetTracker missingAssets;
+        // references whose path names another asset than their GUID, already logged (#348)
+        std::set<std::string> assetRefConflictsLogged;
         // S25: asset labels (in metas and in-file keys), this user's bookmarks, saved searches
         // and palette recents, and the index the asset search evaluates
         AssetLabels assetLabels;
@@ -2339,6 +2348,8 @@ namespace jasperengine::editor{
         // Build Settings > Build Method (S30 R29): auto, prebuilt or compile; Pack Content
         const std::string& getBuildMethod() const { return buildMethod; }
         void setBuildMethod(const std::string& method) { buildMethod = method; }
+        const std::string& getEngineLibrary() const { return engineLibrary; }
+        void setEngineLibrary(const std::string& mode) { engineLibrary = mode; }
         bool isPackContent() const { return packContent; }
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
@@ -2415,6 +2426,10 @@ namespace jasperengine::editor{
         void setApplePrivacy(const ApplePrivacy::Manifest& privacy);
         AndroidProjectSettings& getAndroidProjectSettings();
         const AndroidProjectSettings& getAndroidProjectSettings() const;
+        // Project Settings > Native Plugins > <plugin>: the values its plugin.yaml declares
+        // (project.yaml nativePlugins); edit with NativePluginValuesCmd
+        const std::map<std::string, std::map<std::string, std::string>>& getNativePluginValues() const;
+        void setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
@@ -2722,6 +2737,8 @@ namespace jasperengine::editor{
         // updateRender: the registry draws (its meshes reload what changed). document: names the
         // scene or prefab in one warning when values saved in it were replaced. True when one changed.
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
+        // the GUIDs of a material's references by path alone, as a load resolves them
+        void resolveMaterialRefGuids(Material& material) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode

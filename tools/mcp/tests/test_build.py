@@ -37,7 +37,7 @@ CI = True
 # its compiles: a fixed compile-tree path and ccache (harness.compile_env); a shipped game's release
 # link with GCC's LTO, as shipped: test_desktop_build_and_run is the suite's check of the LTO link
 # (the other compiled games and the prebuilt test runtimes link without it)
-EDITOR = {"create": True, "name": "Build Test", "env": harness.compile_env("test_build", lto=True)}
+EDITOR = {"create": True, "name": "Build Test", "env": harness.compile_env("test_build", lto=True, local=True)}
 TIMEOUT = int(os.environ.get("JASPER_BUILD_TIMEOUT", "7200"))
 # the container's CPU allowance (harness.build_jobs: JOBS, else docker's --cpus quota): Docker's
 # cap is what shares the host, so the compile needs no cap of its own

@@ -60,6 +60,7 @@ from typing import Any
 
 import yaml
 
+import build_cache
 from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
@@ -530,7 +531,7 @@ def _empty_compile_home(env: dict[str, str]) -> None:
     Path(home).mkdir(parents=True, exist_ok=True)
 
 
-def compile_env(name: str, lto: bool = False) -> dict[str, str]:
+def compile_env(name: str, lto: bool = False, local: bool = False) -> dict[str, str]:
     """The environment of an editor whose tests compile games (build_project method "compile"):
     the user cache (XDG_CACHE_HOME, where the kit's compile tree goes) at a fixed path,
     build/mcp-compile-home/<name> of the checkout (/src/... in the Linux image whatever the
@@ -541,9 +542,10 @@ def compile_env(name: str, lto: bool = False) -> dict[str, str]:
     flags and directory are those it was compiled with. Without ccache a run compiles as before.
     lto=False: the release game links without GCC's link-time optimisation (JASPERENGINE_RELEASE_LTO=OFF,
     engine/CMakeLists.txt), which costs a quarter of an hour of link and changes nothing the test
-    checks; the suite's LTO check is test_build.py's compiled game (lto=True, docs/testing.md)."""
+    checks; the suite's LTO check is test_build.py's compiled game (lto=True, docs/testing.md).
+    local: the engine is compiled even when the run has engine library archives (engine_library_env)."""
     home = REPO / "build" / "mcp-compile-home" / name
-    env = {"XDG_CACHE_HOME": str(home)}
+    env = {"XDG_CACHE_HOME": str(home), **build_cache.engine_library_env(local)}
     if not lto:
         env["JASPERENGINE_RELEASE_LTO"] = "OFF"
     if shutil.which("ccache") and os.environ.get("CCACHE_DIR"):
