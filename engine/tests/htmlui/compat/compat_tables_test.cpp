@@ -198,6 +198,16 @@ TEST(CompatTables, TextRenderingIsNative){
     EXPECT_TRUE(row->inherited);
 }
 
+// #238: with PercentRadius the fork draws elliptical a / b radii (NativeFeatureConsistency passes
+// "10px 20px / 5px 50%" through with no diagnostic), so the value row says native, not approximated
+TEST(CompatTables, EllipticalRadiusIsNativeWithPercentRadius){
+    const ValueSupport* row = findValue("border-radius", "<h> / <v>");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->fork, ForkFeature::PercentRadius);
+    EXPECT_EQ(effectiveSupport(*row, ForkFeatures::present()), Support::Native);
+    EXPECT_EQ(effectiveSupport(*row, ForkFeatures::present().with(ForkFeature::PercentRadius, false)), Support::Approximated);
+}
+
 namespace {
 
     // the "until the fork has X" clauses of a note whose X this build has

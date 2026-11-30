@@ -218,6 +218,8 @@ namespace jasperengine::anim{
         // humanoid rig" warning was given for
         uint64_t humanoidRevision = 0;
         const AnimationClip* humanoidWarned = nullptr;
+        // the clip a "binds none of its tracks" warning was given for (#360)
+        const AnimationClip* unboundWarned = nullptr;
         bool startAtEnd = false;            // started backwards before its clip loaded: at its length then
         bool stopAtCycleEnd = false;        // a queued state waits for it: stops at its next end (R17)
         // R1b: an ended state (once at its end, or a state a queue stopped at its cycle end) is
@@ -520,6 +522,10 @@ namespace jasperengine::anim{
         uint64_t humanoidRevision = 0;      // bumped whenever `humanoid` is resolved again
         uint64_t humanoidHierarchy = 0;     // the hierarchy revision its bone entities were checked at
         bool humanoidWarned = false;        // "a humanoid mask on a root without a humanoid rig"
+        // the layers a script played, queued or stopped a state on before the player's first
+        // update (AnimationPlayerComponent::started false): playAutomatically leaves them as the
+        // script made them and starts the default clip only on its own layer when it is not one
+        std::vector<int> scriptLayers;
         // warned once: unknown layer names/indices, entries on missing layers, base-layer writes
         std::vector<std::string> warnedLayers;
         std::string warnedEntryLayers;

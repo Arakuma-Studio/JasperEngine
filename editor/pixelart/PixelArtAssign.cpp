@@ -50,6 +50,14 @@ bool applyAssignmentFilters(const Project& project, Texture& texture){
     return true;
 }
 
+bool applyAssignmentFilters(const Project& project, std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform){
+    for (auto& [name, texture] : textures){
+        if (name == uniform)
+            return applyAssignmentFilters(project, texture);
+    }
+    return false;
+}
+
 std::vector<FixChange> referenceFilterChanges(Project& project, const std::string& texturePath){
     std::vector<FixChange> out;
     const AssignmentDefaults defaults = assignmentDefaults(project, texturePath);

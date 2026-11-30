@@ -46,7 +46,13 @@ namespace jasperengine::editor::recorder {
         Format format = Format::Mp4;
         Quality quality = Quality::High;
         bool captureAudio = false;
+        // a movie replaces an existing file of its name instead of taking "name (2).mp4"
+        bool overwrite = false;
+        // what replaces the shading of lit surfaces in the recorded Game view: a ShadowDebugView of
+        // SceneSettings.h, ATLAS aside (0: none). Editor only, never saved, as the Scene view's
+        int shadowDebugView = 0;
 
+        // (shadowDebugView aside: it is not saved)
         bool operator==(const Settings& other) const;
     };
 
@@ -130,7 +136,8 @@ namespace jasperengine::editor::recorder {
     // JASPER_TEST_RECORDER_FAIL: failures forced at chosen writes, for tests (docs/testing.md). A
     // comma-separated list of: audio@N (the N-th audio chunk's write), audio-header, video@N (the
     // N-th frame to the encoder), encoder-kill@N (the encoder killed there, so its file has no end),
-    // mux, png@N, publish, hold-limit=<ms> (the wait for loads), free=<MB> (the free space seen).
+    // mux, png@N, publish, hold-limit=<ms> (the wait for loads), stall-limit=<ms> (the wait for a
+    // game frame), free=<MB> (the free space seen).
     // Numbers count from 0. A forced write failure reads as a full disk.
     struct TestFaults {
         int64_t audioWrite = -1;
@@ -141,6 +148,7 @@ namespace jasperengine::editor::recorder {
         int64_t pngWrite = -1;
         bool publish = false;
         int64_t holdLimitMs = -1;
+        int64_t stallLimitMs = -1;
         int64_t freeBytes = -1;
     };
     TestFaults parseTestFaults(const char* text);

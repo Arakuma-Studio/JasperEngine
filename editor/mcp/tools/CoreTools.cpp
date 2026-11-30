@@ -4,6 +4,7 @@
 // Core: batch, get_job, cancel_job, undo / redo, editor_status, respond_dialog, tool_groups,
 // get_job_system_stats, set_job_system_config, get_memory_stats
 #include "McpTools.h"
+#include "PlayViewCommon.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "window/StatusBar.h"
 #include "window/PixelArtCleanupWindow.h"
@@ -830,7 +831,10 @@ void reportEditorStatus(const CallPtr& call) {
                        (project->isTempProject() ? " (temporary, never saved)" : "") + ". " +
                        std::to_string(scenes.size()) + " scene(s)";
     if (selected) text += ", selected: " + std::to_string(selected->id) + " \"" + selected->name + "\"";
-    text += playing ? ". Playing." : ".";
+    // another client's Play session (play start's owner) is not this caller's to stop
+    const std::string playOwner = w3::playOwner(ctx);
+    if (!playOwner.empty()) data["play_owner"] = playOwner;
+    text += playing ? (playOwner.empty() ? std::string(". Playing.") : ". Playing, held by owner \"" + playOwner + "\".") : std::string(".");
     if (!unsavedScenes.empty()) text += " Unsaved scenes: " + unsavedScenes.dump() + ".";
     if (!jobs.empty()) text += " Running jobs: " + std::to_string(jobs.size()) + ".";
     if (importJob) {

@@ -21,6 +21,7 @@
 #include "soloud_wavstream.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +29,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__SSE2__) || defined(_M_X64)
@@ -332,6 +334,25 @@ TEST(SoloudMix, LeavesTheCallersDenormalModes) {
     EXPECT_EQ(_mm_getcsr() & 0x8040u, 0x8040u) << "the caller's own flush-to-zero and denormals-are-zero";
     _mm_setcsr(modes);
 #endif
+}
+
+// ---- the mix holds the audio mutex --------------------------------------------------------------
+
+// The mixer holds the audio mutex for the whole mix, and setGlobalVolume and setPostClipScaler take
+// it: changing them while the nosound backend mixes on its own thread, as AudioSystem does on a
+// machine without a device, is no data race (it was one under TSan: PersistenceTest). The loop runs
+// across several of that thread's mixes; nothing here depends on how many
+TEST(SoloudMix, GlobalSettersShareTheAudioMutexWithTheMixerThread) {
+    SoLoud::Soloud soloud;
+    ASSERT_EQ(soloud.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NOSOUND, kPatchRate, 512, 2), SoLoud::SO_NO_ERROR);
+    int changes = 0;
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200); std::chrono::steady_clock::now() < until; changes++) {
+        soloud.setGlobalVolume(changes % 2 ? 0.5f : 1.0f);
+        soloud.setPostClipScaler(changes % 2 ? 1.0f : 0.95f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    soloud.deinit();
+    EXPECT_GT(changes, 0);
 }
 
 // ---- S-6: a bus never reads ahead of its voices -------------------------------------------------
