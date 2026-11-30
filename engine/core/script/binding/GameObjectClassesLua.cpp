@@ -2293,6 +2293,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("effectRate", &Light::getEffectRate, &Light::setEffectRate)
         .addProperty("effectSeed", &Light::getEffectSeed, &Light::setEffectSeed)
         .addProperty("effectValue", &Light::getEffectValue)
+        .addProperty("bakeState", &Light::getBakeState)
         .addProperty("pattern", &Light::getPattern, &Light::setPattern)
         .addProperty("patternSpeed", &Light::getPatternSpeed, &Light::setPatternSpeed)
         .addProperty("patternFrequency", &Light::getPatternFrequency, &Light::setPatternFrequency)

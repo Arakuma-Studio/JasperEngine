@@ -1186,3 +1186,20 @@ Each milestone is one PR that leaves `main` shippable.
   alone. A moved or removed contributor stales the lights that reach where it was; the editor knows that place
   from the bake it landed or from a check that found the contributor unchanged, else (an edit before the first
   check of a session, of a mesh that is no receiver) it stales every light.
+- **The second per-light vector (R56) holds three pattern values and the light's baked range.** No
+  pattern reads more than three numbers once the phase, the frequency or the shimmer's scale and one
+  parameter are packed (`includes/light_patterns.glsl` lists them per pattern); the fourth slot is the
+  depth tile's unit, which no other record carries.
+- **A receiver that moved off its baked transform (R35) draws its Mixed lights without baked
+  shadows until it is back**, not through the depth tiles: its variant binds the mask array, and one
+  baked texture a variant is R54's rule. Its shadows from moving casters still come from the slot.
+- **Extra material passes on a baked receiver draw its Mixed lights as Realtime lights**: they bind
+  neither the masks nor the depth atlas (`RenderSystem::getExtraPassShaderInputs`).
+- **A BAKED fog light with a tile takes its fog shadow from the tile alone** (R40), not the minimum
+  with its slot: the slot holds only moving casters (R39) and the fog has one compare a step.
+- **R39's tests are `BakedLightingGpu.NoSlotWithoutMovingCasterInRange`,
+  `.ShadowPassDrawsOnlyNonContributors` and `.LightWithoutTileKeepsAFullSlot`**: they count shadow
+  passes and draws, which need a device (docs/testing.md: a suite needing a GPU ends in `Gpu`).
+- **Depth tile and pattern variants are not dynamically batched** (`RenderSystemBatch.cpp` keeps its
+  allow-list); they are auto-instanced as before, since they read only per-light and per-frame values.
+

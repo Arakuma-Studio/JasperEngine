@@ -387,6 +387,7 @@ void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shader
     submesh.lightDataTail = resolveLightDataTail(shaderData);
     // S104: a baked receiver's array texture (none in a variant built without it: getBakedLightingFallbacks)
     submesh.slotBakedLighting = shaderData.getTextureIndexByName("u_bakedLighting");
+    submesh.slotBakedDepth = shaderData.getTextureIndexByName("u_bakedDepth");
     // what its build left out to stay within the bind limits, said once a variant (in players too)
     const std::string leftOut = describeLeftOutLighting(submesh.shaderProperties, shaderData);
     if (!leftOut.empty() && reportedLeftOutLighting.insert(ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId)).second)
@@ -406,7 +407,9 @@ std::string RenderSystem::describeLeftOutLighting(uint64_t properties, ShaderDat
             shaderData.getTextureIndexByName("u_lightRecords").first != -1)
         return "no 2D light shadows: its lights' records leave no texture unit for them, so 2D lights light it unshadowed";
     // (a baked receiver variant without its array texture: ShaderVariantCompiler's last fallback, S104 R55)
-    if ((properties & ShaderPool::getBakedLightingMask()) && shaderData.getTextureIndexByName("u_bakedLighting").first == -1 &&
+    const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(properties);
+    if (((baked >= ShaderPool::BakedLighting::MASKS && shaderData.getTextureIndexByName("u_bakedLighting").first == -1) ||
+         (baked == ShaderPool::BakedLighting::DEPTH_TILES && shaderData.getTextureIndexByName("u_bakedDepth").first == -1)) &&
             shaderData.getUniformBlockIndexByName("u_fs_objectLights") != -1)
         return "no baked lighting: it would take the variant past the texture units, so its Mixed lights light it without their baked shadows";
     return "";
@@ -433,6 +436,8 @@ LightDataTail RenderSystem::resolveLightDataTail(ShaderData& shaderData){
             tail.baked = (int16_t)member.offset;
         else if (name == "bakedLights" || name.rfind("bakedLights[", 0) == 0)
             tail.bakedLights = (int16_t)member.offset;
+        else if (name == "bakedLights2" || name.rfind("bakedLights2[", 0) == 0)
+            tail.bakedLights2 = (int16_t)member.offset;
     }
     return tail;
 }
@@ -660,8 +665,10 @@ void RenderSystem::beginTiledLights(CameraShadows& target, const CameraComponent
         entry.range = light.direction_range.w;
         entry.global = light.position_type.w == 0.0f || light.direction_range.w <= 0.0f;
         entry.sceneIndex = i;
-        // S104 R56: its baked vector, in rows after the tiles while some light samples the bake
+        // S104 R56: its baked vectors, in rows after the tiles while some light samples the bake or
+        // has a pattern
         entry.baked[0] = light.baked;
+        entry.baked[1] = light.baked2;
         tiles.lights.push_back(entry);
     }
     tiles.bakedRows = bakedLightRows;

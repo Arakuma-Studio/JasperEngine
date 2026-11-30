@@ -12,6 +12,7 @@
 #include "util/LightPhotometry.h"
 #include "lighting/LightEffects.h"
 #include "lighting/LightPresets.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "Log.h"
 #include <algorithm>
 #include <cmath>
@@ -688,6 +689,14 @@ uint32_t Light::getEffectSeed() const{
 
 float Light::getEffectValue() const{
     return getComponent<LightComponent>().effectValue;
+}
+
+LightBakeState Light::getBakeState() const{
+    if (const BakedLightingRuntime* baked = scene->findBakedLightingRuntime())
+        return baked->getLightState(entity);
+    const LightComponent& light = getComponent<LightComponent>();
+    const bool mixed = light.bakeMode == LightBakeMode::MIXED && (light.type == LightType::POINT || light.type == LightType::SPOT);
+    return mixed ? LightBakeState::NOT_BAKED : LightBakeState::NONE;
 }
 
 void Light::setPattern(LightPattern pattern){
