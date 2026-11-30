@@ -17,7 +17,7 @@
 #include "jobs/JobSystem.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "subsystem/RenderSystem.h"
-#include "subsystem/TransformPropagation.h"
+#include "lighting/LightingTransforms.h"
 
 #include <algorithm>
 #include <cctype>
@@ -244,7 +244,7 @@ namespace jasperengine::editor {
 
     void LightBakeEditor::refreshStaleness(SceneProject& sceneProject, SceneState& state){
         // world values a frame has not propagated yet (an edit made this tick, a headless editor)
-        updateWorldTransforms(*sceneProject.scene);
+        lightingtransform::updateWorldValues(*sceneProject.scene);
         state.staleness = computeLightBakeStaleness(*sceneProject.scene, state.data.get(), state.bakedBounds);
         // R13, R86: a stale light draws as a Realtime light here, as the build ships it
         if (BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime()){
@@ -415,7 +415,7 @@ namespace jasperengine::editor {
             return true;
         }
 
-        updateWorldTransforms(scene);
+        lightingtransform::updateWorldValues(scene);
         readData(project, *sceneProject, *state);
         const std::vector<Entity> lights = LightBakeCollector::bakedLights(scene);
         if (LightBakeCollector::contributors(scene).empty()){

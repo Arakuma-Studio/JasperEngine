@@ -5,11 +5,11 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "lighting/LightingTransforms.h"
 #include "buffer/Buffer.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
-#include "component/Transform.h"
 #include "io/Data.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightmapUvCheck.h"
@@ -61,9 +61,9 @@ namespace jasperengine::editor {
         }
 
         void lbcMatrix(const Scene& scene, Entity entity, float out[16]){
-            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            const Transform* transform = lbcFind<Transform>(scene, entity);
-            std::memcpy(out, transform ? (const float*)transform->modelMatrix : identity, sizeof(float) * 16);
+            Matrix4 matrix;
+            lightingtransform::modelMatrix(scene, entity, matrix);
+            std::memcpy(out, (const float*)matrix, sizeof(float) * 16);
         }
 
         // MaterialAlphaMode resolved as the renderer resolves AUTO (RenderSystem's usesAlphaBlend
@@ -291,8 +291,7 @@ namespace jasperengine::editor {
                 }
                 return project.normalizeToAssetsRelative(absolute).generic_string();
             }
-            const Transform* transform = lbcFind<Transform>(scene, current);
-            current = transform ? transform->parent : NULL_ENTITY;
+            current = lightingtransform::parentOf(scene, current);
         }
         return "";
     }
@@ -371,8 +370,7 @@ namespace jasperengine::editor {
                     return own && own->contributeBakedLighting ? current : NULL_ENTITY;
                 }
             }
-            const Transform* transform = lbcFind<Transform>(scene, current);
-            current = transform ? transform->parent : NULL_ENTITY;
+            current = lightingtransform::parentOf(scene, current);
         }
         return NULL_ENTITY;
     }
@@ -392,9 +390,9 @@ namespace jasperengine::editor {
         out.bakeBounce = light.bakeBounce;
         out.spot = light.type == LightType::SPOT;
         out.outerConeCos = out.spot ? light.outerConeCos : -1.0f;
-        if (const Transform* transform = lbcFind<Transform>(scene, entity)){
-            out.position = transform->worldPosition;
-            Vector3 direction = transform->worldRotation * light.direction;
+        Quaternion rotation;
+        if (lightingtransform::worldPosition(scene, entity, out.position) && lightingtransform::worldRotation(scene, entity, rotation)){
+            Vector3 direction = rotation * light.direction;
             const float length = direction.length();
             out.direction = length > 0.0f ? direction / length : Vector3(0.0f, 0.0f, -1.0f);
         }
@@ -444,9 +442,9 @@ namespace jasperengine::editor {
 
     bool LightBakeCollector::worldBounds(const Scene& scene, Entity entity, const MeshComponent& mesh, AABB& out){
         if (mesh.aabb.isNull() || mesh.aabb.isInfinite()) return false;
-        const Transform* transform = lbcFind<Transform>(scene, entity);
+        Matrix4 matrix;
         out = mesh.aabb;
-        if (transform) out.transform(transform->modelMatrix);
+        if (lightingtransform::modelMatrix(scene, entity, matrix)) out.transform(matrix);
         return true;
     }
 

@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "lighting/LightingTransforms.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "component/AnimationComponent.h"
 #include "component/AnimationPlayerComponent.h"
@@ -19,7 +20,6 @@
 #include "component/RotationTweenComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/SplineAnimateComponent.h"
-#include "component/Transform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -69,8 +69,7 @@ namespace jasperengine::editor {
                         lbfFind<ScaleTweenComponent>(scene, current)){
                     return current == entity ? "a tween" : "a tween on " + lbfName(scene, current);
                 }
-                const Transform* transform = lbfFind<Transform>(scene, current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = lightingtransform::parentOf(scene, current);
             }
             return "";
         }
@@ -81,8 +80,7 @@ namespace jasperengine::editor {
             for (Entity current = entity; current != NULL_ENTITY;){
                 const ModelComponent* model = lbfFind<ModelComponent>(scene, current);
                 if (model && !model->filename.empty()) return model->filename.path;
-                const Transform* transform = lbfFind<Transform>(scene, current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = lightingtransform::parentOf(scene, current);
             }
             return "";
         }
@@ -434,9 +432,9 @@ namespace jasperengine::editor {
             for (const BakedLight& baked : data->lights){
                 if (baked.state != LightBakeState::BAKED) continue;
                 const LightComponent* light = lightArray->findComponent(baked.entity);
-                const Transform* transform = lbfFind<Transform>(scene, baked.entity);
-                if (!light || !transform) continue;
-                const float moved = (transform->worldPosition - baked.position).length();
+                Vector3 position;
+                if (!light || !lightingtransform::worldPosition(scene, baked.entity, position)) continue;
+                const float moved = (position - baked.position).length();
                 const bool demoted = runtime ? runtime->isLightDemoted(baked.entity)
                                              : moved > bakedlighting::POSITION_TOLERANCE || light->range > baked.range;
                 if (!demoted) continue;
@@ -448,10 +446,10 @@ namespace jasperengine::editor {
             }
             std::set<Entity> moved;
             for (const BakedReceiver& receiver : data->receivers){
-                const Transform* transform = lbfFind<Transform>(scene, receiver.entity);
-                if (!transform || moved.count(receiver.entity)) continue;
+                Matrix4 matrix;
+                if (!lightingtransform::modelMatrix(scene, receiver.entity, matrix) || moved.count(receiver.entity)) continue;
                 const bool offPlace = runtime ? !runtime->isSamplingReceiver(receiver.entity)
-                                              : std::memcmp((const float*)transform->modelMatrix, receiver.worldTransform, sizeof(receiver.worldTransform)) != 0;
+                                              : std::memcmp((const float*)matrix, receiver.worldTransform, sizeof(receiver.worldTransform)) != 0;
                 if (!offPlace) continue;
                 moved.insert(receiver.entity);
                 add("light_demoted", LightBakeFindingSeverity::Info, receiver.entity,

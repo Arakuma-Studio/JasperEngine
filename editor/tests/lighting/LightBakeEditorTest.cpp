@@ -9,9 +9,13 @@
 #include "Out.h"
 #include "Project.h"
 #include "Scene.h"
+#include "Engine.h"
 #include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
+#include "command/type/ModelLoadCmd.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/PositionTweenComponent.h"
 #include "component/Transform.h"
 #include "cook/LightBakeCook.h"
@@ -552,6 +556,66 @@ TEST_F(LightBakeEditorTest, LandedBakeReachesTheRuntime){
     EXPECT_FALSE(runtime->hasData());
     EXPECT_EQ(runtime->getLightState(lamp), LightBakeState::NOT_BAKED);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R14, R52 (a model asset, both layouts): a Model with Contribute Baked Lighting on and no second UV
+// set gets mesh_missing_lightmap_uv on the Model, with Generate Lightmap UVs as its fix; its mesh
+// still occludes in a bake. With Preserve Hierarchy the mesh is a child entity and the switch the
+// Model's own (empty) mesh
+TEST_F(LightBakeEditorTest, ModelWithoutLightmapUvsIsFoundAndOccludes){
+    struct SyncLoads {
+        const bool async = Engine::isAsyncLoading();
+        SyncLoads(){ Engine::setAsyncLoading(false); }
+        ~SyncLoads(){ Engine::setAsyncLoading(async); }
+    } syncLoads;
+    const fs::path model = project->getAssetsPath() / "models" / "box.gltf";
+    fs::create_directories(model.parent_path());
+    fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/shader-library-export/assets/models/box.gltf", model,
+                  fs::copy_options::overwrite_existing);
+    const std::string projectRelative = project->normalizeToProjectRelative(model).generic_string();
+    addLight(*scene, "Lamp", Vector3(0, 1.5f, 0), 6.0f);
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    for (bool hierarchy : {false, true}){
+        SCOPED_TRACE(hierarchy ? "preserve hierarchy" : "mesh on the Model");
+        CreateEntityCmd* create = new CreateEntityCmd(project.get(), sceneProject->id, "Crate", EntityCreationType::MODEL);
+        create->setQuiet(true);
+        history->addCommandNoMerge(create);
+        const Entity crate = create->getEntity();
+        scene->getComponent<ModelComponent>(crate).preserveHierarchy = hierarchy;
+        history->addCommandNoMerge(new ModelLoadCmd(project.get(), sceneProject->id, crate, model.generic_string()));
+        ASSERT_FALSE(scene->getComponent<ModelComponent>(crate).loadedFilename.empty());
+        scene->getComponent<MeshComponent>(crate).contributeBakedLighting = true;
+
+        Entity geometry = crate;
+        for (const auto& [node, child] : scene->getComponent<ModelComponent>(crate).meshNodesMapping){
+            (void)node;
+            geometry = child;
+        }
+        EXPECT_EQ(geometry != crate, hierarchy) << "the layout under test";
+        const std::vector<Entity> contributors = LightBakeCollector::contributors(*scene);
+        EXPECT_TRUE(std::count(contributors.begin(), contributors.end(), geometry)) << "the mesh with the geometry contributes";
+        EXPECT_EQ(LightBakeCollector::contributionOwner(*scene, geometry), crate);
+
+        const std::vector<LightBakeFinding>* findings = editor().findings(project.get(), sceneProject->id, true);
+        ASSERT_NE(findings, nullptr);
+        const auto found = std::find_if(findings->begin(), findings->end(), [&](const LightBakeFinding& f){
+            return f.code == "mesh_missing_lightmap_uv" && f.entity == crate;
+        });
+        ASSERT_NE(found, findings->end()) << "on the Model, where the Inspector shows it";
+        EXPECT_EQ(found->fix.tool, "set_model_import_settings");
+        EXPECT_EQ(found->fix.arguments["paths"], mcp::Json::array({projectRelative}));
+        EXPECT_EQ(found->fix.arguments["settings"]["generate_lightmap_uvs"], true);
+
+        // R14: it occludes, and receives nothing (it is lit as a moving object)
+        const std::shared_ptr<LightBakeInput> input = LightBakeCollector::collect(*scene, LightBakeCollector::Options());
+        const auto contributor = std::find_if(input->contributors.begin(), input->contributors.end(),
+                                              [&](const LightBakeContributor& c){ return c.entity == geometry; });
+        ASSERT_NE(contributor, input->contributors.end());
+        EXPECT_TRUE(contributor->lightmapUVs.empty());
+        ASSERT_FALSE(contributor->submeshes.empty());
+        EXPECT_TRUE(contributor->submeshes[0].occludes);
+        EXPECT_FALSE(contributor->submeshes[0].indices.empty());
+    }
 }
 
 // R86, the end to end path of ExportTest.StaleLightShipsWithoutBakedData: the build asks the
