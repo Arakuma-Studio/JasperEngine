@@ -130,7 +130,7 @@ namespace {
         // a prefab of one GameObject with the scripts, its scene source deleted (so no instance counts)
         fs::path makePrefab(const std::string& name, const std::vector<std::string>& files, std::optional<PrefabPlacement> placement) {
             Scene* s = scene();
-            auto* create = new CreateEntityCmd(project.get(), sceneId, name);
+            auto* create = new CreateEntityCmd(project.get(), sceneId, name, EntityCreationType::GAMEOBJECT);
             EXPECT_TRUE(history()->addCommandNoMerge(create));
             const Entity entity = create->getEntity();
             if (!files.empty()) {
