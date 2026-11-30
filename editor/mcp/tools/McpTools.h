@@ -118,6 +118,7 @@ namespace jasperengine::editor::mcp {
     void registerEcsTools(McpRegistry& registry);
     void registerDiagnosticsTools(McpRegistry& registry);
     void registerAtmosphereTools(McpRegistry& registry);
+    void registerLightingTools(McpRegistry& registry);   // S104 (LightingTools.cpp): apply_light_preset, get_lighting_info
     void registerProfilerTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)
     void registerMeshLodTools(McpRegistry& registry);
