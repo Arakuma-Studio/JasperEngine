@@ -601,6 +601,8 @@ void setPropertiesTool(const CallPtr& call) {
         return;
     }
     const uint32_t sceneId = scene->id;
+    // S104 R77: a bake input of a baked light, or a contributor, changed by this edit
+    const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
     if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
         return;
@@ -632,6 +634,9 @@ void setPropertiesTool(const CallPtr& call) {
     if (screenMsaa)
         data["next"] = "msaaSamples applies to Texture-mode documents only; a screen document's MSAA is the scene's: "
                        "set_scene_settings {html_ui_msaa_samples}.";
+    const std::string bakeNext = lightingtools::bakeNext(project, sceneId, bake);
+    if (!bakeNext.empty())
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + bakeNext : bakeNext;
     std::string warningText;
     if (!warnings.empty()) {
         data["warnings"] = warnings;

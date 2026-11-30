@@ -96,8 +96,8 @@
     },
     "exceptions": {
         "set_model_import_settings": {
-            "limit": 1737,
-            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1736,
+            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); 1736 since S104 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
         },
         "configure_game_view": {
             "limit": 1617,
