@@ -19,6 +19,7 @@
 #include "TempDir.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
+#include "command/type/CreateEntityCmd.h"
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/CreatePrefabVariantAssetCmd.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -26,9 +27,8 @@
 #include "component/ObjectLayerComponent.h"
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
-#include "component/Transform.h"
 #include "render/gizmo/FieldGizmos.h"
-#include "subsystem/TransformPropagation.h"
+#include "level/LevelQueries.h"
 #include "tilemap/LevelEdit.h"
 #include "tilemap/ObjectPlacement.h"
 #include "util/Prefab.h"
@@ -108,7 +108,7 @@ namespace {
             ASSERT_NE(project->getScene(sceneId), nullptr) << error;
             layer = leveledit::createObjectLayer(project.get(), sceneId, NULL_ENTITY, false);
             ASSERT_NE(layer, NULL_ENTITY);
-            grid = scene()->getComponent<Transform>(layer).parent;
+            grid = levels::parentOf(scene(), layer);
             ASSERT_NE(scene()->findComponent<GridComponent>(grid), nullptr);
             setGrid(TileGridLayout::Rectangle, 16.0f, 16.0f);
         }
@@ -130,10 +130,9 @@ namespace {
         // a prefab of one GameObject with the scripts, its scene source deleted (so no instance counts)
         fs::path makePrefab(const std::string& name, const std::vector<std::string>& files, std::optional<PrefabPlacement> placement) {
             Scene* s = scene();
-            const Entity entity = s->createEntity();
-            s->setEntityName(entity, name);
-            s->addComponent<Transform>(entity, Transform{});
-            sceneProject()->entities.push_back(entity);
+            auto* create = new CreateEntityCmd(project.get(), sceneId, name);
+            EXPECT_TRUE(history()->addCommandNoMerge(create));
+            const Entity entity = create->getEntity();
             if (!files.empty()) {
                 std::vector<ScriptEntry> scripts;
                 for (const std::string& file : files) scripts.push_back(luaEntry(file));
@@ -169,7 +168,7 @@ namespace {
             return op::place(project.get(), sceneId, request);
         }
 
-        Vector3 positionOf(Entity entity) { return scene()->getComponent<Transform>(entity).position; }
+        Vector3 positionOf(Entity entity) { return levels::localPositionOf(scene(), entity); }
 
         ScriptProperty* prop(Entity entity, const std::string& name) {
             ScriptComponent* component = scene()->findComponent<ScriptComponent>(entity);
@@ -185,8 +184,7 @@ namespace {
         size_t childrenOf(Entity parent) {
             size_t count = 0;
             for (Entity entity : sceneProject()->entities) {
-                const Transform* transform = scene()->findComponent<Transform>(entity);
-                if (transform && transform->parent == parent) count++;
+                if (levels::hasTransform(scene(), entity) && levels::parentOf(scene(), entity) == parent) count++;
             }
             return count;
         }
@@ -236,7 +234,7 @@ TEST_F(ObjectPlacement, EachSnapModeOnRectangleIsometricAndHexagonGrids) {
         expectAt(positionOf(placed.placed[3].entity), inside.x + 1.5, inside.y - 0.75, "None keeps the dropped point, layout " + name);
         for (const op::PlacedObject& object : placed.placed) {
             EXPECT_EQ(op::cellOfPosition(spec, positionOf(object.entity)), cell) << "the object reads back in its cell, layout " << name;
-            EXPECT_EQ(scene()->getComponent<Transform>(object.entity).parent, layer) << "under the Object Layer";
+            EXPECT_EQ(levels::parentOf(scene(), object.entity), layer) << "under the Object Layer";
         }
         EXPECT_EQ(op::objectsAt(sceneProject(), layer, cell).size(), 4u);
         history()->undo();
@@ -317,12 +315,11 @@ TEST_F(ObjectPlacement, ValuesAreOverridesAndReferencesByNameResolveInOneStep) {
 // Grid away from the origin (offsets from the object's world position, FieldGizmos' convention)
 TEST_F(ObjectPlacement, CellsValuesAreDrawnByThePathGizmoOnTheirCells) {
     const fs::path lever = makePrefab("Lever", {"lever.lua"}, PrefabPlacement{});
-    scene()->getComponent<Transform>(grid).position = Vector3(100.0f, 50.0f, 0.0f);
-    scene()->getComponent<Transform>(grid).needUpdate = true;
-    updateWorldTransforms(*scene());
+    levels::setLocalPosition(scene(), grid, Vector3(100.0f, 50.0f, 0.0f));
+    levels::updateWorldValues(scene());
     const op::PlaceResult placed = place({item(lever, {1, 1}, {}, {{"patrol", {{"cells", {{3, 1}, {3, 4}}}}}, {"spot", {{"cell", {0, 2}}}}})});
     ASSERT_TRUE(placed.ok()) << placed.error.message;
-    updateWorldTransforms(*scene());
+    levels::updateWorldValues(scene());
     const auto lookup = [](const ScriptEntry&, const ScriptProperty& property) {
         ScriptPropertyAttributes attributes;
         if (property.name == "patrol") attributes.gizmo = ScriptPropertyGizmo::Path;
@@ -340,7 +337,7 @@ TEST_F(ObjectPlacement, CellsValuesAreDrawnByThePathGizmoOnTheirCells) {
     EXPECT_NEAR(second.x, 156.0f, 1e-3f);
     EXPECT_NEAR(second.y, 122.0f, 1e-3f);
     // a single cell value lands on its cell too
-    const Vector3 origin = scene()->getComponent<Transform>(placed.placed[0].entity).worldPosition;
+    const Vector3 origin = levels::worldPositionOf(scene(), placed.placed[0].entity);
     const ScriptPropertyElement spot = scriptPropertyElementOf(prop(placed.placed[0].entity, "spot")->value);
     const Vector3 spotWorld = FieldGizmos::pointToWorld(origin, FieldGizmos::planeOf(&scene()->getComponent<GridComponent>(grid)), spot);
     EXPECT_NEAR(spotWorld.x, 108.0f, 1e-3f);
