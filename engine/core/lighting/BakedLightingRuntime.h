@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -44,6 +45,7 @@ namespace jasperengine {
             int bounceChannel = -1;
             int depthTile = -1;
             float bounceScale = 0.0f;
+            float bakedRange = 0.0f;    // its range at the bake (the depth tile's unit)
         };
 
         // Where a receiver's texels are in the array texture
@@ -79,8 +81,8 @@ namespace jasperengine {
         LightBakeState getLightState(Entity light) const;
         // R35: a BAKED light off its baked position or past its baked range, until it is back
         bool isLightDemoted(Entity light) const;
-        // whether the light samples baked data now (R13: BAKED, not demoted, with a mask channel)
-        // and what it reads
+        // whether the light samples baked data now (R13: BAKED, not demoted, with a mask channel or
+        // a depth tile) and what it reads
         bool getLightSampling(Entity light, LightSampling& sampling) const;
 
         // R34, R35: the receiver's placement while it samples (its world transform still the
@@ -89,6 +91,12 @@ namespace jasperengine {
         // in the bake as a receiver at all, moved or not: what its shader variant follows, so a
         // receiver that moves keeps its variant
         bool isReceiver(Entity mesh, uint32_t submesh) const;
+        // the same as the variant field it asks for (0 none, 2 masks, 3 masks and bounce:
+        // ShaderPool::BakedLighting); safe from the scene loading thread, which loads meshes while the
+        // main thread may hand new data over
+        uint8_t receiverField(Entity mesh, uint32_t submesh) const;
+        // the data has depth tiles (R37: the lit meshes that are not receivers read them)
+        bool hasDepthTiles() const;
         // a receiver mesh that samples now (one of its submeshes is a receiver and it has not moved)
         bool isSamplingReceiver(Entity mesh) const;
         // R23, R32: on a mesh that samples, a light's mean coverage (0..1, weighted by its
@@ -124,6 +132,9 @@ namespace jasperengine {
         };
 
         Scene* scene;
+        // guards data and meshes against receiverField's reads from the loading thread (the main
+        // thread is their only writer)
+        mutable std::mutex structureMutex;
         std::shared_ptr<const BakedLightingData> data;
         std::unordered_map<Entity, LightEntry> lights;
         std::unordered_map<Entity, MeshEntry> meshes;

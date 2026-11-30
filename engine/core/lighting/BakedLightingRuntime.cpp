@@ -37,9 +37,12 @@ BakedLightingRuntime::BakedLightingRuntime(Scene* scene): scene(scene){
 }
 
 void BakedLightingRuntime::setData(std::shared_ptr<const BakedLightingData> newData){
-    data = std::move(newData);
-    if (data && data->empty() && data->layers.empty())
-        data.reset();
+    if (newData && newData->empty() && newData->layers.empty())
+        newData.reset();
+    {
+        std::lock_guard<std::mutex> lock(structureMutex);
+        data = std::move(newData);
+    }
     // a new bake decides again what is stale
     staleLights.clear();
     dataRevision++;
@@ -97,14 +100,18 @@ bool BakedLightingRuntime::getLightSampling(Entity light, LightSampling& samplin
     if (getLightState(light) != LightBakeState::BAKED)
         return false;
     const BakedLight& baked = data->lights[entry->index];
-    if (baked.maskChannel < 0 || baked.maskChannel >= data->maskLayersPerPage * 4)
+    const bool mask = baked.maskChannel >= 0 && baked.maskChannel < data->maskLayersPerPage * 4;
+    const int tiles = data->depthTilesPerRow() * data->depthTilesPerRow();
+    const bool tile = baked.depthTile >= 0 && baked.depthTile < tiles && !data->depth.empty();
+    if (!mask && !tile)
         return false;
-    sampling.maskChannel = baked.maskChannel;
+    sampling.maskChannel = mask ? baked.maskChannel : -1;
+    sampling.depthTile = tile ? baked.depthTile : -1;
+    sampling.bakedRange = baked.range;
     if (baked.bounceChannel >= 0 && baked.bounceChannel < data->bounceLayersPerPage * 4){
         sampling.bounceChannel = baked.bounceChannel;
         sampling.bounceScale = baked.bounceScale;
     }
-    sampling.depthTile = baked.depthTile;
     return true;
 }
 
@@ -139,6 +146,17 @@ bool BakedLightingRuntime::isReceiver(Entity mesh, uint32_t submesh) const{
             return true;
     }
     return false;
+}
+
+uint8_t BakedLightingRuntime::receiverField(Entity mesh, uint32_t submesh) const{
+    std::lock_guard<std::mutex> lock(structureMutex);
+    if (!data || !isReceiver(mesh, submesh))
+        return 0;
+    return data->bounceLayersPerPage > 0 ? 3 : 2;
+}
+
+bool BakedLightingRuntime::hasDepthTiles() const{
+    return data && data->depthAtlasSize > 0 && data->depthTileSize > 0 && !data->depth.empty();
 }
 
 bool BakedLightingRuntime::isSamplingReceiver(Entity mesh) const{
@@ -227,6 +245,7 @@ bool BakedLightingRuntime::checkMesh(Entity entity, MeshEntry& entry){
 }
 
 void BakedLightingRuntime::resolve(){
+    std::lock_guard<std::mutex> lock(structureMutex);
     lights.clear();
     meshes.clear();
     dirtyLights.clear();

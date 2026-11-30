@@ -323,6 +323,8 @@ namespace jasperengine{
             PROGRAM_SKY_COMPOSITE,
             PROGRAM_VOLUMETRIC_COMPOSITE,
             PROGRAM_FOG_POINT_SHADOWS,    // the volumetric fog's 'Pnt' variant
+            PROGRAM_FOG_BAKED,            // its 'Btl' variant: BAKED lights' depth tiles (S104 R40)
+            PROGRAM_FOG_POINT_BAKED,      // both
             PROGRAM_COUNT
         };
 

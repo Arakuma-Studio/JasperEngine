@@ -7,7 +7,7 @@ using namespace jasperengine;
 
 bool ShadowCasterRegistry::same(const ShadowCasterState& a, const ShadowCasterState& b){
     return a.bounds == b.bounds && a.revision == b.revision && a.layerBit == b.layerBit &&
-        a.isStatic == b.isStatic && a.cameraDependent == b.cameraDependent;
+        a.isStatic == b.isStatic && a.cameraDependent == b.cameraDependent && a.contributor == b.contributor;
 }
 
 void ShadowCasterRegistry::beginUpdate(){

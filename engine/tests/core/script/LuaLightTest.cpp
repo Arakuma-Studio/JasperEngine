@@ -4,12 +4,13 @@
 // Baked dynamic lighting in Lua (docs/specs/S104-baked-dynamic-lighting.md R79, AC22): a Light's
 // Mode, effect, pattern and bounce fields round-trip (clamped to their ranges), effectValue and
 // bakeBounce read only, applyPreset, the four enum namespaces (LightBakeState.OVERFLOW is C++'s
-// OVERFLOWED), and a Mesh's read-only contributeBakedLighting and lightmapScale. Light.bakeState
-// is not bound yet: the runtime that knows it lands with the bake.
+// OVERFLOWED), a Mesh's read-only contributeBakedLighting and lightmapScale, and Light.bakeState
+// read only, from the scene's bake (NOT_BAKED for a Mixed light without one).
 
 #include "Scene.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "script/LuaBinding.h"
@@ -19,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 
 namespace LuaLightTest_cpp {
@@ -131,8 +133,29 @@ TEST(LuaLightTest, EffectAndBakeStateRoundTrip){
         "assert(wall.contributeBakedLighting == true and wall.lightmapScale == 2.5)\n"
         "assert(not pcall(function() wall.lightmapScale = 1 end))\n"), "");
 
+    // bakeState (R12, R79): read only; NONE for Realtime, NOT_BAKED without a bake, BAKED from it
+    Light bulb(&scene);
+    bulb.setType(LightType::POINT);
+    luabridge::setGlobal(L, &bulb, "bulb");
+    EXPECT_EQ(runLightLua(L,
+        "assert(bulb.bakeState == LightBakeState.NONE)\n"
+        "bulb.bakeMode = LightBakeMode.MIXED\n"
+        "assert(bulb.bakeState == LightBakeState.NOT_BAKED)\n"
+        "assert(not pcall(function() bulb.bakeState = LightBakeState.BAKED end))\n"), "");
+    auto data = std::make_shared<BakedLightingData>();
+    BakedLight baked;
+    baked.entity = bulb.getEntity();
+    baked.maskChannel = 0;
+    data->lights.push_back(baked);
+    scene.getBakedLightingRuntime().setData(data);
+    EXPECT_EQ(runLightLua(L, "assert(bulb.bakeState == LightBakeState.BAKED)\n"), "");
+    data->lights[0].state = LightBakeState::OVERFLOWED;
+    scene.getBakedLightingRuntime().setData(data);
+    EXPECT_EQ(runLightLua(L, "assert(bulb.bakeState == LightBakeState.OVERFLOW)\n"), "");
+
     luabridge::setGlobal(L, luabridge::LuaRef(L), "lamp");
     luabridge::setGlobal(L, luabridge::LuaRef(L), "wall");
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "bulb");
 }
 
 }  // namespace LuaLightTest_cpp

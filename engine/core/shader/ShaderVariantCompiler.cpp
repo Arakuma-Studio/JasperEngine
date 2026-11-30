@@ -446,9 +446,14 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
             channel = ((prop & shaderPropertyBit(58)) ? 1 : 0) + ((prop & shaderPropertyBit(59)) ? 2 : 0);
         defs.push_back({"VERTEX_COLOR_VIEW_CHANNEL", std::to_string(channel)});
     }
-    // S104 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too)
-    // (prepareVariantArgs drops both for a vertex stage without the lightmap coordinate)
+    // S104 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
+    // drops both for a vertex stage without the lightmap coordinate), the moving objects' depth tiles
+    // ('Bk1' alone), the light patterns ('Lpt')
     const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(prop);
+    if (baked == ShaderPool::BakedLighting::DEPTH_TILES)
+        defs.push_back({"BAKED_DEPTH_TILES", "1"});
+    if (prop & ShaderPool::getLightPatternsProperty())
+        defs.push_back({"LIGHT_PATTERNS", "1"});
     if (baked == ShaderPool::BakedLighting::MASKS || baked == ShaderPool::BakedLighting::MASKS_AND_BOUNCE)
         defs.push_back({"BAKED_LIGHTING_MASKS", "1"});
     if (baked == ShaderPool::BakedLighting::MASKS_AND_BOUNCE)
@@ -797,6 +802,7 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         args.vert_file = "fullscreen.vert";
         args.frag_file = "volumetric_fog.frag";
         if (properties & (1 << 0)) args.defines.push_back({"SHADOW_DATA_POINT", "1"});   // 'Pnt'
+        if (properties & (1 << 1)) args.defines.push_back({"FOG_BAKED_DEPTH", "1"});     // 'Btl' (S104 R40)
     }else if (shaderType == ShaderType::ATMOSPHERE_DENOISE){
         args.vert_file = "fullscreen.vert";
         args.frag_file = "atmosphere_denoise.frag";
@@ -1368,6 +1374,13 @@ bool vertexWritesDepthNormal(const std::unordered_map<std::string, std::string>&
 // lightmap coordinate, or the last fallback past the bind limits) builds as the variant without the bits
 void dropBakedLightingDefines(std::vector<shadercompiler::define_t>& defines){
     defines.erase(std::remove_if(defines.begin(), defines.end(), [](const shadercompiler::define_t& define){
+        return define.def == "BAKED_LIGHTING_MASKS" || define.def == "BAKED_LIGHTING_BOUNCE" || define.def == "BAKED_DEPTH_TILES";
+    }), defines.end());
+}
+
+// the masks alone: a vertex stage without the lightmap coordinate keeps the depth tiles and patterns
+void dropBakedMaskDefines(std::vector<shadercompiler::define_t>& defines){
+    defines.erase(std::remove_if(defines.begin(), defines.end(), [](const shadercompiler::define_t& define){
         return define.def == "BAKED_LIGHTING_MASKS" || define.def == "BAKED_LIGHTING_BOUNCE";
     }), defines.end());
 }
@@ -1516,7 +1529,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
     // write; a vertex stage made before them has none, and draws its Mixed lights as Realtime ones
     if (shaderType == ShaderType::MESH && (properties & ShaderPool::getBakedLightingMask()) &&
             !vertexWritesVarying(args.fileBuffers, args.vert_file, "v_lightmapUV"))
-        dropBakedLightingDefines(args.defines);
+        dropBakedMaskDefines(args.defines);
 
     // S57's OIT accumulation variant ('Oit'): the shader's own main runs, then
     // includes/oit.glsl turns its straight-alpha g_finalColor into the two accumulation targets
@@ -1961,7 +1974,8 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
     // and last, without S104's baked lighting (R55): its one array texture and sampler; its Mixed
     // lights then light it unshadowed by the bake, and the renderer names the material
     // (RenderSystem::getBakedLightingFallbacks)
-    if (failure.empty() && isOverBindLimits(out) && out.getTextureIndexByName("u_bakedLighting").first >= 0) {
+    if (failure.empty() && isOverBindLimits(out) &&
+            (out.getTextureIndexByName("u_bakedLighting").first >= 0 || out.getTextureIndexByName("u_bakedDepth").first >= 0)) {
         compileLog += std::string(BAKED_LIGHTING_LEFT_OUT) + ": the baked lighting would take the variant past 16 samplers or "
                       "16 fragment textures; its Mixed lights light it without their baked shadows\n";
         taken.bakedLightingOff = true;

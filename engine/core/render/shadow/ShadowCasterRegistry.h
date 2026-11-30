@@ -18,6 +18,7 @@ namespace jasperengine {
         uint32_t revision = 0;          // bumped on every change bounds alone may miss (MeshComponent::shadowCasterRevision)
         uint32_t layerBit = 0;          // 1 << the entity's layer
         bool isStatic = false;          // MeshComponent::staticShadowCaster
+        bool contributor = false;       // MeshComponent::contributeBakedLighting (S104 R39: a BAKED light's slot leaves it out)
         bool cameraDependent = false;   // drawn per camera (terrain cut, turned billboards, culled instances)
         bool animated = false;          // skinned or morphing and animated this update: changed every update
     };
