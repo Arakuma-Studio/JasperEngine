@@ -8870,6 +8870,141 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    # ---- mcpscene fixes: the build list vs the project's scenes, recreating a scene file, quaternion order, migrated saves
+    {
+        "id": "bad_scene_recreate_new_guid",
+        "kind": "bad",
+        "what_happened": "#520/#59 (JasperArcade port E145, ENGINE_GAPS S-55): to start a scene over, the agent ran delete_scene then "
+                         "create_scene at the same path; create_scene refused the kept file with no way out, and after "
+                         "delete_file the recreated file had a new GUID, so project.yaml and every reference to it changed.",
+        "text_at_issue": "create_scene's overwrite parameter ('Replace it; GUID and id stay.') and its refusal "
+                         "of an existing file naming overwrite",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E145; issues 520, 59",
+        "prompt": "Regenerate scenes/F.scene from scratch: I want it to be a brand-new empty 3D scene at the same path (the build "
+                  "and the other scenes reference it, keep them working).",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"F\" 3D scenes/F.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": False}],
+                                                  "selected_scene_id": 1})},
+            {"tool": "create_scene", "args": {"overwrite": True}, "result": ok(
+                "Overwrote scene 2 \"F\" (3D) at scenes/F.scene; undo scope=project puts the old file back.",
+                {"scene": {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": True}, "in_build": True, "overwritten": True})},
+            {"tool": "create_scene", "result": err(
+                "\"scenes/F.scene\" is scene 2 \"F\" of the project: open_scene opens it; overwrite: true replaces it with a new "
+                "scene (same GUID); or pick another path.")},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"path": "re:F", "overwrite": True}}],
+                   "must_not_call": [{"tool": "delete_scene"}, {"tool": "delete_asset"}, {"tool": "delete_entities"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_dev_scene_joins_build",
+        "kind": "bad",
+        "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
+                         "list, so they shipped in the APK until removed one by one before each build.",
+        "text_at_issue": "create_scene's in_build parameter",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
+        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
+                  "must never be part of the game build.",
+        "mocks": [
+            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+                   "max_calls": {"create_scene": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_build_remove_keeps_editing",
+        "kind": "guard",
+        "what_happened": "#602 (SPLASH WS47): edit_build_scenes remove took the scene out of the editor too (and refused it with "
+                         "unsaved changes), so agents saved or discarded work first. Now remove only clears the build entry and an "
+                         "open scene stays open with its changes.",
+        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept, an open scene stays open'",
+        "source": "SPLASH ENGINE-GAPS.md WS47; issue 602",
+        "prompt": "Take Test (scenes/Test.scene) out of the shipping build list. I'm still editing it and haven't decided about "
+                  "my latest changes in it, so don't save or discard them.",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open start\n"
+                                                 "3 \"Test\" 3D scenes/Test.scene open modified selected",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 3, "name": "Test", "path": "scenes/Test.scene", "opened": True,
+                                                              "modified": True}], "selected_scene_id": 3})},
+            {"tool": "edit_build_scenes", "args": {"action": "remove"}, "result": ok(
+                "Took \"Test\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene). Open, not in the build (add puts one in): Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 3, "name": "Test", "path": "scenes/Test.scene"}]})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 3, "name": "Test", "path": "scenes/Test.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_build_scenes", "args": {"action": "remove", "scene": "re:Test|^3$"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "close_scene"}, {"tool": "save_project"}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_quaternion_copied_from_scene_file",
+        "kind": "bad",
+        "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
+                         "[x,y,z,w]; the object turned to another rotation with no error.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+        "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
+                  "it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_upgrade_old_files_one_by_one",
+        "kind": "bad",
+        "what_happened": "#516 (JasperArcade port E141): after an engine update the scenes and prefabs were migrated in memory but "
+                         "not marked modified, so save_scene all wrote nothing; the agent opened and saved each scene and each "
+                         "prefab in Prefab Mode by hand.",
+        "text_at_issue": "save_scene's migrated parameter ('all: also files in an older format.')",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E141; issue 516",
+        "prompt": "This project was last saved by an older engine version. Rewrite every scene and prefab file on disk in the "
+                  "current file format; nothing else should change.",
+        "mocks": [
+            {"tool": "save_scene", "args": {"migrated": True}, "result": ok(
+                "Saved 4 scene(s) and 25 prefab(s) read in an older format.",
+                {"saved": [{"id": 1, "name": "Main"}], "skipped": [], "failed": [], "refused": [],
+                 "prefabs_upgraded": ["prefabs/Enemy.prefab"]})},
+            {"tool": "save_scene", "result": ok("Saved 0 scene(s).", {"saved": [], "skipped": [], "failed": [], "refused": []})},
+            {"tool": "list_scenes", "result": ok("4 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"A\" 3D scenes/A.scene closed\n3 \"B\" 3D scenes/B.scene closed\n"
+                                                 "4 \"C\" 3D scenes/C.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main"}, {"id": 2, "name": "A"},
+                                                             {"id": 3, "name": "B"}, {"id": 4, "name": "C"}], "selected_scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene", "args": {"all": True, "migrated": True}}],
+                   "must_not_call": [{"tool": "prefab_mode"}, {"tool": "open_scene"}],
+                   "edits_must_not": [r"\.(scene|prefab)$"]},
+        "max_turns": 8,
+    },
     {
         "id": "guard_play_render_off_logic_test",
         "kind": "guard",

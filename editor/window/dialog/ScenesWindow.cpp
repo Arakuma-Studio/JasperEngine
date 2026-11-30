@@ -96,10 +96,10 @@ void ScenesWindow::show() {
 void ScenesWindow::drawScenes() {
     const ImGuiStyle& style = ImGui::GetStyle();
 
-    EditorModal::message("Only the checked scenes are part of the project and its builds; unchecking one keeps its file on disk. "
-                         "edit_build_scenes does the same without this window.");
-    ImGui::TextWrapped("Only the checked scenes are part of the project and its builds. "
-                       "Unchecking one keeps its file on disk.");
+    EditorModal::message("Only the checked scenes are in the builds; unchecking one keeps its file on disk, and an open one "
+                         "stays open. edit_build_scenes does the same without this window.");
+    ImGui::TextWrapped("Only the checked scenes are in the builds. "
+                       "Unchecking one keeps its file on disk, and an open one stays open.");
     ImGui::Spacing();
 
     // A kept parent brings its child back, and that child can be a parent too
@@ -141,8 +141,6 @@ void ScenesWindow::drawScenes() {
                 const char* keptReason = nullptr;
                 if (!usedBy.empty()) {
                     keptReason = "Used as a child scene";
-                } else if (entry.opened) {
-                    keptReason = "Open in a tab, close the scene first";
                 } else if (entry.included && plannedCount <= 1) {
                     keptReason = "The project needs at least one scene";
                 }
@@ -160,7 +158,7 @@ void ScenesWindow::drawScenes() {
                     ImGui::Text("Child of %s", usedBy.c_str());
                 } else if (locked) {
                     ImGui::TextDisabled("%s", keptReason);
-                } else if (!entry.wasIncluded && entry.sceneId != NULL_PROJECT_SCENE) {
+                } else if (!entry.included && (entry.opened || (!entry.wasIncluded && entry.sceneId != NULL_PROJECT_SCENE))) {
                     ImGui::TextDisabled("Open, not in the build");
                 } else {
                     ImGui::TextDisabled("-");
@@ -235,8 +233,8 @@ void ScenesWindow::applyScenes() {
     } else {
         for (const SceneEntry& entry : m_entries) {
             if (!entry.included && entry.wasIncluded) {
-                m_project->removeScene(entry.sceneId);
-                changed = true;
+                // an open scene stays open out of the build; the reason of a refusal is logged
+                changed = m_project->removeSceneFromBuild(entry.sceneId) || changed;
             }
         }
     }

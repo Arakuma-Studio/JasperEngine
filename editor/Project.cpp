@@ -172,6 +172,7 @@
 #include "command/type/ModelLoadCmd.h"
 #include "Stream.h"
 #include "StreamPreserved.h"
+#include "StreamMigrations.h"
 #include "DocumentFile.h"
 #include "StreamSchema.h"
 #include "util/FileDialogs.h"
@@ -4474,7 +4475,7 @@ uint32_t editor::Project::createNewScene(std::string sceneName, SceneType type){
     return NULL_PROJECT_SCENE; // Scene may be created asynchronously
 }
 
-uint32_t editor::Project::createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId){
+uint32_t editor::Project::createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId, uint32_t forcedId){
     uint32_t reusedSceneId = NULL_PROJECT_SCENE;
     if (previousSceneId != NULL_PROJECT_SCENE) {
         SceneProject* previousScene = getScene(previousSceneId);
@@ -4500,9 +4501,11 @@ uint32_t editor::Project::createNewSceneInternal(std::string sceneName, SceneTyp
     }
 
     SceneProject data;
-    data.id = (reusedSceneId != NULL_PROJECT_SCENE) ? reusedSceneId : allocateSceneId();
+    const bool keepsFileId = forcedId != NULL_PROJECT_SCENE && !getScene(forcedId);
+    data.id = keepsFileId ? forcedId : (reusedSceneId != NULL_PROJECT_SCENE) ? reusedSceneId : allocateSceneId();
     data.name = sceneName;
-    data.transientId = true;
+    // a file's id has reached disk already
+    data.transientId = !keepsFileId;
     data.scene = new Scene();
     data.sceneType = type;
     data.sceneRender = createSceneRender(data.sceneType, data.scene);
@@ -5828,6 +5831,10 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
 }
 
 void editor::Project::removeScene(uint32_t sceneId) {
+    removeSceneInternal(sceneId, false);
+}
+
+void editor::Project::removeSceneInternal(uint32_t sceneId, bool allowLast) {
     auto it = std::find_if(scenes.begin(), scenes.end(),
         [sceneId](const SceneProject& scene) { return scene.id == sceneId; });
 
@@ -5835,7 +5842,7 @@ void editor::Project::removeScene(uint32_t sceneId) {
         return;
     }
 
-    if (scenes.size() <= 1) {
+    if (scenes.size() <= 1 && !allowLast) {
         Out::error("Cannot remove last scene");
         return;
     }
@@ -5909,6 +5916,47 @@ bool editor::Project::addSceneToBuild(uint32_t sceneId) {
         saveProjectFile();
     }
     return changed;
+}
+
+bool editor::Project::removeSceneFromBuild(uint32_t sceneId, std::string* error) {
+    auto refuse = [error](const std::string& message) {
+        Out::warning("%s", message.c_str());
+        if (error) *error = message;
+        return false;
+    };
+    SceneProject* sceneProject = findScene<SceneProject>(sceneId);
+    if (!sceneProject) return refuse("No scene with id " + std::to_string(sceneId));
+    const std::string name = sceneProject->name;
+    if (isAnyScenePlaying()) return refuse("Cannot change the scenes in build while a scene is playing: stop Play mode first.");
+    if (sceneProject->filepath.empty()) return refuse("Scene \"" + name + "\" is untitled, so it is not in the build.");
+    if (!sceneProject->inBuild) return refuse("Scene \"" + name + "\" is not in the build.");
+    size_t listed = 0;
+    for (const SceneProject& other : scenes) {
+        if (!other.filepath.empty() && other.inBuild) listed++;
+        // a scene of the build loads its child scenes: one out of the build would be missing from it
+        if (other.id != sceneId && other.inBuild && hasChildScene(other.id, sceneId)) {
+            return refuse("Scene \"" + name + "\" is a child scene of \"" + other.name + "\", which is in the build: detach it first.");
+        }
+    }
+    if (listed <= 1) return refuse("Scene \"" + name + "\" is the build's last scene.");
+
+    if (sceneProject->opened) {
+        sceneProject->inBuild = false;
+    } else {
+        removeScene(sceneId);
+        if (getScene(sceneId)) return refuse("Scene \"" + name + "\" could not be taken out of the project (see the Console).");
+    }
+    if (const SceneProject* start = getScene(startSceneId); !start || !start->inBuild || start->filepath.empty()) {
+        startSceneId = NULL_PROJECT_SCENE;
+        for (const SceneProject& other : scenes) {
+            if (!other.filepath.empty() && other.inBuild && !isPlayRuntimeScene(other.id)) {
+                startSceneId = other.id;
+                break;
+            }
+        }
+    }
+    if (!saveProjectFile()) return refuse("Scene \"" + name + "\" is out of the build, but project.yaml could not be written (see the Console).");
+    return true;
 }
 
 std::vector<uint32_t> editor::Project::getOpenScenesNotInBuild() const {
@@ -6114,7 +6162,7 @@ bool editor::Project::settleUnsavedScene(uint32_t sceneId, UnsavedChoice unsaved
 }
 
 uint32_t editor::Project::createSceneNow(const std::string& name, SceneType type, const fs::path& saveAs,
-                                        bool closePrevious, UnsavedChoice unsaved, std::string* error) {
+                                        bool closePrevious, UnsavedChoice unsaved, std::string* error, bool inBuild) {
     NonInteractiveScope scope(nonInteractiveDepth);
     std::string message;
     if (isAnyScenePlaying()) {
@@ -6163,10 +6211,96 @@ uint32_t editor::Project::createSceneNow(const std::string& name, SceneType type
             previous->isModified = false;  // reloads from its file when opened again
         }
     }
+    if (!inBuild) {
+        getScene(sceneId)->inBuild = false;
+    }
     saveWorkspaceFile();
 
     if (!savePath.empty()) {
         saveSceneNow(sceneId, savePath, error);
+    }
+    return sceneId;
+}
+
+uint32_t editor::Project::overwriteSceneNow(const std::string& name, SceneType type, const fs::path& path,
+                                           std::optional<bool> inBuild, std::string* error) {
+    NonInteractiveScope scope(nonInteractiveDepth);
+    std::string message;
+    if (isAnyScenePlaying()) {
+        failWith(error, "Cannot create a scene while a scene is playing");
+        return NULL_PROJECT_SCENE;
+    }
+    const fs::path fullPath = resolveScenePath(path, true, message);
+    if (fullPath.empty()) {
+        failWith(error, message);
+        return NULL_PROJECT_SCENE;
+    }
+    const fs::path relative = normalizeToProjectRelative(fullPath);
+    std::error_code ec;
+    std::string text;
+    if (!fs::is_regular_file(fullPath, ec) || !assetio::readFile(fullPath, text)) {
+        failWith(error, "No scene file to overwrite at " + relative.generic_string());
+        return NULL_PROJECT_SCENE;
+    }
+    // the file's identity: its root id (references to the scene) and its GUID (references to the file)
+    uint32_t fileId = NULL_PROJECT_SCENE;
+    std::string fileName;
+    sceneid::readSceneHeader(text, fileId, fileName);
+    if (assetDatabase.getAssetGuid(relative).isNull()) {
+        try {
+            const YAML::Node root = YAML::Load(text);
+            if (root.IsMap() && root["guid"] && Guid::isValidText(root["guid"].as<std::string>())) {
+                assetDatabase.registerAsset(relative, root["guid"].as<std::string>());
+            }
+        } catch (const std::exception&) {
+            // not YAML: replaced with a new identity, as a new file gets
+        }
+    }
+
+    const uint32_t existingId = findSceneByPath(fullPath);
+    std::string sceneName = name;
+    bool listed = inBuild.value_or(true);
+    bool wasStart = false;
+    size_t position = scenes.size();
+    if (SceneProject* existing = getScene(existingId)) {
+        if (hasSceneUnsavedChanges(existingId)) {
+            failWith(error, "Scene '" + existing->name + "' has unsaved changes: save or discard them first");
+            return NULL_PROJECT_SCENE;
+        }
+        if (sceneName.empty()) sceneName = existing->name;
+        listed = inBuild.value_or(existing->inBuild);
+        wasStart = startSceneId == existingId;
+        position = static_cast<size_t>(existing - scenes.data());
+        fileId = existingId;
+        removeSceneInternal(existingId, true);
+        if (getScene(existingId)) {
+            failWith(error, "Scene '" + sceneName + "' could not be replaced");
+            return NULL_PROJECT_SCENE;
+        }
+        // the replaced scene's steps and selection are not the new one's
+        CommandHandle::remove(existingId);
+        if (selectedScene == existingId) selectedScene = NULL_PROJECT_SCENE;
+        if (selectedSceneForProperties == existingId) selectedSceneForProperties = NULL_PROJECT_SCENE;
+    }
+    if (sceneName.empty()) {
+        sceneName = !fileName.empty() ? fileName : fullPath.stem().string();
+    }
+
+    const uint32_t sceneId = createNewSceneInternal(sceneName, type, NULL_PROJECT_SCENE, fileId);
+    SceneProject* created = getScene(sceneId);
+    if (sceneId == NULL_PROJECT_SCENE || !created) {
+        failWith(error, "Scene '" + sceneName + "' could not be created");
+        return NULL_PROJECT_SCENE;
+    }
+    created->inBuild = listed;
+    // where the replaced scene stood in the build list
+    if (position < scenes.size() - 1) {
+        std::rotate(scenes.begin() + static_cast<std::ptrdiff_t>(position), scenes.end() - 1, scenes.end());
+    }
+    if (wasStart) startSceneId = sceneId;
+    saveWorkspaceFile();
+    if (!saveSceneNow(sceneId, fullPath, error)) {
+        return getScene(sceneId) ? sceneId : NULL_PROJECT_SCENE;
     }
     return sceneId;
 }
@@ -8614,6 +8748,9 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
             sceneProject->loadReport.clearDropped();
         }
         sceneProject->loadReport.documentPath = FileUtils::pathToUtf8(relPath);
+        // the file is in the current format now: nothing left for save_scene migrated to upgrade
+        sceneProject->loadReport.versionRead = StreamMigrations::currentVersion(DocumentKind::Scene);
+        sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
         // the file has these changes now: the backup protects nothing more (R16)
         deleteSceneBackup(*sceneProject, previousPath);
 
