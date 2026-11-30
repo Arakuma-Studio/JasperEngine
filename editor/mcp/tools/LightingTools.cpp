@@ -729,8 +729,8 @@ void registerLightingTools(McpRegistry& registry) {
         ToolDef tool;
         tool.name = "apply_light_preset";
         tool.title = "Apply Light Preset";
-        tool.description = "A built-in light look (candle, fire, strobe, fluorescent...): an effect animating the intensity, with no "
-                           "bake and no script. Without preset: lists them. With entity: sets the preset's fields on that Light; "
+        tool.description = "A built-in light look (candle, fire, strobe, fluorescent, rotor, disco...): an animated effect or pattern, "
+                           "with no bake and no script. Without preset: lists them. With entity: sets the preset's fields on that Light; "
                            "else creates its Point light at position (default: on the surface under the Scene view's centre). One "
                            "undo step.";
         tool.inputSchema = object({

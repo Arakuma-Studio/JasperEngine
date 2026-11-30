@@ -17,6 +17,7 @@ import subprocess
 
 import harness
 from harness import Editor
+from htmlui_pixels import image_difference
 
 CI = True
 EDITOR = {"create": True}
@@ -55,8 +56,9 @@ async def test_presets_list_create_apply(ed: Editor):
     listing = await ed.call("apply_light_preset")
     ids = [p["id"] for p in listing["presets"]]
     ed.check_eq(ids, ["candle", "fire", "flicker", "random", "strobe", "pulse", "pulsar", "generator", "lightning",
-                      "fluorescent_starter", "fluorescent_clicker", "fluorescent_random", "cloudy", "overcast"],
-                "the effects' presets; the patterns' wait for their milestone")
+                      "fluorescent_starter", "fluorescent_clicker", "fluorescent_random", "cloudy", "overcast", "wave",
+                      "interference", "rotor", "shock", "disco", "discoball", "rotary_warning_light", "water_shimmer",
+                      "fire_shimmer"], "the effects' and the patterns' presets, in menu order")
     candle = next(p for p in listing["presets"] if p["id"] == "candle")
     ed.check_eq(candle["name"], "Candle Light")
     ed.check_eq(candle["fields"], ["effect", "color"], "the fields the candle sets")
@@ -175,7 +177,7 @@ async def room(ed: Editor) -> dict:
         made = await ed.call("create_entity", scene=scene, type="cube", name=f"{name} Wall", position=position, scale=scale)
         meshes.append(made["entity_id"])
     lamp = (await ed.call("create_entity", scene=scene, type="point_light", name="Lamp", position=[0, 2, 0]))["entity_id"]
-    await ed.call("set_properties", scene=scene, entity=lamp, values={"light": {"bakeMode": "mixed", "range": 8}})
+    await ed.call("set_properties", scene=scene, entity=lamp, values={"light": {"bakeMode": "mixed", "range": 8, "bakeBounce": True}})
     await ed.call("set_scene_camera", scene=scene, position=[0, 9, 12], target=[0, 0, 0])
     ROOM.update(scene=scene, meshes=meshes, lamp=lamp)
     return ROOM
@@ -242,13 +244,35 @@ async def test_stale_after_move_not_after_colour(ed: Editor):
     ed.check_eq(lamp["bake_state"], "baked")
     ed.check("baked_lighting_stale" not in await scene_findings(ed, r), "baked again: no frame finding")
 
-    # R69's draw modes are taken (that they differ from Shaded is checked once the editor loads a bake
-    # into the scene's runtime)
-    for mode in ("baked_shadow_mask", "lightmap_texel_density", "baked_bounce", "shaded"):
+    # R69's draw modes, with the bake loaded: each draws something else than Shaded
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
+    shaded = await ed.screenshot("scene", max_width=320)
+    for mode in ("baked_shadow_mask", "lightmap_texel_density", "baked_bounce"):
         await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": mode})
+        shot = await ed.screenshot("scene", max_width=320)
+        ed.check(image_difference(shaded, shot) > 1.0, f"{mode} differs from Shaded")
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
     # the Lighting window (R66) is one focus_window names
     shown = await ed.call_raw("focus_window", {"window": "lighting"})
     ed.check(not shown.is_error, f"focus_window lighting: {shown.text[:300]}")
+
+
+async def test_play_demotes_a_moved_baked_light(ed: Editor):
+    """R35, R75: in Play a baked light moved off its baked place draws as a Realtime one: the runtime says so"""
+    r = await room(ed)
+    lamp, _ = await lamp_info(ed, r)
+    ed.check_eq(lamp["bake_state"], "baked", "baked by the previous tests")
+    await ed.call("play", action="start", scene=r["scene"])
+    try:
+        await ed.call("set_properties", scene=r["scene"], entity=r["lamp"], values={"transform": {"position": [-2, 2, 0]}})
+        await ed.call("wait", frames=2)
+        info = await ed.call("get_lighting_info", scene=r["scene"], lights=[r["lamp"]])
+        ed.check(info["playing"], "read in Play")
+        ed.check_eq(info["lights"][0].get("demoted"), True, f"the runtime demotes it: {info['lights'][0]}")
+        demoted = [f for f in info["findings"] if f["code"] == "light_demoted" and (f["entity"] or {}).get("id") == r["lamp"]]
+        ed.check(demoted, f"a light_demoted finding: {info['findings']}")
+    finally:
+        await ed.call("play", action="stop")
 
 
 async def test_cli_bake_wait_job(ed: Editor):
