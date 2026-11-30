@@ -17,6 +17,7 @@ out vec4 g_finalColor;
 void main() {
     vec4 color = particleSurfaceColor();
     color.a *= v_color.a;
+    particleAlphaClip(color.a);
     int blend = int(particlesFsParams.blend.x + 0.5);
     if (blend == 2){
         // additive: the fog fades it to black

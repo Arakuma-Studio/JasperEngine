@@ -216,6 +216,28 @@ std::vector<ModelIssue> ModelAudit::issues(const ModelAuditRow& row){
         issue->fixLabel = "Weld Vertices";
         issue->settings = {{"weld_vertices", true}};
     }
+    // the cook's surface checks of the source (a line a mesh): informational, as an open or a flat
+    // shaded mesh can be what its author meant
+    auto listed = [](const std::vector<std::string>& lines){
+        std::string text;
+        for (size_t i = 0; i < lines.size() && i < 3; i++)
+            text += (i ? "; " : "") + lines[i];
+        if (lines.size() > 3)
+            text += "; and " + std::to_string(lines.size() - 3) + " more";
+        return text;
+    };
+    const bool cooked = row.hasState && row.state.status == ModelCookStatus::Cooked && !row.state.stale;
+    if (cooked && !row.state.record.openMeshes.empty()){
+        add("mesh-open-edges", "info", name + " has open edges (" + listed(row.state.record.openMeshes) +
+            "): an edge of one triangle, so a closed shape shows a hole there; planes, cards and leaves are open by design");
+    }
+    if (cooked && !row.state.record.facetedMeshes.empty() && row.resolved.normals == ModelNormals::Import){
+        ModelIssue* issue = add("mesh-faceted", "info", name + " draws its soft edges hard (" + listed(row.state.record.facetedMeshes) +
+                                "): its normals are one per triangle; Normals Calculate smooths the edges under the Smoothing Angle");
+        issue->fix = ModelIssue::Fix::Settings;
+        issue->fixLabel = "Normals Calculate";
+        issue->settings = {{"normals", "calculate"}};
+    }
     if (row.resolved.optimizeMesh == OptimizeMesh::Nothing && triangles >= kLodWorthTriangles){
         ModelIssue* issue = add("mesh-not-optimized", "info", name + " keeps its source's triangle and vertex order (Optimize Mesh is Nothing)");
         issue->fix = ModelIssue::Fix::Settings;
@@ -237,7 +259,8 @@ Json ModelAudit::recordJson(const ModelCookRecord& r){
             {"duplicate_percent", r.duplicatePercent}, {"lods", lods}, {"visual_change", r.visualChange()},
             {"position_error", r.positionError}, {"model_size", r.modelSize}, {"required_extensions", r.requiredExtensions},
             {"kept_order", r.keptOrder}, {"warnings", r.warnings}, {"cook_ms", r.cookMs}, {"pass_through", r.passThrough},
-            {"transcoded", r.transcoded}, {"authored_lod_primitives", r.authoredLodPrimitives}};
+            {"transcoded", r.transcoded}, {"authored_lod_primitives", r.authoredLodPrimitives}, {"open_meshes", r.openMeshes},
+            {"faceted_meshes", r.facetedMeshes}};
 }
 
 Json ModelAudit::resolvedJson(const ResolvedModelSettings& r){
@@ -247,7 +270,8 @@ Json ModelAudit::resolvedJson(const ResolvedModelSettings& r){
             {"normals_weighting", normalsWeightingName(r.normalsWeighting.value_or(NormalsWeighting::AreaAndAngle))},
             {"smoothness_source", smoothnessSourceName(r.smoothnessSource)}, {"tangents", modelTangentsName(r.tangents)},
             {"generate_lods", generateLodsName(r.generateLods)},
-            {"lod_count", r.lodCount}, {"lod_reduction", lodReductionName(r.lodReduction)}, {"ship_source", r.shipSource}};
+            {"lod_count", r.lodCount}, {"lod_reduction", lodReductionName(r.lodReduction)}, {"ship_source", r.shipSource},
+            {"scale_factor", r.scaleFactor}};
 }
 
 Json ModelAudit::storedJson(const ModelImportSettings& settings){

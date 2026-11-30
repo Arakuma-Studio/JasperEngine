@@ -86,6 +86,12 @@ namespace jasperengine {
         static void setTier(DeviceTier tier);
         static void resetTier();
         static bool isTierSet();
+        // the project forces this platform group's tier (DeviceSettings::forcedTier) and a player applies it
+        static bool isTierForced();
+        // the tier in effect: the simulated one, else the set one; then, in a player (configured),
+        // the project's forced tier of its platform group, else the detected one; else none
+        static std::optional<DeviceTier> pickTier(std::optional<DeviceTier> simulated, std::optional<DeviceTier> set, bool configured,
+                                                  std::optional<DeviceTier> forced, const DeviceDetection& detection);
         static std::string getGpuName();
 
         // ---- signals: the platform layers call these on any thread

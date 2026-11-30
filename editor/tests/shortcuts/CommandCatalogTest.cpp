@@ -83,7 +83,7 @@ TEST(CommandCatalog, HelpTextsComeFromTheCatalog) {
     EXPECT_EQ(catalog.tooltip("tools.toggleGlobalLocal", "Toggle Global/Local"), "Toggle Global/Local (X)");
     EXPECT_EQ(catalog.tooltip("tools.hand", "Hand Tool"), "Hand Tool (Q)");
     EXPECT_EQ(catalog.bindingsText("edit.delete"), "Delete / Backspace");
-    EXPECT_EQ(catalog.bindingsText("sceneView.orbit"), "Alt+Left Drag");
+    EXPECT_EQ(catalog.bindingsText("sceneView.orbit"), "Alt+Left Drag / Alt+Two-Finger Drag");
     EXPECT_EQ(catalog.menuShortcutText("edit.redo"), "Ctrl+Y");
     catalog.setMac(true);
     EXPECT_EQ(catalog.menuShortcutText("edit.redo"), "Cmd+Shift+Z");

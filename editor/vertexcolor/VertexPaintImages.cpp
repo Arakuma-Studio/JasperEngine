@@ -137,6 +137,7 @@ std::shared_ptr<const vc::Image> loadPaintImage(Project* project, const std::str
     }
     const std::filesystem::path file = paintFileOf(project, assetPath);
     TextureData data;
+    data.setDataOwned(true);   // the pixels are copied out below (a TextureData owns none by default)
     if (!data.loadTextureFromFile(FileUtils::pathToUtf8(file).c_str())) {
         if (error) *error = assetPath + " could not be read as an image.";
         return nullptr;

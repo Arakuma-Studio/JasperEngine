@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AsepriteImporterView.h"
+#include "util/TextFit.h"
 
 #include "pixelart/draw/SpriteDocCache.h"
 
@@ -780,7 +781,7 @@ void AsepriteImporterView::drawButtons(){
                 listed += (listed.empty() ? "" : ", ") + stem + " " + clip.name + ".anim";
             }
         }
-        ImGui::TextDisabled("A file that exists already is updated and keeps its GUID.");
+        textfit::wrappedDisabled("A file that exists already is updated and keeps its GUID.");
         EditorModal::message("Writes " + std::to_string(clips) + " .anim file(s) next to the selected file(s), one undo step: " + listed +
                              ". A file that exists already is updated and keeps its GUID.");
         ImGui::Separator();

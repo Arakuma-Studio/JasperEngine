@@ -216,11 +216,17 @@ namespace {
         const float ox = (float)(anchor.x - std::ceil(anchor.x / cell) * cell);
         const float oy = (float)(anchor.y - std::ceil(anchor.y / cell) * cell);
         const int gw = (int)std::ceil((ctx.width - ox) / cell), gh = (int)std::ceil((ctx.height - oy) / cell);
+        // `center`: each cell is the one pixel at its centre, so a cell never mixes the colours of
+        // an edge it straddles (an Outline's line, an Extrude's side, the face). The tap moves to
+        // the centre of that pixel: a tap on a pixel corner would filter four of them
+        const bool center = p.string("sample") == "center";
+        const float tapX = center ? (float)(std::floor(ox + 0.5 * cell) + 0.5 - (ox + 0.5 * cell)) : 0.0f;
+        const float tapY = center ? (float)(std::floor(oy + 0.5 * cell) + 0.5 - (oy + 0.5 * cell)) : 0.0f;
         // cells wider than 12 px sample a downsampled copy, 12 taps a side
         fx::Scratch levels[9];
         const TargetRef* source = &input;
         int lw = ctx.width, lh = ctx.height;
-        for (int l = 1; cell / std::ldexp(1.0f, l - 1) > 12.0f && l <= 8; l++) {
+        for (int l = 1; !center && cell / std::ldexp(1.0f, l - 1) > 12.0f && l <= 8; l++) {
             lw = ceilDiv(lw, 2);
             lh = ceilDiv(lh, 2);
             levels[l] = fx::scratch(ctx, lw, lh);
@@ -236,7 +242,7 @@ namespace {
         TitlePass down = tfx::makePass(ctx, tfx::Program::PixelDown, "pixelate cells", *cells);
         down.textures[0].target = source;
         down.textures[2].texture = palette;
-        down.set(2, cell, ox, oy, (float)std::min(12, std::max(1, (int)std::ceil(cell))));
+        down.set(2, cell, ox + tapX, oy + tapY, center ? 1.0f : (float)std::min(12, std::max(1, (int)std::ceil(cell))));
         down.set(3, (float)ctx.width, (float)ctx.height, (float)p.integer("levels"), (float)optionIndex(p, "dither", {"none", "bayer2", "bayer4", "bayer8"}));
         down.set(4, (float)p.number("dither_amount"), p.string("alpha_mode") == "soft" ? 1.0f : 0.0f, (float)p.number("alpha_threshold"), (float)paletteCount);
         down.set(5, (float)std::max(1, pw));
@@ -251,9 +257,10 @@ namespace {
     FxCost estimatePixelate(const ParamValues& p, const FxSize& size, FxTier) {
         tfx::CostBuilder b;
         const double cell = std::max(1.0, p.number("size") * size.pxScale);
+        const bool center = p.string("sample") == "center";
         double frac = 1.0;
-        for (int l = 1; cell / std::ldexp(1.0, l - 1) > 12.0 && l <= 8; l++) b.pass(frac /= 4.0, 1);
-        const int taps = std::min(12, std::max(1, (int)std::ceil(cell)));
+        for (int l = 1; !center && cell / std::ldexp(1.0, l - 1) > 12.0 && l <= 8; l++) b.pass(frac /= 4.0, 1);
+        const int taps = center ? 1 : std::min(12, std::max(1, (int)std::ceil(cell)));
         b.pass(1.0 / (cell * cell), taps * taps + (p.asset("palette").empty() ? 0 : 256));
         return b.pass(1.0, 1).cost;
     }
@@ -278,6 +285,8 @@ namespace {
             choice("alpha_mode", "Alpha", "hard", {{"hard", "Hard"}, {"soft", "Soft"}}, "Cells are fully in or out, or keep their coverage"),
             when(number("alpha_threshold", "Alpha Threshold", 0.5, 0, 1, ParamUnit::None, "The coverage a cell needs to be drawn"), "alpha_mode", {"hard"}),
             choice("align", "Align", "canvas", {{"canvas", "Canvas"}, {"layer", "Layer"}}, "The grid sits on the canvas, or moves with the layer"),
+            added(choice("sample", "Sample", "average", {{"average", "Average"}, {"center", "Center"}},
+                         "Each cell is the mean of its pixels, or the one pixel at its centre (crisp cells: Outline and Extrude edges stay whole cells)")),
         };
         d.reach = [](const ParamValues& p) { return (float)p.number("size"); };
         d.gather = [](const ParamValues& p) { return (float)p.number("size"); };

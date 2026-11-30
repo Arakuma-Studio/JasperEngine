@@ -58,6 +58,22 @@ defaults: every one is a Scene View command of **Edit > Shortcuts...** (see
   multiplies it; Camera Acceleration ramps it from 25 % to full over 0.6 s.
 - Middle mouse orbits (Shift pans, Ctrl zooms), Alt+left orbits, the wheel zooms (in Iso it
   scales the view).
+- On a trackpad (a Mac's, a Magic Mouse, a Windows precision touchpad, a Linux touchpad under
+  Xorg 21.1 or XWayland 22 and later): a pinch zooms, a two-finger drag pans, Ctrl+two-finger drag
+  (Cmd on macOS) zooms, Alt+two-finger drag (Option) orbits in 3D, Shift+two-finger drag pans along
+  one axis, a two-finger rotate turns the view around its pivot, and a two-finger double tap frames
+  the selection (everything without one). The system's scrolling direction (natural scrolling) is
+  followed. A drag keeps to the view it started over: its momentum stops when the pointer leaves
+  the view or a modifier changes, and a drag that started over a list never moves the view. A mouse
+  wheel zooms as always.
+- Preferences > Scene View > Two-Finger Drag: Zoom gives a two-finger drag the wheel's meaning
+  (zoom), as before; a pinch zooms either way.
+- The same holds in every view that pans and zooms: the 2D Scene view, the graph editors (noise,
+  procedural material, Animator), curves, the Animation and Title Animation timelines, the
+  Profiler timeline, the sprite, skinning, normals, cleanup and texture synthesis canvases, the
+  image viewer and the Title Designer; the Particle Effect stage turns with a two-finger drag. Lists, inspectors and the code editor scroll with a
+  two-finger drag; a pinch over the code editor or the Project window's grid sizes their text or
+  icons.
 - F frames the selection, Alt+F (Home in 3D) frames everything but terrains and the sky.
 - Numpad 1/3/7 (Ctrl: the opposite side) and the view gizmo's arrows look along an axis; an axis
   view is orthographic while it stays aligned and goes back to perspective once rotated (unless

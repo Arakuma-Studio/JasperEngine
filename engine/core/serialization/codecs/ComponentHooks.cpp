@@ -8,6 +8,7 @@
 // checks every component of the reflection tables against its scene codec.
 
 #include "serialization/RuntimeFields.h"
+#include "component/ModelComponent.h"
 #include "model/ModelCpuData.h"
 #include "serialization/codecs/CookTypes.h"
 #include "serialization/codecs/VoxelVolumeCodec.h"
@@ -16,6 +17,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <string>
+#include <type_traits>
 
 using namespace jasperengine;
 
@@ -127,6 +131,52 @@ namespace {
         for (const auto& [index, matrix] : posed)
             if (mesh.bonesMatrix.validIndex(static_cast<int>(index))) mesh.bonesMatrix[index] = matrix;
         if (!posed.empty()) mesh.needUpdateBones = true;
+    }
+
+    // ---------------------------------------------------------------- Model
+
+    // The GameObjects a model's load made or paired, by glTF bone index, bone name, mesh node and
+    // node (ModelComponent's four mappings): the field table has no map field, so without them a
+    // prebuilt player's load rebuilt a second node hierarchy beside the scene's or bound no bone
+    // (#346); the Compile path's generated code sets them too.
+    template<typename Key>
+    void writeEntityMap(cook::Writer& w, const std::map<Key, Entity>& map) {
+        w.varint(map.size());
+        for (const auto& [key, entity] : map) {
+            if constexpr (std::is_same_v<Key, std::string>) w.string(key);
+            else w.svarint(key);
+            w.entity(entity);
+        }
+    }
+
+    template<typename Key>
+    void readEntityMap(cook::Reader& r, std::map<Key, Entity>& map) {
+        map.clear();
+        const uint64_t count = r.varint();
+        for (uint64_t i = 0; i < count && !r.failed(); i++) {
+            Key key;
+            if constexpr (std::is_same_v<Key, std::string>) key = r.string();
+            else key = static_cast<Key>(r.svarint());
+            const Entity entity = r.entity();
+            if (entity != NULL_ENTITY) map[key] = entity;
+        }
+    }
+
+    void writeModel(cook::Writer& w, const void* component, const cook::WriteContext&) {
+        const ModelComponent& model = *static_cast<const ModelComponent*>(component);
+        writeEntityMap(w, model.bonesIdMapping);
+        writeEntityMap(w, model.bonesNameMapping);
+        writeEntityMap(w, model.meshNodesMapping);
+        writeEntityMap(w, model.nodesIdMapping);
+    }
+
+    // an older cook's model has no extra bytes: loadComponentOf skips the hook on an empty record
+    void readModel(cook::Reader& r, void* component, const cook::LoadContext&) {
+        ModelComponent& model = *static_cast<ModelComponent*>(component);
+        readEntityMap(r, model.bonesIdMapping);
+        readEntityMap(r, model.bonesNameMapping);
+        readEntityMap(r, model.meshNodesMapping);
+        readEntityMap(r, model.nodesIdMapping);
     }
 
     // ---------------------------------------------------------------- Audio Source
@@ -267,6 +317,7 @@ namespace {
 
     const cook::ComponentHooks kHooks[] = {
         {fnv1a32("mesh"), &writeMesh, &readMesh, nullptr},
+        {fnv1a32("model"), &writeModel, &readModel, nullptr},
         {fnv1a32("audiosource"), nullptr, nullptr, &afterAudioSource},
         {fnv1a32("action"), nullptr, nullptr, &afterAction},
         {fnv1a32("terrain"), nullptr, nullptr, &afterTerrain},

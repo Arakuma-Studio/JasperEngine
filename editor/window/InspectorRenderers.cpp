@@ -5,6 +5,7 @@
 // sub-selection, frame lists, particle modules).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/InstancedMeshComponent.h"
 #include "reflect/Reflect.h"
 #include "reflect/Enums.h"
@@ -379,7 +380,7 @@ void editor::InspectorWindow::drawLineSegmentsList(ComponentType cpType, ScenePr
 void editor::InspectorWindow::drawPolygonComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     if (entities.size() != 1) {
         separatorText("Vertices");
-        ImGui::TextDisabled("Select a single GameObject to edit polygon vertices");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit polygon vertices");
         return;
     }
 
@@ -519,7 +520,7 @@ void editor::InspectorWindow::drawMeshPolygonComponent(ComponentType cpType, Sce
 
     if (entities.size() != 1) {
         separatorText("Vertices");
-        ImGui::TextDisabled("Select a single GameObject to edit mesh polygon vertices");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit mesh polygon vertices");
         return;
     }
 

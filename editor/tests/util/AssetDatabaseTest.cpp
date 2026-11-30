@@ -244,6 +244,29 @@ TEST_F(AssetDatabaseTest, OpenSkipsHiddenAndBuildDirectories){
     EXPECT_FALSE(database.contains(assetDatabaseGuidB));
 }
 
+TEST_F(AssetDatabaseTest, NestedProjectsAreNotScanned){
+    // #517: a folder with its own project.yaml is another project; its files get no GUID and no .meta
+    project.write("project.yaml", "name: Outer\n");
+    project.write("main.scene", "name: Main\n");
+    project.write("tools/sample/project.yaml", "name: Sample\n");
+    project.write("tools/sample/scenes/inner.scene", "name: Inner\n");
+    project.write("tools/sample/hero.png", "png\n");
+    open();
+    EXPECT_FALSE(database.getGuid("main.scene").empty());
+    EXPECT_TRUE(database.getGuid("tools/sample/scenes/inner.scene").empty());
+    EXPECT_TRUE(database.getGuid("tools/sample/hero.png").empty());
+    EXPECT_EQ(project.read("tools/sample/scenes/inner.scene"), "name: Inner\n");
+    EXPECT_FALSE(std::filesystem::exists(project.file("tools/sample/hero.png.meta")));
+
+    // named on its own, as a watcher event or an import names it
+    project.write("tools/sample/later.prefab", prefab(""));
+    EXPECT_TRUE(database.importAssets(project.path() / "tools/sample/later.prefab").empty());
+    EXPECT_TRUE(database.importAssets(project.path() / "tools/sample").empty());
+    EXPECT_TRUE(database.refresh().empty());
+    EXPECT_TRUE(database.getGuid("tools/sample/later.prefab").empty());
+    EXPECT_EQ(project.read("tools/sample/later.prefab"), prefab(""));
+}
+
 TEST_F(AssetDatabaseTest, LegacyPrefabsGetTheirPathGuidWrittenIntoThem){
     project.write("old.prefab", prefab(""));
     open();

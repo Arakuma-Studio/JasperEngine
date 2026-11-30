@@ -78,6 +78,9 @@ start, a marker whose process is gone means that session ended abnormally: with 
 crashed, with a hang report but no crash it was killed while not responding, with neither it
 ended without a report (killed, out of memory, power loss); the last kind gets a folder with its
 `session.json`, so it is listed too.
+The editor (Linux, macOS) takes SIGTERM, SIGINT and SIGHUP as a request for that clean exit:
+nothing is saved, the auto-saved copies of unsaved scenes are kept for the next open, and a second
+signal while the exit runs ends the process at once.
 
 ## The editor
 

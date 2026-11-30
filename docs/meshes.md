@@ -25,7 +25,9 @@ How JasperEngine turns model files into what each platform loads (spec
 5. **Exports** cook each model for the families their platforms load and ship
    `assets/je-cooked/models/<hash>.glb` (the SHA-256 of its bytes: families that cook the same bytes
    share one file) with `index.json`; the sources (and the `.bin` files only they
-   read) stay out unless Ship Source File is on. A cook error fails the export naming the file.
+   read) stay out unless Ship Source File is on. A Vertex Animation's `.vat.glb` always ships its
+   source too: the Vertex Animator reads its frames from it. A cook error fails the export naming
+   the file.
    A prebuilt player must decode cooked models: its `player-info.json` lists `modelCookFormats`,
    and an export refuses a player without the format it writes.
 

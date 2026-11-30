@@ -149,6 +149,23 @@ namespace {
 	}
 } // namespace
 
+Element* Context::FindClickTarget(Element* active, Element* hover)
+{
+	if (!active || !hover)
+		return nullptr;
+	// (a release on another child of a button made of child elements, or where the :active press squash moved the
+	// child away, clicks the button: 6.3 clicked only when the release's focus element was the press's)
+	for (Element* common = active; common; common = common->GetParentNode())
+	{
+		for (Element* walk = hover; walk; walk = walk->GetParentNode())
+		{
+			if (walk == common)
+				return FindPointerFocusElement(common);
+		}
+	}
+	return nullptr;
+}
+
 // ---- ':hover' / ':active' counted over the pointers
 
 void Context::AddHoverRef(Element* element)
@@ -1085,9 +1102,9 @@ void Context::EndPointer(PointerId id, bool released, Vector2f position, int key
 		state = LookupPointer(id);
 		if (!state)
 			return;
-		if (state->hover && state->active && state->active == FindPointerFocusElement(state->hover))
+		if (Element* click_target = FindClickTarget(state->active, state->hover))
 		{
-			state->active->DispatchEvent(EventId::Click, parameters);
+			click_target->DispatchEvent(EventId::Click, parameters);
 			state = LookupPointer(id);
 			if (!state)
 				return;

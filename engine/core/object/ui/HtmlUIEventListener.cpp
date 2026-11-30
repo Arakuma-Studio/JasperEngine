@@ -256,8 +256,9 @@ std::vector<HtmlUIEventListener*> HtmlUIEventListener::listenersOfScript(const R
     return result;
 }
 
-HtmlUIEventListener::HtmlUIEventListener(uint64_t id, std::string domType, std::string rmlType, bool capture, bool once, Callback callback):
-    id(id), domType(std::move(domType)), rmlType(std::move(rmlType)), capture(capture), once(once), callback(std::move(callback)){
+HtmlUIEventListener::HtmlUIEventListener(uint64_t id, std::string domType, std::string rmlType, bool capture, bool once, bool passive,
+                                         Callback callback):
+    id(id), domType(std::move(domType)), rmlType(std::move(rmlType)), capture(capture), once(once), passive(passive), callback(std::move(callback)){
     byId()[id] = this;
 }
 
@@ -269,11 +270,11 @@ HtmlUIEventListener::~HtmlUIEventListener(){
 }
 
 HtmlUIEventListener* HtmlUIEventListener::attach(Rml::Element* element, const std::string& domType, const std::string& rmlType,
-                                                 bool capture, bool once, Callback callback){
+                                                 bool capture, bool once, Callback callback, bool passive){
     if (!element)
         return nullptr;
 
-    HtmlUIEventListener* listener = new HtmlUIEventListener(nextListenerId++, domType, rmlType, capture, once, std::move(callback));
+    HtmlUIEventListener* listener = new HtmlUIEventListener(nextListenerId++, domType, rmlType, capture, once, passive, std::move(callback));
     listener->scriptDocument = runningScriptDocument;
     listener->scriptIndex = runningScript;
     element->AddEventListener(rmlType, listener, capture);
@@ -349,7 +350,7 @@ HtmlUIEventListener* HtmlUIEventListener::moveTo(Rml::Element* target){
     if (!target || detached)
         return nullptr;
 
-    HtmlUIEventListener* moved = new HtmlUIEventListener(id, domType, rmlType, capture, once, std::move(callback));
+    HtmlUIEventListener* moved = new HtmlUIEventListener(id, domType, rmlType, capture, once, passive, std::move(callback));
     moved->scriptDocument = scriptDocument;
     moved->scriptIndex = scriptIndex;
     // the id now names the moved listener; this one is deleted without its callback
@@ -404,6 +405,7 @@ void HtmlUIEventListener::ProcessEvent(Rml::Event& event){
     state->event = &event;
     state->type = domType;
     state->detail = static_cast<const UIValue*>(event.GetParameter<void*>(HtmlUIEventNames::detailParameter, nullptr));
+    state->passive = passive;
     UIEvent uiEvent = HtmlUIScriptAccess::makeEvent(state);
 
     // { once: true } removes it before it runs, as in the DOM

@@ -1641,7 +1641,8 @@
       "round_to": 4,
       "bit_depth": 8,
       "alpha_bleed": true,
-      "max_size": 4096
+      "max_size": 4096,
+      "pixel_grid": false
     }
   ],
   "runtime": {

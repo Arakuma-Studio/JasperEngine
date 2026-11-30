@@ -6,6 +6,7 @@
 #include "App.h"
 #include "Backend.h"
 #include "EditorHost.h"
+#include "widget/CanvasNavigation.h"
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
@@ -1660,10 +1661,16 @@ void PixelArtCleanupWindow::handleHandTool(bool hovered) {
 
 void PixelArtCleanupWindow::handleCanvasInput(bool hovered, bool active, const ImVec2& origin, const ImVec2& area) {
     const ImGuiIO& io = ImGui::GetIO();
-    if (hovered && io.MouseWheel != 0.0f) {
+    // a zoom step per wheel notch or pinch notch; a two-finger drag pans
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##CleanupCanvasNavigation"), hovered, navOptions);
+    pan.x += nav.panX;
+    pan.y += nav.panY;
+    if (nav.zoomNotches() != 0.0f) {
         const int steps = static_cast<int>(sizeof(CLEANUP_ZOOM_STEPS) / sizeof(CLEANUP_ZOOM_STEPS[0]));
         float next = zoom;
-        if (io.MouseWheel > 0) {
+        if (nav.zoomNotches() > 0) {
             for (int i = 0; i < steps; i++) {
                 if (CLEANUP_ZOOM_STEPS[i] > zoom + 1e-4f) {
                     next = CLEANUP_ZOOM_STEPS[i];

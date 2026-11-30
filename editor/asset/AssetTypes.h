@@ -52,6 +52,11 @@ namespace jasperengine::editor {
         // A directory below the project the asset scan never enters: names starting with '.'
         // (.jasperengine, .trash, .git) and build/, the set Project::findProjectFiles skips
         static bool isSkippedDirectory(const std::string& name);
+        // A folder below the project holding its own project.yaml: another project (a sample, a
+        // test project), whose files are not this project's assets. Never ask it of the project root
+        static bool isNestedProject(const std::filesystem::path& directory);
+        // isSkippedDirectory or isNestedProject: what a walk below the project root does not enter
+        static bool isSkippedDirectoryAt(const std::filesystem::path& directory);
         // A directory that is one asset (T4's Name.terrainworld): the scan takes it whole and does not
         // enter it, so its files have no .meta
         static bool isFolderAsset(const std::string& name);

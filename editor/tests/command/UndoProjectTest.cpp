@@ -23,6 +23,8 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "log/LogSinks.h"
+#include "log/Logger.h"
 #include "Stream.h"
 #include "diag/HangWatchdog.h"
 #include "subsystem/MeshSystem.h"
@@ -34,14 +36,13 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace UndoProjectTest_cpp {
@@ -215,44 +216,39 @@ TEST_F(UndoProjectTest, StopRestoresReparentedGameObjects) {
     EXPECT_EQ(ProjectUtils::findSplitBranch(world), NULL_ENTITY);
 }
 
-// A heavy scene's load is known long work (#81): a stall while it reads names its busy scope,
-// whose budget keeps the watchdog quiet. A clock running 10^6 times fast makes any load a stall
+// A heavy scene's load is known long work (#81): while it reads, the watchdog sees its busy
+// scope, whose budget keeps it quiet. Read from inside the load, at the line it logs for a file
+// outside the project (an inline log sink runs on the logging thread), so no timing decides it
 TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
-    std::mutex mutex;
-    std::vector<std::vector<std::string>> scopes;
-    diag::WatchdogConfig config;
-    config.thresholdMs = 1'000'000;
-    config.pollMs = 1;
-    config.product = "UndoProjectTest";
-    config.clock = []() {
-        return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count() * 1'000'000u;
-    };
-    config.onReport = [&](const diag::HangReport& report) {
-        if (report.recovered) return;
-        std::lock_guard<std::mutex> lock(mutex);
-        scopes.push_back(report.busyScopes);
-    };
-    // the scene goes, as reloadSceneFromDisk drops it before it loads the file again
-    const fs::path file = dir.path() / "Main Scene.scene";
-    project->deleteSceneProject(scene);
-    CommandHandle::remove(sceneId);
-    diag::watchdog::start(config);
-    diag::heartbeat();
-    const bool loaded = project->loadScene(file, false, false, true);
-    diag::heartbeat();
-    diag::watchdog::stop();
-    scene = project->getScene(sceneId);
-    ASSERT_TRUE(loaded);
-    ASSERT_NE(scene, nullptr);
-
-    std::lock_guard<std::mutex> lock(mutex);
-    ASSERT_FALSE(scopes.empty()) << "the load outlasted the poll";
-    for (const std::vector<std::string>& active : scopes) {
-        const bool loading = std::any_of(active.begin(), active.end(),
-            [](const std::string& label) { return label.rfind("Loading scene Main Scene.scene", 0) == 0; });
-        EXPECT_TRUE(loading) << "a stall outside the load's scope";
+    jasperengine::test::TestTempDir outside{"undo-outside"};
+    const fs::path file = outside.path() / "Outside.scene";
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "id: 9077\nname: Outside\nscene:\n  backgroundColor: [0.1, 0.1, 0.1, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+               "entities:\n  - type: Entity\n    entity: 1001\n    name: Probe\n    components:\n      transform:\n"
+               "        position: [0, 0, 0]\n";
     }
+    diag::WatchdogConfig config;
+    config.pollMs = 0;
+    config.product = "UndoProjectTest";
+    diag::watchdog::start(config);
+    std::vector<std::vector<std::string>> seen;
+    // an inline sink is called on the thread that logs, as it logs: inside the load
+    const jasperengine::Logger::SinkId sink = jasperengine::Logger::addSink(std::make_unique<jasperengine::CallbackSink>(
+        "busy-scope-probe", [&seen](const jasperengine::LogRecord& record) {
+        if (std::string_view(record.text).find("is outside the project folder") != std::string_view::npos) {
+            seen.push_back(diag::watchdog::health().busyScopes);
+        }
+    }, jasperengine::LogSink::Delivery::Inline));
+    const bool loaded = project->loadScene(file, false, true, true, true);
+    jasperengine::Logger::removeSink(sink);
+    const std::vector<std::string> after = diag::watchdog::health().busyScopes;
+    diag::watchdog::stop();
+
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(seen.size(), 1u) << "the load logs the outside file once, inside its scope";
+    EXPECT_EQ(seen[0], std::vector<std::string>{"Loading scene Outside.scene"});
+    EXPECT_TRUE(after.empty()) << "the scope ends with the load";
 }
 
 TEST_F(UndoProjectTest, NoOpDropped) {

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "CrashReportsWindow.h"
+#include "util/TextFit.h"
+#include "Theme.h"
 
 #include "AppSettings.h"
 #include "Backend.h"
@@ -269,8 +271,10 @@ void CrashReportsWindow::drawToolbar() {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 6.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Refresh").x -
                                                                        ImGui::GetStyle().FramePadding.x * 2.0f - ImGui::GetStyle().ItemSpacing.x));
+    // Refresh goes to the next line in a window too narrow for it beside the search
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
     ImGui::InputTextWithHint("##crash_reports_search", "Search", search, sizeof(search));
-    ImGui::SameLine();
+    textfit::flowNext(textfit::buttonWidth("Refresh"), right);
     if (ImGui::Button("Refresh")) refresh();
 }
 
@@ -387,7 +391,7 @@ void CrashReportsWindow::show() {
         ImGui::SetNextWindowFocus();
         focusRequested = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(980, 620), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(980, 620)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen)) {
         ImGui::End();
         return;

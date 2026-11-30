@@ -5,6 +5,7 @@
 // draw them: per-collider-type rows, shape previews, body-picking rows).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "Engine.h"
@@ -1647,7 +1648,7 @@ void editor::InspectorWindow::drawWaterWakeComponent(ComponentType cpType, Scene
             ImGui::TextDisabled("Auto: %.2f m wide, %.2f m long", size.x * std::fabs(transform->worldScale.x),
                                 size.z * std::fabs(transform->worldScale.z));
         }else if (bounds.isNull()){
-            ImGui::TextDisabled("Auto: 1 m wide, 1 m long (no Water Excluder or mesh)");
+            editor::textfit::wrappedDisabled("Auto: 1 m wide, 1 m long (no Water Excluder or mesh)");
         }
     }
 

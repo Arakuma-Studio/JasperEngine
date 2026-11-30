@@ -963,6 +963,14 @@ namespace jasperengine{
 		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
 		// model still parses on a worker has that model loaded now.
 		void loadForScripts();
+		// The scene's physics starts again as a new scene's does (the editor's Play, which plays
+		// the edit-time scene in place): every body, joint and controller goes with its world,
+		// and the next load or step makes them again, in component order, in a new world. Box2D
+		// and Jolt repeat a run only from the same history (ids, free lists, broad phase), so
+		// without it a Play would run on what earlier Plays left. A 3D world that still holds
+		// bodies of other owners (voxel blocks, terrain worlds) is kept, its own bodies made again
+		// in it. Not inside a step.
+		void restartWorlds();
 		void draw() override;
 		void destroy() override;
 		void update(double dt) override;

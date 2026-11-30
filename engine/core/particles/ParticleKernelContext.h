@@ -70,6 +70,9 @@ namespace jasperengine { namespace particles {
     inline constexpr uint32_t kPlaneGridSize = 4096;
     // a particle's cached plane after a probe found its path clear: never hit (dot(n, p) + d > 0)
     inline constexpr float kEmptyPlaneD = 1.0e30f;
+    // World 2D: how far (a share of the radius) a particle may sink into a surface at the start of
+    // a tick and still collide with it (resting contact); deeper, it started inside and ignores it
+    inline constexpr float kStartInsideTolerance = 0.05f;
 
     struct RayRequest {
         uint32_t particle = 0;
