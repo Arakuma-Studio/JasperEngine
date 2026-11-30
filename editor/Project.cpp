@@ -1926,9 +1926,8 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
         return;
 
     // the Canvas Scaler as the Game view's game would compute it: its view and the game
-    // canvas the scaling mode gives that view. Unscaled, edit mode lays the UI Documents out at
-    // that game canvas too: a simulated device's (1280x590 under Fit Width), as Play does, not the
-    // project canvas (#610)
+    // canvas the scaling mode gives that view. Unscaled, edit mode lays out that game canvas too:
+    // a simulated device's (1280x590 under Fit Width), as Play does, not the project canvas (#610)
     float viewWidth, viewHeight, dpi;
     getEditViewSize(viewWidth, viewHeight, dpi);
     int gameCanvasWidth = (int)canvasWidth, gameCanvasHeight = (int)canvasHeight;
@@ -1942,11 +1941,7 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
     const float frameWidth = uiScaled ? scale.uiWidth : (float)gameCanvasWidth;
     const float frameHeight = uiScaled ? scale.uiHeight : (float)gameCanvasHeight;
 
-    // the anchored RectTransforms write the sizes and positions they lay out into the scene file:
-    // unscaled, they lay out at the project canvas, so what a save writes does not depend on the
-    // size of the Game view (a window, a drag of its edge) nor on whether it was drawn (S63)
-    scene->getSystem<UISystem>()->setAnchorReferenceSize(uiScaled ? scale.uiWidth : (float)canvasWidth,
-                                                         uiScaled ? scale.uiHeight : (float)canvasHeight);
+    scene->getSystem<UISystem>()->setAnchorReferenceSize(frameWidth, frameHeight);
 
     UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
     if (scale.scaled){
