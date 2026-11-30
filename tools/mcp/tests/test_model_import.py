@@ -191,7 +191,16 @@ async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
     before = await cooked(ed, model)
     ed.check(all("TEXCOORD_1" not in a for a in cooked_attributes(ed, before)), "the panel has no second UV set")
     # the GameObject that draws the panel's mesh (a node of its hierarchy, not the Model's own)
-    panel = (await ed.call("get_model_info", scene="Main", entity="Panel"))["mesh_nodes"][0]["drawn_by"]["id"]
+    # (the model loads asynchronously: wait for its mesh to have a GameObject)
+    deadline = time.monotonic() + 120
+    while True:
+        node = (await ed.call("get_model_info", scene="Main", entity="Panel"))["mesh_nodes"][0]
+        if node["drawn_by"] is not None:
+            break
+        if time.monotonic() > deadline:
+            ed.fail(f"the panel's mesh never loaded: {node}")
+        await asyncio.sleep(0.2)
+    panel = node["drawn_by"]["id"]
     await ed.call("set_properties", scene="Main", entity=panel, values={"mesh": {"contributeBakedLighting": True}})
     await ed.call("set_properties", scene="Main", entity="Spot", values={"light": {"bakeMode": "mixed"}})
     info = await ed.call("get_lighting_info", scene="Main")
