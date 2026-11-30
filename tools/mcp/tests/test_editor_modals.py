@@ -103,7 +103,9 @@ SITES = {
     ("window/dialog/SpriteConversionDialog.cpp", "title"): "test_sprite_conversion_dialog",
     ("window/PixelArtCheckWindow.cpp", "kPreviewName"): "not driven here: it needs findings; test_pixel_art_check_window.py's test_fix_all_preview_counts_the_plan opens and answers it",
     ("tilemap/TilesetEditorWindow.cpp", "Apply Terrain Template###TilesetTemplate"): "not driven here: test_tile_palette_editor.py's test_tileset_editor_peering_and_template opens and answers it",
-    ("tilemap/import/MapImportDialog.cpp", "Import Map###MapImportDialog"): "not driven here: test_import_tilemap.py's test_import_dialog_options_reach_the_importer opens and answers it",
+    ("tilemap/import/MapImportDialog.cpp", "Import Map###MapImportDialog"): "not driven here: test_tile_palette_editor.py's test_import_dialog_options_reach_the_importer opens and answers it",
+    ("tilemap/CreateTilemap.cpp", "Create Tilemap###CreateTilemap"): "not driven here: test_tile_palette_editor.py's test_create_tilemap_from_a_dropped_sheet opens and answers it",
+    ("tilemap/CreateTilemap.cpp", "Choose Tileset###ChooseTileset"): "not driven: opens when Create Tilemap makes a layer and the project has several tilesets; edit_tilemap names the tileset for agents",
     ("window/dialog/PixelArtPresetDialog.cpp", "POPUP_NAME"): "not driven here: a button of Project Settings > Pixel Art opens it; test_pixel_art_check_window.py's test_preset_dialog answers it",
     ("window/dialog/CreateTerrainDialog.cpp", "Create Terrain##CreateTerrainModal"): "not driven: from the Hierarchy's create menu and the Terrain window's empty state; create_entity type terrain, then edit_terrain create, does the same for agents (TerrainGenerateSeamTest drives its presets)",
     ("terrainworld/TerrainWorldPanel.cpp", "Create Terrain World##CreateTerrainWorldModal"): "not driven: from the Hierarchy's create menu and the Terrain World panel; edit_terrain_world create does the same for agents (test_terrain_world)",
@@ -207,8 +209,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # Create Voxel Volume: 88; S82's Expose as Parameter and Replace the whole title: 90; S50's Apply
     # Terrain Template and the map import dialog (S104 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
-    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99
-    ed.check_eq(sum(found.values()), 99, "the 99 sites")
+    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99; S104's Create
+    # Tilemap and Choose Tileset: 101
+    ed.check_eq(sum(found.values()), 101, "the 101 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

@@ -1055,7 +1055,7 @@ void importTilemapTool(const CallPtr& call) {
 
     ti::ImportProblem planProblem;
     const ti::MapImportReport report = ti::previewMapImport(*plan, options, &planProblem);
-    if (!planProblem.kind.empty()) {
+    if (!planProblem.message.empty()) {
         failProblems(call, "Nothing was imported:", {importProblem(planProblem)});
         return;
     }

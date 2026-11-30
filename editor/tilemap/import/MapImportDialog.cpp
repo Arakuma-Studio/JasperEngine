@@ -108,7 +108,7 @@ namespace jasperengine::editor::tilemapimport {
             }
             rows.push_back(row);
         }
-        if (!problem.kind.empty()) return;   // keep the rows: the one at fault stays editable
+        if (!problem.message.empty()) return;   // keep the rows: the one at fault stays editable
         mapping = std::move(rows);
     }
 
@@ -201,7 +201,7 @@ namespace jasperengine::editor::tilemapimport {
             refresh();
             std::string why;
             if (linked && levelsAsPrefabs) why = "Levels as Prefabs cannot be linked: turn one of them off";
-            else if (!problem.kind.empty()) why = problem.message + (problem.fix.empty() ? std::string() : " (" + problem.fix + ")");
+            else if (!problem.message.empty()) why = problem.message + (problem.fix.empty() ? std::string() : " (" + problem.fix + ")");
             if (!why.empty()) {
                 EditorModal::error(why);
                 ImGui::TextColored(Theme::Colors::WarningText, "%s", why.c_str());
