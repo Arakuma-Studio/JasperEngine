@@ -156,6 +156,9 @@ async def test_cooked_external_image_is_named_by_its_path(ed: Editor):
     await ed.call("set_model", scene=scene, create={"name": "Box"}, path="assets/external/bumpy_box.gltf")
     await ed.call("save_scene", scene=scene)
     texture = await normal_texture(ed, scene, "Box")
-    ed.check_eq(texture.get("path"), "assets/external/normal.png", f"the cooked image is named by its assets path: {texture}")
+    # a path with the default sampler is the bare string (McpValues::textureToJson): since #657 a glTF
+    # sampler without filters keeps the default (linear) instead of nearest
+    path = texture if isinstance(texture, str) else texture.get("path")
+    ed.check_eq(path, "assets/external/normal.png", f"the cooked image is named by its assets path: {texture}")
     text = (ed.project / "scenes/External.scene").read_text()
     ed.check(str(ed.project.resolve()) not in text and str(ed.scratch.root) not in text, f"the scene names no absolute path:\n{text}")
