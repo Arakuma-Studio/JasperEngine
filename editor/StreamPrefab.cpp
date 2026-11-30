@@ -308,6 +308,28 @@ namespace {
         }
     }
 
+    // The attribute flags a mesh's load scans from its geometry (RenderSystem::scanSubmeshAttributes)
+    // are left out of an instance's overridden Mesh: they are no override, and a change of the
+    // prefab's mesh would rewrite them in every instance block of every scene saved next (#608). A
+    // file that has them still reads (absent keys keep the prefab's).
+    void dropScannedSubmeshFlags(YAML::Node& components) {
+        static const char* const scanned[] = {"hasTexCoord1", "hasTexCoord2", "hasNormalMap", "hasTangent", "hasVertexColor3",
+                                              "hasVertexColor4", "hasSkinning", "hasMorphTarget", "hasMorphNormal", "hasMorphTangent"};
+        const std::string key = editor::Catalog::getComponentName(editor::ComponentType::MeshComponent, true);
+        const YAML::Node& lookup = components;
+        if (!lookup[key] || !lookup[key]["submeshes"] || !lookup[key]["submeshes"].IsSequence()) {
+            return;
+        }
+        YAML::Node submeshes = components[key]["submeshes"];
+        for (size_t i = 0; i < submeshes.size(); i++) {
+            YAML::Node submesh = submeshes[i];
+            if (!submesh.IsMap()) continue;
+            for (const char* flag : scanned) {
+                submesh.remove(flag);
+            }
+        }
+    }
+
     // variantBase: the instance is the base level of a variant instance (same root): the
     // GameObjects added below the root are the outermost level's
     YAML::Node encodeLiveInstance(const editor::Project* project, const editor::SceneProject* sceneProject, const EntityRegistry* registry,
@@ -353,6 +375,7 @@ namespace {
                 if (signature.any()) {
                     YAML::Node components = editor::Stream::encodeComponents(localEntity, registry, signature);
                     if (components.IsMap() && components.size() > 0) {
+                        dropScannedSubmeshFlags(components);
                         entry["components"] = components;
                     }
                 }

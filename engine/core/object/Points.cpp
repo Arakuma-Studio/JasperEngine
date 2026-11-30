@@ -192,8 +192,8 @@ void Points::addPoint(Vector3 position, Vector4 color, float size, float rotatio
     addPoint(point);
 }
 
-PointData& Points::getPoint(size_t index){
-    PointsComponent& pointscomp = getComponent<PointsComponent>();
+PointData Points::getPoint(size_t index) const{
+    const PointsComponent& pointscomp = getComponent<PointsComponent>();
     return pointscomp.points.at(index);
 }
 

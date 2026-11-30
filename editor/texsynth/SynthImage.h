@@ -44,6 +44,8 @@ namespace jasperengine::editor::texsynth {
     // refused. Keeps the channel count and, for 16-bit PNGs, the 16-bit samples. `sha1` (when
     // given) receives the SHA-1 of the file's bytes as 40 hex digits. `maxSide` > 0: an image
     // larger on a side is refused from its header, before anything is decoded.
+    // The whole file; a directory, a missing or unreadable file is an error (never an exception)
+    bool readFileBytes(const std::filesystem::path& path, std::vector<uint8_t>& bytes, std::string& error);
     bool loadImage(const std::filesystem::path& path, Image& out, std::string& error, std::string* sha1 = nullptr, int maxSide = 0);
     bool loadImageFromMemory(const uint8_t* bytes, size_t size, Image& out, std::string& error, int maxSide = 0);
     // The size of an image file from its header (nothing decoded); false when it is not readable

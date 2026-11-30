@@ -145,6 +145,61 @@ namespace{
         return out;
     }
 
+    // The registry table of the EntityHandle members a handle answers after its GameObject or
+    // its scene is gone (the getters of exists, entity, scene, entityOwned), keyed by function
+    const char entityHandleProbesKey = 0;
+
+    // after the EntityHandle class is bound: its probes' getter functions go into that table
+    void registerEntityHandleProbes(lua_State* L){
+        lua_newtable(L);
+        lua_rawgetp(L, LUA_REGISTRYINDEX, luabridge::detail::getClassRegistryKey<EntityHandle>());
+        lua_rawgetp(L, -1, luabridge::detail::getPropgetKey());
+        for (const char* probe : {"exists", "entity", "scene", "entityOwned"}){
+            lua_getfield(L, -1, probe);
+            if (!lua_isfunction(L, -1)){
+                lua_pop(L, 1);
+                continue;
+            }
+            lua_pushboolean(L, 1);
+            lua_rawset(L, -5);
+        }
+        lua_pop(L, 2);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+    }
+
+    // the function the running member call is (level 0) is one of the probes
+    bool runningEntityHandleProbe(lua_State* L){
+        lua_Debug ar;
+        if (!lua_getstack(L, 0, &ar) || !lua_getinfo(L, "f", &ar))
+            return false;
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &entityHandleProbesKey);
+        bool probe = false;
+        if (lua_istable(L, -1)){
+            lua_pushvalue(L, -2);
+            lua_rawget(L, -2);
+            probe = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+        return probe;
+    }
+
+}
+
+// A handle kept by Lua past its scene's deletion holds a dangling scene pointer, and one past its
+// GameObject's destruction makes each call log an engine error (or throw after logging): both are
+// refused here, before the call, with an error a pcall catches and nothing logged
+bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
+    if (handle->exists() || runningEntityHandleProbe(L))
+        return false;
+    const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
+    if (!handle->hasLiveScene())
+        lua_pushfstring(L, "GameObject %I no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first", entity);
+    else if (handle->getEntity() == NULL_ENTITY)
+        lua_pushliteral(L, "empty GameObject handle (entity 0); test go.exists first");
+    else
+        lua_pushfstring(L, "GameObject %I no longer exists: it was destroyed; test go.exists first", entity);
+    return true;
 }
 
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
@@ -1575,6 +1630,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
         .addProperty("scene", &EntityHandle::getScene)
         .addProperty("entity", &EntityHandle::getEntity)
+        .addProperty("exists", &EntityHandle::exists)
         .addProperty("name", &EntityHandle::getName, &EntityHandle::setName)
         .addProperty("entityOwned", &EntityHandle::isEntityOwned, &EntityHandle::setEntityOwned)
         .addFunction("setActive", &EntityHandle::setActive)
@@ -1592,6 +1648,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getScriptsInChildren", &LuaBinding::luaGetScriptsInChildren)
         .addFunction("getScriptInParent", &LuaBinding::luaGetScriptInParent)
         .endClass();
+    registerEntityHandleProbes(L);
 
     luabridge::getGlobalNamespace(L)
         .deriveClass<Fog, EntityHandle>("Fog")
@@ -4480,6 +4537,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("resetFootIK", &AnimationState::resetFootIK)
         // a humanoid clip, or a generic clip being retargeted
         .addProperty("isHumanoid", &AnimationState::isHumanoid)
+        // the clip's tracks (humanoid tracks aside), and how many found their GameObject: 0 of
+        // several plays and moves nothing (the clip's paths name another hierarchy)
+        .addProperty("trackCount", &AnimationState::getTrackCount)
+        .addProperty("boundTracks", &AnimationState::getBoundTracks)
         .endClass();
 
     // upstream's AnimatorStateInfo of the Animation Player (AnimationPlayer:getCurrentStateInfo):
@@ -4823,7 +4884,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getInteger", &Animator::getInteger)
         .addFunction("setBool", &Animator::setBool)
         .addFunction("getBool", &Animator::getBool)
-        .addFunction("setTrigger", &Animator::setTrigger)
+        // with maxAge: reset when no transition took it within maxAge seconds (else it waits for one)
+        .addFunction("setTrigger",
+            luabridge::overload<const std::string&>(&Animator::setTrigger),
+            luabridge::overload<const std::string&, float>(&Animator::setTrigger))
         .addFunction("resetTrigger", &Animator::resetTrigger)
         .addFunction("getParameterIndex", &Animator::getParameterIndex)
         .addFunction("getParameterCount", &Animator::getParameterCount)
@@ -4865,16 +4929,20 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("crossFadeInLayer", +[](Animator* self, const std::string& name, float seconds, int layer) { self->crossFade(name, seconds, layer); })
         .addFunction("hasController", +[](const Animator* self) -> bool { return !self->getController().empty(); })
         .addFunction("hasParameter", +[](const Animator* self, const std::string& name) -> bool { return self->getParameterIndex(name) >= 0; })
+        // a state name or "Layer.Machine.State", in any layer or in `layer`
+        .addFunction("hasState",
+            luabridge::constOverload<const std::string&>(&Animator::hasState),
+            luabridge::constOverload<const std::string&, int>(&Animator::hasState))
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)
         // a layer by index or by name (upstream's player-controller scripts name it), an optional
-        // fade in seconds
+        // fade in seconds. Before the controller loaded the weight waits for it (by index only)
         .addFunction("setLayerWeight", +[](Animator* self, lua_State* L) {
-            const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);
             const float weight = (float)luaL_checknumber(L, 3);
-            if (lua_isnumber(L, 4)) self->setLayerWeight(layer, weight, (float)lua_tonumber(L, 4));
-            else self->setLayerWeight(layer, weight);
+            const float fade = lua_isnumber(L, 4) ? (float)lua_tonumber(L, 4) : 0.0f;
+            if (lua_type(L, 2) == LUA_TSTRING) self->setLayerWeight(std::string(lua_tostring(L, 2)), weight, fade);
+            else self->setLayerWeight((int)luaL_checkinteger(L, 2), weight, fade);
         })
         .addFunction("getLayerWeight", +[](const Animator* self, lua_State* L) -> float {
             const int layer = lua_type(L, 2) == LUA_TSTRING ? self->getLayerIndex(lua_tostring(L, 2)) : (int)luaL_checkinteger(L, 2);
