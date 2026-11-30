@@ -470,7 +470,8 @@ the library is static and links with the game's units into one binary, with no C
   - A macOS game links them with only the Command Line Tools installed (no Xcode in `/Applications`).
   - The job checks `xcodebuild -version` under its `DEVELOPER_DIR` and fails if that is not 26.1.1 (R19).
 - **AC6. Unchanged behaviour.** For each platform, the AC3 build and a shared-tree build of the same commit (`--engine-library
-  local`) are compared:
+  local`, compiling the modules of the archive variant the AC3 build linked, so both hold the same engine code) are
+  compared:
   - the same frames (AC3's bar);
   - the same exported dynamic symbols;
   - the same linker (`readelf -p .comment` on Linux);

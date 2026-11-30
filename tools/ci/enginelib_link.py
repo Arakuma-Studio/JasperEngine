@@ -17,8 +17,9 @@ jobs:
    emulator check (Android, tools/android-emulator-test.sh --relaunch --forbid E/JasperEngine), the simulator to
    `Engine ready:` (iOS); --no-run skips it (the lane's build-only legs).
 4. --compare-local (AC6): the same build with `--engine-library local` (the shared tree, which compiles the
-   engine) must say `engine_library: local (...)`, run to a frame within S30 AC5's bar of the prebuilt one
-   (pngdiff --tolerance 8 --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF
+   engine, every module of the archive's variant: Strip Engine Code off in its copy, so both games hold the same
+   engine code; only the full variant can be compared so) must say `engine_library: local (...)`, run to a frame
+   within S30 AC5's bar of the prebuilt one (pngdiff --tolerance 8 --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF
    .comment, PE linker version, Mach-O ld version, wasm producers) and have every section within 1 % of the
    prebuilt build's.
 
@@ -30,6 +31,7 @@ comparison is the same on every host. Standard library only.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -342,11 +344,47 @@ def keyed(result: subprocess.CompletedProcess, key: str) -> list[str]:
     return [line[len(key) + 2:].strip() for line in result.stdout.splitlines() if line.startswith(key + ": ")]
 
 
-class Build:
-    """One build of the fixture by the editor, in <out>/<mode>/ with its own caches (so its build tree is found)."""
+def all_modules() -> list[str]:
+    """Every optional engine module (engine/player/variants.json), what the full variant holds."""
+    return json.loads((REPO / "engine/player/variants.json").read_text(encoding="utf-8"))["modules"]
 
-    def __init__(self, ns, mode: str):
-        self.ns, self.mode = ns, mode
+
+def compile_every_module(project: Path) -> None:
+    """Strip Engine Code off in the project's copy (export.stripEngineCode: false): the editor compiles every
+    module, not only those the game's content needs."""
+    path = project / "project.yaml"
+    text = path.read_text(encoding="utf-8")
+    if re.search(r"^export:[ \t]*\n", text, re.M):
+        text = re.sub(r"^export:[ \t]*\n", "export:\n  stripEngineCode: false\n", text, count=1, flags=re.M)
+    else:
+        text = text.rstrip("\n") + "\nexport:\n  stripEngineCode: false\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
+    """The modules of the archive the prebuilt build linked (its enginelib-info.json), which its game ships whatever
+    the game needs of them: AC6's shared-tree build must compile the same set to be the same engine."""
+    said = keyed(prebuilt.result, "engine_library")[0].split()
+    info = next((i for i in infos if len(said) > 1 and i.get("id") == said[1]), None)
+    if info is None:
+        raise Failure(f"prebuilt: it linked {' '.join(said)}, which is none of the archives unpacked")
+    modules = sorted(info.get("modules") or [])
+    shipped = sorted(" ".join(keyed(prebuilt.result, "modules")).split())
+    if shipped != modules:
+        raise Failure(f"prebuilt: the game ships the modules {shipped}, not its archive's {modules}")
+    if modules != sorted(all_modules()):
+        # the editor compiles either what the content needs or every module (Strip Engine Code off)
+        raise Failure(f"AC6: the archive {info['id']} holds {modules}, which a shared-tree build cannot be told to compile; "
+                      "compare a game whose prebuilt build links the full variant")
+    return modules
+
+
+class Build:
+    """One build of the fixture by the editor, in <out>/<mode>/ with its own caches (so its build tree is found).
+    modules: compile exactly these (every module: see archive_modules)."""
+
+    def __init__(self, ns, mode: str, modules: list[str] | None = None):
+        self.ns, self.mode, self.modules = ns, mode, modules
         self.root = ns.out / mode
         self.home = self.root / "home"
         self.result: subprocess.CompletedProcess | None = None
@@ -365,6 +403,8 @@ class Build:
         shutil.rmtree(self.root, ignore_errors=True)
         project = self.root / "project"
         shutil.copytree(self.ns.project, project)
+        if self.modules is not None:
+            compile_every_module(project)
         args = [self.ns.editor, "build", "--project", project, "--platform", self.ns.platform, "--backend", self.ns.backend,
                 "--method", "compile", "--engine-library", self.mode, "--engine-libs-dir", self.ns.libs, "--out", self.root / "game-out"]
         if self.ns.platform == "linux" and shutil.which("dbus-run-session"):
@@ -376,6 +416,11 @@ class Build:
             raise Failure(f"{self.mode}: the build said engine_library {said or '(nothing)'}, not '{want.strip()}...' (R12)\n"
                           f"{self.result.stdout[-3000:]}")
         print(f"ok: {self.mode} build in {self.result.seconds:.0f} s: engine_library: {said[0]}")
+        if self.modules is not None:
+            compiled = sorted(" ".join(keyed(self.result, "modules")).split())
+            if compiled != self.modules:
+                raise Failure(f"{self.mode}: the build compiled the modules {compiled}, not the archive's {self.modules} (AC6: like with like)")
+            print(f"ok: {self.mode}: the archive's {len(self.modules)} modules compiled")
         return self.result
 
     def load(self) -> None:
@@ -557,7 +602,7 @@ def main(argv: list[str]) -> int:
         check_units(prebuilt, infos)
         frame = None if ns.no_run else run_game(prebuilt)
         if ns.compare_local:
-            local = Build(ns, "local")
+            local = Build(ns, "local", modules=archive_modules(prebuilt, infos))
             local.build()
             if ns.platform == "ios":
                 run([REPO / "tools/ci/enginelib_ios.sh", "build", local.root / "game-out", local.root / "xcodebuild.log"], timeout=3600)

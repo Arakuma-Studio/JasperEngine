@@ -234,6 +234,36 @@ def enginelib_zip(directory: Path, archive_id: str, files: dict[str, bytes], tam
     return path
 
 
+class LikeWithLike(unittest.TestCase):
+    """AC6's shared-tree build compiles the modules of the archive the prebuilt build linked."""
+
+    def result(self, text: str):
+        build = el.Build.__new__(el.Build)
+        build.result = el.subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+        return build
+
+    def test_every_module_for_the_full_archive(self):
+        full = el.all_modules()
+        prebuilt = self.result("engine_library: prebuilt linux-x64-glcore-release\nmodules: " + " ".join(full) + "\n")
+        self.assertEqual(el.archive_modules(prebuilt, [{"id": "linux-x64-glcore-release", "modules": full}]), sorted(full))
+        with tempfile.TemporaryDirectory() as d:
+            for text, expected in (("name: A\nexport:\n  assetStripping: referencedOnly\n",
+                                    "name: A\nexport:\n  stripEngineCode: false\n  assetStripping: referencedOnly\n"),
+                                   ("name: A\n", "name: A\nexport:\n  stripEngineCode: false\n")):
+                (Path(d) / "project.yaml").write_text(text)
+                el.compile_every_module(Path(d))
+                self.assertEqual((Path(d) / "project.yaml").read_text(), expected)
+
+    def test_a_smaller_archive_or_a_game_shipping_other_modules_fails(self):
+        lite = ["physics3d", "navigation", "soundlayer", "dialogue"]
+        prebuilt = self.result("engine_library: prebuilt linux-x64-glcore-release-lite3d\nmodules: " + " ".join(lite) + "\n")
+        with self.assertRaises(el.Failure):
+            el.archive_modules(prebuilt, [{"id": "linux-x64-glcore-release-lite3d", "modules": lite}])
+        prebuilt = self.result("engine_library: prebuilt linux-x64-glcore-release\nmodules: htmlui\n")
+        with self.assertRaises(el.Failure):
+            el.archive_modules(prebuilt, [{"id": "linux-x64-glcore-release", "modules": el.all_modules()}])
+
+
 class Fetch(unittest.TestCase):
     def test_extract_into_the_editors_layout(self):
         with tempfile.TemporaryDirectory() as d:
