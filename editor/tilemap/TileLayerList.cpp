@@ -13,6 +13,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "sceneview/SceneViewVisibility.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
 #include "tilemap/TileCells.h"
 #include "tilemap/TilemapMeshAccess.h"
 
@@ -27,7 +28,12 @@ namespace jasperengine::editor::tilemap {
 void forEachLayer(Scene* scene, const std::function<void(Entity, TileLayerKind)>& visit) {
     if (!scene) return;
     auto layers = scene->getComponentArray<TilemapLayerComponent>();
-    for (size_t i = 0; i < layers->size(); i++) visit(layers->getEntity(i), TileLayerKind::Tiles);
+    for (size_t i = 0; i < layers->size(); i++) {
+        const TilemapLayerComponent& layer = layers->getComponentFromIndex(i);
+        const TileLayerKind kind = tilemapvalues::isValuesLayer(layer) ? TileLayerKind::Values
+                                 : tilemapvalues::isRuleLayer(layer) ? TileLayerKind::Rules : TileLayerKind::Tiles;
+        visit(layers->getEntity(i), kind);
+    }
     // after the tile layers: with no Order in Layer of their own, an Object Layer's row sits above
     // the tile layers of its order
     auto objects = scene->getComponentArray<ObjectLayerComponent>();
@@ -48,6 +54,8 @@ bool layerKindOf(Scene* scene, Entity entity, TileLayerKind& kind) {
 const char* kindIcon(TileLayerKind kind) {
     switch (kind) {
         case TileLayerKind::Tiles: return ICON_FA_TABLE_CELLS;
+        case TileLayerKind::Values: return ICON_FA_TABLE_CELLS_LARGE;
+        case TileLayerKind::Rules: return ICON_FA_WAND_MAGIC_SPARKLES;
         case TileLayerKind::Objects: return ICON_FA_CUBES;
     }
     return ICON_FA_TABLE_CELLS;
@@ -56,6 +64,8 @@ const char* kindIcon(TileLayerKind kind) {
 const char* kindName(TileLayerKind kind) {
     switch (kind) {
         case TileLayerKind::Tiles: return "Tile layer";
+        case TileLayerKind::Values: return "Values layer";
+        case TileLayerKind::Rules: return "Rule layer";
         case TileLayerKind::Objects: return "Object Layer";
     }
     return "Tile layer";

@@ -14,10 +14,12 @@
 // and its output, and two runs of the same call, give the same art (R129); they are not derived
 // from a rule's id or position (R19).
 //
-// Left for the workstream that adds the Tilemap Layer's rule fields: `explain: {entity, cell,
-// rule}` (R28, through tilerules::explain on the layer's Values source and context) and `check`
-// with an `entity` (a Rule layer: coverage through tilerules::coverage joins the asset checks
-// below, in checkReport). Both arrive as new parameters of this tool.
+// On a scene's layer (R27, R28, R122): `explain: {entity, cell, rule}` tells, for a cell of a Rule
+// layer, the rules that added tiles there in order (tilerules::explain with the layer's own context:
+// its Values layer, tileset, seed, groups and bounds) and, with `rule`, whether that rule matched and
+// what failed first; `check: true` with `entity` (a Rule layer, or a Values layer for every Rule layer
+// reading it) adds tilerules::coverage over every cell the rules reach to its asset's checks
+// (no_tile_for_value, missing_tile: WARN). Neither writes; `path` is then the layer's own asset.
 
 #include "McpTools.h"
 
@@ -31,6 +33,10 @@
 
 #include "Project.h"
 #include "command/CommandHistory.h"
+#include "component/TilemapLayerComponent.h"
+#include "subsystem/TilemapValues.h"
+#include "tilemap/RuleLayerContext.h"
+#include "tilemap/TileRuleSolver.h"
 #include "tilemap/TileRuleTemplates.h"
 #include "tilemap/TileRulesEdit.h"
 #include "tilemap/TileRulesPool.h"
@@ -39,6 +45,7 @@
 #include "util/FileUtils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -860,11 +867,255 @@ int sampleValue(const Edit& e, int layer) {
     return e.data.values.empty() ? 0 : e.data.values.front().value;
 }
 
+// tiles written by name are stored by id (§6.2), then R32's checks against each layer's tileset:
+// {verdict, problems, warnings}; `tilesets` gets each rule layer's (null when it does not load)
+Json validationOf(TileRulesData& data, std::vector<std::shared_ptr<const TilesetRuntime>>& tilesets, std::vector<Problem>& problems) {
+    tilesets.assign(data.layers.size(), nullptr);
+    std::vector<const TilesetData*> sheets(data.layers.size(), nullptr);
+    std::vector<TilesetProblem> found;
+    for (size_t l = 0; l < data.layers.size(); l++) {
+        tilesets[l] = tilesetOf(data.layers[l]);
+        if (!tilesets[l] || !tilesets[l]->data) {
+            tilesets[l] = nullptr;
+            continue;
+        }
+        sheets[l] = tilesets[l]->data.get();
+        std::vector<TilesetProblem> unresolved;
+        tilerules::resolveTileNames(data, (int)l, *sheets[l], unresolved);
+    }
+    tilerules::validate(data, found, &sheets);
+    for (const TilesetProblem& p : found) problems.push_back(problemOf(p));
+    const Json warnings = assetWarnings(data, tilesets);
+    const std::string verdict = !problems.empty() ? "FAIL" : !warnings.empty() ? "WARN" : "PASS";
+    return {{"verdict", verdict}, {"problems", problemsJson(problems)}, {"warnings", warnings}};
+}
+
+// ---- on a scene's layer: explain and check (R27, R28)
+
+// the Tilemap Layer `value` names in the call's scene; false after failing the call
+bool layerArg(const CallPtr& call, const Json& value, const std::string& field, SceneProject*& sceneProject, Entity& entity) {
+    const Json& args = call->args();
+    Project* project = call->ctx().project();
+    std::string refError;
+    sceneProject = McpRefs::resolveScene(project, argIn(args, "scene") ? args["scene"] : Json(), refError);
+    if (!sceneProject || !sceneProject->scene) {
+        failProblems(call, "Which scene?", {problem("invalid_value", "scene", refError.empty() ? "no scene is open" : refError, "pass scene, or open the scene")});
+        return false;
+    }
+    entity = value.is_null() ? NULL_ENTITY : McpRefs::resolveEntity(sceneProject, value, refError);
+    if (entity == NULL_ENTITY || !sceneProject->scene->findComponent<TilemapLayerComponent>(entity)) {
+        failProblems(call, "Which layer?", {problem("unknown_layer", field, entity == NULL_ENTITY ? refError : "\"" + sceneProject->scene->getEntityName(entity) + "\" has no Tilemap Layer",
+                                                    "name a Rule layer (or, for check, a Values layer): get_tilemap on its Grid lists the layers and their kind")});
+        return false;
+    }
+    return true;
+}
+
+// the rule layer, group and display name of a rule id in rule layer `layer` ("" when absent)
+std::string ruleLabel(const TileRulesData& data, int layer, int ruleId, std::string* group) {
+    int ruleLayer = -1, groupIndex = -1;
+    const TileRule* rule = data.findRule(ruleId, &ruleLayer, &groupIndex);
+    if (!rule || ruleLayer != layer) return std::string();
+    if (group) *group = data.layers[(size_t)layer].groups[(size_t)groupIndex].name;
+    return tm::ruleDisplayName(*rule);
+}
+
+std::string flipLetters(uint32_t bits) {
+    std::string out;
+    if (bits & TILE_FLIP_X) out += "x";
+    if (bits & TILE_FLIP_Y) out += "y";
+    if (bits & TILE_TRANSPOSE) out += "t";
+    return out;
+}
+
+std::string valueLabel(const TileRulesData& data, int value) {
+    if (value == TILE_VALUE_EMPTY) return "empty";
+    const TileValueDef* def = data.findValue(value);
+    return def ? def->name : "#" + std::to_string(value);
+}
+
+// R28: {entity, cell, rule}
+void explainTool(const CallPtr& call) {
+    const Json& explain = call->args()["explain"];
+    if (!explain.is_object()) {
+        failProblems(call, "What to explain?", {problem("invalid_value", "explain", "explain is {entity, cell: [x, y], rule}", "name a Rule layer and a cell")});
+        return;
+    }
+    SceneProject* sceneProject = nullptr;
+    Entity entity = NULL_ENTITY;
+    if (!layerArg(call, argIn(explain, "entity") ? explain["entity"] : Json(), "explain.entity", sceneProject, entity)) return;
+    const Json& cellJson = argIn(explain, "cell") ? explain["cell"] : Json();
+    if (!cellJson.is_array() || cellJson.size() != 2 || !cellJson[0].is_number_integer() || !cellJson[1].is_number_integer()) {
+        failProblems(call, "Which cell?", {problem("invalid_value", "explain.cell", "cell is [x, y], y up", "pass the cell's coordinates")});
+        return;
+    }
+    const CellCoord cell{cellJson[0].get<int32_t>(), cellJson[1].get<int32_t>()};
+    const int ruleId = argIn(explain, "rule") && explain["rule"].is_number_integer() ? explain["rule"].get<int>() : -1;
+    if (argIn(explain, "rule") && ruleId < 0) {
+        failProblems(call, "Which rule?", {problem("invalid_value", "explain.rule", "rule is a rule's id", "pass the id the rules list shows")});
+        return;
+    }
+    Scene* scene = sceneProject->scene;
+    tm::RuleLayerSolve solve;
+    tm::RuleLayerRefusal why;
+    if (!tm::resolveRuleLayer(scene, entity, solve, why)) {
+        failProblems(call, "Nothing to explain:", {problem(why.kind, "explain.entity", why.message, why.fix)});
+        return;
+    }
+    const TileRulesData& data = solve.data();
+    const tilerules::Explanation explained = tilerules::explain(solve.valueCells(), solve.context(), cell, ruleId);
+    const TilesetData& tileset = *solve.tileset->data;
+    Json rules = Json::array();
+    std::string text = "Cell (" + std::to_string(cell.x) + ", " + std::to_string(cell.y) + ") holds " + valueLabel(data, explained.value) + ".";
+    std::string names;
+    for (const tilerules::ExplainedRule& rule : explained.rules) {
+        std::string group;
+        const std::string label = ruleLabel(data, solve.ruleLayer, rule.ruleId, &group);
+        Json tiles = Json::array();
+        for (const TileEntry& entry : rule.entries) {
+            const int32_t tile = cellValueTile(entry.value);
+            Json item = {{"tile", tile}};
+            if (const TileDef* def = tileset.findTile(tile)) item["name"] = tileset.tileName(*def);
+            const std::string flips = flipLetters(cellValueFlags(entry.value));
+            if (!flips.empty()) item["flip"] = flips;
+            if (entry.offsetX != 0 || entry.offsetY != 0) item["offset"] = {entry.offsetX, entry.offsetY};
+            if (entry.alpha != 255) item["alpha"] = std::round(entry.alpha / 255.0 * 1000.0) / 1000.0;
+            tiles.push_back(item);
+        }
+        Json item = {{"id", rule.ruleId}, {"name", label}, {"group", group}, {"order", rule.order}, {"tiles", tiles}};
+        const std::string variant = flipLetters(rule.variant);
+        if (!variant.empty()) item["variant"] = variant;
+        if (rule.missingTile) item["missing_tile"] = true;
+        rules.push_back(item);
+        names += (names.empty() ? "" : ", ") + label + " (" + std::to_string(rule.ruleId) + ")";
+    }
+    text += rules.empty() ? " No rule added a tile there." : " Rules that added tiles, the first on top: " + names + ".";
+    Json result = {{"layer", McpRefs::entityJson(sceneProject, entity)}, {"rule_layer", data.layers[(size_t)solve.ruleLayer].name},
+                   {"path", McpValues::assetPathToJson(call->ctx().project(), solve.rules->path)}, {"cell", {cell.x, cell.y}},
+                   {"value", explained.value == TILE_VALUE_EMPTY ? Json(nullptr) : Json(valueLabel(data, explained.value))}, {"rules", rules}};
+    if (ruleId >= 0) {
+        const tilerules::RuleTrace& trace = explained.rule;
+        Json item = {{"id", ruleId}, {"found", trace.found}};
+        if (!trace.found) {
+            text += " Rule " + std::to_string(ruleId) + " is not in the rule layer \"" + data.layers[(size_t)solve.ruleLayer].name + "\".";
+        } else {
+            item["name"] = ruleLabel(data, solve.ruleLayer, ruleId, nullptr);
+            item["matched"] = trace.matched;
+            if (!trace.inactive.empty()) item["inactive"] = trace.inactive;
+            if (trace.matched) {
+                const std::string variant = flipLetters(trace.variant);
+                if (!variant.empty()) item["variant"] = variant;
+                if (trace.maskedBy >= 0) item["masked_by"] = trace.maskedBy;
+                text += " Rule " + std::to_string(ruleId) + " matches" + (trace.maskedBy >= 0 ? ", but rule " + std::to_string(trace.maskedBy) + " finished the cell first." : ".");
+            } else if (!trace.inactive.empty()) {
+                text += " Rule " + std::to_string(ruleId) + " never runs here: " + trace.inactive + ".";
+            } else {
+                item["failure"] = trace.failure;
+                if (trace.failure == "pattern" || trace.failure == "outside") {
+                    item["failed_cell"] = {trace.failedCell.x, trace.failedCell.y};
+                    item["pattern_cell"] = {trace.patternColumn, trace.patternRow};
+                    item["value_read"] = valueLabel(data, trace.valueRead);
+                    item["expected"] = trace.expected;
+                    text += " Rule " + std::to_string(ruleId) + " fails at pattern row " + std::to_string(trace.patternRow) + ", column " + std::to_string(trace.patternColumn) +
+                            ": cell (" + std::to_string(trace.failedCell.x) + ", " + std::to_string(trace.failedCell.y) + ") holds " + valueLabel(data, trace.valueRead) +
+                            ", the token is \"" + trace.expected + "\".";
+                } else {
+                    text += " Rule " + std::to_string(ruleId) + " fails its " + trace.failure + " filter here.";
+                }
+            }
+        }
+        result["rule"] = item;
+    }
+    call->ok(text, result);
+}
+
+// R27, R122: the layer's asset checks plus coverage of each Rule layer it is or that reads it
+void checkLayerTool(const CallPtr& call) {
+    SceneProject* sceneProject = nullptr;
+    Entity entity = NULL_ENTITY;
+    if (!layerArg(call, call->args()["entity"], "entity", sceneProject, entity)) return;
+    Scene* scene = sceneProject->scene;
+    Project* project = call->ctx().project();
+    const TilemapLayerComponent& component = scene->getComponent<TilemapLayerComponent>(entity);
+    if (component.tileRules.empty()) {
+        failProblems(call, "Nothing to check:", {problem("not_rule_layer", "entity", "\"" + scene->getEntityName(entity) + "\" has no Tile Rules",
+                                                         "name a Rule layer or a Values layer, or check a tileset with edit_tileset check: true")});
+        return;
+    }
+    const std::shared_ptr<const TileRulesRuntime> asset = TileRulesPool::get(component.tileRules);
+    if (!asset || !asset->data) {
+        const std::string why = TileRulesPool::lastError(TileRulesPool::pathOf(component.tileRules));
+        failProblems(call, "Nothing to check:", {problem("tile_rules_missing", "entity", "its Tile Rules \"" + component.tileRules.path + "\" did not load" + (why.empty() ? "" : ": " + why),
+                                                         "fix or restore the file, then check again")});
+        return;
+    }
+    TileRulesData data = *asset->data;
+    std::vector<std::shared_ptr<const TilesetRuntime>> tilesets;
+    std::vector<Problem> problems;
+    Json report = validationOf(data, tilesets, problems);
+    Json warnings = report["warnings"];
+    Json problemList = report["problems"];
+    const std::vector<Entity> ruleLayers = tilemapvalues::isRuleLayer(component) ? std::vector<Entity>{entity} : tm::ruleLayersReading(scene, entity);
+    Json layers = Json::array();
+    for (Entity ruleEntity : ruleLayers) {
+        const std::string name = scene->getEntityName(ruleEntity);
+        tm::RuleLayerSolve solve;
+        tm::RuleLayerRefusal why;
+        if (!tm::resolveRuleLayer(scene, ruleEntity, solve, why)) {
+            problemList.push_back(problemJson(problem(why.kind, "layers[" + name + "]", why.message, why.fix)));
+            continue;
+        }
+        const tilerules::SolveContext context = solve.context();
+        const CellRect region = tilerules::solveRegion(solve.valueCells(), context);
+        const tilerules::Coverage coverage = tilerules::coverage(solve.valueCells(), context, region);
+        Json gaps = Json::array();
+        for (const tilerules::CoverageValue& value : coverage.noTileForValue) {
+            Json cells = Json::array();
+            for (const CellCoord& cell : value.cells) cells.push_back({cell.x, cell.y});
+            gaps.push_back({{"value", value.value}, {"name", value.name}, {"count", value.count}, {"cells", cells}});
+            warnings.push_back({{"kind", "no_tile_for_value"}, {"field", "layers[" + name + "]"},
+                                {"message", std::to_string(value.count) + " cell(s) of " + value.name + " get no tile from \"" + name + "\" (rule layer " +
+                                            solve.layerComponent->ruleLayer + ")"},
+                                {"fix", "add a rule (or a template) whose pattern matches them, explain: {entity, cell, rule} shows why one fails; fine for a value that is logic only"}});
+        }
+        if (!coverage.missingTiles.empty()) {
+            warnings.push_back({{"kind", "missing_tile"}, {"field", "layers[" + name + "]"},
+                                {"message", "\"" + name + "\"'s tileset lacks tile(s) its rules name: " + Json(coverage.missingTiles).dump() + " draw nothing"},
+                                {"fix", "give the layer a tileset with those ids, or change the rules' tiles"}});
+        }
+        layers.push_back({{"entity", McpRefs::entityJson(sceneProject, ruleEntity)}, {"rule_layer", solve.layerComponent->ruleLayer}, {"value_cells", coverage.valueCells},
+                          {"no_tile_for_value", gaps}, {"missing_tiles", coverage.missingTiles}});
+    }
+    if (ruleLayers.empty()) {
+        warnings.push_back({{"kind", "no_rule_layer"}, {"field", "entity"}, {"message", "no Rule layer reads \"" + scene->getEntityName(entity) + "\": its values draw nothing"},
+                            {"fix", "add a Rule layer whose Value Source is it (a tilemap made from the .tilerules has one per rule layer)"}});
+    }
+    const std::string verdict = !problemList.empty() ? "FAIL" : !warnings.empty() ? "WARN" : "PASS";
+    report["verdict"] = verdict;
+    report["problems"] = problemList;
+    report["warnings"] = warnings;
+    report["path"] = McpValues::assetPathToJson(project, asset->path);
+    report["entity"] = McpRefs::entityJson(sceneProject, entity);
+    report["layers"] = layers;
+    call->ok(verdict + ": " + std::to_string(problemList.size()) + " problem(s), " + std::to_string(warnings.size()) + " warning(s) for \"" + scene->getEntityName(entity) +
+                 "\" and " + std::to_string(layers.size()) + " Rule layer(s).",
+             report);
+}
+
 void editTileRulesTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
     const bool check = boolIn(args, "check");
     const bool output = boolIn(args, "output");
+    // R27, R28, R122: on a scene's layer
+    if (argIn(args, "explain")) {
+        explainTool(call);
+        return;
+    }
+    if (check && argIn(args, "entity")) {
+        checkLayerTool(call);
+        return;
+    }
     const std::string given = textIn(args, "path");
     if (given.empty() || FileUtils::pathFromUtf8(given).extension().generic_string() != ".tilerules") {
         failProblems(call, "Which Tile Rules?", {problem("invalid_value", "path", "path is a project-relative .tilerules path", "e.g. assets/Tilesets/cave.tilerules")});
@@ -919,26 +1170,11 @@ void editTileRulesTool(const CallPtr& call) {
         return;
     }
 
-    // tiles written by name are stored by id (§6.2), then R32's checks against each layer's tileset
-    std::vector<std::shared_ptr<const TilesetRuntime>> tilesets(e.data.layers.size());
-    std::vector<const TilesetData*> sheets(e.data.layers.size(), nullptr);
-    std::vector<TilesetProblem> found;
-    for (size_t l = 0; l < e.data.layers.size(); l++) {
-        tilesets[l] = tilesetOf(e.data.layers[l]);
-        if (!tilesets[l] || !tilesets[l]->data) {
-            tilesets[l] = nullptr;
-            continue;
-        }
-        sheets[l] = tilesets[l]->data.get();
-        std::vector<TilesetProblem> unresolved;
-        tilerules::resolveTileNames(e.data, (int)l, *sheets[l], unresolved);
-    }
-    tilerules::validate(e.data, found, &sheets);
+    std::vector<std::shared_ptr<const TilesetRuntime>> tilesets;
     std::vector<Problem> problems;
-    for (const TilesetProblem& p : found) problems.push_back(problemOf(p));
-    const Json warnings = assetWarnings(e.data, tilesets);
-    const std::string verdict = !problems.empty() ? "FAIL" : !warnings.empty() ? "WARN" : "PASS";
-    const Json validation = {{"verdict", verdict}, {"problems", problemsJson(problems)}, {"warnings", warnings}};
+    const Json validation = validationOf(e.data, tilesets, problems);
+    const Json& warnings = validation["warnings"];
+    const std::string verdict = validation["verdict"].get<std::string>();
     if (check) {
         Json report = validation;
         report["path"] = w4::projectRelative(project, absolute);
@@ -1010,10 +1246,11 @@ void registerTileRulesTools(McpRegistry& registry) {
     tool.name = "edit_tile_rules";
     tool.title = "Edit Tile Rules";
     tool.description =
-        "Creates or edits a .tilerules: values, layers, groups, rules (pattern token rows + tiles, by id), template "
-        "(blob_47, blob_47_godot, sides_16, block_3x3), from_terrain_set, remap (copy with a value map and tile shift). "
-        "A preview (result, validation, sample image) until output: true writes one undo step. check: validity only. "
-        "Deleting used items needs force. Shapes: jasper://docs/tilemaps.";
+        "Creates or edits a .tilerules: values, layers, groups, rules, template "
+        "(blob_47, blob_47_godot, sides_16, block_3x3), from_terrain_set, remap. "
+        "A preview (result, validation, sample image) until output: true writes one undo step. check: validity, "
+        "with entity (a Rule or Values layer) its coverage; explain {entity, cell, rule}: why a cell got its tiles. "
+        "Used items need force. jasper://docs/tilemaps.";
     tool.inputSchema = object({
         {"path", string("Project-relative .tilerules.")},
         {"name", string("")},
@@ -1026,8 +1263,11 @@ void registerTileRulesTools(McpRegistry& registry) {
         {"remap", anyObject("")},
         {"check", boolean("")},
         {"force", boolean("")},
-        {"output", boolean("")}
-    }, {"path"});
+        {"output", boolean("")},
+        {"scene", sceneRef()},
+        {"entity", entityRef()},
+        {"explain", anyObject("")}
+    });
     tool.annotations.idempotent = false;
     tool.writesFiles = [](const Json& args) { return tilerulestools::boolIn(args, "output"); };
     tool.allowedWhilePlaying = true;   // previews and checks; the handler refuses writes (play_mode)

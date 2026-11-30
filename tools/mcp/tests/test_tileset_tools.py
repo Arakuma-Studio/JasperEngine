@@ -7,7 +7,10 @@ edit_tile_rules (docs/specs/S104-level-design.md R122, R124, R129, R130, AC23; e
 TileRulesTools.cpp): hidden until the group is enabled; a preview writes nothing and adds no undo
 step, and its image has the same bytes on every run; output writes one undo step; template (and its
 regeneration), rules by id, from_terrain_set, remap; check answers PASS/WARN/FAIL; deleting a used
-value needs force (in_use with counts); every error kind names its fix.
+value needs force (in_use with counts); every error kind names its fix. On a scene's layer (R27, R28,
+the explain and layer check parts of AC23): explain names the rules that drew a cell, top first, and
+the first pattern cell a rule fails with the value it read; check with entity adds the Rule layers'
+coverage (no_tile_for_value: WARN, PASS once a rule covers it) and refuses what is no rule layer.
 """
 
 from __future__ import annotations
@@ -374,3 +377,91 @@ async def test_tile_rules_error_kinds(ed: Editor):
     await rules_fails(ed, {"path": RULES, "template": {"name": "block_3x3", "origin": [11, 10], "value": "Solid", "group": "Edge"}}, "missing_tile")
     await rules_fails(ed, {"path": RULES, "rules": [{"group": "Ground", "pattern": ["Solid"], "tiles": [9999]}]}, "missing_tile")
     await rules_fails(ed, {"path": "assets/art/cave.tileset"}, "invalid_value")
+
+
+# ---------------------------------------------------------------- on a scene's layer: explain and check
+
+EXPLAIN_RULES = "assets/art/explain.tilerules"
+
+
+async def explain_scene(ed: Editor, name: str) -> dict:
+    """A 3 x 3 Solid block and a Water cell on a tilemap made from a block_3x3 asset (no Water rule)"""
+    await ed.call("tool_groups", enable=["tilemaps"])
+    await ed.call("edit_tile_rules", path=EXPLAIN_RULES, output=True,
+                  values=[{"name": "Solid", "collision": "solid"}, {"name": "Water", "collision": "sensor"}],
+                  layers=[{"name": "Walls", "tileset": RULES_TILESET}],
+                  template={"name": "block_3x3", "origin": [7, 4], "value": "Solid", "group": "Ground"})
+    sid = (await ed.call("create_scene", name=name, type="2d"))["scene"]["id"]
+    made = await ed.call("edit_tilemap", scene=sid, create={"name": "Cave"}, tileset=EXPLAIN_RULES,
+                         ops=[{"op": "values", "at": [0, 0], "legend": {"S": "Solid", "W": "Water"}, "grid": ["SSS", "SSS", "SSS", "...", "W.."]}])
+    return {"scene": sid, "values": made["layer"]["id"], "walls": made["rule_layers"][0]["id"]}
+
+
+async def layer_fails(ed: Editor, args: dict, kind: str) -> dict:
+    result = await ed.call_raw("edit_tile_rules", args, timeout=120)
+    ed.check(result.is_error, f"edit_tile_rules {args} should fail with {kind}: {result.text[:400]}")
+    errors = (result.structured or {}).get("errors") or []
+    ed.check(errors and errors[0]["kind"] == kind, f"kind {kind}: {result.text[:400]}")
+    ed.check(all(e.get("fix") for e in errors), f"every error names its fix: {errors}")
+    return errors[0]
+
+
+async def test_tile_rules_explain_on_a_layer(ed: Editor):
+    s = await explain_scene(ed, "Explain")
+    sid, walls = s["scene"], s["walls"]
+    # the block's centre: the template's last rule, "full", drew the centre tile
+    got = await ed.call("edit_tile_rules", scene=sid, explain={"entity": walls, "cell": [1, 3]})
+    ed.check_eq(got["value"], "Solid", "the cell's value")
+    ed.check_eq([(r["name"], r["tiles"][0]["tile"]) for r in got["rules"]], [("full", sheet_id(8, 5))], f"the rules that drew it: {got['rules']}")
+    ed.check_eq(got["rule_layer"], "Walls", "its rule layer")
+    # the top-left corner: corner_nw
+    corner = await ed.call("edit_tile_rules", scene=sid, explain={"entity": walls, "cell": [0, 4]})
+    ed.check_eq([r["name"] for r in corner["rules"]], ["corner_nw"], f"the corner: {corner['rules']}")
+    # corner_ne at the centre fails at its first pattern cell, the north one, which holds Solid
+    doc = json.loads((ed.project / EXPLAIN_RULES).read_text())
+    corner_ne = next(r["id"] for r in group_of(doc, "Walls", "Ground")["rules"] if r.get("piece") == "corner_ne")
+    traced = await ed.call("edit_tile_rules", scene=sid, explain={"entity": walls, "cell": [1, 3], "rule": corner_ne})
+    rule = traced["rule"]
+    ed.check(rule["found"] and not rule["matched"], f"corner_ne does not match the centre: {rule}")
+    ed.check_eq((rule["failure"], rule["failed_cell"], rule["value_read"], rule["expected"]), ("pattern", [1, 4], "Solid", "!Solid"),
+                f"the first failing pattern cell and what it read: {rule}")
+    # an empty cell: nothing drawn
+    empty = await ed.call("edit_tile_rules", scene=sid, explain={"entity": walls, "cell": [5, 5]})
+    ed.check_eq((empty["value"], empty["rules"]), (None, []), "an empty cell")
+    # a Values layer is no Rule layer: the fix names one that reads it
+    error = await layer_fails(ed, {"scene": sid, "explain": {"entity": s["values"], "cell": [0, 0]}}, "values_layer")
+    ed.check("Walls" in error["fix"], f"the fix names its Rule layer: {error}")
+    await layer_fails(ed, {"scene": sid, "explain": {"entity": walls}}, "invalid_value")
+    # R124: a rule layer the asset lacks
+    await ed.call("set_properties", scene=sid, entity=walls, values={"tilemaplayer": {"ruleLayer": "Roof"}})
+    error = await layer_fails(ed, {"scene": sid, "explain": {"entity": walls, "cell": [0, 0]}}, "unknown_rule_layer")
+    ed.check("Walls" in error["fix"], f"the fix lists the rule layers: {error}")
+    await ed.call("undo", scene=sid)
+
+
+async def test_tile_rules_check_a_layer_coverage(ed: Editor):
+    s = await explain_scene(ed, "Coverage")
+    sid, walls = s["scene"], s["walls"]
+    checked = await ed.call("edit_tile_rules", scene=sid, check=True, entity=walls)
+    ed.check_eq(checked["verdict"], "WARN", f"a Water cell gets no tile: {checked}")
+    gap = next(w for w in checked["warnings"] if w["kind"] == "no_tile_for_value")
+    ed.check("Water" in gap["message"] and gap["fix"], f"typed, naming the value: {gap}")
+    layer = checked["layers"][0]
+    ed.check_eq([(v["name"], v["count"], v["cells"]) for v in layer["no_tile_for_value"]], [("Water", 1, [[0, 0]])], f"the cells: {layer}")
+    ed.check_eq(layer["value_cells"], 10, "every value cell counted")
+    # the Values layer checks every Rule layer reading it
+    ed.check_eq((await ed.call("edit_tile_rules", scene=sid, check=True, entity=s["values"]))["verdict"], "WARN", "the same through the Values layer")
+    # a rule for Water: PASS
+    await ed.call("edit_tile_rules", path=EXPLAIN_RULES, output=True, rules=[{"layer": "Walls", "group": "Ground", "pattern": ["Water"], "tiles": [sheet_id(0, 0)]}])
+    passed = await ed.call("edit_tile_rules", scene=sid, check=True, entity=walls)
+    ed.check_eq(passed["verdict"], "PASS", f"every value cell drawn: {passed}")
+    # a layer without Tile Rules is refused with the fix
+    tiles = await ed.call("edit_tilemap", scene=sid, create={"name": "Plain"}, tileset=RULES_TILESET, ops=[{"op": "set", "cells": [[0, 0, 0]]}])
+    error = await layer_fails(ed, {"scene": sid, "check": True, "entity": tiles["tilemap"]["id"]}, "not_rule_layer")
+    ed.check("edit_tileset" in error["fix"], f"the fix: {error}")
+    # FAIL: the layer's tileset lacks the rules' tiles (a Rule layer that cannot draw is a problem)
+    await ed.call("set_properties", scene=sid, entity=walls, values={"tilemaplayer": {"tileset": ""}})
+    failed = await ed.call("edit_tile_rules", scene=sid, check=True, entity=walls)
+    ed.check_eq(failed["verdict"], "FAIL", f"a Rule layer with no tileset: {failed}")
+    ed.check(any(p["kind"] == "tileset_missing" for p in failed["problems"]), f"typed: {failed['problems']}")
+    await ed.call("undo", scene=sid)

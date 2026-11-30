@@ -80,6 +80,11 @@ namespace jasperengine::editor::tilemap {
 
         using BrushWrite = std::pair<CellCoord, uint32_t>;
 
+        // R40: a painted or erased cell's baked entries go with the stroke
+        void brushDropBaked(const BrushTarget& target, CellCoord cell, BrushEdit& edit) {
+            if (target.baked && !target.baked->at(cell).empty()) edit.baked.replaceAt(*target.baked, cell, {});
+        }
+
         // R26's rules for a set of manual tiles: terrain cells lose their terrain first (so the
         // neighbours see the finished state), then the tiles land, so a stamp over terrain ends
         // with the stamped tiles whatever the solver wrote
@@ -101,6 +106,7 @@ namespace jasperengine::editor::tilemap {
                 uint32_t value = write.second;
                 if (options.keepTerrain && brushCellHasTerrain(target, write.first)) value |= TILE_LOCK;
                 edit.patch.setValue(target.cells, write.first, value);
+                brushDropBaked(target, write.first, edit);
             }
             return true;
         }
@@ -177,10 +183,42 @@ namespace jasperengine::editor::tilemap {
         }
 
         bool brushErase(const BrushTarget& target, std::span<const CellCoord> cells, BrushEdit& edit) {
-            for (const CellCoord& cell : cells) edit.patch.setValue(target.cells, cell, 0);
+            for (const CellCoord& cell : cells) {
+                edit.patch.setValue(target.cells, cell, 0);
+                brushDropBaked(target, cell, edit);
+            }
             return true;
         }
 
+    }
+
+    void TileEntriesPatch::replaceAt(TileEntries& store, CellCoord cell, std::span<const TileEntry> replacement) {
+        std::vector<TileEntry> old = store.replaceAt(cell, replacement);
+        auto found = entries.find(cell);
+        if (found == entries.end()) {
+            found = entries.emplace(cell, Entry{std::move(old), {}}).first;
+            order.push_back(cell);
+        }
+        const std::span<const TileEntry> now = store.at(cell);
+        found->second.newEntries.assign(now.begin(), now.end());
+    }
+
+    std::vector<TileEntriesChange> TileEntriesPatch::changes() const {
+        std::vector<TileEntriesChange> out;
+        for (const CellCoord& cell : order) {
+            const Entry& entry = entries.at(cell);
+            if (entry.oldEntries != entry.newEntries) out.push_back(TileEntriesChange{cell, entry.oldEntries, entry.newEntries});
+        }
+        return out;
+    }
+
+    void TileEntriesPatch::revert(TileEntries& store) const {
+        for (auto it = order.rbegin(); it != order.rend(); ++it) store.replaceAt(*it, entries.at(*it).oldEntries);
+    }
+
+    void TileEntriesPatch::clear() {
+        entries.clear();
+        order.clear();
     }
 
     BrushStamp BrushStamp::single(int32_t tile, uint32_t flags) {

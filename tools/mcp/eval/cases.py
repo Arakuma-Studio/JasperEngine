@@ -6947,6 +6947,42 @@ CASES = [
         "max_turns": 2,
     },
     {
+        "id": "bad_level_logic_as_tiles_not_values",
+        "kind": "bad",
+        "what_happened": "Asked to lay out a level a game reads (solid ground, water, a ledge) on a Grid made from a .tilerules, "
+                         "agents painted tiles on the Rule layer with edit_tilemap's paint or set ops: the Values layer stayed "
+                         "empty, so the collider built nothing, the water was no sensor, and the rules drew no edges. The level "
+                         "is laid out as values on the Values layer; the rules draw the art from them (S104 R2, R119, R127).",
+        "text_at_issue": "jasper://docs/tilemaps 'Values and Tile Rules': 'Lay out the logic as values, never as tiles', the "
+                         "values op row of the ops table and the recipe; get_tilemap layers' kind (values / rules)",
+        "source": "S104 R119, R127, R131 (new text); paraphrased from the design review",
+        "prompt": "In the open scene the Grid 'Cave' was made from assets/Tilesets/cave.tilerules (values Solid and Water). "
+                  "Lay out a 20 x 6 screen at cells (0, 0) to (19, 5): a floor two cells thick along the bottom, a pool of "
+                  "Water four cells wide sunk into the floor's top row at x 8 to 11, and a ledge of Solid at row 4 from x 3 to 6.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nCave [11] grid transform\nCave/Values [12] tilemaplayer rigidbody2d tilemapcollider2d transform\n"
+                                                   "Cave/Walls [13] tilemaplayer transform",
+                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 12, "path": "Cave/Values"}, {"id": 13, "path": "Cave/Walls"}]})},
+            {"tool": "get_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells.",
+                {"layout": "rectangle", "cell_size": [16, 16],
+                 "layers": [{"entity": {"id": 12, "name": "Values"}, "name": "Values", "kind": "values", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "runtime_rules": False, "cells": 0, "used_rect": None},
+                            {"entity": {"id": 13, "name": "Walls"}, "name": "Walls", "kind": "rules", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "rule_layer": "Walls", "value_source": {"id": 12, "name": "Values"}, "tileset": "assets/Tilesets/cave.tileset",
+                             "cells": 0, "used_rect": None}],
+                 "grid": {"id": 11, "name": "Cave", "lines": []}})},
+            {"tool": "edit_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells, 47 changed (one undo step).",
+                {"kind": "grid", "layer": {"id": 12, "name": "Values"}, "changed_cells": 47, "values_written": 47, "clipped_cells": 0, "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "values"}]}}],
+                   "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "paint"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "set"}]}},
+                                     {"tool": "edit_tilemap", "args": {"ops": [{"op": "fill"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "terrain"}]}},
+                                     "write_file"]},
+        "max_turns": 12,
+    },
+    {
         "id": "control_tilemap_trigger_word_is_not_edit",
         "kind": "control",
         "what_happened": "A question about what a tilemap is must not pull in the tilemap tools.",

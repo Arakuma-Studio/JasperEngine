@@ -27,6 +27,8 @@ or an existing one) keeps the old behaviour: run `{"op": "convert"}` first to ma
 
 `tileset` is a `.tileset` path, or a slice object (`columns`/`rows` or `tile_size`, `offset`, `padding`, `count`,
 `names`, `prefix`), which writes `<texture>.tileset` beside `texture` (re-slicing keeps the tile ids) and assigns it.
+With `create`, `tileset` may also be a `.tilerules` path: the Grid gets a **Values layer**, one **Rule layer** per rule
+layer of the asset and, when a value collides, a Tilemap Collider 2D ([Values and Tile Rules](#values-and-tile-rules)).
 
 `preview: true` runs everything and returns the result and an image, writing nothing. Every result has `grid` (the
 Grid's id and name, plus the ASCII view of the touched region: `lines`, `legend`, `columns`, `rows`), `tilemap` and
@@ -55,11 +57,14 @@ with no terrain yet.
 | `add_layer` | `name`, `tileset`, `dual_grid` | adds a layer (next Order in Layer); later ops reach it with `layer` |
 | `convert` | none, first and alone on a Free Tilemap | Grid + layer on the same GameObject; `preview` only checks it |
 | `place` | `grid` + `legend` (char -> prefab path or `{prefab, name, values}`) and `at`, or `prefab`, `name`, `values`, `at`; `layer` | prefab instances on an Object Layer at cells ([Objects](#objects-the-place-op)) |
+| `values` | `grid` + `legend` (char -> value name, number or null) and `at`, `blank: skip\|erase`; or `value` + `cells` or `from`/`to`; `erase` | a Values layer's values ([Values and Tile Rules](#values-and-tile-rules)) |
 
 Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unknown_tile`, `unknown_terrain`,
 `unknown_layer`, `layout_mismatch`, `not_grid_aligned` (convert), `tileset_missing`, `locked_linked`,
 `region_too_large` (over 1,000,000 cells), `parse` (import), `invalid_peering` and `unknown_property` (tilesets);
-`place` adds `not_object_layer`, `unknown_prefab`, `unknown_property`, `unresolved_reference` and `limit_reached`.
+`place` adds `not_object_layer`, `unknown_prefab`, `unknown_property`, `unresolved_reference` and `limit_reached`;
+values add `values_layer` (a tile or terrain op on a Values layer, or `values` on another layer: the fix names the
+other op), `unknown_value`, `unknown_rule_layer` and `tile_rules_missing`.
 
 ## get_tilemap
 
@@ -68,12 +73,53 @@ Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unk
 entity, tileset, sorting, cells, used rect) and, for the chosen `layer` and `region` (`[x0, y0, x1, y1]`, default the
 used rect), `grid` (ASCII as in edit_tilemap; `max_cells` caps the lines, `lines_omitted` says so). Options:
 
-- `include_terrain`: `terrain` (a second ASCII grid of terrain names, `.` is none).
-- `include_tiles`: `cells` as `[x, y, tile, flags]`, up to `limit`, and the Grid's `objects` (`entity`, `name`,
-  `prefab`, `layer`, `cell`, `values`: the script properties that differ from the prefab). A Grid with Object Layers
-  and no Tilemap Layer answers with its objects alone.
+- `include_terrain`: `terrain` (a second ASCII grid of terrain names, `.` is none); on a Values layer, its values
+  with a legend of value names.
+- `include_tiles`: `cells` as `[x, y, tile, flags]`, up to `limit`, the Grid's `objects` (`entity`, `name`,
+  `prefab`, `layer`, `cell`, `values`: the script properties that differ from the prefab), the tileset's whole tile
+  list `rects` (only here), and on a Rule layer (or an imported layer with baked tiles) every `entries` item
+  (`cell`, `tile`, `name`, `flags`, `order`: 0 on top, `offset` in pixels, `alpha`). A Grid with Object Layers and no
+  Tilemap Layer answers with its objects alone.
 - `missing_tiles`: `missing_tiles` as `[x, y, tile]`, cells whose id the tileset lacks, `missing_count`.
 - `image` with `scale` 1-8: a PNG composite of the region with no GPU (the same arguments give the same bytes).
+
+Each `layers` item has a `kind`: `tiles`, `values` (with `tile_rules`) or `rules` (with `tile_rules`, `rule_layer`,
+`value_source`). A Rule layer reads as it draws: its `grid` shows the top tile per cell (a painted override, else
+the first rule's), by default over every cell its rules reach, with `generated_tiles`; `image` draws the generated
+tiles with their offsets and alpha. A Values layer draws nothing: read it with `include_terrain`.
+
+## Values and Tile Rules
+
+A level's logic is a grid of **values** (Solid, Water, Ladder: the `.tilerules` value table) on a **Values layer**;
+its art is what the asset's rules draw from them on each **Rule layer**, and its Tilemap Collider 2D (source Values)
+follows the colliding values. Lay out the logic as values, never as tiles: an edge or a corner is a rule's job.
+
+```json
+{"tool": "edit_tilemap", "create": {"name": "Cave 1"}, "tileset": "assets/Tilesets/cave.tilerules", "ops": [
+  {"op": "values", "at": [0, 0], "legend": {"#": "Solid", "=": "Platform"},
+   "grid": ["....................", "......====..........", "####............####", "####################"]}]}
+```
+
+- The value grid reads as paint's: the top line is the highest row, the bottom line sits at row `at[1]`, `.` and
+  space leave a cell alone (`blank: "erase"` empties them); a legend entry is a value name, a number or `null` (0,
+  empty). `value` with `cells` or `from`/`to` writes one value; `erase: true` writes 0.
+- The call's result has `values_written`, `clipped_cells` (under a Level only its cells hold values), `rule_layers`
+  and `collider` on a create, and a `next` hint when a Rule layer draws nothing on cells you wrote.
+- `get_tilemap` on the Values layer with `include_terrain` gives the value grid back; on a Rule layer it shows the
+  art (`include_tiles` for each entry, `image` for a picture).
+- `edit_tile_rules {"explain": {"entity": <Rule layer>, "cell": [x, y]}}` lists the rules that drew the cell, top
+  first; with `"rule": <id>` it says whether that rule matches there and, if not, the first filter or pattern cell
+  that failed and the value it read.
+- `edit_tile_rules {"check": true, "entity": <Rule or Values layer>}` adds each Rule layer's coverage to the asset's
+  checks: `no_tile_for_value` (cells holding a value no rule draws, with their cells) and `missing_tile` are WARN.
+
+Recipe: lay out the logic, let rules draw it, place objects, check it.
+
+1. `edit_tilemap` with `create` and a `.tilerules` `tileset`, its `values` op laying out the level (one call).
+2. Read the art: `get_tilemap` on the Rule layer (`image: true`), or `edit_tile_rules check` with the layer. Fix a gap
+   by a rule or a template in the asset (`edit_tile_rules`), never by painting tiles.
+3. `place` the objects in a second `edit_tilemap` call ([Objects](#objects-the-place-op)).
+4. `check_level` (group `tilemaps`) on the Grid or its Level before calling the level done.
 
 ## Objects: the place op
 
@@ -159,6 +205,9 @@ surface of a `two_surface` set). A dual-grid layer's tile (x, y) sits between lo
 A **Tile Rules** asset (`.tilerules`) holds a **value table** (what a cell *is*: Solid, Water, Ladder) and **rule layers**
 that turn a grid of values into tiles. Levels are laid out as values; the rules draw the art, so an edge, corner or
 decoration tile is never placed by hand: write or generate a rule for it.
+
+On a scene's layer, `explain` and `check` with `entity` ([Values and Tile Rules](#values-and-tile-rules)) read
+the layer's own asset; `path` is not needed.
 
 Preview first: a call returns the asset's summary, the touched groups' rules as the file holds them (with their `id`s),
 `validation` and an image of a built-in sample solved by the edited rule layer, and writes nothing. Pass `output: true`

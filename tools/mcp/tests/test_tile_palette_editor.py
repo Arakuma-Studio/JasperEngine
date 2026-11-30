@@ -1544,3 +1544,355 @@ async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Ed
     ed.check("objectlayer" in got["components"], f"it is an Object Layer: {list(got['components'])}")
     ed.check(bool(await ui(ed).find(f"##layerRow.{made['name']}", PALETTE)), "its row in the layers list")
     ed.check(bool(await ui(ed).find("##objectFilter", PALETTE)), "made active: the Objects tab shows")
+
+
+# ---- S104 values (docs/specs/S104-level-design.md O1, R94, R96, R98 to R100, R104, R111, R134; the
+# values parts of AC24): O1's fixed flow from an empty scene (a sheet dragged into the Scene view, the
+# template chosen in Create Tilemap, two paint strokes: 6 inputs, no MCP edit) ending with a collider
+# under the painted cells and art drawn by the rules on them; the value tools by real input, the Values
+# tab, the overlay and its toggle, the status pill, Alt+click to the Values layer, the Layer
+# Inspector's rows and the Tile Rules refusal on a layer with terrain
+
+V: dict = {}
+V_SHEET = "ground@16x16.png"
+
+
+async def vshot(ed: Editor, name: str) -> None:
+    """A screenshot of the editor into $JASPER_MCP_EVIDENCE_DIR (forwarded into the build image), else
+    $JE_EVIDENCE_DIR, else the scratch directory"""
+    root = os.environ.get("JASPER_MCP_EVIDENCE_DIR") or os.environ.get("JE_EVIDENCE_DIR") or str(ed.scratch.root)
+    folder = Path(root) / "s104-values"
+    folder.mkdir(parents=True, exist_ok=True)
+    await ed.screenshot("editor", folder / f"{name}.png", focus=False, max_width=0)
+
+
+def write_block_sheet(ed: Editor) -> None:
+    """A 3 x 3 block of opaque 16 px tiles (corners, edges and centre for block_3x3), each its own colour"""
+    data = bytearray()
+    for y in range(48):
+        for x in range(48):
+            index = (y // 16) * 3 + x // 16
+            data.extend([(60 + index * 20) & 255, (180 - index * 15) & 255, (20 + index * 25) & 255, 255])
+    path = ed.project / "assets" / "art" / V_SHEET
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(pngdiff.encode(48, 48, bytes(data)))
+
+
+async def vcell(ed: Editor, col: float, row: float) -> tuple[int, int]:
+    """The window pixel of a cell's centre in the O1 scene (16 screen pixels a cell)"""
+    rect, cell = V["rect"], V["cell"]
+    x = rect["width"] / 2 + ((col + 0.5) * cell - V["center"][0]) / V["zoom"]
+    y = rect["height"] / 2 - ((row + 0.5) * cell - V["center"][1]) / V["zoom"]
+    return ui(ed).at(rect, (x, y))
+
+
+async def v_undo_names(ed: Editor) -> list[str]:
+    got = await ed.call("get_undo_history", scene=V["scene"], scope="scene", limit=200)
+    return [entry["name"] for entry in reversed(got["entries"])]
+
+
+async def value_cells(ed: Editor) -> dict:
+    """(x, y) -> the value name of each cell of the Values layer that holds one"""
+    got = await ed.call("get_tilemap", scene=V["scene"], entity=V["values"], include_terrain=True, region=[-4, -4, 15, 12])
+    grid = got["terrain"]
+    out = {}
+    for i, line in enumerate(grid["lines"]):
+        for j, ch in enumerate(line):
+            if ch != ".":
+                out[(-4 + j, 12 - i)] = grid["legend"][ch]
+    return out
+
+
+async def generated_cells(ed: Editor) -> dict:
+    """(x, y) -> the tiles the Rule layer's rules draw there, top first"""
+    got = await ed.call("get_tilemap", scene=V["scene"], entity=V["walls"], include_tiles=True, region=[-4, -4, 15, 12], limit=4000)
+    out: dict = {}
+    for entry in sorted(got.get("entries", []), key=lambda e: e["order"]):
+        out.setdefault(tuple(entry["cell"]), []).append(entry["tile"])
+    return out
+
+
+def probed(ed: Editor, prefix: str) -> str | None:
+    """The rest of the name of the UI probe rect whose name starts with `prefix` (the last frame's)"""
+    for name in ed.ui_items():
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return None
+
+
+async def dialog_titled(ed: Editor, title: str) -> dict | None:
+    for _ in range(80):
+        dialog = (await ed.call("editor_status")).get("dialog")
+        if dialog and title in dialog.get("title", ""):
+            return dialog
+        await ui_input.frames(ed, 2)
+    return None
+
+
+async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
+    """O1, R94: from an empty scene and one tile sheet, 6 inputs on 3 surfaces (the Project window, Create
+    Tilemap, the Scene view) make a level whose painted cells collide and are drawn by Tile Rules"""
+    write_block_sheet(ed)
+    await ed.call("sync_files", full=False)
+    sid = (await ed.call("create_scene", name="O1", type="2d", path="scenes/O1"))["scene"]["id"]
+    V["scene"] = sid
+    await ed.call("select_scene", scene=sid)
+    await close_window(ed, PALETTE)
+    inputs, surfaces = 0, set()
+
+    # 1: the sheet dragged from the Project window into the Scene view
+    start = await project_entry(ed, V_SHEET)
+    view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    await ui(ed).drag(start, ui(ed).at(view, (view["width"] / 2, view["height"] / 2)))
+    inputs += 1
+    surfaces |= {"project", "scene"}
+    dialog = await dialog_titled(ed, "Create Tilemap")
+    ed.check(dialog is not None, "the drop opened Create Tilemap")
+    fields = {f["name"]: f.get("value") for f in dialog.get("fields", [])}
+    ed.check_eq((fields.get("tile_width"), fields.get("tile_height")), (16, 16), f"the tile size from the name: {dialog}")
+    ed.check_in("template", fields, f"R94: the dialog offers the Tile Rules template: {dialog}")
+    # 2, 3: the template list opened, block_3x3 chosen
+    await ui(ed).click_item("Tile Rules", "CreateTilemap")
+    inputs += 1
+    await ui(ed).click_item("block_3x3", "##Combo")
+    inputs += 1
+    surfaces.add("create_tilemap")
+    await ui_input.frames(ed, 4)
+    await vshot(ed, "values-create-tilemap-template")
+    # 4: Create
+    await ui(ed).click_item("Create", "CreateTilemap")
+    inputs += 1
+    grids = []
+    for _ in range(40):
+        grids = (await ed.call("find_entities", scene=sid, name="Grid")).get("entities", [])
+        if grids:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check(len(grids) == 1, f"a Grid was made: {grids}")
+    V["grid"] = grids[0]["id"]
+    read = await ed.call("get_tilemap", scene=sid, entity=V["grid"])
+    kinds = {layer["name"]: layer for layer in read["layers"]}
+    ed.check_eq(sorted((name, layer["kind"]) for name, layer in kinds.items()), [("Main", "rules"), ("Values", "values")],
+                f"a Values layer and a Rule layer per rule layer: {read['layers']}")
+    V["values"], V["walls"] = kinds["Values"]["entity"]["id"], kinds["Main"]["entity"]["id"]
+    ed.check_eq(kinds["Main"]["value_source"]["id"], V["values"], "the Rule layer reads the Values layer")
+    rules_file = ed.project / "assets" / "art" / "ground@16x16.tilerules"
+    ed.check(rules_file.exists(), "the template's .tilerules was written beside the tileset")
+    rules = json.loads(rules_file.read_text())
+    ed.check_eq([(v["name"], v.get("collision")) for v in rules["values"]], [("Solid", "solid")], "one value Solid, which collides")
+    ed.check_eq(rules["layers"][0]["groups"][0]["template"]["name"], "block_3x3", "the chosen template made the rules")
+    collider = (await ed.call("get_entity", scene=sid, entity=V["values"], components=["tilemapcollider2d"]))["components"].get("tilemapcollider2d")
+    ed.check(collider is not None and collider.get("source") == "values", f"a Tilemap Collider 2D with source Values: {collider}")
+    ed.check_eq((await v_undo_names(ed))[-1:], ["Create Tilemap"], "one undo step")
+    rows = [i for i in (await ed.call("find_ui_item", label="##layerRow.Values", window=PALETTE)).get("items", []) if i.get("visible", True)]
+    ed.check(bool(rows), "the Tile Palette opened on the Values layer")
+    badge = [i for i in (await ed.call("find_ui_item", label=f"##ExitSceneTool{sid}")).get("items", []) if i.get("visible", True)]
+    ed.check(bool(badge), "Paint is armed in the Scene view")
+
+    # the view frames the cells about the origin, 16 screen pixels a cell (no edit)
+    grid = (await ed.call("get_entity", scene=sid, entity=V["grid"], components=["grid"]))["components"]["grid"]
+    V["cell"] = float(grid["cellSize"][0])
+    V["zoom"] = V["cell"] / 16.0
+    V["center"] = (5 * V["cell"], 3 * V["cell"])
+    await ed.call("set_scene_camera", scene=sid, center=list(V["center"]), zoom=V["zoom"])
+    await ui_input.frames(ed, 4)
+    V["rect"] = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    # 5, 6: two strokes, a floor and a wall
+    await ui(ed).drag(await vcell(ed, 0, 0), await vcell(ed, 7, 0), steps=10)
+    inputs += 1
+    await ui(ed).drag(await vcell(ed, 0, 1), await vcell(ed, 0, 4), steps=8)
+    inputs += 1
+    await ui_input.frames(ed, 6)
+    ed.check_eq(inputs, 6, "O1: six inputs")
+    ed.check(len(surfaces) <= 3, f"O1: at most three surfaces: {surfaces}")
+
+    painted = {(x, 0) for x in range(8)} | {(0, y) for y in range(1, 5)}
+    values = await value_cells(ed)
+    ed.check_eq(set(values), painted, f"the strokes painted Solid on their cells: {sorted(values)}")
+    ed.check(all(name == "Solid" for name in values.values()), f"Solid: {values}")
+    ed.check_eq((await v_undo_names(ed))[-2:], ["Paint Values", "Paint Values"], "one undo step a stroke")
+    art = await generated_cells(ed)
+    ed.check(all(art.get(cell) for cell in painted), f"the rules drew every painted cell: {sorted(art)}")
+    ed.check(all(cell in painted for cell in art), f"and only them: {sorted(art)}")
+    await vshot(ed, "values-o1-painted")
+
+    # the collider under the painted cells: a ray down onto the floor stops at its top, in Play
+    await ed.call("save_scene", scene=sid)
+    await ed.call("tool_groups", enable=["physics"])
+    await ed.call("play", action="start", scene=sid)
+    try:
+        await ed.call("wait", frames=3)
+        cell = V["cell"]
+        hit = await ed.call("query_physics", scene=sid, dimension="2d", shape="ray", origin=[4.5 * cell, 4 * cell], direction=[0, -1], max_distance=10 * cell)
+        hits = hit.get("hits", [])
+        ed.check(hits and hits[0]["name"].endswith("Values"), f"the floor collides: {hit}")
+        ed.check(abs(hits[0]["distance"] - 3 * cell) < 0.01 * cell, f"at the floor's top, 3 cells down: {hits[0]}")
+        missed = await ed.call("query_physics", scene=sid, dimension="2d", shape="ray", origin=[9.5 * cell, 4 * cell], direction=[0, -1], max_distance=10 * cell)
+        ed.check(not missed.get("hits"), f"no collider where nothing was painted: {missed}")
+    finally:
+        await ed.call("play", action="stop")
+    # O1 ends with the level checked: a read, not an edit
+    checked = await ed.call("check_level", scene=sid, entity=V["grid"])
+    ed.check_eq(checked["verdict"], "PASS", f"check_level passes the level the six inputs made: {checked}")
+    # Play brought the Game view forward: the Scene view takes the next tests' input again
+    await ed.call("focus_window", window="scene", scene=sid)
+    await ui_input.frames(ed, 6)
+
+
+async def test_value_tools_by_real_input(ed: Editor):
+    """R96, R98: Box, Line, Flood, Eraser and Picker act on values; Shift and a right drag erase; each
+    stroke one undo step. The Values tab lists the table, Erase first"""
+    sid = V["scene"]
+    await ed.call("select_entities", scene=sid, entities=[V["values"]])
+    await ed.call("run_command", id="window.tilePalette")
+    await ui_input.frames(ed, 6)
+    for row in ("##valueRow.0", "##valueRow.Solid"):
+        ed.check(bool(await ui(ed).find(row, PALETTE)), f"the Values tab's row {row}")
+    await click_item(ed, "##valueRow.Solid")
+
+    async def step(name: str) -> None:
+        names = await v_undo_names(ed)
+        ed.check_eq(names[-1], name, f"the step's name: {names[-3:]}")
+
+    await tool(ed, "Box")
+    await ui(ed).drag(await vcell(ed, 2, 6), await vcell(ed, 4, 7), steps=8)
+    box = {(x, y) for x in range(2, 5) for y in range(6, 8)}
+    ed.check(box <= set(await value_cells(ed)), "Box filled 3 x 2 cells")
+    await step("Box Fill Values")
+    await tool(ed, "Line")
+    await ui(ed).drag(await vcell(ed, 6, 6), await vcell(ed, 9, 6), steps=8)
+    ed.check({(x, 6) for x in range(6, 10)} <= set(await value_cells(ed)), "Line painted its cells")
+    await step("Paint Values")
+    await tool(ed, "Eraser")
+    await ui(ed).click(await vcell(ed, 3, 6))
+    ed.check((3, 6) not in await value_cells(ed), "the Eraser erased a value")
+    await step("Erase Values")
+    await tool(ed, "Paint")
+    await ui(ed).click(await vcell(ed, 4, 6), modifier="shift")
+    ed.check((4, 6) not in await value_cells(ed), "Shift erased with Paint")
+    await step("Erase Values")
+    await ui(ed).drag(await vcell(ed, 6, 6), await vcell(ed, 9, 6), steps=10, button="3")
+    ed.check(not {(x, 6) for x in range(6, 10)} & set(await value_cells(ed)), "a right drag erased Paint's path")
+    await step("Erase Values")
+    # Flood with the Erase row empties the connected cells of the clicked value
+    await click_item(ed, "##valueRow.0")
+    await tool(ed, "Flood")
+    await ui(ed).click(await vcell(ed, 2, 7))
+    ed.check(not box & set(await value_cells(ed)), "Flood erased what was left of the box")
+    await step("Flood Fill Values")
+    # the Picker takes a cell's value and hands over to Paint
+    await tool(ed, "Picker")
+    await ui(ed).click(await vcell(ed, 0, 0))
+    await ui(ed).click(await vcell(ed, 5, 8))
+    ed.check_eq((await value_cells(ed)).get((5, 8)), "Solid", "the picked value was painted")
+    await ui(ed).move(await vcell(ed, 3, 9))
+    await ui_input.frames(ed, 4)
+    await vshot(ed, "values-tab-and-overlay")
+
+
+async def test_status_pill_and_alt_click_to_the_values_layer(ed: Editor):
+    """R104: the pill reads the cell, its value, and the rule layer and rule that drew its top tile;
+    R99: Alt+click on a Rule layer picks the value under it and makes the Values layer active"""
+    await tool(ed, "Paint")
+    await ui(ed).move(await vcell(ed, 2, 0))
+    await ui_input.frames(ed, 6)
+    # (2, 0) is in the floor: Solid both sides, empty above and below: block_3x3's edge_n
+    ed.check_eq(probed(ed, "tilemap.status."), "Cell (2, 0) · Solid · Main: edge_n", "the status pill")
+    await click_item(ed, "##layerRow.Main")
+    await ui(ed).click(await vcell(ed, 5, 0), modifier="alt")
+    ed.check("Layer: Values" in await status_message(ed), f"Alt+click jumped to the Values layer: {await status_message(ed)!r}")
+    await tool(ed, "Paint")
+    await ui(ed).click(await vcell(ed, 8, 8))
+    ed.check_eq((await value_cells(ed)).get((8, 8)), "Solid", "with the picked value as the brush")
+
+
+async def test_values_overlay_and_its_toggle(ed: Editor):
+    """R104: the active Values layer's cells show in their colours while a tile tool is up; Gizmos >
+    Show Values (display.show_values) shows every Values layer's without one"""
+    sid = V["scene"]
+    await tool(ed, "Paint")
+    await ui(ed).move(await vcell(ed, 12, 10))
+    await ui_input.frames(ed, 4)
+    drawn = probed(ed, "tilemap.values.overlay.")
+    ed.check(drawn is not None and int(drawn) > 0, f"the active Values layer's cells are drawn: {drawn}")
+    await ui(ed).key("Escape")
+    await ui(ed).key("Escape")
+    await ui_input.frames(ed, 4)
+    ed.check(probed(ed, "tilemap.values.overlay.") is None, "without a tool, no overlay")
+    await ed.call("set_scene_camera", scene=sid, display={"show_values": True})
+    await ui_input.frames(ed, 4)
+    drawn = probed(ed, "tilemap.values.overlay.")
+    ed.check(drawn is not None and int(drawn) > 0, f"Show Values draws them: {drawn}")
+    await vshot(ed, "values-show-values")
+    await ed.call("set_scene_camera", scene=sid, display={"show_values": False})
+    await ui_input.frames(ed, 4)
+    ed.check(probed(ed, "tilemap.values.overlay.") is None, "and turning it off hides them")
+
+
+async def test_layer_inspector_rows(ed: Editor):
+    """R111: a Rule layer shows Tile Rules, Rule Layer, Value Source and a read-only Generated Tiles;
+    a Values layer Runtime Rules instead; both Edit Rules and Refresh. R134: Tile Rules dropped on a
+    layer whose plane holds terrains is refused with the fix"""
+    sid = V["scene"]
+    await close_window(ed, PALETTE)
+    await ed.call("tool_groups", enable=["editor_ux"])
+    await ed.call("select_entities", scene=sid, entities=[V["walls"]])
+    await ed.call("focus_window", window="inspector")
+    await ui_input.frames(ed, 6)
+    layout = await ed.call("get_inspector_layout", scene=sid, entities=[V["walls"]])
+    rows = {row["label"]: row for row in layout["rows"]}
+    for label in ("Tile Rules", "Rule Layer", "Value Source", "Generated Tiles"):
+        ed.check_in(label, rows, f"a Rule layer's {label} row")
+    ed.check(rows["Generated Tiles"].get("read_only"), f"Generated Tiles is read-only: {rows['Generated Tiles']}")
+    ed.check("Runtime Rules" not in rows, "Runtime Rules is a Values layer's row")
+    for label in ("Edit Rules", "Refresh##tileRulesRefresh"):
+        ed.check(bool(await ui(ed).reveal(label, "Inspector")), f"the {label} button")
+    await vshot(ed, "values-inspector-rule-layer")
+    await ed.call("select_entities", scene=sid, entities=[V["values"]])
+    await ui_input.frames(ed, 6)
+    rows = {row["label"]: row for row in (await ed.call("get_inspector_layout", scene=sid, entities=[V["values"]]))["rows"]}
+    ed.check("Runtime Rules" in rows and "Value Source" not in rows and "Generated Tiles" not in rows, f"a Values layer's rows: {sorted(rows)}")
+    await vshot(ed, "values-inspector-values-layer")
+
+    # R134: the S50 layer painted with Water above holds terrains: its Tile Rules field refuses the asset
+    palette_scene, layer = STATE["scene"], STATE["layer"]
+    await ed.call("select_scene", scene=palette_scene)
+    await ed.call("select_entities", scene=palette_scene, entities=[layer])
+    await ed.call("clear_console")
+    start = await project_entry(ed, "ground@16x16.tilerules")
+    await ed.call("focus_window", window="inspector")
+    await ui_input.frames(ed, 4)
+    field = await ui(ed).reveal("##input_asset_tileRules", "Inspector")
+    await ui(ed).drag(start, ui(ed).centre(field["rect"]), steps=12)
+    await ui_input.frames(ed, 4)
+    got = (await ed.call("get_entity", scene=palette_scene, entity=layer, components=["tilemaplayer"]))["components"]["tilemaplayer"]
+    ed.check(not got.get("tileRules"), f"the layer did not become a Values layer: {got.get('tileRules')}")
+    warned = await ed.call("read_console", contains="clear the terrain or use a new layer")
+    ed.check(len(warned["entries"]) >= 1, f"the refusal names the fix: {warned}")
+    await ed.call("select_scene", scene=sid)
+
+
+async def test_create_tilemap_from_a_dropped_tile_rules(ed: Editor):
+    """R94: a .tilerules dropped on the Scene view opens Create Tilemap on it; Create makes its Grid,
+    Values layer and Rule layers in one step"""
+    sid = V["scene"]
+    await ed.call("select_scene", scene=sid)
+    start = await project_entry(ed, "ground@16x16.tilerules")
+    view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    await ui(ed).drag(start, ui(ed).at(view, (view["width"] / 4, view["height"] / 4)))
+    dialog = await dialog_titled(ed, "Create Tilemap")
+    ed.check(dialog is not None and "template" not in {f["name"] for f in dialog.get("fields", [])}, f"the dialog on the Tile Rules, no template: {dialog}")
+    steps = len(await v_undo_names(ed))
+    await ui(ed).click_item("Create", "CreateTilemap")
+    for _ in range(40):
+        if len(await v_undo_names(ed)) > steps:
+            break
+        await ui_input.frames(ed, 2)
+    names = await v_undo_names(ed)
+    ed.check_eq((len(names) - steps, names[-1]), (1, "Create Tilemap"), f"one step: {names[-3:]}")
+    # the new Values layer is selected: its Grid holds it and a Rule layer per rule layer
+    made = (await ed.call("get_selection", scene=sid))["entities"][0]["id"]
+    ed.check(made != V["values"], "a new Values layer")
+    read = await ed.call("get_tilemap", scene=sid, entity=made)
+    ed.check_eq(sorted((layer["name"].split(" ")[0], layer["kind"]) for layer in read["layers"]), [("Main", "rules"), ("Values", "values")],
+                f"its layers: {read['layers']}")

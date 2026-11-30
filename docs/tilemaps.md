@@ -83,6 +83,35 @@ Values are numbers 1 to 254 that never change once given, so renaming a value ke
 uses it. A Values layer under a Level only stores values inside the Level's rectangle; writes outside
 it are dropped and counted.
 
+**Start from a tile sheet.** Drag a tile sheet (or a `.tileset`) from the Project window into the Scene
+view. In **Create Tilemap**, choose a **Tile Rules** template (`blob_47`, `blob_47_godot`, `sides_16` or
+`block_3x3`) and the **Origin Tile**, the top-left tile of the block on the sheet, then Create. That
+writes a `.tilerules` beside the tileset with one value, **Solid** (it collides), whose rules the
+template made, and a Grid with a Values layer, a Rule layer and a Tilemap Collider 2D, all one undo
+step. The Tile Palette opens on the Values layer with Paint armed: two strokes give a floor and a wall
+that collide and show their edges and corners. Dropping a `.tilerules` makes the same from that asset:
+a Values layer and one Rule layer per rule layer.
+
+**Paint values.** Make the Values layer active in the Tile Palette's layers list (its icon is a grid of
+squares; a Rule layer's is a wand). The palette then shows the **Values** tab: the asset's values as
+coloured rows, with **Erase (0)** first. Click a value, then use Paint, Box, Line, Flood, Eraser and
+Picker in the Scene view as with tiles: Shift or a right drag erases, Ctrl+click picks the value under
+the pointer, and Alt+click picks the value under a Rule layer's tiles and makes the Values layer
+active. Each stroke is one undo step, and the art and the collider follow while you paint. Under a
+Level the brushes paint only inside it, and the Scene view outlines the Level's cells while a tool is
+up. A locked layer refuses the brushes.
+
+**See values.** While a tool is up on a Values layer, its cells show in their values' colours over the
+art; turn on **Show Values** in the Scene view's Gizmos menu to see every Values layer's at any time.
+The Scene view's status reads the cell under the pointer, its value, and the rule layer and rule that
+drew the top tile there: `Cell (12, -3) · Solid · Walls: grass top`.
+
+**The Tilemap Layer Inspector** shows a layer's **Tile Rules** (a layer whose cells hold terrains cannot
+take one: clear the terrain or use a new layer), its **Rule Layer** (None: a Values layer), and the rows
+of its kind: a Rule layer's **Value Source** (the Values layers under its Grid), **Enabled Groups** and
+the read-only **Generated Tiles** count; a Values layer's **Runtime Rules**. **Edit Rules** opens the
+asset and **Refresh** reads it again and re-draws the Rule layers that use it.
+
 ```lua
 local values = TilemapLayer(scene, valuesEntity)
 values:setValue(4, -2, "Solid")            -- a name or a number; 0 or nil erases
@@ -124,7 +153,8 @@ local tile, cx, cy = walls:getCellAt(player.position)   -- a generated tile coun
 ```
 
 Imported maps can also carry **baked tiles**: stacked, off-grid or translucent tiles saved on a layer
-without Tile Rules. They draw over the layer's cells, and painting a cell replaces them.
+without Tile Rules. They draw over the layer's cells; painting a cell replaces the baked tiles anchored
+there and erasing it removes them, in the stroke's undo step.
 
 ## Animated tiles
 
