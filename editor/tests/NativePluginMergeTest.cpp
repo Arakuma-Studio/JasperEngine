@@ -7,14 +7,13 @@
 
 #include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <fstream>
 #include <string>
 #include <vector>
-
-#include <unistd.h>
 
 namespace NativePluginMergeTest_cpp {
 
@@ -44,16 +43,11 @@ namespace {
 
     class NativePluginMerge : public ::testing::Test {
     protected:
+        jasperengine::test::TempDir temp;
         fs::path root;
         void SetUp() override {
-            const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-            root = fs::temp_directory_path() / ("jasper-npm-" + std::to_string(::getpid()) + "-" + info->name());
-            fs::remove_all(root);
+            root = temp.path();
             fs::create_directories(root / "plugins" / "native");
-        }
-        void TearDown() override {
-            std::error_code ec;
-            fs::remove_all(root, ec);
         }
     };
 
