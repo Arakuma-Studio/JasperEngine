@@ -46,6 +46,8 @@
 #include "window/PixelArtCheckWindow.h"
 #include "window/PixelArtCleanupWindow.h"
 #include "tilemap/CreateTilemap.h"
+#include "tilemap/LevelFrames.h"
+#include "tilemap/LevelOverview.h"
 #include "tilemap/TilePaletteWindow.h"
 #include "vertexcolor/VertexPaintWindow.h"
 #include "tilemap/TilesetEditorWindow.h"
@@ -3061,6 +3063,8 @@ void editor::App::duplicateSelection() {
     }
     if (!tileDuplicated) {
         const std::vector<Entity>& selectedEntities = project.getSelectedEntities(targetSceneId);
+        // S104 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
+        if (leveloverview::duplicateLevels(&project, targetSceneId, selectedEntities)) return;
         if (!selectedEntities.empty()){
             CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(&project, targetSceneId, selectedEntities));
         }
@@ -5868,6 +5872,8 @@ void editor::App::prepareForProjectSwitch() {
     pixelArtCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
+    // S104 R92: the Level thumbnails' textures
+    levelframes::LevelFrames::get().clear();
     vertexcolor::VertexPaintTools::get().reset();
     tilesetEditorWindow->resetForProjectSwitch();
     applyPaletteDialog->resetForProjectSwitch();
