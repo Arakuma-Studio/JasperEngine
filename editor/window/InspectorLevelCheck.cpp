@@ -117,16 +117,6 @@ namespace {
 void editor::InspectorWindow::drawLevelCheckButton(SceneProject* sceneProject, const std::vector<Entity>& entities) {
     if (entities.size() != 1 || !sceneProject || !sceneProject->scene) return;
     if (ImGui::Button(ICON_FA_LIST_CHECK " Check Level")) levelCheckRun(project, sceneProject, entities[0]);
-    UIProbe::item("level.check_level");
+    if (UIProbe::enabled()) UIProbe::item("level.check_level");
     ImGui::SetItemTooltip("Runs the level checks (references, fields, bounds, coverage, collision, seams, limits) and lists the findings in the Console");
-}
-
-void editor::InspectorWindow::drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
-    drawDefaultComponent(cpType, sceneProject, entities);
-    drawLevelCheckButton(sceneProject, entities);
-}
-
-void editor::InspectorWindow::drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
-    drawDefaultComponent(cpType, sceneProject, entities);
-    drawLevelCheckButton(sceneProject, entities);
 }

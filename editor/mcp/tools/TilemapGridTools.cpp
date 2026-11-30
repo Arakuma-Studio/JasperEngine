@@ -17,6 +17,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpValues.h"
 #include "mcp/tools/TilemapObjectOps.h"
+#include "mcp/tools/TilemapLevelOps.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -1366,6 +1367,8 @@ Json editResult(GridEdit& e, CellRect touched, const Json& ascii, bool created) 
 // Free Tilemap. Legacy-only arguments on a create keep making a Free Tilemap: rects can be any
 // pixel rectangle, which no .tileset source can hold
 bool editTilemapGrid(const CallPtr& call) {
+    // S104 R119: add_level, move_level and resize_level (TilemapLevelOps.cpp)
+    if (tilemaplevelops::editLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
     std::string refError;
@@ -1684,6 +1687,8 @@ bool editTilemapGrid(const CallPtr& call) {
 // ---------------------------------------------------------------- get_tilemap
 
 bool getTilemapGrid(const CallPtr& call) {
+    // S104 R121: a Level or a Level World answers with the overview (TilemapLevelOps.cpp)
+    if (tilemaplevelops::getLevels(call)) return true;
     const Json& args = call->args();
     Project* project = call->ctx().project();
     std::string refError;

@@ -63,7 +63,8 @@ Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unk
 
 ## get_tilemap
 
-`entity`: a Grid or a layer; on a Free Tilemap it answers the old shape. Result: `layout`, `cell_size`, `layers` (name,
+`entity`: a Grid or a layer; on a Free Tilemap it answers the old shape; on a Level or a Level World, the overview
+(Levels, below). Result: `layout`, `cell_size`, `layers` (name,
 entity, tileset, sorting, cells, used rect) and, for the chosen `layer` and `region` (`[x0, y0, x1, y1]`, default the
 used rect), `grid` (ASCII as in edit_tilemap; `max_cells` caps the lines, `lines_omitted` says so). Options:
 
@@ -104,6 +105,31 @@ prefab says Cell Bottom, Cell Corner or None) on every layout.
   the one placed before it in the call, in reading order.
 - The result lists `objects`: `entity`, `name`, `prefab`, `cell`, `layer`, `moved`. `get_tilemap include_tiles` reads
   them back with their `values`.
+
+## Levels
+
+A **Level** is a GameObject whose rectangle (its position is the bottom-left corner, `size` in world units, y up) holds
+its content: Grids, layers, objects. A **Level World** is the parent of Levels and lays them out: `free`, `grid`
+(positions and sizes in whole `cell_size` steps), `horizontal` or `vertical` (sibling order, `spacing` apart). A Level
+works alone too. Before adding a Level to a World, read the World: `get_tilemap {entity: <Level World>}` answers with
+the overview: `world` (layout, position) and per Level `name`, `rect` `[x, y, width, height]` in the World's space,
+`depth`, `neighbours` (`level`, `side` n/e/s/w with `span` `[from, to]`, ne/nw/se/sw corners, `overlap`, `above`,
+`below`), `grids`, `layers`, `objects`; `image: true` adds one composite of every Level (same scene, same bytes). On a
+Level it answers for that Level alone.
+
+The Level ops run in an `edit_tilemap` call of their own (`entity` optional: a Level World or a Level), as one undo
+step; any failing op rolls them all back; `preview` writes nothing. `size`, `at` and `by` are world units, or cells
+when the op has `cell_size: [w, h]`.
+
+| op | fields | effect |
+|---|---|---|
+| `add_level` | `name`, `size`, `at` or `beside: {level, side}`, `world` (default: `entity`'s World, else the scene root), `depth`, `color`, `strict` | a Level placed by the layout: `beside` takes n e s w, ne nw se sw, above, below (linear Worlds: their axis only); a linear World without `at` appends it |
+| `move_level` | `level` (default `entity`), `at` or `by`, `strict` | Grid snaps, linear layouts reorder; content is never deleted |
+| `resize_level` | `level`, `size`, `at` (default: the corner stays), `strict` | the rectangle only |
+
+The result lists each Level made or changed (as the overview does, `created` on new ones) and `warnings`. Errors:
+`unknown_level` (lists the scene's Levels), `level_overlap` (a warning, an error with `strict: true`),
+`invalid_value`. Give a new Level content with `edit_tilemap {create: {parent: <Level>}, tileset: ...}`.
 
 ## Tilesets: edit_tileset
 

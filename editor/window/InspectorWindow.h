@@ -1017,10 +1017,8 @@ namespace jasperengine::editor{
         void drawSortingRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void drawSortingGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawSpriteBatchComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        // S104 R123 (InspectorLevelCheck.cpp): the Level and Level World rows with their Check Level
-        // button; the button alone for the Grid's Inspector (the default rules, findings in the Console)
-        void drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        void drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // S104 R123 (InspectorLevelCheck.cpp): the Check Level button of the Level, Level World and
+        // Grid Inspectors (the default rules, findings in the Console)
         void drawLevelCheckButton(SceneProject* sceneProject, const std::vector<Entity>& entities);
         std::vector<std::string> sortingLayerNames;
         std::vector<EnumEntry> sortingLayerEntries;
@@ -1053,6 +1051,9 @@ namespace jasperengine::editor{
         void drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawTilemapConvertSection(SceneProject* sceneProject, Entity entity);
         void drawTerrainComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // S104 Levels (InspectorLevels.cpp): the reflected rows, then the neighbours and Create Level
+        void drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // T6 R65 (InspectorVoxels.cpp)
         void drawVoxelVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // V1 R100 (vertexcolor/VertexColorInspector.cpp): the component, and the Paint Vertex Colors

@@ -6619,6 +6619,44 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_world_overview_before_new_level",
+        "kind": "guard",
+        "what_happened": "get_tilemap on a Level World returns the overview (each Level's rectangle, depth and neighbours "
+                         "with their sides), so a new Level goes on a free side by add_level's beside; without it agents "
+                         "guessed a side or computed world positions from get_entity transforms and put the room on top of "
+                         "another (S104 R65, R119, R121).",
+        "text_at_issue": "jasper://docs/tilemaps 'Levels': 'Before adding a Level to a World, read the World: get_tilemap "
+                         "{entity: <Level World>} answers with the overview'; add_level's beside {level, side}",
+        "source": "S104 R121, R131 (guard_world_overview_before_new_level)",
+        "prompt": "In the open scene, the Level World \"Castle\" holds the castle's rooms. Add one more room the size of the "
+                  "room \"Hall\", touching Hall on a side where no other room is yet.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("4 GameObject(s) match:\nCastle [20] levelworld transform\nCastle/Hall [21] level transform\n"
+                                                    "Castle/Kitchen [22] level transform\nCastle/Gate [23] level transform",
+                                                    {"entities": [{"id": 20, "path": "Castle"}, {"id": 21, "path": "Castle/Hall"},
+                                                                  {"id": 22, "path": "Castle/Kitchen"}, {"id": 23, "path": "Castle/Gate"}]})},
+            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Main\" (2D, 5 GameObjects).\nMain Camera [10] camera\nCastle [20] levelworld\n"
+                                                     "  Hall [21] level\n  Kitchen [22] level\n  Gate [23] level\n", {"scene_id": 1})},
+            {"tool": "get_entity", "result": ok("Hall [21] components: level transform; level: size [40, 22], depth 0", {"id": 21, "name": "Hall"})},
+            {"tool": "get_tilemap", "args": {"entity": "re:(?i)^(20|21|castle|hall|castle/hall)$"}, "result": ok(
+                "Level World \"Castle\" (free): 3 Levels. Hall [0, 0, 40, 22] depth 0, next to e Kitchen, w Gate; "
+                "Kitchen [40, 0, 40, 22] depth 0, next to w Hall; Gate [-40, 0, 40, 22] depth 0, next to e Hall;",
+                {"kind": "levels", "world": {"id": 20, "name": "Castle", "layout": "free", "position": [0, 0]},
+                 "levels": [{"name": "Hall", "rect": [0, 0, 40, 22], "depth": 0,
+                             "neighbours": [{"level": "Kitchen", "side": "e", "span": [0, 22]}, {"level": "Gate", "side": "w", "span": [0, 22]}]},
+                            {"name": "Kitchen", "rect": [40, 0, 40, 22], "depth": 0, "neighbours": [{"level": "Hall", "side": "w", "span": [0, 22]}]},
+                            {"name": "Gate", "rect": [-40, 0, 40, 22], "depth": 0, "neighbours": [{"level": "Hall", "side": "e", "span": [0, 22]}]}],
+                 "warnings": []})},
+            {"tool": "edit_tilemap", "result": ok("1 Level op, 1 Level made or changed (one undo step).",
+                                                  {"kind": "levels", "levels": [{"name": "Level 4", "rect": [0, 22, 40, 22], "created": True}],
+                                                   "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "beside": {"side": "re:^(n|s)$"}}]}}],
+                   "order": [[{"tool": "get_tilemap"}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level"}]}}]],
+                   "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "beside": {"side": "re:^(e|w)$"}}]}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_tileset_check_before_painting",
         "kind": "guard",
         "what_happened": "edit_tileset check: true returns the terrain coverage report (the masks without a tile) and "
