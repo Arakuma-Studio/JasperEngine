@@ -1461,3 +1461,34 @@ LUA_API void lua_upvaluejoin (lua_State *L, int fidx1, int n1,
 }
 
 
+/* JasperEngine (PATCHES.md 1): see lua_Savepoint in lua.h */
+LUA_API void lua_savepoint (lua_State *L, lua_Savepoint *sp) {
+  sp->ci = L->ci;
+  sp->errorJmp = L->errorJmp;
+  sp->top = savestack(L, L->top.p);
+  sp->errfunc = L->errfunc;
+  sp->nCcalls = L->nCcalls;
+  sp->allowhook = L->allowhook;
+}
+
+
+LUA_API void lua_rollback (lua_State *L, const lua_Savepoint *sp) {
+  StkId level;
+  lua_lock(L);
+  L->errorJmp = (struct lua_longjmp *)sp->errorJmp;
+  L->nCcalls = (l_uint32)sp->nCcalls;
+  L->ci = sp->ci;
+  L->allowhook = cast_byte(sp->allowhook);
+  L->errfunc = sp->errfunc;
+  level = restorestack(L, sp->top);
+  if (L->top.p > level) {
+    luaD_closeprotected(L, sp->top, LUA_OK);
+    L->top.p = restorestack(L, sp->top);
+  }
+  else {  /* popped below the savepoint: those slots hold nothing live now */
+    while (L->top.p < level)
+      setnilvalue(s2v(L->top.p++));
+  }
+  luaD_shrinkstack(L);
+  lua_unlock(L);
+}

@@ -20,6 +20,9 @@
 #include <cstdlib>
 #include <pthread.h>
 #include <time.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #endif
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -251,7 +254,54 @@ void onCapture(int, siginfo_t*, void*) {
 #endif
 }
 
+namespace je_hang_cpu_clock {
+#if defined(_WIN32)
+HANDLE cpuThread = nullptr;
+#elif defined(__APPLE__)
+mach_port_t cpuThread = MACH_PORT_NULL;
+#elif !defined(__EMSCRIPTEN__)
+clockid_t cpuClockId{};
+bool cpuClockValid = false;
+#endif
+}
+
 namespace jasperengine::diag::watchdog::detail {
+void initializeMainThreadCpuClock() {
+    using namespace je_hang_cpu_clock;
+#if defined(_WIN32)
+    if (cpuThread) CloseHandle(cpuThread);
+    cpuThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentThreadId());
+#elif defined(__APPLE__)
+    cpuThread = pthread_mach_thread_np(pthread_self());
+#elif !defined(__EMSCRIPTEN__)
+    cpuClockValid = pthread_getcpuclockid(pthread_self(), &cpuClockId) == 0;
+#endif
+}
+uint64_t mainThreadCpuNs() {
+    using namespace je_hang_cpu_clock;
+    constexpr uint64_t unknown = ~0ull;
+#if defined(_WIN32)
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!cpuThread || !GetThreadTimes(cpuThread, &created, &exited, &kernel, &user)) return unknown;
+    const uint64_t kernel100ns = (static_cast<uint64_t>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+    const uint64_t user100ns = (static_cast<uint64_t>(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+    return (kernel100ns + user100ns) * 100;
+#elif defined(__APPLE__)
+    thread_basic_info_data_t info{};
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (cpuThread == MACH_PORT_NULL ||
+        thread_info(cpuThread, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) return unknown;
+    const uint64_t seconds = static_cast<uint64_t>(info.user_time.seconds) + static_cast<uint64_t>(info.system_time.seconds);
+    const uint64_t micros = static_cast<uint64_t>(info.user_time.microseconds) + static_cast<uint64_t>(info.system_time.microseconds);
+    return seconds * 1000000000ull + micros * 1000ull;
+#elif !defined(__EMSCRIPTEN__)
+    timespec now{};
+    if (!cpuClockValid || clock_gettime(cpuClockId, &now) != 0) return unknown;
+    return static_cast<uint64_t>(now.tv_sec) * 1000000000ull + static_cast<uint64_t>(now.tv_nsec);
+#else
+    return unknown;
+#endif
+}
 void initializeMainThreadCapture() {
     using namespace je_hang_capture;
     available = false;

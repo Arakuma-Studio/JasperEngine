@@ -116,6 +116,7 @@ struct RmlFontEngine::DistanceJob {
     std::shared_ptr<FontFace> face;
     jobs::Task<RmlDistanceGlyph> task;
     std::set<FaceHandle*> waiting;      // handles that asked for it: bumped once it is placed
+    uint64_t retryFrame = 0;            // the frame it last found no room (#543): tried again in a later one
 };
 
 RmlFontEngine::Page::Page(RmlFontEngine& owner, PageKind pageKind):
@@ -1013,6 +1014,16 @@ bool RmlFontEngine::place(PageKind kind, const unsigned char* pixels, int width,
             evicted = true;
         if (evicted && openPage())
             return true;
+        if (kind == PageKind::DISTANCE){
+            // #543: every page was drawn in this frame or the last one. The glyph waits in its job (collectDistanceGlyphs)
+            // for the page the next frame clears: a deferral would wait for a page no longer drawn, and the pages of text
+            // drawn alongside the new text never are
+            if (anyPage())
+                return true;
+            compactDistancePending = true;
+            placeDeferred = true;
+            return false;
+        }
         // (three frames in a row at most: text that keeps the pages it needs in use does not fit)
         const bool streakEnds = deferredStreak >= 3 && deferredFrame + 1 >= frame && deferredFrame != frame;
         for (const std::unique_ptr<Page>& page : list){
@@ -1025,10 +1036,11 @@ bool RmlFontEngine::place(PageKind kind, const unsigned char* pixels, int width,
             return true;
     }
 
-    if (!warnedOverflow){
-        warnedOverflow = true;
-        Log::error("[HTML UI] a glyph of '%s' at %d px does not fit in the font atlas (%u MiB, pages of %dx%d): it is not drawn",
-                   label.c_str(), size, (unsigned int)(budgetBytes(kind) / MiB), pageSize, pageSize);
+    droppedGlyphs++;
+    if (warnedOverflow.insert(label + "\n" + std::to_string(size)).second){
+        Log::error("[HTML UI] a glyph of '%s' at %d px does not fit in the font atlas (%u MiB, pages of %dx%d): it is not drawn "
+                   "(%llu glyphs dropped so far)",
+                   label.c_str(), size, (unsigned int)(budgetBytes(kind) / MiB), pageSize, pageSize, (unsigned long long)droppedGlyphs);
     }
     return false;
 }
@@ -1215,6 +1227,23 @@ const RmlFontEngine::DistanceEntry& RmlFontEngine::requestDistanceGlyph(const Fa
         }
         return it->second;
     }
+    // (#543) a glyph of a page cleared to make room, asked for again by text still drawn: placed again at once
+    auto stashed = distanceStash.find(key);
+    if (stashed != distanceStash.end()){
+        const StashedDistance& kept = stashed->second;
+        int page = -1, x = 0, y = 0;
+        if (place(PageKind::DISTANCE, kept.rgba.data(), kept.entry.width, kept.entry.height, page, x, y, handle.chain[face]->getLabel(),
+                  (int)RmlFontMsdf::emTexels)){
+            DistanceEntry& placed = distanceGlyphs[key];
+            placed = kept.entry;
+            placed.ready = true;
+            placed.page = page;
+            placed.x = x;
+            placed.y = y;
+            distanceStash.erase(stashed);
+            return placed;
+        }
+    }
     DistanceEntry& entry = distanceGlyphs[key];
     // made on the background lane, never in the frame (R16)
     std::unique_ptr<DistanceJob> job(new DistanceJob());
@@ -1243,18 +1272,18 @@ void RmlFontEngine::setSynchronousDistanceGlyphsForTesting(bool synchronous){
 }
 
 void RmlFontEngine::collectDistanceGlyphs(bool wait){
+    const uint64_t frame = SystemRender::getFrameCount();
     for (size_t i = 0; i < distanceJobs.size();){
         DistanceJob& job = *distanceJobs[i];
         if (wait)
             job.task.wait();
-        if (!job.task.isReady()){
+        // (a glyph that found no room is tried again in a later frame, once a page is free)
+        if (!job.task.isReady() || job.retryFrame == frame){
             i++;
             continue;
         }
         auto it = distanceGlyphs.find(job.key);
         if (it != distanceGlyphs.end()){
-            DistanceEntry& entry = it->second;
-            entry.ready = true;
             const RmlDistanceGlyph& glyph = job.task.get();
             if (glyph.width > 0 && glyph.height > 0){
                 int page = -1, x = 0, y = 0;
@@ -1272,10 +1301,22 @@ void RmlFontEngine::collectDistanceGlyphs(bool wait){
                     placed.bottom = glyph.bottom;
                     placed.right = glyph.right;
                     placed.top = glyph.top;
+                }else if (placeDeferred){
+                    // #543: no room while the pages are drawn: it waits (not ready) for the page the next frame clears,
+                    // instead of being dropped for good
+                    job.retryFrame = frame;
+                    if (currentManager)
+                        const_cast<Rml::RenderManager*>(currentManager)->RequestRender();
+                    i++;
+                    continue;
+                }else{
+                    it->second.ready = true;   // larger than a page: never drawn (place logged it)
                 }
+            }else{
+                it->second.ready = true;
             }
-            // the text that asked draws again, now from the distance glyph (made at once, it already does)
-            if (!deterministicText()){
+            // the text that asked draws again, now from the distance glyph (made at once, it already does, unless it waited for room)
+            if (!deterministicText() || job.retryFrame != 0){
                 for (FaceHandle* handle : job.waiting)
                     bump(handle);
             }
@@ -1372,14 +1413,21 @@ int RmlFontEngine::GenerateString(Rml::RenderManager& render_manager, Rml::FontF
     std::vector<ShapedGlyph> shaped;
     shape(*handle, codepoints, options, shaped);
 
-    // R17: glyphs a fallback face draws for a face of the font-family list, each once per context
-    if (handle->primaryListed){
-        for (const ShapedGlyph& glyph : shaped){
-            if (glyph.face == 0 || glyph.glyphIndex == 0 || glyph.cluster >= codepoints.size())
+    // R17: glyphs a fallback face draws for a face of the font-family list, and the .notdef boxes of characters no face
+    // of the chain has (HTMLUI-FONT-0002), each once per context
+    for (const ShapedGlyph& glyph : shaped){
+        if (glyph.cluster >= codepoints.size())
+            continue;
+        const uint32_t codepoint = codepoints[glyph.cluster];
+        if (glyph.glyphIndex == 0){
+            if (codepoint < 0x20 || TextShaper::isDefaultIgnorable(codepoint) ||
+                std::any_of(handle->faces.begin(), handle->faces.end(), [codepoint](const FontFace* face){ return face->hasCodepoint(codepoint); }))
                 continue;
-            const uint32_t codepoint = codepoints[glyph.cluster];
-            if (fallbackSeen[&render_manager][handle].insert(codepoint).second)
-                fallbackEvents[&render_manager][handle].insert(codepoint);
+            if (fallbackSeen[&render_manager][handle].missing.insert(codepoint).second)
+                fallbackEvents[&render_manager][handle].missing.insert(codepoint);
+        }else if (handle->primaryListed && glyph.face != 0){
+            if (fallbackSeen[&render_manager][handle].fallback.insert(codepoint).second)
+                fallbackEvents[&render_manager][handle].fallback.insert(codepoint);
         }
     }
 
@@ -1762,8 +1810,56 @@ RmlFontEngine::FrameCounters* RmlFontEngine::countersOf(const Rml::RenderManager
 void RmlFontEngine::beginContextFrame(const Rml::RenderManager& renderManager){
     currentManager = &renderManager;
     managerCounters[&renderManager] = FrameCounters();
+    // (before any text of the frame is made: all of it then draws from the pages as they are after it)
+    compactDistancePage();
     collectDistanceGlyphs(false);
     retryDeferredGlyphs();
+}
+
+void RmlFontEngine::compactDistancePage(){
+    const uint64_t frame = SystemRender::getFrameCount();
+    // the glyphs kept aside that no text asked for again in the frame of the clear or the next one
+    for (auto it = distanceStash.begin(); it != distanceStash.end();){
+        if (it->second.frame + 1 < frame)
+            it = distanceStash.erase(it);
+        else
+            ++it;
+    }
+    if (!compactDistancePending || compactedFrame == frame || (compactedFrame != 0 && compactedFrame + compactionIntervalFrames > frame))
+        return;
+    compactDistancePending = false;
+    // the least recently used page (drawn in the last frame too, or there would have been room), the oldest of equals
+    Page* oldest = nullptr;
+    int oldestIndex = -1;
+    for (size_t i = 0; i < distancePages.size(); i++){
+        Page& page = *distancePages[i];
+        if (page.bytes() == 0)
+            continue;
+        if (!oldest || page.lastUsed() < oldest->lastUsed() || (page.lastUsed() == oldest->lastUsed() && page.opened < oldest->opened)){
+            oldest = &page;
+            oldestIndex = (int)i;
+        }
+    }
+    if (!oldest)
+        return;
+    compactedFrame = frame;
+    const std::vector<unsigned char>& pixels = oldest->atlas->getPixels();
+    const size_t stride = (size_t)oldest->atlas->getWidth() * 4u;
+    for (const auto& entry : distanceGlyphs){
+        const DistanceEntry& glyph = entry.second;
+        if (!glyph.ready || glyph.page != oldestIndex || glyph.width <= 0 || glyph.height <= 0)
+            continue;
+        StashedDistance& kept = distanceStash[entry.first];
+        kept.entry = glyph;
+        kept.frame = frame;
+        kept.rgba.resize((size_t)glyph.width * (size_t)glyph.height * 4u);
+        for (int row = 0; row < glyph.height; row++){
+            std::memcpy(kept.rgba.data() + (size_t)row * (size_t)glyph.width * 4u,
+                        pixels.data() + (size_t)(glyph.y + row) * stride + (size_t)glyph.x * 4u, (size_t)glyph.width * 4u);
+        }
+    }
+    clearPage(*oldest, true);
+    noteEviction();
 }
 
 void RmlFontEngine::deferGlyph(const FaceHandle& handle){
@@ -1892,7 +1988,9 @@ void RmlFontEngine::clearGlyphs(){
     distancePages.clear();
     pixelPages.clear();
     pixelEffectPages.clear();
-    warnedOverflow = false;
+    warnedOverflow.clear();
+    distanceStash.clear();
+    compactDistancePending = false;
 }
 
 void RmlFontEngine::ReleaseFontResources(){
@@ -2044,7 +2142,8 @@ std::vector<RmlFontEngine::FallbackGlyphs> RmlFontEngine::takeFallbackGlyphs(con
         glyphs.handle = reinterpret_cast<Rml::FontFaceHandle>(entry.first);
         glyphs.family = entry.first->family;
         glyphs.primary = entry.first->faces.empty() ? std::string() : entry.first->faces[0]->getLabel();
-        glyphs.codepoints.assign(entry.second.begin(), entry.second.end());
+        glyphs.codepoints.assign(entry.second.fallback.begin(), entry.second.fallback.end());
+        glyphs.missing.assign(entry.second.missing.begin(), entry.second.missing.end());
         taken.push_back(std::move(glyphs));
     }
     fallbackEvents.erase(it);
@@ -2054,28 +2153,31 @@ std::vector<RmlFontEngine::FallbackGlyphs> RmlFontEngine::takeFallbackGlyphs(con
 RmlFontEngine::FallbackGlyphs RmlFontEngine::fallbackGlyphsOf(Rml::FontFaceHandle face_handle, Rml::StringView text) const{
     FallbackGlyphs glyphs;
     const FaceHandle* handle = toHandle(face_handle);
-    if (!handle || handle->bitmap || !handle->primaryListed || handle->faces.size() < 2)
+    if (!handle || handle->bitmap || handle->faces.empty())
         return glyphs;
     glyphs.handle = face_handle;
     glyphs.family = handle->family;
     glyphs.primary = handle->faces[0]->getLabel();
     std::vector<uint32_t> codepoints;
     decodeText(text, codepoints);
-    std::set<uint32_t> found;
+    std::set<uint32_t> found, missing;
     for (uint32_t codepoint : codepoints){
-        // (format characters and selectors take no glyph of their own)
-        const bool ignorable = (codepoint >= 0x200B && codepoint <= 0x200F) || (codepoint >= 0x2060 && codepoint <= 0x206F) ||
-                               (codepoint >= 0xFE00 && codepoint <= 0xFE0F) || codepoint == 0xFEFF || codepoint >= 0xE0000;
+        // (control and format characters and selectors take no glyph of their own)
+        const bool ignorable = codepoint < 0x20 || (codepoint >= 0x200B && codepoint <= 0x200F) || (codepoint >= 0x2060 && codepoint <= 0x206F) ||
+                               (codepoint >= 0xFE00 && codepoint <= 0xFE0F) || codepoint == 0xFEFF || codepoint >= 0xE0000 ||
+                               TextShaper::isDefaultIgnorable(codepoint);
         if (ignorable || handle->faces[0]->hasCodepoint(codepoint))
             continue;
-        for (size_t f = 1; f < handle->faces.size(); f++){
-            if (handle->faces[f]->hasCodepoint(codepoint)){
-                found.insert(codepoint);
-                break;
-            }
-        }
+        size_t f = 1;
+        while (f < handle->faces.size() && !handle->faces[f]->hasCodepoint(codepoint))
+            f++;
+        if (f == handle->faces.size())
+            missing.insert(codepoint);
+        else if (handle->primaryListed)
+            found.insert(codepoint);
     }
     glyphs.codepoints.assign(found.begin(), found.end());
+    glyphs.missing.assign(missing.begin(), missing.end());
     return glyphs;
 }
 

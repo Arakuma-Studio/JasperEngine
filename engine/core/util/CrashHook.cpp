@@ -27,6 +27,8 @@ namespace je_crash_hook {}
 
 namespace je_crash_hook {
 
+    std::atomic<const CrashGuardListener*> guardListener{nullptr};
+
     struct HookState {
         std::mutex mutex;
         std::shared_ptr<CrashHandler> handler;
@@ -58,7 +60,13 @@ bool CrashHook::report(const std::string& tag, const std::string& errorInfo) {
     return true;
 }
 
+void CrashHook::setGuardListener(const CrashGuardListener* listener) {
+    je_crash_hook::guardListener.store(listener, std::memory_order_release);
+}
+
 bool CrashHook::runGuarded(void (*function)(void*), void* context, std::string& errorInfo) {
+    const CrashGuardListener* listener = je_crash_hook::guardListener.load(std::memory_order_acquire);
+    const size_t token = listener && listener->enter ? listener->enter() : 0;
     CrashInfo info{};
     std::string exception;
     bool caught = false;
@@ -66,6 +74,7 @@ bool CrashHook::runGuarded(void (*function)(void*), void* context, std::string& 
     const bool ok = callWithCrashGuard([function, context, &exception, &caught]() {
         caught = !runCatching(function, context, exception);
     }, &info);
+    if (listener && listener->leave) listener->leave(token, !ok || caught);
     if (!ok) {
         errorInfo = std::string(info.name ? info.name : "UNKNOWN") + " (" + (info.description ? info.description : "") +
                     ") [code=" + std::to_string(info.code) + "]";

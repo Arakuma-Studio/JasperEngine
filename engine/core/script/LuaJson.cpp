@@ -27,6 +27,9 @@ namespace {
     const char* const NULL_KEY = "jasperengine.json.null";
     const char* const ARRAY_META_KEY = "jasperengine.json.arrayMeta";
     const char* const OBJECT_META_KEY = "jasperengine.json.objectMeta";
+    // Json.decode's mark on an empty []: it only keeps the table an array while it is empty, so
+    // string keys added later (a save's `{}` written as `[]` once, then filled) are not lost
+    const char* const DECODED_ARRAY_META_KEY = "jasperengine.json.decodedArrayMeta";
 
     // ---------------------------------------------------------------- registry entries
 
@@ -52,7 +55,7 @@ namespace {
     bool isMarkerMeta(lua_State* L, int index){
         index = lua_absindex(L, index);
         bool marker = false;
-        for (const char* key : {ARRAY_META_KEY, OBJECT_META_KEY}){
+        for (const char* key : {ARRAY_META_KEY, OBJECT_META_KEY, DECODED_ARRAY_META_KEY}){
             lua_getfield(L, LUA_REGISTRYINDEX, key);
             marker = marker || lua_rawequal(L, -1, index);
             lua_pop(L, 1);
@@ -295,8 +298,12 @@ namespace {
             }
 
             std::string kind;
+            bool decodedEmpty = false;
             if (lua_getmetatable(L, index)){
                 const int meta = lua_gettop(L);
+                lua_getfield(L, LUA_REGISTRYINDEX, DECODED_ARRAY_META_KEY);
+                decodedEmpty = lua_rawequal(L, -1, meta) != 0;
+                lua_pop(L, 1);
                 if (rawField(L, meta, "__tojson") != LUA_TNIL){
                     if (!lua_isfunction(L, -1)){
                         lua_settop(L, meta - 1);
@@ -313,12 +320,19 @@ namespace {
 
             open.push_back(self);
             bool ok;
+            if (decodedEmpty){
+                lua_pushnil(L);
+                if (lua_next(L, index) != 0){
+                    lua_pop(L, 2);
+                    kind.clear();
+                }
+            }
             if (kind == "array"){
                 ok = array(index, static_cast<lua_Integer>(lua_rawlen(L, index)), out, depth);
             } else if (kind == "object"){
                 ok = object(index, out, depth);
             } else {
-                // keys exactly 1..n: an array
+                // keys exactly 1..n: an array (also for a decoded [] that got keys)
                 lua_Integer count = 0, max = 0;
                 bool sequence = true;
                 lua_pushnil(L);
@@ -462,7 +476,7 @@ namespace {
                     lua_rawseti(L, -2, i);
                     any = true;
                 }
-                if (!any) LuaJson::markArray(L, -1);
+                if (!any) mark(L, -1, DECODED_ARRAY_META_KEY, "array");
                 return;
             }
             case nlohmann::json::value_t::object: {

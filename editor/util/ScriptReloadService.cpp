@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace fs = std::filesystem;
 
@@ -340,12 +341,16 @@ void ScriptReloadService::applyLua(Checked& checked){
 
     bool keptOld = false;
     std::vector<std::string> warnings;
+    // the chunks whose old callbacks this reload stopped: one chunk is retired once, or the
+    // second reload would stop what the first one's new code made
+    std::set<std::string> retired;
     if (!instances.empty()) {
         lua_reload::Report report = lua_reload::reloadScript(L, chunkPath, checked.code, instances, checked.properties);
         if (report.keptOld) {
             keptOld = true;
             record.findings.push_back({record.path, report.errorLine, 0, report.error});
         } else {
+            retired.insert(lua_reload::chunkName(chunkPath));
             record.instances += report.instances;
             record.added = report.added;
             record.removed = report.removed;
@@ -357,23 +362,36 @@ void ScriptReloadService::applyLua(Checked& checked){
     }
 
     // a require()d module of the same file: patched in place
+    std::vector<std::string> modules;
     const fs::path luaRelative = checked.path.lexically_relative(project->getLuaPath().lexically_normal());
     if (!keptOld && !luaRelative.empty() && *luaRelative.begin() != "..") {
         const std::string luaRel = FileUtils::pathToGenericUtf8(luaRelative);
         for (const std::string& name : moduleNames(luaRel)) {
             if (!lua_reload::isModuleLoaded(L, name)) continue;
-            lua_reload::Report report = lua_reload::reloadModule(L, name, luaRel, checked.code);
+            const bool retire = retired.insert(lua_reload::chunkName(luaRel)).second;
+            lua_reload::Report report = lua_reload::reloadModule(L, name, luaRel, checked.code, retire);
             if (report.keptOld) {
                 keptOld = true;
                 record.findings.push_back({record.path, report.errorLine, 0, report.error});
                 break;
             }
+            modules.push_back(name);
             record.instances += report.instances;
+            record.droppedCallbacks += report.droppedCallbacks;
             if (instances.empty()) {
                 record.added = report.added;
                 record.removed = report.removed;
             }
             warnings.insert(warnings.end(), report.warnings.begin(), report.warnings.end());
+        }
+    }
+
+    // a scene loaded later in this Play compiles the file again (the chunk kept from an
+    // instance that is gone would run the old code); the swap above kept its own
+    if (!keptOld) {
+        for (const std::string& kept : LuaBinding::scriptChunkPaths()) {
+            if (!instances.empty() && kept == chunkPath) continue;
+            if (project->resolveLuaPath(FileUtils::pathFromUtf8(kept)).lexically_normal() == checked.path) LuaBinding::invalidateScriptChunk(kept);
         }
     }
 
@@ -394,16 +412,23 @@ void ScriptReloadService::applyLua(Checked& checked){
             Out::info("[Script Reload] %s changed: no running instance or loaded module uses it (%.0f ms after the save)",
                       record.path.c_str(), record.sinceSaveMs);
         } else {
-            std::string details = plural(static_cast<size_t>(record.instances), "instance", "instances");
+            const size_t scriptInstances = static_cast<size_t>(record.instances) - modules.size();
+            std::string details;
+            if (scriptInstances > 0) details = plural(scriptInstances, "instance", "instances");
+            for (const std::string& module : modules) details += (details.empty() ? "module " : ", module ") + module;
             if (!record.added.empty()) details += ", " + plural(record.added.size(), "property added", "properties added");
             if (!record.removed.empty()) details += ", " + plural(record.removed.size(), "property removed", "properties removed");
             if (!record.converted.empty() || !record.reset.empty())
                 details += ", " + plural(record.converted.size() + record.reset.size(), "property changed", "properties changed");
             if (record.droppedCallbacks > 0) details += ", " + plural(static_cast<size_t>(record.droppedCallbacks), "callback dropped", "callbacks dropped");
             Out::success("[Script Reload] Reloaded %s (%s; %.1f ms, %.0f ms after the save)", name.c_str(), details.c_str(), record.ms, record.sinceSaveMs);
-            if (record.droppedCallbacks > 0) {
+            if (record.droppedCallbacks > 0 && scriptInstances > 0) {
                 Out::warning("%s: %d anonymous callback%s dropped; re-create them in onReload", name.c_str(), record.droppedCallbacks,
                              record.droppedCallbacks == 1 ? "" : "s");
+            } else if (record.droppedCallbacks > 0) {
+                Out::warning("%s: %d callback%s of the old module code stopped (timers, coroutines, event functions; its top "
+                             "level ran again). Its local variables start over, its table fields keep their values",
+                             name.c_str(), record.droppedCallbacks, record.droppedCallbacks == 1 ? "" : "s");
             }
         }
         ScriptStatus::get().luaReloaded(record.ms / 1000.0);

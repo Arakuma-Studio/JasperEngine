@@ -7,6 +7,7 @@
 
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "LogCapture.h"
 
 #include "Exporter.h"
 #include "export/ExportFiles.h"
@@ -146,6 +147,67 @@ TEST(AndroidTemplate, ReleaseSigningFromKeystore) {
     EXPECT_EQ(plainGradle.find("signingConfig"), std::string::npos) << plainGradle;
 }
 
+// a source export says what Google Play refuses too (red before: it wrote the project without a word)
+TEST(AndroidTemplate, ExportWarnsWhatGooglePlayRefuses) {
+    TestTempDir dir("android-template-play");
+    auto project = androidTemplateProjectIn(dir / "game");
+    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    android.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
+    android.abiArm64V8a = false;
+    const fs::path target = dir / "export";
+    std::string error;
+    ASSERT_TRUE(exportfiles::mirrorTree(workspace, target / "workspaces" / "androidstudio", true, error)) << error;
+    const fs::path java = fs::path("platform") / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
+    fs::create_directories((target / java).parent_path());
+    fs::copy_file(androidTemplateRepo / "engine" / java, target / java);
+    Exporter exporter;
+    ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error)) << error;
+    std::vector<std::string> codes;
+    for (const BuildWarning& warning : exporter.getResult().warnings) codes.push_back(warning.code);
+    EXPECT_EQ(codes, (std::vector<std::string>{"W-ANDROID-TARGET-SDK", "W-ANDROID-64-BIT"}));
+}
+
+// 32-bit x86 is no longer built (no player or export ships it): an old project's x86 is dropped
+// with a warning, and one that kept x86 alone (it was on by default) exports x86_64 instead of
+// failing for want of an architecture; set_project_settings refuses it, naming the ones left
+TEST(AndroidTemplate, OldProjectsLoseX86WithAWarning) {
+    struct Case { const char* architectures; const char* abis; size_t warnings; };
+    const Case cases[] = {
+        {"", "\"arm64-v8a\", \"armeabi-v7a\", \"x86_64\"", 0},
+        {"{armeabi-v7a: false, arm64-v8a: false, x86_64: false}", "\"x86_64\"", 1},
+        {"{x86: true, armeabi-v7a: false, x86_64: false}", "\"arm64-v8a\"", 1},
+        {"{x86: false, armeabi-v7a: false}", "\"arm64-v8a\", \"x86_64\"", 0},
+    };
+    for (const Case& c : cases) {
+        TestTempDir dir("android-template-x86");
+        fs::create_directories(dir / "game" / "assets");
+        std::ofstream(dir / "game" / "project.yaml") << "name: AndroidGame\nassetsDir: assets\nluaDir: assets\n"
+            << (*c.architectures ? std::string("android:\n  architectures: ") + c.architectures + "\n" : std::string());
+        jasperengine::test::LogCapture log;
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir / "game", false)) << c.architectures;
+        EXPECT_EQ(log.count(D_LOG_WARN, "x86 (32-bit) is no longer built"), c.warnings) << c.architectures;
+        std::string error;
+        const std::string gradle = exportGradle(project, dir / "export", error);
+        ASSERT_FALSE(gradle.empty()) << c.architectures << ": " << error;
+        EXPECT_NE(gradle.find(std::string("                abiFilters ") + c.abis + "\n"), std::string::npos) << c.architectures << "\n" << gradle;
+        EXPECT_EQ(gradle.find("\"x86\""), std::string::npos) << c.architectures;
+        EXPECT_EQ(YAML::Dump(Stream::encodeProject(&project)).find("x86:"), std::string::npos) << c.architectures;
+    }
+
+    TestTempDir dir("android-template-x86-setting");
+    auto project = androidTemplateProjectIn(dir / "game");
+    SettingsContext ctx;
+    ctx.projectPtr = project.get();
+    const SettingRow* row = SettingsRegistry::get().find("android.abis");
+    ASSERT_NE(row, nullptr);
+    std::string error;
+    EXPECT_FALSE(row->set(ctx, mcp::Json::array({"arm64-v8a", "x86"}), false, error));
+    EXPECT_EQ(error, "unknown ABI \"x86\"; use armeabi-v7a, arm64-v8a, x86_64");
+    EXPECT_EQ(row->get(ctx), mcp::Json::array({"armeabi-v7a", "arm64-v8a", "x86_64"}));
+}
+
 // red before REQ-17: CMake was not pinned and the image installed no NDK or CMake
 TEST(AndroidTemplate, PinsTheImagesNdkAndCMake) {
     const std::string gradle = TestTempDir::read(workspace / "app" / "build.gradle");
@@ -156,6 +218,23 @@ TEST(AndroidTemplate, PinsTheImagesNdkAndCMake) {
     EXPECT_NE(docker.find("ARG ANDROID_NDK=" + ndk[1].str()), std::string::npos) << docker;
     EXPECT_NE(docker.find("ARG ANDROID_CMAKE=" + cmake[1].str()), std::string::npos) << docker;
     EXPECT_NE(docker.find("\"ndk;${ANDROID_NDK}\" \"cmake;${ANDROID_CMAKE}\""), std::string::npos) << docker;
+}
+
+// a source export's manifest declares a game, so Android 16 keeps its orientation lock on large
+// screens (red before: no appCategory); the template's own manifest says the same
+TEST(AndroidTemplate, ManifestDeclaresAGame) {
+    TestTempDir dir("android-template-category");
+    auto project = androidTemplateProjectIn(dir / "game");
+    std::string error;
+    ASSERT_FALSE(exportGradle(*project, dir / "export", error).empty()) << error;
+    const std::string manifest = TestTempDir::read(dir / "export" / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+    const size_t application = manifest.find("<application");
+    const size_t category = manifest.find("android:appCategory=\"game\"");
+    ASSERT_NE(category, std::string::npos) << manifest;
+    EXPECT_GT(category, application);
+    EXPECT_LT(category, manifest.find('>', application)) << manifest;
+    const std::string base = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(base.find("android:appCategory=\"game\""), std::string::npos) << base;
 }
 
 // F2 (brought into scope): an App Bundle's content is the install-time asset pack game_content

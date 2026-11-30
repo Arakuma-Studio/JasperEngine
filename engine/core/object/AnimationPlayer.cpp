@@ -4,6 +4,7 @@
 #include "AnimationPlayer.h"
 
 #include "animation/AnimationClipIO.h"
+#include "animation/ModelSubClips.h"
 #include "animation/AnimationPlayerRuntime.h"
 #include "animation/AnimatorAssetIO.h"
 #include "animation/AnimatorInstance.h"
@@ -14,9 +15,13 @@
 #include "subsystem/AnimatorSystem.h"
 #include "Scene.h"
 #include "Log.h"
+#include "System.h"
+#include "io/FileData.h"
+#include "io/ResourcePack.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace jasperengine;
 
@@ -189,6 +194,21 @@ void AnimationState::resetFootIK(){
 bool AnimationState::isHumanoid() const{
     const anim::PlayerStateRuntime* state = findState(scene, entity, name);
     return state && anim::stateIsHumanoid(*state);
+}
+
+int AnimationState::getTrackCount() const{
+    const anim::PlayerStateRuntime* state = findState(scene, entity, name);
+    if (!state || !state->bindings.clip) return 0;
+    int count = 0;
+    for (const AnimationClip::Track& track : state->bindings.clip->getTracks()){
+        if (track.isSampled() && !isHumanoidChannel(track.channel)) count++;
+    }
+    return count;
+}
+
+int AnimationState::getBoundTracks() const{
+    const anim::PlayerStateRuntime* state = findState(scene, entity, name);
+    return state ? (int)state->bindings.resolvedCount : 0;
 }
 
 void AnimationState::addMixingTransform(const std::string& path){
@@ -488,6 +508,29 @@ AnimationStateInfo AnimationPlayer::getStateInfo(const std::string& name) const{
 
 // authored fields (complete): a clip list change sets needsLoad
 
+namespace {
+
+    bool assetReadable(const std::string& path){
+        if (ResourcePack::contains(path)) return true;
+        FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
+        if (!file) return false;
+        std::fclose(file);
+        return true;
+    }
+
+    // #532: the editor's Project window and the MCP tools show an asset as "assets/anim/a.anim",
+    // the player reads it relative to the assets folder ("anim/a.anim"): a path in the first form
+    // that names no file is read in the second (a folder really named "assets" keeps working)
+    std::string playerAssetPath(const std::string& path){
+        static const std::string prefix = "assets/";
+        if (path.compare(0, prefix.size(), prefix) != 0) return path;
+        anim::SubClipReference reference;
+        const std::string file = anim::parseSubClipReference(path, reference) ? reference.model : path;
+        return assetReadable(file) ? path : path.substr(prefix.size());
+    }
+
+}
+
 bool AnimationPlayer::addClip(const std::string& path){
     return addClip(path, "");
 }
@@ -499,7 +542,7 @@ bool AnimationPlayer::addClip(const std::string& path, const std::string& name){
 bool AnimationPlayer::addClip(const std::string& path, const std::string& name, const AnimationClipOptions& options){
     AnimationPlayerComponent& player = getComponent<AnimationPlayerComponent>();
     AnimationPlayerClip entry;
-    entry.clip = path;
+    entry.clip = playerAssetPath(path);
     entry.name = name;
     entry.retarget = options.retarget;
     entry.mirror = options.mirror;
@@ -668,7 +711,7 @@ int AnimationPlayer::addLayer(const std::string& name, float weight, const std::
     if (!anim::layerBlendFromName(blend, mode)){
         Log::warn("Animation Player '%s': unknown blend '%s' (override or additive): using override", getName().c_str(), blend.c_str());
     }
-    return anim::addLayer(getComponent<AnimationPlayerComponent>(), name, weight, mode, mask);
+    return anim::addLayer(getComponent<AnimationPlayerComponent>(), name, weight, mode, mask.empty() ? mask : playerAssetPath(mask));
 }
 
 bool AnimationPlayer::removeLayer(int layer){
@@ -737,13 +780,13 @@ float AnimationPlayer::getLayerWeight(const std::string& layer) const{
 void AnimationPlayer::setLayerMask(int layer, const std::string& mask){
     AnimationPlayerComponent& player = getComponent<AnimationPlayerComponent>();
     const int index = anim::layerIndex(player, layer, getName());
-    if (index >= 0) anim::setLayerMask(player, index, mask, getName());
+    if (index >= 0) anim::setLayerMask(player, index, mask.empty() ? mask : playerAssetPath(mask), getName());
 }
 
 void AnimationPlayer::setLayerMask(const std::string& layer, const std::string& mask){
     AnimationPlayerComponent& player = getComponent<AnimationPlayerComponent>();
     const int index = anim::layerIndex(player, layer, getName());
-    if (index >= 0) anim::setLayerMask(player, index, mask, getName());
+    if (index >= 0) anim::setLayerMask(player, index, mask.empty() ? mask : playerAssetPath(mask), getName());
 }
 
 std::string AnimationPlayer::getLayerMask(int layer) const{
