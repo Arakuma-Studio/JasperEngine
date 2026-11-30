@@ -5,6 +5,7 @@
 
 #include "TestUtil.h"
 
+#include "pose/PoseRanges.h"
 #include "pose/PoseSampler.h"
 #include "pose/PoseTween.h"
 
@@ -187,6 +188,137 @@ TEST(PoseSampler, MovingHoldsDriftDuringAHold){
     sample(drifting, 0.05f, a);
     sample(drifting, 0.45f, b);
     EXPECT_GT(rotationError(a.rotations[boneIndex(H::LeftUpperArm)], b.rotations[boneIndex(H::LeftUpperArm)]), degToRad(3.0));
+}
+
+namespace {
+
+    // the auto curve, read through its file name (so the test builds before the curve exists)
+    TransitionCurve autoCurve(){
+        TransitionCurve curve = TransitionCurve::Spring;
+        EXPECT_TRUE(curveFromName("auto", curve));
+        EXPECT_STREQ(curveName(curve), "auto");
+        return curve;
+    }
+
+    // slot b's body angular velocity (rad/s) over [t, t + h] and the hips' velocity
+    Vec3d bodyRate(const SamplerInput& input, double t, double h, int b, Vec3d* hipsRate = nullptr){
+        HumanPose a, c;
+        sample(input, static_cast<float>(t), a);
+        sample(input, static_cast<float>(t + h), c);
+        if (hipsRate) *hipsRate = (Vec3d(c.hipsPosition) - Vec3d(a.hipsPosition)) * (1.0 / h);
+        return toRotationVector(Quatd(a.rotations[b]).normalized().inverse() * Quatd(c.rotations[b]).normalized()) * (1.0 / h);
+    }
+
+    std::vector<BodyPose> walkBodies(){
+        return {
+            bodyWith({{"left_upper_arm.forward", -30}, {"left_lower_arm.bend", 20}, {"left_upper_leg.forward", 30}, {"hips.turn", -8}}),
+            bodyWith({{"left_upper_arm.forward", 0}, {"left_lower_arm.bend", 35}, {"left_upper_leg.forward", 0}, {"hips.turn", 0},
+                      {"left_lower_leg.bend", 40}}),
+            bodyWith({{"left_upper_arm.forward", 30}, {"left_lower_arm.bend", 50}, {"left_upper_leg.forward", -25}, {"hips.turn", 8}}),
+            bodyWith({{"left_upper_arm.forward", 5}, {"left_lower_arm.bend", 30}, {"left_upper_leg.forward", 5}, {"hips.turn", 0},
+                      {"left_lower_leg.bend", 20}}),
+        };
+    }
+
+}
+
+// #116: the auto curve passes through every pose at its time without stopping and without a
+// velocity kink (C1), where Linear kinks and Smooth stops; a pose with a hold still rests
+TEST(PoseSampler, AutoCurveIsSmoothThroughThePoses){
+    const PoseRig& rig = *tposeRig().rig;
+    for (bool loop : {true, false}){
+        PoseAnimationData data = makeAnimation(walkBodies(), loop, 0.0f);
+        data.settings.transition.curve = autoCurve();
+        data.settings.transition.duration = 0.25f;
+        data.settings.overlap = 0.0f;      // every bone on the keys' times
+        data.settings.looseness = 0.0f;
+        data.poses[2].customTransition = true;   // uneven spacing keeps the tangents in time
+        data.poses[2].transition = data.settings.transition;
+        data.poses[2].transition.duration = 0.4f;
+        const SamplerInput input = inputFor(data, rig);
+        const int arm = boneIndex(H::LeftUpperArm);
+        const double h = 1e-3;
+        for (size_t k = 1; k < data.poses.size() - (loop ? 0 : 1); k++){
+            const double t = input.timeline.start[k];   // hold 0: the key is reached at its segment's start
+            HumanPose at;
+            sample(input, static_cast<float>(t), at);
+            EXPECT_LT(maxRotationDifference(at, input.keys[k]), 1e-5) << "through key " << k;
+            Vec3d hipsBefore, hipsAfter;
+            const Vec3d before = bodyRate(input, t - h, h, arm, &hipsBefore);
+            const Vec3d after = bodyRate(input, t, h, arm, &hipsAfter);
+            // key 1 lies between its neighbours (the arm passes through it); key 2 is an extreme
+            if (k == 1){
+                EXPECT_GT(after.length(), 0.3) << "does not stop at key " << k;
+            }
+            // (the finite differences straddle the key: a C1 curve still differs by its acceleration times h)
+            EXPECT_LT((after - before).length(), 0.1 * std::max(after.length(), before.length()) + 0.05)
+                << "no kink at key " << k << " (loop " << loop << ")";
+            EXPECT_LT((hipsAfter - hipsBefore).length(), 0.1 * std::max(hipsAfter.length(), hipsBefore.length()) + 0.05) << "hips at key " << k;
+        }
+    }
+
+    // Linear kinks where the arm turns back (key 2: forward 0 -> 30 -> 5), what auto smooths
+    PoseAnimationData linear = makeAnimation(walkBodies(), true, 0.0f);
+    linear.settings.transition.curve = TransitionCurve::Linear;
+    linear.settings.transition.duration = 0.25f;
+    linear.settings.overlap = 0.0f;
+    linear.settings.looseness = 0.0f;
+    const SamplerInput linearInput = inputFor(linear, rig);
+    const double t2 = linearInput.timeline.start[2];
+    const Vec3d before = bodyRate(linearInput, t2 - 1e-3, 1e-3, boneIndex(H::LeftUpperArm));
+    const Vec3d after = bodyRate(linearInput, t2, 1e-3, boneIndex(H::LeftUpperArm));
+    EXPECT_GT((after - before).length(), 0.1 * std::max(after.length(), before.length()) + 0.05);
+
+    // a held key rests: zero rate on both sides
+    PoseAnimationData held = makeAnimation(walkBodies(), true, 0.0f);
+    held.settings.transition.curve = autoCurve();
+    held.settings.overlap = 0.0f;
+    held.settings.looseness = 0.0f;
+    held.poses[1].hold = 0.2f;
+    const SamplerInput heldInput = inputFor(held, rig);
+    const double arrive = heldInput.timeline.start[0] + held.settings.transition.duration;
+    // (a short step: the rate falls to zero at the key, the step's average is half its acceleration times h)
+    EXPECT_LT(bodyRate(heldInput, arrive - 1e-4, 1e-4, boneIndex(H::LeftUpperArm)).length(), 0.05);
+    EXPECT_LT(bodyRate(heldInput, heldInput.timeline.start[1], 1e-4, boneIndex(H::LeftUpperArm)).length(), 0.05);
+}
+
+// #117 (pose-hand-shapes AC2): a hand's shape moves with its hand's timing, every curve, and
+// mirrors with the hands; the auto curve carries it smoothly too
+TEST(PoseSampler, HandShapesFollowTheHandsTiming){
+    const PoseRig& rig = *tposeRig().rig;
+    std::vector<BodyPose> bodies(3);
+    const size_t index = (size_t)handValueIndex(BodySide::Left, HandValue::Index);
+    const size_t right = (size_t)handValueIndex(BodySide::Right, HandValue::Thumb);
+    bodies[1].hands[index] = 1.0f;
+    bodies[2].hands[index] = 0.5f;
+    bodies[1].hands[right] = 0.4f;
+    PoseAnimationData data = makeAnimation(bodies, false, 0.2f);
+    data.settings.transition.curve = TransitionCurve::Linear;
+    data.settings.transition.duration = 0.4f;
+    data.settings.overlap = 0.0f;
+    data.settings.looseness = 0.0f;
+    SamplerInput input = inputFor(data, rig);
+    HumanPose out;
+    sample(input, static_cast<float>(input.timeline.start[0] + 0.2), out);
+    EXPECT_NEAR(out.hands[index], 0.5f, 1e-5) << "half way, linear";
+    EXPECT_NEAR(out.hands[right], 0.2f, 1e-5);
+    sample(input, static_cast<float>(input.timeline.length), out);
+    EXPECT_NEAR(out.hands[index], 0.5f, 1e-5) << "the last key";
+    // the frames carry them
+    const std::vector<HumanPose> f = frames(input, 30);
+    float most = 0.0f;
+    for (const HumanPose& frame : f) most = std::max(most, frame.hands[index]);
+    EXPECT_NEAR(most, 1.0f, 1e-3);
+    // auto: through the middle key without a stop
+    data.settings.transition.curve = autoCurve();
+    data.poses[1].hold = 0.0f;
+    data.poses[2].body.hands[index] = 1.5f;   // still rising after key 1 (the sampler does not clamp)
+    input = inputFor(data, rig);
+    HumanPose before, after;
+    const double t1 = input.timeline.start[1];
+    sample(input, static_cast<float>(t1 - 0.01), before);
+    sample(input, static_cast<float>(t1 + 0.01), after);
+    EXPECT_GT(after.hands[index] - before.hands[index], 0.01f);
 }
 
 TEST(PoseSampler, FramesCountAndLoopSeam){

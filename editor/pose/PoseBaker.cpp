@@ -142,6 +142,35 @@ namespace {
                 plans.push_back(hips);
             }
         }
+        // the hand shapes (#117): the finger joints' rotations, only when a pose has one
+        bool shaped = false;
+        for (const pose::PoseKey& key : data.poses) shaped = shaped || pose::hasHandShape(key.body.hands);
+        for (int j = 0; shaped && j < pose::HUMAN_FINGER_BONE_COUNT; j++){
+            const int bone = rig.fingerBone(pose::extraAt(j));
+            if (bone < 0 || static_cast<size_t>(bone) >= info->boneEntities.size() || info->boneEntities[bone] == NULL_ENTITY){
+                continue;
+            }
+            TrackPlan plan;
+            plan.bone = info->boneEntities[bone];
+            plan.name = scene->getEntityName(plan.bone) + " rotation";
+            const bool bridged = static_cast<size_t>(bone) < info->bridges.size() && !(info->bridges[bone] == Matrix4());
+            const Matrix4 unbridge = bridged ? info->bridges[bone].inverse() : Matrix4();
+            const pose::SkeletonBone& rest = rig.skeleton().bones[bone];
+            for (const pose::HumanPose& frame : frames){
+                const Quaternion rotation = rig.localRotationPrecise(bone, frame).toQuaternion();
+                if (bridged){
+                    const Matrix4 local = unbridge * Matrix4::translateMatrix(rest.position) * rotation.getRotationMatrix() *
+                                          Matrix4::scaleMatrix(rest.scale);
+                    Vector3 p, s;
+                    Quaternion r;
+                    local.decompose(p, s, r);
+                    plan.rotations.push_back(r);
+                }else{
+                    plan.rotations.push_back(rotation);
+                }
+            }
+            plans.push_back(plan);
+        }
         out.length = length;
         out.frames = static_cast<int>(frames.size());
         return true;

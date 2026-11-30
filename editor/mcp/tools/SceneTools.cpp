@@ -1915,7 +1915,7 @@ void applyPostProcessingPresetTool(const CallPtr& call) {
 const char* lutEncodingId(LutInputEncoding encoding) {
     const PostProcessingSettings::Field* field = PostProcessingSettings::findField("lutInputEncoding");
     const int index = (int)encoding;
-    return field && field->enumNames && index >= 0 && index <= (int)LutInputEncoding::DAVINCI_INTERMEDIATE ? field->enumNames[index] : "auto";
+    return field && field->enumNames && index >= 0 && index <= (int)LutInputEncoding::GAMMA22 ? field->enumNames[index] : "auto";
 }
 
 void inspectColorLutTool(const CallPtr& call) {
@@ -2022,7 +2022,7 @@ void getPostProcessingStatusTool(const CallPtr& call) {
     Json out = {{"scene_id", scene->id}, {"playing", playing}, {"tail_color", tiers.tailColor}, {"uber", tiers.uber},
                 {"uber_features", features}, {"render_scale", McpValues::number(tiers.renderScale)},
                 {"render_scale_applied", McpValues::number(applied)}, {"passes", passes}, {"passes_estimate", true},
-                {"dynamic_resolution", dynamicResolutionToJson(status)}};
+                {"dynamic_resolution", dynamicResolutionToJson(status)}, {"depth_of_field", tiers.depthOfField}};
     // Cavity (S100) as the main camera drew it last frame; until it draws, the type and samples the
     // settings resolve to on this device tier
     static const char* const cavityTypes[] = {"screen", "world", "both"};
@@ -2039,6 +2039,7 @@ void getPostProcessingStatusTool(const CallPtr& call) {
                   tiers.tailColor ? "in-shader colour" : "no in-shader colour", tiers.uber ? "on" : "off", applied);
     std::string message = text;
     if (!features.empty()) message += ", features " + describeUberFeatures(tiers.uberFeatures);
+    if (tiers.depthOfField) message += ", depth of field";
     if (status.enabled) {
         std::snprintf(text, sizeof(text), "; dynamic resolution %s (%s, %.2f, %.1f / %.1f ms)", status.running ? "running" : "idle",
                       status.source, status.scale, status.smoothedMs, status.targetMs);

@@ -1114,6 +1114,10 @@ namespace jasperengine::editor::spritenormals {
                 }
             }
             if (!o.dryRun) {
+                // the normal maps import as normal maps (#93)
+                for (Item& item : items) {
+                    for (OutputFile& meta : normalMapMetas(item.prepared.projectDir, item.files)) all.push_back(std::move(meta));
+                }
                 std::string failedPath;
                 if (!writeOutputsDirect(all, failedPath, error)) {
                     return state.fail(1, "write_failed", "could not write " + shown(o, fs::u8path(failedPath)) + ": " + error + "; nothing was written",

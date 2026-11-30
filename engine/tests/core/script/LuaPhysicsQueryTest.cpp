@@ -3,7 +3,9 @@
 
 // The spatial queries' Lua beside S96's (docs/specs/spatial-queries.md AC12, R28): the NonAlloc
 // forms write GameObject ids and collider indices, clear the rest of the tables and make no
-// garbage once they have grown; MeshRaycast's overlaps read trees.
+// garbage once they have grown; MeshRaycast's overlaps read trees. Physics.raycastXYZ and
+// Physics2D.raycastXY (#434, #447): numbers in, the hit written into the caller's table, no
+// garbage on a hit or a miss where Physics.raycast makes a RayReturn per call.
 
 #include "Scene.h"
 #include "registry/PhysicsLayers.h"
@@ -107,6 +109,61 @@ TEST(LuaPhysicsQuery, NonAllocFillsAndClears){
     lua_pushnil(L);
     lua_setglobal(L, "queryScene");
 }
+
+TEST(LuaPhysicsQuery, RaycastXYZFillsAResultWithoutGarbage){
+    lua_State* L = LuaBinding::getLuaState();
+    std::unique_ptr<Scene> owner;
+    Scene& scene = *test::newPhysicsScene(owner);
+    const Entity entity = test::placedEntity(scene, Vector3(0, 0, 0));
+    RigidbodyComponent body;
+    body.type = BodyType::STATIC;
+    body.colliders.resize(1);
+    body.colliders[0].type = Collider3DType::SPHERE;
+    body.colliders[0].radius = 0.5f;
+    scene.addComponent<RigidbodyComponent>(entity, body);
+    test::stepScene(scene, 1);
+    luabridge::setGlobal(L, &scene, "queryScene");
+    lua_pushinteger(L, (lua_Integer)entity);
+    lua_setglobal(L, "BODY");
+
+    EXPECT_EQ(runPhysicsQueryLua(L, R"(
+        local scene = queryScene
+        local hit = {}
+        assert(Physics.raycastXYZ(scene, -5, 0, 0, 1, 0, 0, 10, hit) == true)
+        local ray = Physics.raycast(scene, Vector3(-5, 0, 0), Vector3(1, 0, 0), 10)
+        assert(hit.hit == true and hit.body == BODY and hit.colliderIndex == 0)
+        assert(math.abs(hit.distance - ray.distance) < 1e-5 and math.abs(hit.distance - 4.5) < 1e-3, "distance " .. hit.distance)
+        assert(hit.pointX == ray.point.x and hit.pointY == ray.point.y and hit.pointZ == ray.point.z)
+        assert(hit.normalX == ray.normal.x and hit.normalY == ray.normal.y and hit.normalZ == ray.normal.z)
+        assert(Physics.raycastXYZ(scene, -5, 3, 0, 1, 0, 0, 10, hit) == false)
+        assert(hit.hit == false and hit.distance == 0 and hit.body == 0 and hit.pointX == 0, "a miss writes zeros")
+        assert(Physics.raycastXYZ(scene, -5, 0, 0, 1, 0, 0, 10, hit, 0) == false, "layer mask 0")
+        assert(Physics.raycastXYZ(scene, -5, 0, 0, 1, 0, 0, 10, hit, -1, {ignore = {BODY}}) == false, "options.ignore")
+        local ok, err = pcall(Physics.raycastXYZ, scene, -5, 0, 0, 1, 0, 0, 10)
+        assert(not ok and tostring(err):find("result"), tostring(err))
+        ok, err = pcall(Physics.raycastXYZ, scene, -5, 0, Vector3(), 1, 0, 0, 10, hit)
+        assert(not ok and tostring(err):find("originZ"), tostring(err))
+
+        local function garbage(f)
+            collectgarbage("collect")
+            collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
+            local before = collectgarbage("count")
+            for i = 1, 1000 do f() end
+            local after = collectgarbage("count")
+            collectgarbage("restart")
+            return (after - before) * 1024
+        end
+        assert(garbage(function() Physics.raycastXYZ(scene, -5, 0, 0, 1, 0, 0, 10, hit) end) == 0, "a hit")
+        assert(garbage(function() Physics.raycastXYZ(scene, -5, 3, 0, 1, 0, 0, 10, hit) end) == 0, "a miss")
+        local origin, direction = Vector3(-5, 3, 0), Vector3(1, 0, 0)
+        assert(garbage(function() Physics.raycast(scene, origin, direction, 10) end) > 0, "Physics.raycast's RayReturn, even on a miss")
+    )"), "");
+
+    lua_pushnil(L);
+    lua_setglobal(L, "queryScene");
+}
 #endif
 
 // R12, R28: a tree a MeshRaycast overlap finds reads its kind, id and prototype; a NonAlloc form
@@ -180,6 +237,38 @@ TEST(LuaPhysicsQuery, NonAlloc2DFillsAndClears){
         assert(Physics2D.overlapCircleNonAlloc(scene, Vector2(500, 500), 10, t) == 0 and #t == 0)
         local ok, err = pcall(Physics2D.overlapCapsuleNonAlloc, scene, Vector2(0, 0), Vector2(20, 60), 7, 0, t)
         assert(not ok and tostring(err):find("capsuleDirection"), tostring(err))
+    )"), "");
+
+    // #447: the 2D ray with numbers, into a kept table
+    EXPECT_EQ(runPhysicsQueryLua(L, R"(
+        local scene = queryScene
+        local hit = {}
+        assert(Physics2D.raycastXY(scene, -200, 0, 1, 0, 400, hit) == true)
+        local ray = Physics2D.raycast(scene, Vector2(-200, 0), Vector2(1, 0), 400)
+        assert(hit.hit == true and hit.body == BODY and hit.colliderIndex == 0 and hit.pointZ == nil)
+        assert(math.abs(hit.distance - ray.distance) < 1e-4 and math.abs(hit.pointX + 32) < 0.01, "point " .. hit.pointX)
+        assert(hit.pointX == ray.point.x and hit.pointY == ray.point.y and hit.normalX == ray.normal.x and hit.normalY == ray.normal.y)
+        assert(Physics2D.raycastXY(scene, -200, 300, 1, 0, 400, hit) == false and hit.hit == false and hit.body == 0)
+        local ok, err = pcall(Physics2D.raycastXY, scene, -200, 0, 1, "0", 400, hit)
+        assert(not ok and tostring(err):find("directionY"), tostring(err))
+        ok, err = pcall(Physics2D.raycastXY, scene, -200, 0, 1, 0, 400, 7)
+        assert(not ok and tostring(err):find("result"), tostring(err))
+
+        local function garbage(f)
+            collectgarbage("collect")
+            collectgarbage("stop")
+            -- after the collect: a full collection shrinks the call stack, which the first nested call regrows
+            f()
+            local before = collectgarbage("count")
+            for i = 1, 1000 do f() end
+            local after = collectgarbage("count")
+            collectgarbage("restart")
+            return (after - before) * 1024
+        end
+        assert(garbage(function() Physics2D.raycastXY(scene, -200, 0, 1, 0, 400, hit) end) == 0, "a hit")
+        assert(garbage(function() Physics2D.raycastXY(scene, -200, 300, 1, 0, 400, hit) end) == 0, "a miss")
+        local origin, direction = Vector2(-200, 300), Vector2(1, 0)
+        assert(garbage(function() Physics2D.raycast(scene, origin, direction, 400) end) > 0, "Physics2D.raycast's RayReturn, even on a miss")
     )"), "");
     lua_pushnil(L);
     lua_setglobal(L, "queryScene");

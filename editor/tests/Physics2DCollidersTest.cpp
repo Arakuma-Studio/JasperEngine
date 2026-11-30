@@ -16,6 +16,7 @@
 #include "pool/PhysicsMaterialPool.h"
 #include "yaml-cpp/yaml.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -219,6 +220,36 @@ TEST(Physics2DColliders, ContinuousBodiesDoNotTunnel) {
     // (a discrete one may tunnel through the thin moving wall: x[0])
     (void)x[0];
     EXPECT_LT(x[1], 200.0f) << "a continuous body stops at it";
+}
+
+// #444: Continuous is a Box2D bullet, and Box2D 3.1 never swept a bullet against another bullet
+// (Box2D v2 and Unity did), so a Continuous ball landing at 10 m/s on a resting Continuous box sank
+// into it for a step. With the box Discrete it was swept against the box: the control. The step
+// before the landing leaves 5 cm, past the speculative reach.
+TEST(Physics2DColliders, ContinuousBodiesDoNotSinkIntoEachOther) {
+    const float m = 64.0f;
+    for (CollisionDetectionMode2D boxMode : {CollisionDetectionMode2D::DISCRETE, CollisionDetectionMode2D::CONTINUOUS}){
+        World2D world;
+        const Entity floor = world.body(Vector3(0, -0.5f * m, 0), BodyType::STATIC);
+        world.rb(floor).createCenteredBoxCollider(40.0f * m, 1.0f * m);
+        const Entity box = world.body(Vector3(0, 0.5f * m, 0), BodyType::DYNAMIC);
+        world.rb(box).createCenteredBoxCollider(1.0f * m, 1.0f * m);
+        world.component(box).collisionDetection = boxMode;
+        const Entity ballBody = world.body(Vector3(0, (1.0f + 1.05f + 0.3f) * m, 0), BodyType::DYNAMIC);
+        world.rb(ballBody).createCircleCollider(Vector2(0, 0), 0.3f * m);
+        world.component(ballBody).collisionDetection = CollisionDetectionMode2D::CONTINUOUS;
+        world.component(ballBody).gravityScale = 0.0f;
+        world.load();
+        world.rb(ballBody).setLinearVelocity(Vector2(0.0f, -10.0f * m));
+        float lowest = 1e9f;
+        for (int i = 0; i < 30; i++){
+            world.step();
+            const float gap = (world.rb(ballBody).getPosition().y - 0.3f * m) - (world.rb(box).getPosition().y + 0.5f * m);
+            lowest = std::min(lowest, gap / m);
+        }
+        EXPECT_GT(lowest, -0.02f) << (boxMode == CollisionDetectionMode2D::CONTINUOUS ? "both Continuous" : "the box Discrete")
+                                  << ": the ball went this far (m) into the box";
+    }
 }
 
 TEST(Physics2DColliders, StartAsleepAndExplicitCenterOfMass) {

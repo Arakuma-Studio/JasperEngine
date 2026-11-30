@@ -17,8 +17,14 @@ its tier, not on its maths:
 |---|---|---|
 | T0, in the shaders | exposure, tone mapping (`tonemap`: none, aces, neutral, reinhard, agx), colour grading (white balance, contrast, saturation, lift/gamma/gain, LUT strip or `.cube`), monochrome (grayscale/sepia), vignette, dither | **0 passes**: one LUT tap at the end of every scene shader (baked on the CPU when a value changes; a `.cube` is baked into it too) |
 | T1, the uber pass | FXAA, chromatic aberration, pixelate, CRT, edge detect, film grain (classic, lens, filmic), sharpen, VHS, film damage, `render_scale` below 1, dynamic resolution | **1 fullscreen pass** shared by all of them; with fixed resolution it is the upscale blit drawn anyway (no pass added). With it on, the grade, vignette and dither move into it (still no pass of their own) |
-| T2, the chain | bloom, blur, halation | small passes from a quarter of the resolution plus the uber pass that composites them: bloom **7** (about 0.17 of a screen), blur **1 + 2 x ceil(`blur_radius`)** (3 at radius 1, 5 to radius 2, 7 above), halation **0** with bloom on (it reads bloom's 1/4 and 1/8 levels) or **2** without (a threshold prefilter to 1/4 and one level to 1/8, about 0.08 of a screen) |
+| T2, the chain | bloom, blur, halation, depth of field | small passes from a quarter of the resolution plus the uber pass that composites them: bloom **7** (about 0.17 of a screen), blur **1 + 2 x ceil(`blur_radius`)** (3 at radius 1, 5 to radius 2, 7 above), halation **0** with bloom on (it reads bloom's 1/4 and 1/8 levels) or **2** without (a threshold prefilter to 1/4 and one level to 1/8, about 0.08 of a screen), depth of field **2 + 2 x ceil(`depth_of_field_radius`)** (blur's chain and one full-resolution composite), plus a depth pre-pass of the opaque meshes when nothing else draws one (none extra with SSAO or SSR) |
 | T3, custom passes | `post_process` passes (library `@shader postprocess` shaders or your forks) | **1 pass each** at the scene's resolution times the pass's `scale` squared, before the uber pass. Without the uber pass an exported game ends the chain with a blit to the screen (with fixed resolution, a copy after a last pass below full size) |
+
+The scene's `background_color` is a display colour (sRGB, shown as picked): exposure and tone
+mapping never change it, the grade, vignette and dither do, on every tier, so the vignette darkens
+the background as it darkens the meshes. To match a lit floor to the background, set the background
+to the floor's rendered colour before the grade. With T0 alone and the vignette or dither on, the
+background pixels no mesh or sky covers take **1 draw** at the far plane (none with a sky).
 
 MSAA (`msaa_samples` 2 or 4) is part of the scene pass: the samples resolve at its end (in tile
 memory on tile-based GPUs) into the offscreen target the effects read. In an exported game with
@@ -152,7 +158,7 @@ Unity's layout, or a `.cube`: see Colour LUTs below).
 
 - Colour: `exposure` (stops), `tonemap`, `color_grading_enabled`, `temperature`, `tint`,
   `contrast`, `saturation`, `lift`, `gamma`, `gain`, `lut_texture` (an image strip or a `.cube`),
-  `lut_input_encoding` (a `.cube`'s input: auto, srgb, linear, logc3, acescct, cineon,
+  `lut_input_encoding` (the LUT's input: auto, srgb, linear, gamma22, logc3, acescct, cineon,
   davinci_intermediate), `lut_contribution`, `lut_size` (16 or 32), `monochrome_enabled`,
   `monochrome_mode` (grayscale, sepia), `monochrome_intensity`, `dither_enabled`.
 - Lens: `vignette_enabled`, `vignette_intensity`, `vignette_smoothness`, `vignette_roundness`,
@@ -184,6 +190,14 @@ Unity's layout, or a `.cube`: see Colour LUTs below).
   (none extra with SSAO or SSR); `get_post_processing_status` `cavity` says what drew.
 - Bloom and blur: `bloom_enabled`, `bloom_threshold`, `bloom_knee`, `bloom_intensity`,
   `bloom_tint`, `bloom_scatter`, `blur_enabled`, `blur_radius`, `blur_intensity`.
+- Depth of field, for a blurred background or foreground around a subject (not `blur_*`, which
+  blurs the whole screen, and not a custom post shader): `depth_of_field_enabled`,
+  `depth_of_field_focus_distance` (metres from the camera), `depth_of_field_focus_range` (fully
+  sharp depth around it), `depth_of_field_falloff` (metres from sharp to fully blurred),
+  `depth_of_field_radius` (0-4, as `blur_radius`), `depth_of_field_near_blur` (what is nearer
+  than the sharp range blurs too). A sharp object leaves no halo on a blurred background; a near
+  blur stays inside the near object's outline. Screen Space - Overlay documents and layer scenes
+  stay sharp; UI the camera draws is blurred with the scene.
 - Resolution: `render_scale` (0.5-1), `dynamic_resolution_enabled`,
   `dynamic_resolution_min_scale` (0.5-1), `dynamic_resolution_target_fps` (0: 60).
 
@@ -198,12 +212,14 @@ Color Grading LUT (one undo step). `inspect_color_lut {path}` reads one without 
 `proposed_encoding`, `reason`, `stage`.
 
 The LUT is baked into the engine's colour LUT on the CPU: no pass, no GPU cost. Where it applies
-depends on what its input is (`lut_input_encoding`; `auto` reads the title, e.g. "ACEScct", "LogC",
-"Cineon", "DaVinci Intermediate", and the input range):
+depends on what its input is (`lut_input_encoding`; for a `.cube`, `auto` reads the title, e.g.
+"ACEScct", "LogC", "Cineon", "DaVinci Intermediate", and the input range; for an image strip `auto`
+is `srgb`, and a set encoding holds for a strip as for a `.cube`):
 
 | Encoding | Stage | What the LUT sees |
 |---|---|---|
 | `srgb` (and `linear` with an input range up to 1) | display, where a strip sits in the grade | the graded display colour, converted to piecewise sRGB around the lookup |
+| `gamma22` | display | the graded display colour in the engine's own encoding (linear^(1/2.2)), used as it comes out: a strip baked for the reading before strips followed sRGB |
 | `logc3`, `acescct`, `cineon`, `davinci_intermediate` (and `linear` above 1) | scene, before the tone mapping | the exposed linear scene colour in the encoding's gamut and curve, decoded back after the lookup |
 
 A scene-stage LUT is part of the in-shader curve (T0). `lut_contribution` mixes either in.
@@ -300,10 +316,12 @@ p.filmGrainEnabled = true
 p.filmGrainType = FilmGrainType.LENS        -- CLASSIC, LENS, FILMIC
 p.filmGateMask = FilmGateMask.ACADEMY_137   -- NONE, ROUNDED, ACADEMY_137, WIDESCREEN_185, ANAMORPHIC_239
 p.lutTexture = "luts/look.cube"
-p.lutInputEncoding = LutInputEncoding.AUTO  -- SRGB, LINEAR, LOGC3, ACESCCT, CINEON, DAVINCI_INTERMEDIATE
+p.lutInputEncoding = LutInputEncoding.AUTO  -- SRGB, LINEAR, GAMMA22, LOGC3, ACESCCT, CINEON, DAVINCI_INTERMEDIATE
 p.dynamicResolutionEnabled = true
 p.cavityEnabled = true
 p.cavityType = CavityType.WORLD             -- SCREEN, WORLD, BOTH
+p.depthOfFieldEnabled = true
+p.depthOfFieldFocusDistance = 4.0           -- metres from the camera
 scene.postProcessing = p
 local d = scene:getDynamicResolution()      -- {scale, source, smoothedMs, targetMs, running, ...}
 scene:setDynamicResolutionOverride(0.75)    -- pin the scale; nil releases it

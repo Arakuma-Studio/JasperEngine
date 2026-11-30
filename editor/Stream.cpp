@@ -31,6 +31,7 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "util/WorldTransforms.h"
 #include "reflect/Reflect.h"
@@ -2999,6 +3000,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->getCxxStandard() != Project::defaultCxxStandard) {
         root["cxxStandard"] = project->getCxxStandard();
     }
+    // absent = follow (projects from before the setting); projects made since write keep
+    if (project->getChangedPropertyDefaults() == ChangedPropertyDefaults::Keep) {
+        root["changedPropertyDefaults"] = "keep";
+    }
     if (project->isPhysics2DEnabled() != Project::defaultPhysics2DEnabled) {
         root["physics2D"] = project->isPhysics2DEnabled();
     }
@@ -4045,6 +4050,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 cxxStandard, Project::defaultCxxStandard);
         }
         project->setCxxStandard(cxxStandard);
+    }
+
+    {
+        ChangedPropertyDefaults mode = Project::defaultChangedPropertyDefaults;
+        if (node["changedPropertyDefaults"]) {
+            const std::string text = node["changedPropertyDefaults"].Scalar();
+            if (text == "keep") mode = ChangedPropertyDefaults::Keep;
+            else if (text != "follow") Out::warning("Project changedPropertyDefaults '%s' is not keep or follow; defaults are followed", text.c_str());
+        }
+        project->setChangedPropertyDefaults(mode);
     }
 
     if (node["physics2D"]) {
@@ -6692,6 +6707,8 @@ bool editor::Stream::isGeneratedMesh(const EntityRegistry* registry, Signature s
            signature.test(registry->getComponentId<TilemapLayerComponent>()) ||
            signature.test(registry->getComponentId<MeshPolygonComponent>()) ||
            signature.test(registry->getComponentId<TerrainComponent>()) ||
+           // a Decal Projector's Mesh is built from the surfaces in its box: material and flags, no geometry
+           signature.test(registry->getComponentId<DecalProjectorComponent>()) ||
            // the Spline Extrude's Mesh is its chunks' template: material and flags, no geometry
            signature.test(registry->getComponentId<SplineExtrudeComponent>());
 }

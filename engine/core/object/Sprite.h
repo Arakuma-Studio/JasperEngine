@@ -57,6 +57,8 @@ namespace jasperengine{
         unsigned int getWidth() const;
         unsigned int getHeight() const;
 
+        // Unity's Flip Y (#371): the image upside down against its camera's orientation
+        // (SpriteComponent::mirrorY)
         void setFlipY(bool flipY);
         bool isFlipY() const;
 
@@ -117,6 +119,8 @@ namespace jasperengine{
         std::string getSheet() const;
         // the sheet (loaded now when the sprite has not drawn it yet); null without one
         std::shared_ptr<const SpriteSheetData> getSheetData() const;
+        // the frame shown: a sheet sprite's index, else the inline frame whose rect it draws (-1:
+        // none of them, #414)
         int getFrameIndex() const;
         std::string getFrameName() const;
         // the sheet's frames, or the inline ones

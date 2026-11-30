@@ -222,6 +222,46 @@ namespace jasperengine::editor::sprite {
         return sheet;
     }
 
+    SheetMerge mergeSheetFrames(const TextureSheetSettings& existing, const std::vector<SpriteFrameData>& pixelFrames, const std::string& prefix) {
+        SheetMerge merge;
+        merge.sheet = existing;
+        merge.sheet.mode = TextureSpriteMode::MULTIPLE;
+        std::vector<TextureSheetFrame>& frames = merge.sheet.frames;
+        auto findFrame = [&frames](auto&& matches) {
+            for (size_t i = 0; i < frames.size(); i++) {
+                if (matches(frames[i])) return static_cast<int>(i);
+            }
+            return -1;
+        };
+        for (const SpriteFrameData& cut : pixelFrames) {
+            Rect rect = cut.rect;
+            int index = findFrame([&rect](const TextureSheetFrame& f) { Rect r = f.rect; return !(r != rect); });
+            if (index >= 0) {
+                merge.kept++;
+            } else if (!cut.name.empty() && (index = findFrame([&cut](const TextureSheetFrame& f) { return f.name == cut.name; })) >= 0) {
+                // the frame cut again: a new rect, none of the old one's pivot, border or trim
+                TextureSheetFrame& f = frames[static_cast<size_t>(index)];
+                f = TextureSheetFrame();
+                f.name = cut.name;
+                f.rect = cut.rect;
+                merge.changed++;
+            } else {
+                TextureSheetFrame f;
+                f.name = cut.name;
+                for (int n = 0; f.name.empty(); n++) {
+                    const std::string wanted = prefix + std::to_string(n);
+                    if (findFrame([&wanted](const TextureSheetFrame& g) { return g.name == wanted; }) < 0) f.name = wanted;
+                }
+                f.rect = cut.rect;
+                index = static_cast<int>(frames.size());
+                frames.push_back(f);
+                merge.added++;
+            }
+            merge.indices.push_back(index);
+        }
+        return merge;
+    }
+
     std::vector<LegacySprite> scanSceneFile(const fs::path& file, const std::string& owner, const fs::path& assetsRoot) {
         std::vector<LegacySprite> out;
         try {

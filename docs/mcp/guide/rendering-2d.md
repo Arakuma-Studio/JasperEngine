@@ -3,6 +3,15 @@
 Read before setting draw order in a 2D scene or drawing many sprites from a script.
 User docs: `docs/rendering/2d-sorting.md` and `docs/rendering/sprite-batch.md`.
 
+## Defaults
+
+- A 2D scene without a Camera draws through its default orthographic camera (canvas pixels from
+  the bottom-left, y up; `jasper://docs/camera`, "A scene without a Camera"). Add a Camera for a
+  framing that does not follow the Game view's size.
+- Sprite pivots: `create_entity {type: "sprite"}` makes a Bottom Left one (the Sprite's default),
+  `set_sprite_frames {sheet}` the frame's own (From Frame), a Fluid Simulation Center. Set
+  `sprite.pivotPreset` for another.
+
 ## Draw order
 
 A 2D camera (no depth test) draws renderers by, in this order:

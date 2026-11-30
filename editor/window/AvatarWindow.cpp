@@ -18,6 +18,8 @@
 #include "pose/ModelRig.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseDofs.h"
+#include "pose/PoseRanges.h"
+#include "pose/PoseRig.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
@@ -780,6 +782,28 @@ void editor::AvatarWindow::drawPose(){
     if (!current.rig){
         ImGui::TextColored(Theme::Colors::WarningText, "Map the bones first (Mapping tab): %s", current.error.c_str());
         return;
+    }
+    // #114: the neutral palms from the fingers: a rig modelled with the palms forward or backward
+    // gets the hand twists that turn them toward the body (as every clip and pose expects)
+    {
+        const float left = pose::neutralPalmTwist(*current.rig, current.extra, pose::BodySide::Left);
+        const float right = pose::neutralPalmTwist(*current.rig, current.extra, pose::BodySide::Right);
+        if (std::isfinite(left) || std::isfinite(right)){
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Palms: left %s, right %s from facing the body",
+                        std::isfinite(left) ? (std::to_string((int)std::lround(left)) + " deg").c_str() : "?",
+                        std::isfinite(right) ? (std::to_string((int)std::lround(right)) + " deg").c_str() : "?");
+            ImGui::SameLine();
+            const bool off = (std::isfinite(left) && std::fabs(left) >= 1.0f) || (std::isfinite(right) && std::fabs(right) >= 1.0f);
+            ImGui::BeginDisabled(!off);
+            if (ImGui::Button("Turn Palms to the Body")){
+                if (std::isfinite(left)) setTwist(pose::HumanBone::LeftHand, pose::wrapAngle(current.rig->twist(pose::HumanBone::LeftHand) + std::round(left)));
+                if (std::isfinite(right)) setTwist(pose::HumanBone::RightHand, pose::wrapAngle(current.rig->twist(pose::HumanBone::RightHand) + std::round(right)));
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Sets the hands' twist corrections so the neutral pose has the palms toward the body, "
+                                  "the index finger in front (measured from the finger bones). Apply to keep it.");
+        }
     }
     if (ImGui::BeginTable("##AvatarTwist", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))){
         ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(170.0f));
