@@ -18,10 +18,10 @@ jobs:
    `Engine ready:` (iOS); --no-run skips it (the lane's build-only legs).
 4. --compare-local (AC6): the same build with `--engine-library local` (the shared tree, which compiles the
    engine, every module of the archive's variant: Strip Engine Code off in its copy, so both games hold the same
-   engine code; only the full variant can be compared so) must say `engine_library: local (...)`, run to a frame
-   within S30 AC5's bar of the prebuilt one (pngdiff --tolerance 8 --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF
-   .comment, PE linker version, Mach-O ld version, wasm producers) and have every section within 1 % of the
-   prebuilt build's.
+   engine code; only the full variant can be compared so; without LTO when the archive is machine code) must say
+   `engine_library: local (...)`, run to a frame within S30 AC5's bar of the prebuilt one (pngdiff --tolerance 8
+   --max-fraction 0.002), export the same dynamic symbols, name the same linker (ELF .comment, PE linker version,
+   Mach-O ld version, wasm producers) and have every section within 1 % of the prebuilt build's.
 
 Results and logs in <out>/<prebuilt|local>/. Exit 0 when every check passed, 1 on the first failure (said), 2 on
 usage. The binary facts are read by this script itself (ELF, PE, Mach-O and its universal files, wasm), so the
@@ -361,13 +361,19 @@ def compile_every_module(project: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
-    """The modules of the archive the prebuilt build linked (its enginelib-info.json), which its game ships whatever
-    the game needs of them: AC6's shared-tree build must compile the same set to be the same engine."""
+def linked_archive(prebuilt: "Build", infos: list[dict]) -> dict:
+    """The enginelib-info.json of the archive the prebuilt build linked."""
     said = keyed(prebuilt.result, "engine_library")[0].split()
     info = next((i for i in infos if len(said) > 1 and i.get("id") == said[1]), None)
     if info is None:
         raise Failure(f"prebuilt: it linked {' '.join(said)}, which is none of the archives unpacked")
+    return info
+
+
+def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
+    """The modules of the archive the prebuilt build linked (its enginelib-info.json), which its game ships whatever
+    the game needs of them: AC6's shared-tree build must compile the same set to be the same engine."""
+    info = linked_archive(prebuilt, infos)
     modules = sorted(info.get("modules") or [])
     shipped = sorted(" ".join(keyed(prebuilt.result, "modules")).split())
     if shipped != modules:
@@ -381,10 +387,12 @@ def archive_modules(prebuilt: "Build", infos: list[dict]) -> list[str]:
 
 class Build:
     """One build of the fixture by the editor, in <out>/<mode>/ with its own caches (so its build tree is found).
-    modules: compile exactly these (every module: see archive_modules)."""
+    modules: compile exactly these (every module: see archive_modules). machine_code: no link-time optimisation
+    (JASPERENGINE_RELEASE_LTO=OFF), as an archive of machine-code objects is linked (S102 §9: the prebuilt game is
+    the same code as a shared-tree build without LTO, not the players' ThinLTO code)."""
 
-    def __init__(self, ns, mode: str, modules: list[str] | None = None):
-        self.ns, self.mode, self.modules = ns, mode, modules
+    def __init__(self, ns, mode: str, modules: list[str] | None = None, machine_code: bool = False):
+        self.ns, self.mode, self.modules, self.machine_code = ns, mode, modules, machine_code
         self.root = ns.out / mode
         self.home = self.root / "home"
         self.result: subprocess.CompletedProcess | None = None
@@ -395,6 +403,8 @@ class Build:
                    JASPER_ENGINE_LIBS_DIR=str(self.ns.libs), JASPER_TOOLCHAINS_DIR=str(self.ns.toolchains))
         if self.ns.platform == "windows":
             env["LOCALAPPDATA"] = str(self.home / "localappdata")
+        if self.machine_code:
+            env["JASPERENGINE_RELEASE_LTO"] = "OFF"
         if shutil.which("ccache"):
             env.update(CMAKE_C_COMPILER_LAUNCHER="ccache", CMAKE_CXX_COMPILER_LAUNCHER="ccache")
         return env
@@ -421,6 +431,9 @@ class Build:
             if compiled != self.modules:
                 raise Failure(f"{self.mode}: the build compiled the modules {compiled}, not the archive's {self.modules} (AC6: like with like)")
             print(f"ok: {self.mode}: the archive's {len(self.modules)} modules compiled")
+        if self.machine_code and any(line.startswith("Release link:") and ("ThinLTO" in line or "GCC LTO" in line)
+                                     for line in (l.split("-- ", 1)[-1] for l in self.result.stdout.splitlines())):
+            raise Failure(f"{self.mode}: the build linked with LTO, unlike the archive's machine code (JASPERENGINE_RELEASE_LTO=OFF)")
         return self.result
 
     def load(self) -> None:
@@ -602,7 +615,9 @@ def main(argv: list[str]) -> int:
         check_units(prebuilt, infos)
         frame = None if ns.no_run else run_game(prebuilt)
         if ns.compare_local:
-            local = Build(ns, "local", modules=archive_modules(prebuilt, infos))
+            archive = linked_archive(prebuilt, infos)
+            local = Build(ns, "local", modules=archive_modules(prebuilt, infos),
+                          machine_code=(archive.get("lto") or {}).get("kind", "none") == "none")
             local.build()
             if ns.platform == "ios":
                 run([REPO / "tools/ci/enginelib_ios.sh", "build", local.root / "game-out", local.root / "xcodebuild.log"], timeout=3600)

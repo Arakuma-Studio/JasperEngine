@@ -1195,6 +1195,12 @@ if(JASPERENGINE_RELEASE_LINK)
             add_link_options(-flto=auto)
             set(jasperengineLto "GCC LTO")
             set(JASPERENGINE_ENGINELIB_LTO gcc)
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND JASPERENGINE_LINUX_TOOLCHAIN)))
+            # machine code through lld (an engine library archive's tree, a game built for a test): the
+            # same safe identical code folding as with ThinLTO, so a game linked against the archive and
+            # one compiled from the engine fold alike (docs/specs/S102-prebuilt-engine-library.md AC6)
+            add_link_options(LINKER:--icf=safe)
+            set(jasperengineLto "no LTO, --icf=safe")
         else()
             set(jasperengineLto "no LTO")
         endif()
