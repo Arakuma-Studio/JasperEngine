@@ -5304,6 +5304,8 @@
 		4A534E47ED31052A23DA080A /* AtmosphereDiagnostics.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */; };
 		4A534E4796FECB78FCB95090 /* FogProfile.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47030CA5E224EF3132 /* FogProfile.h */; };
 		4A534E47B6BCB09A641FD115 /* FogResolve.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4731DF58B5F2623C02 /* FogResolve.h */; };
+		4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4784B18038FE957BED /* AudioListenerComponent.h */; };
+		4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10123,6 +10125,8 @@
 		4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AtmosphereDiagnostics.h; sourceTree = "<group>"; };
 		4A534E47030CA5E224EF3132 /* FogProfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogProfile.h; sourceTree = "<group>"; };
 		4A534E4731DF58B5F2623C02 /* FogResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogResolve.h; sourceTree = "<group>"; };
+		4A534E4784B18038FE957BED /* AudioListenerComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioListenerComponent.h; sourceTree = "<group>"; };
+		4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioReverbZoneComponent.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12772,6 +12776,8 @@
 				4A534E47213A81837C82EE4C /* DialogueRunnerComponent.h */,
 				4A534E4796E2C3866F22D77C /* SimulationCullingComponent.h */,
 				4A534E4728AA92CD285C8E28 /* FogZoneComponent.h */,
+				4A534E4784B18038FE957BED /* AudioListenerComponent.h */,
+				4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -17865,6 +17871,8 @@
 				4A534E47ED31052A23DA080A /* AtmosphereDiagnostics.h in Headers */,
 				4A534E4796FECB78FCB95090 /* FogProfile.h in Headers */,
 				4A534E47B6BCB09A641FD115 /* FogResolve.h in Headers */,
+				4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */,
+				4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
