@@ -18630,14 +18630,16 @@ uint16_t RenderSystem::getScenePipelines() const{
 // update runs it for the whole scene, the late transform pass (updateLateTransforms) again for
 // what moved after it. Each piece reads the needUpdate flags the propagation left.
 
-bool RenderSystem::updateSkinBindingBones(){
+bool RenderSystem::updateSkinBindingBones(bool late){
     bool touched = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++) {
         ModelComponent& model = models->getComponentFromIndex(i);
         for (const ModelSkinBinding& binding : model.skinBindings) {
-            // an Animator wrote this skin's matrices from its pose (AnimatorSystem)
-            if (binding.animatorDriven)
+            // an Animator wrote this skin's matrices from its pose (AnimatorSystem); after it,
+            // its joints' Transforms are that pose, plus what moved them late (Unity's
+            // LateUpdate over the Animator: a procedural bone, a look-at)
+            if (binding.animatorDriven && !(late && binding.animatorWritesJoints))
                 continue;
             MeshComponent* mesh = scene->findComponent<MeshComponent>(binding.mesh);
             Transform* meshTransform = scene->findComponent<Transform>(binding.mesh);
@@ -18966,7 +18968,7 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     // follow their moved joints and lattices (the followers' moves are stamped, so the loop
     // below sees them)
     updateSpriteBatches();
-    bool boundsPending = updateSkinBindingBones();
+    bool boundsPending = updateSkinBindingBones(true);
     if (scene->getComponentArray<LatticeFollowerComponent>()->size() > 0){
         scene->getSystem<LatticeSystem>()->lateUpdate();
         // the followers it moved, with the rest, in array order

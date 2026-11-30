@@ -51,6 +51,7 @@ namespace {
             config.pollMs = 0;
             config.product = "HangWatchdogTest";
             config.clock = [this]() { return now.load(); };
+            config.cpuClock = [this]() { return cpu.load(); };
             config.onReport = [this](const HangReport& report) {
                 std::lock_guard<std::mutex> lock(mutex);
                 (report.recovered ? recoveries : reports).push_back(report);
@@ -59,7 +60,14 @@ namespace {
         }
         ~ManualWatchdog() { watchdog::stop(); }
 
+        // the main thread ran all the time since the last poll
         void at(uint64_t ms) {
+            cpu.store(cpu.load() + (ms * kMs - now.load()));
+            now.store(ms * kMs);
+            watchdog::poll();
+        }
+        // the host did not run the process since the last poll
+        void descheduledUntil(uint64_t ms) {
             now.store(ms * kMs);
             watchdog::poll();
         }
@@ -75,6 +83,7 @@ namespace {
 
     private:
         std::atomic<uint64_t> now{0};
+        std::atomic<uint64_t> cpu{0};
         std::mutex mutex;
         std::vector<HangReport> reports;
         std::vector<HangReport> recoveries;
@@ -322,24 +331,75 @@ TEST(HangWatchdog, LuaPhaseIsLocatedAndInterrupted) {
         located++;
         watchdog::setContext(ContextSlot::Lua, "player.lua:12 update");
     };
-    hooks.interrupt = [&](uint64_t stalledMs) { interruptedAfter = stalledMs; };
+    std::atomic<uint64_t> interruptedCall{0};
+    hooks.interrupt = [&](uint64_t ranMs, uint64_t call) {
+        interruptedAfter = ranMs;
+        interruptedCall = call;
+    };
     watchdog::setLuaHooks(hooks);
     watchdog::setBreakLuaAfterMs(1000);
     heartbeat();
     dog.at(0);
+    EXPECT_EQ(watchdog::luaCallNumber(), 0u) << "outside a Lua call";
     {
         PhaseScope phase("lua:update");
+        const uint64_t call = watchdog::luaCallNumber();
+        EXPECT_NE(call, 0u);
         dog.at(300);
         ASSERT_EQ(dog.reportsSoFar().size(), 1u);
         EXPECT_NE(dog.reportsSoFar()[0].text.find("lua: player.lua:12 update"), std::string::npos);
         EXPECT_EQ(interruptedAfter.load(), 0u);
-        dog.at(1100);
+        {
+            PhaseScope inner("lua");
+            EXPECT_EQ(watchdog::luaCallNumber(), call) << "a nested Lua phase is the same call";
+            dog.at(1100);
+        }
+        // the call is timed from the first poll that saw it (300)
+        EXPECT_EQ(interruptedAfter.load(), 0u);
+        dog.at(1300);
         EXPECT_GE(interruptedAfter.load(), 1000u);
+        EXPECT_EQ(interruptedCall.load(), call);
         dog.at(1500);
     }
     watchdog::setBreakLuaAfterMs(0);
     watchdog::setContext(ContextSlot::Lua, "");
     EXPECT_EQ(located.load(), 1) << "once per stall";
+}
+
+// The limit is the Lua call's time, not the stall's: the editor's own work earlier in the frame
+// and a host that did not run the process are not the script's (#595, WS40)
+TEST(HangWatchdog, LuaInterruptCountsOnlyTheCallsOwnTime) {
+    ManualWatchdog dog;
+    std::atomic<int> interrupts{0};
+    watchdog::LuaHooks hooks;
+    hooks.interrupt = [&](uint64_t, uint64_t) { interrupts++; };
+    watchdog::setLuaHooks(hooks);
+    watchdog::setBreakLuaAfterMs(1000);
+    heartbeat();
+    dog.at(0);
+    // the editor stalls 5 s outside Lua, then a callback runs 800 ms of the same frame
+    dog.at(5000);
+    {
+        PhaseScope phase("lua");
+        dog.at(5100);
+        dog.at(5900);
+    }
+    EXPECT_EQ(interrupts.load(), 0) << "the stall before the call is not the call's";
+    // the next callback of the same frame starts its own budget
+    {
+        PhaseScope phase("lua");
+        dog.at(6000);
+        dog.at(6900);
+        EXPECT_EQ(interrupts.load(), 0);
+        // the host does not run the editor for 10 s: no CPU time for the script
+        dog.descheduledUntil(16900);
+        EXPECT_EQ(interrupts.load(), 0) << "a descheduled process ran no script";
+        dog.at(17100);
+        EXPECT_EQ(interrupts.load(), 1) << "past 1 s of the main thread's time in the call";
+        dog.at(18000);
+        EXPECT_EQ(interrupts.load(), 1) << "once per call";
+    }
+    watchdog::setBreakLuaAfterMs(0);
 }
 
 TEST(HangWatchdog, PausedWatchdogDoesNotReport) {

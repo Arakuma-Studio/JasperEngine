@@ -93,8 +93,8 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. |
-| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). |
+| Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
 | Events | Methods registered with `RegisterEngineEvent` / `RegisterEvent` are called by the engine. |
@@ -292,10 +292,10 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 |---|---|---|
 | `onUpdate` | none | every frame (variable step; use `Engine.deltatime`) |
 | `onFixedUpdate` | none | every fixed step (`Engine.updateTime`, default 1/60 s), 0..n times per frame, before physics steps |
-| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame |
+| `onPostUpdate` | none | every frame after the scenes' update, the timers and the coroutines (Unity's `LateUpdate`); what it moves is drawn in the same frame. It comes after the animation: a bone a clip keys can be set here (a procedural tail, a look-at) and its skin is drawn with it; on an Animator's skin when the Animator writes that bone (`writeBones` all, or the bone exposed) |
 | `onDraw` | none | every frame before drawing |
 | `onViewLoaded` | none | view ready |
-| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`) |
+| `onCanvasChanged` | none | view/canvas size changed (C++ name is onViewChanged; Lua name is `onCanvasChanged`). A change between a script's `init` and its `start`, while its events wait, reaches it once right after its `start` |
 | `onViewDestroyed` | none | view destroyed: the GPU context went (Android in the background, a lost WebGL context). Scenes, scripts and HTML UI documents stay; their GPU objects are made again after `onViewLoaded` |
 | `onPause`, `onResume`, `onShutdown` | none | application lifecycle (pause = to the background; idempotent). The first frame after a resume or a view restore gets a delta of at most `Engine.updateTime`: no clock jumps by the time away |
 | `onFocus` | `hasFocus` | the app gained or lost focus (a dialog, the notification shade, another window); `onFocus(false)` comes before `onPause`, `onFocus(true)` after `onResume` |
@@ -852,7 +852,7 @@ Log.print(Json.encode(state, {pretty = true}))
 | table with keys exactly `1..n` (n >= 1) | array |
 | empty table | `[]` (`{}` with `Json.object(t)` or `{emptyTable = "object"}`) |
 | any other table | object (integer keys as `"1"`; other key types are an error) |
-| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error) |
+| `Json.array(t)` / `Json.object(t)` (marks `t`, returns it) | always array / object (a marked array with holes is an error; its keys other than `1..n` are not written) |
 | integer / float | integer / number with a decimal point (`1` / `1.0`); NaN and infinities are an error |
 | string | string (must be UTF-8; `invalidUtf8 = "replace"` or `"ignore"`) |
 | `Json.null` (`Json.isNull(v)`) | `null` |
@@ -861,7 +861,8 @@ Log.print(Json.encode(state, {pretty = true}))
 | function, thread, other userdata, a cycle, nesting deeper than 512 | error with the path |
 
 Decoding: objects and arrays are tables (empty ones marked, so `Json.encode(Json.decode(s))`
-keeps `[]` and `{}`), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
+keeps `[]` and `{}`; a decoded `[]` stays an array only while it is empty: once it has keys,
+they decide, as for an unmarked table), integers are Lua integers (`1.0`, `1e2`, and integers beyond int64 are
 floats), `null` is `Json.null` (`{null = "nil"}`: omitted from objects, holes in arrays).
 Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0..64),
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
@@ -4370,7 +4371,9 @@ Rigidbody wrappers by index.
     (`FixedUpdate` -> `onFixedUpdate`, `LateUpdate` -> `onPostUpdate`). `check_script` warns.
 29. **Singletons: module tables are per instance.** A Unity `static Instance` has no direct
     equivalent (each attached script runs its file again): use `GameObject.persistSingleton(self)`
-    for a persistent manager, or keep shared state in a `require`d module table.
+    for a persistent manager, or keep shared state in a `require`d module table that no
+    GameObject has attached: `require` of an attached script's file returns a copy of its own,
+    not the attached instance.
 30. **After `DontDestroyOnLoad`**, wrappers of the object kept outside the script's own fields
     name the old scene once it moved: use `self.gameObject` or wrap again (2.8.1).
 31. **Event handlers cannot wait.** `onUpdate`, input events, `init`, `onEnable`, `onDisable`

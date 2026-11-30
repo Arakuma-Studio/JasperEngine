@@ -36,6 +36,7 @@
 #include "ScriptEvent.h"
 #include "ScriptMessages.h"
 #include "util/FunctionSubscribe.h"
+#include "util/CrashHook.h"
 #include "ScriptRuntime.h"
 #include "object/EntityHandle.h"
 #include "object/GameObject.h"
@@ -249,6 +250,41 @@ namespace {
     }
 }
 
+// ---- a native crash a guard recovered inside a Lua call (CrashHook::runGuarded) unwound no pcall:
+// the state is rolled back to where the guarded call began, or its C-call depth stays leaked and
+// after a few such crashes every call fails with "C stack overflow" (#562)
+
+namespace {
+    struct GuardedLuaCall {
+        lua_State* state;
+        uint64_t generation;
+        lua_Savepoint savepoint;
+    };
+    // the guarded calls in progress on the Lua thread, innermost last
+    std::vector<GuardedLuaCall> guardedLuaCalls;
+
+    // the call's place in guardedLuaCalls + 1, 0 off the Lua thread
+    size_t enterGuardedLuaCall(){
+        if (std::this_thread::get_id() != luaThread.load(std::memory_order_relaxed)) return 0;
+        GuardedLuaCall call{LuaBinding::getLuaState(), LuaBinding::getLuaStateGeneration(), {}};
+        if (call.state) lua_savepoint(call.state, &call.savepoint);
+        guardedLuaCalls.push_back(call);
+        return guardedLuaCalls.size();
+    }
+
+    void leaveGuardedLuaCall(size_t token, bool recovered){
+        if (token == 0 || token > guardedLuaCalls.size()) return;
+        const GuardedLuaCall call = guardedLuaCalls[token - 1];
+        // also drops the calls a Lua error jumped out of without leaving them
+        guardedLuaCalls.resize(token - 1);
+        if (recovered && call.state && call.state == LuaBinding::getLuaState() &&
+            call.generation == LuaBinding::getLuaStateGeneration())
+            lua_rollback(call.state, &call.savepoint);
+    }
+
+    const CrashGuardListener guardedLuaCallListener{enterGuardedLuaCall, leaveGuardedLuaCall};
+}
+
 void LuaBinding::setThreadCheck(ThreadCheck mode){
     luaThreadCheck.store(static_cast<int>(mode), std::memory_order_relaxed);
 }
@@ -296,6 +332,8 @@ void LuaBinding::createLuaState(){
         baseLuaAlloc = alloc;
         lua_setallocf(luastate, threadCheckedLuaAlloc, allocData);
     }
+
+    CrashHook::setGuardListener(&guardedLuaCallListener);
 
     registerClasses(luastate);
     configureProjectLuaLoader();

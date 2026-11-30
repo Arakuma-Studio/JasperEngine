@@ -942,6 +942,36 @@ TEST_F(ScriptLifecycleTest, EnabledMidFrameStartsBeforeItsFirstUpdate) {
     EXPECT_EQ(takeLog(), "startX2 updateX2");
 }
 
+// A canvas change between a script's init and its start (the editor's Game view takes its Play
+// size in those frames) reaches its onCanvasChanged right after its start: its engine events were
+// held until then (#404). One delivery, only to the scripts that missed it.
+TEST_F(ScriptLifecycleTest, CanvasChangeBeforeStartReachesOnCanvasChangedAfterStart) {
+    writeLogger("L1", "function M:onCanvasChanged() log[#log + 1] = 'canvas' .. tag(self) end\n"
+                      "local base = M.init\n"
+                      "function M:init() base(self); RegisterEngineEvent(self, 'onCanvasChanged') end\n");
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    addScript(scene, a, "L1");
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "initA1 enableA1");
+    Engine::systemViewChanged();
+    EXPECT_EQ(takeLog(), "") << "held before its start";
+    frame();
+    EXPECT_EQ(takeLog(), "startA1 canvasA1 updateA1");
+    frame();
+    EXPECT_EQ(takeLog(), "") << "delivered once";
+    Engine::systemViewChanged();
+    EXPECT_EQ(takeLog(), "canvasA1") << "a started script gets it as it happens";
+
+    // a script made after the change, with no change before its start, gets none
+    const Entity b = entity(scene, "B");
+    addScript(scene, b, "L1");
+    LuaBinding::initializeLuaScripts(scene, {b});
+    clearLog();
+    frame();
+    EXPECT_EQ(takeLog(), "startB1 updateB1");
+}
+
 namespace {
     class CppUpdater : public ScriptBase {
     public:

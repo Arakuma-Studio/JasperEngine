@@ -280,6 +280,11 @@ bool Engine::compositeExpected = false;
 //-----JasperEngine user events-----
 FunctionSubscribe<void()> Engine::onViewLoaded;
 FunctionSubscribe<void()> Engine::onViewChanged;
+namespace { uint64_t engineViewChangeCount = 0; }
+
+uint64_t Engine::getViewChangeCount(){
+    return engineViewChangeCount;
+}
 FunctionSubscribe<void()> Engine::onViewDestroyed;
 FunctionSubscribe<void()> Engine::onDraw;
 FunctionSubscribe<void()> Engine::onUpdate;
@@ -2121,6 +2126,7 @@ void Engine::refreshCanvas(bool notify){
         return;
 
     inCanvasRefresh = true;
+    engineViewChangeCount++;
     onViewChanged.call();
     systemOrientationChanged();
     if (!paused) Screen::dispatchSafeAreaEvent();
@@ -2458,6 +2464,7 @@ void Engine::systemViewChanged(){
     // the canvas mapping changed: Screen.safeArea follows (its event after the two below)
     Screen::updateSafeArea();
 
+    engineViewChangeCount++;
     onViewChanged.call();
 
     // a resize can be a rotation: onOrientationChanged comes after onCanvasChanged

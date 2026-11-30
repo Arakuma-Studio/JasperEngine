@@ -28,6 +28,7 @@
 #include "script/LuaBinding.h"
 #include "subsystem/CullingSystem.h"
 #include "subsystem/ActionSystem.h"
+#include "camera/CameraShake.h"
 #include "subsystem/TitleArtSystem.h"
 #include "subsystem/TilemapSystem.h"
 #include "subsystem/AudioSystem.h"
@@ -11898,6 +11899,8 @@ void editor::Project::start(uint32_t sceneId) {
     resetPlayAudio(true);
     // and from the declared global shader values (Project Settings > Graphics > Shader Globals)
     resetPlayShaderGlobals();
+    // and CameraShake's one-time warnings (a missing Camera Shaker) say it again in this Play
+    CameraShake::resetWarnings();
     CommandHandle::get(sceneId)->beginPlaySession();
     editor::getEditorHost().saveAllCodeEditors();
     editor::getEditorHost().requestScenePlayFocus(sceneId);

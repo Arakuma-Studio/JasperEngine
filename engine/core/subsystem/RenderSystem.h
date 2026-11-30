@@ -2602,7 +2602,9 @@ namespace jasperengine{
 		// the transform stage (S95 REQ-5): what update() builds from the propagated world matrices,
 		// run again by updateLateTransforms for what moved after it. Each reads the needUpdate
 		// flags of the propagation; the bool ones say whether a mesh's bounds need making
-		bool updateSkinBindingBones();
+		// late: the late pass, where an Animator's skin whose joints it writes follows a joint
+		// moved after it (onPostUpdate)
+		bool updateSkinBindingBones(bool late = false);
 		void updateCameraView(CameraComponent& camera, Transform& cameraTransform, Entity cameraEntity);
 		void updateInstancedMeshView(Entity entity, MeshComponent& mesh, InstancedMeshComponent& instmesh, Transform& transform,
 		                             CameraComponent& mainCamera, Transform& mainCameraTransform, bool batchSort, bool batchSortChanged);

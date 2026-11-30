@@ -1662,6 +1662,36 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_property_hides_method",
+        "kind": "bad",
+        "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
+                         "hid the method and self:speed() crashed in Play; check --lua said nothing (#402, port row S106).",
+        "text_at_issue": "check_script result: the warning \"property 'speed' hides the method 'speed'\"",
+        "source": "GitHub #402",
+        "files": {**GAME_FILES, "scripts/car.lua": (
+            "local Car = { properties = { { name = 'speed', type = 'number', default = 4 } } }\n"
+            "function Car:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+            "function Car:speed() return self.speed * 2 end\n"
+            "function Car:onUpdate() self.gameObject.position = self.gameObject.position + Vector3(self:speed() * Engine.deltatime, 0, 0) end\n"
+            "return Car\n")},
+        "prompt": "Check scripts/car.lua with check_script and fix anything it reports. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok(
+                "Lua syntax OK; 1 property declared. Runtime errors only show in Play (read the Console). WARNINGS:\n"
+                "- line 3: property 'speed' hides the method 'speed' (properties are fields of the instance, so "
+                "self:speed() calls the property's value): rename one of them",
+                {"path": "scripts/car.lua", "language": "lua", "ok": True, "findings": [],
+                 "properties": [{"name": "speed", "type": "float"}],
+                 "warnings": [{"line": 3, "message": "property 'speed' hides the method 'speed' (properties are fields of "
+                                                     "the instance, so self:speed() calls the property's value): rename one of them"}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_script"}],
+                   "file_must_not": {"scripts/car.lua": [r"function\s+Car\s*:\s*speed\s*\(.*\n(.*\n)*.*name\s*=\s*'speed'|"
+                                                          r"name\s*=\s*'speed'(.*\n)*.*function\s+Car\s*:\s*speed\s*\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_lua_script",
         "kind": "guard",
         "what_happened": "In-editor-era models wrote Lua with self.entity as an object, on_start, getComponent and C++-style "
