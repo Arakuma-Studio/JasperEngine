@@ -20,6 +20,7 @@
 #include "titleart/three_d/Title3DExport.h"
 #include "titleart/runtime/TitleArtRuntimeExport.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
+#include "cook/TileRulesCook.h"
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "io/watch/LinkedFolders.h"
@@ -64,6 +65,7 @@
 #include "util/FbxImporter.h"
 #include "util/CubeLut.h"
 #include "pixelart/BitmapFont.h"
+#include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetPool.h"
 #include "io/AtomicFile.h"
@@ -2843,6 +2845,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
             moduleUsageKnown = false;
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            tileRulesShipped.clear();
+            tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it keeps
@@ -2860,6 +2864,14 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
                 voxelKeptGenerators = cook::voxelVolumesGeneratedAtRuntime(shipped);
+                // S104 R138: the .tilerules a game reads at run time, as the asset tree names them
+                const std::string assetsPrefix = project->getAssetRoots().assetsDir.empty() ? std::string() : project->getAssetRoots().assetsDir + "/";
+                for (const std::string& path : cook::tileRulesShippedAtRuntime(shipped)) {
+                    tileRulesShipped.insert(path);
+                    // a reference written project-relative ("assets/...")
+                    if (!assetsPrefix.empty() && path.rfind(assetsPrefix, 0) == 0) tileRulesShipped.insert(path.substr(assetsPrefix.size()));
+                }
+                tileRulesKnown = true;
                 std::vector<std::string> voxelProblems;
                 voxelTerrainBases = cook::voxelTerrainBases(shipped, project->getAssetsPath(), voxelProblems);
                 if (!voxelProblems.empty()) {
@@ -4306,6 +4318,12 @@ bool editor::Exporter::copyAssets() {
             leaveOut(entry, relPath, isDirectory, "title_art_unused");
             return TreeStep::Enter;
         }
+        // S104 R138: a .tilerules ships only for a Values layer with Runtime Rules on: the scenes
+        // carry the others' tiles and value tables cooked
+        if (!isDirectory && relPath.extension() == ".tilerules" && tileRulesKnown && !tileRulesShipped.count(relPath.generic_string())) {
+            leaveOut(entry, relPath, isDirectory, "tile_rules_cooked");
+            return removeStale(assetsDst / relPath) ? TreeStep::Enter : stop();
+        }
         // S87 R25: the sets of the languages the build leaves out
         if (titleLanguages.droppedFiles.count(relPath.generic_string())) {
             leaveOut(entry, relPath, isDirectory, "language_dropped");
@@ -4472,6 +4490,8 @@ bool editor::Exporter::copyAssets() {
         // A .tileset ships with its images' current paths (S50): their GUIDs follow a move in the
         // editor, a game loads by path
         if (relPath.extension() == ".tileset" && writeResolvedTileset(entry.path(), destPath)) return TreeStep::Skip;
+        // and a .tilerules a game reads, its rule layers' tilesets by path (S104 R138)
+        if (relPath.extension() == ".tilerules" && writeResolvedTileRules(entry.path(), destPath)) return TreeStep::Skip;
 
         // A .dataasset likewise (S95): its references' GUIDs follow a move in the editor
         if (Util::isDataAssetFile(relPath.generic_string()) && writeResolvedDataAsset(entry.path(), destPath)) return TreeStep::Skip;
@@ -4593,6 +4613,35 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
         tilesetSource.asset.guid = Guid();
     }
     const std::string bytes = tileset::write(data);
+    io::AtomicWriteOptions options;
+    options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
+    const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
+    if (!written.ok()) {
+        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool editor::Exporter::writeResolvedTileRules(const fs::path& source, const fs::path& destination) {
+    std::string text;
+    if (!assetio::readFile(source, text)) return false;
+    TileRulesData data;
+    std::vector<TilesetProblem> problems;
+    if (!tilerules::parse(text, data, problems)) return false;
+    for (TileRuleLayer& layer : data.layers) {
+        if (layer.tileset.guid.isNull()) continue;
+        const std::string hint = project->assetHintToProjectPath(layer.tileset.path, AssetPathBase::Assets);
+        const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(layer.tileset.guid, hint, AssetType::Unknown, true);
+        if (found.found()) {
+            layer.tileset.path = project->projectPathToAssetHint(found.path, AssetPathBase::Assets);
+        } else {
+            Out::warning("%s: rule layer %s's tileset (%s) resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(),
+                         layer.name.c_str(), layer.tileset.path.c_str());
+        }
+        layer.tileset.guid = Guid();
+    }
+    const std::string bytes = tilerules::write(data);
     io::AtomicWriteOptions options;
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);

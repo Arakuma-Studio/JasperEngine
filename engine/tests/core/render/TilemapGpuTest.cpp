@@ -4,7 +4,9 @@
 // Tilemap Layers on the GPU (docs/specs/S50-grid-tilemap.md AC5, R31-R36): chunks drawn through
 // S52's instance batches. Each test renders a small map and reads pixels back; the expected picture
 // comes from the spec's placement rules, computed here independently of the chunk builder.
-// glcore and Vulkan (lavapipe).
+// glcore and Vulkan (lavapipe). S104 AC6 (R35-R39, R83, R89): a Rule layer's generated tiles drawn
+// with their stacks, offsets, alpha and a turned stamp, its draw count, and an animated generated
+// tile re-uploading only its chunk.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -22,6 +24,7 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/TileColliderBuilder.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
 #include "../support/AllocationCounter.h"
 
@@ -753,6 +756,162 @@ TEST_F(TilemapGpu, ThousandRandomEditsWithinTheBudget) {
     if (slack > 0.0) {
         EXPECT_LT(best, 1.0 * slack);
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    const char* const GPU_RULES = "tilemap-gpu.tilerules";
+
+    TileRule& gpuRule(TileRulesData& data, int group, int value, int tile) {
+        TileRule& rule = *data.addRule(0, group, 0x9000u + (uint32_t)data.nextId);
+        rule.pattern.cells[0] = TilePatternCell{TilePatternKind::Value, value, ""};
+        rule.tiles.push_back(TileRuleTile{TileRef{tile, ""}, 1.0f});
+        return rule;
+    }
+
+    // value 1 "Stack": three rules without stop, the first (blue, 8 px right) on top of the second
+    // (red at half alpha) on top of the third (green); value 2 "Stamp": a red-green stamp anchored
+    // on its left cell where the east neighbour is empty, mirrored on X (the green one left) where
+    // the west neighbour is; value 3 "Pair": two tiles a cell (R89's mean of two)
+    std::shared_ptr<TileRulesData> gpuRules() {
+        auto data = std::make_shared<TileRulesData>();
+        data->addValue("Stack");
+        data->addValue("Stamp");
+        data->addValue("Pair");
+        TileRuleLayer layer;
+        layer.name = "Art";
+        TileRuleGroup group;
+        group.name = "G";
+        layer.groups.push_back(group);
+        data->layers.push_back(layer);
+        TileRule& top = gpuRule(*data, 0, 1, 2);
+        top.stop = false;
+        top.offsetX = 8;
+        TileRule& middle = gpuRule(*data, 0, 1, 0);
+        middle.stop = false;
+        middle.alpha = 128.0f / 255.0f;
+        gpuRule(*data, 0, 1, 1);
+        TileRule& stamp = *data->addRule(0, 0, 0x7777u);
+        stamp.pattern.side = 3;
+        stamp.pattern.cells.assign(9, TilePatternCell{});
+        stamp.pattern.cells[4] = TilePatternCell{TilePatternKind::Value, 2, ""};
+        stamp.pattern.cells[5] = TilePatternCell{TilePatternKind::Empty, 0, ""};
+        stamp.mirror = TileRuleMirror::X;
+        TileRuleStamp pair;
+        pair.width = 2;
+        pair.height = 1;
+        pair.tiles = {TileRef{0, ""}, TileRef{1, ""}};
+        stamp.stamps.push_back(pair);
+        TileRule& under = gpuRule(*data, 0, 3, 0);
+        under.stop = false;
+        gpuRule(*data, 0, 3, 3);
+        return data;
+    }
+
+    class TilemapGpuRules : public TilemapGpu {
+    protected:
+        std::unique_ptr<TilemapLayer> values;
+
+        void SetUp() override {
+            TilemapGpu::SetUp();
+            TileRulesPool::set(GPU_RULES, gpuRules());
+            // the fixture's layer (its own Grid) draws rule layer "Art" of a Values layer under it
+            values = std::make_unique<TilemapLayer>(&scene);
+            scene.addEntityChild(layer->getEntity(), values->getEntity(), false);
+            TilemapLayerComponent& source = values->getComponent<TilemapLayerComponent>();
+            source.tileRules = AssetRef(GPU_RULES);
+            source.chunkSize = 8;
+            source.runtimeRules = true;
+            TilemapLayerComponent& rules = layer->getComponent<TilemapLayerComponent>();
+            rules.tileRules = AssetRef(GPU_RULES);
+            rules.ruleLayer = "Art";
+            rules.valueSource = values->getEntity();
+        }
+
+        void TearDown() override {
+            values.reset();
+            TileRulesPool::invalidate(GPU_RULES);
+            TilemapGpu::TearDown();
+        }
+
+        void setValue(int x, int y, const char* name) {
+            std::string error;
+            ASSERT_TRUE(values->setValue(x, y, values->findValue(name), error)) << error;
+        }
+    };
+
+}
+
+// R35-R37, R17 (AC6): stacks bottom to top with the first rule on top, a pixel offset, alpha in
+// the instance colour, a stamp turned by its mirrored variant; the Values layer draws nothing
+TEST_F(TilemapGpuRules, GeneratedTilesDrawStackedWithOffsetsAlphaAndATurnedStamp) {
+    JASPER_REQUIRE_GPU();
+    layer->setPosition(64.0f, 64.0f, 0.0f);
+    setValue(1, 1, "Stack");
+    setValue(6, 1, "Stamp");
+    setValue(7, 1, "Stamp");
+    ASSERT_TRUE(settle());
+    const std::vector<uint8_t> shot = image();
+    const int cx = 64 + TILE, cy = 64 + TILE;
+    // the cell's left half: half-alpha red over green (a mix of both, whatever space it blends
+    // in); its right half and 8 px past it: blue on top
+    const Colour mixed = at(shot, cx + 3, cy + 8);
+    EXPECT_GT(mixed[0], 70) << "R37 alpha: red shows";
+    EXPECT_LT(mixed[0], 200);
+    EXPECT_GT(mixed[1], 60) << "and the green rule below it shows through";
+    EXPECT_LT(mixed[1], 185);
+    EXPECT_TRUE(near(at(shot, cx + 12, cy + 8), kColours[2])) << "R36 the first rule on top";
+    EXPECT_TRUE(near(at(shot, cx + TILE + 4, cy + 8), kColours[2])) << "R37 the 8 px offset past the cell";
+    EXPECT_TRUE(near(at(shot, cx + TILE + 12, cy + 8), Colour{0, 0, 0}));
+    // (7, 1): the base variant, red on it and green east; (6, 1): mirrored, red on it and green west
+    const int x5 = 64 + 5 * TILE, x6 = 64 + 6 * TILE, x7 = 64 + 7 * TILE, x8 = 64 + 8 * TILE;
+    EXPECT_TRUE(near(at(shot, x5 - 8, cy + 8), Colour{0, 0, 0}));
+    EXPECT_TRUE(near(at(shot, x5 + 3, cy + 3), kColours[1])) << "the mirrored stamp's green, west of its anchor";
+    EXPECT_TRUE(near(at(shot, x5 + 12, cy + 12), kColours[1]));
+    EXPECT_TRUE(near(at(shot, x6 + 8, cy + 8), kColours[0]));
+    EXPECT_TRUE(near(at(shot, x7 + 8, cy + 8), kColours[0]));
+    EXPECT_TRUE(near(at(shot, x8 + 8, cy + 8), kColours[1])) << "the base stamp's green, east";
+    EXPECT_TRUE(near(at(shot, x8 + TILE + 4, cy + 8), Colour{0, 0, 0}));
+    EXPECT_TRUE(values->getComponent<TilemapLayerComponent>().state->list.chunks.empty()) << "R2: a Values layer draws nothing";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R89 (AC6): two generated tiles a cell add instances, not draws: one draw per visible chunk
+TEST_F(TilemapGpuRules, TwoTilesACellDrawOncePerChunk) {
+    JASPER_REQUIRE_GPU();
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) setValue(x, y, "Pair");
+    }
+    ASSERT_TRUE(settle());
+    image(3);
+    EXPECT_EQ(stats().instances, 2u * 16u * 16u);
+    EXPECT_EQ(stats().draws, 4u) << "four 8 x 8 chunks, one page";
+    EXPECT_LE(stats().draws, 25u) << "S50 R56's limit per layer and page";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R39 (AC6): an animated generated tile animates and re-uploads only its chunk; a value write in
+// Play (Runtime Rules on) re-solves and rebuilds only the chunk it touches (R88)
+TEST_F(TilemapGpuRules, AnimatedGeneratedTileReuploadsOnlyItsChunk) {
+    JASPER_REQUIRE_GPU();
+    auto data = std::make_shared<TilesetData>(*TilesetPool::get(tilesetPath)->data);
+    data->findTile(1)->animation = {TileAnimationFrame{1, 500}, TileAnimationFrame{3, 500}};
+    TilesetPool::set(tilesetPath, data);
+    layer->getComponent<TilemapLayerComponent>().animationSpeed = 0.0f;
+    setValue(0, 0, "Stack");               // three entries, one of them the animated green
+    for (int x = 8; x < 12; x++) setValue(x, 0, "Pair");
+    ASSERT_TRUE(settle());
+    image(3);
+    image(2);
+    EXPECT_EQ(stats().uploadBytes, 0u);
+    layer->getComponent<TilemapLayerComponent>().state->animationMs = 600.0;
+    image(1);
+    EXPECT_EQ(stats().uploadBytes, sizeof(InstanceRenderData) * 3u) << "the animated tile's chunk (its three entries) alone re-uploads";
+    image(1);
+    setValue(9, 1, "Pair");
+    image(1);
+    EXPECT_EQ(stats().uploadBytes, sizeof(InstanceRenderData) * 10u) << "the written chunk only: five cells of two tiles";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -12,6 +12,7 @@
 
 #include "Export.h"
 #include "ecs/Entity.h"
+#include "subsystem/TilemapValues.h"
 #include "tilemap/TileColliderBuilder.h"
 
 #include <cstdint>
@@ -43,10 +44,12 @@ namespace jasperengine{
         // the collider itself replaces them all: needUpdate)
         JASPERENGINE_API void markAll(TilemapCollider2DComponent& collider);
         // rebuilds what is dirty and writes the results to the entity's Rigidbody2D; `tileset`
-        // may be null while it loads (nothing is generated from a null one)
+        // may be null while it loads (nothing is generated from a null one). Source values (S104
+        // R6): `values` is the Values layer's table and `bounds` its R4 bounds
         JASPERENGINE_API void update(Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                                      TilemapCollider2DComponent& collider, const TileGridSpec& grid,
-                                     const TilesetRuntime* tileset);
+                                     const TilesetRuntime* tileset, const std::vector<TileValueDef>* values = nullptr,
+                                     const TileLayerBounds& bounds = TileLayerBounds());
         // a disabled or removed component: its generated colliders go
         JASPERENGINE_API void release(Scene* scene, Entity entity, TilemapCollider2DComponent& collider);
     }

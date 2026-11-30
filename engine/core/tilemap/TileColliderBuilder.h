@@ -29,6 +29,7 @@
 #include "component/TilemapCollider2DComponent.h"
 #include "tilemap/TileCells.h"
 #include "tilemap/TileGridLayout.h"
+#include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
 
 #include <cstdint>
@@ -76,6 +77,12 @@ namespace jasperengine{
         TileColliderSource source = TileColliderSource::Tiles;
         // source terrain: the tileset-global terrain indices that collide
         std::vector<int> solidTerrains;
+        // source values (docs/specs/S104-level-design.md R6): the Values layer's table (each
+        // value's collision kind and one-way direction; null: nothing collides) and its bounds
+        // (R4: with `bounded`, the cells outside are not read)
+        const std::vector<TileValueDef>* values = nullptr;
+        bool bounded = false;
+        CellRect bounds;
         TileColliderGeometry geometry = TileColliderGeometry::Outlines;
         bool merge = true;
         // moves every collider, local units
@@ -112,6 +119,8 @@ namespace jasperengine{
         TileColliderSettings settings;
         std::vector<TileInfo> tiles;     // by tile id
         std::vector<uint8_t> solidTerrain;   // by terrain plane value
+        std::vector<uint8_t> valueKind;      // source values: TileValueCollision by plane value
+        std::vector<uint8_t> valueDirection; // and the one-way direction (TileOneWayDirection)
         int margin = 1;
         TilePoint tileShift;             // tileAnchor + the dual-grid shift, plane units
     };

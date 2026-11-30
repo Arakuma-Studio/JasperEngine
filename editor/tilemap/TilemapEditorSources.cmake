@@ -23,6 +23,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/TilemapComposite.cpp
     ${EDITOR_DIR}/tilemap/TilemapConvert.cpp
     ${EDITOR_DIR}/tilemap/TilesetEdit.cpp
+    ${EDITOR_DIR}/tilemap/TileRulesRefresh.cpp
     # S104: Tile Rules templates, documents and previews
     ${EDITOR_DIR}/tilemap/TileRuleTemplates.cpp
     ${EDITOR_DIR}/tilemap/TileRulesEdit.cpp
