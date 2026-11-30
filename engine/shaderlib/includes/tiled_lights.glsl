@@ -37,6 +37,8 @@ uniform u_fs_objectLights {
     #ifdef LIGHT_DATA_TAIL
         LIGHT_DATA_TAIL
     #endif
+    // (a baked receiver's: includes/lights.glsl, LIGHTS_BAKED)
+    LIGHT_DATA_BAKED
 } objectLights;
 
 uniform texture2D u_tiledLights;

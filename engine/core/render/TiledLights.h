@@ -26,6 +26,9 @@ namespace jasperengine {
     //                             per vertex (LightShading::VERTEX)
     //   then one tile after another, TILE_TEXELS each: x the tile's count, then its view-local
     //                             light indices, four a texel, ascending (scene order)
+    //   then, only when built with bakedRows (S104 R56: some light samples the scene's bake), the
+    //                             view's lights' baked vectors, BAKED_TEXELS each (view-local index k
+    //                             at k * BAKED_TEXELS): includes/baked_lighting.glsl
     //
     // The tiles cover the pass's viewport from its gl_FragCoord origin with an even size, so a
     // 2x2 quad never straddles two tiles (the shaders loop over the tile's count in uniform control
@@ -38,6 +41,7 @@ namespace jasperengine {
         static constexpr int TEXTURE_WIDTH = 512;
         static constexpr int LIGHT_TEXELS = 1536;  // MAX_LIGHTS_PER_VIEW * LIGHT_RECORD_TEXELS, rounded up to rows
         static constexpr int TILE_TEXELS = 1 + MAX_LIGHTS_PER_TILE / 4;
+        static constexpr int BAKED_TEXELS = 2;
         // the grids: Medium (and the default) 16x9, High and above 32x18
         static constexpr int GRID_COLUMNS = 16;
         static constexpr int GRID_ROWS = 9;
@@ -47,6 +51,7 @@ namespace jasperengine {
         // One light of the scene as the tiles take it
         struct Light {
             Vector4 record[LIGHT_RECORD_TEXELS];
+            Vector4 baked[BAKED_TEXELS];   // its baked vectors (S104), written with bakedRows
             Vector3 position;
             float range = 0.0f;   // the sphere's radius; global ignores it
             bool global = false;  // directional, or a point or spot of unlimited range: every tile
@@ -94,8 +99,8 @@ namespace jasperengine {
 
         // the grid of a viewport: tiles of even size covering it
         static Grid makeGrid(int width, int height, int columns, int rows);
-        // the texture's height for a grid (TEXTURE_WIDTH texels a row)
-        static int textureRows(const Grid& grid);
+        // the texture's height for a grid (TEXTURE_WIDTH texels a row), with the baked rows or not
+        static int textureRows(const Grid& grid, bool bakedRows = false);
         // the screen rect a light's sphere covers, in pixels of the pass's gl_FragCoord space
         // (x0, y0, x1, y1, inclusive of what it touches); false when it misses the view. A sphere
         // reaching the near plane, or holding the camera, covers the whole viewport
@@ -105,7 +110,7 @@ namespace jasperengine {
         // tile the nearest MAX_LIGHTS_PER_TILE of those reaching it, listed in scene order. Writes
         // the whole texture (TEXTURE_WIDTH * textureRows(view.grid) texels, RGBA), and the scene
         // index of each view-local light into viewLights. Pure CPU, allocation-free once warm.
-        void build(const View& view, const std::vector<Light>& lights, std::vector<float>& texels, Stats& stats);
+        void build(const View& view, const std::vector<Light>& lights, std::vector<float>& texels, Stats& stats, bool bakedRows = false);
 
         // what build listed: the scene light index of view-local index k
         const std::vector<int>& getViewLights() const { return viewLights; }
