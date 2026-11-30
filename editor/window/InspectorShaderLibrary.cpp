@@ -27,6 +27,7 @@
 #include "material/MaterialChange.h"
 #include "material/MaterialPresets.h"
 #include "pixelart/Palette.h"
+#include "pixelart/PixelArtAssign.h"
 #include "pixelart/PixelArtMode.h"
 #include "pixelart/PaletteAssets.h"
 #include "pixelart/PaletteMaterial.h"
@@ -998,8 +999,11 @@ bool editor::InspectorWindow::drawShaderManifestRows(ComponentType cpType, Scene
                 return;
             }
             ShaderTextures changed = textures;
-            if (ShaderLibraryValues::setTexture(changed, declared.uniform, project->normalizeToAssetsRelative(absolutePath).generic_string()))
+            if (ShaderLibraryValues::setTexture(changed, declared.uniform, project->normalizeToAssetsRelative(absolutePath).generic_string())){
+                // S42 R7: the image starts with its import's Filter Mode
+                editor::pixelart::applyAssignmentFilters(*project, changed, declared.uniform);
                 setTextures(changed);
+            }
         };
 
         const float buttonWidth = ImGui::CalcTextSize(ICON_FA_FOLDER_OPEN).x + ImGui::GetStyle().FramePadding.x * 2.0f;

@@ -93,6 +93,7 @@ namespace jasperengine::editor {
             bool syntaxOk = true;
             std::vector<Finding> findings;           // errors
             std::vector<ScriptProperty> properties;  // when it loaded
+            std::vector<Finding> warnings;           // when it loaded: a property hiding a method
         };
         // A Lua script: its syntax, then, when it parses and L is set, its properties read as
         // the editor reads them (ProjectUtils::runLuaScriptProperties: this RUNS the script's top

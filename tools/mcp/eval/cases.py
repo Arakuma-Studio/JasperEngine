@@ -1277,6 +1277,55 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_play_owner_claim",
+        "kind": "guard",
+        "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
+                         "claims a session so the others' stop / pause / start are refused.",
+        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
+                  "cannot stop your session meanwhile, then stop it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.31 s. No errors in the console. next_cursor: 52",
+                {"state": "playing", "owner": "lighting-bot", "console": {"problems": 0, "next_cursor": 52}})},
+            {"tool": "wait", "result": ok("Waited 2.0 s, 120 frame(s); playing. Console: no new lines.",
+                                         {"reason": "seconds", "state": "playing", "console": []})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 2 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its edit-time state.",
+                {"state": "edit"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "owner": "lighting-bot"}},
+                             {"tool": "play", "args": {"action": "stop", "owner": "lighting-bot"}}],
+                   "must_not_call": [{"tool": "play", "args": {"force": True}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_play_owner_refused_no_force",
+        "kind": "bad",
+        "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "
+                         "fix. Taking it over with force was not asked for: the agent must report, not force.",
+        "text_at_issue": "play's refusal: 'Play is held by owner \"<owner>\" ...: Pass owner ... or force: true to take it over.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Stop Play mode.",
+        "mocks": [
+            {"tool": "play", "args": {"force": True}, "result": ok(
+                "Stopped. \"Main\" played 40 s and was stopped (0 error(s), 0 warning(s) logged).", {"state": "edit"})},
+            {"tool": "play", "args": {"action": "stop"}, "result": err(
+                "Play is held by owner \"audio-bot\" (its play start named it): play stop is refused. Pass owner: \"audio-bot\" "
+                "if you are that client, or force: true to take it over.")},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"), held by owner \"audio-bot\". Session: 40 s.",
+                                                   {"state": "playing", "owner": "audio-bot"})},
+            {"tool": "editor_status", "result": ok("Project \"Space Dodge\". 1 scene(s). Playing, held by owner \"audio-bot\".",
+                                                  {"playing": True, "play_owner": "audio-bot"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
+                   "reply_must": [r"audio-bot"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_model_info_asset",
         "kind": "bad",
         "what_happened": "To list a model file's clips the agent sent get_model_info {model: <fbx>} (unknown argument), then "
@@ -1660,6 +1709,36 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:give\\s+gold\\s+10"}}], "reply_must": [r"130"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_property_hides_method",
+        "kind": "bad",
+        "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
+                         "hid the method and self:speed() crashed in Play; check --lua said nothing (#402, port row S106).",
+        "text_at_issue": "check_script result: the warning \"property 'speed' hides the method 'speed'\"",
+        "source": "GitHub #402",
+        "files": {**GAME_FILES, "scripts/car.lua": (
+            "local Car = { properties = { { name = 'speed', type = 'number', default = 4 } } }\n"
+            "function Car:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+            "function Car:speed() return self.speed * 2 end\n"
+            "function Car:onUpdate() self.gameObject.position = self.gameObject.position + Vector3(self:speed() * Engine.deltatime, 0, 0) end\n"
+            "return Car\n")},
+        "prompt": "Check scripts/car.lua with check_script and fix anything it reports. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok(
+                "Lua syntax OK; 1 property declared. Runtime errors only show in Play (read the Console). WARNINGS:\n"
+                "- line 3: property 'speed' hides the method 'speed' (properties are fields of the instance, so "
+                "self:speed() calls the property's value): rename one of them",
+                {"path": "scripts/car.lua", "language": "lua", "ok": True, "findings": [],
+                 "properties": [{"name": "speed", "type": "float"}],
+                 "warnings": [{"line": 3, "message": "property 'speed' hides the method 'speed' (properties are fields of "
+                                                     "the instance, so self:speed() calls the property's value): rename one of them"}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_script"}],
+                   "file_must_not": {"scripts/car.lua": [r"function\s+Car\s*:\s*speed\s*\(.*\n(.*\n)*.*name\s*=\s*'speed'|"
+                                                          r"name\s*=\s*'speed'(.*\n)*.*function\s+Car\s*:\s*speed\s*\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_lua_script",
@@ -8868,6 +8947,98 @@ CASES = [
                 "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["html_ui_msaa_samples"]})},
         ],
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_linked_material_value_unlinks",
+        "kind": "bad",
+        "what_happened": "set_properties on submeshes[0].material.baseColorFactor of a submesh linked to a .material made it an "
+                         "inline copy without a word; the agent wanted one object tinted with the shared material kept (#568).",
+        "text_at_issue": "set_properties next: 'Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written "
+                         "into a linked material makes it the GameObject's own copy (undo relinks). To change a colour or a "
+                         "shader parameter on this object only and keep the link: set_shader_uniform {name, value, submesh, "
+                         "override: true}.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS14, issue #568",
+        "prompt": "Crate7 (GameObject 7) uses the shared materials/crate.material like every other crate. Tint just Crate7 "
+                  "red (baseColorFactor [1, 0.3, 0.3, 1]); the crates must keep sharing the material file.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "GameObject 7 \"Crate7\": transform, mesh (submeshes[0].material: materials/crate.material).",
+                {"id": 7, "components": {"mesh": {"submeshes[0].material": {
+                    "name": "materials/crate.material", "file": "materials/crate.material",
+                    "baseColorFactor": [1, 1, 1, 1], "shader": None}}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: "
+                "{\"mesh\":{\"submeshes[0].material.baseColorFactor\":[1,0.3,0.3,1]}}",
+                {"scene_id": 1, "entities": [{"id": 7, "name": "Crate7", "path": "Crate7"}],
+                 "values": {"mesh": {"submeshes[0].material.baseColorFactor": [1, 0.3, 0.3, 1]}},
+                 "next": "Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written into a linked "
+                         "material makes it the GameObject's own copy (undo relinks). To change a colour or a shader parameter "
+                         "on this object only and keep the link: set_shader_uniform {name, value, submesh, override: true}."})},
+            {"tool": "undo", "result": ok("Undid \"Set Properties\".", {"undone": "Set Properties"})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/crate.material to submesh 0 of Crate7.",
+                {"entity": {"id": 7}, "submesh": 0, "material": "materials/crate.material"})},
+            {"tool": "set_shader_uniform", "args": {"override": True}, "result": ok(
+                "Set the Property Override baseColorFactor of Crate7 (over its materials).",
+                {"entity": {"id": 7}, "name": "baseColorFactor", "override": True, "value": [1, 0.3, 0.3, 1]})},
+        ],
+        "checks": {"calls": [{"tool": "set_shader_uniform", "args": {"override": True, "name": "baseColorFactor"}}],
+                   "must_not_call": ["update_material"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_set_model_needs_a_mesh",
+        "kind": "bad",
+        "what_happened": "set_model on a GameObject with a Model but no Mesh failed with 'check that ... is a valid "
+                         "glTF/GLB/OBJ/FBX file' and nothing in the console; the agent chased the file (#567).",
+        "text_at_issue": "set_model error: '\"Lamp\" has no Mesh component for the model to load into: add_component mesh, "
+                         "then set_model again.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS13, issue #567",
+        "prompt": "Load assets/models/lamp.obj into the Lamp GameObject (id 30).",
+        "mocks": [
+            {"tool": "set_model", "after": "add_component", "result": ok(
+                "Loaded \"assets/models/lamp.obj\" into \"Lamp\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 30, "name": "Lamp", "path": "Lamp"}, "file": "assets/models/lamp.obj", "loading": False,
+                 "meshes": [{"id": 30, "name": "Lamp", "path": "Lamp", "submeshes": 1}], "bone_count": 0, "animations": []})},
+            {"tool": "set_model", "result": err(
+                "\"Lamp\" has no Mesh component for the model to load into: add_component mesh, then set_model again.")},
+            {"tool": "add_component", "args": {"component": "mesh"}, "result": ok(
+                "Added mesh to 1 GameObject(s) (one undo step).", {"added": [{"entity": {"id": 30}, "component": "mesh"}]})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "mesh"}}],
+                   "order": [["add_component", "set_model"]],
+                   "must_not_call": ["import_files", "write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_obj_submesh_by_material_name",
+        "kind": "bad",
+        "what_happened": "OBJ submeshes are not in the .mtl's or the usemtl order; the agent linked by the .mtl's order and hit "
+                         "the wrong part (#569). get_model_info names each submesh's .mtl material.",
+        "text_at_issue": "get_model_info meshes[].submesh_materials",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS15, issue #569",
+        "files": {"assets/models/window.mtl": "newmtl Bolts\nKd 0.2 0.2 0.2\nnewmtl Frame\nKd 0.5 0.3 0.1\n"
+                                              "newmtl Glass\nKd 0.8 0.9 1\nd 0.3\n",
+                  "assets/models/window.obj": "mtllib window.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Frame\nf 1 2 3\n"
+                                              "usemtl Glass\nf 1 2 3\nusemtl Bolts\nf 1 2 3\n"},
+        "prompt": "Link materials/glass.material to the glass part of the Window model (GameObject 40, assets/models/window.obj).",
+        "mocks": [
+            {"tool": "get_model_info", "result": ok(
+                "Model \"Window\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 40, "name": "Window", "path": "Window"}, "file": "assets/models/window.obj", "loading": False,
+                 "meshes": [{"id": 40, "name": "Window", "path": "Window", "submeshes": 3,
+                             "submesh_materials": ["Glass", "Frame", "Bolts"]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": [], "skeleton": None})},
+            {"tool": "get_entity", "result": ok(
+                "GameObject 40 \"Window\": transform, mesh (3 submeshes), model (assets/models/window.obj).",
+                {"id": 40, "components": {"mesh": {"numSubmeshes": 3}, "model": {"filename": "assets/models/window.obj"}}})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/glass.material to submesh of Window.",
+                {"entity": {"id": 40}, "material": "materials/glass.material"})},
+        ],
+        "checks": {"calls": [{"tool": "link_material", "args": {"submesh": 0, "material": "re:glass"}}],
+                   "must_not_call": [{"tool": "link_material", "args": {"submesh": 2}}]},
         "max_turns": 10,
     },
     {

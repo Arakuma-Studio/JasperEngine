@@ -19,10 +19,12 @@
 // (std/effects/blurs.ts gatherStack(rgbSplit, [adjust, scanlines, phosphorMask, vignetteOverlay,
 // opaque]): motionBlur.ts crtSampleUV, rgbSplitCombine, adjustShade, scanlineShade,
 // phosphorShade, vignetteShade). The taps are premultiplied as the kit's RTT, and the screen is
-// opaque: where the content is transparent it is black.
+// opaque: where the content is transparent it is black. The screen is the element's rounded border
+// box: beyond it (the corners, a box-shadow in the layer) the content stays as it is.
 
 #include "effects/lib/jfx_common.glsl"
 #include "effects/lib/jfx_sample.glsl"
+#include "effects/lib/jfx_sdf.glsl"
 #include "effects/lib/fam_filters_sample.glsl"
 
 uniform u_fs_effectParams {
@@ -57,8 +59,11 @@ vec4 jfx_filter(JfxContext c){
     float innerEdge = 1.0 - params.vignetteRadius * 0.9;
     float vignetteValue = 1.0 - smoothstep(innerEdge, innerEdge + 0.5, vignetteDistance);
     color *= mix(1.0, vignetteValue, params.vignetteIntensity);
-    // opaque
-    return vec4(color, 1.0);
+    // opaque inside the rounded box, the content beyond it (mixed premultiplied over the antialiased edge)
+    float screen = jfx_aa_fill(jfx_box_sdf(c.px, c.size, c.radii));
+    vec4 outside = jfx_decode(jfx_src_premul_here());
+    vec4 mixed = mix(vec4(outside.rgb * outside.a, outside.a), vec4(color, 1.0), screen);
+    return vec4(mixed.rgb / max(mixed.a, 1e-5), mixed.a);
 }
 
 #include "effects/lib/main_filter.glsl"
