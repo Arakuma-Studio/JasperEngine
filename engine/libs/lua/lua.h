@@ -496,6 +496,26 @@ struct lua_Debug {
 /* }====================================================================== */
 
 
+/*
+** JasperEngine (PATCHES.md 1): a savepoint of a thread's call state. A native crash a signal
+** guard recovers (siglongjmp, SEH) leaves the thread mid-call: no pcall restored its C-call
+** depth, CallInfo, stack top or error handler. lua_rollback puts back the state of the
+** savepoint, as an error caught there would (open upvalues and to-be-closed variables above
+** its top are closed).
+*/
+typedef struct lua_Savepoint {
+  struct CallInfo *ci;
+  void *errorJmp;
+  ptrdiff_t top;
+  ptrdiff_t errfunc;
+  unsigned long nCcalls;
+  int allowhook;
+} lua_Savepoint;
+
+LUA_API void (lua_savepoint) (lua_State *L, lua_Savepoint *sp);
+LUA_API void (lua_rollback) (lua_State *L, const lua_Savepoint *sp);
+
+
 /******************************************************************************
 * Copyright (C) 1994-2024 Lua.org, PUC-Rio.
 *

@@ -297,6 +297,7 @@ private:
     static bool autosaveEnabled;
     static int autosaveIntervalSeconds;
     static bool networkOffline;
+    static bool uncompressedTexturePreviews;
     // settingsData parsed into the members
     static bool applySettings(const YAML::Node& node);
     static bool writeMerged();
@@ -654,6 +655,13 @@ public:
     // makes no network request of its own (Lospec, S43 R8) and says so before trying
     static bool isNetworkOffline();
     static void setNetworkOffline(bool offline);
+
+    // Preferences > General > Textures > Uncompressed Desktop Previews (settings.yaml
+    // textures.uncompressed_previews): the editor's own desktop cooks are uncompressed, for a
+    // software renderer (llvmpipe, a CI machine) that decodes BC texel by texel. Builds and the
+    // texture batch still cook BC.
+    static bool getUncompressedTexturePreviews();
+    static void setUncompressedTexturePreviews(bool uncompressed);
 };
 
 } // namespace jasperengine::editor

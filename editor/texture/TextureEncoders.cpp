@@ -151,12 +151,6 @@ bool editor::writeRawKtx2(const TextureEncodeRequest& request, GpuTextureFormat 
 void editor::registerEditorTextureCodecs(){
     static std::once_flag once;
     std::call_once(once, []{
-        for (GpuTextureFormat format : {GpuTextureFormat::ASTC_4x4, GpuTextureFormat::ASTC_5x5, GpuTextureFormat::ASTC_6x6,
-                                        GpuTextureFormat::ASTC_8x8, GpuTextureFormat::ASTC_10x10, GpuTextureFormat::ASTC_12x12})
-            TextureDecode::registerDecoder(format, &decodeAstcLevel);
-        for (GpuTextureFormat format : {GpuTextureFormat::ETC2_RGB8, GpuTextureFormat::ETC2_RGBA8, GpuTextureFormat::EAC_R11,
-                                        GpuTextureFormat::EAC_RG11})
-            TextureDecode::registerDecoder(format, &decodeEtcLevel);
         TextureData::registerFloatDecoder(".exr", &decodeExr);
         TextureData::registerImageDecoder(".tif", &decodeTiffRgba8);
         TextureData::registerImageDecoder(".tiff", &decodeTiffRgba8);

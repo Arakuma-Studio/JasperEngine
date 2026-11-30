@@ -230,6 +230,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_autosaveEnabled = AppSettings::isAutosaveEnabled();
     m_autosaveInterval = AppSettings::getAutosaveIntervalSeconds();
     m_networkOffline = AppSettings::isNetworkOffline();
+    m_uncompressedTexturePreviews = AppSettings::getUncompressedTexturePreviews();
     m_htmlUiAutoImport = AppSettings::getHtmlUiAutoImport();
     m_autoRefresh = AppSettings::getAutoRefresh();
     m_fileWatcher = AppSettings::getFileWatcher() == "native" ? 1 : AppSettings::getFileWatcher() == "polling" ? 2 : 0;
@@ -542,6 +543,17 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_networkOffline = false;
             }
             ImGui::Checkbox("##NetworkOffline", &m_networkOffline);
+        }
+
+        sectionRow("Textures");
+        if (settingsui::beginRow("preferences.textures.uncompressed_previews")) {
+            if (prefsBeginSettingsRow("Uncompressed Desktop Previews",
+                                 "The editor's own desktop texture cooks are uncompressed (RGBA8): a software renderer (llvmpipe, a "
+                                 "CI machine) decodes BC7 / BC1 texel by texel, many times slower. Builds still cook BC.",
+                                 m_uncompressedTexturePreviews != false)) {
+                m_uncompressedTexturePreviews = false;
+            }
+            ImGui::Checkbox("##UncompressedTexturePreviews", &m_uncompressedTexturePreviews);
         }
 
         sectionRow("HTML UI");
@@ -1565,6 +1577,7 @@ bool EditorSettingsWindow::applySettings() {
     AppSettings::setAutosaveEnabled(m_autosaveEnabled);
     AppSettings::setAutosaveIntervalSeconds(m_autosaveInterval);
     AppSettings::setNetworkOffline(m_networkOffline);
+    AppSettings::setUncompressedTexturePreviews(m_uncompressedTexturePreviews);
     AppSettings::setUiScale(m_uiScalePercent / 100.0f);
     const LatticeViewSettings previousLattice = AppSettings::getLatticeViewSettings();
     AppSettings::setLatticeViewSettings(m_lattice);

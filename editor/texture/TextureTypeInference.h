@@ -20,12 +20,17 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine {
+    struct ShaderManifestTexture;
+}
+
 namespace jasperengine::editor {
 
     class Project;
 
     // SourceFile: the reference reads the source file itself (HTML UI images, terrain surface layers)
-    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile };
+    // Lookup: a shader reads its texels exactly (a palette, a lookup table): lossless, no mips
+    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup };
 
     // one reference, classified
     struct TextureReferenceUse {
@@ -38,6 +43,8 @@ namespace jasperengine::editor {
         std::string reason;                 // inferredFrom
         bool linear = false;                // srgb: false (data, not colour)
         TextureShape shape = TextureShape::Tex2D;
+        // a shader reads the texels exactly (@texture lookup): quality none, no mips, not streamable
+        bool lookup = false;
         // R3: a reference reads the pixels on the CPU
         bool cpuReadable = false;
         std::string cpuReason;
@@ -65,17 +72,23 @@ namespace jasperengine::editor {
 
         // The same from classified uses (the unit tests feed these)
         static TextureInference fromUses(const std::vector<TextureReferenceUse>& uses, const std::string& fileName);
+        // what a cook of a texture without settings stores: the inferred type and its reason (R2),
+        // sRGB off for data, the shape, and a lookup's lossless unmipmapped cook
+        static TextureImportSettings inferredSettings(const TextureInference& inference);
 
         // One edge, classified. `componentsOf` gives the component names of an entity of a
-        // referrer file (its sprites); `shaderTextureKind` the manifest's `@texture` of a uniform
-        // (normal, cube) for the shader the edge's material uses.
+        // referrer file (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
+        // of a uniform (manifestTextureSlots) for the shader the edge's material uses.
         struct EdgeContext {
             std::function<std::set<std::string>(const Guid& referrer, uint64_t entity)> componentsOf;
-            std::function<TextureSlot(const DepEdge& edge, const std::string& uniform, bool& cube)> shaderTextureKind;
+            std::function<std::vector<TextureSlot>(const DepEdge& edge, const std::string& uniform)> shaderTextureKind;
             std::function<std::vector<TextureSlot>(const DepEdge& edge)> modelSlots;   // glTF image uses
             std::function<std::string(const Guid& referrer)> referrerPath;          // project-relative
         };
         static std::vector<TextureSlot> classify(const DepEdge& edge, const EdgeContext& context);
+        // what a shader manifest's `@texture` line says of the image bound to it: its kind (normal,
+        // sprite strip, linear data, colour), and Cube and Lookup when the line says so
+        static std::vector<TextureSlot> manifestTextureSlots(const ShaderManifestTexture& texture);
 
         // R2's warning: a reference that does not fit the stored type ("a colour slot binds this
         // normal map: ...")

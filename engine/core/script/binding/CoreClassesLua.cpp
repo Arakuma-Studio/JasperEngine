@@ -2603,11 +2603,13 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .endNamespace();
 
     // where the scene's screen HTML UI documents composite (Scene.htmlUiRenderMode): OVERLAY after
-    // post-processing at the output resolution, CAMERA in the camera pass before it
+    // post-processing at the output resolution, CAMERA in the camera pass before it,
+    // OVERLAY_ABOVE_LAYERS as OVERLAY after every scene, over the scene layers added after it
     luabridge::getGlobalNamespace(L)
         .beginNamespace("UIRenderMode")
         .addVariable("OVERLAY", UIRenderMode::OVERLAY)
         .addVariable("CAMERA", UIRenderMode::CAMERA)
+        .addVariable("OVERLAY_ABOVE_LAYERS", UIRenderMode::OVERLAY_ABOVE_LAYERS)
         .endNamespace();
 
     // the resolution of the water reflection passes (Scene.planarReflectionResolution)

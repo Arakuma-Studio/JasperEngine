@@ -15,6 +15,7 @@
 #include "util/SafeWrite.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/VideoImporter.h"
+#include "texture/TextureCookQueue.h"
 #include <fstream>
 #include <algorithm>
 #include <chrono>
@@ -136,6 +137,7 @@ YAML::Node AppSettings::settingsData;
 YAML::Node AppSettings::loadedSettings;
 bool AppSettings::autosaveEnabled = true;
 bool AppSettings::networkOffline = false;
+bool AppSettings::uncompressedTexturePreviews = false;
 int AppSettings::autosaveIntervalSeconds = AppSettings::defaultAutosaveInterval;
 std::vector<hub::RecentProject> AppSettings::recentProjects;
 std::filesystem::path AppSettings::lastProjectPath;
@@ -447,6 +449,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
         // Network: the editor's own requests (Lospec)
         if (settingsData["network"] && settingsData["network"]["offline"]) {
             networkOffline = settingsData["network"]["offline"].as<bool>();
+        }
+        if (settingsData["textures"] && settingsData["textures"]["uncompressed_previews"] && settingsData["textures"]["uncompressed_previews"].IsScalar()) {
+            setUncompressedTexturePreviews(settingsData["textures"]["uncompressed_previews"].as<bool>(false));
         }
 
         // Load editor viewport settings
@@ -806,6 +811,12 @@ bool AppSettings::saveSettings() {
         YAML::Node networkNode;
         networkNode["offline"] = networkOffline;
         settingsData["network"] = networkNode;
+        if (uncompressedTexturePreviews) {
+            settingsData["textures"]["uncompressed_previews"] = true;
+        } else if (settingsData["textures"] && settingsData["textures"].IsMap()) {
+            settingsData["textures"].remove("uncompressed_previews");
+            if (settingsData["textures"].size() == 0) settingsData.remove("textures");
+        }
 
         // Editor viewport settings
         YAML::Node editorNode;
@@ -1875,6 +1886,15 @@ bool AppSettings::isNetworkOffline() {
 
 void AppSettings::setNetworkOffline(bool offline) {
     networkOffline = offline;
+}
+
+bool AppSettings::getUncompressedTexturePreviews() {
+    return uncompressedTexturePreviews;
+}
+
+void AppSettings::setUncompressedTexturePreviews(bool uncompressed) {
+    uncompressedTexturePreviews = uncompressed;
+    TextureCookQueue::get().setUncompressedDesktopPreviews(uncompressed);
 }
 
 } // namespace jasperengine::editor
