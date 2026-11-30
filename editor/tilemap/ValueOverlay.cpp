@@ -6,7 +6,7 @@
 #include "Engine.h"
 #include "Project.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "math/Matrix4.h"
 #include "render/SceneRender.h"
 #include "scenetool/SceneTool.h"
@@ -59,13 +59,13 @@ namespace jasperengine::editor::valueoverlay {
     // one layer's cells in view; returns how many were filled
     size_t drawLayerValues(uint32_t sceneId, SceneRender& render, ImDrawList& list, Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                            const TileGridSpec& spec) {
-        const Transform* transform = scene->findComponent<Transform>(entity);
         const TileCells& cells = layer.cells.read();
-        if (!transform || !cells.hasTerrain()) return 0;
+        if (!levels::hasTransform(scene, entity) || !cells.hasTerrain()) return 0;
         const CellRect used = cells.usedRectWithTerrain();
         if (used.isEmpty()) return 0;
         // the cells the view shows: the plane under the canvas corners
-        const Matrix4 inverse = transform->modelMatrix.inverse();
+        const Matrix4 model = levels::worldMatrixOf(scene, entity);
+        const Matrix4 inverse = model.inverse();
         const float width = (float)(render.getViewWidth() > 0 ? render.getViewWidth() : Engine::getCanvasWidth());
         const float height = (float)(render.getViewHeight() > 0 ? render.getViewHeight() : Engine::getCanvasHeight());
         const float xs[4] = {0.0f, width, width, 0.0f};
@@ -94,7 +94,6 @@ namespace jasperengine::editor::valueoverlay {
         }
         const TileValueTableRef table = tilemapvalues::tableOf(layer);
         const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, entity);
-        const Matrix4& model = transform->modelMatrix;
         size_t drawn = 0;
         cells.forEachCell(rect, [&](CellCoord cell, uint32_t, uint8_t value) {
             if (value == 0) return;
