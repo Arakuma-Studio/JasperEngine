@@ -434,7 +434,7 @@ void registerSoundEventTools(McpRegistry& registry) {
         "layers, with pitch, volume and delay ranges, a cooldown and an instance limit. Scenes refer to it by GUID, so "
         "move_asset it freely; an AudioSource plays it through set_properties `event`. One undo step; during Play the next "
         "plays use it. Result: problems, and with audition the picks and loudness of the next plays. Keys: jasper://docs/sound. "
-        "slice: cut a multi-take file into clips.";
+        "slice: cut a multi-take file.";
     tool.inputSchema = object({
         {"path", assetPath("A .soundevent in the assets folder.")},
         {"create", withDefault(boolean("Make the file; refused when it exists."), false)},
