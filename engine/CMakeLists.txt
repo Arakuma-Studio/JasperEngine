@@ -1620,6 +1620,7 @@ set(JASPERENGINE_SRCS
     # baked dynamic lighting (S104): light effects and light presets, the bake at run time
     core/lighting/BakedLightingRuntime.cpp
     core/lighting/LightEffects.cpp
+    core/lighting/LightPatterns.cpp
     core/lighting/LightPresets.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp

@@ -79,6 +79,7 @@ namespace jasperengine{
 
 	struct FoliageViewList;
 	class BakedLightingRuntime;
+	struct BakedLightingData;
 	// V1: what painted meshes bind (subsystem/VertexColorRenderer.h)
 	class VertexColorRenderer;
 	// S52 (component/SpriteBatchComponent.h)
@@ -556,6 +557,10 @@ namespace jasperengine{
 		// view-space normal too (DEPTH 'Cvn'), so the depth pre-pass gives Cavity normals that match
 		// its depth
 		bool cavityNormals = false;
+		// S104: a light of the scene has a pattern ('Lpt' on every pixel-lit variant), and the scene's
+		// bake has depth tiles (MESH field 1 on the lit meshes that are not baked receivers)
+		bool lightPatterns = false;
+		bool bakedDepthTiles = false;
 	};
 
 	// The uber pass's compile-time features (shader library phase 4): the property bits of a
@@ -2044,6 +2049,10 @@ namespace jasperengine{
 			// per-light vector (packBakedLight; zero otherwise)
 			LightBakeMode bakeMode = LightBakeMode::REALTIME;
 			Vector4 baked;
+			// its second vector (packBakedLight2: the pattern's values, the baked range), and whether it
+			// samples the bake now
+			Vector4 baked2;
+			bool bakedSampling = false;
 
 			bool operator==(const SceneLight& other) const;
 		};
@@ -2115,6 +2124,25 @@ namespace jasperengine{
 		// texture, the data and state revisions it follows, whether some light samples it this
 		// frame (its per-light rows are written then), and the materials whose variant left it out
 		TextureRender bakedLightingTexture;
+		// the bake's depth atlas (R16F, texelFetch; R37, R38)
+		TextureRender bakedDepthTexture;
+		// a light with a pattern this update, one since load() (the variants keep 'Lpt'), and what the
+		// meshes loaded with
+		bool scenePatterns = false;
+		bool patternLightSeen = false;
+		bool loadedLightPatterns = false;
+		bool loadedBakedDepthTiles = false;
+		// R39: the BAKED lights with a depth tile whose slot draws only casters that are not
+		// contributors, and the bounds of those casters (the last update's)
+		std::unordered_set<Entity> bakedSlotLights;
+		std::vector<AABB> nonContributorCasters;
+		// R31: the engine's own load of the scene's .lightbake (a player's; the editor hands its own
+		// over first): the path it tried, the load in flight, what it loaded
+		struct BakedLightingLoad;
+		std::shared_ptr<BakedLightingLoad> bakedLoad;
+		jobs::Task<void> bakedLoadJob;
+		std::string bakedLoadPath;
+		std::shared_ptr<const BakedLightingData> bakedLoaded;
 		uint64_t bakedLightingDataRevision = 0;
 		uint64_t bakedLightingStateRevision = 0;
 		bool bakedLightRows = false;
@@ -2692,6 +2720,11 @@ namespace jasperengine{
 		// once a frame after the scene lights: the bake's texture and variants on a new bake, R35's
 		// guards for what changed, each light's per-light vector; nothing without baked data
 		void updateBakedLighting(bool& restructured);
+		// R31: the scene's .lightbake into its runtime (wait: at once, on this thread: a build listing
+		// the variants of a scene the editor has not drawn)
+		void syncBakedLightingFile(bool wait);
+		// R39: whether a mesh that is not a contributor and casts shadows reaches the light's range
+		bool nonContributorCasterInRange(const Vector3& position, float range) const;
 		void releaseBakedLighting();
 		// the variant field a submesh asks for (SubmeshShaderInputs::bakedLighting)
 		uint8_t bakedLightingInput(Entity entity, unsigned int submesh) const;
@@ -2704,6 +2737,12 @@ namespace jasperengine{
 		// S104 R56: the first per-light vector of a light that samples the bake (zero for every other
 		// light, which then draws as a Realtime light: R13)
 		static Vector4 packBakedLight(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light);
+		// its second vector: the pattern's values at the light effects' time, w the baked range of a
+		// light that samples its depth tile
+		static Vector4 packBakedLight2(const BakedLightingRuntime* baked, Entity entity, const LightComponent& light, double seconds);
+		const TextureRender& getBakedDepthTexture() const { return bakedDepthTexture; }
+		// R39: whether the light's slot draws only the casters that are not contributors
+		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
 		// R55: the submeshes whose variant was built without the baked lighting (past the bind
 		// limits), with their material's name, for the variant_without_baked_lighting finding
 		struct BakedLightingFallback {

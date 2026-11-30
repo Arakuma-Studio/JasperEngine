@@ -122,14 +122,34 @@ uniform u_vs_objectLights {
     #endif
 #endif
 
-// S104's baked receivers (BAKED_LIGHTING_MASKS: includes/baked_lighting.glsl): three members at the
-// end of whichever form the fragment block takes, and in the block form a vector a pixel light
-// (bakedLights); the records and the Tiled forms read those from rows of their textures instead
-#if defined(LIGHTS_FS) && defined(USE_PUNCTUAL) && defined(BAKED_LIGHTING_MASKS)
-    #define LIGHTS_BAKED
+// S104 (includes/baked_lighting.glsl): a baked receiver's masks (BAKED_LIGHTING_MASKS: LIGHTS_BAKED),
+// another lit mesh's depth tiles (BAKED_DEPTH_TILES: LIGHTS_BAKED_DEPTH) and the light patterns
+// (LIGHT_PATTERNS: LIGHTS_PATTERNS, includes/light_patterns.glsl) read the lights' per-light
+// vectors: three members at the end of whichever form the fragment block takes and, in the block
+// form, one or two vectors a pixel light (bakedLights, bakedLights2); the records and the Tiled
+// forms read those from rows of their textures instead
+#if defined(LIGHTS_FS) && defined(USE_PUNCTUAL)
+    #ifdef BAKED_LIGHTING_MASKS
+        #define LIGHTS_BAKED
+    #endif
+    #ifdef BAKED_DEPTH_TILES
+        #define LIGHTS_BAKED_DEPTH
+    #endif
+    #ifdef LIGHT_PATTERNS
+        #define LIGHTS_PATTERNS
+    #endif
+#endif
+#if defined(LIGHTS_BAKED) || defined(LIGHTS_BAKED_DEPTH)
+    #define LIGHTS_BAKED_SHADOW
+#endif
+#if defined(LIGHTS_BAKED_SHADOW) || defined(LIGHTS_PATTERNS)
+    #define LIGHTS_BAKED_DATA
     #define LIGHT_DATA_BAKED vec4 bakedPlacement; vec4 bakedLayers; vec4 bakedParams;
 #else
     #define LIGHT_DATA_BAKED
+#endif
+#if defined(LIGHTS_BAKED_DEPTH) || defined(LIGHTS_PATTERNS)
+    #define LIGHTS_BAKED_DATA2
 #endif
 
 #if defined(LIGHTS_FS) && !defined(LIGHTS_FS_DECLARED) && defined(USE_TILED_LIGHTS)
@@ -179,8 +199,11 @@ uniform u_fs_objectLights {
     vec4 shB;
     vec4 spot_shadow[LIGHT_CAPACITY];
     LIGHT_DATA_BAKED
-    #ifdef LIGHTS_BAKED
+    #ifdef LIGHTS_BAKED_DATA
         vec4 bakedLights[LIGHT_CAPACITY];
+    #endif
+    #ifdef LIGHTS_BAKED_DATA2
+        vec4 bakedLights2[LIGHT_CAPACITY];
     #endif
 } objectLights;
 #endif
@@ -399,8 +422,11 @@ vec3 getLightVector(Light light, vec3 worldPosition){
     return -light.direction;
 }
 
-#ifdef LIGHTS_BAKED
+#ifdef LIGHTS_BAKED_DATA
     #include "includes/baked_lighting.glsl"
+#endif
+#ifdef LIGHTS_PATTERNS
+    #include "includes/light_patterns.glsl"
 #endif
 
 LightSample getLight(int index, vec3 worldPosition){
@@ -414,9 +440,13 @@ LightSample getLight(int index, vec3 worldPosition){
     #else
         lightSample.attenuation = getLightConeAttenuation(light, pointToLight);
     #endif
-    // S104 R33: a Mixed light's baked term, which lightShadow applies where there is one (USE_SHADOWS)
-    #if defined(LIGHTS_BAKED) && !defined(USE_SHADOWS)
-        lightSample.attenuation *= lightBakedShadow(index);
+    // S104 R33, R38: a Mixed light's baked term, which lightShadow applies where there is one
+    // (USE_SHADOWS); R43: its pattern
+    #if defined(LIGHTS_BAKED_SHADOW) && !defined(USE_SHADOWS)
+        lightSample.attenuation *= lightBakedShadow(index, worldPosition, lightSample.direction);
+    #endif
+    #ifdef LIGHTS_PATTERNS
+        lightSample.attenuation *= lightPattern(index, worldPosition);
     #endif
     lightSample.radiance = lightSample.attenuation * light.intensity * light.color;
     lightSample.index = index;
@@ -501,8 +531,8 @@ vec3 vertexDiffuse(vec3 worldPosition, vec3 worldNormal){
 float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
     Light light = getLightData(index);
     if (!light.shadows){
-    #ifdef LIGHTS_BAKED
-        return lightBakedShadow(index);
+    #ifdef LIGHTS_BAKED_SHADOW
+        return lightBakedShadow(index, worldPosition, worldNormal);
     #else
         return 1.0;
     #endif
@@ -521,8 +551,8 @@ float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx
         shadowMap = shadowPoint(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
     }
 #endif
-#ifdef LIGHTS_BAKED
-    return min(lightBakedShadow(index), shadowMap);
+#ifdef LIGHTS_BAKED_SHADOW
+    return min(lightBakedShadow(index, worldPosition, worldNormal), shadowMap);
 #else
     return shadowMap;
 #endif

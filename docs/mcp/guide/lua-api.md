@@ -3100,7 +3100,8 @@ built-in preset lists (`"candle"`, `"fire"`, `"strobe"`, `"lightning"`, `"rotary
 (`LightPattern.*`; `DISCOBALL` only on a point light), `patternSpeed` (negative reverses),
 `patternFrequency`, `patternPhase` (0-1), `rotorCenter` (-1..1), `discoVerticalSpeed`,
 `shimmerScale`, `shimmerMinimum` (0-1), `indirectMultiplier` (>= 0), `bounceTint` (Vector3,
-linear); ro `bakeBounce` (set in the editor).
+linear); ro `bakeBounce` (set in the editor), `bakeState` (`LightBakeState.NONE` Realtime,
+`NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW`: only `BAKED` takes its static shadows from the bake).
 
 ```lua
 local lamp = Light(self.scene, self.scene:findEntity("Lamp"))
