@@ -29,6 +29,7 @@
 #include "asset/FileOpsTestProject.h"
 
 #include <cmath>
+#include <utility>
 
 namespace CanvasScalerTest_cpp {
 
@@ -443,6 +444,27 @@ TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
     documents->getLayoutSize(width, height);
     EXPECT_EQ(width, 1280);
     EXPECT_EQ(height, 720);
+}
+
+// The anchored RectTransforms write what they lay out (width, height, position) into the scene
+// file: outside Play an unscaled scene lays them out at the project canvas whatever the Game view's
+// size, so a save writes the same values in every editor window, drawn or not (S63; #662 had them
+// follow the Game view's game canvas, its documents' layout above)
+TEST_F(EditCanvasProjectTest, EditModeAnchorsLayOutAtTheProjectCanvas) {
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(hud, nullptr);
+    ASSERT_NE(hud->scene, nullptr);
+    ASSERT_FALSE(hud->scene->getCanvasScale().scaled);
+    UISystem* ui = hud->scene->getSystem<UISystem>().get();
+
+    project->setScalingMode(Scaling::FITWIDTH);
+    for (const auto& [viewWidth, viewHeight] : {std::pair{1280.0f, 590.0f}, std::pair{2400.0f, 1080.0f}, std::pair{944.0f, 493.0f}}) {
+        project->setEditViewSize(viewWidth, viewHeight, 0.0f);
+        EXPECT_FLOAT_EQ(ui->getAnchorReferenceWidth(), (float)project->getCanvasWidth()) << viewWidth << "x" << viewHeight;
+        EXPECT_FLOAT_EQ(ui->getAnchorReferenceHeight(), (float)project->getCanvasHeight()) << viewWidth << "x" << viewHeight;
+    }
 }
 
 // ---- serialization, MCP values and generated code -------------------------------------------
