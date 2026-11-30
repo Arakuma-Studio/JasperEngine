@@ -10,7 +10,6 @@
 #include "Theme.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
-#include "component/Transform.h"
 #include "level/LevelQueries.h"
 #include "render/RenderUtil.h"
 #include "render/SceneRender.h"
@@ -293,8 +292,7 @@ void editor::levelframes::LevelFrames::gather(Project* project, SceneProject& sc
         if (scene->findComponent<LevelWorldComponent>(entity)) {
             parent = entity;
         } else if (scene->findComponent<LevelComponent>(entity)) {
-            const Transform* transform = scene->findComponent<Transform>(entity);
-            parent = transform ? transform->parent : NULL_ENTITY;
+            parent = levels::parentOf(scene, entity);
             if (primary == NULL_ENTITY) primary = entity;
         } else {
             continue;
@@ -311,15 +309,14 @@ void editor::levelframes::LevelFrames::gather(Project* project, SceneProject& sc
     for (Entity parent : parents) {
         const levels::LayoutSettings layout = levels::layoutOf(scene, parent);
         for (Entity level : levels::levelsOf(scene, parent)) {
-            const Transform* transform = scene->findComponent<Transform>(level);
-            if (!transform) continue;
+            if (!levels::hasTransform(scene, level)) continue;
             Frame frame;
             frame.level = level;
             frame.parent = parent;
             frame.name = scene->getEntityName(level);
             frame.local = levels::localBox(scene, level);
             frame.world = levels::worldBox(scene, level);
-            const float z = transform->worldPosition.z;
+            const float z = levels::worldPositionOf(scene, level).z;
             const Vector3 corners[4] = {Vector3(frame.world.x, frame.world.y, z), Vector3(frame.world.right(), frame.world.y, z),
                                         Vector3(frame.world.x, frame.world.top(), z), Vector3(frame.world.right(), frame.world.top(), z)};
             bool onScreen = true;
@@ -418,14 +415,13 @@ bool editor::levelframes::LevelFrames::input(Project* project, SceneProject& sce
         createBeside(project, sceneProject, frame, side);
         return true;
     }
-    const Transform* transform = sceneProject.scene->findComponent<Transform>(frame.level);
     Drag drag;
     drag.active = true;
     drag.level = frame.level;
     drag.part = hit.part;
     drag.startX = x;
     drag.startY = y;
-    drag.z = transform ? transform->worldPosition.z : 0.0f;
+    drag.z = levels::worldPositionOf(sceneProject.scene, frame.level).z;
     if (!pointerWorld(sceneProject, x, y, drag.z, drag.startWorld)) return false;
     drag.startBox = frame.local;
     drag.offset = Vector2(frame.world.x - frame.local.x, frame.world.y - frame.local.y);
@@ -449,8 +445,7 @@ void editor::levelframes::LevelFrames::updateDrag(Project* project, SceneProject
     Vector2 now;
     if (!pointerWorld(sceneProject, x, y, drag.z, now)) return;
     const Vector2 delta(now.x - drag.startWorld.x, now.y - drag.startWorld.y);
-    const Transform* transform = scene->findComponent<Transform>(drag.level);
-    const Entity parent = transform ? transform->parent : NULL_ENTITY;
+    const Entity parent = levels::parentOf(scene, drag.level);
     const levels::LayoutSettings layout = levels::layoutOf(scene, parent);
     // Free snaps here; Grid snaps and the linear layouts reorder in the layout rule (setLevelRect)
     const bool freeSnap = snap && layout.layout == LevelLayout::Free;
@@ -529,10 +524,9 @@ void editor::levelframes::LevelFrames::drawThumbnails(Project* project, ScenePro
     bool pending = false;
     for (size_t i = 0; i < levelArray->size(); i++) {
         const Entity level = levelArray->getEntity(i);
-        const Transform* transform = scene->findComponent<Transform>(level);
-        if (!transform) continue;
+        if (!levels::hasTransform(scene, level)) continue;
         const levels::LevelBox box = levels::worldBox(scene, level);
-        const float z = transform->worldPosition.z;
+        const float z = levels::worldPositionOf(scene, level).z;
         Vector2 a, b;
         if (!render->worldToScreen(Vector3(box.x, box.top(), z), a) || !render->worldToScreen(Vector3(box.right(), box.y, z), b)) continue;
         const ImVec2 min(canvasMin.x + std::min(a.x, b.x) / engineScale.x, canvasMin.y + std::min(a.y, b.y) / engineScale.y);

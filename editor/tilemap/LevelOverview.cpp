@@ -13,7 +13,6 @@
 #include "component/LevelWorldComponent.h"
 #include "component/ObjectLayerComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
 #include "math/Matrix4.h"
 #include "registry/SortingLayers.h"
 #include "tilemap/TileGridLayout.h"
@@ -33,25 +32,16 @@ namespace {
 
     using LevelImage = editor::pixelart::PixelImage;
 
-    // the GameObjects below `entity`: the Transform array holds a branch contiguously, parents first
     std::vector<Entity> levelOverviewDescendants(Scene* scene, Entity entity) {
-        std::vector<Entity> out;
-        auto transforms = scene->getComponentArray<Transform>();
-        if (!transforms || !scene->findComponent<Transform>(entity)) return out;
-        const size_t first = transforms->getIndex(entity);
-        const size_t last = scene->findBranchLastIndex(entity);
-        for (size_t i = first + 1; i <= last && i < transforms->size(); i++) out.push_back(transforms->getEntity(i));
-        return out;
+        return levels::descendantsOf(scene, entity);
     }
 
     // the Grid a layer draws on: itself or the nearest one above it, stopping at the Level
     Entity levelOverviewGridOf(Scene* scene, Entity entity, Entity level) {
         for (int guard = 0; entity != NULL_ENTITY && guard < 4096; guard++) {
             if (scene->findComponent<GridComponent>(entity)) return entity;
-            if (entity == level) break;
-            const Transform* transform = scene->findComponent<Transform>(entity);
-            if (!transform) break;
-            entity = transform->parent;
+            if (entity == level || !levels::hasTransform(scene, entity)) break;
+            entity = levels::parentOf(scene, entity);
         }
         return NULL_ENTITY;
     }
@@ -193,8 +183,8 @@ editor::leveloverview::LevelContent editor::leveloverview::contentOf(Scene* scen
     for (Entity entity : levelOverviewDescendants(scene, level)) {
         if (scene->findComponent<GridComponent>(entity)) content.grids++;
         if (scene->findComponent<TilemapLayerComponent>(entity)) content.layers++;
-        const Transform* transform = scene->findComponent<Transform>(entity);
-        if (transform && transform->parent != NULL_ENTITY && scene->findComponent<ObjectLayerComponent>(transform->parent)) content.objects++;
+        const Entity parent = levels::parentOf(scene, entity);
+        if (parent != NULL_ENTITY && scene->findComponent<ObjectLayerComponent>(parent)) content.objects++;
     }
     return content;
 }
@@ -211,15 +201,14 @@ editor::leveloverview::Overview editor::leveloverview::overviewOf(Scene* scene, 
     if (scene->findComponent<LevelWorldComponent>(worldOrLevel)) {
         parent = worldOrLevel;
     } else if (scene->findComponent<LevelComponent>(worldOrLevel)) {
-        const Transform* transform = scene->findComponent<Transform>(worldOrLevel);
-        parent = transform ? transform->parent : NULL_ENTITY;
+        parent = levels::parentOf(scene, worldOrLevel);
         only = worldOrLevel;
     } else {
         return overview;
     }
     overview.world = parent != NULL_ENTITY && scene->findComponent<LevelWorldComponent>(parent) ? parent : NULL_ENTITY;
     overview.layout = levels::layoutOf(scene, overview.world);
-    if (const Transform* transform = parent != NULL_ENTITY ? scene->findComponent<Transform>(parent) : nullptr) overview.origin = transform->worldPosition;
+    if (parent != NULL_ENTITY) overview.origin = levels::worldPositionOf(scene, parent);
     const std::vector<Entity> siblings = levels::levelsOf(scene, parent);
     const std::vector<levels::LevelBox> boxes = levels::localBoxes(scene, siblings);
     for (size_t i = 0; i < siblings.size(); i++) {
@@ -261,18 +250,16 @@ editor::leveloverview::TileColor editor::leveloverview::tilesetColors() {
 void editor::leveloverview::drawLevel(Scene* scene, Entity level, pixelart::PixelImage& image, int x, int y, int width, int height, const TileColor& color) {
     if (!scene || width <= 0 || height <= 0 || !color) return;
     const levels::LevelBox box = levels::worldBox(scene, level);
-    const Transform* levelTransform = scene->findComponent<Transform>(level);
-    if (box.width <= 0.0f || box.height <= 0.0f || !levelTransform) return;
-    const float z = levelTransform->worldPosition.z;
+    if (box.width <= 0.0f || box.height <= 0.0f || !levels::hasTransform(scene, level)) return;
+    const float z = levels::worldPositionOf(scene, level).z;
     for (const LevelOverviewLayer& entry : levelOverviewLayers(scene, level)) {
         const TilemapLayerComponent& layer = scene->getComponent<TilemapLayerComponent>(entry.entity);
         const GridComponent& grid = scene->getComponent<GridComponent>(entry.grid);
-        const Transform* gridTransform = scene->findComponent<Transform>(entry.grid);
-        if (!gridTransform) continue;
+        if (!levels::hasTransform(scene, entry.grid)) continue;
         const TileCells& cells = layer.cells.read();
         if (cells.cellCount() == 0) continue;
         const TileGridSpec spec = gridSpecOf(grid);
-        const Matrix4 toGrid = gridTransform->modelMatrix.inverse();
+        const Matrix4 toGrid = levels::worldMatrixOf(scene, entry.grid).inverse();
         const std::string& tileset = layer.tileset.path;
         const float tint[4] = {layer.tint.x, layer.tint.y, layer.tint.z, layer.tint.w};
         int32_t lastTile = NO_TILE;
@@ -378,8 +365,7 @@ uint64_t editor::leveloverview::contentSignature(Scene* scene, Entity level) {
     const LevelComponent& component = scene->getComponent<LevelComponent>(level);
     hash = levelOverviewMix(hash, levelOverviewFloat(component.size.x));
     hash = levelOverviewMix(hash, levelOverviewFloat(component.size.y));
-    const Transform* levelTransform = scene->findComponent<Transform>(level);
-    const Vector3 origin = levelTransform ? levelTransform->worldPosition : Vector3(0.0f, 0.0f, 0.0f);
+    const Vector3 origin = levels::worldPositionOf(scene, level);
     for (const LevelOverviewLayer& entry : levelOverviewLayers(scene, level)) {
         const TilemapLayerComponent& layer = scene->getComponent<TilemapLayerComponent>(entry.entity);
         hash = levelOverviewMix(hash, entry.entity);
@@ -398,9 +384,10 @@ uint64_t editor::leveloverview::contentSignature(Scene* scene, Entity level) {
         hash = levelOverviewMix(hash, grid.revision);
         hash = levelOverviewMix(hash, levelOverviewFloat(grid.cellSize.x));
         hash = levelOverviewMix(hash, levelOverviewFloat(grid.cellSize.y));
-        if (const Transform* gridTransform = scene->findComponent<Transform>(entry.grid)) {
-            hash = levelOverviewMix(hash, levelOverviewFloat(gridTransform->worldPosition.x - origin.x));
-            hash = levelOverviewMix(hash, levelOverviewFloat(gridTransform->worldPosition.y - origin.y));
+        if (levels::hasTransform(scene, entry.grid)) {
+            const Vector3 gridAt = levels::worldPositionOf(scene, entry.grid);
+            hash = levelOverviewMix(hash, levelOverviewFloat(gridAt.x - origin.x));
+            hash = levelOverviewMix(hash, levelOverviewFloat(gridAt.y - origin.y));
         }
     }
     return hash;
@@ -425,16 +412,14 @@ bool editor::leveloverview::duplicateLevels(Project* project, uint32_t sceneId, 
         history->freeRedo();
     };
     const auto moveTo = [&](Entity level, const levels::LevelBox& box) {
-        const Transform& transform = scene->getComponent<Transform>(level);
         return history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, level, ComponentType::Transform, "position",
-                                                                   Vector3(box.x, box.y, transform.position.z)));
+                                                                   Vector3(box.x, box.y, levels::localPositionOf(scene, level).z)));
     };
     for (size_t i = 0; i < made.size() && i < topLevel.size(); i++) {
         const Entity source = topLevel[i];
         const Entity copy = made[i];
-        const Transform* transform = scene->findComponent<Transform>(copy);
-        if (!transform || !scene->findComponent<LevelComponent>(copy)) continue;
-        const Entity parent = transform->parent;
+        if (!levels::hasTransform(scene, copy) || !scene->findComponent<LevelComponent>(copy)) continue;
+        const Entity parent = levels::parentOf(scene, copy);
         // R108: a new Level, so the least used colour of the palette (its source's counts as used)
         std::vector<Vector4> used;
         auto levelArray = scene->getComponentArray<LevelComponent>();

@@ -21,7 +21,6 @@
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
 #include "level/LevelQueries.h"
 #include "tilemap/LevelEdit.h"
 #include "tilemap/LevelOverview.h"
@@ -242,8 +241,7 @@ bool addLevelOp(LevelOpsState& e, const Json& op, LevelProblem& error) {
             if (e.scene->findComponent<LevelWorldComponent>(e.callEntity)) {
                 world = e.callEntity;
             } else if (e.scene->findComponent<LevelComponent>(e.callEntity)) {
-                const Transform* transform = e.scene->findComponent<Transform>(e.callEntity);
-                world = transform ? transform->parent : NULL_ENTITY;
+                world = levels::parentOf(e.scene, e.callEntity);
             }
         }
         parent = world;
