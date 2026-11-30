@@ -124,6 +124,12 @@ namespace jasperengine::editor::tilemap::ruleswindow {
     // what the delete prompt of a used value, group or rule layer named `name` says: its counts
     std::string deleteMessage(TileRulesUse::Kind kind, const std::string& name, const TileRulesUseCount& use);
 
+    // ---- R110: which rule made a generated tile
+    // The rule ids of a rule layer by the `order` its entries carry (index = order): the enabled
+    // rules of its enabled groups, an optional group only when `enabledGroups` lists it, in list
+    // order, as tilerules::compile numbers them
+    std::vector<int> ruleIdsByOrder(const TileRulesData& data, int layer, const std::vector<std::string>& enabledGroups);
+
     // ---- the preview
     // The value the preview's sample is drawn in: `preferred` when the table has it, else the first
     // value a rule of the layer requires at its centre, else the table's first value (as

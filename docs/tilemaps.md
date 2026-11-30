@@ -194,6 +194,12 @@ area solved with the asset after every edit; it is the same image `edit_tile_rul
 a value, a group or a rule layer that rules or open scenes use asks first and says how many. An unused
 one is deleted at once.
 
+**In the scene.** Edits show in the open scenes at once, and undo brings the art back with the asset.
+While a rule is selected, the Scene view outlines the cells where it added tiles. With a tile tool up,
+Alt+click on a generated tile selects the rule that made it. **Coverage of the Active Rule Layer**
+lists, by value, the cells of the selected Rule layer that hold a value but got no tile; click a cell
+to centre the Scene view on it.
+
 ## Lua
 
 ```lua

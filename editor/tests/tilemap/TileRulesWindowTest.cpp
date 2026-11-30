@@ -13,14 +13,29 @@
 //   rule's tile.
 // - The clipboard: pasted rules and groups get new ids from next_id and new salts (O5), values are
 //   mapped by name into another asset, and a missing name refuses the whole paste.
+// - R110: the rule ids by entry order agree with the solver's orders (explain).
+// - R107: sceneCellsUsing counts a value's cells on the asset's Values layers, and a group's and a
+//   rule layer's generated cells on its Rule layers, in a scene TilemapSystem solved.
 // - Reordering, stamps cut from a sheet, the validation strip's places, which problems stop a write,
 //   the delete prompt's counts and the preview's sample value.
 
 #include "tilemap/TileRulesWindowLogic.h"
 
+#include "Scene.h"
+#include "component/GridComponent.h"
+#include "component/TilemapLayerComponent.h"
+#include "component/Transform.h"
+#include "subsystem/TilemapSystem.h"
+#include "tilemap/TileCells.h"
+#include "tilemap/TileRuleSolver.h"
 #include "tilemap/TileRules.h"
+#include "tilemap/TileRulesEdit.h"
+#include "tilemap/TileRulesPool.h"
+#include "tilemap/TilesetPool.h"
 
 #include <gtest/gtest.h>
+
+#include <memory>
 
 #include <set>
 #include <string>
@@ -383,6 +398,113 @@ TEST(TileRulesWindow, NamesStayUniqueIdentifiers) {
     EXPECT_EQ(identifierFrom("empty"), "empty_");
     EXPECT_EQ(identifierFrom(""), "Value");
     EXPECT_TRUE(tilerules::isIdentifier(identifierFrom("a-b c")));
+}
+
+TEST(TileRulesWindow, RuleIdsByOrderAreTheSolversOrders) {
+    TileRulesData data = sampleRules();
+    // an optional group, a disabled rule and a disabled group shift the orders
+    data.layers[0].groups[1].optional = true;
+    data.findRule(1)->enabled = false;
+    EXPECT_EQ(ruleIdsByOrder(data, 0, {}), (std::vector<int>{2}));
+    EXPECT_EQ(ruleIdsByOrder(data, 0, {"B"}), (std::vector<int>{2, 3}));
+    data.layers[0].groups[0].enabled = false;
+    EXPECT_EQ(ruleIdsByOrder(data, 0, {"B"}), (std::vector<int>{3}));
+    EXPECT_TRUE(ruleIdsByOrder(data, 4, {}).empty());
+
+    // what the solver writes: each entry's order names the rule explain says made it
+    TileRulesData solved = sampleRules();
+    TilesetData sheet;
+    sheet.tileWidth = sheet.tileHeight = 16;
+    TilesetSource source;
+    sheet.sources.push_back(source);
+    for (int i = 0; i < 10; i++) sheet.addTile(0, i, 0);
+    TileCells values;
+    for (int x = 0; x < 4; x++) values.setTerrainValue(CellCoord{x, 0}, 1);
+    values.setTerrainValue(CellCoord{6, 0}, 3);
+    const std::vector<std::string> enabled;
+    tilerules::SolveContext ctx{solved, 0, sheet};
+    std::vector<TileCellEntry> entries;
+    ASSERT_TRUE(tilerules::solveEntries(values, ctx, CellRect{0, 0, 6, 1}, entries));
+    ASSERT_FALSE(entries.empty());
+    const std::vector<int> ids = ruleIdsByOrder(solved, 0, enabled);
+    for (const TileCellEntry& item : entries) {
+        const tilerules::Explanation why = tilerules::explain(values, ctx, item.cell);
+        ASSERT_FALSE(why.rules.empty());
+        ASSERT_LT(item.entry.order, ids.size());
+        EXPECT_EQ(ids[item.entry.order], why.rules.front().ruleId) << item.cell.x << "," << item.cell.y;
+    }
+}
+
+TEST(TileRulesWindow, SceneCellsUsingCountsValuesGroupsAndRuleLayers) {
+    const std::string rulesPath = "rwin-scene-cells.tilerules";
+    const std::string tilesetPath = "rwin-scene-cells.tileset";
+    TileRulesPool::set(rulesPath, std::make_shared<TileRulesData>(sampleRules()));
+    auto sheet = std::make_shared<TilesetData>();
+    sheet->tileWidth = sheet->tileHeight = 16;
+    sheet->sources.push_back(TilesetSource());
+    for (int i = 0; i < 10; i++) sheet->addTile(0, i, 0);
+    TilesetPool::set(tilesetPath, sheet);
+
+    auto scene = std::make_unique<Scene>();
+    const auto under = [&](Entity parent) {
+        const Entity entity = scene->createEntity();
+        scene->addComponent<Transform>(entity, Transform());
+        if (parent != NULL_ENTITY) scene->addEntityChild(parent, entity, false);
+        return entity;
+    };
+    const Entity grid = under(NULL_ENTITY);
+    GridComponent cells;
+    cells.cellSize = Vector2(16.0f, 16.0f);
+    scene->addComponent<GridComponent>(grid, cells);
+    // Solid x4 (the edge rule of group A on each), Sand (#Ground: group B), Water (no rule)
+    const Entity logic = under(grid);
+    TilemapLayerComponent values;
+    values.tileRules = AssetRef(rulesPath);
+    values.chunkSize = 8;
+    for (int x = 0; x < 4; x++) values.cells.edit().setTerrainValue(CellCoord{x, 0}, 1);
+    values.cells.edit().setTerrainValue(CellCoord{5, 0}, 3);
+    values.cells.edit().setTerrainValue(CellCoord{7, 0}, 2);
+    scene->addComponent<TilemapLayerComponent>(logic, values);
+    const Entity walls = under(grid);
+    TilemapLayerComponent art;
+    art.tileset = AssetRef(tilesetPath);
+    art.tileRules = AssetRef(rulesPath);
+    art.ruleLayer = "Walls";
+    art.valueSource = logic;
+    art.chunkSize = 8;
+    scene->addComponent<TilemapLayerComponent>(walls, art);
+    // a layer of another asset counts for nothing
+    const Entity other = under(grid);
+    TilemapLayerComponent stranger;
+    stranger.tileRules = AssetRef("rwin-other.tilerules");
+    stranger.chunkSize = 8;
+    stranger.cells.edit().setTerrainValue(CellCoord{0, 3}, 1);
+    scene->addComponent<TilemapLayerComponent>(other, stranger);
+
+    std::shared_ptr<TilemapSystem> tilemaps = scene->getSystem<TilemapSystem>();
+    ASSERT_TRUE(tilemaps);
+    tilemaps->setEditMode(true);
+    for (int frame = 0; frame < 60; frame++) {
+        tilemaps->update(1.0 / 60.0);
+        if (frame > 2 && !tilemaps->isSolving(scene->getComponent<TilemapLayerComponent>(walls))) break;
+    }
+    ASSERT_EQ(scene->getComponent<TilemapLayerComponent>(walls).generatedTiles, 5u) << "the Rule layer solved";
+
+    const TileRulesData data = sampleRules();
+    const std::string asset = TileRulesPool::pathOf(AssetRef(rulesPath));
+    const auto cellsOf = [&](TileRulesUse use) { return sceneCellsUsing(scene.get(), asset, data, use); };
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::Value, 1, {}, {}}), 4u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::Value, 3, {}, {}}), 1u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::Value, 2, {}, {}}), 1u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::Group, 0, "Walls", "A"}), 4u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::Group, 0, "Walls", "B"}), 1u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::RuleLayer, 0, "Walls", {}}), 5u);
+    EXPECT_EQ(cellsOf(TileRulesUse{TileRulesUse::Kind::RuleLayer, 0, "Shadows", {}}), 0u);
+    EXPECT_EQ(sceneCellsUsing(scene.get(), "elsewhere.tilerules", data, TileRulesUse{TileRulesUse::Kind::Value, 1, {}, {}}), 0u);
+
+    scene.reset();
+    TileRulesPool::invalidate(rulesPath);
+    TilesetPool::invalidate(tilesetPath);
 }
 
 }  // namespace TileRulesWindowTest_cpp

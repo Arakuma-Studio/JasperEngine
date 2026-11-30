@@ -1072,6 +1072,119 @@ async def no_dialog(ed: Editor, frames: int = 60) -> bool:
     return False
 
 
+RULES_CENTER = (48.0, 32.0)
+
+
+async def generated_tile(ed: Editor, sid: int, x: int, y: int) -> int:
+    code = f"local walls = TilemapLayer(scene, scene:findEntity('Walls'))\nlocal t = walls:getGeneratedTiles({x}, {y})\nreturn t[1] and t[1].tile or -1"
+    return (await ed.call("eval_lua", code=code, scene=sid, allow_edit_mode=True))["values"][0]
+
+
+async def until_tile(ed: Editor, sid: int, x: int, y: int, want: int, what: str) -> None:
+    got = None
+    for _ in range(30):
+        got = await generated_tile(ed, sid, x, y)
+        if got == want:
+            return
+        await ui_input.frames(ed, 2)
+    ed.fail(f"{what}: the generated tile at ({x}, {y}) is {got}, not {want}")
+
+
+def outlined_cells(ed: Editor) -> int | None:
+    for name in ed.ui_items():
+        if name.startswith("tileRules.outline.cells."):
+            return int(name.rsplit(".", 1)[1])
+    return None
+
+
+async def tile_rules_in_a_scene(ed: Editor) -> None:
+    """AC25 with the open scenes (R106, R107, R110): a Values layer of Solid read by a Rule layer of
+    the asset; a group turned off in the window changes the art and one undo restores asset and art;
+    a used value's delete counts the scene's cells; the selected rule's cells are outlined in the
+    Scene view; Alt+click on a generated tile selects the rule that made it; the coverage panel
+    lists the uncovered cells and a click frames one"""
+    groups = walls_groups(ed)
+    edge = groups[0]["rules"][0]["id"]               # ". !Solid ." over Solid: tile 6, first
+    ground = next(g for g in groups if g["name"] == "Ground")
+    full = next(r["id"] for r in ground["rules"] if r["piece"] == "full")
+    sid = (await ed.call("create_scene", name="Rules", type="2d"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("edit_tilemap", scene=sid, create={"name": "Map"}, tileset=TILESET, cell_size=[CELL, CELL])
+    await ed.call("create_entity", scene=sid, type="empty", name="Logic", parent="Map", select=False, components=["tilemaplayer"],
+                  values={"tilemaplayer": {"tileRules": RULES, "chunkSize": 8}})
+    await ed.call("create_entity", scene=sid, type="empty", name="Walls", parent="Map", select=False, components=["tilemaplayer"],
+                  values={"tilemaplayer": {"tileset": TILESET, "tileRules": RULES, "ruleLayer": "Walls", "valueSource": "Logic", "chunkSize": 8}})
+    await ed.call("eval_lua", code="local v = TilemapLayer(scene, scene:findEntity('Logic'))\nv:fillValue(0, 0, 5, 3, 'Solid')\nreturn 1",
+                  scene=sid, allow_edit_mode=True)
+    await ed.call("set_scene_camera", scene=sid, center=list(RULES_CENTER), zoom=ZOOM)
+    # the art: the top row takes the edge rule's tile 6, the inside block_3x3's centre (tile 5)
+    await until_tile(ed, sid, 2, 3, 6, "the Rule layer drew the edge rule")
+
+    # R106: the group off in the window re-tiles the open scene; undo restores the asset and the art
+    await click_item(ed, "##groupEnabled0", RULES_WINDOW)
+    await until_file(ed, lambda d: walls_groups(ed)[0].get("enabled") is False, "the group was turned off")
+    await until_tile(ed, sid, 2, 3, 1, "the art followed the edit: block_3x3's edge_n (tile 1)")
+    await rules_shot(ed, "scene-group-off")
+    await ed.call("undo", scope="project")
+    await until_file(ed, lambda d: walls_groups(ed)[0].get("enabled", True) is True, "undo restored the asset")
+    await until_tile(ed, sid, 2, 3, 6, "undo restored the art")
+
+    # R107: deleting the used value counts the scene's 24 Solid cells
+    await click_item(ed, "##deleteValue1", RULES_WINDOW)
+    dialog = await dialog_now(ed, "Delete")
+    ed.check(dialog is not None and "24 cells" in dialog.get("message", ""), f"the prompt counts the open scene's cells: {dialog}")
+    await ed.call("respond_dialog", choice="cancel")
+    ed.check(await no_dialog(ed), "Cancel closed it")
+
+    # R110: the selected rule's cells outlined in the Scene view (the top row: 6 cells)
+    await click_item(ed, f"##rule{edge}", RULES_WINDOW)
+    count = None
+    for _ in range(20):
+        count = outlined_cells(ed)
+        if count:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check_eq(count, 6, "the edge rule's cells are outlined")
+    await rules_shot(ed, "scene-outline")
+
+    # R110: Alt+click on a generated tile (a tile tool up on Walls) selects the rule that made it
+    walls = (await ed.call("find_entities", scene=sid, name="Walls"))["entities"][0]["id"]
+    await ed.call("select_entities", scene=sid, entities=[walls])
+    await ed.call("run_command", id="tilePalette.paint")
+    rect = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    # the floating Tile Rules window covers part of the view: the cell is brought to a corner of the
+    # view outside it
+    win = (await ui(ed).find("##addValue", RULES_WINDOW))["window_rect"]
+    spot = None
+    for fx, fy in ((0.12, 0.15), (0.88, 0.15), (0.12, 0.85), (0.88, 0.85), (0.5, 0.15), (0.5, 0.85)):
+        px, py = rect["x"] + rect["width"] * fx, rect["y"] + rect["height"] * fy
+        if not (win["x"] - 20 <= px <= win["x"] + win["width"] + 20 and win["y"] - 20 <= py <= win["y"] + win["height"] + 20):
+            spot = (fx, fy)
+            break
+    ed.check(spot is not None, f"a part of the Scene view {rect} outside the Tile Rules window {win}")
+    world = ((2 + 0.5) * CELL, (1 + 0.5) * CELL)
+    centre = (world[0] - (spot[0] - 0.5) * rect["width"] * ZOOM, world[1] + (spot[1] - 0.5) * rect["height"] * ZOOM)
+    await ed.call("set_scene_camera", scene=sid, center=list(centre), zoom=ZOOM)
+    await ui_input.frames(ed, 4)
+    await ui(ed).click(ui(ed).at(rect, (rect["width"] * spot[0], rect["height"] * spot[1])), modifier="alt")
+    await probe(ed, f"tileRules.selected.{full}")
+    ed.check(await generated_tile(ed, sid, 2, 1) >= 0, "the clicked cell holds a generated tile")
+
+    # R110: the coverage of the active Rule layer; Ground off leaves the inside uncovered, a click frames a cell
+    await click_item(ed, "##groupEnabled1", RULES_WINDOW)
+    await until_file(ed, lambda d: next(g for g in walls_groups(ed) if g["name"] == "Ground").get("enabled") is False, "Ground off")
+    await until_tile(ed, sid, 2, 1, -1, "the inside lost its tiles")
+    await click_item(ed, "##coverageActive", RULES_WINDOW)
+    before = (await ed.call("set_scene_camera", scene=sid))
+    await click_item(ed, "##coverageCell1_0", RULES_WINDOW)
+    await ui_input.frames(ed, 4)
+    after = (await ed.call("set_scene_camera", scene=sid))
+    ed.check(json.dumps(before.get("camera")) != json.dumps(after.get("camera")), f"a coverage cell framed the view: {before} {after}")
+    await rules_shot(ed, "coverage")
+    await ed.call("undo", scope="project")
+    await until_tile(ed, sid, 2, 1, 5, "undo brought Ground back")
+
+
 async def test_tile_rules_window(ed: Editor):
     """S104 AC25 (R105 to R109): double-click opens the asset; a value added (the least used colour);
     a rule built by clicks: the value table's row chooses Solid, Add Group and Add Rule, the pattern
@@ -1205,6 +1318,7 @@ async def test_tile_rules_window(ed: Editor):
         await ui_input.frames(ed, 8)
         await rules_shot(ed, "window")
         rows = walls_groups(ed)
+        await tile_rules_in_a_scene(ed)
     finally:
         await ui(ed).release_all()
         await close_window(ed, RULES_WINDOW)

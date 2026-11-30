@@ -74,6 +74,8 @@ namespace jasperengine::editor::tilemap {
 
         // R110: the selected rule, for the Scene view
         TileRulesSelection selectedRule() const;
+        // R110: selects a rule of the open asset (the Scene view's Alt+click on a generated tile)
+        void selectRule(int ruleId);
         // R110: shows the coverage panel with `view` until cleared or replaced
         void showCoverage(TileRulesCoverageView view);
         void clearCoverage();

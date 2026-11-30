@@ -391,6 +391,19 @@ namespace jasperengine::editor::tilemap::ruleswindow {
         return {};
     }
 
+    std::vector<int> ruleIdsByOrder(const TileRulesData& data, int layer, const std::vector<std::string>& enabledGroups) {
+        std::vector<int> ids;
+        if (layer < 0 || (size_t)layer >= data.layers.size()) return ids;
+        for (const TileRuleGroup& group : data.layers[(size_t)layer].groups) {
+            if (!group.enabled) continue;
+            if (group.optional && std::find(enabledGroups.begin(), enabledGroups.end(), group.name) == enabledGroups.end()) continue;
+            for (const TileRule& rule : group.rules) {
+                if (rule.enabled && ids.size() < UINT16_MAX) ids.push_back(rule.id);
+            }
+        }
+        return ids;
+    }
+
     int previewSampleValue(const TileRulesData& data, int layer, int preferred) {
         if (preferred != 0 && data.findValue(preferred)) return preferred;
         if (layer >= 0 && (size_t)layer < data.layers.size()) {

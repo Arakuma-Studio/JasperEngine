@@ -14,6 +14,7 @@
 #include "tilemap/TileRuleTemplates.h"
 #include "tilemap/TileRulesEdit.h"
 #include "tilemap/TileRulesPool.h"
+#include "tilemap/TileRulesSceneLink.h"
 #include "util/UIProbe.h"
 #include "widget/ColorField.h"
 #include "window/EditorModal.h"
@@ -257,6 +258,14 @@ TileRulesSelection TileRulesWindow::selectedRule() const {
     if (selectedLayer >= 0 && (size_t)selectedLayer < document.layers.size()) out.ruleLayer = document.layers[(size_t)selectedLayer].name;
     out.ruleId = selectedRuleId;
     return out;
+}
+
+void TileRulesWindow::selectRule(int ruleId) {
+    int layer = -1, group = -1;
+    if (!latest().findRule(ruleId, &layer, &group)) return;
+    selectedLayer = layer;
+    selectedGroup = group;
+    selectedRuleId = ruleId;
 }
 
 void TileRulesWindow::showCoverage(TileRulesCoverageView view) {
@@ -1473,6 +1482,8 @@ void TileRulesWindow::drawRuleFilters(const TileRule& rule) {
 void TileRulesWindow::drawRuleEditor(const TileRule& rule) {
     const int id = rule.id;
     ImGui::Text("Rule %d", id);
+    // the UI tests read which rule the editor shows
+    if (UIProbe::enabled()) UIProbe::item("tileRules.selected." + std::to_string(id));
     ImGui::SameLine();
     ImGui::TextDisabled("salt %u", rule.salt);
     char nameBuffer[64];
@@ -1574,19 +1585,32 @@ void TileRulesWindow::drawPreview() {
 }
 
 void TileRulesWindow::drawCoverage() {
-    if (!hasCoverage) return;
-    const std::string header = "Coverage: " + coverage.title + "###tileRulesCoverage";
+    const std::string header = std::string("Coverage") + (hasCoverage ? ": " + coverage.title : std::string()) + "###tileRulesCoverage";
     if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::Text("%llu cell(s) hold a value", (unsigned long long)coverage.coverage.valueCells);
+    // R110: the active Rule layer of this asset (the Tile Palette's, else the selection)
+    uint32_t sceneId = 0;
+    Entity layer = NULL_ENTITY;
+    const bool hasLayer = activeRuleLayer(project, assetPath, sceneId, layer);
+    ImGui::BeginDisabled(!hasLayer);
+    if (ImGui::SmallButton("Coverage of the Active Rule Layer##coverageActive")) {
+        TileRulesCoverageView view;
+        std::string error;
+        if (ruleLayerCoverage(project, sceneId, layer, view, error)) showCoverage(std::move(view));
+        else setNotice(error, true);
+    }
+    ImGui::EndDisabled();
+    if (!hasLayer) ImGui::SetItemTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
+    if (!hasCoverage) return;
     ImGui::SameLine();
     if (ImGui::SmallButton("Close##closeCoverage")) {
         clearCoverage();
         return;
     }
+    ImGui::Text("%llu cell(s) hold a value", (unsigned long long)coverage.coverage.valueCells);
     if (coverage.coverage.noTileForValue.empty()) ImGui::TextDisabled("Every value cell has a tile.");
     for (const tilerules::CoverageValue& value : coverage.coverage.noTileForValue) {
         const std::string title = value.name + ": " + std::to_string(value.count) + " cell(s) without a tile##coverageValue" + std::to_string(value.value);
-        if (!ImGui::TreeNode(title.c_str())) continue;
+        if (!ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
         for (size_t i = 0; i < value.cells.size(); i++) {
             const CellCoord cell = value.cells[i];
             const std::string label = "(" + std::to_string(cell.x) + ", " + std::to_string(cell.y) + ")##coverageCell" + std::to_string(value.value) + "_" + std::to_string(i);

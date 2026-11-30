@@ -19,6 +19,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     # S104 R105-R110: the Tile Rules window and its logic
     ${EDITOR_DIR}/tilemap/TileRulesWindow.cpp
     ${EDITOR_DIR}/tilemap/TileRulesWindowLogic.cpp
+    ${EDITOR_DIR}/tilemap/TileRulesSceneLink.cpp
     ${EDITOR_DIR}/tilemap/TilemapSceneTools.cpp
     ${EDITOR_DIR}/reload/handlers/Tilesets.cpp
     ${EDITOR_DIR}/tilemap/TilemapBrush.cpp

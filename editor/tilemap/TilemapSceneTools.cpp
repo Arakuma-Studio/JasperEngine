@@ -15,6 +15,7 @@
 #include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "tilemap/TileRulesSceneLink.h"
 #include "tilemap/ObjectPlacementTool.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
@@ -752,6 +753,7 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
     std::vector<LayerProbe> probes;
     std::vector<std::pair<CellCoord, CellCoord>> hits;
     std::vector<bool> objectRows;
+    std::vector<bool> resolved;
     for (Entity candidate : candidates) {
         LayerProbe probe;
         CellCoord logical, display;
@@ -769,6 +771,8 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
         } else {
             const TileLayerContext context = tools.resolveLayer(sceneId, candidate);
             if (context.layer && cellsAt(event, context, logical, display)) {
+                resolved.resize(probes.size() + 1, false);
+                resolved[probes.size()] = true;
                 probe.hidden = sceneview::isHidden(*context.sceneProject, candidate);
                 probe.locked = sceneview::isPickLocked(*context.sceneProject, candidate);
                 probe.occupied = cellOccupied(context.layer->cells.read(), logical, display);
@@ -777,6 +781,10 @@ bool TilemapSceneTool::altClick(const SceneToolEvent& event) {
         probes.push_back(probe);
         hits.emplace_back(logical, display);
         objectRows.push_back(objects);
+    }
+    // S104 R110: with the Tile Rules window open, a generated tile selects the rule that made it
+    for (size_t i = 0; i < resolved.size(); i++) {
+        if (resolved[i] && !probes[i].hidden && selectGeneratedRule(tools.project(), sceneId, candidates[i], hits[i].first)) return true;
     }
     const int index = topmostPickable(probes);
     if (index < 0) {
