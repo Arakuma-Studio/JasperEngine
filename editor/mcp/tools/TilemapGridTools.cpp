@@ -32,7 +32,7 @@
 #include "component/ObjectLayerComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "io/FileData.h"
 #include "subsystem/TilemapValues.h"
 #include "tilemap/TilemapMeshAccess.h"
@@ -126,9 +126,7 @@ Entity gridAbove(Scene* scene, Entity entity) {
     Entity current = entity;
     while (current != NULL_ENTITY) {
         if (scene->findComponent<GridComponent>(current)) return current;
-        const Transform* transform = scene->findComponent<Transform>(current);
-        if (!transform) break;
-        current = transform->parent;
+        current = levels::parentOf(scene, current);
     }
     return NULL_ENTITY;
 }
