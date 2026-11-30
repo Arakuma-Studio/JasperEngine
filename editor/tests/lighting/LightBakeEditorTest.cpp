@@ -657,8 +657,12 @@ TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
         EXPECT_FALSE(found->fix.control.empty());
         EXPECT_FALSE(found->fix.tool.empty());
         EXPECT_TRUE(found->fix.arguments.is_object());
-        if (wanted == "mesh_uv_overlap") EXPECT_EQ(found->details.value("problem", ""), "overlap");
-        if (wanted == "mesh_missing_lightmap_uv") EXPECT_EQ(found->details.value("problem", ""), "missing");
+        if (wanted == "mesh_uv_overlap"){
+            EXPECT_EQ(found->details.value("problem", ""), "overlap");
+        }
+        if (wanted == "mesh_missing_lightmap_uv"){
+            EXPECT_EQ(found->details.value("problem", ""), "missing");
+        }
     }
 }
 
