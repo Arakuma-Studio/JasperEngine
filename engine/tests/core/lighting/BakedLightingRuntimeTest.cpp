@@ -432,7 +432,7 @@ TEST(BakedLightingCore, EngineLoadSkippedWhenTheRuntimeHasData){
     const std::filesystem::path file = dir.file("Room.lightbake");
     std::string error;
     BakedLightingData onDisk = *room.data;
-    onDisk.lights.pop_back();
+    bakedlighting::dropLights(onDisk, {room.lightB.getEntity()});
     ASSERT_TRUE(bakedlighting::writeFile(file, onDisk, bakedlighting::FileForm::Player, nullptr, error)) << error;
     room.scene.setBakedLighting(AssetRef(file.generic_string()));
     room.runtime().setData(room.data);

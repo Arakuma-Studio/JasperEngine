@@ -41,6 +41,9 @@ TEST(LightPatternsTest, EachPatternIsAFactorInZeroToOne){
     light.patternFrequency = 3.0f;
     light.patternSpeed = 1.5f;
     light.rotorCenter = 0.1f;
+    // (Discoball's beams with a cone narrower than half their 45 degree spacing)
+    light.innerConeCos = 0.98f;
+    light.outerConeCos = 0.96f;
     LightPatterns::Frame frame;
     frame.position = Vector3(0.0f, 3.0f, 0.0f);
     frame.forward = Vector3(0.0f, -1.0f, 0.0f);
