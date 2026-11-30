@@ -192,6 +192,38 @@ def windows_engine(debug: bytes | None = None) -> bytes:
     return write_ar(members, "msvc")
 
 
+def elf_object(debug: bool, addrsig: list[str], link: bool = True) -> bytes:
+    """A little-endian ELF64 relocatable object with .text, .symtab (a section symbol, f and g) and
+    .llvm_addrsig naming `addrsig`; debug=True adds .debug_info and its section symbol before f and g, as
+    the compiler writes them, so stripping it renumbers f and g. link=False: sh_link 0, as objcopy leaves it."""
+    names = [".text"] + ([".debug_info"] if debug else []) + [".strtab", ".symtab", ".llvm_addrsig", ".shstrtab"]
+    index = {name: i + 1 for i, name in enumerate(names)}
+    strtab = b"\0f\0g\0"
+    symbols = [(0, 0, 0, 0)] + [(0, 3, 0, index[".text"])] + ([(0, 3, 0, index[".debug_info"])] if debug else []) + \
+              [(1, 0x12, 0, index[".text"]), (3, 0x12, 4, index[".text"])]
+    symtab = b"".join(struct.pack("<IBBHQQ", name, info, 0, shndx, value, 0) for name, info, value, shndx in symbols)
+    numbers = {"f": len(symbols) - 2, "g": len(symbols) - 1}
+    contents = {".text": b"\xc3" * 8, ".debug_info": b"\0" * 16, ".strtab": strtab, ".symtab": symtab,
+                ".llvm_addrsig": bytes(numbers[n] for n in addrsig)}
+    shstrtab = b"\0" + b"".join(n.encode() + b"\0" for n in names)
+    contents[".shstrtab"] = shstrtab
+    body, offsets = bytearray(b"\0" * 64), {}
+    for name in names:
+        offsets[name] = len(body)
+        body += contents[name]
+    shoff = len(body)
+    kinds = {".text": 1, ".debug_info": 1, ".strtab": 3, ".symtab": 2, ".llvm_addrsig": pe.SHT_LLVM_ADDRSIG, ".shstrtab": 3}
+    links = {".symtab": index[".strtab"], ".llvm_addrsig": index[".symtab"] if link else 0}
+    body += b"\0" * 64
+    for name in names:
+        body += struct.pack("<IIQQQQIIQQ", shstrtab.index(name.encode() + b"\0"), kinds[name], 0, 0, offsets[name],
+                            len(contents[name]), links.get(name, 0), 0, 1, 24 if name == ".symtab" else 0)
+    header = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, shoff, 0, 64, 0, 0, 64,
+                                                                   len(names) + 1, index[".shstrtab"])
+    body[:64] = header
+    return bytes(body)
+
+
 def run_quiet(function, *args):
     with contextlib.redirect_stdout(io.StringIO()) as out:
         result = function(*args)
@@ -294,6 +326,33 @@ class Ids(unittest.TestCase):
         self.assertEqual((linux["kind"], linux["glibcFloor"], linux["toolchainRevision"]), ("linux-clang", "2.35", "linux-x64-clang-23.1.6-r1"))
         self.assertEqual(pe.toolchain_record("android", {"ndkRevision": "28.2.13676358"}, "")["ndk"], "28.2.13676358")
         self.assertEqual(pe.toolchain_record("web", {"emsdkVersion": "6.0.10"}, "")["emsdk"], "6.0.10")
+
+
+class AddressSignificance(unittest.TestCase):
+    """objcopy --strip-debug renumbers the symbols and leaves .llvm_addrsig unlinked (lld's --icf=safe then
+    folds nothing): restore_addrsig renumbers the table to the stripped symbols and links it again (S102 AC6)."""
+
+    def test_a_stripped_object_names_its_symbols_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            library = Path(d) / "libjasperengine.a"
+            before = write_ar([("A.cpp.o", elf_object(True, ["g", "f"])), ("B.cpp.o", elf_object(True, ["g"]))])
+            library.write_bytes(write_ar([("A.cpp.o", elf_object(False, ["g", "f"], link=False)),
+                                          ("B.cpp.o", elf_object(False, ["g"], link=False))]))
+            stale = library.read_bytes()
+            self.assertEqual(run_quiet(pe.restore_addrsig, before, library)[0], (2, 2))
+            for (name, body), (_, expected) in zip(pe.ar_members(library.read_bytes()),
+                                                   [("A", elf_object(False, ["g", "f"])), ("B", elf_object(False, ["g"]))]):
+                self.assertEqual(body, expected, name)
+            # what objcopy wrote named f and g by their old numbers, one past them, and was unlinked
+            self.assertNotEqual(stale, library.read_bytes())
+
+    def test_a_valid_table_and_objects_without_one_stay_as_they_are(self):
+        with tempfile.TemporaryDirectory() as d:
+            library = Path(d) / "libjasperengine.a"
+            members = [("Engine.cpp.o", b"\x7fELF"), ("A.cpp.o", elf_object(False, ["f"]))]
+            library.write_bytes(write_ar(members))
+            self.assertEqual(run_quiet(pe.restore_addrsig, write_ar(members), library)[0], (1, 1))
+            self.assertEqual(pe.ar_members(library.read_bytes()), members)
 
 
 class Packaging(unittest.TestCase):

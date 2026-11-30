@@ -73,9 +73,9 @@ def fail(message: str) -> None:
 
 # ---- archive, COFF and Mach-O reading --------------------------------------------------------------
 
-def ar_members(data: bytes) -> list[tuple[str, bytes]]:
-    """(name, bytes) of every object member of a GNU, BSD or MSVC ar archive; symbol tables and
-    long-name tables left out. A Mach-O universal archive: see fat_slices."""
+def ar_member_spans(data: bytes) -> list[tuple[str, int, int]]:
+    """(name, start, end) of every object member's bytes in a GNU, BSD or MSVC ar archive; symbol
+    tables and long-name tables left out. A Mach-O universal archive: see fat_slices."""
     if not data.startswith(b"!<arch>\n"):
         if data.startswith(b"!<thin>\n"):
             fail("a thin archive holds no objects: build without thin archives")
@@ -90,30 +90,35 @@ def ar_members(data: bytes) -> list[tuple[str, bytes]]:
         raw_name = header[:16].decode("latin-1").rstrip(" ")
         size = int(header[48:58].decode("ascii").strip() or "0")
         body_start = offset + 60
-        body = data[body_start:body_start + size]
+        start, end = body_start, body_start + size
         name = raw_name
         if raw_name.startswith("#1/"):
             # BSD: the name follows the header, inside the member's size
             length = int(raw_name[3:])
-            name = body[:length].split(b"\0", 1)[0].decode("utf-8", "replace")
-            body = body[length:]
+            name = data[start:start + length].split(b"\0", 1)[0].decode("utf-8", "replace")
+            start += length
         elif raw_name == "//":
-            long_names = body
+            long_names = data[start:end]
             name = None
         elif raw_name in ("/", "/SYM64/", "/SYM64") or raw_name.startswith("__.SYMDEF"):
             name = None
         elif raw_name.startswith("/") and raw_name[1:].isdigit():
-            start = int(raw_name[1:])
-            end = long_names.find(b"\n", start)
-            entry = long_names[start:end if end >= 0 else len(long_names)]
+            first = int(raw_name[1:])
+            last = long_names.find(b"\n", first)
+            entry = long_names[first:last if last >= 0 else len(long_names)]
             # GNU ends a long name with "/", MSVC with a NUL
             name = entry.split(b"\0", 1)[0].decode("utf-8", "replace").rstrip("/")
         elif raw_name.endswith("/"):
             name = raw_name[:-1]
         if name is not None:
-            members.append((name, body))
+            members.append((name, start, end))
         offset = body_start + size + (size & 1)
     return members
+
+
+def ar_members(data: bytes) -> list[tuple[str, bytes]]:
+    """(name, bytes) of every object member of an ar archive (ar_member_spans)."""
+    return [(name, data[start:end]) for name, start, end in ar_member_spans(data)]
 
 
 def fat_slices(data: bytes) -> list[tuple[int, bytes]]:
@@ -352,6 +357,148 @@ def remove_members(platform: str, library: Path, members: list[str], tools: dict
     run([tools["ranlib"] or tools["ar"], str(library)] if tools["ranlib"] else [tools["ar"], "s", str(library)])
 
 
+# ---- ELF address-significance tables ---------------------------------------------------------------------
+
+SHT_SYMTAB, SHT_SYMTAB_SHNDX, SHT_LLVM_ADDRSIG = 2, 18, 0x6FFF4C03
+
+
+def elf_sections(obj: bytes) -> list[dict] | None:
+    """The sections of a little-endian ELF object (name, type, offset, size, link, linkAt: where its
+    sh_link is), or None when it is not one."""
+    if len(obj) < 52 or obj[:4] != b"\x7fELF" or obj[5] != 1 or obj[4] not in (1, 2):
+        return None
+    wide = obj[4] == 2
+    try:
+        if wide:
+            shoff, = struct.unpack_from("<Q", obj, 0x28)
+            shentsize, shnum, shstrndx = struct.unpack_from("<HHH", obj, 0x3A)
+        else:
+            shoff, = struct.unpack_from("<I", obj, 0x20)
+            shentsize, shnum, shstrndx = struct.unpack_from("<HHH", obj, 0x2E)
+        if not shoff:
+            return None
+
+        def header(index: int) -> dict:
+            at = shoff + index * shentsize
+            name, kind = struct.unpack_from("<II", obj, at)
+            if wide:
+                offset, size = struct.unpack_from("<QQ", obj, at + 24)
+                link, = struct.unpack_from("<I", obj, at + 40)
+                return {"nameAt": name, "type": kind, "offset": offset, "size": size, "link": link, "linkAt": at + 40}
+            offset, size, link = struct.unpack_from("<III", obj, at + 16)
+            return {"nameAt": name, "type": kind, "offset": offset, "size": size, "link": link, "linkAt": at + 24}
+
+        first = header(0)
+        if shnum == 0:
+            shnum = first["size"]           # over 0xff00 sections: the count is section 0's sh_size
+        if shstrndx == 0xFFFF:
+            shstrndx = first["link"]
+        sections = [header(i) for i in range(shnum)]
+        names = sections[shstrndx]
+        for section in sections:
+            start = names["offset"] + section["nameAt"]
+            section["name"] = obj[start:obj.index(b"\0", start)]
+        return sections
+    except (struct.error, IndexError, ValueError):
+        return None
+
+
+def elf_symbol_keys(obj: bytes, sections: list[dict]) -> tuple[int, list[tuple]] | None:
+    """(the symbol table's section index, a key per symbol: name, info, other, section name, value, size)."""
+    tables = [i for i, s in enumerate(sections) if s["type"] == SHT_SYMTAB]
+    if not tables:
+        return None
+    index = tables[0]
+    table, strings = sections[index], sections[sections[index]["link"]]
+    extended = next((s for s in sections if s["type"] == SHT_SYMTAB_SHNDX and s["link"] == index), None)
+    wide = obj[4] == 2
+    size = 24 if wide else 16
+    keys = []
+    for n in range(table["size"] // size):
+        at = table["offset"] + n * size
+        if wide:
+            name, info, other, shndx, value, length = struct.unpack_from("<IBBHQQ", obj, at)
+        else:
+            name, value, length, info, other, shndx = struct.unpack_from("<IIIBBH", obj, at)
+        if shndx == 0xFFFF and extended is not None:
+            shndx, = struct.unpack_from("<I", obj, extended["offset"] + 4 * n)
+        where = sections[shndx]["name"] if 0 < shndx < len(sections) and not 0xFF00 <= shndx <= 0xFFFF else shndx
+        start = strings["offset"] + name
+        keys.append((obj[start:obj.index(b"\0", start)], info, other, where, value, length))
+    return index, keys
+
+
+def uleb128_entries(data: bytes) -> list[tuple[int, int]]:
+    """(value, bytes it took) of each ULEB128 in data."""
+    entries, value, shift, length = [], 0, 0, 0
+    for byte in data:
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        length += 1
+        if not byte & 0x80:
+            entries.append((value, length))
+            value, shift, length = 0, 0, 0
+    if length:
+        fail("a truncated ULEB128 in .llvm_addrsig")
+    return entries
+
+
+def uleb128_padded(value: int, length: int) -> bytes:
+    """value as a ULEB128 of exactly `length` bytes (continuation bytes of zero bits pad it)."""
+    out = bytearray()
+    for n in range(length):
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if n < length - 1 else 0))
+    if value:
+        fail(f"a symbol index does not fit the {length} byte(s) of its .llvm_addrsig entry")
+    return bytes(out)
+
+
+def restore_addrsig(before: bytes, library: Path) -> tuple[int, int]:
+    """objcopy --strip-debug drops the debug sections' symbols, so it renumbers an object's symbol table;
+    .llvm_addrsig, a list of symbol indices, would then name the wrong symbols, so objcopy (GNU's and
+    LLVM's) leaves it with sh_link 0, and lld's --icf=safe ignores it ("conservatively ignores
+    SHT_LLVM_ADDRSIG"): it folds nothing of that object, and a game linked against the archive is larger
+    than one compiled from the same engine (S102 AC6). Each table is renumbered to the stripped symbol
+    table, in place (an index only gets smaller, and a ULEB128 pads to its old length), and linked to it
+    again. Returns (tables relinked, tables found)."""
+    after = bytearray(library.read_bytes())
+    old, new = ar_member_spans(before), ar_member_spans(bytes(after))
+    if [name for name, _, _ in old] != [name for name, _, _ in new]:
+        fail(f"{library.name}: the strip changed the archive's members")
+    relinked = found = 0
+    for (name, old_start, old_end), (_, new_start, new_end) in zip(old, new):
+        original, stripped = before[old_start:old_end], bytes(after[new_start:new_end])
+        old_sections, new_sections = elf_sections(original), elf_sections(stripped)
+        if old_sections is None or new_sections is None:
+            continue
+        old_table = next((s for s in old_sections if s["type"] == SHT_LLVM_ADDRSIG), None)
+        new_table = next((s for s in new_sections if s["type"] == SHT_LLVM_ADDRSIG), None)
+        if old_table is None or new_table is None or not old_table["link"]:
+            continue
+        found += 1
+        old_symbols, new_symbols = elf_symbol_keys(original, old_sections), elf_symbol_keys(stripped, new_sections)
+        if old_symbols is None or new_symbols is None:
+            fail(f"{library.name}({name}): .llvm_addrsig without a symbol table")
+        index_of: dict[tuple, int] = {}
+        for index, key in enumerate(new_symbols[1]):
+            index_of.setdefault(key, index)   # (two symbols alike are one address: either index will do)
+        content = bytearray()
+        for value, length in uleb128_entries(original[old_table["offset"]:old_table["offset"] + old_table["size"]]):
+            key = old_symbols[1][value] if value < len(old_symbols[1]) else None
+            if key not in index_of:
+                fail(f"{library.name}({name}): the address-significant symbol {key[0].decode() if key else value} is gone after the strip")
+            content += uleb128_padded(index_of[key], length)
+        if len(content) != new_table["size"]:
+            fail(f"{library.name}({name}): .llvm_addrsig changed size in the strip")
+        after[new_start + new_table["offset"]:new_start + new_table["offset"] + len(content)] = content
+        after[new_start + new_table["linkAt"]:new_start + new_table["linkAt"] + 4] = struct.pack("<I", new_symbols[0])
+        relinked += 1
+    library.write_bytes(bytes(after))
+    return relinked, found
+
+
 def strip_debug(platform: str, library: Path, tools: dict, run: Runner) -> str:
     """Strips a library's debug information; returns what the archive keeps (debugInfo)."""
     if platform == "windows":
@@ -366,7 +513,12 @@ def strip_debug(platform: str, library: Path, tools: dict, run: Runner) -> str:
         # ThinLTO bitcode (Android): its debug information is metadata no strip removes; CI's trees
         # compile line tables only (JASPERENGINE_DEBUG_INFO=lines)
         return "line-tables (bitcode)"
+    before = library.read_bytes() if library.is_file() and not run.dry_run else None
     run([tools["objcopy"], "--strip-debug", str(library)])
+    if before is not None:
+        relinked, found = restore_addrsig(before, library)
+        if found:
+            print(f"package_enginelib: {library.name}: {relinked} of {found} address-significance tables relinked after the strip")
     return "none"
 
 
