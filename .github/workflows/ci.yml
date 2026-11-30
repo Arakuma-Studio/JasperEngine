@@ -1381,7 +1381,7 @@ jobs:
   # R16 (docs/specs/S102-prebuilt-engine-library.md): for a change to the archive path (tools/ci/plan_lanes.py
   # ENGINELIB_PATHS, enginelib_inputs), the Linux full-variant engine library archive built with the pinned
   # toolchain on a cache volume of its own and checked (AC2's checks: size, per-game units), then AC3 on Linux:
-  # prefab-runtime (C++ scripts) built by this run's editor against it, compiling only the game's units, its
+  # tools/fixtures/cpp-cube (a C++ script on a lit cube) built by this run's editor against it, compiling only the game's units, its
   # headless frame against a shared-tree build of the same commit (AC6's comparison too). Advisory until it has
   # been green on main for a week (ADVISORY_LANES)
   prebuilt-enginelib-linux:

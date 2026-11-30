@@ -4,7 +4,7 @@ AC6; S103 AC2 on Android), run by the prebuilt-enginelib-linux lane and the nigh
 jobs:
 
     python3 tools/ci/enginelib_link.py --platform <linux|windows|macos|web|android|ios> --archives <dir>
-        [--backend B] [--editor PATH] [--project tools/fixtures/prefab-runtime] [--compare-local] [--no-run]
+        [--backend B] [--editor PATH] [--project tools/fixtures/cpp-cube] [--compare-local] [--no-run]
         [--out build/enginelib-link]
 
 1. The archives of the platform (jasperengine-enginelib-<platform>-*.zip in --archives) are unpacked into
@@ -512,7 +512,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--backend", help="default: the platform's first")
     ap.add_argument("--editor", type=Path, help="default: build/linux/editor-install/bin/jasperengine-editor (Windows: the "
                     "release zip's jasperengine-editor-cmd.exe, macOS: the app's binary, given here)")
-    ap.add_argument("--project", type=Path, default=REPO / "tools/fixtures/prefab-runtime")
+    # (a C++-script game that draws: a flat frame would pass AC6's comparison and prove nothing)
+    ap.add_argument("--project", type=Path, default=REPO / "tools/fixtures/cpp-cube")
     ap.add_argument("--compare-local", action="store_true", help="AC6: also the shared-tree build, compared")
     ap.add_argument("--no-run", action="store_true", help="build and check the units only")
     ap.add_argument("--run-only", action="store_true", help="run (and compare the frames of) what an earlier --no-run "

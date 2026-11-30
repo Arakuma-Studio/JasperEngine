@@ -1649,7 +1649,7 @@ it; the next run's `changes` reads it.
   are kept); the slow lanes do not hold it back.
 - **The engine library archives** (S102 AC3-AC6, S103 AC1, AC2, AC4, AC7, AC12), after the nightly's release,
   with its archives (the `enginelib-archives-*` artifacts) and its editors: `prebuilt-enginelib-<platform>`
-  for Linux, Windows, macOS, iOS, web and Android builds `tools/fixtures/prefab-runtime` against the archive
+  for Linux, Windows, macOS, iOS, web and Android builds `tools/fixtures/cpp-cube` (a C++ script on a lit cube) against the archive
   (`tools/ci/enginelib_link.py`: `engine_library: prebuilt <id>`, a build log with only the game's units, the
   game run headless, through the browser gate, on the emulator or the simulator), then with
   `--engine-library local` (the shared tree) and compares them (AC6: the frame at S30 AC5's bar, the exported

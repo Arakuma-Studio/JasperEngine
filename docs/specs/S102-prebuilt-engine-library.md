@@ -443,8 +443,9 @@ the library is static and links with the game's units into one binary, with no C
 - **AC2. Archives build.** The `players-*` jobs of `build-release.yml` produce the archive of every R2 combination. A check
   fails the job when an archive exceeds R14, when it holds a per-game unit (R6), or when (Windows) an object holds a
   `.debug$S` section. The sizes are recorded in section M.
-- **AC3. Prebuilt link per platform.** A `prebuilt-enginelib-<platform>` job per target builds `tools/fixtures/prefab-runtime`
-  (C++ scripts) against that run's archive. Ninja's log (Xcode/Gradle logs on iOS/Android) shows only the game's units:
+- **AC3. Prebuilt link per platform.** A `prebuilt-enginelib-<platform>` job per target builds `tools/fixtures/cpp-cube`
+  (a C++ script on a lit cube; prefab-runtime draws nothing, so its frames would match without proving anything)
+  against that run's archive. Ninja's log (Xcode/Gradle logs on iOS/Android) shows only the game's units:
   scripts, generated scenes, R6. Then:
   - Linux, Windows, macOS: S30's `test_player_cli.py` checks on the result, with headless frames against the shared-tree
     build's golden (`pngdiff.py --tolerance 8 --max-fraction 0.002`, S30 AC5's bar);
