@@ -9722,6 +9722,9 @@ void editor::Project::updateSceneRender(uint32_t sceneId){
                     childScene->scene->advanceSceneTime(delta, true);
             }
         }
+        // the Lighting window's Preview Effects (S104 R66) has its own clock, whatever Always Refresh says
+        if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene && delta > 0.0)
+            sceneProject->scene->advanceLightEffectsPreview(delta);
     }
     // what the Scene view hides (R22, R23) has no icon or gizmo there either
     JE_PROFILE_SCOPE("Scene View Gizmos");

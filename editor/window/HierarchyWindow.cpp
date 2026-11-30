@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "HierarchyWindow.h"
+#include "lighting/LightingWindow.h"
 #include "titleart/runtime/TitleArtCreate.h"
 #include "command/type/LightPresetCmd.h"
 #include "pixelart/PaletteUse.h"
@@ -2098,6 +2099,10 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (!renamingNode) {
         drawPrefabRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        // S104 R70: a Mixed light's bake state on its icon
+        if (nodeSceneProject && !node.isScene && !node.isChildScene)
+            LightingWindow::drawHierarchyBadge(project, *nodeSceneProject, node.id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                               ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing(), node.icon);
     }
 
     // Pop color if we pushed it

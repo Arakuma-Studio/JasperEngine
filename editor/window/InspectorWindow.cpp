@@ -8549,6 +8549,9 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         scaleSettings.logarithmic = true;
         scaleSettings.help = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).";
         propertyRow(RowPropertyType::Float, cpType, "lightmapScale", "Scale In Lightmap", sceneProject, entities, scaleSettings);
+        // R67: a lightmap UV set the bake cannot use, and its fix
+        if (entities.size() == 1)
+            drawMeshLightmapHelp(sceneProject, entities[0]);
     }
     endTable();
 
@@ -11481,6 +11484,9 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
         ImGui::BeginDisabled(!takesMixed);
         propertyRow(RowPropertyType::Enum, cpType, "bakeMode", "Mode", sceneProject, entities, settingsMode);
         ImGui::EndDisabled();
+        // R65: under Mode, the light's bake status and Bake
+        if (mixed && entities.size() == 1)
+            drawLightBakeStatus(sceneProject, entities[0]);
     }
     drawLightIntensityRows(cpType, sceneProject, entities, settingsFloat);
     RowSettings settingsRange = settingsFloat;
