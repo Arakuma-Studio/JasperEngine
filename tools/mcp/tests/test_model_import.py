@@ -190,7 +190,9 @@ async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
     model = "assets/models/panel.gltf"
     before = await cooked(ed, model)
     ed.check(all("TEXCOORD_1" not in a for a in cooked_attributes(ed, before)), "the panel has no second UV set")
-    await ed.call("set_properties", scene="Main", entity="Panel", values={"mesh": {"contributeBakedLighting": True}})
+    # the GameObject that draws the panel's mesh (a node of its hierarchy, not the Model's own)
+    panel = (await ed.call("get_model_info", scene="Main", entity="Panel"))["mesh_nodes"][0]["drawn_by"]["id"]
+    await ed.call("set_properties", scene="Main", entity=panel, values={"mesh": {"contributeBakedLighting": True}})
     await ed.call("set_properties", scene="Main", entity="Spot", values={"light": {"bakeMode": "mixed"}})
     info = await ed.call("get_lighting_info", scene="Main")
     missing = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
