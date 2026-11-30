@@ -52,7 +52,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -96,6 +95,15 @@ namespace {
     void expectNear(const Vector3& v, double x, double y, const std::string& what) {
         EXPECT_NEAR(v.x, x, 1e-4) << what;
         EXPECT_NEAR(v.y, y, 1e-4) << what;
+    }
+
+    template<typename T>
+    T elementAt(const std::vector<ScriptPropertyElement>& list, size_t index, const std::string& what) {
+        if (index >= list.size() || !std::holds_alternative<T>(list[index])) {
+            ADD_FAILURE() << what << "[" << index << "]: " << list.size() << " element(s), not of that type";
+            return T();
+        }
+        return std::get<T>(list[index]);
     }
 
     class LevelImportApplyTest : public ::testing::Test {
@@ -514,9 +522,6 @@ TEST_F(LevelImportApplyTest, ObjectsCarryEveryFieldTypeAndReferencesAcrossLevels
     expectNear(scaleOf(doorB), 1.5, 2.0, "size as scale");
     expectNear(scaleOf(doorA), 1.0, 1.0, "the definition's size");
 
-    for (const ImportNote& n : result.report.notImported) {
-        if (n.name.find("Player") != std::string::npos) std::printf("note %s %s: %s\n", n.kind.c_str(), n.name.c_str(), n.reason.c_str());
-    }
     EXPECT_EQ(valueOf<int>(player, "life"), 7);
     EXPECT_FLOAT_EQ(valueOf<float>(player, "speed"), 1.5f);
     EXPECT_FALSE(valueOf<bool>(player, "alive"));
@@ -535,19 +540,19 @@ TEST_F(LevelImportApplyTest, ObjectsCarryEveryFieldTypeAndReferencesAcrossLevels
     EXPECT_EQ(valueOf<EntityReference>(player, "friend").entity, doorB);
     const std::vector<ScriptPropertyElement> path = listOf(player, "path");
     ASSERT_EQ(path.size(), 2u);
-    EXPECT_NEAR(std::get<Vector2>(path[0]).x, -16.0 / ppu(), 1e-5);
-    EXPECT_NEAR(std::get<Vector2>(path[1]).y, 16.0 / ppu(), 1e-5);
+    EXPECT_NEAR(elementAt<Vector2>(path, 0, "path").x, -16.0 / ppu(), 1e-5);
+    EXPECT_NEAR(elementAt<Vector2>(path, 1, "path").y, 16.0 / ppu(), 1e-5);
     const std::vector<ScriptPropertyElement> loot = listOf(player, "loot");
     ASSERT_EQ(loot.size(), 2u) << "the null element is left out";
-    EXPECT_EQ(std::get<std::string>(loot[1]), "Shield");
+    EXPECT_EQ(elementAt<std::string>(loot, 1, "loot"), "Shield");
     EXPECT_TRUE(reported(result, "field", "Start/Player.loot"));
-    EXPECT_EQ(std::get<int>(listOf(player, "scores").at(2)), 3);
+    EXPECT_EQ(elementAt<int>(listOf(player, "scores"), 2, "scores"), 3);
     const std::vector<ScriptPropertyElement> links = listOf(player, "links");
     ASSERT_EQ(links.size(), 2u);
-    EXPECT_EQ(std::get<EntityReference>(links[0]).entity, doorA);
-    EXPECT_EQ(std::get<EntityReference>(links[1]).entity, NULL_ENTITY);
-    EXPECT_NEAR(std::get<Vector4>(listOf(player, "palette").at(1)).z, 1.0, 1e-5);
-    EXPECT_EQ(std::get<std::string>(listOf(player, "lines").at(1)), "b\nc");
+    EXPECT_EQ(elementAt<EntityReference>(links, 0, "links").entity, doorA);
+    EXPECT_EQ(elementAt<EntityReference>(links, 1, "links").entity, NULL_ENTITY);
+    EXPECT_NEAR(elementAt<Vector4>(listOf(player, "palette"), 1, "palette").z, 1.0, 1e-5);
+    EXPECT_EQ(elementAt<std::string>(listOf(player, "lines"), 1, "lines"), "b\nc");
     // per-property overrides (R47): the instance overrides the fields the file set
     const std::set<std::string> overridden = project->getOverriddenProperties(sceneId, player, ComponentType::ScriptComponent);
     EXPECT_TRUE(std::any_of(overridden.begin(), overridden.end(), [](const std::string& p) { return p.find(".life") != std::string::npos; }));
