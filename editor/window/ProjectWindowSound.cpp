@@ -4,6 +4,7 @@
 // The Project window's sound commands (spec S36 R19, R27): Import Sound Essentials, Create >
 // Placeholder Sound..., and dropping a clip's cached measurements.
 #include "ProjectWindow.h"
+#include "Theme.h"
 #include "EditorModal.h"
 
 #include "Backend.h"
@@ -142,7 +143,7 @@ void editor::ProjectWindow::drawPlaceholderSoundDialog() {
     ImGui::Checkbox("Loudness Target", &dialog.useTarget);
     if (dialog.useTarget) {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
         ImGui::SliderFloat("##target", &dialog.loudness, -40.0f, -6.0f, "%.1f LUFS");
     }
     if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());

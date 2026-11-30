@@ -856,7 +856,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
-        case ShaderType::PARTICLES: return 14;
+        case ShaderType::PARTICLES: return 15;
         case ShaderType::HTMLUI_PRIM: return 0;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
@@ -1136,6 +1136,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // pixel particles (S49): the grid, the shapes and the dither; Analytic simulation
             case 12: return shortName ? "Pxl" : "Pixel";
             case 13: return shortName ? "Ana" : "Analytic";
+            // a blended system writing depth: its nearly transparent fragments discarded
+            case 14: return shortName ? "Clp" : "Alpha Clip";
         }
     } else if (shaderType == ShaderType::LINES) {
         switch (bit) {
@@ -2229,6 +2231,7 @@ uint64_t ShaderPool::getParticlesProperties(const ParticlesShaderFlags& flags){
     prop |= flags.fog            ? (1 <<  9) : 0;
     prop |= flags.pixel          ? (1 << 12) : 0;
     prop |= flags.analytic       ? (1 << 13) : 0;
+    prop |= flags.alphaClip      ? (1 << 14) : 0;
 
     return prop;
 }

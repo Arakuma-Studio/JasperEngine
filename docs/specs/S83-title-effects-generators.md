@@ -857,8 +857,11 @@ float render of the document has more than 0.5 % of pixels above 4 in any light 
   0 [0, 0.9]; `palette` asset null (an S43 `.palette`: each cell snaps to the nearest entry in
   OKLab); `levels` i 0 [0, 64] (no palette: posterize per channel; 0 = off); `dither` e{none,
   bayer2, bayer4, bayer8} none; `dither_amount` f 0.5 [0, 1]; `alpha_mode` e{hard, soft} hard;
-  `alpha_threshold` f 0.5 [0, 1]; `align` e{canvas, layer} canvas.
-- **Passes:** 1 coverage-weighted box downsample per cell, 1 shape/quantize upsample (palette ≤ 256
+  `alpha_threshold` f 0.5 [0, 1]; `align` e{canvas, layer} canvas; `sample` e{average, center}
+  average (#552: `center` makes each cell the one pixel at its centre, so a cell across an edge, an
+  Outline's line against the face or an Extrude's side, takes one side's colour instead of their
+  mix; written only when not `average`, ParamDef `omitDefault`).
+- **Passes:** 1 coverage-weighted box downsample per cell (`center`: one tap on the pixel at the cell's centre), 1 shape/quantize upsample (palette ≤ 256
   entries as a 256 × 1 RGBA8 texture, nearest in OKLab via `jfx_color.glsl`, Bayer via
   `jfx_tone.glsl`). **Cost:** C1. **8-bit:** F0. **Live:** `kernel` on `size` (pixel transitions).
 

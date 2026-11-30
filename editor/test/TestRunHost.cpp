@@ -150,7 +150,7 @@ bool TestRunHost::beginSession(const gametest::CaseSpec& caseSpec, std::string& 
         for (const LogEntry& entry : Out::getLogsSince(sessionLogCursor, 3, true)) error += ": " + entry.message;
         return false;
     }
-    framesAtStart = Engine::getGameFrames();
+    framesAtStart = Engine::getTotalGameFrames();
     started = true;
     return true;
 }
@@ -174,7 +174,7 @@ gametest::Host::SessionState TestRunHost::sessionState(std::string& error) {
         Engine::setSimulationHeld(false);
         return SessionState::Ready;
     }
-    if (sp && isRunning(sp->playState) && Engine::getGameFrames() > framesAtStart) return SessionState::Ready;
+    if (sp && isRunning(sp->playState) && Engine::getTotalGameFrames() > framesAtStart) return SessionState::Ready;
     return SessionState::Starting;
 }
 
@@ -235,11 +235,11 @@ bool TestRunHost::readTestFile(const std::string& file, std::string& code, std::
 }
 
 uint64_t TestRunHost::gameFrames() {
-    return Engine::getGameFrames();
+    return Engine::getTotalGameFrames();
 }
 
 double TestRunHost::gameTime() {
-    return Engine::getGameTime();
+    return Engine::getTotalGameTime();
 }
 
 std::string TestRunHost::dataFolder() const {

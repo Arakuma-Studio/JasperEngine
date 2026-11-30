@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include "window/widget/GraphCanvas.h"
+#include "util/PointerGestures.h"
+#include "widget/CanvasNavigation.h"
 
 #include "imgui.h"
 
@@ -850,6 +852,54 @@ TEST(GraphCanvasPins, AWireIsPickedAlongItsCurve) {
     rig.release();
     EXPECT_EQ(pressed.clickedLink, 77u);
     EXPECT_TRUE(rig.links[0].selected);
+}
+
+namespace {
+
+    // A trackpad's two-finger drag as the macOS backend reports it: a precise scroll with its phase
+    // (PointerGestures) and, through imgui_impl_osx, ImGui's wheel at a hundredth of the points
+    void trackpadScroll(GraphCanvasRig& rig, float x, float y, ScrollPhase phase, double seconds) {
+        PointerGestures::addPreciseScroll(x, y, phase, false, seconds);
+        PointerGestures::beginFrame();
+        ImGui::GetIO().AddMouseWheelEvent(x * 0.01f, y * 0.01f);
+        rig.frame();
+        PointerGestures::beginFrame();
+    }
+
+    void pinch(GraphCanvasRig& rig, float magnification) {
+        PointerGestures::addMagnify(magnification);
+        PointerGestures::beginFrame();
+        rig.frame();
+        PointerGestures::beginFrame();
+    }
+
+}
+
+// A two-finger drag pans the graph and keeps its zoom; a pinch zooms; a wheel notch still zooms
+TEST(GraphCanvas, TrackpadDragPansAndPinchZooms) {
+    PointerGestures::reset();
+    canvasNavState() = CanvasNavState();
+    GraphCanvasRig rig;
+    rig.moveTo(ImVec2(600, 400));
+    const float zoom = rig.canvas.getZoom();
+    const ImVec2 before = rig.centre(0);
+
+    trackpadScroll(rig, 0.0f, 0.0f, ScrollPhase::Began, 1.0);
+    trackpadScroll(rig, 40.0f, 120.0f, ScrollPhase::Changed, 1.016);
+    trackpadScroll(rig, 20.0f, 60.0f, ScrollPhase::Changed, 1.032);
+    EXPECT_FLOAT_EQ(rig.canvas.getZoom(), zoom) << "a two-finger drag does not zoom";
+    const ImVec2 after = rig.centre(0);
+    EXPECT_NEAR(after.x - before.x, 60.0f, 0.5f) << "the graph follows the fingers";
+    EXPECT_NEAR(after.y - before.y, 180.0f, 0.5f);
+
+    pinch(rig, 0.3225f);   // 1.15^2: two wheel notches' worth
+    EXPECT_NEAR(rig.canvas.getZoom(), std::min(2.5f, zoom * 1.3225f), 1e-3f) << "a pinch zooms";
+
+    const float pinched = rig.canvas.getZoom();
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+    rig.frame();
+    EXPECT_NEAR(rig.canvas.getZoom(), pinched / 1.15f, 1e-3f) << "a wheel notch zooms as before";
+    PointerGestures::reset();
 }
 
 }  // namespace GraphCanvasTest_cpp

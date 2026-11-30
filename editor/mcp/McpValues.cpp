@@ -1269,6 +1269,17 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
     return true;
 }
 
+bool McpValues::storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
+    const fs::path given = FileUtils::pathFromUtf8(text);
+    std::error_code ec;
+    if (!text.empty() && isSafeRelative(given) && !project->isInsideAssetsPath(project->getProjectPath() / given) &&
+            fs::is_regular_file(project->resolveAssetPath(given), ec)) {
+        stored = project->normalizeToAssetsRelative(project->resolveAssetPath(given)).generic_string();
+        return true;
+    }
+    return assetPathFromJson(project, text, stored, error);
+}
+
 namespace {
 
 // ---- Animation Player clip references (spec 5, 9.R41): stored relative to the assets folder
@@ -1283,19 +1294,6 @@ std::string clipPathToJson(Project* project, const std::string& stored) {
         return anim::formatSubClipReference(McpValues::assetPathToJson(project, reference.model), reference.clip);
     }
     return McpValues::assetPathToJson(project, stored);
-}
-
-// A path as MCP passes it (project-relative), or the stored form of an existing file, to the
-// stored form
-bool storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
-    const fs::path given = FileUtils::pathFromUtf8(text);
-    std::error_code ec;
-    if (!text.empty() && isSafeRelative(given) && !project->isInsideAssetsPath(project->getProjectPath() / given) &&
-            fs::is_regular_file(project->resolveAssetPath(given), ec)) {
-        stored = project->normalizeToAssetsRelative(project->resolveAssetPath(given)).generic_string();
-        return true;
-    }
-    return McpValues::assetPathFromJson(project, text, stored, error);
 }
 
 bool isClipFilePath(const std::string& path) {
@@ -1329,7 +1327,7 @@ bool clipPathFromJson(Project* project, const std::string& text, std::string& st
     if (anim::parseSubClipReference(text, reference)) {
         std::string model;
         std::error_code ec;
-        if (!storedAssetPathFromJson(project, reference.model, model, why)) {
+        if (!McpValues::storedAssetPathFromJson(project, reference.model, model, why)) {
             error = "clip: " + why + CLIP_PATH_EXAMPLE;
             return false;
         }
@@ -1362,7 +1360,7 @@ bool clipPathFromJson(Project* project, const std::string& text, std::string& st
         error = "clip must be a .anim file or <model>#<animation>" + std::string(CLIP_PATH_EXAMPLE) + ".";
         return false;
     }
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = "clip: " + why + CLIP_PATH_EXAMPLE;
         return false;
     }
@@ -1405,7 +1403,7 @@ bool vatPathFromJson(Project* project, const std::string& text, std::string& sto
         return true;
     }
     std::string why;
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = "animation must be a " + std::string(VAT_PATH_EXAMPLE) + ": " + why;
         stored.clear();
         return false;
@@ -1476,7 +1474,7 @@ bool animAssetPathFromJson(Project* project, const std::string& text, bool mask,
     const char* example = mask ? ".mask file, e.g. assets/anim/arm.mask (write one with write_file)"
                                : ".controller file, e.g. assets/anim/granjero.controller (create one with edit_animator_controller)";
     std::string why;
-    if (!storedAssetPathFromJson(project, text, stored, why)) {
+    if (!McpValues::storedAssetPathFromJson(project, text, stored, why)) {
         error = std::string("must be a ") + example + ": " + why;
         stored.clear();
         return false;
@@ -1917,7 +1915,8 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
         }
         float scale = 1.0f;
         const std::string clean = TextureData::parseSvgScalePath(path.get<std::string>(), &scale);
-        if (!assetPathFromJson(project, clean, stored, error)) return false;
+        // project-relative, or the stored form a Particle System's texture takes (both name one file)
+        if (!storedAssetPathFromJson(project, clean, stored, error)) return false;
         if (!stored.empty() && !textureFileExists(project, stored)) {
             error = "texture file \"" + clean + "\" does not exist.";
             return false;
@@ -3191,7 +3190,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                     }
                 } else {
                     std::string stored;
-                    if (!storedAssetPathFromJson(project, text, stored, error)) return nullptr;
+                    if (!McpValues::storedAssetPathFromJson(project, text, stored, error)) return nullptr;
                     std::string content;
                     if (!ProjectChecks::readFile(project->resolveAssetPath(stored), content)) {
                         error = "startPreset: " + text + " does not exist (write it first: write_file with a .shake).";
@@ -3220,7 +3219,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                     return nullptr;
                 }
             }
-            if (isAssetPathProperty(component, propertyName) && !assetPathFromJson(project, text, text, error)) return nullptr;
+            if (isAssetPathProperty(component, propertyName) && !storedAssetPathFromJson(project, text, text, error)) return nullptr;
             // a light's IES Profile (S99 R36): an .ies file the renderer reads (TILT=NONE, Type C)
             if (component == ComponentType::LightComponent && propertyName == "iesProfile" && !text.empty()) {
                 std::string contents;

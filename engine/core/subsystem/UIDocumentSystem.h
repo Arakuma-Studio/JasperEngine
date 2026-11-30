@@ -98,7 +98,7 @@ namespace jasperengine{
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and
         // viewCanvasHeight: the canvas the camera shows (the editor's Game view outside Play frames
-        // the project canvas, which the documents' layout may not be): the documents' frame keeps
+        // its game canvas, which the documents' layout may not be): the documents' frame keeps
         // its canvas pixels' size in it from the top-left corner; 0 fills the viewport
         void drawComposite(PipelineType colorPipeline, bool flipY, int msaaSamples = 1, float viewCanvasWidth = 0.0f,
                            float viewCanvasHeight = 0.0f);
@@ -108,8 +108,8 @@ namespace jasperengine{
         bool eventOnPointerUp(int button, float x, float y, int mods);
         bool eventOnPointerMove(float x, float y, int mods);
 
-        // the editor lays documents out at the project canvas whatever the view size
-        // (mirrors UISystem::setAnchorReferenceSize)
+        // the editor lays documents out outside Play at the game canvas of its Game view, whatever
+        // the size of the view drawing them (mirrors UISystem::setAnchorReferenceSize)
         void setReferenceSize(int width, int height);
         void clearReferenceSize();
         // where the editor lays a scaled document out at the UI size: the world size it covers
@@ -133,6 +133,13 @@ namespace jasperengine{
         bool hasDocuments() const;      // any UIDocumentComponent with a filename
         bool isAllLoaded() const;       // every enabled document loaded or failed, and (if any visible) a frame rendered
         HtmlUIContext* getContext() const;   // internal/tests
+        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
+        // (Scene::isDocumentScaled), else the canvas
+        void getLayoutSize(int& width, int& height) const;
+        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
+        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
+        // scaled scene, else the layout size
+        void getFrameSize(float& width, float& height) const;
 
         // ---- phase 1. Declared by the wave-0 commit, defined by each package in its own .cpp ----
 
@@ -250,6 +257,10 @@ namespace jasperengine{
         // place (R27-R31), falling back to the rebuild when it cannot; the 2-argument form uses
         // the system's mode (setReloadMode: the editor preference, PATCH by default)
         void reloadDocument(Entity entity, bool preserveState, UIReloadMode mode);
+        // Play's start in the editor, before the scripts' init (#65): the Unscaled Time documents with CSS animations
+        // that loaded in edit mode load again, so their one-shot animations start with the game, as on an exported
+        // game's first load
+        void reloadDocumentsForPlay();
         // this system's mode (tests, tools); the editor preference is the process-wide default
         void setReloadMode(UIReloadMode mode);
         UIReloadMode getReloadMode() const;
@@ -354,13 +365,6 @@ namespace jasperengine{
         bool ensureContext();
         // unloads every document, then drops the GPU objects, the RmlUi context and RmlUi
         void destroyContext();
-        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
-        // (Scene::isDocumentScaled), else the canvas
-        void getLayoutSize(int& width, int& height) const;
-        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
-        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
-        // scaled scene, else the layout size
-        void getFrameSize(float& width, float& height) const;
         static std::unordered_map<const Rml::Context*, Scene*>& contextScenes();
         // load/unload, z-index and visibility of one component's document
         void applyComponent(Entity entity, UIDocumentComponent& document);

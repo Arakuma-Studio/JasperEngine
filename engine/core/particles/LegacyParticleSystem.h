@@ -193,6 +193,12 @@ namespace jasperengine{
         Quaternion maxRotation;
 
         bool shortestPath = false;
+
+        // the roll range as angles in degrees (the float setter's): a quaternion keeps no full
+        // turn, so 0 to 360 would read back as no spin
+        bool hasAngles = false;
+        float minAngle = 0;
+        float maxAngle = 0;
     };
 
     struct ParticleRotationModifier{

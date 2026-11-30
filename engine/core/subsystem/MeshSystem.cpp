@@ -752,6 +752,50 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
     submesh.needUpdateTexture = true;
 }
 
+uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material& to) {
+    uint64_t fields = 0;
+    auto flag = [&fields](bool changed, uint64_t bit) {
+        if (changed) fields |= bit;
+    };
+    // the groups applySubmeshOverride restores under one bit
+    flag(from.baseColorFactor != to.baseColorFactor, SubmeshOverride_BaseColorFactor);
+    flag(from.metallicFactor != to.metallicFactor, SubmeshOverride_MetallicFactor);
+    flag(from.roughnessFactor != to.roughnessFactor, SubmeshOverride_RoughnessFactor);
+    flag(from.alphaCutoff != to.alphaCutoff, SubmeshOverride_AlphaCutoff);
+    flag(from.foliageTransmission != to.foliageTransmission, SubmeshOverride_FoliageTransmission);
+    flag(from.emissiveFactor != to.emissiveFactor, SubmeshOverride_EmissiveFactor);
+    flag(from.alphaMode != to.alphaMode, SubmeshOverride_AlphaMode);
+    flag(!(from.name == to.name), SubmeshOverride_MaterialName);
+    flag(!(from.baseColorTexture == to.baseColorTexture) || from.baseColorTexCoord != to.baseColorTexCoord, SubmeshOverride_BaseColorTexture);
+    flag(!(from.emissiveTexture == to.emissiveTexture) || from.emissiveTexCoord != to.emissiveTexCoord, SubmeshOverride_EmissiveTexture);
+    flag(!(from.metallicRoughnessTexture == to.metallicRoughnessTexture) || from.metallicRoughnessTexCoord != to.metallicRoughnessTexCoord,
+         SubmeshOverride_MetallicRoughnessTexture);
+    flag(!(from.occlusionTexture == to.occlusionTexture) || from.occlusionTexCoord != to.occlusionTexCoord, SubmeshOverride_OcclusionTexture);
+    flag(!(from.normalTexture == to.normalTexture) || from.normalTexCoord != to.normalTexCoord, SubmeshOverride_NormalTexture);
+    flag(!(from.shader == to.shader), SubmeshOverride_Shader);
+    flag(!(from.shaderParams == to.shaderParams), SubmeshOverride_ShaderParams);
+    flag(!(from.shaderTextures == to.shaderTextures), SubmeshOverride_ShaderTextures);
+    flag(from.shaderFeatures != to.shaderFeatures, SubmeshOverride_ShaderFeatures);
+    flag(!(from.shaderGlobalBindings == to.shaderGlobalBindings), SubmeshOverride_ShaderGlobalBindings);
+    flag(!(from.shaderPalettes == to.shaderPalettes), SubmeshOverride_ShaderPalettes);
+    flag(from.blendMode != to.blendMode || from.getBlendFactors() != to.getBlendFactors(), SubmeshOverride_BlendMode);
+    flag(from.cullMode != to.cullMode, SubmeshOverride_CullMode);
+    flag(from.depthWrite != to.depthWrite, SubmeshOverride_DepthWrite);
+    flag(from.depthTest != to.depthTest, SubmeshOverride_DepthTest);
+    flag(from.depthOffsetFactor != to.depthOffsetFactor || from.depthOffsetUnits != to.depthOffsetUnits, SubmeshOverride_DepthOffset);
+    flag(from.sortPriority != to.sortPriority, SubmeshOverride_SortPriority);
+    flag(from.lighting != to.lighting, SubmeshOverride_Lighting);
+    flag(from.stencil != to.stencil, SubmeshOverride_Stencil);
+    flag(from.colorWrite != to.colorWrite, SubmeshOverride_ColorWrite);
+    flag(!(from.extraPass == to.extraPass), SubmeshOverride_ExtraPass);
+    flag(from.stochasticTiling != to.stochasticTiling || from.stochasticCellSize != to.stochasticCellSize ||
+         from.stochasticBlendSharpness != to.stochasticBlendSharpness || from.stochasticContrast != to.stochasticContrast ||
+         from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
+    flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
+    flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
+    return fields;
+}
+
 void MeshSystem::restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded) {
     MaterialPbrExtensions result = saved;
     const MaterialPbrExtensions& fresh = loaded.get();
@@ -3165,6 +3209,165 @@ void MeshSystem::remapMeshNodesByName(ModelComponent& model, const std::vector<i
     }
 }
 
+void MeshSystem::remapNodesByName(ModelComponent& model) {
+    const std::vector<tinygltf::Node>& nodes = model.gltfModel->nodes;
+    // the name a GameObject of node `idx` was given (buildGLTFNodeHierarchy names a nameless node)
+    auto namesNode = [&](int idx, Entity entity) {
+        const std::string name = scene->getEntityName(entity);
+        return name == nodes[idx].name || (nodes[idx].name.empty() && name == "Node " + std::to_string(idx));
+    };
+
+    // the node hierarchy holds every node (its bone and mesh mappings point into it); a generated
+    // skeleton only its bones. A saved GameObject that is gone (a scene the factories rebuilt) keeps
+    // its entry: the load makes what it needs, as before.
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    const std::map<int, Entity> saved = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+    // a hierarchy saved one GameObject per node: a node past them is new
+    bool unchanged = !hierarchy || saved.size() >= nodes.size();
+    for (auto it = saved.begin(); unchanged && it != saved.end(); ++it) {
+        if (scene->isEntityCreated(it->second) && (!isValidGLTFIndex(it->first, nodes) || !namesNode(it->first, it->second))) {
+            unchanged = false;
+        }
+    }
+    if (unchanged) {
+        return;
+    }
+
+    // Same index and name first, then the name alone, then the index for a GameObject the user
+    // renamed; a GameObject no node takes is left out of the mappings
+    std::map<int, Entity> paired;
+    std::vector<std::pair<int, Entity>> rest, gone;
+    for (const auto& [idx, entity] : saved) {
+        if (!scene->isEntityCreated(entity)) {
+            gone.emplace_back(idx, entity);
+        } else if (isValidGLTFIndex(idx, nodes) && namesNode(idx, entity)) {
+            paired[idx] = entity;
+        } else {
+            rest.emplace_back(idx, entity);
+        }
+    }
+    std::unordered_map<std::string, std::vector<int>> byName;
+    for (int idx = static_cast<int>(nodes.size()) - 1; idx >= 0; idx--) {
+        if (!nodes[idx].name.empty() && !paired.count(idx)) {
+            byName[nodes[idx].name].push_back(idx); // popped from the back: lowest index first
+        }
+    }
+    std::vector<std::pair<int, Entity>> unnamed;
+    bool moved = false;
+    for (const auto& [idx, entity] : rest) {
+        auto found = byName.find(scene->getEntityName(entity));
+        int target = -1;
+        while (found != byName.end() && !found->second.empty() && target < 0) {
+            const int candidate = found->second.back();
+            found->second.pop_back();
+            if (!paired.count(candidate)) target = candidate;
+        }
+        if (target >= 0) {
+            paired[target] = entity;
+            moved = moved || target != idx;
+        } else {
+            unnamed.emplace_back(idx, entity);
+        }
+    }
+    size_t lost = 0;
+    for (const auto& [idx, entity] : unnamed) {
+        if (isValidGLTFIndex(idx, nodes) && !paired.count(idx)) {
+            paired[idx] = entity;
+        } else {
+            lost++;
+        }
+    }
+    for (const auto& [idx, entity] : gone) {
+        if (!paired.count(idx)) paired[idx] = entity;
+    }
+
+    std::unordered_map<Entity, int> indexOf;
+    for (const auto& [idx, entity] : paired) {
+        indexOf[entity] = idx;
+    }
+    auto rekey = [&](std::map<int, Entity>& mapping) {
+        std::map<int, Entity> rekeyed;
+        for (const auto& [idx, entity] : mapping) {
+            auto found = indexOf.find(entity);
+            if (found != indexOf.end()) rekeyed[found->second] = entity;
+        }
+        mapping.swap(rekeyed);
+    };
+    if (hierarchy) {
+        model.nodesIdMapping = paired;
+        rekey(model.meshNodesMapping);
+        rekey(model.bonesIdMapping);
+    } else {
+        model.bonesIdMapping = paired;
+    }
+    model.bonesNameMapping.clear();
+    for (const auto& [idx, bone] : model.bonesIdMapping) {
+        model.bonesNameMapping[scene->getEntityName(bone)] = bone;
+    }
+
+    // what the saved GameObjects cannot cover: the joints of the file left without one
+    size_t missingJoints = 0;
+    std::string firstMissing;
+    for (const tinygltf::Skin& skin : model.gltfModel->skins) {
+        for (int joint : skin.joints) {
+            const std::map<int, Entity>& mapping = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+            auto mapped = mapping.find(joint);
+            if (isValidGLTFIndex(joint, nodes) && (mapped == mapping.end() || !scene->isEntityCreated(mapped->second))) {
+                if (missingJoints++ == 0) firstMissing = nodes[joint].name;
+            }
+        }
+    }
+    if (lost > 0 || missingJoints > 0) {
+        Log::error("Model %s: its nodes changed since the scene was saved: %zu saved GameObject%s matched no node and "
+                   "%zu joint%s (first: \"%s\") have no GameObject; load the model again to rebuild its bones",
+                   model.filename.c_str(), lost, lost == 1 ? "" : "s", missingJoints, missingJoints == 1 ? "" : "s",
+                   firstMissing.c_str());
+    } else if (moved) {
+        Log::warn("Model %s: its nodes moved since the scene was saved: paired its GameObjects again by name", model.filename.c_str());
+    }
+}
+
+void MeshSystem::refreshBoneBinds(ModelComponent& model) {
+    const std::vector<tinygltf::Node>& nodes = model.gltfModel->nodes;
+    auto sameValue = [](const Vector3& a, const Vector3& b) {
+        return std::fabs(a.x - b.x) <= 1e-4f * std::max(1.0f, std::fabs(b.x)) && std::fabs(a.y - b.y) <= 1e-4f * std::max(1.0f, std::fabs(b.y)) &&
+               std::fabs(a.z - b.z) <= 1e-4f * std::max(1.0f, std::fabs(b.z));
+    };
+    for (const auto& [idx, bone] : model.bonesIdMapping) {
+        BoneComponent* boneComp = scene->findComponent<BoneComponent>(bone);
+        Transform* transform = scene->findComponent<Transform>(bone);
+        if (!boneComp || !transform || !isValidGLTFIndex(idx, nodes)) continue;
+        // the joint slot and inverse bind of the first skin listing it, as the loader's
+        for (size_t skinIndex = 0; skinIndex < model.gltfModel->skins.size(); skinIndex++) {
+            const std::vector<int>& joints = model.gltfModel->skins[skinIndex].joints;
+            auto joint = std::find(joints.begin(), joints.end(), idx);
+            if (joint != joints.end()) {
+                const size_t jointIndex = static_cast<size_t>(joint - joints.begin());
+                boneComp->index = static_cast<int>(jointIndex);
+                boneComp->offsetMatrix = getGLTFInverseBindMatrix(model, static_cast<int>(skinIndex), jointIndex);
+                break;
+            }
+        }
+        Vector3 position, scale;
+        Quaternion rotation;
+        getGLTFNodeMatrix(idx, model).decompose(position, scale, rotation);
+        // a bone still at the bind pose it was saved with follows the file's (a re-export, or the
+        // cook's Scale Factor); one posed since keeps its pose
+        const bool atBind = sameValue(transform->position, boneComp->bindPosition) && sameValue(transform->scale, boneComp->bindScale) &&
+                            std::fabs(transform->rotation.dot(boneComp->bindRotation)) >= 0.99999f;
+        if (atBind && !(sameValue(position, boneComp->bindPosition) && sameValue(scale, boneComp->bindScale) &&
+                        std::fabs(rotation.dot(boneComp->bindRotation)) >= 0.99999f)) {
+            transform->position = position;
+            transform->rotation = rotation;
+            transform->scale = scale;
+            transform->needUpdate = true;
+        }
+        boneComp->bindPosition = position;
+        boneComp->bindRotation = rotation;
+        boneComp->bindScale = scale;
+    }
+}
+
 bool MeshSystem::canEditModelHierarchy(const ModelComponent& model, std::string* reason) const {
     auto reject = [reason](const char* message) {
         if (reason) *reason = message;
@@ -3252,6 +3455,71 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
         return "";
     }
     return model.gltfModel->nodes[nodeIdx].name;
+}
+
+bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
+    out = SubmeshSource();
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
+    if (!mesh || submesh >= mesh->numSubmeshes || mesh->submeshes[submesh].sourcePrimitive < 0) {
+        return false;
+    }
+    // the model that built it: the GameObject itself, or the model a part belongs to (above it,
+    // unless the part was moved out)
+    auto owns = [&](const ModelComponent& model) {
+        auto has = [&](const std::map<int, Entity>& mapping) {
+            for (const auto& item : mapping)
+                if (item.second == meshEntity) return true;
+            return false;
+        };
+        return has(model.meshNodesMapping) || has(model.nodesIdMapping);
+    };
+    const ModelComponent* model = scene->findComponent<ModelComponent>(meshEntity);
+    for (Entity e = meshEntity; !model && e != NULL_ENTITY; ) {
+        const Transform* transform = scene->findComponent<Transform>(e);
+        e = transform ? transform->parent : NULL_ENTITY;
+        const ModelComponent* candidate = e != NULL_ENTITY ? scene->findComponent<ModelComponent>(e) : nullptr;
+        if (candidate && owns(*candidate)) model = candidate;
+    }
+    if (!model && scene->isComponentRegistered<ModelComponent>()) {
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size() && !model; i++)
+            if (owns(models->getComponentFromIndex(i))) model = &models->getComponentFromIndex(i);
+    }
+    if (!model) {
+        return false;
+    }
+    const Submesh& built = mesh->submeshes[submesh];
+    out.node = built.sourceNode;
+    out.primitive = built.sourcePrimitive;
+    if (model->gltfModel) {
+        const tinygltf::Model& gltf = *model->gltfModel;
+        if (!isValidGLTFIndex(built.sourceNode, gltf.nodes) || !isValidGLTFIndex(gltf.nodes[built.sourceNode].mesh, gltf.meshes)) {
+            return false;
+        }
+        const tinygltf::Mesh& gltfMesh = gltf.meshes[gltf.nodes[built.sourceNode].mesh];
+        if (!isValidGLTFIndex(built.sourcePrimitive, gltfMesh.primitives)) {
+            return false;
+        }
+        const tinygltf::Primitive& primitive = gltfMesh.primitives[built.sourcePrimitive];
+        if (isValidGLTFIndex(primitive.material, gltf.materials)) {
+            out.material = gltf.materials[primitive.material].name;
+        }
+        // an FBX import's slot (editor/util/GlbBuilder.cpp), and its material's name for an empty slot
+        if (primitive.extras.IsObject() && primitive.extras.Has("fbxMaterialSlot") && primitive.extras.Get("fbxMaterialSlot").IsNumber()) {
+            out.fbxSlot = primitive.extras.Get("fbxMaterialSlot").GetNumberAsInt();
+            if (out.material.empty() && primitive.extras.Has("fbxMaterial") && primitive.extras.Get("fbxMaterial").IsString()) {
+                out.material = primitive.extras.Get("fbxMaterial").Get<std::string>();
+            }
+        }
+        return true;
+    }
+    if (model->objModel) {
+        if (built.sourcePrimitive < static_cast<int>(model->objModel->materials.size())) {
+            out.material = model->objModel->materials[static_cast<size_t>(built.sourcePrimitive)].name;
+        }
+        return true;
+    }
+    return false;
 }
 
 std::map<int, Entity> MeshSystem::getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const {
@@ -5608,7 +5876,12 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     }
 
     // A reload can hit a file whose nodes moved, so pair the children by name before the
-    // index-keyed lookup below sends them to another node's geometry.
+    // index-keyed lookup below sends them to another node's geometry, and the node and bone
+    // GameObjects before the skins bind their joints through them (#588).
+    if (skipEntities && !preview && (!model.nodesIdMapping.empty() || !model.bonesIdMapping.empty())) {
+        remapNodesByName(model);
+        refreshBoneBinds(model);
+    }
     if (skipEntities && useChildEntities && model.nodesIdMapping.empty()) {
         remapMeshNodesByName(model, meshNodes);
     }
@@ -5802,6 +6075,8 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             mesh.submeshes[i].material = Material();
 
             mesh.submeshes[i].overrideFields = 0; // the slot may carry an edit from a past load
+            mesh.submeshes[i].sourceNode = nodeIdx;
+            mesh.submeshes[i].sourcePrimitive = static_cast<int>(p);
             mesh.submeshes[i].vertexCount = 0;
             mesh.submeshes[i].bakedLods.reset();
             mesh.submeshes[i].bakedLodRecipe = 0;
@@ -6736,19 +7011,6 @@ static std::string resolveObjTexture(const std::string& baseDir, const std::stri
     return baseDir + name;
 }
 
-std::vector<std::string> MeshSystem::getObjSubmeshMaterialNames(const ObjModelData& obj){
-    // as loadOBJ builds them: one submesh per .mtl material (one without materials), then reversed
-    std::vector<std::string> names;
-    for (const tinyobj::material_t& material : obj.materials) {
-        names.push_back(material.name);
-    }
-    if (names.empty()) {
-        names.emplace_back();
-    }
-    std::reverse(names.begin(), names.end());
-    return names;
-}
-
 bool MeshSystem::loadOBJ(Entity entity, const std::string filename, bool asyncLoad){
     if (isLoadOnMainThread()) {
         return prepareLoadOnMainThread(entity, filename, [this, entity, filename, asyncLoad]() {
@@ -6848,6 +7110,8 @@ bool MeshSystem::loadOBJ(Entity entity, const std::string filename, bool asyncLo
 
         mesh.submeshes[i].overrideFields = 0;
         applyDefaultObjMaterial(mesh.submeshes[i]);
+        mesh.submeshes[i].sourceNode = -1;
+        mesh.submeshes[i].sourcePrimitive = static_cast<int>(i);
 
         if (!hasMaterials) {
             continue;

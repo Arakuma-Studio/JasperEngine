@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "terrainworld/TerrainWorldPanel.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "command/CommandHandle.h"
@@ -287,7 +288,7 @@ void ImportHeightmapDialog::show() {
     EditorModal::inputInt("Raw Height", "height", &rawHeight, 1, 256);
     rawWidth = std::clamp(rawWidth, 0, 65537);
     rawHeight = std::clamp(rawHeight, 0, 65537);
-    ImGui::TextDisabled("Raw Width and Height 0: from the file's length (a square)");
+    textfit::wrappedDisabled("Raw Width and Height 0: from the file's length (a square)");
     ImGui::EndDisabled();
 
     TerrainWorldImportRequest request;
@@ -514,6 +515,6 @@ void TerrainWorldPanel::drawInspectorNotes(Project* project, SceneProject* scene
         }
     }
     // T3's Macro Normal and Base Map macro are one texture over one terrain (spec Scope)
-    ImGui::TextDisabled("Macro Normal and the Base Map macro are not available on a Terrain World.");
+    textfit::wrappedDisabled("Macro Normal and the Base Map macro are not available on a Terrain World.");
     if (ImGui::Button(ICON_FA_MAP " Open Terrain World Panel", ImVec2(-1, 0))) instance().open(project);
 }

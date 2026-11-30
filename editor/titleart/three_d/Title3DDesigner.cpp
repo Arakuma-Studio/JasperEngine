@@ -6,6 +6,8 @@
 // permission; the look of the panels is the editor's (DocRows, ImGui).
 
 #include "Title3DDesigner.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Log.h"
@@ -493,9 +495,10 @@ namespace {
                     ImGui::PushID(name.c_str());
                     ImGui::BeginGroup();
                     const ImVec2 p = ImGui::GetCursorScreenPos();
-                    const bool chosen = ImGui::InvisibleButton("##profile", ImVec2(84.0f, 52.0f));
-                    drawProfile(ImGui::GetWindowDrawList(), p, ImVec2(84.0f, 52.0f), name, custom, segments, curve);
-                    if (name == profile) ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + 84.0f, p.y + 52.0f), IM_COL32(90, 160, 255, 255), 3.0f, 0, 2.0f);
+                    const ImVec2 cell = Theme::dpi(ImVec2(84.0f, 52.0f));
+                    const bool chosen = ImGui::InvisibleButton("##profile", cell);
+                    drawProfile(ImGui::GetWindowDrawList(), p, cell, name, custom, segments, curve);
+                    if (name == profile) ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + cell.x, p.y + cell.y), IM_COL32(90, 160, 255, 255), 3.0f, 0, 2.0f);
                     std::vector<FieldEdit> edits;
                     for (const std::string& id : layers) edits.push_back({id, base + ".profile", name});
                     const ta::Json op = editsToOps(edits);
@@ -916,7 +919,7 @@ namespace {
             if (i) ImGui::SameLine();
             if (ImGui::RadioButton(tiers[i][1], mode == tiers[i][0])) ctx.host->choosePreviewMode(tiers[i][0]);
         }
-        ImGui::TextDisabled("The canvas as that Realtime tier renders it (view only)");
+        textfit::wrappedDisabled("The canvas as that Realtime tier renders it (view only)");
     }
 
     // the Status footer (R57): mesh stats at the tier shown, a fit badge per tier, diagnostics;

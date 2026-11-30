@@ -185,7 +185,8 @@ namespace jasperengine::editor {
         AssetsCreateDataAsset,        // Assets > Create > Data Asset > <class> (S95; payload: the class)
         ToggleTestRunner,             // Window > General > Test Runner (project-test-runner R38)
         ToggleVertexPaint,            // Window > Vertex Paint (V1 R101)
-        AssetsCreateFogProfile        // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
+        AssetsCreateFogProfile,       // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
+        RunCatalogCommand             // a catalog command with no menu command of its own (payload: its id)
     };
 
 }

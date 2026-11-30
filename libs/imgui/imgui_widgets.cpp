@@ -2792,6 +2792,10 @@ bool ImGui::DragScalar(const char* label, ImGuiDataType data_type, void* p_data,
         return TempInputScalar(frame_bb, id, label, data_type, p_data, format, clamp_enabled ? p_min : NULL, clamp_enabled ? p_max : NULL);
     }
 
+    // [JasperEngine patch] the horizontal resize cursor says the field scrubs when dragged
+    if (hovered || g.ActiveId == id)
+        SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
     // Draw frame
     const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
     RenderNavCursor(frame_bb, id);

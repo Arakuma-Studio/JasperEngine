@@ -6,6 +6,7 @@
 // contributors, MIT License. See NOTICE.md.
 
 #include "ColorPickerWindow.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
 #include "Platform.h"
@@ -855,7 +856,7 @@ void ColorPickerWindow::drawPalettes() {
     ImGui::TextUnformatted("Palettes");
     if (!palettesLoaded) reloadPalettes();
     if (palettes.empty()) {
-        ImGui::TextDisabled("No palettes in this project (Window > 2D > Palette makes one).");
+        textfit::wrappedDisabled("No palettes in this project (Window > 2D > Palette makes one).");
         return;
     }
     if (activePalette >= palettes.size()) activePalette = 0;

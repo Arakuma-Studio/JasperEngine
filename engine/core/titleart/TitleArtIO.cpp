@@ -827,6 +827,14 @@ namespace {
                     continue;
                 }
             }
+            if (m->type == ValueType::EffectParams || m->type == ValueType::GeneratorParams) {
+                const std::string type = object.value("type", std::string());
+                const EffectDef* effect = m->type == ValueType::EffectParams ? findEffect(type) : nullptr;
+                const GeneratorDef* generator = m->type == ValueType::GeneratorParams ? findGenerator(type) : nullptr;
+                if (effect) stripOmittedParams(effect->params, *it);
+                if (generator) stripOmittedParams(generator->params, *it);
+                continue;
+            }
             const SchemaKind* inner = m->kind.empty() ? nullptr : schema.kind(m->kind);
             if (!inner) continue;
             if (m->type == ValueType::Object) {

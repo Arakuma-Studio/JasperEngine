@@ -240,13 +240,13 @@ void UIDocument::setTitle(const std::string& title){
         document->SetTitle(title);
 }
 
-uint64_t UIDocument::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture){
+uint64_t UIDocument::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture, bool passive){
     Rml::ElementDocument* document = loadedDocument(scene, entity);
     if (!document){
         Log::error("[HTML UI] UIDocument::addEventListener('%s'): the document is not loaded", type.c_str());
         return 0;
     }
-    return UIElementAccess::wrap(document).addEventListener(type, std::move(fn), capture);
+    return UIElementAccess::wrap(document).addEventListener(type, std::move(fn), capture, passive);
 }
 
 void UIDocument::removeEventListener(uint64_t listenerId){

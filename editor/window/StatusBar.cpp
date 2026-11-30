@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "StatusBar.h"
+#include "util/TextFit.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "render/SystemRender.h"
 
@@ -104,7 +105,7 @@ void StatusBar::show() {
                 ImGui::Text("%zu shaders, %zu pipelines, %zu warm draws pending", creation.pendingShaders,
                             creation.pendingPipelines, creation.pendingWarmDraws);
                 ImGui::Text("Render thread last frame: %.2f ms", creation.lastFrameMainMs);
-                ImGui::TextDisabled("Objects draw a ready variant, or show up, once theirs is created.");
+                textfit::wrappedDisabled("Objects draw a ready variant, or show up, once theirs is created.");
                 ImGui::EndTooltip();
             }
             ImGui::SameLine();

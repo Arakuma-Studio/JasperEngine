@@ -514,3 +514,60 @@ TEST_F(ScriptElementHtmlTest, AddStyleSheetTargetsPseudoElements){
     EXPECT_EQ(button.getStyle("padding-left"), "4px");
     lua("sheet, extra, bad = nil, nil, nil");
 }
+
+// #255: "" or a CSS-wide keyword on translate / rotate / scale concerns that property alone (the fork has them,
+// FORK.md P3-A4). They were written as 'transform', so a script that wrote transform and then rotate = "" lost its scale.
+TEST_F(ScriptElementHtmlTest, EmptyIndividualTransformKeepsTheInlineTransform){
+    UIElement button = document->getElementById("b");
+    ASSERT_TRUE(button.isValid());
+    EXPECT_LUA("local el = doc:getElementById('b'); el.style.transform = 'scale(2)'; el.style.translate = '10px 0px'; "
+               "el.style.rotate = ''; el.style.translate = ''; el.style.scale = 'initial'; result = el.style.transform");
+    const std::string inLua = luaString("result");
+    EXPECT_NE(inLua.find("scale(2"), std::string::npos) << inLua;
+    update();
+    EXPECT_NE(button.getStyle("transform").find("scale(2"), std::string::npos) << button.getStyle("transform");
+}
+
+// #275: a geometry read lays the document out first when a change since its last update can move a box, as a browser
+// does. In the call that un-hid it, an element read 0 (its subtree still computed display: none) until the next frame.
+TEST_F(ScriptElementHtmlTest, GeometryReadAfterUnhidingLaysOut){
+    UIElement body = document->getBody();
+    UIElement button = document->getElementById("b");
+    ASSERT_TRUE(body.isValid() && button.isValid());
+    const float width = button.getOffsetWidth();
+    ASSERT_GT(width, 0.0f);
+
+    body.setStyle("display", "none");
+    update();
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), 0.0f);
+    body.setStyle("display", "");
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), width) << "read in the call that showed it";
+    EXPECT_FLOAT_EQ(button.getBoundingClientRect().width, width);
+
+    // a box that grows, read at once (from Lua too)
+    button.setStyle("padding-left", "40px");
+    EXPECT_FLOAT_EQ(button.getOffsetWidth(), width + 36.0f);
+    EXPECT_LUA("local el = doc:getElementById('b'); el.style.paddingLeft = '4px'; result = el.offsetWidth");
+    EXPECT_EQ(std::stof(luaString("result")), width);
+}
+
+// #264: addEventListener's {passive = true} makes a passive listener (HtmlUIContext's pass-through skips it)
+TEST_F(ScriptElementTest, PassiveListenerOption){
+    EXPECT_LUA("doc:getElementById('btn'):addEventListener('click', function() end, {passive = true})");
+    EXPECT_LUA("doc:getElementById('btn'):addEventListener('mousedown', function() end, {capture = true})");
+    Rml::ElementDocument* rml = scene().getSystem<UIDocumentSystem>()->getDocument(document->getEntity());
+    ASSERT_NE(rml, nullptr);
+    Rml::Element* btn = rml->GetElementById("btn");
+    ASSERT_NE(btn, nullptr);
+    int seen = 0;
+    for (HtmlUIEventListener* listener : HtmlUIEventListener::listenersOf(btn)){
+        if (listener->getDomType() == "click"){
+            EXPECT_TRUE(listener->isPassive());
+            seen++;
+        }else if (listener->getDomType() == "mousedown"){
+            EXPECT_FALSE(listener->isPassive());
+            seen++;
+        }
+    }
+    EXPECT_EQ(seen, 2);
+}

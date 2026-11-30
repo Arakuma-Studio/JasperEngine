@@ -6,6 +6,7 @@
 ---@class UIEventListenerOptions
 ---@field capture boolean|nil listen in the capture phase (an ancestor hears the event first)
 ---@field once boolean|nil remove the listener after its first call
+---@field passive boolean|nil only observe: preventDefault does nothing, and on the document or `body` the listener does not make a transparent page take presses
 
 ---A data model (UIDocument:createDataModel, UIDocument:getDataModel), bound by `data-model`,
 ---`{{ }}`, `data-for`, `data-value`, `data-event-*` in the document. Its fields read and write the

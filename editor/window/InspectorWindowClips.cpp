@@ -12,6 +12,7 @@
 // a button shows once its hook is set. Owner: T2c.
 
 #include "animation/AnimatorAssetIO.h"
+#include "util/TextFit.h"
 #include "animation/ClipReport.h"
 #include "window/BitmapFontInspector.h"
 #include "media/VideoFormats.h"
@@ -1061,7 +1062,7 @@ void editor::InspectorWindow::drawAnimationPlayerClips(ComponentType cpType, Sce
         // its own row: the Inspector is often too narrow for both buttons on one line
         propertyHeader("");
         ImGui::BeginDisabled(!stopped);
-        if (ImGui::Button("Create New Clip...##player_clip_create", ImVec2(ImGui::GetContentRegionAvail().x, 0))){
+        if (textfit::button("Create New Clip...##player_clip_create", ImVec2(ImGui::GetContentRegionAvail().x, 0))){
             hooks.createNewClip(project, sceneProject->id, entity);
         }
         ImGui::EndDisabled();
@@ -1826,7 +1827,7 @@ void editor::InspectorWindow::drawAudioMixerAsset(const fs::path& asset){
     }
     const bool projectMixer = project->getAudioMixerFile() == asset.lexically_normal();
     if (projectMixer){
-        ImGui::TextDisabled("The project's mixer (Project Settings > Audio)");
+        textfit::wrappedDisabled("The project's mixer (Project Settings > Audio)");
     } else if (ImGui::Button("Use as Project Mixer")){
         AudioSettings after = project->getAudioSettings();
         after.mixer = project->normalizeToAssetsRelative(asset).generic_string();
@@ -2194,7 +2195,7 @@ void editor::InspectorWindow::drawClipDocument(AnimationClipDocument& document, 
     // Tracks: path : channel (elided from the start, full in the tooltip), key count
     ImGui::SeparatorText(("Tracks (" + std::to_string(data.tracks.size()) + ")").c_str());
     if (data.tracks.empty()){
-        ImGui::TextDisabled("No tracks: add properties in the Animation window.");
+        textfit::wrappedDisabled("No tracks: add properties in the Animation window.");
     }else if (ImGui::BeginTable("clip_asset_tracks", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
                                 ImVec2(0, std::min((float)data.tracks.size() + 1.0f, 12.0f) * ImGui::GetTextLineHeightWithSpacing() + 4))){
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -2225,7 +2226,7 @@ void editor::InspectorWindow::drawClipDocument(AnimationClipDocument& document, 
     // Events: time, function(args)
     ImGui::SeparatorText(("Events (" + std::to_string(data.events.size()) + ")").c_str());
     if (data.events.empty()){
-        ImGui::TextDisabled("No events: add them on the Animation window's events lane.");
+        textfit::wrappedDisabled("No events: add them on the Animation window's events lane.");
     }else if (ImGui::BeginTable("clip_asset_events", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)){
         ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, textWidth("0000.00 s"));
         ImGui::TableSetupColumn("Function");
@@ -2390,7 +2391,7 @@ void editor::InspectorWindow::drawModelClipRows(ComponentType cpType, SceneProje
     ImGui::SeparatorText("Model Clips");
     UIProbe::item("model.clips");
     if (!animationEntities){
-        ImGui::TextDisabled("Played by an Animation Player (no entity animations).");
+        textfit::wrappedDisabled("Played by an Animation Player (no entity animations).");
     }
     const float buttons = modelRowClipButtonsWidth();
     beginTable(cpType, getLabelSize("Animation 00"), "model_clips");

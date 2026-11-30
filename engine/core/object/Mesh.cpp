@@ -184,6 +184,7 @@ namespace {
             return;
         if (submesh.material.shaderTextures.size() != before)
             mesh.needReload = true;
+        submesh.overrideFields |= SubmeshOverride_ShaderTextures;
         submesh.needUpdateTexture = true;
     }
 
@@ -209,6 +210,7 @@ namespace {
             textures.push_back({name, texture});
             mesh.needReload = true;
         }
+        submesh.overrideFields |= SubmeshOverride_ShaderTextures;
         submesh.needUpdateTexture = true;
     }
 
@@ -222,6 +224,7 @@ namespace {
                 writeShaderTexture(*target.mesh, submesh, main, set);
             }else{
                 set(submesh.material.baseColorTexture);
+                submesh.overrideFields |= SubmeshOverride_BaseColorTexture;
                 submesh.needUpdateTexture = true;
             }
             scene->markChanged<MeshComponent>(target.entity);
@@ -239,6 +242,7 @@ void Mesh::setTexture(const std::string& path){
             writeShaderTexture(*target.mesh, submesh, main, path);
         }else{
             submesh.material.baseColorTexture.setPath(path);
+            submesh.overrideFields |= SubmeshOverride_BaseColorTexture;
             submesh.needUpdateTexture = true;
         }
         scene->markChanged<MeshComponent>(target.entity);
@@ -357,6 +361,7 @@ namespace {
     // as the editor's change of material.normalTexture (needUpdateTexture), and a reload when the
     // submesh gains or loses its normal map: the shader variant samples one or not (HAS_NORMAL_MAP)
     void normalTextureChanged(MeshComponent& mesh, unsigned int submesh, bool hadNormalMap){
+        submeshAt(mesh, submesh).overrideFields |= SubmeshOverride_NormalTexture;
         submeshAt(mesh, submesh).needUpdateTexture = true;
         if (hadNormalMap != !submeshAt(mesh, submesh).material.normalTexture.empty())
             mesh.needReload = true;
@@ -409,6 +414,9 @@ namespace {
         const bool paramsChanged = current.shaderParams != material.shaderParams || currentPass.shaderParams != pass.shaderParams ||
             current.shaderGlobalBindings != material.shaderGlobalBindings;
 
+        // flagged as the Inspector's edit is, so a load of the model (the editor reloads one when
+        // its cook lands, mid-Play too) keeps what the script set (#357)
+        submeshAt(mesh, submesh).overrideFields |= MeshSystem::changedMaterialFields(current, material);
         submeshAt(mesh, submesh).material = material;
         submeshAt(mesh, submesh).needUpdateTexture = true;
         scene->markChanged<MeshComponent>(entity);
@@ -511,8 +519,10 @@ void Mesh::setColor(Vector4 color){
         if (!main.empty()){
             if (ShaderUniforms::set(submesh.material.shaderParams, main, linear))
                 target.mesh->needUpdateShaderUniforms = true;
+            submesh.overrideFields |= SubmeshOverride_ShaderParams;
         }else{
             submesh.material.baseColorFactor = linear;
+            submesh.overrideFields |= SubmeshOverride_BaseColorFactor;
             warnColorNotShown(scene, *target.mesh, submesh);
         }
     }

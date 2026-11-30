@@ -4864,6 +4864,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("tierReason", [] () { return Device::getDetection().reason; })
         // whether a tier's overrides apply (false in the editor until a tier is simulated or set)
         .addStaticProperty("tierApplied", &Device::isTierApplied)
+        // whether the tier is the project's Forced Tier (Project Settings > Quality), not the detected one
+        .addStaticProperty("tierForced", &Device::isTierForced)
         // the platform's thermal state (ThermalState); Nominal on desktops and the web
         .addStaticProperty("thermalState", &Device::getThermalState)
         // the GPU quirks in effect: the names of the driver workarounds this device runs with

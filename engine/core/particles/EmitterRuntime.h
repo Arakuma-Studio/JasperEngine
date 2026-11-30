@@ -79,6 +79,9 @@ namespace jasperengine { namespace particles {
     // emit(): the values that replace the effect's for the emitted particles
     struct EmitOverrides {
         bool hasPosition = false, hasVelocity = false, hasSize = false, hasColor = false, hasLifetime = false;
+        // Unity's EmitParams.applyShapeToPosition: the Shape module samples around `position`
+        // instead of every particle being born on it
+        bool applyShapeToPosition = false;
         float position[3] = {0, 0, 0};   // world space
         float velocity[3] = {0, 0, 0};   // world space
         float size = 1.0f;

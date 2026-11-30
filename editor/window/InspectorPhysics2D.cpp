@@ -7,6 +7,7 @@
 
 #include "InspectorWindow.h"
 
+#include "util/TextFit.h"
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
@@ -245,7 +246,7 @@ bool editor::InspectorWindow::physicsMaterialRow(ComponentType cpType, const std
         shown += " (missing)";
     }
     if (current.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    ImGui::Button((std::string(ICON_FA_CIRCLE_HALF_STROKE " ") + shown + "##material_field").c_str(), ImVec2(fieldWidth, 0));
+    editor::textfit::button((std::string(ICON_FA_CIRCLE_HALF_STROKE " ") + shown + "##material_field").c_str(), ImVec2(fieldWidth, 0));
     if (current.empty()) ImGui::PopStyleColor();
     if (!current.empty() && ImGui::IsItemHovered()){
         ImGui::SetTooltip("%s\nDrop a .physicsmaterial from the Project window to change it", current.c_str());

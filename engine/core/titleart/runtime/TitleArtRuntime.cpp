@@ -553,6 +553,8 @@ bool TitleArtRuntime::meshStats(const TitleArtLive& live, const std::string& lay
 void TitleArtRuntime::setPrebaked(TitleArtLive& live, const std::string& texturePath, uint64_t stateHash){
     // R11: the export rendered this state in the editor; its file is a texture like any PNG
     TextureData probe;
+    // only its size is read: the decode is freed with `probe` (a TextureData owns no pixels by default)
+    probe.setDataOwned(true);
     if (!probe.loadTextureFromFile(texturePath.c_str())) return;
     TitleDisplayImage image;
     image.prebaked = std::make_shared<Texture>(texturePath);

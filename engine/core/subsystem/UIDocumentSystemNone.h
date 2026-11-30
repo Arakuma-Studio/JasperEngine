@@ -84,6 +84,7 @@ namespace jasperengine{
         void drawWorldDocument(Entity, CameraComponent&, const RenderTargetFormat&, bool) {}
 
         void startDocumentScripts() {}
+        void reloadDocumentsForPlay() {}
         void releaseScriptState() {}
     };
 
