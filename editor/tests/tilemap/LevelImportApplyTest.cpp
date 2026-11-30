@@ -52,6 +52,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -201,7 +202,14 @@ namespace {
         T valueOf(Entity entity, const std::string& name) {
             const ScriptProperty* property = prop(entity, name);
             if (!property || !std::holds_alternative<T>(property->value)) {
-                ADD_FAILURE() << "no " << name << " of that type";
+                std::string declared;
+                if (const ScriptComponent* component = scene()->findComponent<ScriptComponent>(entity)) {
+                    for (const ScriptEntry& entry : component->scripts) {
+                        declared += entry.className + ":";
+                        for (const ScriptProperty& p : entry.properties) declared += " " + p.name + "/" + std::to_string(p.value.index());
+                    }
+                }
+                ADD_FAILURE() << "no " << name << " of that type on " << scene()->getEntityName(entity) << "; it has " << declared;
                 return T();
             }
             return std::get<T>(property->value);
@@ -506,6 +514,9 @@ TEST_F(LevelImportApplyTest, ObjectsCarryEveryFieldTypeAndReferencesAcrossLevels
     expectNear(scaleOf(doorB), 1.5, 2.0, "size as scale");
     expectNear(scaleOf(doorA), 1.0, 1.0, "the definition's size");
 
+    for (const ImportNote& n : result.report.notImported) {
+        if (n.name.find("Player") != std::string::npos) std::printf("note %s %s: %s\n", n.kind.c_str(), n.name.c_str(), n.reason.c_str());
+    }
     EXPECT_EQ(valueOf<int>(player, "life"), 7);
     EXPECT_FLOAT_EQ(valueOf<float>(player, "speed"), 1.5f);
     EXPECT_FALSE(valueOf<bool>(player, "alive"));

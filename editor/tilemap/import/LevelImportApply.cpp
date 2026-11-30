@@ -1319,9 +1319,20 @@ namespace jasperengine::editor::tilemapimport {
                 changes.push_back(std::move(change));
             }
             if (changes.empty()) return true;
+            // one typed command per property, as set_script_properties builds them (per-property
+            // overrides on a prefab instance, R47)
             auto multi = std::make_unique<MultiPropertyCmd>();
-            std::string error;
-            if (!mcp::McpValues::appendChangeCommands(project, sceneProject, {entity}, changes, *multi, error)) return fail("set the fields of " + where + ": " + error);
+            for (const mcp::McpValues::Change& change : changes) {
+                const PropertyData data = Catalog::getProperty(scene, entity, ComponentType::ScriptComponent, change.property);
+                std::string error;
+                Command* command = data.ref ? mcp::McpValues::buildPropertyCommand(project, sceneId, entity, ComponentType::ScriptComponent, change.property, data, change.value, error)
+                                            : nullptr;
+                if (!command) {
+                    note("field", where + change.property.substr(change.property.find("].") + 1), error.empty() ? "the value could not be set" : error);
+                    continue;
+                }
+                multi->addCommand(std::unique_ptr<Command>(command));
+            }
             return flush(multi, "set the fields of " + where);
         }
 
@@ -1462,15 +1473,16 @@ namespace jasperengine::editor::tilemapimport {
                 if (entity == NULL_ENTITY) return false;
                 if (kind == RootKind::Level) root = entity;
             }
-            const std::vector<ObjectSite> sites = objectSites(plan, selection);
-            if (!placeObjects(sites)) return false;
-            for (const auto& [entity, object] : placed) {
-                if (!setFields(entity, whereOf[entity], object->fields, false)) return false;
-            }
+            // the level script before the objects: its GameObjects take their scripts first
             for (size_t i = 0; i < selection.levels.size(); i++) {
                 const ImportLevel& level = plan.levels[static_cast<size_t>(selection.levels[i])];
                 if (level.fields.empty() || files.levelClass.empty()) continue;
                 if (!attachLevelScript(result.levels[i]) || !setFields(result.levels[i], level.name, level.fields, false)) return false;
+            }
+            const std::vector<ObjectSite> sites = objectSites(plan, selection);
+            if (!placeObjects(sites)) return false;
+            for (const auto& [entity, object] : placed) {
+                if (!setFields(entity, whereOf[entity], object->fields, false)) return false;
             }
             for (const auto& [entity, object] : placed) {
                 if (!setFields(entity, whereOf[entity], object->fields, true)) return false;
