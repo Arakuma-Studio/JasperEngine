@@ -112,8 +112,8 @@
             "reason": "S74 path filter (agent_type, area_mask) and S75 R33 (frame, island / tile colours, slope and tile label flags, GameObject path ends, the Game view screenshot): 1642 measured + 5 %; lowered to the 1694 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "set_scene_camera": {
-            "limit": 1537,
-            "reason": "S26 (R17-R21): the Scene view camera's projection, ortho size, axis view, Frame All and Scene Camera settings (field of view, clip planes, speed, easing, ...) on the one camera tool agents already use; lowered to the 1585 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1537 measured after #64's duration and trimmed parameter notes"
+            "limit": 1534,
+            "reason": "S26 (R17-R21): the Scene view camera's projection, ortho size, axis view, Frame All and Scene Camera settings (field of view, clip planes, speed, easing, ...) on the one camera tool agents already use; lowered to the 1585 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1537 measured after #64's duration and trimmed parameter notes; 1534 measured with #648's orbit note in the same description (the stacked tip)"
         },
         "place_with_physics": {
             "limit": 2735,
@@ -168,8 +168,8 @@
             "reason": "grandfathered by S31: 1707 chars when the limits were set, +5% (tighter than its HTML UI cap 1956); 1687 measured after mcp-budget-trim cut what the detail and at parameters already say (the craftsman merge took core over 99,000)"
         },
         "play": {
-            "limit": 1681,
-            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1677,
+            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649)"
         },
         "wait": {
             "limit": 1464,
