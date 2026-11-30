@@ -358,6 +358,10 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     RowSettings settingsCollision;
     settingsCollision.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineCollision);
     settingsCollision.help = "Mesh: static colliders of the generated mesh (3D); Chain 2D: a Box2D chain of the centreline";
+    RowSettings settingsChainSide;
+    settingsChainSide.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineChainSide);
+    settingsChainSide.help = "The side of the line that collides, looking along the spline (a line drawn left to right: Left is above it); "
+                             "Both: from either side, as Unity's Edge Collider 2D";
     RowSettings settings01;
     settings01.floatMin = 0.0f;
     settings01.floatMax = 1.0f;
@@ -421,6 +425,9 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
         propertyRow(RowPropertyType::FloatPositive, cpType, "stationSpacing", "Station Spacing", sceneProject, entities, settings);
     }
     propertyRow(RowPropertyType::Enum, cpType, "collision", "Collision", sceneProject, entities, settingsCollision);
+    if (extrude.collision == SplineCollision::Chain2D){
+        propertyRow(RowPropertyType::Enum, cpType, "chainSide", "Chain Side", sceneProject, entities, settingsChainSide);
+    }
     endTable();
 
     if (entities.size() != 1){

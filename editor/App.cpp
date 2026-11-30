@@ -6478,9 +6478,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      variants (PARTICLES 'Fog') carry the height fog (HAS_HEIGHT_FOG, u_fs_heightFog) as the mesh's do.
     // v76: a depth-writing particle system's alpha clip (PARTICLES 'Clp' 14, PARTICLE_ALPHA_CLIP:
     //      particleAlphaClip in includes/particles_fs.glsl, called by particles.frag and library:particles).
-    // v77: shaderpass (#377, #382): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH variants of
+    // v77: depth of field (docs/specs/depth-of-field.md; after #666's v76): the bloom chain's four-channel down and up
+    //      passes (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
+    // v78: shaderpass (after depth of field's v77) (#377, #382): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH variants of
     //      @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v77";
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v78";
 }
 
 void editor::App::pushTabNotificationStyle(){

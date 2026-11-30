@@ -127,7 +127,7 @@ namespace{
         h.f(c.maxHalfWidth); h.f(c.waterEdgeDrop); h.u(c.seaLevelFloor); h.f(c.seaLevel); h.u(c.flow); h.f(c.flowSpeed);
         h.f(c.tilesPerMetreU); h.f(c.tilesPerMetreV); h.f(c.uvOffset.x); h.f(c.uvOffset.y); h.u(c.levelCourseV);
         h.e(c.corners); h.u(c.endCaps); h.f(c.endTaper); h.f(c.lateralOffset); h.f(c.verticalOffset);
-        h.e(c.conform); h.f(c.slopeBlend); h.f(c.stationSpacing); h.e(c.collision);
+        h.e(c.conform); h.f(c.slopeBlend); h.f(c.stationSpacing); h.e(c.collision); h.e(c.chainSide);
         return h.value;
     }
 
@@ -1600,8 +1600,9 @@ void SplineSystem::updateCollision(Entity entity, Resolve& resolve, const Spline
     std::shared_ptr<PhysicsSystem> physics = scene->findSystem<PhysicsSystem>();
     if (wanted == SplineCollision::Chain2D && spline && transform && physics && spline->spline.isValid()){
         // The centreline in world XY as Box2D chains, collided from both sides like Unity's
-        // EdgeCollider2D. A Box2D chain is one-sided (its right) and an open one does not collide
-        // on its first and last edge, so: every chain is made twice, the second reversed; the
+        // EdgeCollider2D, or from the chainSide one. A Box2D chain is one-sided (its right) and an
+        // open one does not collide on its first and last edge, so: every chain is made as it runs
+        // for its right side, reversed for its left (both for Both); the
         // line gets a ghost point beyond each open end (a loop: its neighbours across the seam);
         // it is cut into chains of at most kChainPoints points overlapping by three
         // (Box2D's smooth join, every edge an inner edge of one chain); kChainsPerBody chains
@@ -1660,12 +1661,16 @@ void SplineSystem::updateCollision(Entity entity, Resolve& resolve, const Spline
         constexpr size_t kChainPoints = 16;
         constexpr int kChainsPerBody = 10;
         const size_t perChain = std::max<size_t>(4, kChainPoints);
+        const SplineChainSide side = extrude->chainSide;
+        const bool right = side != SplineChainSide::Left;
+        const bool left = side != SplineChainSide::Right;
+        const int chainsPerPart = (right ? 1 : 0) + (left ? 1 : 0);
         size_t start = 0;
         Entity bodyEntity = NULL_ENTITY;
         int chainsInBody = kChainsPerBody;
         while (chain.size() >= 4 && start + 3 < chain.size()){
             const size_t end = std::min(chain.size(), start + perChain);
-            if (chainsInBody + 2 > kChainsPerBody){
+            if (chainsInBody + chainsPerPart > kChainsPerBody){
                 bodyEntity = scene->createEntity();
                 scene->addComponent<Transform>(bodyEntity);
                 generatedOwners[bodyEntity] = entity;
@@ -1675,10 +1680,14 @@ void SplineSystem::updateCollision(Entity entity, Resolve& resolve, const Spline
                 chainsInBody = 0;
             }
             std::vector<Vector2> part(chain.begin() + static_cast<std::ptrdiff_t>(start), chain.begin() + static_cast<std::ptrdiff_t>(end));
-            Rigidbody2D(scene, bodyEntity).createChainCollider(part, false);
-            std::reverse(part.begin(), part.end());
-            Rigidbody2D(scene, bodyEntity).createChainCollider(part, false);
-            chainsInBody += 2;
+            if (right){
+                Rigidbody2D(scene, bodyEntity).createChainCollider(part, false);
+            }
+            if (left){
+                std::reverse(part.begin(), part.end());
+                Rigidbody2D(scene, bodyEntity).createChainCollider(part, false);
+            }
+            chainsInBody += chainsPerPart;
             if (end == chain.size()){
                 break;
             }

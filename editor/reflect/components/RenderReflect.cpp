@@ -506,14 +506,22 @@ namespace {
 
     constexpr uint64_t kSprite = UpdateFlags_Sprite;
 
+    // #549: a legacy sprite at 0 x 0 takes its frame's size; a document and a build keep the 0
+    bool spriteSizedByFrame(const void* sprite) { return static_cast<const SpriteComponent*>(sprite)->isAutoSized(); }
+
     constexpr FieldDesc kSpriteFields[] = {
         JE_FIELD(SpriteComponent, enabled),
-        JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels),
-        JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels),
+        JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
+                 .tooltip = "0 (with Height 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+        JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
+                 .tooltip = "0 (with Width 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
         JE_FIELD(SpriteComponent, automaticFlipY, .updateFlags = kSprite),
-        JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite),
+        JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite, .label = "Texture Flip Y"),
         // S94 F29, F30: Unity's Flip X and Size (world units, an axis at 0 from width/height), written only when set
         JE_FIELD(SpriteComponent, flipX, .flags = OmitIfDefault, .updateFlags = kSprite, .label = "Flip X"),
+        // #371: Unity's Flip Y (the image upside down against the camera's orientation), written only when set
+        JE_FIELD(SpriteComponent, mirrorY, .flags = OmitIfDefault, .updateFlags = kSprite, .label = "Flip Y",
+                 .tooltip = "Draws the image upside down, against the camera's orientation (Texture Flip Y while Automatic)."),
         JE_FIELD(SpriteComponent, size, .flags = OmitIfDefault, .updateFlags = kSprite, .unit = Unit::Meters, .min = 0.0f,
                  .tooltip = "The quad's size in world units (Sliced corners keep theirs). 0 on an axis: Width / Height over Pixels Per Unit."),
         JE_FIELD(SpriteComponent, textureScaleFactor, .updateFlags = kSprite, .min = 0.0f),
@@ -799,7 +807,7 @@ const ComponentDesc kTerrainDesc{
 namespace {
 
     // the keys its codec reads
-    constexpr const char* kSpriteKnownKeys[] = {"automaticFlipY", "drawMode", "enabled", "flipX", "flipY", "frame", "frameName", "framesRect", "height",
+    constexpr const char* kSpriteKnownKeys[] = {"automaticFlipY", "drawMode", "enabled", "flipX", "flipY", "frame", "frameName", "framesRect", "height", "mirrorY",
                                                 "pivotPreset", "pixelRotation", "pixelsPerUnit", "sheet", "sheetGuid", "size", "spriteSortPoint",
                                                 "textureScaleFactor", "width"};
 

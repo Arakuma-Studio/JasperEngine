@@ -118,6 +118,9 @@ float SplineExtrude::getStationSpacing() const{ return component().stationSpacin
 void SplineExtrude::setCollision(SplineCollision value){ component().collision = value; }
 SplineCollision SplineExtrude::getCollision() const{ return component().collision; }
 
+void SplineExtrude::setChainSide(SplineChainSide value){ component().chainSide = value; }
+SplineChainSide SplineExtrude::getChainSide() const{ return component().chainSide; }
+
 static SplineSystem* splineSystemOf(Scene* scene){
     return scene ? scene->findSystem<SplineSystem>().get() : nullptr;
 }

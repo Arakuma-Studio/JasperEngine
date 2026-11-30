@@ -18,6 +18,7 @@
 #include "pose/HumanoidMapIO.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseBaker.h"
+#include "pose/PoseClipImport.h"
 #include "pose/PoseDofs.h"
 #include "pose/PoseRanges.h"
 #include "pose/PoseRigProvider.h"
@@ -35,6 +36,7 @@
 #include "window/EditorModal.h"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <cmath>
 #include <cstdio>
@@ -121,8 +123,20 @@ namespace {
         switch (curve){
             case pose::TransitionCurve::Linear: return "Linear";
             case pose::TransitionCurve::Smooth: return "Smooth";
+            case pose::TransitionCurve::Auto: return "Auto";
             case pose::TransitionCurve::Spring:
             default: return "Spring";
+        }
+    }
+
+    const char* curveTooltip(pose::TransitionCurve curve){
+        switch (curve){
+            case pose::TransitionCurve::Linear: return "Constant speed; the speed jumps at every pose";
+            case pose::TransitionCurve::Smooth: return "Eases out of and into every pose (stops at each pose)";
+            case pose::TransitionCurve::Auto: return "A smooth curve through the poses: no stop and no jolt at a pose without a hold. "
+                                                    "For many poses sampled from a motion (Import Poses from Clip)";
+            case pose::TransitionCurve::Spring:
+            default: return "Snaps to each pose with overshoot and wind-up";
         }
     }
 
@@ -953,6 +967,7 @@ void editor::PoseAnimationWindow::show(){
         drawMappingPopup();
         drawOpenPopup();
         drawRenamePopup();
+        drawClipPopup();
         drawTemplatePopups();
         if (windowFocused) handleLocalKeys();
     }else{
@@ -1476,7 +1491,12 @@ void editor::PoseAnimationWindow::drawStrip(){
     ImGui::PushID("PoseAddCard");
     if (ImGui::InvisibleButton("##add", ImVec2(cardWidth, cardHeight))) actionAdd();
     const bool addHovered = ImGui::IsItemHovered();
-    ImGui::SetItemTooltip("Duplicate the selected pose after it (N)");
+    ImGui::SetItemTooltip("Duplicate the selected pose after it (N)\nRight-click: poses from a clip");
+    if (ImGui::BeginPopupContextItem("##PoseAddMenu")){
+        if (ImGui::MenuItem("Add Pose from Clip...")) actionFromClip(false);
+        if (ImGui::MenuItem("Import Poses from Clip...")) actionFromClip(true);
+        ImGui::EndPopup();
+    }
     ImGui::PopID();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 addMin(x + Theme::dpi(6.0f), y + Theme::dpi(6.0f));
@@ -1701,6 +1721,136 @@ void editor::PoseAnimationWindow::drawCardMenu(){
     if (ImGui::MenuItem("Rename", shortcutText("pose.rename"), false, count == 1)) actionRename(session.primary());
     if (ImGui::MenuItem(poseui::poseCountLabel("Reset", count).append(" to Neutral").c_str())) actionResetNeutral();
     if (ImGui::MenuItem(poseui::poseCountLabel("Delete", count).c_str(), shortcutText("pose.delete"))) actionDelete();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Add Pose from Clip...")) actionFromClip(false);
+    if (ImGui::MenuItem("Import Poses from Clip...")) actionFromClip(true);
+    ImGui::EndPopup();
+}
+
+// ---- poses from a clip (#115) ----
+
+void editor::PoseAnimationWindow::actionFromClip(bool import){
+    if (!data()) return;
+    clipDialog = import ? 2 : 1;
+    clipDialogRequested = true;
+    clipError.clear();
+    if (clipText[0] != '\0') loadClipField(clipText);
+}
+
+void editor::PoseAnimationWindow::loadClipField(const std::string& text){
+    std::snprintf(clipText, sizeof(clipText), "%s", text.c_str());
+    clipLength = 0.0f;
+    clipError.clear();
+    if (text.empty()) return;
+    // the Animation Player's form (asset-relative) or a project-relative path
+    poseclip::ClipPoses clip;
+    std::string error;
+    if (!poseclip::open(poseclip::poolReferenceOfTyped(project, text), clip, &error)){
+        clipError = error;
+        return;
+    }
+    clipLength = clip.length;
+    clipTime = std::min(clipTime, clipLength);
+    clipStart = 0.0f;
+    clipEnd = clipLength;
+}
+
+void editor::PoseAnimationWindow::drawClipPopup(){
+    const char* title = clipDialog == 2 ? "Import Poses from Clip###PoseFromClip" : "Add Pose from Clip###PoseFromClip";
+    if (clipDialogRequested){
+        clipDialogRequested = false;
+        ImGui::OpenPopup(title);
+    }
+    if (!ImGui::BeginPopup(title)){
+        clipDialog = 0;
+        return;
+    }
+    ImGui::TextUnformatted(clipDialog == 2 ? "Poses sampled from a clip, timed to play it smoothly (Auto curve)"
+                                           : "The pose of a clip at one moment, added after the selected pose");
+    ImGui::SetNextItemWidth(Theme::dpi(320.0f));
+    if (ImGui::InputTextWithHint("Clip", "anim/walk.anim or models/hero.fbx#Walk", clipText, sizeof(clipText),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)){
+        loadClipField(clipText);
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            const std::vector<std::string> files = Util::getStringsFromPayload(payload);
+            if (!files.empty()) loadClipField(FileUtils::pathToGenericUtf8(project->normalizeToAssetsRelative(FileUtils::pathFromUtf8(files[0]))));
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::SetItemTooltip("A humanoid clip, or a model's clip (a humanoid model): type it and press Enter, or drop it from the Project window");
+    if (!clipError.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", clipError.c_str());
+    const bool loaded = clipLength > 0.0f;
+    ImGui::BeginDisabled(!loaded);
+    const float top = std::max(clipLength, 0.01f);
+    if (clipDialog == 1){
+        ImGui::SetNextItemWidth(Theme::dpi(320.0f));
+        ImGui::SliderFloat("Time", &clipTime, 0.0f, top, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+    }else{
+        ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+        ImGui::SliderInt("Poses", &clipPoses, 2, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip(clipExtremes ? "At most this many poses" : "Evenly spaced over the range");
+        ImGui::SameLine();
+        ImGui::Checkbox("At extremes", &clipExtremes);
+        ImGui::SetItemTooltip("Poses where the motion turns or pauses instead of evenly spaced: fewer poses to edit");
+        ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+        ImGui::SliderFloat("Start", &clipStart, 0.0f, top, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+        ImGui::SliderFloat("End", &clipEnd, 0.0f, top, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Append (keep the current poses and feel)", &clipAppend);
+    }
+    const bool apply = ImGui::Button(clipDialog == 2 ? "Import" : "Add Pose");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (apply){
+        const pose::PoseAnimationData* animation = data();
+        poseclip::ClipPoses clip;
+        std::string error;
+        if (!animation){
+            clipError = "no pose animation is open";
+        }else if (!poseclip::open(poseclip::poolReferenceOfTyped(project, clipText), clip, &error)){
+            clipError = error;
+        }else{
+            const pose::PoseRig* rig = session.rig() && session.rig()->valid() ? session.rig().get() : nullptr;
+            poseui::Edit edit;
+            edit.data = *animation;
+            edit.changed = true;
+            if (clipDialog == 1){
+                const int at = session.primary() >= 0 ? session.primary() + 1 : static_cast<int>(animation->poses.size());
+                edit.data.poses.insert(edit.data.poses.begin() + at, poseclip::poseAt(clip, clipTime, rig));
+                edit.selection = {at};
+                edit.primary = at;
+            }else{
+                poseclip::ImportOptions options;
+                options.poses = clipPoses;
+                options.extremes = clipExtremes;
+                options.start = std::min(clipStart, clipEnd);
+                options.end = std::max(clipStart, clipEnd);
+                std::vector<float> times;
+                bool loop = false;
+                const size_t first = clipAppend ? animation->poses.size() : 0;
+                if (!poseclip::importInto(edit.data, clip, options, clipAppend, rig, 200, times, loop, &error)){
+                    clipError = error;
+                    edit.changed = false;
+                }else{
+                    edit.selection = {static_cast<int>(first)};
+                    edit.primary = static_cast<int>(first);
+                }
+            }
+            if (edit.changed && commitEdit(edit, clipDialog == 2 ? "Import poses from clip" : "Add pose from clip")){
+                if (session.bound() && session.mode() == PoseEditSession::Mode::Idle) session.startPosing();
+                clipDialog = 0;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+    }
+    if (cancel){
+        clipDialog = 0;
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
 }
 
@@ -2097,8 +2247,10 @@ void editor::PoseAnimationWindow::drawPoseTab(){
         const pose::Transition& transition = key.transition;
         fieldLabel("Curve", labelWidth);
         if (ImGui::BeginCombo("##PoseCurve", curveLabel(transition.curve))){
-            for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth}){
-                if (ImGui::Selectable(curveLabel(curve), curve == transition.curve)){
+            for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth, pose::TransitionCurve::Auto}){
+                const bool picked = ImGui::Selectable(curveLabel(curve), curve == transition.curve);
+                ImGui::SetItemTooltip("%s", curveTooltip(curve));
+                if (picked){
                     pose::PoseAnimationData edited = *animation;
                     poseui::setOnSelection(edited, sel, [curve](pose::PoseKey& k){ if (k.customTransition) k.transition.curve = curve; });
                     commit(edited, "Transition curve");
@@ -2164,7 +2316,8 @@ void editor::PoseAnimationWindow::drawPoseTab(){
                           "- drag a hand or foot sphere: the limb bends (IK); feet snap to the floor\n"
                           "- drag the hips cube: grounded poses keep their feet planted\n"
                           "- click a joint dot: rings to rotate it (red L, green U, blue F, white: about the view)\n"
-                          "- Shift: hands and feet stay on the horizontal plane\n"
+                          "- feet slide on the floor's plane; Shift lifts a foot (camera plane)\n"
+                          "- Shift: a hand or the hips stays on the horizontal plane\n"
                           "- Ctrl/Cmd: rings turn in 5 degree steps\n"
                           "- E: Global Edit, Escape: cancel it\n"
                           "- click empty space or another object: stop posing");
@@ -2183,7 +2336,86 @@ void editor::PoseAnimationWindow::drawPoseTab(){
     ImGui::Checkbox("Ghost during preview", &view.ghostDuringPreview);
     ImGui::SetItemTooltip("While previewing, ghost the key pose the playhead is leaving");
 
+    drawHands();
     drawJointAngles();
+}
+
+// #117: the selected poses' hand shapes (docs/specs/pose-hand-shapes.md)
+void editor::PoseAnimationWindow::drawHands(){
+    const std::shared_ptr<const pose::PoseAnimationData> held = view();
+    const pose::PoseAnimationData* animation = held.get();
+    if (!animation) return;
+    ImGui::Spacing();
+    if (!Theme::foldoutHeader("Hands")) return;
+    const std::vector<int> sel = selection();
+    const std::shared_ptr<pose::PoseRig>& rig = session.rig();
+    const float labelWidth = Theme::dpi(110.0f);
+    for (int side = 0; side < 2; side++){
+        const pose::BodySide bodySide = side == 0 ? pose::BodySide::Left : pose::BodySide::Right;
+        ImGui::PushID(side);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(side == 0 ? "Left hand" : "Right hand");
+        if (rig && !rig->hasHandShape(bodySide)){
+            ImGui::SameLine();
+            ImGui::TextColored(Theme::Colors::SubtleText, "(no fingers mapped: Avatar...)");
+        }
+        // the preset the primary pose matches
+        const int primary = session.primary();
+        std::string current = "Custom";
+        if (primary >= 0 && primary < static_cast<int>(animation->poses.size())){
+            for (const std::string& name : pose::handPresetNames()){
+                std::array<float, pose::HAND_VALUES> values{};
+                pose::handPreset(name, values);
+                bool same = true;
+                for (int v = 0; v < pose::HAND_VALUES; v++){
+                    same = same && std::fabs(animation->poses[primary].body.hands[(size_t)(side * pose::HAND_VALUES + v)] - values[(size_t)v]) < 1e-4f;
+                }
+                if (same){
+                    current = name;
+                    current[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(current[0])));
+                    break;
+                }
+            }
+        }
+        ImGui::SameLine(labelWidth);
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        if (ImGui::BeginCombo("##HandPreset", current.c_str())){
+            for (const std::string& name : pose::handPresetNames()){
+                std::string label = name;
+                label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+                if (ImGui::Selectable(label.c_str(), label == current)){
+                    std::array<float, pose::HAND_VALUES> values{};
+                    pose::handPreset(name, values);
+                    pose::PoseAnimationData edited = *animation;
+                    poseui::setOnSelection(edited, sel, [side, values](pose::PoseKey& k){
+                        for (int v = 0; v < pose::HAND_VALUES; v++) k.body.hands[(size_t)(side * pose::HAND_VALUES + v)] = values[(size_t)v];
+                    });
+                    commit(edited, "Hand shape");
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Rest: the model's own fingers. Relaxed, Open, Fist, Point: a hand shape for the selected poses");
+        for (int v = 0; v < pose::HAND_VALUES; v++){
+            const size_t i = static_cast<size_t>(side * pose::HAND_VALUES + v);
+            const char* name = pose::handValueName(static_cast<pose::HandValue>(v));
+            std::string label = name;
+            label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+            fieldLabel(label.c_str(), labelWidth);
+            poseui::MixedValue mixed = poseui::mixedValue(*animation, sel, [i](const pose::PoseKey& k){ return k.body.hands[i]; });
+            float value = mixed.value;
+            const std::string id = std::string("##Hand") + (side == 0 ? "L" : "R") + name;
+            if (mixedSlider(id.c_str(), value, mixed.mixed, pose::ranges::HAND_MIN, pose::ranges::HAND_MAX, "%.2f")){
+                pose::PoseAnimationData edited = *animation;
+                poseui::setOnSelection(edited, sel, [i, value](pose::PoseKey& k){ k.body.hands[i] = value; });
+                commit(edited, "Hand shape", widgetMergeKey(id.c_str()));
+            }
+            finishWidgetEdit();
+            ImGui::SetItemTooltip("%s", v == static_cast<int>(pose::HandValue::Spread) ? "0: the rest pose, 1: the fingers fanned apart"
+                                                                                       : "0: the rest pose, 1: curled into the palm");
+        }
+        ImGui::PopID();
+    }
 }
 
 void editor::PoseAnimationWindow::drawJointAngles(){
@@ -2297,8 +2529,10 @@ void editor::PoseAnimationWindow::drawFeelTab(){
 
     fieldLabel("Curve", labelWidth);
     if (ImGui::BeginCombo("##FeelCurve", curveLabel(settings.transition.curve))){
-        for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth}){
-            if (ImGui::Selectable(curveLabel(curve), curve == settings.transition.curve)){
+        for (pose::TransitionCurve curve : {pose::TransitionCurve::Spring, pose::TransitionCurve::Linear, pose::TransitionCurve::Smooth, pose::TransitionCurve::Auto}){
+            const bool picked = ImGui::Selectable(curveLabel(curve), curve == settings.transition.curve);
+            ImGui::SetItemTooltip("%s", curveTooltip(curve));
+            if (picked){
                 pose::PoseAnimationData edited = *animation;
                 edited.settings.transition.curve = curve;
                 commit(edited, "Feel curve");

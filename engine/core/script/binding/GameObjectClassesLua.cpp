@@ -620,6 +620,42 @@ static GameObject& requireTransform(GameObject* self){
     return *self;
 }
 
+// The numeric getters (getPositionXYZ, Rigidbody2D:getLinearVelocityXY...): every read of a
+// Vector property makes a userdata, these push plain numbers, so per-frame code that reads
+// poses leaves no garbage (#415, #436). lua_CFunctions: LuaBridge returns a std::tuple as a table.
+// getSelf: the bad-self error of any member call, and a destroyed or deleted handle refused
+// before it is read (LuaBridge PATCHES.md 9)
+template<typename T>
+static T* luaNumericSelf(lua_State* L){
+    if (!lua_isuserdata(L, 1)){
+        luaL_error(L, "call it with ':' on its object");
+    }
+    return luabridge::detail::Userdata::getSelf<T>(L, false);
+}
+
+static int luaPushXYZ(lua_State* L, const Vector3& value){
+    lua_pushnumber(L, value.x);
+    lua_pushnumber(L, value.y);
+    lua_pushnumber(L, value.z);
+    return 3;
+}
+
+[[maybe_unused]] static int luaPushXY(lua_State* L, const Vector2& value){
+    lua_pushnumber(L, value.x);
+    lua_pushnumber(L, value.y);
+    return 2;
+}
+
+// x, y, z of the Transform; nothing (nil) without one, as the position property
+template<Vector3 (GameObject::*getter)() const>
+static int luaGameObjectXYZ(lua_State* L){
+    GameObject* self = luaNumericSelf<GameObject>(L);
+    if (!luaTransform(self)){
+        return 0;
+    }
+    return luaPushXYZ(L, (self->*getter)());
+}
+
 // GameObject:setParent / parent = : any GameObject handle, a script instance or nil (the root)
 static void luaSetParent(GameObject* self, const luabridge::LuaRef& value, bool worldPositionStays){
     if (value.isNil()){
@@ -1976,6 +2012,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // (x, y [, z = 0])
         .addFunction("setPosition", [](GameObject* self, float x, float y, std::optional<float> z) {
             requireTransform(self).setPosition(x, y, z.value_or(0.0f)); })
+        .addFunction("getPositionXYZ", &luaGameObjectXYZ<&GameObject::getPosition>)
+        .addFunction("getScaleXYZ", &luaGameObjectXYZ<&GameObject::getScale>)
+        .addFunction("getWorldPositionXYZ", &luaGameObjectXYZ<&GameObject::getWorldPosition>)
         .addFunction("getWorldPosition", [](const GameObject* self) -> std::optional<Vector3> {
             if (!luaTransform(self)) return std::nullopt;
             return self->getWorldPosition(); })
@@ -3611,8 +3650,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
+        // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
-        // Unity's Flip X and SpriteRenderer.size (world units; an axis at 0 follows width/height)
         .addProperty("flipX", &Sprite::isFlipX, &Sprite::setFlipX)
         .addProperty("size", &Sprite::getQuadSize, &Sprite::setQuadSize)
         .addProperty("textureScaleFactor", &Sprite::getTextureScaleFactor, &Sprite::setTextureScaleFactor)
@@ -5480,6 +5520,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("pushBodies", &CharacterController::isPushBodies, &CharacterController::setPushBodies)
         .addProperty("movingPlatforms", &CharacterController::isMovingPlatforms, &CharacterController::setMovingPlatforms)
         .addProperty("inheritPlatformYaw", &CharacterController::isInheritPlatformYaw, &CharacterController::setInheritPlatformYaw)
+        .addProperty("pushedByKinematics", &CharacterController::isPushedByKinematics, &CharacterController::setPushedByKinematics)
         .addProperty("detectCollisions", &CharacterController::isDetectCollisions, &CharacterController::setDetectCollisions)
         .addProperty("characterCollisions", &CharacterController::isCharacterCollisions, &CharacterController::setCharacterCollisions)
         .addProperty("enhancedEdgeRemoval", &CharacterController::isEnhancedEdgeRemoval, &CharacterController::setEnhancedEdgeRemoval)
@@ -5596,6 +5637,15 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("removeAllColliders", &Rigidbody2D::removeAllColliders)
         .addFunction("getBodyContacts", &Rigidbody2D::getBodyContacts)
         .addFunction("getColliderContacts", &Rigidbody2D::getColliderContacts)
+        // how many contacts touch the body (any of its shapes) or the collider `index` (from 0), as
+        // getBodyContacts / getColliderContacts list them, without making them
+        .addFunction("getContactCount", +[](Rigidbody2D* self, std::optional<size_t> index) -> size_t {
+            return index ? self->getColliderContactCount(*index) : self->getContactCount();
+        })
+        // getContactCount(index) > 0
+        .addFunction("isTouching", +[](Rigidbody2D* self, std::optional<size_t> index) -> bool {
+            return (index ? self->getColliderContactCount(*index) : self->getContactCount()) > 0;
+        })
         .addFunction("getNumColliders", &Rigidbody2D::getNumColliders)
         .addFunction("getColliderType", &Rigidbody2D::getColliderType)
         .addProperty("shapeDensity", (float(Rigidbody2D::*)()const)&Rigidbody2D::getColliderDensity, (void(Rigidbody2D::*)(float))&Rigidbody2D::setColliderDensity)
@@ -5655,6 +5705,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<>(&Rigidbody2D::isColliderSensorEvents),
             luabridge::overload<size_t>(&Rigidbody2D::isColliderSensorEvents))
         .addProperty("position", &Rigidbody2D::getPosition, (void(Rigidbody2D::*)(Vector2))&Rigidbody2D::setPosition)
+        .addFunction("getPositionXY", +[](lua_State* L) -> int {
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getPosition());
+        })
         .addProperty("angle", &Rigidbody2D::getAngle, (void(Rigidbody2D::*)(float))&Rigidbody2D::setAngle)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
         // colliders joining an ancestor's body
@@ -5674,6 +5727,13 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             return Rigidbody2D(self->getScene(), body);
         })
         .addProperty("linearVelocity", &Rigidbody2D::getLinearVelocity, &Rigidbody2D::setLinearVelocity)
+        .addFunction("getLinearVelocityXY", +[](lua_State* L) -> int {
+            return luaPushXY(L, luaNumericSelf<Rigidbody2D>(L)->getLinearVelocity());
+        })
+        // sets linearVelocity from numbers
+        .addFunction("setLinearVelocityXY", +[](Rigidbody2D* self, float x, float y) {
+            self->setLinearVelocity(Vector2(x, y));
+        })
         .addProperty("angularVelocity", &Rigidbody2D::getAngularVelocity, &Rigidbody2D::setAngularVelocity)
         .addProperty("worldCenterOfMass", &Rigidbody2D::getWorldCenterOfMass)
         .addFunction("getPointVelocity", &Rigidbody2D::getPointVelocity)
@@ -5768,6 +5828,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addFunction("applyForceToCenter", [] (Rigidbody2D* self, const Vector2& force, std::optional<bool> wake) {
             self->applyForceToCenter(force, wake.value_or(true));
+        })
+        // applyForce with numbers: the force, then the world point
+        .addFunction("applyForceXY", [] (Rigidbody2D* self, float forceX, float forceY, float pointX, float pointY, std::optional<bool> wake) {
+            self->applyForce(Vector2(forceX, forceY), Vector2(pointX, pointY), wake.value_or(true));
+        })
+        // applyForceToCenter with numbers
+        .addFunction("applyForceToCenterXY", [] (Rigidbody2D* self, float forceX, float forceY, std::optional<bool> wake) {
+            self->applyForceToCenter(Vector2(forceX, forceY), wake.value_or(true));
         })
         .addFunction("applyTorque", [] (Rigidbody2D* self, float torque, std::optional<bool> wake) {
             self->applyTorque(torque, wake.value_or(true));
@@ -6078,6 +6146,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("waterDrag", &Rigidbody::getWaterDrag, &Rigidbody::setWaterDrag)
         .addProperty("waterAngularDrag", &Rigidbody::getWaterAngularDrag, &Rigidbody::setWaterAngularDrag)
         .addProperty("position", &Rigidbody::getPosition, (void(Rigidbody::*)(Vector3))&Rigidbody::setPosition)
+        .addFunction("getPositionXYZ", +[](lua_State* L) -> int {
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getPosition());
+        })
         .addProperty("rotation", &Rigidbody::getRotation, (void(Rigidbody::*)(Quaternion))&Rigidbody::setRotation)
         // S96 WP-C: teleports that may slide, Unity's MovePosition / MoveRotation / Move, and
         // colliders joining an ancestor's body
@@ -6097,6 +6168,13 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             return Rigidbody(self->getScene(), body);
         })
         .addProperty("linearVelocity", &Rigidbody::getLinearVelocity, &Rigidbody::setLinearVelocity)
+        .addFunction("getLinearVelocityXYZ", +[](lua_State* L) -> int {
+            return luaPushXYZ(L, luaNumericSelf<Rigidbody>(L)->getLinearVelocity());
+        })
+        // sets linearVelocity from numbers
+        .addFunction("setLinearVelocityXYZ", +[](Rigidbody* self, float x, float y, float z) {
+            self->setLinearVelocity(Vector3(x, y, z));
+        })
         .addFunction("setLinearVelocityClamped", &Rigidbody::setLinearVelocityClamped)
         .addProperty("angularVelocity", &Rigidbody::getAngularVelocity, &Rigidbody::setAngularVelocity)
         .addFunction("setAngularVelocityClamped", &Rigidbody::setAngularVelocityClamped)
@@ -6108,6 +6186,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("applyForce", 
             luabridge::overload<const Vector3&>(&Rigidbody::applyForce),
             luabridge::overload<const Vector3&, const Vector3&>(&Rigidbody::applyForce))
+        // applyForce with numbers: at the centre of mass, or at the world point
+        .addFunction("applyForceXYZ",
+            +[](Rigidbody* self, float forceX, float forceY, float forceZ) { self->applyForce(Vector3(forceX, forceY, forceZ)); },
+            +[](Rigidbody* self, float forceX, float forceY, float forceZ, float pointX, float pointY, float pointZ) {
+                self->applyForce(Vector3(forceX, forceY, forceZ), Vector3(pointX, pointY, pointZ)); })
         .addFunction("applyTorque", &Rigidbody::applyTorque)
         .addFunction("applyImpulse", 
             luabridge::overload<const Vector3&>(&Rigidbody::applyImpulse),

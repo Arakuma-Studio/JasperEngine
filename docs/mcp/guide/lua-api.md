@@ -1342,9 +1342,9 @@ Entities are plain integers (`0` = none).
 | `fixedTimestep` (number, rw) | the fixed step (seconds) while this is the main scene, 0 = the project's (default); the scene setting `fixed_timestep`. A load into this scene applies it before its scripts' `init`; a load into a scene without one after it brings the project's back. Setting it at runtime takes effect at the next load: change the running step with `Time.fixedDeltaTime` |
 | `physics2DSubSteps` (integer, rw) | Box2D sub-steps of each fixed step, 1-16 (default 4); the scene setting `physics_2d_sub_steps` |
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
-| `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
+| `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DContactOffset`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -1352,6 +1352,8 @@ Entities are plain integers (`0` = none).
 | `getChangeTick()` | -> integer: the scene's change tick; a change made after the call is stamped with a newer one |
 | `findChangedEntities("Transform", sinceTick)` | -> table of Entity whose component changed after `sinceTick` (added, set through a wrapper setter, a component field, the editor or `markChanged`) |
 | `markChanged(e, "MeshComponent")` | -> bool: stamps the component changed after a write the engine cannot see; false when `e` has none |
+| `setPositions(entities, values)`, `setRotations(entities, values)`, `setScales(entities, values)` | -> count: the local positions / rotations (Euler degrees, as `GameObject:setRotation`) / scales of many entities in one call, `values` holding x, y, z per entity in the order of `entities` (a list of ids). One script moving thousands of objects this way costs one call, where a script per object costs a dispatch and bound calls each. Raises at the first entity without a Transform or value that is no number (the ones before it are set); no garbage |
+| `getPositions(entities, out)` | -> count: their local positions, x, y, z per entity into `out` (keep it: no garbage once it has grown) |
 | `getSignature(e)` | -> 256-character string of `0`/`1`, MSB first (bit 0 is the last character); `EntityManager:setSignature` also takes the 64-character strings of older scripts |
 | `getCanvasScaler()` | the scene's `CanvasScaler` (UI scale, `jasper://docs/ui`): rw `uiScaleMode` (`UIScaleMode.FollowGameCanvas`/`ConstantPixelSize`/`ScaleWithScreenSize`/`ConstantPhysicalSize`), `scaleFactor`, `referenceResolution` (Vector2), `screenMatchMode` (`ScreenMatchMode.MatchWidthOrHeight`/`Expand`/`Shrink`), `matchWidthOrHeight` (0 width..1 height), `physicalUnit` (`PhysicalUnit.Centimeters`/`Millimeters`/`Inches`/`Points`/`Picas`), `fallbackScreenDPI`, `useProjectDefault`; ro `canvasSize` (Vector2, UI units now), `appliedScaleFactor`. Reads give what applies; setting a field of a scene on the project default overrides from it. Applies from the next frame |
 
@@ -1468,6 +1470,7 @@ time (default: the mixer's update mode, scaled). `AudioMixerGroup`: `name`, `id`
 | `Physics2D.raycast(scene, ray [, mask [, options]])` | `Ray` (Vector3) form |
 | `Physics2D.raycastAll(...)` | same args -> table of `RayReturn` |
 | `Physics.raycast(scene, origin, direction, maxDistance [, mask [, options]])`, `Physics.raycastAll(...)` | 3D, Vector3 origin/dir; a collider around the origin is no hit unless `options.hitFromInside` |
+| `Physics2D.raycastXY(scene, ox, oy, dx, dy, distance, result [, mask [, options]])`, `Physics.raycastXYZ(scene, ox, oy, oz, dx, dy, dz, maxDistance, result [, mask [, options]])` | numbers in, -> bool hit; the hit is written into the table `result` (`hit`, `distance`, `pointX`, `pointY` [, `pointZ`], `normalX`, `normalY` [, `normalZ`], `body`, `colliderIndex`; zeros on a miss). Keep `result` and pass it again: no garbage, where `raycast` makes a `RayReturn` per call, even on a miss |
 | shape casts, overlaps, checks, `closestPoint`, `rigidbody:sweepTest`, `rigidbody2d:cast` | 2.10.3 |
 | `ignoreLayerCollision(l1, l2 [, ignore=true])`, `getIgnoreLayerCollision(l1, l2)`, `getLayerCollisionMask(l)`, `setLayerCollisionMask(l, mask)`, `resetLayerCollisionMatrix()` | on both `Physics` and `Physics2D` |
 | `ignoreCollision(a, b [, ignore=true])`, `getIgnoreCollision(a, b)` | on both: two GameObjects / bodies (3D: Rigidbody, 2D: Rigidbody 2D) of one scene never collide; runtime only. Error if one has no body of that dimension |
@@ -2251,8 +2254,9 @@ non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:
 
 | Member | Kind | Notes |
 |---|---|---|
-| `position` | rw `Vector3` | local position |
+| `position` | rw `Vector3` | local position; every read makes a new Vector3 (garbage): per-frame reads use `getPositionXYZ()` |
 | `setPosition(x, y [, z])` | method | z 0 when left out |
+| `getPositionXYZ()`, `getScaleXYZ()`, `getWorldPositionXYZ()` | method | -> x, y, z as numbers, no garbage; nothing (nil) without a Transform |
 | `getWorldPosition()` | method | Vector3, current: a move of it or a parent earlier in the frame is included (Unity's `transform.position`) |
 | `rotation` | rw `Quaternion` | |
 | `setRotation(xDeg, yDeg, zDeg)` | method | Euler, default units (degrees); 2D: `setRotation(0, 0, angle)` |
@@ -2481,9 +2485,9 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points) |
+| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
 | `setSize(w, h)` | method |
-| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot |
+| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
@@ -2499,6 +2503,7 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
 | sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
 | `playTag(name, speed)`, `stopTag()`; `tag` (name or nil), `isTagPlaying` | tags at the sheet's durations, direction and repeat (no clip events) |
@@ -2588,7 +2593,7 @@ player, its states are `"Wave"` and `"Wave 2"`.
 
 ### 4.8.1 PoseAnimator (EntityHandle)
 
-Plays a pose animation (`.poseanim`, path relative to the assets folder) live on a humanoid
+Plays a pose animation (`.poseanim`, project-relative path: `"assets/anim/walk.poseanim"`) live on a humanoid
 Model; it lives on the Model's GameObject. `PoseAnimator(scene, entity)` adds the component when
 missing, `model:getPoseAnimator()` does the same. It runs in play mode and in games, not in the
 editor's edit mode. Models load asynchronously: until `isLoaded()` the animator waits (calls made
@@ -3021,6 +3026,26 @@ assert(outline.widthUnits == OutlineWidthUnits.PIXELS)
 outline.enabled = false
 ```
 
+### 4.9.5 DecalProjector
+
+A mesh decal from the surfaces in its box (`jasper://docs/materials`, Decal Projector).
+
+- `DecalProjector(scene, entity)`: the GameObject's Decal Projector, added when it has none, with
+  the Mesh it draws (the built-in Lit, alpha blended) when it has no Mesh. rw `enabled`, `size`
+  (`Vector3`: width, height, projection depth; each above 0), `maxAngle` (0-90 degrees),
+  `surfaceOffset`, `depthBias` (0 or more; a bad value logs an error and changes nothing);
+  read-only `triangles` (as last built); `setTexture(path)` (the Mesh's main texture);
+  `rebuild()` (after moving a surface in the box).
+
+```lua run
+local holder = GameObject(scene)
+local decal = DecalProjector(scene, holder.entity)
+decal.size = Vector3(1, 0.5, 0.2)
+decal.maxAngle = 60
+decal:rebuild()
+assert(decal.enabled)
+```
+
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
 
 Camera shake (MilkShake's Shaker) and a small follow component. On a camera the shake is a view
@@ -3270,6 +3295,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector2` | points (pixels); setting teleports and wakes the body |
+| `getPositionXY()`, `getLinearVelocityXY()`, `setLinearVelocityXY(x, y)` | methods | numbers: no Vector2 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `angle` | rw number | default units (degrees) |
 | `setPosition(v2 [, interpolate])`, `setAngle(a [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
@@ -3283,7 +3309,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `type` | rw | `BodyType.STATIC`, `BodyType.KINEMATIC`, `BodyType.DYNAMIC` |
 | `fixedRotation`, `bullet`, `awake`, `enableSleep`, `enabled` | rw bool | `bullet` = `collisionDetection` CONTINUOUS, `enableSleep` false = NEVER_SLEEP |
 | `allowFastRotation` | rw bool | not capped by `scene.physics2DMaxRotation` (wheels) |
-| `collisionDetection` | rw | `CollisionDetectionMode2D.DISCRETE` / `CONTINUOUS` (never tunnels) |
+| `collisionDetection` | rw | `CollisionDetectionMode2D.DISCRETE` / `CONTINUOUS` (swept against every body; DISCRETE only against static ones) |
 | `sleepingMode` | rw | `RigidbodySleepMode2D.NEVER_SLEEP` / `START_AWAKE` / `START_ASLEEP` |
 | `mass` | rw number | kg; setting it turns `useAutoMass` off (also `getMass()`) |
 | `useAutoMass` | rw bool | true: mass from the colliders (area x density) |
@@ -3294,6 +3320,7 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `getRotationalInertia()`, `applyMassFromColliders()` | methods | |
 | `applyForce(forceV2, pointV2 [, wake])` | method | point in world points; `wake` (all six) defaults to true: a sleeping body wakes, as Unity's `AddForce` (false: Box2D skips a sleeping body) |
 | `applyForceToCenter(forceV2 [, wake])` | method | |
+| `applyForceXY(fx, fy, px, py [, wake])`, `applyForceToCenterXY(fx, fy [, wake])` | methods | the same with numbers |
 | `applyTorque(t [, wake])` | method | |
 | `applyLinearImpulse(impulseV2, pointV2 [, wake])` | method | |
 | `applyLinearImpulseToCenter(impulseV2 [, wake])` | method | |
@@ -3311,7 +3338,8 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `load()` | method | rebuilds the whole body (collider edits do not need it) |
 | `shapeDensity`, `shapeFriction`, `shapeRestitution`, `shapeSensor`, `shapeContactEvents`, `shapeSensorEvents`, `shapeEnableHitEvents`, `shapePreSolveEvents` | rw | first collider; per collider: `setColliderX(index, v)` / `getColliderX(index)` (`Density`, `Friction`, `Restitution`), `setColliderSensor(i, b)`, `isColliderSensor(i)` ... Friction / restitution of a collider with a material read the material's; setting them gives the collider its own copy of it (Unity `collider.material`) |
 | `categoryBitsFilter`, `maskBitsFilter`, `groupIndexFilter` | rw | also `setBitsFilter(category, mask)` |
-| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` |
+| `getBodyContacts()`, `getColliderContacts(i)` | methods | tables of `Contact2D` (a new table each call) |
+| `getContactCount([i])`, `isTouching([i])` | methods | the count of those touching contacts, of the body or of collider `i` (from 0), and count > 0, without making them: a per-step ground check (a wheel on the ground); sensors have none |
 | `getAttachedObject()` | method | GameObject |
 
 `Contact2D`: `getBodyA()`, `getBodyB()` (Rigidbody2D), `getBodyEntityA()`,
@@ -3404,6 +3432,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | Member | Kind | Notes |
 |---|---|---|
 | `position` | rw `Vector3` | teleport |
+| `getPositionXYZ()`, `getLinearVelocityXYZ()`, `setLinearVelocityXYZ(x, y, z)` | methods | numbers: no Vector3 per read (a `position` or `linearVelocity` read makes one, garbage) |
 | `rotation` | rw `Quaternion` | |
 | `setPosition(p [, interpolate])`, `setRotation(q [, interpolate])` | methods | teleports; `interpolate` true draws it sliding from the pose before the last step (default false: a jump, as the properties) |
 | `movePosition(p)`, `moveRotation(q)`, `movePositionAndRotation(p, q)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes and carries, stops there; from `onUpdate` over the frame's steps), dynamic / static: placed before the step, velocity kept; the last call before a step wins |
@@ -3422,6 +3451,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `friction`, `restitution`, `gravityFactor`, `sensor`, `allowSleeping`, `enabled`, `shapeDensity`, `collisionGroupID`, `categoryBitsFilter`, `maskBitsFilter`, `collideKinematicVsNonDynamic` | rw | `friction` / `restitution`: the surface of colliders without a material |
 | `buoyancy`, `waterDrag`, `waterAngularDrag` | rw numbers | floating in a `library:water` (2.10.1): Jolt's buoyancy at the centre of mass each fixed step of a dynamic body, 1 neutral, more floats, less sinks, 0 (default) ignores water; drags default 0.5 and 0.01 |
 | `applyForce(f)`, `applyForce(f, point)` | method | f in Vector3; single-arg = at center (no `applyForceToCenter` in 3D) |
+| `applyForceXYZ(fx, fy, fz [, px, py, pz])` | method | the same with numbers |
 | `applyImpulse(i)`, `applyImpulse(i, point)`, `applyTorque(t)`, `applyAngularImpulse(a)` | methods | |
 | `activate()`, `deactivate()` | methods | |
 | `createBoxCollider(w, h, d)`, `createSphereCollider(r)`, `createCapsuleCollider(halfH, r)`, `createCylinderCollider(halfH, r)`, `createTaperedCapsuleCollider(...)`, `createConvexHullCollider(...)`, `createMeshCollider(...)`, `createHeightFieldCollider(...)` | methods | each also with `(Vector3 pos, Quaternion rot, ...)` prefix overload; any number of colliders, vertices and indices |
@@ -3519,7 +3549,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `trySetSize(height, radius, centerV3)` | method | false (old size kept) when it does not fit there |
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
-| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3993,7 +4023,11 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
 - `classList:add(...)`, `remove(...)`, `toggle(name[, force])`, `contains(name)`;
   `style.fontSize` / `style["font-size"]` (computed value; assign the inline style, `""`/nil
   removes; standard CSS values in an `.html` document), `style.cssText`;
-  `dataset.userName` (`data-user-name`).
+  `dataset.userName` (`data-user-name`). `el.style`, `el.classList` and `el.dataset` give the
+  same object at every read of an element, so `el.style.opacity = v` each frame makes no
+  garbage. `el:setStyleProperty(name, value)` (-> false when refused) and
+  `el:removeStyleProperty(name)` take RCSS property names and values as they are: no camelCase
+  and none of the CSS rewrites `style` applies.
 - A document's own `<script type="text/lua">` (inline or `src`) runs while playing after every
   load and reload of the document, with `document` (its `UIDocument`) and `anime` bound and its
   own environment (set globals through `_G`).

@@ -313,7 +313,9 @@ bool editor::PoseViewport::isDragging() const{
 
 bool editor::PoseViewport::covers(Entity entity) const{
     PoseEditSession* session = posedSession();
-    if (!session || session->mode() != PoseEditSession::Mode::Posing) return false;
+    // the preview drives the bones too: a Move gizmo there would be drawn through the character
+    // and its drags overwritten (#118)
+    if (!session || session->mode() == PoseEditSession::Mode::Idle) return false;
     const Entity model = session->model();
     for (int guard = 0; entity != NULL_ENTITY && guard < 4096; guard++){
         if (entity == model) return true;
@@ -1132,7 +1134,8 @@ void editor::PoseViewport::mouseDrag(const Ray& ray, bool shift, bool ctrl){
     }else{
         const Vector3 up = (modelRotation() * rig.characterUp()).normalized();
         Vector3 target;
-        if (!poseview::dragPoint(origin, direction, drag.startWorld, drag.offset, viewDirection, shift, up, target)) return;
+        if (!poseview::dragPoint(origin, direction, drag.startWorld, drag.offset, viewDirection, poseview::horizontalDrag(drag.kind, shift),
+                                 up, target)) return;
         const Vector3 targetModel = [&]{
             const Vector4 p = modelMatrix().inverse() * Vector4(target.x, target.y, target.z, 1.0f);
             return Vector3(p.x, p.y, p.z);

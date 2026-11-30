@@ -244,7 +244,10 @@ namespace jasperengine{
         TITLE_GLINT,
         // S100's Cavity (cavity.frag): one fullscreen multiply inside the colour pass, after the
         // opaque queue; 'Scr' Screen, 'Wld' World
-        CAVITY
+        CAVITY,
+        // the background colour's vignette and dither under the in-shader post-processing colour
+        // (background.frag, issue #78): one fullscreen triangle at the far plane
+        BACKGROUND
     };
 
     enum class AttributeType{

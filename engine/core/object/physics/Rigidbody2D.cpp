@@ -502,6 +502,52 @@ std::vector<Contact2D> Rigidbody2D::getColliderContacts(size_t index){
     return contacts;
 }
 
+// the touching contacts b2*_GetContactData lists, into a buffer kept between calls
+static std::vector<b2ContactData>& contactBuffer(int capacity){
+    thread_local std::vector<b2ContactData> buffer;
+    if (buffer.size() < (size_t)capacity){
+        buffer.resize((size_t)capacity);
+    }
+    return buffer;
+}
+
+static size_t shapeContactCount(b2ShapeId shape){
+    const int capacity = b2Shape_GetContactCapacity(shape);
+    if (capacity <= 0) return 0;
+    return (size_t)std::max(0, b2Shape_GetContactData(shape, contactBuffer(capacity).data(), capacity));
+}
+
+size_t Rigidbody2D::getContactCount(){
+    Rigidbody2DComponent& body = getComponent<Rigidbody2DComponent>();
+
+    checkBody(body);
+
+    const int capacity = b2Body_GetContactCapacity(body.body);
+    if (capacity <= 0) return 0;
+    return (size_t)std::max(0, b2Body_GetContactData(body.body, contactBuffer(capacity).data(), capacity));
+}
+
+size_t Rigidbody2D::getColliderContactCount(size_t index){
+    const Collider2D& collider = colliderAt(index);
+
+    size_t count = 0;
+    for (const b2ShapeId& shape : collider.shapes){
+        if (b2Shape_IsValid(shape)) count += shapeContactCount(shape);
+    }
+    if (b2Chain_IsValid(collider.chain)){
+        thread_local std::vector<b2ShapeId> segments;
+        const int segmentCount = b2Chain_GetSegmentCount(collider.chain);
+        if (segmentCount > 0){
+            if (segments.size() < (size_t)segmentCount) segments.resize((size_t)segmentCount);
+            const int returned = b2Chain_GetSegments(collider.chain, segments.data(), segmentCount);
+            for (int i = 0; i < returned; i++){
+                count += shapeContactCount(segments[(size_t)i]);
+            }
+        }
+    }
+    return count;
+}
+
 size_t Rigidbody2D::getNumColliders() const{
     Rigidbody2DComponent& body = getComponent<Rigidbody2DComponent>();
 

@@ -7,6 +7,7 @@
 // 60 Hz as the engine's fixed phase does (scripts' moves first, then the step).
 
 #include "Engine.h"
+#include "box2d/box2d.h"
 #include "Input.h"
 #include "LogCapture.h"
 #include "Scene.h"
@@ -255,6 +256,59 @@ TEST_F(CharacterController2DTest, MovingPlatform){
     EXPECT_TRUE(component(rider).isGrounded);
     EXPECT_EQ(component(rider).groundEntity, platform);
     EXPECT_NEAR(component(rider).groundVelocity.x, 1.0f * CharacterController2DM, 0.01f * CharacterController2DM);
+}
+
+// #439: the carry is the platform's real displacement over the step, so a rider keeps its place on
+// a platform that starts, stops and reverses (a script's simpleMove every step, as a game does)
+TEST_F(CharacterController2DTest, PlatformCarryKeepsTheRiderInPlace){
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(8.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector2(2.5f * CharacterController2DM, 1.1f * CharacterController2DM));
+    CharacterController2D cc(scene.get(), rider);
+    auto idle = [&](){ cc.simpleMove(Vector2(0.0f, 0.0f)); };
+    steps(30, idle);
+    ASSERT_TRUE(component(rider).isGrounded);
+    Rigidbody2D body(scene.get(), platform);
+
+    // where the rider is in the platform's frame (points)
+    auto local = [&](){
+        const b2Transform xf = b2Body_GetTransform(body.getComponent<Rigidbody2DComponent>().body);
+        const Vector2 p = position(rider);
+        const b2Vec2 l = b2InvTransformPoint(xf, {p.x / CharacterController2DM, p.y / CharacterController2DM});
+        return Vector2(l.x * CharacterController2DM, l.y * CharacterController2DM);
+    };
+    const Vector2 start = local();
+
+    // 1 m/s, waits of 0.5 s, back the other way
+    const float speeds[] = {1.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f};
+    for (float speed : speeds){
+        body.setLinearVelocity(Vector2(speed * CharacterController2DM, 0.0f));
+        steps(30, idle);
+    }
+    EXPECT_TRUE(component(rider).isGrounded);
+    EXPECT_NEAR(local().x, start.x, 0.002f * CharacterController2DM) << "drift on a platform that starts and stops";
+    EXPECT_NEAR(local().y, start.y, 0.002f * CharacterController2DM);
+}
+
+// #439: a dynamic platform speeding up (here under a sideways gravity) moves less in a step than its
+// velocity at the end of the step times the step: the rider follows the real displacement
+TEST_F(CharacterController2DTest, PlatformCarryFollowsAnAcceleratingPlatform){
+    physics->setGravity2D(0.0f, 0.0f);
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(8.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::DYNAMIC);
+    const Entity rider = controller(Vector2(0.0f, 1.1f * CharacterController2DM));
+    steps(10);
+    ASSERT_TRUE(component(rider).isGrounded);
+    const b2BodyId body = scene->getComponent<Rigidbody2DComponent>(platform).body;
+    auto localX = [&](){
+        const Vector2 p = position(rider);
+        return b2InvTransformPoint(b2Body_GetTransform(body), {p.x / CharacterController2DM, p.y / CharacterController2DM}).x;
+    };
+    const float start = localX();
+    // 5 m/s2 sideways on the platform only: the rider has no body and makes no moves of its own
+    physics->setGravity2D(5.0f, 0.0f);
+    steps(60);
+    EXPECT_GT(b2Body_GetLinearVelocity(body).x, 4.0f) << "the platform sped up";
+    EXPECT_TRUE(component(rider).isGrounded);
+    EXPECT_NEAR(localX(), start, 0.002f) << "drift (m) on an accelerating platform";
 }
 
 TEST_F(CharacterController2DTest, PlatformDropsAway){

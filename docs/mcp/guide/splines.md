@@ -68,8 +68,9 @@ Other fields: `set_properties` on the components (`knots[3].position`, `items[0]
   (no scene-depth pass). Water Volumes on the same GameObject and `Water.sample` follow the
   river's surface.
 - 2D (`dimension: "2d"`, a 2D scene's default): `flat` is an edge in XY, `fill` a filled
-  concave shape, `collision: chain_2d` Box2D chains colliding from both sides (on generated static
-  bodies); Spline Animate turns about Z.
+  concave shape, `collision: chain_2d` Box2D chains (on generated static bodies) colliding from both
+  sides, or from one with `chainSide` left|right (looking along the spline: left is above a line
+  drawn left to right); Spline Animate turns about Z.
 
 ## Lua
 

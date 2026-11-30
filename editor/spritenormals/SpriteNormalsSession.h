@@ -186,6 +186,11 @@ namespace jasperengine::editor::spritenormals {
     // recipe "paint":{"painted":N}. `problem` (optional): the kind (paint_too_large, write_failed).
     bool encodeOutputs(const Prepared& prepared, const Result& result, std::vector<OutputFile>& files, std::string& error,
                        Problem* problem = nullptr);
+    // #93: the .meta files (role "meta") that make the normal maps among `files` import as normal
+    // maps (type normal, srgb false) rather than as colour: written with them (writeOutputsUndoable
+    // adds them to its step, the CLI to its write). A meta there keeps its GUID and sections; one
+    // whose import type was set by hand, or that does not parse, gets none. Empty outside a project.
+    std::vector<OutputFile> normalMapMetas(const std::filesystem::path& projectDir, const std::vector<OutputFile>& files);
     // Every file inside `project`'s assets directory, also once symbolic links are resolved
     // (outputs are checked by checkSpec; this checks them again where they are written: a link
     // made since). False with the problem (output_invalid, field output.<role>) otherwise.
@@ -200,7 +205,7 @@ namespace jasperengine::editor::spritenormals {
     // WriteFilesCmd::writeBeneath). `problem` (optional): the refusal,
     // or write_failed. Main thread.
     // The step is named "Generate Normal Map <file name of the first normal output>" ("Generate
-    // Normal Maps (N)" for N normal outputs).
+    // Normal Maps (N)" for N normal outputs). The normal maps' metas (normalMapMetas) are in it.
     bool writeOutputsUndoable(Project* project, const std::vector<OutputFile>& files, std::string& error, Problem* problem = nullptr);
     // All or nothing without history (the CLI, the watcher): a WriteFilesCmd executed alone (a
     // failure puts back what was written before it; `failedPath` and `error` say which file and

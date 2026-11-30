@@ -91,6 +91,8 @@ namespace jasperengine{
         float getStationSpacing() const;
         void setCollision(SplineCollision value);
         SplineCollision getCollision() const;
+        void setChainSide(SplineChainSide value);
+        SplineChainSide getChainSide() const;
 
         // what the last build made (SplineSystem::getExtrudeStats)
         unsigned int getVertexCount() const;

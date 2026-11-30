@@ -169,6 +169,7 @@ namespace {
             info.error = info.model + ": " + error;
             return;
         }
+        rig->setFingers(info.extra);
         info.rig = rig;
     }
 

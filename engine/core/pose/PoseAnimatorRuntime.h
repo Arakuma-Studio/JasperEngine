@@ -12,6 +12,7 @@
 #include "Export.h"
 #include "ecs/Entity.h"
 #include "math/Matrix4.h"
+#include "pose/HumanExtraBones.h"
 #include "pose/PoseTypes.h"
 
 #include <array>
@@ -162,6 +163,14 @@ namespace jasperengine::pose {
         // bones to give their base pose back when the animator stops driving them)
         std::array<PoseBlendBone, HUMAN_BONE_COUNT> blend;
         std::array<Entity, HUMAN_BONE_COUNT> blendEntities{};
+        // hand shapes (#117): the finger joints (HumanExtraBone order) the rig shapes, written
+        // only by an animation with a hand shape (handsUsed), so a clip under one without keeps
+        // driving the fingers; their blend as the slots'
+        std::array<Entity, HUMAN_FINGER_BONE_COUNT> fingerEntities{};
+        std::array<Quaternion, HUMAN_FINGER_BONE_COUNT> fingerBridgeInverse;
+        std::array<PoseBlendBone, HUMAN_FINGER_BONE_COUNT> fingerBlend;
+        std::array<Entity, HUMAN_FINGER_BONE_COUNT> fingerBlendEntities{};
+        bool handsUsed = false;           // some pose of `data` has a hand shape (set by build)
 
         // Realises the keys on `rig` (joint limits first when humanize.jointLimits, grounded with
         // the rig's skin) and computes the frames at the animation's frame rate. Uses `data`;

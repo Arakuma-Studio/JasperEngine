@@ -93,6 +93,11 @@ namespace jasperengine{
 
         std::vector<Contact2D> getBodyContacts();
         std::vector<Contact2D> getColliderContacts(size_t index);
+        // how many contacts touch the body (any of its shapes) or one collider, as
+        // getBodyContacts / getColliderContacts would list them, without building them: a per
+        // step "is the wheel on the ground" (#435). Sensors have none.
+        size_t getContactCount();
+        size_t getColliderContactCount(size_t index);
 
         size_t getNumColliders() const;
         Collider2DType getColliderType(size_t index) const;

@@ -85,6 +85,13 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
+        .beginNamespace("SplineChainSide")
+        .addVariable("Both", SplineChainSide::Both)
+        .addVariable("Left", SplineChainSide::Left)
+        .addVariable("Right", SplineChainSide::Right)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
         .beginNamespace("SplineInstantiateMode")
         .addVariable("Spacing", SplineInstantiateMode::Spacing)
         .addVariable("Tile", SplineInstantiateMode::Tile)
@@ -229,6 +236,7 @@ void LuaBinding::registerSplineClasses(lua_State *L){
         .addProperty("slopeBlend", &SplineExtrude::getSlopeBlend, &SplineExtrude::setSlopeBlend)
         .addProperty("stationSpacing", &SplineExtrude::getStationSpacing, &SplineExtrude::setStationSpacing)
         .addProperty("collision", &SplineExtrude::getCollision, &SplineExtrude::setCollision)
+        .addProperty("chainSide", &SplineExtrude::getChainSide, &SplineExtrude::setChainSide)
         .addProperty("vertexCount", &SplineExtrude::getVertexCount)
         .addProperty("chunkCount", &SplineExtrude::getChunkCount)
         .addProperty("pending", &SplineExtrude::isPending)

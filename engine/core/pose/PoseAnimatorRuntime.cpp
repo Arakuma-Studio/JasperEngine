@@ -137,6 +137,7 @@ void sampleFrames(const std::vector<HumanPose>& frames, float length, bool loop,
         out.rotations[b] = slerpShortest(p0.rotations[b], p1.rotations[b], a);
     }
     out.hipsPosition = p0.hipsPosition + (p1.hipsPosition - p0.hipsPosition) * a;
+    for (size_t v = 0; v < out.hands.size(); v++) out.hands[v] = p0.hands[v] + (p1.hands[v] - p0.hands[v]) * a;
 }
 
 Quaternion PoseBlendBone::blendRotation(const Quaternion& current, const Quaternion& pose, float weight){
@@ -254,6 +255,8 @@ bool PoseAnimatorRuntime::build(std::shared_ptr<const PoseRig> rigToUse, std::st
     rig = rigToUse;
     built = made;
     length = made->length;
+    handsUsed = false;
+    for (const PoseKey& key : data.poses) handsUsed = handsUsed || hasHandShape(key.body.hands);
     hasDisplayed = false;
     transitionActive = false;
     return true;
@@ -389,6 +392,14 @@ void PoseAnimatorRuntime::transitionPose(float time, HumanPose& out) const{
         if (b == boneIndex(HumanBone::Hips)){
             out.hipsPosition = transitionFrom.hipsPosition + (to.hipsPosition - transitionFrom.hipsPosition) * e;
             hipsEase = e;
+        }
+        // a hand's shape with its hand's ease (spec pose-hand-shapes R3)
+        const int side = b == boneIndex(HumanBone::LeftHand) ? 0 : (b == boneIndex(HumanBone::RightHand) ? 1 : -1);
+        if (side >= 0){
+            for (int v = 0; v < HAND_VALUES; v++){
+                const size_t i = static_cast<size_t>(side * HAND_VALUES + v);
+                out.hands[i] = transitionFrom.hands[i] + (to.hands[i] - transitionFrom.hands[i]) * e;
+            }
         }
     }
     // as the frames: the joint limits, then the ground correction (a grounded start and key stay

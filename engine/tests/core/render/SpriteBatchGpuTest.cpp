@@ -848,7 +848,11 @@ TEST_F(SpriteBatchGpu, MatchesUnbatchedPostColor){
     for (int i = 0; i < 40; i++)
         sprite("sprite-batch-post", coin, (float)(i % 8) * 30.0f + 8.0f, (float)(i / 8) * 48.0f + 8.0f, 24, 24);
     ASSERT_TRUE(render());
-    expectSameImage(0, 1);
+    // one batch of the 40 sprites, and the background's vignette (#78: a draw of its own before the
+    // batch pass, in a camera without depth test, while the shaders' own post colour has a vignette
+    // or dither and no sky covers the background)
+    expectSameImage(0, 2);
+    EXPECT_EQ(onStats.batches, 1u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

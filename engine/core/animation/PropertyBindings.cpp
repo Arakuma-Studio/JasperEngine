@@ -21,6 +21,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -441,26 +442,7 @@ namespace {
             out[0] = (float)sprite->frame;
             return true;
         }
-        out[0] = -1.0f;
-        const Rect shown = sprite->needUpdateFrameRect ? sprite->pendingFrameRect : MeshSystem::spriteSourceRect(*sprite, *mesh);
-        const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
-        float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
-        MeshSystem::spriteSourceSize(*sprite, *mesh, textureW, textureH);
-        for (unsigned int id = 0; id < sprite->numFramesRect; id++){
-            Rect rect = sprite->framesRect[id].rect;
-            if (!shown.isNormalized() || rect.isNormalized()){
-                // compare like with like
-            }else if (textureW > 0 && textureH > 0){
-                rect = Rect(rect.getX() / textureW, rect.getY() / textureH, rect.getWidth() / textureW, rect.getHeight() / textureH);
-            }
-            const float eps = 1e-4f;
-            if (std::fabs(rect.getX() - shown.getX()) < eps && std::fabs(rect.getY() - shown.getY()) < eps &&
-                std::fabs(std::fabs(rect.getWidth()) - std::fabs(shown.getWidth())) < eps &&
-                std::fabs(std::fabs(rect.getHeight()) - std::fabs(shown.getHeight())) < eps){
-                out[0] = (float)id;
-                break;
-            }
-        }
+        out[0] = (float)MeshSystem::shownInlineFrame(*sprite, *mesh);
         return true;
     }
     // an index outside the frames is skipped (the binding warns once)
@@ -761,6 +743,8 @@ namespace {
         rows.push_back(enabledRow<OutlineComponent>("outline"));
         rows.push_back(fieldRow<OutlineComponent, Vector4, &OutlineComponent::color>("outline", "color", "Outline Color", "OutlineColor", C4, SRGB));
         rows.push_back(fieldRow<OutlineComponent, float, &OutlineComponent::width>("outline", "width", "Outline Width", "OutlineWidth", F));
+        // the Decal Projector (docs/specs/decal-projector.md): its switch, as every component with one
+        rows.push_back(enabledRow<DecalProjectorComponent>("decalprojector"));
         // the Sprite Skin (S94 F49): its Inspector checkbox, as every component's with one
         rows.push_back(enabledRow<SpriteSkinComponent>("spriteskin"));
         rows.push_back(enabledRow<SpriteBatchComponent>("spritebatch"));
