@@ -27,6 +27,8 @@ namespace jasperengine {
 
 namespace jasperengine::editor {
 
+    class Project;
+
     enum class LightBakeFindingSeverity : uint8_t { Info, Warning, Error };   // (not ERROR: wingdi.h defines it)
     const char* lightBakeFindingSeverityName(LightBakeFindingSeverity severity);   // "info", "warning", "error"
 
@@ -68,6 +70,7 @@ namespace jasperengine::editor {
 
     struct LightBakeFindingsInput {
         const Scene* scene = nullptr;
+        const Project* project = nullptr;               // the fixes' model paths (project-relative)
         bool playing = false;                           // light_demoted only shows in Play
         const BakedLightingData* data = nullptr;        // the scene's bake, null: none
         const LightBakeStaleness* staleness = nullptr;  // for `data` (computeLightBakeStaleness)

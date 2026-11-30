@@ -46,9 +46,9 @@ namespace fs = std::filesystem;
 namespace {
 
     // A quad: corner + a * edgeU + b * edgeV, facing cross(edgeU, edgeV); with lightmapUv its
-    // second UV set is the unit square, with outOfRange it spills past it
+    // second UV set is the unit square, with overlapping its two triangles share one half of it
     Entity addQuadMesh(Scene& scene, const char* name, const Vector3& position, const Vector3& corner, const Vector3& edgeU,
-                       const Vector3& edgeV, bool lightmapUv, bool receives, bool outOfRange = false){
+                       const Vector3& edgeV, bool lightmapUv, bool receives, bool overlapping = false){
         const Entity entity = scene.createEntity();
         scene.setEntityName(entity, name);
         Transform transform;
@@ -71,7 +71,7 @@ namespace {
             mesh.buffer.addVector3(mesh.buffer.getAttribute(AttributeType::POSITION), corners[i]);
             mesh.buffer.addVector2(mesh.buffer.getAttribute(AttributeType::TEXCOORD1), uvs[i]);
             mesh.buffer.addVector3(mesh.buffer.getAttribute(AttributeType::NORMAL), normal);
-            if (lightmapUv) mesh.buffer.addVector2(mesh.buffer.getAttribute(AttributeType::TEXCOORD2), outOfRange ? uvs[i] * 1.5f : uvs[i]);
+            if (lightmapUv) mesh.buffer.addVector2(mesh.buffer.getAttribute(AttributeType::TEXCOORD2), overlapping && i == 3 ? uvs[1] : uvs[i]);
             box.merge(corners[i]);
         }
         static const uint16_t indices[] = {0, 2, 1, 0, 3, 2};
@@ -584,7 +584,8 @@ TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
             addQuadMesh(c.scene, "Plain", Vector3(), Vector3(-1, 0, 1), Vector3(2, 0, 0), Vector3(0, 0, -2), false, true);
         }},
         {"mesh_uv_overlap", Severity::Warning, [](Case& c){
-            addQuadMesh(c.scene, "Spilled", Vector3(), Vector3(-1, 0, 1), Vector3(2, 0, 0), Vector3(0, 0, -2), true, true, true);
+            // found before any bake (LightmapUvCheck)
+            addQuadMesh(c.scene, "Folded", Vector3(), Vector3(-1, 0, 1), Vector3(2, 0, 0), Vector3(0, 0, -2), true, true, true);
         }},
         {"contributor_can_move", Severity::Warning, [](Case& c){
             const Entity floor = addFloor(c.scene, 4.0f, 4.0f);
@@ -656,6 +657,8 @@ TEST(LightBakeFindingsTest, EachCodeFiresAndCarriesAFix){
         EXPECT_FALSE(found->fix.control.empty());
         EXPECT_FALSE(found->fix.tool.empty());
         EXPECT_TRUE(found->fix.arguments.is_object());
+        if (wanted == "mesh_uv_overlap") EXPECT_EQ(found->details.value("problem", ""), "overlap");
+        if (wanted == "mesh_missing_lightmap_uv") EXPECT_EQ(found->details.value("problem", ""), "missing");
     }
 }
 

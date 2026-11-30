@@ -5,6 +5,7 @@
 
 #include "lighting/LightBakeCollector.h"
 
+#include "Project.h"
 #include "Scene.h"
 #include "component/AnimationComponent.h"
 #include "component/AnimationPlayerComponent.h"
@@ -109,8 +110,14 @@ namespace jasperengine::editor {
 
         // the fix of a receiver whose lightmap UV set cannot be used: a model makes one; another
         // mesh stops receiving and takes the moving-object path (R67)
-        LightBakeFix lbfUvFix(const Scene& scene, Entity entity){
-            const std::string model = lbfModelOf(scene, entity);
+        LightBakeFix lbfUvFix(const Scene& scene, Entity entity, const Project* project){
+            std::string model;
+            if (project){
+                const std::string asset = LightBakeCollector::modelOf(scene, entity, *project);
+                if (!asset.empty()) model = project->normalizeToProjectRelative(project->getAssetsPath() / asset).generic_string();
+            }else{
+                model = lbfModelOf(scene, entity);
+            }
             if (!model.empty()){
                 return LightBakeFix{"Model import settings > Generate Lightmap UVs", "set_model_import_settings",
                                     Json{{"paths", Json::array({model})}, {"settings", Json{{"generate_lightmap_uvs", true}}}}};
@@ -275,13 +282,13 @@ namespace jasperengine::editor {
             if (state == LightmapUvState::MISSING){
                 add("mesh_missing_lightmap_uv", LightBakeFindingSeverity::Warning, entity,
                     lbfName(scene, entity) + " has no lightmap UV set (a second UV set): it occludes but is lit as a moving object",
-                    std::move(details), lbfUvFix(scene, entity));
+                    std::move(details), lbfUvFix(scene, entity, input.project));
             }else{
                 add("mesh_uv_overlap", LightBakeFindingSeverity::Warning, entity,
                     lbfName(scene, entity) + "'s lightmap UV set " +
                         (state == LightmapUvState::OUT_OF_RANGE ? "leaves the unit square" : "overlaps itself") +
                         ": it occludes but is lit as a moving object",
-                    std::move(details), lbfUvFix(scene, entity));
+                    std::move(details), lbfUvFix(scene, entity, input.project));
             }
         }
 
@@ -388,7 +395,8 @@ namespace jasperengine::editor {
                 double nearest = -1.0;
                 Entity nearestLight = NULL_ENTITY;
                 for (const BakedReceiverLight& reach : receiver.lights){
-                    if (reach.light >= data->lights.size()) continue;
+                    // a light that reaches it only by bounce casts no shadow edge on it
+                    if (reach.light >= data->lights.size() || reach.meanCoverage == 0) continue;
                     const BakedLight& light = data->lights[reach.light];
                     const double distance = lbfDistanceToBox(light.position, bounds);
                     if (nearest < 0.0 || distance < nearest){

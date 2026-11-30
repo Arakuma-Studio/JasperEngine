@@ -225,6 +225,7 @@ namespace jasperengine::editor {
         }
         LightBakeFindingsInput input;
         input.scene = sceneProject.scene;
+        input.project = project;
         input.playing = sceneProject.playState != ScenePlayState::STOPPED;
         input.data = state.data.get();
         input.staleness = stale;
@@ -385,6 +386,7 @@ namespace jasperengine::editor {
         LightBakeCollector::Options collectOptions;
         collectOptions.quality = options.quality;
         collectOptions.bakedAt = (int64_t)std::time(nullptr);
+        collectOptions.project = project;
         std::shared_ptr<LightBakeInput> input = LightBakeCollector::collect(scene, collectOptions);
         if (dirty){
             input->previous = state->data;

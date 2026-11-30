@@ -3,17 +3,24 @@
 
 #include "lighting/LightBakeCollector.h"
 
+#include "Project.h"
 #include "Scene.h"
 #include "buffer/Buffer.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/Transform.h"
 #include "io/Data.h"
+#include "lighting/LightModeRules.h"
+#include "lighting/LightmapUvCheck.h"
+#include "model/ModelCookQueue.h"
+#include "model/ModelCooker.h"
 #include "model/ModelCpuData.h"
 #include "subsystem/VertexColorSceneDetail.h"
 #include "texture/Material.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
+#include "tiny_gltf.h"
 #include "util/ContentHash.h"
 
 #include <algorithm>
@@ -30,16 +37,6 @@ namespace jasperengine::editor {
     namespace {
 
         namespace lbcVc = jasperengine::vertexcolor::detail;
-
-        LightBakeCollector::UvLevelsFn& lbcUvLevelsProvider(){
-            static LightBakeCollector::UvLevelsFn provider;
-            return provider;
-        }
-
-        LightBakeCollector::UvCheckFn& lbcUvCheck(){
-            static LightBakeCollector::UvCheckFn check;
-            return check;
-        }
 
         // findComponent on a const scene (the cook's provider hands one): the arrays' own lookup
         template<class T>
@@ -266,44 +263,58 @@ namespace jasperengine::editor {
 
     }
 
-    void LightBakeCollector::setUvLevelsProvider(UvLevelsFn provider){
-        lbcUvLevelsProvider() = std::move(provider);
-    }
-
-    void LightBakeCollector::setUvCheck(UvCheckFn check){
-        lbcUvCheck() = std::move(check);
-    }
-
-    uint32_t LightBakeCollector::uvLevels(const Scene& scene, Entity mesh){
-        return lbcUvLevelsProvider() ? lbcUvLevelsProvider()(scene, mesh) : 0u;
-    }
-
     LightmapUvState LightBakeCollector::uvState(const Scene& scene, Entity entity){
-        if (lbcUvCheck()) return lbcUvCheck()(scene, entity);
         const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity);
         if (!mesh) return LightmapUvState::MISSING;
-        ModelCpuData::ensure(*mesh, "light bake");
-        constexpr float tolerance = 1e-5f;
-        bool any = false;
-        for (unsigned int s = 0; s < mesh->numSubmeshes; s++){
-            const Submesh& submesh = mesh->submeshes[s];
-            if (submesh.primitiveType != PrimitiveType::TRIANGLES) continue;
-            any = true;
-            const lbcVc::AttributeSource uv = lbcVc::findAttribute(*mesh, submesh, AttributeType::TEXCOORD2);
-            if (!uv) return LightmapUvState::MISSING;
-            const uint32_t count = lbcVc::submeshVertexCount(*mesh, submesh);
-            float v[2];
-            for (uint32_t i = 0; i < count; i++){
-                if (!lbcVc::readAttribute(uv, i, 2, v)) return LightmapUvState::MISSING;
-                if (!(v[0] >= -tolerance && v[0] <= 1.0f + tolerance && v[1] >= -tolerance && v[1] <= 1.0f + tolerance))
-                    return LightmapUvState::OUT_OF_RANGE;
-            }
+        switch (checkLightmapUvs(*mesh).problem){
+            case LightmapUvProblem::None: return LightmapUvState::VALID;
+            case LightmapUvProblem::Missing: return LightmapUvState::MISSING;
+            case LightmapUvProblem::OutsideUnitSquare: return LightmapUvState::OUT_OF_RANGE;
+            case LightmapUvProblem::Overlapping: return LightmapUvState::OVERLAP;
         }
-        return any ? LightmapUvState::VALID : LightmapUvState::MISSING;
+        return LightmapUvState::MISSING;
+    }
+
+    std::string LightBakeCollector::modelOf(const Scene& scene, Entity entity, const Project& project, int* meshIndex){
+        for (Entity current = entity; current != NULL_ENTITY;){
+            const ModelComponent* model = lbcFind<ModelComponent>(scene, current);
+            if (model && !model->filename.empty()){
+                const std::filesystem::path absolute = project.resolveAssetPath(model->filename).lexically_normal();
+                if (!project.isInsideAssetsPath(absolute)) return "";
+                if (meshIndex){
+                    // a mesh node's mesh, else the model's own (one mesh, or its meshes merged)
+                    *meshIndex = 0;
+                    for (const auto& [node, mapped] : model->meshNodesMapping){
+                        if (mapped != entity || !model->gltfModel || node < 0 || (size_t)node >= model->gltfModel->nodes.size()) continue;
+                        *meshIndex = std::max(0, model->gltfModel->nodes[(size_t)node].mesh);
+                    }
+                }
+                return project.normalizeToAssetsRelative(absolute).generic_string();
+            }
+            const Transform* transform = lbcFind<Transform>(scene, current);
+            current = transform ? transform->parent : NULL_ENTITY;
+        }
+        return "";
+    }
+
+    uint32_t LightBakeCollector::uvLevels(const Scene& scene, Entity entity, const Project* project){
+        if (!project) return 0;
+        int mesh = 0;
+        const std::string path = modelOf(scene, entity, *project, &mesh);
+        if (path.empty() || !isModelSource(path)) return 0;
+        ModelImportSettings settings;
+        if (!modelSettingsOf(*project, path, settings)) return 0;
+        // any family's record: its entries are the source's levels
+        for (ModelFamily family : {ModelFamily::Desktop, ModelFamily::Mobile, ModelFamily::Web}){
+            ModelCookState state;
+            if (ModelCookQueue::get().getState(path, family, state) && state.status == ModelCookStatus::Cooked)
+                return ModelCooker::coarsestSecondUvLevels(state.record, mesh, settings, project->getModelSettings());
+        }
+        return 0;
     }
 
     bool LightBakeCollector::isBakedLight(const LightComponent& light){
-        return light.bakeMode == LightBakeMode::MIXED && (light.type == LightType::POINT || light.type == LightType::SPOT);
+        return lightmode::isMixed(light);
     }
 
     bool LightBakeCollector::isContributor(const MeshComponent& mesh){
@@ -452,7 +463,7 @@ namespace jasperengine::editor {
             contributor.entity = entity;
             lbcMatrix(scene, entity, contributor.worldTransform);
             contributor.lightmapScale = mesh.lightmapScale;
-            contributor.lightmapUvLevels = uvLevels(scene, entity);
+            contributor.lightmapUvLevels = uvLevels(scene, entity, options.project);
 
             LbcVertexReader reader{contributor};
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++){

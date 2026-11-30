@@ -20,7 +20,6 @@
 #include "math/AABB.h"
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +32,8 @@ namespace jasperengine {
 
 namespace jasperengine::editor {
 
+    class Project;
+
     // What a contributor's lightmap UV set is (R15)
     enum class LightmapUvState : uint8_t {
         VALID,
@@ -43,15 +44,15 @@ namespace jasperengine::editor {
 
     class LightBakeCollector {
     public:
-        // Seams for what the model cook knows (R15, R17). Without a provider the levels are 0 (full
-        // precision: no cap on a receiver's square) and the UV check reads the set on the CPU for
-        // MISSING and OUT_OF_RANGE (an overlap shows in the bake's own findings)
-        using UvLevelsFn = std::function<uint32_t(const Scene& scene, Entity mesh)>;
-        using UvCheckFn = std::function<LightmapUvState(const Scene& scene, Entity mesh)>;
-        static void setUvLevelsProvider(UvLevelsFn provider);
-        static void setUvCheck(UvCheckFn check);
-        static uint32_t uvLevels(const Scene& scene, Entity mesh);
+        // R15: the mesh's lightmap UV set as checkLightmapUvs (LightmapUvCheck.h) reads it
         static LightmapUvState uvState(const Scene& scene, Entity mesh);
+        // R17: the quantisation levels of a model mesh's second UV set in the coarsest platform
+        // family (ModelCooker::coarsestSecondUvLevels of its cook record); 0 (no cap) for a mesh no
+        // cooked model holds (a primitive's set is kept at full precision) or without a project
+        static uint32_t uvLevels(const Scene& scene, Entity mesh, const Project* project);
+        // The model file a mesh comes from (its own Model's or a parent's), assets-relative; "" for a
+        // primitive or a generated mesh. `meshIndex` gets its mesh in the file
+        static std::string modelOf(const Scene& scene, Entity mesh, const Project& project, int* meshIndex = nullptr);
 
         // A light the bake covers: Mixed, point or spot (R10)
         static bool isBakedLight(const LightComponent& light);
@@ -78,6 +79,7 @@ namespace jasperengine::editor {
         struct Options {
             LightBakeQuality quality = LightBakeQuality::FINAL;
             int64_t bakedAt = 0;
+            const Project* project = nullptr;   // for the models' quantisation levels (R17)
         };
         // The scene as the baker reads it. Lights and contributors in entity order; each
         // contributor carries one LightBakeSubmesh per submesh of its mesh (a submesh that is not
