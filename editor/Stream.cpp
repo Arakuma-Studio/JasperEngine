@@ -57,6 +57,9 @@
 #include "pool/SoundPool.h"
 #include "pool/ShaderPool.h"
 #include "subsystem/MeshSystem.h"
+#include "jobs/JobSystem.h"
+#include "thread/MainThreadQueue.h"
+#include "subsystem/UISystem.h"
 #include "System.h"
 #include "util/CameraTextureLink.h"
 #include "util/Color.h"
@@ -94,6 +97,27 @@
 #include <stdexcept>
 
 using namespace jasperengine;
+
+namespace {
+
+    // #610: what is written of a scene, a GameObject or a component is its layout at the stored
+    // reference (the project canvas), not at the Game view's canvas the editor shows it at. The
+    // outermost encode on the main thread lays the scene out there for its length (an encode on
+    // a worker is covered by its caller: Project::saveSceneToPathAsync)
+    class StoredLayoutScope {
+    public:
+        explicit StoredLayoutScope(const EntityRegistry* registry): stored(systemOf(registry)) {}
+
+    private:
+        static UISystem* systemOf(const EntityRegistry* registry) {
+            if (jobs::isExecutingJob() || !MainThreadQueue::isMainThread()) return nullptr;
+            const Scene* scene = dynamic_cast<const Scene*>(registry);
+            return scene ? const_cast<Scene*>(scene)->findSystem<UISystem>().get() : nullptr;
+        }
+        UISystem::StoredLayout stored;
+    };
+
+}
 
 // The meaning of a key's property bits changed once since keys were written to files: MESH bit
 // 5 was 'Pcf' (USE_SHADOWS_PCF) until July 2026, then unnamed (stripped as keys were read), and
@@ -4947,6 +4971,7 @@ YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const Scen
 }
 
 YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(sceneProject->scene);
     // a scene file: without the values loading computes (S29 R20)
     reflect::DocumentEncodeScope document;
     YAML::Node root;
@@ -5457,6 +5482,7 @@ static const std::pair<ShaderType, const char*> defaultShaderUniformKeys[] = {
 };
 
 YAML::Node editor::Stream::encodeScene(Scene* scene) {
+    StoredLayoutScope storedLayout(scene);
     YAML::Node sceneNode;
 
     sceneNode["backgroundColor"] = encodeVector4(scene->getBackgroundColor());
@@ -5860,6 +5886,7 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
 }
 
 YAML::Node editor::Stream::encodeEntitySelection(const std::vector<Entity>& entities, const EntityRegistry* registry, const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(registry);
     if (entities.empty()) {
         return YAML::Node();
     }
@@ -5905,6 +5932,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
 
 YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistry* registry,
         const Project* project, const SceneProject* sceneProject, bool ignoreContainingPrefab) {
+    StoredLayoutScope storedLayout(registry);
     std::map<Entity, YAML::Node> entityNodes;
 
     auto importedPrefabPath = [&](Entity candidate) {
@@ -6736,6 +6764,7 @@ bool editor::Stream::isGeneratedUI(const EntityRegistry* registry, Signature sig
 }
 
 YAML::Node editor::Stream::encodeComponents(const Entity entity, const EntityRegistry* registry, Signature signature) {
+    StoredLayoutScope storedLayout(registry);
     YAML::Node compNode = encodeComponentsLive(entity, registry, signature);
     // what the file held that this editor could not read goes back in; whole unknown
     // components only with a full encode (a single component's copy leaves them out)

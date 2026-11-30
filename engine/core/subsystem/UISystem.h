@@ -123,6 +123,14 @@ namespace jasperengine{
                              std::vector<int>& revealedEvents, bool& completed);
         float anchorReferenceWidth;
         float anchorReferenceHeight;
+        // the editor: the view's reference (anchorReference* hold it unless a stored layout is
+        // pushed), the stored one and the depth of the pushed stored layouts
+        float viewReferenceWidth = 0.0f;
+        float viewReferenceHeight = 0.0f;
+        float storedReferenceWidth = 0.0f;
+        float storedReferenceHeight = 0.0f;
+        int storedLayoutDepth = 0;
+        void relayoutForReference();
 
         bool pendingImages; // an image waited for its texture in the last update
 
@@ -384,6 +392,26 @@ namespace jasperengine{
 
         // the editor lays a scene out at a size of its choosing (0 = none set)
         void setAnchorReferenceSize(float width, float height);
+        // The editor (#610): the reference size the scene's saved layout is at (the project
+        // canvas), when the view lays it out at another (the Game view's game canvas); 0 = the
+        // view's. While a stored layout is pushed (nested pushes count once) the scene is laid
+        // out at it, so what is written, copied or read as the scene's values does not depend
+        // on the view; the pop lays it out at the view's again. Main thread only.
+        void setStoredReferenceSize(float width, float height);
+        void pushStoredLayout();
+        void popStoredLayout();
+        // the stored reference differs from the view's: a pushed stored layout moves things
+        bool hasViewOnlyLayout() const;
+        // pushStoredLayout for a scope (nothing without a system)
+        class StoredLayout {
+        public:
+            explicit StoredLayout(UISystem* owner): system(owner) { if (system) system->pushStoredLayout(); }
+            ~StoredLayout() { if (system) system->popStoredLayout(); }
+            StoredLayout(const StoredLayout&) = delete;
+            StoredLayout& operator=(const StoredLayout&) = delete;
+        private:
+            UISystem* system;
+        };
         void clearAnchorReferenceSize();
         float getAnchorReferenceWidth() const;
         float getAnchorReferenceHeight() const;

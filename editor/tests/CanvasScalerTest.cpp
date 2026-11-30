@@ -445,6 +445,74 @@ TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
     EXPECT_EQ(height, 720);
 }
 
+// #610 follow-up (#646): the view lays anchored elements out at the Game view's canvas, but what is
+// written is their layout at the project canvas: a scene saved at two Game view sizes, and with no
+// frame drawn since the view changed, gives the same bytes, nothing is marked modified, and the view
+// keeps its own layout (a bottom-anchored bar stays inside a 1280x590 frame)
+TEST_F(EditCanvasProjectTest, SavedLayoutIsTheProjectCanvasWhateverTheGameView) {
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(hud, nullptr);
+    ASSERT_NE(hud->scene, nullptr);
+    Scene* scene = hud->scene;
+    UISystem* ui = scene->getSystem<UISystem>().get();
+    project->setScalingMode(Scaling::FITWIDTH);
+    project->setEditViewSize(1280.0f, 720.0f, 0.0f);
+
+    // a panel stretched to the canvas 10 px in, a bar 40 px tall along its bottom
+    const Entity panel = scene->createUserEntity();
+    scene->addComponent<Transform>(panel, {});
+    RectTransformComponent panelLayout;
+    panelLayout.usingAnchors = true;
+    panelLayout.anchorPointRight = 1.0f;
+    panelLayout.anchorPointBottom = 1.0f;
+    panelLayout.anchorOffsetLeft = 10;
+    panelLayout.anchorOffsetTop = 10;
+    panelLayout.anchorOffsetRight = -10;
+    panelLayout.anchorOffsetBottom = -10;
+    scene->addComponent<RectTransformComponent>(panel, panelLayout);
+    const Entity bar = scene->createUserEntity();
+    scene->addComponent<Transform>(bar, {});
+    RectTransformComponent barLayout;
+    barLayout.usingAnchors = true;
+    barLayout.anchorPointTop = 1.0f;
+    barLayout.anchorPointRight = 1.0f;
+    barLayout.anchorPointBottom = 1.0f;
+    barLayout.anchorOffsetTop = -40;
+    scene->addComponent<RectTransformComponent>(bar, barLayout);
+    scene->addEntityChild(panel, bar, false);
+    hud->entities.push_back(panel);
+    hud->entities.push_back(bar);
+    ui->update(0);
+    ui->update(0);
+    ASSERT_EQ(scene->getComponent<RectTransformComponent>(panel).height, 700u);
+    hud->isModified = false;
+
+    auto saved = [&]() { return YAML::Dump(Stream::encodeSceneProject(project.get(), hud)); };
+    const std::string atProjectCanvas = saved();
+
+    // the Game view of a 1280x590 device: the view lays it out there
+    project->setEditViewSize(1280.0f, 590.0f, 0.0f);
+    ui->update(0);
+    ui->update(0);
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(panel).height, 570u);
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(bar).position.y, 530.0f) << "the bar is inside the 590 px frame";
+    EXPECT_EQ(saved(), atProjectCanvas) << "a save does not depend on the Game view";
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(panel).height, 570u) << "the view keeps its layout after the save";
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(bar).position.y, 530.0f);
+
+    // a view that changed with no frame drawn since
+    project->setEditViewSize(1280.0f, 1000.0f, 0.0f);
+    EXPECT_EQ(saved(), atProjectCanvas) << "nor on whether a frame was drawn";
+    // nor does a copy of the GameObject
+    project->setEditViewSize(1280.0f, 590.0f, 0.0f);
+    ui->update(0);
+    const YAML::Node copied = Stream::encodeEntity(panel, scene, project.get(), hud);
+    EXPECT_EQ(copied["components"]["recttransform"]["height"].as<unsigned int>(), 700u);
+    EXPECT_FALSE(hud->isModified) << "opening or resizing the view marks nothing modified";
+}
+
 // ---- serialization, MCP values and generated code -------------------------------------------
 
 TEST(CanvasScalerSettingsIO, ProjectAndSceneRoundTripAndDefaultsAreNotWritten) {

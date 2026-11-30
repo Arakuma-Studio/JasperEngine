@@ -6,6 +6,7 @@
 #include "pixelart/PixelPerfectEditor.h"
 #include "McpTools.h"
 #include "MeshColorTools.h"
+#include "component/RectTransformComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
@@ -46,6 +47,7 @@
 #include "pixelart/PaletteMaterial.h"
 #include "pixelart/PaletteSwapChecks.h"
 #include "registry/TagManager.h"
+#include "subsystem/UISystem.h"
 #include "subsystem/MeshSystem.h"
 #include "util/EntityClipboard.h"
 #include "util/FileUtils.h"
@@ -54,6 +56,7 @@
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
 
+#include <optional>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -169,6 +172,9 @@ void getEntityTool(const CallPtr& call) {
         return;
     }
     Scene* registry = scene->scene;
+    // #610: the values the scene holds (its layout at the project canvas), not the Game view's
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED) storedLayout.emplace(registry->findSystem<UISystem>().get());
     if (scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(scene);
     const std::string detail = args.value("detail", std::string("values"));
     if (detail != "summary" && detail != "values" && detail != "full" && detail != "yaml") {
@@ -197,6 +203,14 @@ void getEntityTool(const CallPtr& call) {
     data["tag"] = registry->getEntityTag(entity);
     data["layer"] = registry->getEntityLayer(entity);
     data["layer_name"] = layerName(registry->getEntityLayer(entity));
+    // the canvas a UI element's sizes and positions are laid out in: the project canvas outside
+    // Play (what the scene saves), whatever size the Game view shows it at
+    if (registry->findComponent<RectTransformComponent>(entity)) {
+        if (UISystem* ui = registry->findSystem<UISystem>().get()) {
+            const Vector2 canvas = ui->getCanvasSize();
+            data["layout_canvas"] = Json::array({std::lround(canvas.x), std::lround(canvas.y)});
+        }
+    }
     Transform* transform = registry->findComponent<Transform>(entity);
     data["parent"] = McpValues::entityToJson(scene, transform ? transform->parent : NULL_ENTITY);
     {
@@ -613,6 +627,9 @@ void setPropertiesTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    // #610: values are read and written in the layout the scene holds (the project canvas), as get_entity reads them
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED && scene->scene) storedLayout.emplace(scene->scene->findSystem<UISystem>().get());
     const bool meshChanges = std::any_of(changes.begin(), changes.end(),
                                          [](const McpValues::Change& c) { return c.component == ComponentType::MeshComponent; });
     const auto linkedBefore = meshChanges ? linkedSubmeshes(project, scene, entities)
