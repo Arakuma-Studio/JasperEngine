@@ -357,8 +357,8 @@ TEST_F(LevelFramesTest, TheOverviewListsNeighboursSpansAndCounts) {
     paintedLayer(a, grid, 1, 2, 2, 0);
     paintedLayer(a, grid, 2, 2, 2, 1);
     const Entity objects = create("Objects", EntityCreationType::OBJECT_LAYER, grid);
-    create("Coin", EntityCreationType::EMPTY, objects);
-    create("Key", EntityCreationType::EMPTY, objects);
+    create("Coin", EntityCreationType::GAMEOBJECT, objects);
+    create("Key", EntityCreationType::GAMEOBJECT, objects);
     refresh();
     const leveloverview::Overview overview = leveloverview::overviewOf(scene, world);
     EXPECT_EQ(overview.world, world);

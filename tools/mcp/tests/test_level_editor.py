@@ -361,7 +361,8 @@ async def test_thumbnails_when_zoomed_out(ed: Editor):
         await probe(ed, f"levelFrames.thumbnail.{name}")
     state = ed.ui_probe_state()
     built = state.get("counts", {}).get("levelFrames.thumbnailBuilds", 0) - builds0
-    ed.check(built >= 8, f"A, B and the six R Levels each got a thumbnail: {built}")
+    # (A and B may have had theirs already: a new scene's view starts zoomed out)
+    ed.check(built >= 6, f"the six R Levels each got a thumbnail: {built}")
     ed.check(built <= state.get("frame", 0) - frame0 + 1, f"one built a frame at most: {built} in {state.get('frame', 0) - frame0} frames")
     await shot(ed, "level-thumbnails")
     # a cell of R2 changes: R2's thumbnail alone is built again
