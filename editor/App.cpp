@@ -4250,7 +4250,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     return false;
 }
 
-void editor::App::quitWithoutPrompts(const std::string& reason) {
+void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -4264,6 +4264,7 @@ void editor::App::quitWithoutPrompts(const std::string& reason) {
         for (const std::string& item : unsaved) list += (list.empty() ? "" : ", ") + item;
         std::fprintf(stderr, "[mcp] %s: closing with UNSAVED changes (not saved): %s\n", reason.c_str(), list.c_str());
         Out::warning("%s: closing with unsaved changes: %s", reason.c_str(), list.c_str());
+        keepSessionBackups = keepBackupsOfUnsaved;
     } else {
         std::fprintf(stderr, "[mcp] %s: closing the editor\n", reason.c_str());
     }
@@ -4363,6 +4364,12 @@ void editor::App::requestProjectChange(std::function<void()> change) {
 }
 
 void editor::App::beforeFrame() {
+    // SIGTERM, SIGINT or SIGHUP: the clean exit, so the next start reports no unexpected close
+    // (#82); unsaved changes are not saved, their auto-saved copies are offered at the next open
+    if (const int stopSignal = EditorDiagnostics::takeStopSignal()) {
+        quitWithoutPrompts(std::string(EditorDiagnostics::stopSignalName(stopSignal)) + " received", true);
+        return;
+    }
     processProjectChange();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
@@ -5728,8 +5735,9 @@ void editor::App::shutdownBackgroundWork() {
     writeHubThumbnail();
     // vertex colors' queued writes land before the job system's shutdown cancels their drain (V1 R8)
     flushVertexColorFiles();
-    // a clean quit: this session's crash backups and the project lock go
-    project.endProjectSession();
+    // a clean quit: this session's crash backups and the project lock go (the backups stay after
+    // a stop by signal that left changes unsaved)
+    project.endProjectSession(keepSessionBackups);
     loadingPump = nullptr;
     pendingProjectChange = nullptr;
     // Before glfwTerminate/SDL_Quit: pending MCP calls fail, the HTTP listener closes.
