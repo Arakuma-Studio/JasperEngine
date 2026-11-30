@@ -620,6 +620,20 @@ void TileRulesWindow::drawToolbar() {
         edit("Rename Tile Rules", [&](TileRulesData& data) { data.name = newName; });
     }
     ImGui::SameLine();
+    // R110: the coverage of the active Rule layer of this asset (the Tile Palette's, else the selection)
+    uint32_t sceneId = 0;
+    Entity layer = NULL_ENTITY;
+    const bool hasLayer = activeRuleLayer(project, assetPath, sceneId, layer);
+    ImGui::BeginDisabled(!hasLayer);
+    if (ImGui::Button("Coverage of the Active Rule Layer##coverageActive")) {
+        TileRulesCoverageView view;
+        std::string error;
+        if (ruleLayerCoverage(project, sceneId, layer, view, error)) showCoverage(std::move(view));
+        else setNotice(error, true);
+    }
+    ImGui::EndDisabled();
+    if (!hasLayer) ImGui::SetItemTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
+    ImGui::SameLine();
     ImGui::TextDisabled("%s", assetPath.c_str());
     // the line is always there: a first notice must not move the lists under the pointer
     if (noticeIsError) ImGui::TextColored(Theme::Colors::WarningText, "%s", notice.c_str());
@@ -1595,23 +1609,9 @@ void TileRulesWindow::drawPreview() {
 }
 
 void TileRulesWindow::drawCoverage() {
-    const std::string header = std::string("Coverage") + (hasCoverage ? ": " + coverage.title : std::string()) + "###tileRulesCoverage";
-    if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
-    // R110: the active Rule layer of this asset (the Tile Palette's, else the selection)
-    uint32_t sceneId = 0;
-    Entity layer = NULL_ENTITY;
-    const bool hasLayer = activeRuleLayer(project, assetPath, sceneId, layer);
-    ImGui::BeginDisabled(!hasLayer);
-    if (ImGui::SmallButton("Coverage of the Active Rule Layer##coverageActive")) {
-        TileRulesCoverageView view;
-        std::string error;
-        if (ruleLayerCoverage(project, sceneId, layer, view, error)) showCoverage(std::move(view));
-        else setNotice(error, true);
-    }
-    ImGui::EndDisabled();
-    if (!hasLayer) ImGui::SetItemTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
     if (!hasCoverage) return;
-    ImGui::SameLine();
+    const std::string header = "Coverage: " + coverage.title + "###tileRulesCoverage";
+    if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (ImGui::SmallButton("Close##closeCoverage")) {
         clearCoverage();
         return;
@@ -1940,6 +1940,8 @@ void TileRulesWindow::show() {
             ImGui::EndChild();
             ImGui::SameLine();
             ImGui::BeginChild("##TileRulesRight", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+            // asked for by its button: on top, where its cells are in view
+            drawCoverage();
             if (const TileRule* rule = selectedRulePtr()) {
                 const TileRule shown = *rule;
                 drawRuleEditor(shown);
@@ -1947,7 +1949,6 @@ void TileRulesWindow::show() {
                 drawGroupEditor();
             }
             drawPreview();
-            drawCoverage();
             ImGui::EndChild();
             drawDeleteModal();
             drawTemplateModal();
