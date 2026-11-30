@@ -169,7 +169,7 @@ async def rule_layers(ed: Editor, runtime_rules: bool) -> int:
                        {"value": 2, "name": "Water", "color": "#3a6fd8", "collision": "sensor", "nav_area": 2}],
             "layers": [{"name": "Walls", "groups": [
                 {"name": "Plants", "optional": True, "rules": [
-                    {"id": 2, "salt": 777, "pattern": [". _ .", ". Solid .", ". . ."], "stop": False, "tiles": [3]}]},
+                    {"id": 2, "salt": 777, "pattern": [". _ .", ". Solid .", ". . ."], "stop": False, "tiles": [3], "alpha": 0.5}]},
                 {"name": "Ground", "rules": [
                     {"id": 0, "salt": 12345, "pattern": [". _ .", ". Solid .", ". . ."], "tiles": [1]},
                     {"id": 1, "salt": 54321, "pattern": ["Solid"], "tiles": [2]}]}]}]}
@@ -214,9 +214,14 @@ return {values:getValue(3, 0), values:getValue(4, 0), #walls:getGeneratedTiles(3
 """)
         await ed.call("wait", frames=3)
         after = await layer_counts(ed, sid)
+        more = await values_lua(ed, "values:fillValue(0, 3, 9, 3, 'Solid')\nreturn #walls:getGeneratedTiles(5, 3)")
+        await ed.call("wait", frames=3)
+        later = await layer_counts(ed, sid)
         warned = await ed.call("read_console", contains="Runtime Rules")
         ed.check_eq(got, [1, 1, 0], "values written by name and number; nothing generated")
-        ed.check_eq(after["solves"], before["solves"], "R9: Runtime Rules off, no solve")
+        ed.check_eq(more, 0, "R9: nothing generated for later writes either")
+        ed.check_eq(later["solves"], after["solves"], f"R9: Runtime Rules off, value writes solve nothing: {after} -> {later}")
+        ed.check_eq(later["generated"], 0, "R9: the art keeps its tiles")
         ed.check_eq(len(warned["entries"]), 1, f"R9: one warning naming the checkbox: {warned['entries']}")
         ed.check(after["shapes"] > 0, f"R9: the collider follows the values even so: {after}")
         refused = await values_lua(ed, """
@@ -271,9 +276,11 @@ local ok, message = pcall(function() walls:setRuleGroupEnabled('Nope', true) end
 return {tostring(message)}
 """)
         await ed.call("wait", frames=2)
-        stacked = await values_lua(ed, "local t = walls:getGeneratedTiles(2, 0)\nreturn {#t, t[1].tile, t[2].tile, t[1].order < t[2].order}")
+        stacked = await values_lua(ed, "local t = walls:getGeneratedTiles(2, 0)\nreturn {#t, t[1] and t[1].tile, t[2] and t[2].tile, "
+                                       "t[2] and t[1].order < t[2].order, t[1] and math.floor(t[1].alpha * 100 + 0.5)}")
         ed.check("unknown_group" in plants[0], f"an unknown group is named: {plants}")
-        ed.check_eq(stacked, [2, 3, 1, True], "R24: the optional group's tile on top of the edge tile")
+        # (half alpha: an opaque cell-sized tile would end the cell, R22)
+        ed.check_eq(stacked, [2, 3, 1, True, 50], "R24: the optional group's tile on top of the edge tile, at its alpha")
         errors = await values_lua(ed, """
 local a, ma = pcall(function() values:setCell(0, 0, 1) end)
 local b, mb = pcall(function() values:setValue(0, 0, 'Lava') end)
