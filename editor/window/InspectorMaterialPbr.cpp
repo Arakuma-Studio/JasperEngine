@@ -9,6 +9,7 @@
 // the lobe ("Set Clear Coat Roughness").
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/TerrainComponent.h"
 
 #include "imgui_internal.h"
@@ -368,7 +369,7 @@ void editor::InspectorWindow::drawMaterialVertexColorRows(ComponentType cpType, 
     endTable();
     if (vertexColor.use == VertexColorUse::MASKS && vertexColor.r == VertexColorTarget::NONE && vertexColor.g == VertexColorTarget::NONE &&
             vertexColor.b == VertexColorTarget::NONE)
-        ImGui::TextDisabled("RGB tints the albedo (no colour channel is mapped)");
+        editor::textfit::wrappedDisabled("RGB tints the albedo (no colour channel is mapped)");
     if (entities.size() == 1 && !sub.hasVertexColor3 && !sub.hasVertexColor4)
         ImGui::TextDisabled("This mesh has no vertex colours");
 }
@@ -451,7 +452,7 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
         forkWithoutHooks = frag.empty() || !forkHasPbrHooks(frag);
     }
     if (forkWithoutHooks)
-        ImGui::TextDisabled("This shader does not implement advanced surface");
+        editor::textfit::wrappedDisabled("This shader does not implement advanced surface");
 
     ImGui::BeginDisabled(terrain);
     for (const PbrLobeInfo& lobe : MaterialPbr::getLobes()){

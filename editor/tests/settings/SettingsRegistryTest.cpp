@@ -183,4 +183,26 @@ TEST(SettingsSearch, FindsTheS98Settings) {
     EXPECT_TRUE(materials->mcp && materials->get && materials->set);
 }
 
+// Preferences > Scene View > Two-Finger Drag: found by the words a trackpad user types, set over MCP
+TEST(SettingsSearch, FindsTheTwoFingerDragPreference) {
+    const SettingsRegistry& registry = SettingsRegistry::get();
+    for (const char* query : {"trackpad", "Two-Finger Drag", "pinch"}) {
+        bool found = false;
+        for (const SettingRow* row : registry.search(query)) found = found || row->key == "preferences.scene_view.two_finger_drag";
+        EXPECT_TRUE(found) << query;
+    }
+    const SettingRow* row = registry.find("preferences.scene_view.two_finger_drag");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->page, "Scene View");
+    EXPECT_EQ(row->scope, SettingsScope::Preference);
+    EXPECT_TRUE(row->mcp && row->get && row->set);
+    EXPECT_EQ(row->values, (std::vector<std::string>{"pan", "zoom"}));
+    SettingsContext context;
+    EXPECT_EQ(row->get(context), mcp::Json("pan")) << "the default pans";
+    std::string error;
+    EXPECT_TRUE(row->set(context, mcp::Json("zoom"), false, error)) << error;
+    EXPECT_FALSE(row->set(context, mcp::Json("orbit"), false, error));
+    EXPECT_NE(error.find("pan or zoom"), std::string::npos) << error;
+}
+
 }  // namespace SettingsRegistryTest_cpp

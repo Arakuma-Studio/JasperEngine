@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PaletteWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Out.h"
@@ -1065,7 +1066,7 @@ void editor::PaletteWindow::drawExportMenu() {
 }
 
 void editor::PaletteWindow::drawSortMenu() {
-    ImGui::TextDisabled("Sorting changes colour numbers; indexed Aseprite files keep their old numbers");
+    textfit::wrappedDisabled("Sorting changes colour numbers; indexed Aseprite files keep their old numbers");
     ImGui::Checkbox("Sort into a New Palette", &sortIntoNewPalette);
     ImGui::Separator();
     static const pixelart::PaletteSort sorts[] = {pixelart::PaletteSort::Hue, pixelart::PaletteSort::Saturation, pixelart::PaletteSort::Luma,
@@ -1560,7 +1561,7 @@ void editor::PaletteWindow::drawVariants() {
     if (!ImGui::CollapsingHeader("Variants", ImGuiTreeNodeFlags_DefaultOpen)) return;
     const pxc::Palette& p = palette;
     if (p.variants.empty()) {
-        ImGui::TextDisabled("No variants: Create Variant adds one (each index its own colour, or the base colour).");
+        textfit::wrappedDisabled("No variants: Create Variant adds one (each index its own colour, or the base colour).");
         return;
     }
     const bool canEdit = editable();

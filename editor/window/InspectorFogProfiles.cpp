@@ -17,6 +17,7 @@
 //   undo steps.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
 
@@ -236,7 +237,7 @@ namespace {
             ImGui::Text("%s  %s / %s", user.zone ? "Fog Zone" : "Fog", user.sceneName.c_str(), name.c_str());
         }
         for (const std::string& file : usage.closedFiles) ImGui::Text("%s (not open)", file.c_str());
-        ImGui::TextDisabled("Editing the profile changes every one of them.");
+        textfit::wrappedDisabled("Editing the profile changes every one of them.");
         ImGui::EndTooltip();
     }
 
@@ -417,7 +418,7 @@ void editor::InspectorWindow::drawFogProfileRow(ComponentType cpType, SceneProje
     ImGui::BeginDisabled(!stopped);
     if (missing) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-    const bool open = ImGui::Button((std::string(ICON_FA_SMOG " ") + shown + "##fog_profile_field").c_str(), ImVec2(-FLT_MIN, 0.0f));
+    const bool open = textfit::button((std::string(ICON_FA_SMOG " ") + shown + "##fog_profile_field").c_str(), ImVec2(-FLT_MIN, 0.0f));
     ImGui::PopStyleVar();
     if (missing) ImGui::PopStyleColor();
     UIProbe::item("inspector.fogProfile.field");
@@ -812,7 +813,7 @@ void editor::InspectorWindow::drawFogZoneComponent(ComponentType cpType, ScenePr
             ImGui::EndPopup();
         }
     } else if (!zone.profile.isSet()) {
-        ImGui::TextDisabled("No profile: this zone has no effect. Pick one, or New makes an empty one.");
+        textfit::wrappedDisabled("No profile: this zone has no effect. Pick one, or New makes an empty one.");
     }
 
     // its weight at the camera now (the Scene view's in edit mode, the Game view's in Play)

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "GradientField.h"
+#include "util/TextFit.h"
 #include "GradientEditorOps.h"
 
 #include "AppSettings.h"
@@ -532,7 +533,7 @@ void GradientWindow::drawSelected() {
         }
         if (ImGui::IsItemDeactivated() && gestureOpen) deliver(true);
     } else {
-        ImGui::TextDisabled("Select a key: alpha keys above the bar, colour keys below.");
+        textfit::wrappedDisabled("Select a key: alpha keys above the bar, colour keys below.");
         return;
     }
     ImGui::SameLine();

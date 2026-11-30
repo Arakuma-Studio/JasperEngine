@@ -5,6 +5,7 @@
 // animations, animations and keyframe tracks (key lists kept aligned with their tangents).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "window/AnimationWindow.h"
 #include "reflect/Reflect.h"
@@ -778,7 +779,7 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
 
     if (entities.size() != 1) {
         separatorText("Animation Frames");
-        ImGui::TextDisabled("Select a single GameObject to edit sprite animation frames");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit sprite animation frames");
         return;
     }
 
@@ -1002,19 +1003,19 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextDisabled("Preview");
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Assign Action target to preview animation frames");
+                editor::textfit::wrappedDisabled("Assign Action target to preview animation frames");
             } else if (!spriteComp) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextDisabled("Preview");
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Target GameObject needs a Sprite Renderer to preview animation frames");
+                editor::textfit::wrappedDisabled("Target GameObject needs a Sprite Renderer to preview animation frames");
             } else if (!meshComp || meshComp->numSubmeshes == 0 || previewTexture.empty()) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextDisabled("Preview");
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Target GameObject needs a Mesh Renderer with a valid texture for previews");
+                editor::textfit::wrappedDisabled("Target GameObject needs a Mesh Renderer with a valid texture for previews");
             } else if (!hasFrameValue) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);

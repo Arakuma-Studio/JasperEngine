@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "MeshAuditWindow.h"
+#include "Theme.h"
 
 #include "Project.h"
 #include "command/CommandHandle.h"
@@ -110,7 +111,7 @@ void MeshAuditWindow::show(){
         rescan();
 
     static const char* const platforms[] = {"Desktop", "Mobile", "Web"};
-    ImGui::SetNextItemWidth(120.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     if (ImGui::Combo("Platform", &platform, platforms, 3)){
         for (const ModelAuditRow& row : rows)
             ModelCookQueue::get().request(row.assetPath, (ModelFamily)platform, ModelCookQueue::Background);
@@ -119,7 +120,7 @@ void MeshAuditWindow::show(){
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_ARROWS_ROTATE " Rescan")) scanned = false;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
     ImGui::InputTextWithHint("##audit_filter", "Filter by path", filter, sizeof(filter));
     ImGui::SameLine();
     ImGui::RadioButton("All", &scope, 0);

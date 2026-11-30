@@ -4,7 +4,8 @@
 // Finds ImGui items by label, for tests that drive the editor with real mouse and key input
 // (MCP find_ui_item): they click where an item is drawn now instead of at positions measured
 // once, so a layout change does not break them. ImGui reports every item it draws through its
-// test-engine hooks (IMGUI_ENABLE_TEST_ENGINE); they are on only while a lookup records.
+// test-engine hooks (IMGUI_ENABLE_TEST_ENGINE); they are on only while a lookup records or the
+// layout audit runs (UiLayoutAudit.h).
 
 #ifndef UIITEMLOCATOR_H
 #define UIITEMLOCATOR_H
