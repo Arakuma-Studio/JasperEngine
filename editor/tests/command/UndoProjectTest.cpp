@@ -23,7 +23,8 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
-#include "Log.h"
+#include "log/LogSinks.h"
+#include "log/Logger.h"
 #include "Stream.h"
 #include "diag/HangWatchdog.h"
 #include "subsystem/MeshSystem.h"
@@ -41,6 +42,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace UndoProjectTest_cpp {
@@ -216,7 +218,7 @@ TEST_F(UndoProjectTest, StopRestoresReparentedGameObjects) {
 
 // A heavy scene's load is known long work (#81): while it reads, the watchdog sees its busy
 // scope, whose budget keeps it quiet. Read from inside the load, at the line it logs for a file
-// outside the project (a listener runs on the logging thread), so no timing decides it
+// outside the project (an inline log sink runs on the logging thread), so no timing decides it
 TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
     jasperengine::test::TestTempDir outside{"undo-outside"};
     const fs::path file = outside.path() / "Outside.scene";
@@ -231,13 +233,15 @@ TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
     config.product = "UndoProjectTest";
     diag::watchdog::start(config);
     std::vector<std::vector<std::string>> seen;
-    const jasperengine::LogListenerId listener = jasperengine::Log::addListener([&seen](const jasperengine::LogEntry& entry) {
-        if (entry.message.find("is outside the project folder") != std::string::npos) {
+    // an inline sink is called on the thread that logs, as it logs: inside the load
+    const jasperengine::Logger::SinkId sink = jasperengine::Logger::addSink(std::make_unique<jasperengine::CallbackSink>(
+        "busy-scope-probe", [&seen](const jasperengine::LogRecord& record) {
+        if (std::string_view(record.text).find("is outside the project folder") != std::string_view::npos) {
             seen.push_back(diag::watchdog::health().busyScopes);
         }
-    }, jasperengine::LogDelivery::AnyThread);
+    }, jasperengine::LogSink::Delivery::Inline));
     const bool loaded = project->loadScene(file, false, true, true, true);
-    jasperengine::Log::removeListener(listener);
+    jasperengine::Logger::removeSink(sink);
     const std::vector<std::string> after = diag::watchdog::health().busyScopes;
     diag::watchdog::stop();
 
