@@ -163,7 +163,8 @@ void LegacyParticleConverter::apply(const LegacyParticleSystem& p, ParticleEffec
     m.startRotation3D = false;
     m.startRotationX = MinMaxCurve(0.0f);
     m.startRotationY = MinMaxCurve(0.0f);
-    m.startRotation = range(rollDegrees(p.rotationInitializer.minRotation), rollDegrees(p.rotationInitializer.maxRotation));
+    const ParticleRotationInitializer& ri = p.rotationInitializer;
+    m.startRotation = ri.hasAngles ? range(ri.minAngle, ri.maxAngle) : range(rollDegrees(ri.minRotation), rollDegrees(ri.maxRotation));
 
     // shape (the old shapes point along +Y, as ours do)
     ShapeModule& s = d.shape;
@@ -344,7 +345,9 @@ ParticleEffectDocument LegacyParticleConverter::convert(const LegacyParticleSyst
         const Vector3 eMax = eulerOf(p.rotationInitializer.maxRotation);
         d.main.startRotationX = range(eMin.x, eMax.x);
         d.main.startRotationY = range(eMin.y, eMax.y);
-        d.main.startRotation = range(eMin.z, eMax.z);
+        // (a roll range given as angles is apply()'s already, whole turns kept)
+        if (!p.rotationInitializer.hasAngles)
+            d.main.startRotation = range(eMin.z, eMax.z);
         if (p.rotationInitializer.minRotation != p.rotationInitializer.maxRotation)
             note("the 3D start rotation is random per axis (the old one blended two quaternions)");
         d.main.startSize3D = true;
@@ -408,6 +411,10 @@ LegacyParticleSystem LegacyParticleConverter::extract(const ParticleEffectDocume
     p.alphaInitializer.maxAlpha = cMax.w;
     p.rotationInitializer.minRotation = Quaternion(Angle::radToDefault(lo(d.main.startRotation) / kRadToDeg), Vector3(0, 0, 1));
     p.rotationInitializer.maxRotation = Quaternion(Angle::radToDefault(hi(d.main.startRotation) / kRadToDeg), Vector3(0, 0, 1));
+    // and as angles: a deprecated setter's edit of another field keeps a full turn
+    p.rotationInitializer.hasAngles = true;
+    p.rotationInitializer.minAngle = lo(d.main.startRotation);
+    p.rotationInitializer.maxAngle = hi(d.main.startRotation);
     if (d.main.startSize3D){
         p.scaleInitializer.minScale = Vector3(lo(d.main.startSize), lo(d.main.startSizeY), lo(d.main.startSizeZ));
         p.scaleInitializer.maxScale = Vector3(hi(d.main.startSize), hi(d.main.startSizeY), hi(d.main.startSizeZ));

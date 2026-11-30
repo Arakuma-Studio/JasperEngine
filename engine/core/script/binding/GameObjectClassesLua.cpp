@@ -3018,7 +3018,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             self->stop(true, lua_gettop(L) >= 2 && lua_toboolean(L, 2) != 0);
         })
         .addFunction("restart", &ParticleSystem::restart)
-        // emit(count [, {position = Vector3, velocity = Vector3, size = n, color = Vector4, lifetime = n}])
+        // emit(count [, {position = Vector3, applyShapeToPosition = boolean, velocity = Vector3, size = n, color = Vector4, lifetime = n}]):
+        // applyShapeToPosition (Unity's EmitParams) spreads the particles over the Shape around position
         .addFunction("emit", +[](ParticleSystem* self, lua_State* L) {
             const unsigned int count = (unsigned int)luaL_checkinteger(L, 2);
             if (lua_gettop(L) < 3 || lua_isnil(L, 3)){
@@ -3033,6 +3034,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 overrides.hasPosition = true;
                 overrides.position[0] = v.x; overrides.position[1] = v.y; overrides.position[2] = v.z;
             }
+            lua_pop(L, 1);
+            lua_getfield(L, 3, "applyShapeToPosition");
+            overrides.applyShapeToPosition = lua_toboolean(L, -1) != 0;
             lua_pop(L, 1);
             lua_getfield(L, 3, "velocity");
             if (luaValueArg<Vector3>(L, -1, v)){

@@ -129,11 +129,11 @@ TEST(PixelSnapShaderTest, VariantBitsArePinned){
         int index = 0;
         while (index < 64 && shaderPropertyBit(index) != bit) index++;
         EXPECT_EQ(ShaderPool::getShaderPropertyName(type, index, true), "Pxs");
-        // S49's 'Pxl' and 'Ana' took PARTICLES 12 and 13 after it (ParticlePixelShader.VariantBitsArePinned);
-        // the terrain programme's bits come after it on MESH and DEPTH (D19)
+        // S49's 'Pxl' and 'Ana' took PARTICLES 12 and 13 after it, then the depth-writing alpha clip 'Clp' 14
+        // (ParticlePixelShader.VariantBitsArePinned); the terrain programme's bits come after it on MESH and DEPTH (D19)
         if (type == ShaderType::PARTICLES || type == ShaderType::UI) {
-            const int after = type == ShaderType::PARTICLES ? 2 : 0;
-            EXPECT_EQ(ShaderPool::getShaderPropertyCount(type), index + 1 + after) << "'Pxs' is the last bit of its type but S49's";
+            const int after = type == ShaderType::PARTICLES ? 3 : 0;
+            EXPECT_EQ(ShaderPool::getShaderPropertyCount(type), index + 1 + after) << "'Pxs' is the last bit of its type but S49's and 'Clp'";
         } else {
             EXPECT_GE(ShaderPool::getShaderPropertyCount(type), index + 1) << "'Pxs' is a bit of its type";
         }

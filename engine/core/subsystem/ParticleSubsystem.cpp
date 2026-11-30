@@ -909,6 +909,15 @@ void ParticleSubsystem::updateBounds(particles::ParticleSystemState& state){
     }
     // the authored box answers for this emitter only: its children keep their own particles' box
     addEmitterBounds(state.runtime, d.boundsMode != particles::BoundsMode::Authored, lo, hi, any);
+    // a world-space emitter still emitting leaves its particles behind: the box holds where it is
+    // now as well, so a camera that sees the emitter sees the system (its culling would pause it
+    // at its old particles otherwise)
+    if (any && d.boundsMode != particles::BoundsMode::Authored && d.simulationSpace == particles::SimulationSpace::World && state.runtime.isEmitting()){
+        for (int k = 0; k < 3; k++){
+            lo[k] = std::min(lo[k], state.transform[12 + k]);
+            hi[k] = std::max(hi[k], state.transform[12 + k]);
+        }
+    }
     if (!any){
         state.hasBounds = false;
         return;
@@ -1114,7 +1123,16 @@ void ParticleSubsystem::update(double dt){
         state.culled = !visible;
         if (task.dt <= 0.0){
             // paused by its culling (or a time scale of 0): nothing to simulate this frame (R15: a
-            // culled emitter is nearly free); what a trigger asked to play plays now
+            // culled emitter is nearly free); what a trigger asked to play plays now. A moved
+            // world-space emitter's box follows it, so the cameras test where it is now
+            if (d.simulationSpace == particles::SimulationSpace::World && state.hasBounds){
+                float now[16];
+                copyMatrix(transform->modelMatrix, now);
+                if (std::memcmp(now, state.transform, sizeof(now)) != 0){
+                    std::memcpy(state.transform, now, sizeof(now));
+                    updateBounds(state);
+                }
+            }
             state.ticks = 0;
             playSounds(state.runtime, transform->worldPosition);
             continue;

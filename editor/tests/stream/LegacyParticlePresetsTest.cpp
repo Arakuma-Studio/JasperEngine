@@ -186,4 +186,32 @@ TEST(LegacyParticlePresets, PresetsDoNotWriteDepth){
     EXPECT_TRUE(legacyParticlePresetsMigrated(presets["smoke"], false).inlineEffect.renderer.depthWrite) << "an old scene's smoke draws as it did";
 }
 
+// #100: magic's size over life (0.12 to 0, absolute) overrode the call's size, so size [0.36, 0.5]
+// drew as small as without it. A size without size_over_life scales the preset's over life with it;
+// an explicit size_over_life is taken as given
+TEST(LegacyParticlePresets, SizeScalesThePresetsSizeOverLife){
+    auto sizeEntry = [](const particles::ParticleEffectDocument& effect) -> const particles::SetOverAgeEntry* {
+        for (const particles::SetOverAgeEntry& e : effect.setOverAge.entries)
+            if (e.property == particles::SetProperty::Size) return &e;
+        return nullptr;
+    };
+    particles::ParticleEffectDocument plain, sized, explicitLife;
+    std::string error;
+    ASSERT_TRUE(mcp::particlePresetEffect(mcp::Json::object(), "magic", false, plain, error)) << error;
+    ASSERT_TRUE(mcp::particlePresetEffect(mcp::Json{{"size", {0.36, 0.5}}}, "magic", false, sized, error)) << error;
+    ASSERT_TRUE(mcp::particlePresetEffect(mcp::Json{{"size", {0.36, 0.5}}, {"size_over_life", {0.2, 0.1}}}, "magic", false, explicitLife, error)) << error;
+    const particles::SetOverAgeEntry* before = sizeEntry(plain);
+    const particles::SetOverAgeEntry* after = sizeEntry(sized);
+    ASSERT_NE(before, nullptr);
+    ASSERT_NE(after, nullptr);
+    EXPECT_NEAR(before->from.x, 0.12f, 1e-5f);
+    // the start size's middle went from 0.115 to 0.43
+    EXPECT_NEAR(after->from.x, 0.12f * 0.43f / 0.115f, 1e-4f) << "the preset's size over life still overrides the size";
+    EXPECT_NEAR(after->to.x, 0.0f, 1e-5f);
+    const particles::SetOverAgeEntry* given = sizeEntry(explicitLife);
+    ASSERT_NE(given, nullptr);
+    EXPECT_NEAR(given->from.x, 0.2f, 1e-5f);
+    EXPECT_NEAR(given->to.x, 0.1f, 1e-5f);
+}
+
 }  // namespace LegacyParticlePresetsTest_cpp
