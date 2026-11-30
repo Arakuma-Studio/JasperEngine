@@ -3,6 +3,7 @@
 
 #include "PoseAnimationWindow.h"
 #include "App.h"
+#include "widget/CanvasNavigation.h"
 
 #include "Backend.h"
 #include "Scene.h"
@@ -1463,9 +1464,13 @@ void editor::PoseAnimationWindow::drawStrip(){
     ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Colors::ToolbarBackground);
     ImGui::BeginChild("##PoseStrip", ImVec2(0, stripHeight), ImGuiChildFlags_None,
                       ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    // the wheel scrolls the strip sideways
-    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.0f && !ImGui::GetIO().KeyCtrl){
-        ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * cardWidth * 0.75f);
+    // the wheel scrolls the strip sideways, as a trackpad's two-finger drag does either way
+    const CanvasNav stripNav = canvasNavigation(ImGui::GetID("##PoseStripNavigation"), ImGui::IsWindowHovered());
+    if (stripNav.wheelY != 0.0f && !ImGui::GetIO().KeyCtrl){
+        ImGui::SetScrollX(ImGui::GetScrollX() - stripNav.wheelY * cardWidth * 0.75f);
+    }
+    if (stripNav.panX != 0.0f || stripNav.panY != 0.0f){
+        ImGui::SetScrollX(ImGui::GetScrollX() - stripNav.panX - stripNav.panY);
     }
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     std::vector<float> centres;
@@ -2004,11 +2009,17 @@ void editor::PoseAnimationWindow::drawTimingBar(){
     if ((hovered && edgeHover) || dragging){
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     }
-    if (hovered && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0.0f){
-        timingZoom = std::clamp(timingZoom * (ImGui::GetIO().MouseWheel > 0 ? 1.25f : 0.8f), 1.0f, 40.0f);
-    }else if (hovered && ImGui::GetIO().MouseWheel != 0.0f && timingZoom > 1.0f){
-        ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * Theme::dpi(40.0f));
+    // a trackpad: a pinch zooms (1.25x a notch), a two-finger drag scrolls the time
+    CanvasNavOptions timingNavOptions;
+    timingNavOptions.stepped = true;
+    const CanvasNav timingNav = canvasNavigation(ImGui::GetID("##PoseTimingNavigation"), hovered, timingNavOptions);
+    const float timingZoomNotches = (ImGui::GetIO().KeyCtrl ? timingNav.wheelY : 0.0f) + timingNav.zoom;
+    if (timingZoomNotches != 0.0f){
+        timingZoom = std::clamp(timingZoom * (timingZoomNotches > 0 ? 1.25f : 0.8f), 1.0f, 40.0f);
+    }else if (timingNav.wheelY != 0.0f && timingZoom > 1.0f){
+        ImGui::SetScrollX(ImGui::GetScrollX() - timingNav.wheelY * Theme::dpi(40.0f));
     }
+    if (timingNav.panX != 0.0f && timingZoom > 1.0f) ImGui::SetScrollX(ImGui::GetScrollX() - timingNav.panX);
     if (hovered && !dragging && edgeHover){
         const float value = poseui::timingEdgeValue(*animation, hover);
         ImGui::SetTooltip("%s of '%s': %.3f s\nDrag to change (snaps to frames; Alt: free)\nCtrl+wheel: zoom",

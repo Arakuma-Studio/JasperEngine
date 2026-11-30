@@ -25,7 +25,24 @@ The fields an entry shows are what its file declares:
   value); a buffer that does not load or run changes nothing;
 - a scene or a Prefab Mode stage you open shows the fields its scripts declare now, also when they
   changed while it was closed; that refresh does not mark the scene modified (the next save writes
-  it). Each file runs once per refresh, however many GameObjects use it.
+  it). Each file runs once per refresh, however many GameObjects use it;
+- a prefab takes the fields its scripts declare now when it is read and when a script changes, so
+  an instance made from it has them, and `set_script_properties` refreshes a GameObject's fields
+  first;
+- in a running game (a scene loaded with `SceneManager.loadScene` or `Transition.loadScene`, an
+  exported build), a declared property the stored scene lacks starts at its declared default.
+
+When a script's code changes a property's default, Project Settings > Scripting > **Changed
+Property Defaults** (`scripting.changed_property_defaults`) decides what happens to the values the
+scenes and prefabs store:
+
+- **Keep Stored Values** (`keep`): every stored value stays as it is, as in Unity; only a property
+  added, or one whose type changed, takes the default. Projects created now use it.
+- **Follow New Default** (`follow`): a stored value equal to the old default takes the new one (the
+  next save writes it), and the Console lists each change by scene, script and property with the
+  number of GameObjects. A project file without the setting (made before it) follows.
+
+The setting is one undo step in the window and saved in `project.yaml` (`changedPropertyDefaults`).
 
 ## Lists and Data Assets
 
@@ -367,7 +384,7 @@ is built or shipped.
 `Device` is the device the game runs on (`docs/device-tiers.md`):
 
 - the Device Tier it gets: `Device.tier` (a `DeviceTier`), `Device.gpuName`, `Device.tierReason`,
-  and `Device.tierApplied`;
+  `Device.tierApplied` and `Device.tierForced` (the project's Forced Tier);
 - a graphics menu's choice: `Device.setTier(DeviceTier.Low)`, then `Device.resetTier()` to go back;
 - the platform's thermal state: `Device.thermalState` (a `ThermalState`) and the event
   `Device.onThermalStateChanged(state)`;

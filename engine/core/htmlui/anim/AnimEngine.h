@@ -9,7 +9,9 @@
 // tick(HtmlUIClock::now()) every frame before the RmlUi context update, so anime runs on the
 // UI clock like CSS animations (Engine::timeScale does not slow it); timers created with
 // clock = "game" (or, without a clock, targets in a Game Time UI Document) run on the scaled
-// game time instead (HtmlUIClock::now(GAME_TIME) deltas: stopped outside Play and in its Pause).
+// game time instead (HtmlUIClock::now(GAME_TIME) deltas: stopped outside Play and in its Pause);
+// clock = "pausable" (or targets in an Unscaled Time (Pausable) document) on the real time that
+// holds while the game is paused (HtmlUIClock::now(UNSCALED_PAUSABLE) deltas, #254).
 // reset() drops everything (Engine::systemShutdown, the editor's play stop).
 
 #include "Export.h"
@@ -50,16 +52,16 @@ namespace jasperengine {
         ~AnimEngine();
 
         // once per frame (idempotent while the times do not change): the UI clock time in
-        // seconds; the game clock follows HtmlUIClock::now(GAME_TIME)
+        // seconds; the game and pausable clocks follow HtmlUIClock::now(GAME_TIME / UNSCALED_PAUSABLE)
         void tick(double uiTimeSeconds);
-        // both clocks explicitly, in seconds of game time accumulated (not deltas); tests
-        void tick(double uiTimeSeconds, double gameTimeSeconds);
+        // the clocks explicitly, in seconds accumulated (not deltas); tests
+        void tick(double uiTimeSeconds, double gameTimeSeconds, double pausableTimeSeconds = 0.0);
         // milliseconds, as Anime counts (reference tests)
-        void tickMilliseconds(double uiTimeMs, double gameTimeMs);
+        void tickMilliseconds(double uiTimeMs, double gameTimeMs, double pausableTimeMs = 0.0);
 
         // A recorder's first frame starts after asynchronous scene loading. Align the input
         // clocks without treating that load as animation time; existing progress is preserved.
-        void alignClockSources(double uiTimeSeconds, double gameTimeSeconds);
+        void alignClockSources(double uiTimeSeconds, double gameTimeSeconds, double pausableTimeSeconds = 0.0);
         // Manual preview seeks also need additive composition and deferred element writes.
         void flushValues();
 
@@ -102,6 +104,8 @@ namespace jasperengine {
         double uiNow = 0;
         double gameNow = 0;
         double lastGameSource = 0;
+        double pausableNow = 0;
+        double lastPausableSource = 0;
         bool ticked = false;
         bool updating = false;
         unsigned int tickPauseDepth = 0;

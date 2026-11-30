@@ -105,6 +105,9 @@ namespace jasperengine::editor {
         std::optional<ModelTangents> tangents;
         std::optional<RestPose> restPose;                   // model only
         std::optional<std::string> restPoseTake;            // model only; the take's name (absent: the first)
+        // model only (Unity's Scale Factor): the cook scales the model's positions, node
+        // translations, inverse binds and translation keys by it (above 0, up to 10000)
+        std::optional<float> scaleFactor;
         std::optional<GenerateLods> generateLods;
         std::optional<int> lodCount;               // levels after LOD 0, 1-3
         std::optional<LodReduction> lodReduction;
@@ -194,6 +197,7 @@ namespace jasperengine::editor {
         int lodCount = 3;
         LodReduction lodReduction = LodReduction::Balanced;
         bool shipSource = false;
+        float scaleFactor = 1.0f;
 
         // stable text of every field the cook reads, for the cache key
         std::string canonical() const;
@@ -232,8 +236,8 @@ namespace jasperengine::editor {
     bool validateModelSettingsField(const std::string& field, const YAML::Node& value, std::string& error);
     // the meta keys of R8's settings, in the Inspector's order
     const std::vector<std::string>& modelSettingKeys();
-    // a key the FBX conversion reads (Smoothness Source, Rest Pose and its Take): set on the model,
-    // never in a platform block or a project default
+    // a key of the model alone (Smoothness Source, Rest Pose and its Take, which the FBX conversion
+    // reads, and Scale Factor): set on the model, never in a platform block or a project default
     bool isModelOnlySettingKey(const std::string& key);
     // every key a model's section sets: R8's settings and the model-level materialCreationMode
     const std::vector<std::string>& modelImporterKeys();

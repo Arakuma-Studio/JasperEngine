@@ -210,3 +210,42 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
                  "paused Play records a moving CSS UI rather than a frozen clock")
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+ONE_SHOT_HTML = """<html><head><style>
+body { position: absolute; inset: 0; margin: 0; }
+#shot { position: absolute; left: 4px; top: 8px; width: 8px; height: 8px; background: #f00; animation: slide 3s linear both; }
+@keyframes slide { from { left: 4px; } to { left: 94px; } }
+</style></head><body><div id="shot"></div></body></html>
+"""
+
+
+async def test_play_restarts_one_shot_css_after_edit_mode(ed: Editor):
+    """#65: a document's one-shot CSS animation, already run in edit mode, starts again with plain Play (no recorder)."""
+    scene = (await ed.call("create_scene", name="OneShotUi", type="UI", path="scenes/OneShotUi"))["scene"]["id"]
+    await ed.call("write_file", path="assets/ui/one_shot.html", content=ONE_SHOT_HTML)
+    entity = (await ed.call("create_entity", scene=scene, type="ui_document", name="OneShot"))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=entity, values={"uidocument": {"filename": "assets/ui/one_shot.html"}})
+    await ed.call("save_scene", scene=scene)
+
+    async def shot_x():
+        result = await ed.call("inspect_ui", scene=scene, entity=entity, selector="#shot", depth=0)
+        return result["elements"][0]["box"][0]
+
+    edit_x = await shot_x()
+    for _ in range(240):
+        if edit_x >= 40:
+            break
+        await ed.call("wait", frames=2)
+        edit_x = await shot_x()
+    ed.check(edit_x >= 40, f"the animation ran in edit mode: {edit_x}")
+    try:
+        # held between calls: the UI clock stands at Play's start while we read it
+        await ed.call("play", action="start", scene=scene, fixed_fps=30, auto_pause=True)
+        play_x = await shot_x()
+        ed.check(play_x <= 8, f"Play starts the one-shot animation from its first keyframe: left {play_x}, edit mode had {edit_x}")
+        await ed.call("wait", frames=15)
+        moved = await shot_x()
+        ed.check(moved - play_x >= 10, f"and plays it on: {play_x} -> {moved}")
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)

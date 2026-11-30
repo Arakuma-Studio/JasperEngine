@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "NavigationWindow.h"
+#include "util/TextFit.h"
 #include "widget/ColorField.h"
 
 #include "App.h"
@@ -137,7 +138,7 @@ void NavigationWindow::drawAgents() {
         agents.push_back(agent);
         commit("Add Agent Type");
     }
-    ImGui::TextDisabled("Surfaces bake for one agent type; a change makes their bakes stale.");
+    textfit::wrappedDisabled("Surfaces bake for one agent type; a change makes their bakes stale.");
 }
 
 void NavigationWindow::drawAreas() {
@@ -189,7 +190,7 @@ void NavigationWindow::drawAreas() {
         ImGui::PopID();
     }
     ImGui::EndTable();
-    ImGui::TextDisabled("Costs are per metre (>= 1) and apply at once; Not Walkable is never entered.");
+    textfit::wrappedDisabled("Costs are per metre (>= 1) and apply at once; Not Walkable is never entered.");
 }
 
 void NavigationWindow::refresh() {

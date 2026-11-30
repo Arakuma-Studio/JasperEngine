@@ -9,6 +9,7 @@
 // SceneSettings.cpp shows up here without code.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "PaletteAssetField.h"
 #include "widget/ColorPickerWindow.h"
 #include "log/LogFormatCheck.h"
@@ -532,7 +533,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
                 ImGui::EndCombo();
             }
             if (std::strcmp(f.name, "palettePrecision") == 0 && settings.palettePrecision == PalettePrecision::HIGH)
-                ImGui::TextDisabled("Slower to bake: for palettes of many close shades");
+                editor::textfit::wrappedDisabled("Slower to bake: for palettes of many close shades");
             if (std::strcmp(f.name, "lutInputEncoding") == 0) {
                 // what the .cube's encoding resolves to (Auto: the proposal from its title and range)
                 const std::shared_ptr<const CubeLut> lut = getCachedColorLut(settings.lutTexture, settings.lutFlipGreen);

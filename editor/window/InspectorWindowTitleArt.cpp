@@ -9,6 +9,7 @@
 // or through edit_title.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "InspectorWindowTitleArt.h"
 
 #include "App.h"
@@ -174,7 +175,7 @@ void editor::InspectorWindow::drawTitleArtAsset(const fs::path& asset) {
     TitleArtDocument& document = *state.document;
     if (!document.editable()) {
         ImGui::TextWrapped("%s", document.versionError().c_str());
-        ImGui::TextDisabled("Read-only: this editor neither renders nor bakes it.");
+        textfit::wrappedDisabled("Read-only: this editor neither renders nor bakes it.");
         return;
     }
     if (!document.loadError().empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", document.loadError().c_str());

@@ -25,6 +25,8 @@ namespace jasperengine::editor {
 
     class GameWindow {
     private:
+        // the frame rate the game last ran at (statsFrameRate)
+        float playedFrameRate = 0.0f;
         std::string inputBlockedReason;
         // the Play Data menu (project-test-runner R21, R41): profiles, Save Snapshot..., Open Data Folder
         void drawPlayDataMenu();
@@ -197,6 +199,9 @@ namespace jasperengine::editor {
         // the workspace and forced at Play start (at once during Play); false for another name
         static bool chooseInputScheme(Project* project, const std::string& scheme);
         static int getAspectCount();
+        // The Stats box's frame rate: the editor's while the game runs or nothing plays; paused, the
+        // rate the game last ran at (`played` keeps it), not the editor redrawing the frozen frame
+        static float statsFrameRate(bool playing, bool paused, float editorFps, float& played);
         // the simulated device's safe rectangle in a game image of w x h pixels (MCP screenshot
         // safe_area_in_image); false without a device
         bool getSafeAreaInImage(float w, float h, Rect& rect) const;

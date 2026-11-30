@@ -568,6 +568,16 @@ namespace {
         }
         return false;
     }
+
+    // a folder from the project root down to `relative` (itself included) that holds a project.yaml
+    bool inNestedProject(const fs::path& projectPath, const fs::path& relative) {
+        fs::path folder = projectPath;
+        for (const fs::path& part : relative) {
+            folder /= part;
+            if (editor::AssetTypes::isNestedProject(folder)) return true;
+        }
+        return false;
+    }
 }
 
 void editor::AssetDatabase::setLinkedEntryLimitForTesting(size_t limit) {
@@ -1567,6 +1577,10 @@ void editor::AssetDatabase::collect(const fs::path& fullPath, std::vector<std::s
     if (fullPath != projectPath && pending.empty() && !identityTargetAllowed(start)) {
         return;
     }
+    // named on its own inside another project (a watcher event, an import): the walk never enters it
+    if (fullPath != projectPath && insideProject(toRelative(fullPath)) && inNestedProject(projectPath, toRelative(fullPath))) {
+        return;
+    }
     if (pending.empty() && (fs::is_regular_file(start, ec) || (AssetTypes::isFolderAsset(start.filename().string()) && fs::is_directory(start, ec)))) {
         consider(start);
         // a file's meta goes with it
@@ -1594,7 +1608,7 @@ void editor::AssetDatabase::collect(const fs::path& fullPath, std::vector<std::s
                 if (AssetTypes::isFolderAsset(entry.path().filename().string())) {
                     consider(entry.path());
                     it.disable_recursion_pending();
-                } else if (AssetTypes::isSkippedDirectory(entry.path().filename().string())) {
+                } else if (AssetTypes::isSkippedDirectoryAt(entry.path())) {
                     it.disable_recursion_pending();
                 }
                 continue;
@@ -1645,7 +1659,7 @@ void editor::AssetDatabase::collectLinks(std::set<std::string>& pending, std::ve
             if (fs::is_regular_file(status)) fileLinks.push_back(relative);
             continue;
         }
-        if (AssetTypes::isSkippedDirectory(fs::path(relative).filename().string())) continue;
+        if (AssetTypes::isSkippedDirectoryAt(full)) continue;
         const fs::path real = safewrite::resolvedPath(full);
         if (real.empty()) continue;
         if (crossesMovedRoot(full.lexically_normal())) {
@@ -1696,7 +1710,7 @@ void editor::AssetDatabase::collectLinks(std::set<std::string>& pending, std::ve
                 if (AssetTypes::isFolderAsset(name)) {
                     considerFile(entryRelative.generic_string());
                     it.disable_recursion_pending();
-                } else if (AssetTypes::isSkippedDirectory(name)) {
+                } else if (AssetTypes::isSkippedDirectoryAt(entry.path())) {
                     it.disable_recursion_pending();
                 } else if (table.outside.size() > 1) {
                     // a folder another link already names (a link to the parent of a linked folder)

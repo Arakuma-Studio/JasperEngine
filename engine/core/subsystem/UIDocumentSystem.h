@@ -14,6 +14,7 @@
 #include "SubSystem.h"
 #include "UIDocumentInput.h"
 #include "math/Matrix4.h"
+#include "math/Vector3.h"
 #include "math/Rect.h"
 #include "render/PipelineState.h"
 #include "render/Render.h"
@@ -98,7 +99,7 @@ namespace jasperengine{
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and
         // viewCanvasHeight: the canvas the camera shows (the editor's Game view outside Play frames
-        // the project canvas, which the documents' layout may not be): the documents' frame keeps
+        // its game canvas, which the documents' layout may not be): the documents' frame keeps
         // its canvas pixels' size in it from the top-left corner; 0 fills the viewport
         void drawComposite(PipelineType colorPipeline, bool flipY, int msaaSamples = 1, float viewCanvasWidth = 0.0f,
                            float viewCanvasHeight = 0.0f);
@@ -108,8 +109,8 @@ namespace jasperengine{
         bool eventOnPointerUp(int button, float x, float y, int mods);
         bool eventOnPointerMove(float x, float y, int mods);
 
-        // the editor lays documents out at the project canvas whatever the view size
-        // (mirrors UISystem::setAnchorReferenceSize)
+        // the editor lays documents out outside Play at the game canvas of its Game view, whatever
+        // the size of the view drawing them (mirrors UISystem::setAnchorReferenceSize)
         void setReferenceSize(int width, int height);
         void clearReferenceSize();
         // where the editor lays a scaled document out at the UI size: the world size it covers
@@ -133,6 +134,13 @@ namespace jasperengine{
         bool hasDocuments() const;      // any UIDocumentComponent with a filename
         bool isAllLoaded() const;       // every enabled document loaded or failed, and (if any visible) a frame rendered
         HtmlUIContext* getContext() const;   // internal/tests
+        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
+        // (Scene::isDocumentScaled), else the canvas
+        void getLayoutSize(int& width, int& height) const;
+        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
+        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
+        // scaled scene, else the layout size
+        void getFrameSize(float& width, float& height) const;
 
         // ---- phase 1. Declared by the wave-0 commit, defined by each package in its own .cpp ----
 
@@ -250,6 +258,10 @@ namespace jasperengine{
         // place (R27-R31), falling back to the rebuild when it cannot; the 2-argument form uses
         // the system's mode (setReloadMode: the editor preference, PATCH by default)
         void reloadDocument(Entity entity, bool preserveState, UIReloadMode mode);
+        // Play's start in the editor, before the scripts' init (#65): the Unscaled Time documents with CSS animations
+        // that loaded in edit mode load again, so their one-shot animations start with the game, as on an exported
+        // game's first load
+        void reloadDocumentsForPlay();
         // this system's mode (tests, tools); the editor preference is the process-wide default
         void setReloadMode(UIReloadMode mode);
         UIReloadMode getReloadMode() const;
@@ -320,6 +332,24 @@ namespace jasperengine{
         // format target (flipY: the pass renders flipped, as drawComposite's)
         void drawWorldDocument(Entity entity, CameraComponent& camera, const RenderTargetFormat& target, bool flipY);
 
+        // --- #258 world anchors (UIDocumentSystem.cpp) ---
+        // `element` of the screen document `entity` follows a world point: target's world
+        // position plus offset (offset itself when target is NULL_ENTITY) in targetScene, seen
+        // through that scene's `camera` (its main camera when NULL_ENTITY). Each frame its left
+        // and top become the point's document px, and it is hidden (visibility) while the point is
+        // behind the camera, the target inactive or gone, or targetScene not running. Resolved
+        // before the layout of the update, and again after the late transform pass when something
+        // moved then. False with `error` for an element of another document or a document drawn
+        // into a texture or the world. A new anchor of the element replaces its old one.
+        bool setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera,
+                            std::string& error);
+        // false when it had none; left, top and visibility keep the last values written
+        bool clearWorldAnchor(const UIElement& element);
+        size_t getWorldAnchorCount(Entity entity) const;
+        // late: Engine::runFrame after the late transform pass (the context is laid out again
+        // when an element moved); nothing to do without anchors
+        void updateWorldAnchors(bool late);
+
         // --- p2-html (UIDocumentSystemCompat.cpp, phase-2 §3.12, hooks H1b/H4) ---
         // the compile of an .html document (the compat layer's RML, source map, diagnostics);
         // null for .rml documents and before the load
@@ -354,13 +384,6 @@ namespace jasperengine{
         bool ensureContext();
         // unloads every document, then drops the GPU objects, the RmlUi context and RmlUi
         void destroyContext();
-        // context dimensions: the reference size where set, else the Canvas Scaler's UI size
-        // (Scene::isDocumentScaled), else the canvas
-        void getLayoutSize(int& width, int& height) const;
-        // the world rectangle (0,0)-(w,h) a screen document covers under a UI or 2D camera: the
-        // frame size where set, else the UI size (UI camera) or the game canvas (2D camera) of a
-        // scaled scene, else the layout size
-        void getFrameSize(float& width, float& height) const;
         static std::unordered_map<const Rml::Context*, Scene*>& contextScenes();
         // load/unload, z-index and visibility of one component's document
         void applyComponent(Entity entity, UIDocumentComponent& document);
@@ -391,6 +414,23 @@ namespace jasperengine{
         float cursorOverlayAt[2] = {0.0f, 0.0f};            // the position applied, context px
         // canvas px to context px and back
         void toCanvas(float& x, float& y) const;
+
+        // #258: an element pinned over a world point, and what was written to it last
+        struct WorldAnchor {
+            std::shared_ptr<UIElement> element;
+            Entity document = NULL_ENTITY;
+            Scene* targetScene = nullptr;
+            Entity target = NULL_ENTITY;
+            Vector3 offset;
+            Entity camera = NULL_ENTITY;
+            float left = 0.0f;
+            float top = 0.0f;
+            bool written = false;
+            bool hidden = false;
+        };
+        std::vector<WorldAnchor> worldAnchors;
+        // the canvas point of an anchor this frame; false when it is not to be shown
+        bool resolveWorldAnchor(const WorldAnchor& anchor, Vector3& canvasPoint) const;
 
         // safe-area spec 6.4: env(safe-area-inset-*) reads the --jasper-safe-area-inset-* custom
         // properties set on each document root; what each document got last

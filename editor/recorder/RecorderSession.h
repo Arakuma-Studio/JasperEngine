@@ -199,6 +199,8 @@ namespace jasperengine::editor::recorder {
         // Game Time documents and clock = "game" anime: pinned too, advanced by the scaled step
         std::optional<double> previousFixedGameTime;
         double recordingGameTime = 0.0;
+        std::optional<double> previousFixedPausableTime;
+        double recordingPausableTime = 0.0;
         uint64_t recordingGameFrame = 0;
         bool animationClocksAligned = false;
         std::chrono::steady_clock::time_point startTime;

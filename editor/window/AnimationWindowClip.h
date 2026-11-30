@@ -197,6 +197,10 @@ namespace jasperengine::editor{
         // view state
         float pixelsPerSecond = 160.0f;
         float scrollX = 0.0f;
+        // this frame's trackpad pinch (notches) and vertical two-finger drag over the Curves view,
+        // which zoom and pan its values (the sheet reads the gesture, widget/CanvasNavigation.h)
+        float curvesTrackpadZoom = 0.0f;
+        float curvesTrackpadPanY = 0.0f;
         bool showFrames = true;
         float labelWidth = 320.0f;          // unscaled; the splitter resizes it
         std::set<std::string> expanded;     // "path|channel" of unfolded rows

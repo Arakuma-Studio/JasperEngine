@@ -1009,6 +1009,28 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 d.thermalResponse[g] = on;
                 return true;
             }));
+        {
+            Setting forced = deviceSetting(std::string("quality.forced_tier.") + DeviceNames::group(group), "enum",
+                std::string("The tier every ") + DeviceNames::groupLabel(group) + " player uses whatever its GPU; detect: the detected tier. "
+                "Device.setTier and --device-tier still choose another.",
+                [g](const DeviceSettings& d) { return Json(d.forcedTier[g] ? DeviceNames::tier(*d.forcedTier[g]) : "detect"); },
+                [g](DeviceSettings& d, const Json& v, std::string& e) {
+                    std::string text;
+                    if (!readString(v, text, e, 16)) return false;
+                    DeviceTier tier = DeviceTier::Low;
+                    if (text == "detect") {
+                        d.forcedTier[g].reset();
+                    } else if (DeviceNames::tierFromName(text.c_str(), tier)) {
+                        d.forcedTier[g] = tier;
+                    } else {
+                        e = "must be detect, low, medium, high or ultra";
+                        return false;
+                    }
+                    return true;
+                });
+            forced.values = {"detect", "low", "medium", "high", "ultra"};
+            add(forced);
+        }
         add(deviceSetting(std::string("graphics.upload_budget_mb.") + DeviceNames::group(group), "int",
             std::string("MB of queued texture and buffer uploads a ") + DeviceNames::groupLabel(group) +
             " frame runs at most (a larger one goes alone); the rest waits for the next frames.",
@@ -2223,7 +2245,7 @@ std::vector<Setting> mcpSettingsTable() {
                 const std::string family = modelFamilyName((ModelFamily)f);
                 // each R8 setting's default for models that do not set it ("" = the built-in default)
                 for (const std::string& metaKey : modelSettingKeys()) {
-                    // the FBX conversion's keys are each model's own
+                    // the model-only keys (the FBX conversion's, Scale Factor) are each model's own
                     if (isModelOnlySettingKey(metaKey)) continue;
                     const std::vector<std::string>& choices = modelEnumValues(metaKey);
                     const bool isBool = metaKey == "weldVertices" || metaKey == "shipSource";
@@ -4090,6 +4112,25 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.changed_property_defaults";
+            s.type = "enum";
+            s.values = {"keep", "follow"};
+            s.description = "A script property's default changed in code: keep leaves every stored value (Unity); follow moves the "
+                            "values equal to the old default to the new one and logs each. Projects from before it follow.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->followsPropertyDefaults() ? "follow" : "keep"); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                const std::string text = value.is_string() ? value.get<std::string>() : std::string();
+                if (text != "keep" && text != "follow") {
+                    error = "must be keep or follow";
+                    return false;
+                }
+                if (apply) ctx.project()->setChangedPropertyDefaults(text == "keep" ? ChangedPropertyDefaults::Keep : ChangedPropertyDefaults::Follow);
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -4668,6 +4709,30 @@ std::vector<Setting> mcpSettingsTable() {
         }
         {
             Setting s;
+            s.key = "preferences.scene_view.two_finger_drag";
+            s.type = "enum";
+            s.values = {"pan", "zoom"};
+            s.preference = true;
+            s.description = "Scene View: what a trackpad's two-finger drag does in the Scene view and the other pannable views "
+                            "(pan; zoom: as a mouse wheel). A pinch zooms either way.";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getSceneViewSettings().twoFingerZoom ? "zoom" : "pan"); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pan" && value.get<std::string>() != "zoom")) {
+                    error = "must be pan or zoom";
+                    return false;
+                }
+                if (apply) {
+                    SceneViewSettings settings = AppSettings::getSceneViewSettings();
+                    settings.twoFingerZoom = value.get<std::string>() == "zoom";
+                    AppSettings::setSceneViewSettings(settings);
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
+            Setting s;
             s.key = "preferences.project_hub_at_startup";
             s.type = "enum";
             s.values = {"when_no_project", "always"};
@@ -5074,6 +5139,7 @@ const Placement placements[] = {
     {"scripting.lua_dir", "Scripting", "", "Lua Directory", "lua"},
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
+    {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},
@@ -5121,6 +5187,7 @@ const Placement placements[] = {
     {"preferences.sound_browser_match_loudness", "General", "Sound Browser", "Match Loudness", "sound browser audition loudness lufs"},
     {"preferences.textures.uncompressed_previews", "General", "Textures", "Uncompressed Desktop Previews", "texture cook bc7 bc1 compression software renderer llvmpipe ci uncompressed rgba8 preview"},
     {"preferences.project_hub_at_startup", "General", "", "Show Project Hub at Startup", "project hub startup launcher templates"},
+    {"preferences.scene_view.two_finger_drag", "Scene View", "Navigation", "Two-Finger Drag", "trackpad touchpad gesture pinch scroll pan zoom magic mouse"},
     {"preferences.cjk_font_language", "General", "Editor Font", "CJK Font Language", "cjk chinese japanese korean kanji hanja han font language glyphs"},
     {"preferences.cmake_path", "External Tools", "Desktop Build", "CMake", "cmake executable"},
     {"preferences.build_c_compiler", "External Tools", "Desktop Build", "Compiler", "compiler kit c"},
@@ -5160,7 +5227,7 @@ void shaderCreationRowPlacement(const std::string& key, SettingRow& row) {
     }
 }
 
-// Quality > Device Tiers (quality.device_tiers.<group>.<tier>), Quality > Thermal Response
+// Quality > Device Tiers (quality.device_tiers.<group>.<tier>, quality.forced_tier.<group>), Quality > Thermal Response
 // (quality.thermal_response.<group>), Graphics > Upload Budget (graphics.upload_budget_mb.<group>)
 bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     auto groupLabel = [](const std::string& name) {
@@ -5170,6 +5237,14 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
     static const std::string tiers = "quality.device_tiers.";
     static const std::string thermal = "quality.thermal_response.";
     static const std::string upload = "graphics.upload_budget_mb.";
+    static const std::string forced = "quality.forced_tier.";
+    if (key.rfind(forced, 0) == 0) {
+        row.page = "Quality";
+        row.section = "Device Tiers";
+        row.label = "Forced Tier (" + groupLabel(key.substr(forced.size())) + ")";
+        row.keywords = "device tier force fixed override detection low medium high ultra";
+        return true;
+    }
     if (key.rfind(tiers, 0) == 0) {
         const std::string rest = key.substr(tiers.size());
         const size_t dot = rest.find('.');
@@ -5342,7 +5417,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Scripting", SettingsScope::Preference, 3, "hot reload during play external script editor"},
         {"Undo", SettingsScope::Preference, 4, "undo redo history"},
         {"Lattice", SettingsScope::Preference, 5, "lattice cage deformer"},
-        {"Scene View", SettingsScope::Preference, 6, "picking pick drop surface rulers animation preview particles"},
+        {"Scene View", SettingsScope::Preference, 6, "navigation trackpad touchpad pinch picking pick drop surface rulers animation preview particles"},
         {"External Tools", SettingsScope::Preference, 7, "cmake compiler emscripten ffmpeg"},
         {"Logging", SettingsScope::Preference, 8, "log levels"},
         {"Pixel Art", SettingsScope::Preference, 9, "sprite preview agent edits highlight"},

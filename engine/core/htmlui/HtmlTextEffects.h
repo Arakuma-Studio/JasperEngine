@@ -85,7 +85,7 @@ namespace jasperengine::htmlui {
             std::string value;
             HtmlTextEffect effect;
             int iterations = -1;     // -1 infinite
-            // text-effect-time: ui, game, or auto (the document's Update Mode)
+            // text-effect-time: ui, game, pausable, or auto (the document's Update Mode)
             UIDocumentUpdateMode clock = UIDocumentUpdateMode::UNSCALED_TIME;
             double start = 0.0;
             double cycleStart = 0.0;

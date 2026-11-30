@@ -1815,6 +1815,8 @@ void LuaBinding::pushScriptInstanceBase(lua_State* L) {
         {"getScriptInChildren", luaGetScriptInChildren},
         {"getScriptsInChildren", luaGetScriptsInChildren},
         {"getScriptInParent", luaGetScriptInParent},
+        {"hasComponent", luaHasComponent},
+        {"getComponent", luaGetComponent},
         {nullptr, nullptr}
     };
     luaL_setfuncs(L, methods, 0);

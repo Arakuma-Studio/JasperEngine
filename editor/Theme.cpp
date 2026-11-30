@@ -117,7 +117,9 @@ void jasperengine::editor::Theme::apply() {
     const ImVec4 accent    = hex(0x3A79BB); // focus accents: active tab line, nav, drops
 
     colors[ImGuiCol_Text]                       = hex(0xD2D2D2);
-    colors[ImGuiCol_TextDisabled]               = hex(0x808080);
+    // hints and secondary lines are drawn in it, so it keeps 4.5:1 on the panel (WCAG AA; 0x808080
+    // had 3:1) while staying well apart from the text colour
+    colors[ImGuiCol_TextDisabled]               = hex(0xA2A2A2);
     colors[ImGuiCol_WindowBg]                   = panel;
     colors[ImGuiCol_ChildBg]                    = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
     colors[ImGuiCol_PopupBg]                    = hex(0x2F2F2F);
@@ -204,7 +206,7 @@ void jasperengine::editor::Theme::apply() {
     Colors::IconButtonActive = ImVec4(1.0f, 1.0f, 1.0f, 0.14f);
     Colors::FileCardBackground = hex(0x323232);
     Colors::FileCardBackgroundHovered = hex(0x3F3F3F);
-    Colors::SubtleText = hex(0x9A9A9A);
+    Colors::SubtleText = hex(0xACACAC);
     Colors::filenameLabel = field;
     Colors::ExtEntityButton = hex(0x4F5D6E);
     Colors::ExtEntityButtonHovered = hex(0x5C6B7D);

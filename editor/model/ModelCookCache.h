@@ -85,6 +85,12 @@ namespace jasperengine::editor {
         std::vector<GltfDiagnostic> diagnostics;
         std::vector<std::string> transcoded;
         int authoredLodPrimitives = 0;                  // primitives whose levels are MSFT_lod's (R4)
+        // the Model Audit's surface checks of the source's triangles (ModelCooker::measureSurface),
+        // a line a mesh: "Pillar: 4 open edges" (an edge of one triangle: a missing face, or a
+        // plane, card or leaf by design) and, with Normals Import, "Bottle: 30 of 32 soft edges
+        // drawn hard" (one normal per triangle). A record of an older cook has neither.
+        std::vector<std::string> openMeshes;
+        std::vector<std::string> facetedMeshes;
         double cookMs = 0.0;
 
         // "None" or "Up to 0.02% of the model's size"

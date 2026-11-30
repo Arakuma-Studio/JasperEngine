@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/TerrainQualityPanel.h"
+#include "util/TextFit.h"
 #include "export/SizeBudget.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
@@ -1527,7 +1528,7 @@ void ProjectSettingsWindow::drawRootsConfirmation() {
         if (!plan.textReferencesBroken.empty()) {
             ImGui::Text("%zu text reference(s) (require, HTML, CSS, #include) will still name the old paths.", plan.textReferencesBroken.size());
         }
-        ImGui::TextDisabled("This cannot be undone; changing the directories back moves the files back.");
+        textfit::wrappedDisabled("This cannot be undone; changing the directories back moves the files back.");
         EditorModal::message(std::to_string(files) + " referenced file(s) or folder(s) move into the new directories; " +
                              std::to_string(plan.rewritten.size()) + " file(s) are rewritten. This cannot be undone.");
     }
@@ -2142,7 +2143,7 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
             ImGui::PopID();
         }
         if (remove >= 0) globs.erase(globs.begin() + remove);
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         ImGui::InputTextWithHint((std::string("##") + id).c_str(), "assets/levels/**", input, inputSize);
         ImGui::SameLine();
         std::string error;
@@ -2290,7 +2291,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             }
             ImGui::TableSetColumnIndex(1);
             ImGui::Spacing();
-            ImGui::TextDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
+            textfit::wrappedDisabled("Canvas Scaler of the UI scenes and HTML UI documents (a scene can override it)");
             drawCanvasScalerFields("##UIScale", m_uiScale);
             if (m_uiScale.mode != UIScaleMode::FollowGameCanvas && m_canvasWidth > 0 && m_canvasHeight > 0) {
                 float viewWidth = 0.0f, viewHeight = 0.0f, dpi = 0.0f;
@@ -3088,6 +3089,20 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("Each tier caps the project's (and the scene's) values on the devices that get it: a tier never raises "
                        "quality. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
+    }
+
+    // a game that ships one tier: its players skip what detection picks (#603)
+    if (settingsui::beginRow((std::string("quality.forced_tier.") + DeviceNames::group(group)).c_str())) {
+        if (projectBeginSettingsRow("Forced Tier", d.forcedTier[g] != defaults.forcedTier[g])) d.forcedTier[g] = defaults.forcedTier[g];
+        static const char* const forcedLabels[] = {"Detect", "Low", "Medium", "High", "Ultra"};
+        int forcedIndex = d.forcedTier[g] ? (int)*d.forcedTier[g] + 1 : 0;
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        if (ImGui::Combo("##ForcedTier", &forcedIndex, forcedLabels, DEVICE_TIER_COUNT + 1)) {
+            if (forcedIndex == 0) d.forcedTier[g].reset();
+            else d.forcedTier[g] = (DeviceTier)(forcedIndex - 1);
+        }
+        endSettingsRow("Every player of this platform uses this tier whatever its GPU (detection still runs and is logged). "
+                       "Device.setTier and --device-tier still choose another; the Game view's Device menu simulates a tier in Play.");
     }
 
     // a header of the tiers, then one row per setting
@@ -4008,7 +4023,7 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                 }
                 if (remove >= 0) m_localization.languages.erase(m_localization.languages.begin() + remove);
                 if (up > 0) std::swap(m_localization.languages[(size_t)up], m_localization.languages[(size_t)up - 1]);
-                ImGui::SetNextItemWidth(160.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(160.0f));
                 ImGui::InputTextWithHint("##LocalizationAdd", "de, pt-BR, zh-Hant", m_localizationInput, sizeof(m_localizationInput));
                 ImGui::SameLine();
                 std::string error;
@@ -4082,10 +4097,10 @@ void ProjectSettingsWindow::drawLocalizationSettings() {
                     ImGui::PopID();
                 }
                 if (!removeLanguage.empty()) m_localization.fonts.erase(removeLanguage);
-                ImGui::SetNextItemWidth(80.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                 ImGui::InputTextWithHint("##LocalizationFontLanguage", "ja", m_localizationFontLanguage, sizeof(m_localizationFontLanguage));
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(200.0f);
+                ImGui::SetNextItemWidth(Theme::dpi(200.0f));
                 ImGui::InputTextWithHint("##LocalizationFontPath", "fonts/NotoSansJP.ttf", m_localizationFontPath, sizeof(m_localizationFontPath));
                 ImGui::SameLine();
                 const bool fontValid = TitleArtLanguage::isValid(m_localizationFontLanguage) && m_localizationFontPath[0];
@@ -4163,7 +4178,7 @@ void ProjectSettingsWindow::drawDialogueSettings() {
                     ImGui::PushID(static_cast<int>(i));
                     dialogueTextField("##name", variable.name, 90.0f, "gold");
                     ImGui::SameLine();
-                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
                     if (ImGui::BeginCombo("##type", variable.type.c_str())) {
                         for (const char* type : types) {
                             if (ImGui::Selectable(type, variable.type == type)) variable.type = type;
@@ -4495,6 +4510,24 @@ void ProjectSettingsWindow::drawScriptingSettings() {
                 ", Clang " JASPERENGINE_CXX_FLOOR_CLANG ", Apple Clang " JASPERENGINE_CXX_FLOOR_APPLECLANG
                 " or MSVC " JASPERENGINE_CXX_FLOOR_MSVC
                 " (Visual Studio 2022) or newer. C++23 exports to Xcode need Xcode 16 or newer.");
+        }
+
+        // applied at once, one undo step of the project (it decides what the next refresh writes)
+        if (settingsui::beginRow("scripting.changed_property_defaults")) {
+            static const char* const modes[] = {"Keep Stored Values", "Follow New Default"};
+            const int current = m_project->followsPropertyDefaults() ? 1 : 0;
+            int selected = current;
+            drawComboSetting("Changed Property Defaults", "##ChangedPropertyDefaults", modes, 2, selected,
+                Project::newProjectChangedPropertyDefaults == ChangedPropertyDefaults::Keep ? 0 : 1,
+                "When a script's code changes a property's default: Keep Stored Values leaves every value the scenes "
+                "and prefabs store (as Unity does); Follow New Default moves the values equal to the old default to the "
+                "new one (written with the next save) and lists them in the Console. Projects made before this setting follow.");
+            if (selected != current) {
+                auto* command = new ProjectSettingsValuesCmd(m_project, {{"scripting.changed_property_defaults", selected == 0 ? "keep" : "follow"}},
+                                                             "Change Changed Property Defaults");
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+            }
         }
     });
 }
@@ -7362,7 +7395,7 @@ void ProjectSettingsWindow::drawShaderGlobals() {
                     if (use.binding && (use.global == row.decl.name || use.global == row.originalName))
                         ImGui::BulletText("%s", ShaderGlobalsUsage::describe(use).c_str());
                 }
-                ImGui::TextDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
+                textfit::wrappedDisabled("They stay, reading 0 until a script sets the global (check_shader reports them).");
                 if (ImGui::Button("Remove")) {
                     removeRow = m_shaderGlobalRemove;
                     ImGui::CloseCurrentPopup();
@@ -7416,7 +7449,7 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
     if (m_project && !m_project->isTerrainQualityWritten()) {
-        ImGui::TextDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
+        textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {
         if (projectBeginSettingsRow("Ship All Terrain Tiers", m_shipAllTerrainTiers)) {
