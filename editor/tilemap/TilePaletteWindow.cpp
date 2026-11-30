@@ -17,11 +17,13 @@
 #include "sceneview/SceneViewVisibility.h"
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/LevelEdit.h"
 #include "tilemap/ObjectPlacementTool.h"
 #include "tilemap/TileLayerList.h"
 #include "tilemap/TilePageTextures.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
 
@@ -690,6 +692,60 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
     return true;
 }
 
+// S104 R96: a Values layer's tab: its value table as coloured rows; a click chooses the value the
+// brushes paint (the first row, Erase, paints 0) and arms Paint
+void TilePaletteWindow::drawValues(const TileLayerContext& context) {
+    TilemapTools& tools = TilemapTools::get();
+    TileBrushState& brush = tools.brush();
+    if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
+    const TileValueTableRef table = tilemapvalues::tableOf(*context.layer);
+    if (!table.known()) {
+        const std::string& path = context.layer->tileRules.path;
+        ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TileRulesPool::lastError(TileRulesPool::pathOf(context.layer->tileRules)).c_str());
+        return;
+    }
+    if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+    if (!ImGui::BeginTabBar("##TilePaletteValueTabs")) return;
+    if (ImGui::BeginTabItem("Values")) {
+        const auto choose = [&](int value) {
+            brush.value = value;
+            brush.terrainOn = false;
+            brush.randomOn = false;
+            if (!tools.isToolActive() || tools.currentTool() == TileTool::Select || tools.currentTool() == TileTool::Picker) tools.activate(TileTool::Paint);
+        };
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float chip = ImGui::GetFontSize();
+        if (ImGui::Selectable("    Erase (0)##valueRow.0", brush.value == TILE_VALUE_EMPTY)) choose(TILE_VALUE_EMPTY);
+        ImGui::SetItemTooltip("Paint 0: the brushes erase values");
+        {
+            const ImVec2 min = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x + style.ItemInnerSpacing.x, min.y + 1.0f), ImVec2(min.x + chip, min.y + chip - 1.0f),
+                                                IM_COL32(200, 200, 200, 255));
+        }
+        for (const TileValueDef& def : *table.values) {
+            ImGui::PushID(def.value);
+            const std::string label = "    " + std::to_string(def.value) + "  " + def.name + "##valueRow." + def.name;
+            if (ImGui::Selectable(label.c_str(), brush.value == def.value)) choose(def.value);
+            const ImVec2 min = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x + style.ItemInnerSpacing.x, min.y + 1.0f), ImVec2(min.x + chip, min.y + chip - 1.0f),
+                                                      tilepalette::colorFromHex(def.color));
+            std::string tooltip = std::string("Collision: ") + tilerules::collisionName(def.collision);
+            if (!def.group.empty()) tooltip += "\nGroup: " + def.group;
+            if (def.navArea >= 0) tooltip += "\nNavigation Area: " + std::to_string(def.navArea);
+            ImGui::SetItemTooltip("%s", tooltip.c_str());
+            ImGui::PopID();
+        }
+        if (table.values->empty()) ImGui::TextDisabled("The Tile Rules have no values: add them in the Tile Rules window.");
+        const TileLayerBounds bounds = tilemapvalues::layerBounds(context.scene, context.entity);
+        if (bounds.bounded) {
+            ImGui::TextDisabled("Painted only inside its Level: cells (%d, %d) to (%d, %d)", bounds.cells.minX, bounds.cells.minY, bounds.cells.maxX,
+                                bounds.cells.maxY);
+        }
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+}
+
 // the active layer's tabs (the tile tabs: S104 R96 gives each layer kind its own, chosen here)
 void TilePaletteWindow::drawBody() {
     TilemapTools& tools = TilemapTools::get();
@@ -705,6 +761,8 @@ void TilePaletteWindow::drawBody() {
         }
     } else if (!context.layer) {
         ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+    } else if (tilemapvalues::isValuesLayer(*context.layer)) {
+        drawValues(context);
     } else if (!context.tileset) {
         // a set path that does not load says why, rather than "no Tileset"
         const std::string& path = context.layer->tileset.path;

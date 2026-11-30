@@ -198,6 +198,9 @@ namespace jasperengine::editor{
         const char* suggestionsEmpty = nullptr;   // shown in the dropdown when there are none
         // What a number typed into the row's fields is in (25cm on a Meters field), S23 R25
         NumericUnit unit = NumericUnit::None;
+        // Asset rows: why `asset` may not be assigned to `entity` now ("" when it may); a refused
+        // assignment writes nothing and logs the reason with its fix (S104 R134's Tile Rules)
+        std::function<std::string(Entity entity, const AssetRef& asset)> assetRefusal = nullptr;
     };
 
     // One row the Inspector drew (get_inspector_layout, docs/specs/S08-reflection.md R28): the
@@ -1046,6 +1049,11 @@ namespace jasperengine::editor{
         // grid tilemaps (S50), at the end of InspectorWindow.cpp: a unit of their own would include the Mesh component once more
         void drawGridComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // S104 R111 (InspectorTilemapRules.cpp): Tile Rules, Rule Layer, Value Source, Enabled Groups,
+        // Runtime Rules and Generated Tiles, the rows that apply to the layer's kind, in its table;
+        // then (one layer) the Edit Rules and Refresh buttons
+        void drawTilemapLayerRulesRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities, const RowSettings& base);
+        void drawTilemapLayerRulesButtons(SceneProject* sceneProject, Entity layer);
         void drawTilemapConvertSection(SceneProject* sceneProject, Entity entity);
         void drawTerrainComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // T6 R65 (InspectorVoxels.cpp)

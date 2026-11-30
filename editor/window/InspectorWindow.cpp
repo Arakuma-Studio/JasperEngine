@@ -4159,6 +4159,15 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 }
                 ImGui::EndDragDropTarget();
             }
+            if (assign && settings.assetRefusal){
+                for (Entity& entity : entities){
+                    const std::string refusal = settings.assetRefusal(entity, assigned);
+                    if (refusal.empty()) continue;
+                    Out::warning("%s: %s", label.c_str(), refusal.c_str());
+                    assign = false;
+                    break;
+                }
+            }
             if (assign){
                 for (Entity& entity : entities){
                     cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
@@ -15102,6 +15111,7 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
 
     beginTable(cpType, getLabelSize("Animation Speed"));
     propertyRow(RowPropertyType::Asset, cpType, "tileset", "Tileset", sceneProject, entities, tileset);
+    drawTilemapLayerRulesRows(cpType, sceneProject, entities, base);
     propertyRow(RowPropertyType::Color4L, cpType, "tint", "Tint", sceneProject, entities, base);
     propertyRow(RowPropertyType::Material, ComponentType::MeshComponent, "submeshes[0].material", "Material", sceneProject, entities, base);
     drawSortingRows(ComponentType::MeshComponent, sceneProject, entities);
@@ -15141,7 +15151,15 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
             edit.patch.setValue(store, cell, 0);
             edit.patch.setTerrainValue(store, cell, TERRAIN_NONE_VALUE);
         }
-        CommandHandle::get(sceneId)->addCommandNoMerge(new tilemap::TilemapCellsCmd(project, sceneId, layerEntity, edit.patch.changes(), "Erase Tiles"));
+        // S104 R40: an import's baked tiles go with the cells
+        if (layer.tileRules.empty() && layer.bakedTiles.isSet() && !layer.bakedTiles.read().empty()) {
+            TileEntries& baked = layer.bakedTiles.edit();
+            for (const TileCellEntry& entry : baked.all()) {
+                if (baked.at(entry.cell).empty()) continue;
+                edit.baked.replaceAt(baked, entry.cell, {});
+            }
+        }
+        CommandHandle::get(sceneId)->addCommandNoMerge(new tilemap::TilemapCellsCmd(project, sceneId, layerEntity, edit.patch.changes(), edit.baked.changes(), "Erase Tiles"));
     }
     ImGui::SameLine();
     if (ImGui::Button("Refresh Autotile")) {
@@ -15164,6 +15182,7 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("The store keeps only chunks with cells, so the used rectangle is always tight");
+    drawTilemapLayerRulesButtons(sceneProject, layerEntity);
 }
 
 // the legacy Free Tilemap's "Convert to Grid Tilemap" (R50, R72), with check()'s result first

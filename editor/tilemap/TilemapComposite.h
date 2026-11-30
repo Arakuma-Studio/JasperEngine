@@ -9,12 +9,19 @@
 //
 // Positions are in pixels (world units x pixelsPerUnit) rounded to the pixel grid (floor(v + 0.5))
 // for every tile; the GPU path keeps fractions unless the Pixel Perfect Camera snaps them.
+//
+// Entries (docs/specs/S104-level-design.md R36, R37, R26, R121): a layer's generated or baked tiles
+// are drawn as the chunk builder draws them: after the cell's own tile, bottom to top in reverse rule
+// order (a higher order first; entries of one order in their stored order), each at its anchor cell's
+// anchor plus the tile's offset plus its pixel offset, with its alpha; with cellsHideEntries (a Rule
+// layer) a painted cell hides the entries anchored there.
 
 #pragma once
 
 #include "pixelart/PixelImage.h"
 #include "pixelart/PixelProblem.h"
 #include "tilemap/TileCells.h"
+#include "tilemap/TileEntries.h"
 #include "tilemap/TileGridLayout.h"
 #include "tilemap/TilesetEdit.h"
 
@@ -36,6 +43,9 @@ namespace jasperengine::editor::tilemap {
         double tileAnchorX = 0.0;        // the layer's tileAnchor, in cells
         double tileAnchorY = 0.0;
         bool dualGrid = false;
+        // S104: the entries drawn with the cells (null: none), and whether a painted cell hides them
+        const TileEntries* entries = nullptr;
+        bool cellsHideEntries = false;
     };
 
     struct CompositeResult {
