@@ -14,22 +14,23 @@
 #include "mcp/McpValues.h"
 
 #include "Catalog.h"
-#include "Project.h"
+#include "command/CommandGroup.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/LightPresetCmd.h"
-#include "component/LightComponent.h"
-#include "command/CommandGroup.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "component/LightComponent.h"
 #include "EditorHost.h"
+#include "lighting/BakedLightingRuntime.h"
 #include "lighting/LightBakeCollector.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightBakeFindings.h"
 #include "lighting/LightBakeStaleness.h"
 #include "lighting/LightEffectChecks.h"
-#include "mcp/McpJobs.h"
-#include "util/Scheduler.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightPresets.h"
+#include "mcp/McpJobs.h"
+#include "Project.h"
+#include "util/Scheduler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -410,6 +411,13 @@ void getLightingInfoTool(const CallPtr& call) {
         Json item = {{"entity", McpRefs::entityJson(scene, entity)}, {"type", field("type")}, {"bake_mode", field("bakeMode")},
                      {"effect", field("effect")}, {"pattern", field("pattern")}};
         addBakeState(item, staleness, data.get(), entity);
+        // R35, in Play: what the running scene draws, a BAKED light off its baked place drawing as a Realtime one
+        if (playing) {
+            if (const BakedLightingRuntime* runtime = registry->findBakedLightingRuntime(); runtime && runtime->hasData()) {
+                item["runtime_state"] = bakeStateName(runtime->getLightState(entity));
+                item["demoted"] = runtime->isLightDemoted(entity);
+            }
+        }
         if (light.effect != LightEffect::NONE)
             item["effect_fields"] = lightFieldsJson(project, registry, entity, effectFieldNames(light.effect));
         if (light.pattern != LightPattern::NONE)
@@ -438,8 +446,6 @@ void getLightingInfoTool(const CallPtr& call) {
         lightList.push_back(std::move(item));
     }
 
-    // light_demoted in Play needs the runtime's guards (BakedLightingRuntime): LightBakeFindings
-    // reports what the editor can see until then
     const Json findings = bakeFindingsJson(project, edited, true);
     const Json sceneBlock = bakeSceneJson(project, edited, staleness);
     std::string head = sceneBlock["baked"].get<bool>()

@@ -242,6 +242,11 @@ async def test_stale_after_move_not_after_colour(ed: Editor):
     ed.check_eq(lamp["bake_state"], "baked")
     ed.check("baked_lighting_stale" not in await scene_findings(ed, r), "baked again: no frame finding")
 
+    # R69's draw modes are taken (that they differ from Shaded is checked once the editor loads a bake
+    # into the scene's runtime)
+    for mode in ("baked_shadow_mask", "lightmap_texel_density", "baked_bounce", "shaded"):
+        await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": mode})
+
 
 async def test_cli_bake_wait_job(ed: Editor):
     """R78: the same report from the shell, in a one-shot headless editor on a copy of the project: its start
