@@ -13834,6 +13834,27 @@ void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, Pi
                                                         overlayCanvasHeight);
 }
 
+void RenderSystem::drawDocumentsAboveLayers(){
+    if (!documentsAboveLayers.pending)
+        return;
+    documentsAboveLayers.pending = false;
+    Framebuffer* target = documentsAboveLayers.target;
+    if (target && !target->isCreated())
+        return;
+    documentsAboveLayersPass.setColorActions(LoadAction::LOAD, StoreAction::STORE);
+    documentsAboveLayersPass.setLabel("ui-documents-above-layers");
+    if (target)
+        documentsAboveLayersPass.startRenderPass(&target->getRender());
+    else
+        documentsAboveLayersPass.startRenderPass();
+    documentsAboveLayersPass.applyViewport(documentsAboveLayers.viewRect);
+    // as drawOverlayDocuments: the view's framebuffer is stored bottom row first on GL, the swapchain is not
+    const PipelineType pip = target ? PIP_RTT : PIP_DEFAULT;
+    scene->getSystem<UIDocumentSystem>()->drawComposite(pip, target && Engine::isOpenGL(), 1, documentsAboveLayers.canvasWidth,
+                                                        documentsAboveLayers.canvasHeight);
+    documentsAboveLayersPass.endRenderPass();
+}
+
 void RenderSystem::documentsCanvas(const CameraComponent& camera, float& width, float& height) const{
     width = 0.0f;
     height = 0.0f;
@@ -21685,7 +21706,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY;
     if (drawDocuments)
         documentsCanvas(camera, overlayCanvasWidth, overlayCanvasHeight);
-    if (drawDocuments && !overlayDocumentsPending){
+    // #571: over every scene of the frame, later layers too: composited once they have drawn
+    const bool aboveLayers = drawDocuments && !documentsSceneView && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+    documentsAboveLayers.pending = aboveLayers;
+    if (aboveLayers){
+        documentsAboveLayers.target = targetFramebuffer();
+        documentsAboveLayers.viewRect = targetViewRect();
+        documentsAboveLayers.canvasWidth = overlayCanvasWidth;
+        documentsAboveLayers.canvasHeight = overlayCanvasHeight;
+    }
+    if (drawDocuments && !overlayDocumentsPending && !aboveLayers){
         camera.render.applyScissor(colorPassViewport);
         const bool throughCamera = documentsSceneView || scene->getHtmlUiRenderMode() == UIRenderMode::CAMERA;
         scene->getSystem<UIDocumentSystem>()->drawComposite(camera, cameraTransform, colorPip, isRenderingFlipped(camera), passMsaa,

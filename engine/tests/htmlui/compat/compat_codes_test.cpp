@@ -25,6 +25,7 @@ TEST(CompatCodes, AppendixFSeverities){
         {"HTMLUI-IMP-0001", "not-imported", Severity::Error, false},
         {"HTMLUI-SVG-0003", "svg-internal-css", Severity::Info, false},
         {"HTMLUI-FONT-0001", "fallback-glyph", Severity::Info, true},
+        {"HTMLUI-FONT-0002", "missing-glyph", Severity::Warning, false},
         {"HTMLUI-INPUT-0001", "page-press-listener", Severity::Info, false},
     };
     for (const Expected& e : expected){

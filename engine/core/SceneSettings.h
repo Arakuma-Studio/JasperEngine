@@ -93,11 +93,14 @@ namespace jasperengine{
 
     // Where the scene's screen HTML UI documents composite (Unity's Canvas Render Mode): OVERLAY
     // after post-processing, at the output resolution (Screen Space - Overlay); CAMERA in the
-    // camera pass, before post, at the render scale (Screen Space - Camera). Stored as ints:
-    // append only.
+    // camera pass, before post, at the render scale (Screen Space - Camera); OVERLAY_ABOVE_LAYERS
+    // as OVERLAY, after every scene of the frame has drawn, so over the scene layers added after
+    // it (a UI scene's on-screen controls under a pause menu), which its documents also take
+    // input before. Stored as ints: append only.
     enum class UIRenderMode {
         OVERLAY,
-        CAMERA
+        CAMERA,
+        OVERLAY_ABOVE_LAYERS
     };
 
     // Resolution of the scene-colour copy sampled by shaders requiring scenecolor.
