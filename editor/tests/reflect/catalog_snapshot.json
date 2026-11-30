@@ -26592,9 +26592,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 112,
-   "type_of_key": 112,
-   "type_of_name": 112
+   "type": 113,
+   "type_of_key": 113,
+   "type_of_name": 113
   },
   {
    "display_name": "Audio Reverb Zone",
@@ -26698,9 +26698,9 @@
     ]
    },
    "structural_update_flags": 0,
-   "type": 113,
-   "type_of_key": 113,
-   "type_of_name": 113
+   "type": 114,
+   "type_of_key": 114,
+   "type_of_name": 114
   }
  ],
  "ease_options": [
