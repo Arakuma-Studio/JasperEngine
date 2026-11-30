@@ -1531,7 +1531,6 @@ async def test_layer_inspector_rows(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[V["walls"]])
     await ed.call("focus_window", window="inspector")
     await ui_input.frames(ed, 6)
-    await ui(ed).find("Edit Rules", "Inspector")
     layout = await ed.call("get_inspector_layout", scene=sid, entities=[V["walls"]])
     rows = {row["label"]: row for row in layout["rows"]}
     for label in ("Tile Rules", "Rule Layer", "Value Source", "Generated Tiles"):
@@ -1539,7 +1538,7 @@ async def test_layer_inspector_rows(ed: Editor):
     ed.check(rows["Generated Tiles"].get("read_only"), f"Generated Tiles is read-only: {rows['Generated Tiles']}")
     ed.check("Runtime Rules" not in rows, "Runtime Rules is a Values layer's row")
     for label in ("Edit Rules", "Refresh##tileRulesRefresh"):
-        ed.check(bool(await ui(ed).find(label, "Inspector")), f"the {label} button")
+        ed.check(bool(await ui(ed).reveal(label, "Inspector")), f"the {label} button")
     await vshot(ed, "values-inspector-rule-layer")
     await ed.call("select_entities", scene=sid, entities=[V["values"]])
     await ui_input.frames(ed, 6)
