@@ -14,6 +14,7 @@ namespace jasperengine{
     enum class LightUnit;
     enum class AreaLightShape;
     enum class LightBakeMode : int;
+    enum class LightBakeState : int;
     enum class LightEffect : int;
     enum class LightPattern : int;
 
@@ -190,6 +191,9 @@ namespace jasperengine{
         uint32_t getEffectSeed() const;
         // the effect's multiplier this frame (1 without an effect)
         float getEffectValue() const;
+        // R12: where the light stands against the scene's bake (NONE for a Realtime light, NOT_BAKED
+        // for a Mixed one in a scene without a bake)
+        LightBakeState getBakeState() const;
         // Pattern (R41-R44): DISCOBALL only on a point light (an error on a spot light)
         void setPattern(LightPattern pattern);
         LightPattern getPattern() const;

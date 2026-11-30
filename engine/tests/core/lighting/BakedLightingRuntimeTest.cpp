@@ -17,6 +17,9 @@
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
+#include "LogCapture.h"
+
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 
@@ -391,6 +394,54 @@ TEST(LightBakeModeTest, NotBakedDrawsAsRealtime){
     EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::NONE);
     EXPECT_EQ(packed(room.lightA), none);
     EXPECT_EQ(RenderSystem::packBakedLight(nullptr, room.lightA.getEntity(), room.lightA.getComponent<LightComponent>()), none);
+}
+
+// R31, R62: the engine reads the scene's .lightbake itself (a player's load), here through a
+// build's listing of the variants, which waits for it
+TEST(BakedLightingCore, EngineLoadsTheSceneBake){
+    BakedRoom room;
+    test::TempDir dir;
+    const std::filesystem::path file = dir.file("Room.lightbake");
+    std::string error;
+    ASSERT_TRUE(bakedlighting::writeFile(file, *room.data, bakedlighting::FileForm::Player, nullptr, error)) << error;
+    room.scene.setBakedLighting(AssetRef(file.generic_string()));
+    ASSERT_EQ(room.scene.findBakedLightingRuntime(), nullptr);
+
+    std::vector<ShaderKey> keys;
+    room.scene.getSystem<RenderSystem>()->getShaderVariants(room.floor.getEntity(), keys);
+    ASSERT_NE(room.scene.findBakedLightingRuntime(), nullptr);
+    EXPECT_TRUE(room.scene.getBakedLightingRuntime().hasData());
+    EXPECT_TRUE(room.samples(room.lightA));
+    EXPECT_TRUE(room.scene.getBakedLightingRuntime().isReceiver(room.floor.getEntity(), 1));
+
+    // R85: a reference to a file that is not there is one error, and no bake
+    BakedRoom missing;
+    missing.scene.setBakedLighting(AssetRef(dir.file("Gone.lightbake").generic_string()));
+    test::LogCapture log;
+    missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
+    missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Baked lighting"), 1u);
+    EXPECT_TRUE(missing.scene.findBakedLightingRuntime() == nullptr || !missing.scene.findBakedLightingRuntime()->hasData());
+}
+
+// R31: the editor hands its own data over first; the engine then never reads the file again nor
+// replaces it (the editor adopts what the runtime holds)
+TEST(BakedLightingCore, EngineLoadSkippedWhenTheRuntimeHasData){
+    BakedRoom room;
+    test::TempDir dir;
+    const std::filesystem::path file = dir.file("Room.lightbake");
+    std::string error;
+    BakedLightingData onDisk = *room.data;
+    bakedlighting::dropLights(onDisk, {room.lightB.getEntity()});
+    ASSERT_TRUE(bakedlighting::writeFile(file, onDisk, bakedlighting::FileForm::Player, nullptr, error)) << error;
+    room.scene.setBakedLighting(AssetRef(file.generic_string()));
+    room.runtime().setData(room.data);
+    const std::shared_ptr<const BakedLightingData> handed = room.runtime().getSharedData();
+
+    std::vector<ShaderKey> keys;
+    room.scene.getSystem<RenderSystem>()->getShaderVariants(room.floor.getEntity(), keys);
+    EXPECT_EQ(room.runtime().getSharedData(), handed);
+    EXPECT_EQ(room.runtime().getData()->lights.size(), 2u) << "the file (one light) replaced the editor's data";
 }
 
 }  // namespace BakedLightingRuntimeTest_cpp

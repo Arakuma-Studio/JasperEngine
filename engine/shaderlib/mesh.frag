@@ -626,9 +626,13 @@ void main() {
                         if (NdotL > 0.0 || pbrParams.foliageTransmission > 0.0){
                             shadow = lightShadowD(i, v_position, n, shadowDpdx, shadowDpdy);
                         }
-                    #elif defined(LIGHTS_BAKED)
-                        // (with no shadow-casting light: the baked term alone, R33)
-                        shadow = lightBakedShadow(i);
+                    #elif defined(LIGHTS_BAKED_SHADOW)
+                        // (with no shadow-casting light: the baked term alone, R33, R38)
+                        shadow = lightBakedShadow(i, v_position, n);
+                    #endif
+                    #ifdef LIGHTS_PATTERNS
+                        // R43: the light's pattern on its radiance at this pixel
+                        shadow *= lightPattern(i, v_position);
                     #endif
 
                     if (pbrParams.foliageTransmission > 0.0) {

@@ -1134,6 +1134,7 @@ void RenderSystem::load(){
     nonDirectionalLightSeen = false;
     areaLightSeen = false;
     iesProfileSeen = false;
+    patternLightSeen = false;
     loadedPipelines = 0;
     hasLights2D = false;
     hasShadows2D = false;
@@ -2149,6 +2150,7 @@ void RenderSystem::updateSceneLights(){
 
     bool restructured = previousSceneLights.size() != count || sceneLightEntities.size() != count;
     sceneLightEntities.resize(count);
+    scenePatterns = false;
 
     for (size_t i = 0; i < count; i++){
         const Entity entity = lights->getEntity(i);
@@ -2218,6 +2220,11 @@ void RenderSystem::updateSceneLights(){
         sceneLight.active = light.resolvedIntensity > 0.0f && isLightActive(entity, light);
         sceneLight.bakeMode = light.bakeMode;
         sceneLight.baked = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        sceneLight.baked2 = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        sceneLight.bakedSampling = false;
+        // S104 R43: a pattern (on a point or spot light, enabled or not: the variants keep 'Lpt')
+        if (light.pattern != LightPattern::NONE && (light.type == LightType::POINT || light.type == LightType::SPOT))
+            scenePatterns = true;
 
         if (!restructured && !(sceneLight == previousSceneLights[i])){
             changedLights.push_back((int)i);
@@ -2406,7 +2413,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     const bool bakedReceiver = baked && baked->hasData() && baked->isSamplingReceiver(entity);
     auto bakedCoverage = [&](int index){
-        if (!bakedReceiver || sceneLights[index].baked.x == 0.0f)
+        if (!bakedReceiver || !sceneLights[index].bakedSampling)
             return BakedLightingRuntime::NO_RESTRICTION;
         return baked->getReceiverCoverage(entity, sceneLightEntities[index]);
     };
@@ -2688,8 +2695,10 @@ void RenderSystem::syncLightRecords(){
         lightRecordScratch[at + 1] = fs_lighting2d.color_intensity[k];
         lightRecordScratch[at + 2] = fs_lighting2d.falloff_shadow[k];
     }
-    for (size_t i = 0; bakedRecords && i < sceneLights.size(); i++)
+    for (size_t i = 0; bakedRecords && i < sceneLights.size(); i++){
         lightRecordScratch[((size_t)lightDataBakedBase + i) * 4] = sceneLights[i].baked;
+        lightRecordScratch[((size_t)lightDataBakedBase + i) * 4 + 1] = sceneLights[i].baked2;
+    }
     // no upload while no record changed (the texture keeps what it was given)
     if (lightRecordsUploaded && lightRecordScratch.size() == lightRecordTexels.size() &&
             std::memcmp(lightRecordScratch.data(), lightRecordTexels.data(), lightRecordTexels.size() * sizeof(Vector4)) == 0){
@@ -3779,6 +3788,10 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.directionalLightsOnly = directionalLightsOnly;
     environment.areaLights = areaLightSeen;
     environment.iesProfiles = iesProfileSeen;
+    // S104: patterns since load(), the bake's depth tiles
+    environment.lightPatterns = patternLightSeen;
+    const BakedLightingRuntime* bakedRuntime = scene->findBakedLightingRuntime();
+    environment.bakedDepthTiles = bakedRuntime && bakedRuntime->hasDepthTiles();
     environment.shadows = hasShadows;
     environment.shadowsHQ = shadowHQVariants;
     environment.ibl = hasIBL;
@@ -4136,6 +4149,9 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
 }
 
 void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys){
+    // S104 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
+    if (!scene->getBakedLighting().path.empty())
+        syncBakedLightingFile(true);
     auto addKey = [&keys](ShaderKey key){
         if (std::find(keys.begin(), keys.end(), key) == keys.end())
             keys.push_back(key);
@@ -4800,9 +4816,18 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // S104 R34, R57: a baked receiver's shadow masks (and bounce light) on a pixel-lit variant whose
     // vertex stage writes the lightmap coordinate (ShaderVariantCompiler drops them for one made
     // before it); never on a terrain, an instanced or a deformed mesh, which take the moving-object path
-    if (inputs.bakedLighting >= (uint8_t)ShaderPool::BakedLighting::MASKS && p_punctual && inputs.texCoord2 && !inputs.terrain &&
-            !inputs.instanced && !inputs.skinning && !inputs.morphTarget && !p_lattice && inputs.vat == VatVariant::NONE)
+    const bool bakedReceiver = inputs.bakedLighting >= (uint8_t)ShaderPool::BakedLighting::MASKS && p_punctual && inputs.texCoord2 &&
+                               !inputs.terrain && !inputs.instanced && !inputs.skinning && !inputs.morphTarget && !p_lattice &&
+                               inputs.vat == VatVariant::NONE;
+    if (bakedReceiver)
         variant.properties |= ShaderPool::getBakedLightingProperty((ShaderPool::BakedLighting)inputs.bakedLighting);
+    // R38: every other pixel-lit mesh reads the bake's depth tiles (skinned, instanced, foliage,
+    // terrain, a contributor without lightmap UVs)
+    else if (environment.bakedDepthTiles && p_punctual)
+        variant.properties |= ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::DEPTH_TILES);
+    // R43: the light patterns, on every pixel-lit variant of a scene with a patterned light
+    if (environment.lightPatterns && p_punctual)
+        variant.properties |= ShaderPool::getLightPatternsProperty();
 
     // the built-in Lit's defines beyond the property bits (and a fork's of it, which has no
     // manifest): the material's lobes and hex tiling, the Terrain's hex tiled layers, the High
@@ -7630,7 +7655,9 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // variant_without_baked_lighting finding
         {
             std::lock_guard<std::mutex> lock(bakedLightingFallbacksMutex);
-            if ((meshProperties & ShaderPool::getBakedLightingMask()) && mesh.submeshes[i].slotBakedLighting.first == -1){
+            const ShaderPool::BakedLighting bakedField = ShaderPool::getBakedLighting(meshProperties);
+            if ((bakedField >= ShaderPool::BakedLighting::MASKS && mesh.submeshes[i].slotBakedLighting.first == -1) ||
+                    (bakedField == ShaderPool::BakedLighting::DEPTH_TILES && mesh.submeshes[i].slotBakedDepth.first == -1)){
                 const std::string& material = mesh.submeshes[i].material.name;
                 bakedLightingFallbacks[{entity, (unsigned int)i}] = material.empty() ? scene->getEntityName(entity) : material;
             }else if (!bakedLightingFallbacks.empty()){
@@ -9193,7 +9220,8 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
     if (variant.properties & (ShaderPool::getWaterExclusionProperty() | ShaderPool::getWaterWakeProperty()))
         return batch;
     // a baked receiver's place in the atlas is per draw (S104 R34): no instance vector is left for it
-    if (variant.properties & ShaderPool::getBakedLightingMask())
+    // (the depth tiles and patterns read only per-light and per-frame values)
+    if (ShaderPool::getBakedLighting(variant.properties) >= ShaderPool::BakedLighting::MASKS)
         return batch;
     // a draw is never both batched and instanced: dynamic batching (the Doriax catch-up's
     // sprite-batching) takes single-submesh meshes of up to 64 vertices drawn by the built-in shader

@@ -22,6 +22,9 @@
 #include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/AtmosphereRenderer.h"
+#include "object/environment/Fog.h"
+#include "texture/TexturePrepare.h"
 
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
@@ -149,6 +152,22 @@ namespace {
             });
         }
 
+        // one depth tile (R37) for light `light`: the distance to the nearest occluder along each
+        // direction, as a fraction of its range, border included (BakedLightingData.h)
+        void depthTile(int light, int size, const std::function<float(const Vector3& direction)>& distance){
+            data->depthTileSize = size;
+            data->depthAtlasSize = size + 2;
+            data->depth.assign((size_t)(size + 2) * (size_t)(size + 2), floatToHalf(1.0f));
+            data->lights[(size_t)light].depthTile = 0;
+            for (int j = 0; j < size + 2; j++){
+                for (int i = 0; i < size + 2; i++){
+                    const Vector2 uv = bakedlighting::octWrap(Vector2(((float)(i - 1) + 0.5f) / (float)size, ((float)(j - 1) + 0.5f) / (float)size));
+                    const float value = std::clamp(distance(bakedlighting::octDecode(uv)), 0.0f, 1.0f);
+                    data->depth[(size_t)j * (size_t)(size + 2) + (size_t)i] = floatToHalf(value);
+                }
+            }
+        }
+
         void bounce(int index, int channel, float scale, const std::function<float(float u, float v)>& factor){
             const size_t layer = (size_t)data->bounceLayer(data->receivers[(size_t)index].page, channel) * data->pageSize * data->pageSize;
             each(index, [&](float u, float v, size_t texel){
@@ -180,6 +199,28 @@ namespace {
         return true;
     }
 
+    // where a ray from `origin` along a unit `direction` first enters the box (infinity: never)
+    float rayToBox(const Vector3& origin, const Vector3& direction, const Vector3& low, const Vector3& high){
+        float t0 = 0.0f;
+        float t1 = 1e30f;
+        for (int a = 0; a < 3; a++){
+            if (std::fabs(direction[a]) < 1e-8f){
+                if (origin[a] < low[a] || origin[a] > high[a])
+                    return 1e30f;
+                continue;
+            }
+            float ta = (low[a] - origin[a]) / direction[a];
+            float tb = (high[a] - origin[a]) / direction[a];
+            if (ta > tb)
+                std::swap(ta, tb);
+            t0 = std::max(t0, ta);
+            t1 = std::min(t1, tb);
+            if (t0 > t1)
+                return 1e30f;
+        }
+        return t0;
+    }
+
     // the room: an 8 m floor, a wall along z at x 0 (2 m high), a light on its -x side
     const Vector3 WALL_LOW(-0.1f, 0.0f, -4.0f);
     const Vector3 WALL_HIGH(0.1f, 2.0f, 4.0f);
@@ -194,6 +235,25 @@ namespace {
     float roomCoverage(float u, float v){
         const Vector3 point(u * 8.0f - 4.0f, 0.01f, v * 8.0f - 4.0f);
         return segmentHitsBox(point, ROOM_LIGHT, WALL_LOW, Vector3(WALL_HIGH.x, roomWallHeight, WALL_HIGH.z)) ? 0.0f : 1.0f;
+    }
+
+    // the same with a source of `radius`: the share of 16 rays to a disc around the light facing the
+    // texel that pass the wall (R21's soft edge, what Soft Shadows with that Source Radius draw)
+    float roomSoftCoverage(float u, float v, float radius){
+        const Vector3 point(u * 8.0f - 4.0f, 0.01f, v * 8.0f - 4.0f);
+        const Vector3 axis = (ROOM_LIGHT - point).normalized();
+        const Vector3 side = axis.crossProduct(std::fabs(axis.y) < 0.9f ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f)).normalized();
+        const Vector3 other = axis.crossProduct(side);
+        int reached = 0;
+        for (int ring = 0; ring < 4; ring++){
+            for (int step = 0; step < 4; step++){
+                const float r = radius * std::sqrt(((float)ring + 0.5f) / 4.0f);
+                const float angle = 6.2831853f * ((float)step + 0.25f * (float)ring) / 4.0f;
+                const Vector3 target = ROOM_LIGHT + side * (r * std::cos(angle)) + other * (r * std::sin(angle));
+                reached += segmentHitsBox(point, target, WALL_LOW, Vector3(WALL_HIGH.x, roomWallHeight, WALL_HIGH.z)) ? 0 : 1;
+            }
+        }
+        return (float)reached / 16.0f;
     }
 
     class BakedLightingGpu : public ::testing::Test {
@@ -341,8 +401,12 @@ TEST_F(BakedLightingGpu, BakedMatchesRealtime){
     roomWall(wall);
     Light light(&scene);
     roomLight(light, true);
+    // a source of 0.3 m: soft edges on both sides, which the band leaves out and inside which the
+    // two draw measurably otherwise (a filtered shadow map against the bake's 16 rays a texel)
     LightComponent& component = light.getComponent<LightComponent>();
-    component.softShadows = false;
+    component.softShadows = true;
+    component.shadowSourceRadius = 0.3f;
+    const float sourceRadius = component.shadowSourceRadius;
 
     // the realtime shadow
     ASSERT_TRUE(render());
@@ -356,10 +420,10 @@ TEST_F(BakedLightingGpu, BakedMatchesRealtime){
         const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
         const float texel = 1.0f / (float)ROOM_SIZE;
         bake.mask(receiver, 0, [&](float u, float v){
-            float value = roomCoverage(u, v);
+            float value = roomSoftCoverage(u, v, sourceRadius);
             for (int dj = -std::abs(grow); dj <= std::abs(grow); dj++){
                 for (int di = -std::abs(grow); di <= std::abs(grow); di++){
-                    const float other = roomCoverage(std::clamp(u + di * texel, 0.0f, 1.0f), std::clamp(v + dj * texel, 0.0f, 1.0f));
+                    const float other = roomSoftCoverage(std::clamp(u + di * texel, 0.0f, 1.0f), std::clamp(v + dj * texel, 0.0f, 1.0f), sourceRadius);
                     value = grow > 0 ? std::max(value, other) : std::min(value, other);
                 }
             }
@@ -385,8 +449,13 @@ TEST_F(BakedLightingGpu, BakedMatchesRealtime){
     }
     EXPECT_GT(band, 0u) << "no shadow edge in view";
     const double difference = bakedMeanDifference(baked, realtime, outsideBand);
-    std::printf("[baked] baked against realtime: mean difference %.4f outside a band of %zu pixels\n", difference, band);
+    std::vector<bool> insideBand(outsideBand.size());
+    for (size_t p = 0; p < insideBand.size(); p++)
+        insideBand[p] = !outsideBand[p];
+    const double inside = bakedMeanDifference(baked, realtime, insideBand);
+    std::printf("[baked] baked against realtime: mean difference %.4f outside a band of %zu pixels, %.4f inside it\n", difference, band, inside);
     EXPECT_LT(difference, 0.02);
+    EXPECT_GT(inside, 0.0) << "the band shows no difference: nothing for the 2 % rule to leave out";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -601,10 +670,10 @@ namespace {
         light.getComponent<LightComponent>().bakeBounce = true;
         HandBake bake(ROOM_PAGE, 1, 1);
         // (a bounce factor is irradiance per unit intensity divided by pi: BakedLightingData.h)
-        bake.light(light, 0, 0, 0.2f);
+        bake.light(light, 0, 0, 0.04f);
         const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
         bake.mask(receiver, 0, [](float u, float){ return u < 0.5f ? 1.0f : 0.0f; });
-        bake.bounce(receiver, 0, 0.2f, [](float u, float v){ return 0.2f * v * (0.5f + 0.5f * u); });
+        bake.bounce(receiver, 0, 0.04f, [](float u, float v){ return 0.04f * v * (0.5f + 0.5f * u); });
         scene.getBakedLightingRuntime().setData(bake.data);
     }
 }
@@ -650,6 +719,361 @@ TEST_F(BakedLightingGpu, BakedBounceFollowsColor){
     EXPECT_GOLDEN("baked_bounce_follows_color");
     const std::vector<uint8_t> blue = shot();
     EXPECT_GT(blue[bounced * 4 + 2], blue[bounced * 4] + 20);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+    // the room light's depth tile: the wall and the floor, as fractions of its range
+    float roomDepth(const Vector3& direction, float range){
+        float distance = rayToBox(ROOM_LIGHT, direction, WALL_LOW, Vector3(WALL_HIGH.x, roomWallHeight, WALL_HIGH.z));
+        if (direction.y < -1e-6f)
+            distance = std::min(distance, -ROOM_LIGHT.y / direction.y);
+        return distance / range;
+    }
+
+    // the pixels of `a` darker than `b` by more than `by` (in any channel)
+    size_t darkerPixels(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int by){
+        size_t count = 0;
+        for (size_t p = 0; p + 3 < a.size() && p + 3 < b.size(); p += 4){
+            const int la = (a[p] + a[p + 1] + a[p + 2]) / 3;
+            const int lb = (b[p] + b[p + 1] + b[p + 2]) / 3;
+            count += (lb - la > by) ? 1 : 0;
+        }
+        return count;
+    }
+}
+
+// AC14, R38: a mesh that is not a baked receiver (a character) behind the wall takes its shadow from
+// the light's depth tile: dark, where the light Realtime lights it
+TEST_F(BakedLightingGpu, BakedCharacterBehindWall){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Primitive wall(&scene);
+    roomWall(wall);
+    Primitive character(&scene);
+    character.createBox(0.6f, 1.4f, 0.6f);
+    character.setPosition(1.8f, 0.7f, 1.0f);
+    character.setColor(0.8f, 0.7f, 0.6f);
+    Light light(&scene);
+    roomLight(light, false);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    bake.light(light, 0);
+    bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
+    bake.depthTile(0, 64, [](const Vector3& direction){ return roomDepth(direction, 10.0f); });
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    ASSERT_TRUE(render());
+    EXPECT_EQ(ShaderPool::getBakedLighting(meshOf(character).submeshes[0].shaderProperties), ShaderPool::BakedLighting::DEPTH_TILES);
+    EXPECT_TRUE(renderSystem().getBakedDepthTexture().getWidth() == 66);
+    EXPECT_GOLDEN("baked_character_behind_wall");
+    const std::vector<uint8_t> baked = shot();
+
+    // the red control: the light Realtime (no tile, no shadow) lights the character
+    light.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
+    ASSERT_TRUE(render());
+    EXPECT_GT(darkerPixels(baked, shot(), 30), 2000u) << "the character behind the wall is lit through it";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+    // a baked floor lit from above with nothing in the bake shadowing it, a light with an empty
+    // depth tile (nothing within its range) and Dynamic Shadows on, every frame redrawn
+    void casterRoom(Scene& scene, Mesh& floor, Light& light, HandBake& bake){
+        bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+        light.setType(LightType::POINT);
+        light.setPosition(0.0f, 3.0f, 0.0f);
+        light.setRange(10.0f);
+        light.setIntensity(14.0f);
+        light.setShadows(true);
+        light.setShadowUpdateMode(ShadowUpdateMode::EVERY_FRAME);
+        bake.light(light, 0);
+        bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, [](float, float){ return 1.0f; });
+        bake.depthTile(0, 32, [](const Vector3&){ return 1.0f; });
+    }
+
+    uint32_t shadowDraws(const RenderSystem& renderSystem){
+        uint32_t draws = 0;
+        for (uint32_t count : renderSystem.getShadowStats().drawCalls)
+            draws += count;
+        return draws;
+    }
+}
+
+// AC14, R39: a moving caster (not a contributor) casts on the baked floor through the light's slot,
+// which draws it alone
+TEST_F(BakedLightingGpu, BakedDynamicCasterOnBakedFloor){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    Light light(&scene);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    casterRoom(scene, floor, light, bake);
+    floor.getComponent<MeshComponent>().contributeBakedLighting = true;
+    Primitive caster(&scene);
+    caster.createBox(1.0f, 0.3f, 1.0f);
+    caster.setPosition(0.8f, 1.5f, 0.8f);
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(renderSystem().isBakedShadowSlot(light.getEntity()));
+    EXPECT_GE(light.getComponent<LightComponent>().shadowMapIndex, 0);
+    EXPECT_GOLDEN("baked_dynamic_caster_on_baked_floor");
+    const std::vector<uint8_t> shadowed = shot();
+    light.setShadows(false);
+    ASSERT_TRUE(render());
+    EXPECT_GT(darkerPixels(shadowed, shot(), 20), 1000u) << "no shadow of the caster on the baked floor";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R39, R64: with no caster outside the bake within its range, the light holds no slot and draws no shadow
+TEST_F(BakedLightingGpu, NoSlotWithoutMovingCasterInRange){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    Light light(&scene);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    casterRoom(scene, floor, light, bake);
+    floor.getComponent<MeshComponent>().contributeBakedLighting = true;
+    Primitive caster(&scene);
+    caster.createBox(1.0f, 0.3f, 1.0f);
+    caster.setPosition(40.0f, 1.5f, 0.0f);
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(renderSystem().isBakedShadowSlot(light.getEntity()));
+    EXPECT_EQ(light.getComponent<LightComponent>().shadowMapIndex, -1);
+    EXPECT_EQ(shadowDraws(renderSystem()), 0u);
+
+    // the caster comes within range: a slot, and draws again
+    caster.setPosition(0.8f, 1.5f, 0.8f);
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_GE(light.getComponent<LightComponent>().shadowMapIndex, 0);
+    EXPECT_GT(shadowDraws(renderSystem()), 0u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R39: the slot of a BAKED light with a tile draws the casters that are not contributors alone; the
+// same light Realtime draws the contributors too
+TEST_F(BakedLightingGpu, ShadowPassDrawsOnlyNonContributors){
+    JASPER_REQUIRE_GPU();
+    const bool batching = Engine::isDynamicBatching();
+    const bool instancing = Engine::isGpuInstancingEnabled();
+    Engine::setDynamicBatching(false);
+    Engine::setGpuInstancingEnabled(false);
+    Mesh floor(&scene);
+    Light light(&scene);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    casterRoom(scene, floor, light, bake);
+    floor.getComponent<MeshComponent>().contributeBakedLighting = true;
+    std::vector<std::unique_ptr<Primitive>> pillars;
+    for (int i = 0; i < 4; i++){
+        auto pillar = std::make_unique<Primitive>(&scene);
+        pillar->createBox(0.3f, 1.0f, 0.3f);
+        pillar->setPosition(-2.0f + (float)i * 1.3f, 0.5f, -2.0f);
+        pillar->getComponent<MeshComponent>().contributeBakedLighting = true;
+        pillars.push_back(std::move(pillar));
+    }
+    Primitive caster(&scene);
+    caster.createBox(1.0f, 0.3f, 1.0f);
+    caster.setPosition(0.8f, 1.5f, 0.8f);
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    ASSERT_TRUE(renderSystem().isBakedShadowSlot(light.getEntity()));
+    const uint32_t baked = shadowDraws(renderSystem());
+
+    light.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(renderSystem().isBakedShadowSlot(light.getEntity()));
+    const uint32_t realtime = shadowDraws(renderSystem());
+    std::printf("[baked] shadow draws: %u through the baked slot, %u through the full one\n", baked, realtime);
+    EXPECT_GT(baked, 0u);
+    EXPECT_LT(baked, realtime);
+    Engine::setDynamicBatching(batching);
+    Engine::setGpuInstancingEnabled(instancing);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R13, R39: a BAKED light without a depth tile keeps a full slot (its shadows come from S10 for
+// what is not a receiver)
+TEST_F(BakedLightingGpu, LightWithoutTileKeepsAFullSlot){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    Light light(&scene);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    casterRoom(scene, floor, light, bake);
+    floor.getComponent<MeshComponent>().contributeBakedLighting = true;
+    bake.data->lights[0].depthTile = -1;
+    bake.data->depth.clear();
+    bake.data->depthAtlasSize = 0;
+    bake.data->depthTileSize = 0;
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(renderSystem().isBakedShadowSlot(light.getEntity()));
+    EXPECT_GE(light.getComponent<LightComponent>().shadowMapIndex, 0);
+    EXPECT_GT(shadowDraws(renderSystem()), 0u) << "the floor, a contributor, is drawn into the full slot";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// AC14, R40: a BAKED fog light with a tile does not scatter through the wall, with light shafts on and
+// Dynamic Shadows off
+TEST_F(BakedLightingGpu, BakedFogLightWall){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Primitive wall(&scene);
+    roomWall(wall);
+    Light light(&scene);
+    roomLight(light, false);
+    light.setIntensity(4.0f);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    bake.light(light, 0);
+    bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
+    bake.depthTile(0, 64, [](const Vector3& direction){ return roomDepth(direction, 10.0f); });
+    scene.getBakedLightingRuntime().setData(bake.data);
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.01f, 0.01f, 0.015f);
+    fog.setAttenuationDistance(40.0f);
+    fog.setBaseHeight(4.0f);
+    fog.setMaximumHeight(20.0f);
+    fog.setDirectionalInscattering(0.0f);
+    fog.setAnisotropy(0.0f);
+    fog.setVolumetric(true);
+    fog.setVolumetricDistance(30.0f);
+    fog.setSkyFill(false);
+    fog.setLightShafts(true);
+
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    const AtmosphereInfo& info = renderSystem().getAtmosphereInfo(0);
+    ASSERT_EQ(info.fogLights.size(), 1u);
+    EXPECT_TRUE(info.fogLights[0].scattered);
+    EXPECT_TRUE(info.fogLights[0].shadowed) << "the tile shadows it in the fog";
+    EXPECT_GOLDEN("baked_fog_light_wall");
+    const std::vector<uint8_t> baked = shot();
+
+    // the red control: Realtime and unshadowed, the light scatters on the wall's far side too
+    light.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_GT(darkerPixels(baked, shot(), 8), 2000u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R69: the Scene view's baked Draw Modes on a room of two Mixed lights either side of the wall (the
+// right one short: the floor's left part is out of its range). Baked Shadow Mask without a selection
+// shows the mean coverage of the lights reaching a texel (left: white, the left light alone; right:
+// mid grey, the left light behind the wall), with the right light selected its coverage alone (black
+// out of its range); a mesh that does not receive draws slate. Baked Bounce and Lightmap Texel
+// Density draw the bake too
+TEST_F(BakedLightingGpu, BakedDrawModes){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Primitive wall(&scene);
+    roomWall(wall);
+    Light left(&scene);
+    roomLight(left, false);
+    Light right(&scene);
+    right.setType(LightType::POINT);
+    right.setPosition(2.0f, 2.5f, 0.0f);
+    right.setRange(3.5f);
+    right.setIntensity(8.0f);
+    right.setShadows(false);
+    HandBake bake(ROOM_PAGE, 1, 1);
+    bake.light(left, 0, 0, 0.04f);
+    bake.light(right, 1);
+    const int receiver = bake.receiver(floor, 0, 0, ROOM_SIZE);
+    bake.mask(receiver, 0, roomCoverage);
+    // the right light sees its own side: 1 within its range there, 0 elsewhere (as the baker leaves a
+    // channel out of its light's range)
+    bake.mask(receiver, 1, [](float u, float v){
+        const Vector3 point(u * 8.0f - 4.0f, 0.0f, v * 8.0f - 4.0f);
+        return (point.x > 0.1f && (point - Vector3(2.0f, 2.5f, 0.0f)).length() < 3.5f) ? 1.0f : 0.0f;
+    });
+    bake.bounce(receiver, 0, 0.04f, [](float u, float v){ return 0.04f * v * (0.5f + 0.5f * u); });
+    scene.getBakedLightingRuntime().setData(bake.data);
+
+    renderSystem().setDrawMode(ViewDrawMode::BAKED_SHADOW_MASK);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_mask_view_all");
+    const std::vector<uint8_t> all = shot();
+    EXPECT_GT(luma(all, pixelAt(160, 300)), 200) << "the left light alone reaches the floor's left: white";
+    const int mid = luma(all, pixelAt(470, 220));
+    EXPECT_GT(mid, 60) << "the right side: the right light lit, the left behind the wall";
+    EXPECT_LT(mid, 200);
+
+    renderSystem().setBakedViewLight(right.getEntity());
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_mask_view_selected");
+    const std::vector<uint8_t> selected = shot();
+    EXPECT_LT(luma(selected, pixelAt(160, 300)), 20) << "out of the selected light's range: black";
+    EXPECT_GT(luma(selected, pixelAt(470, 220)), 200);
+    renderSystem().setBakedViewLight(NULL_ENTITY);
+
+    renderSystem().setDrawMode(ViewDrawMode::BAKED_BOUNCE);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_bounce_view");
+    const std::vector<uint8_t> bounce = shot();
+    EXPECT_GT(luma(bounce, pixelAt(220, 330)), luma(bounce, pixelAt(240, 100)) + 10) << "the bounce grows towards +z";
+
+    renderSystem().setDrawMode(ViewDrawMode::LIGHTMAP_TEXEL_DENSITY);
+    ASSERT_TRUE(render());
+    EXPECT_GOLDEN("baked_texel_density_view");
+    const std::vector<uint8_t> density = shot();
+    // a checker: neighbouring texels differ
+    int changes = 0;
+    for (int x = 150; x < 450; x++)
+        changes += std::abs(luma(density, pixelAt(x, 250)) - luma(density, pixelAt(x + 1, 250))) > 20 ? 1 : 0;
+    EXPECT_GT(changes, 10);
+    renderSystem().setDrawMode(ViewDrawMode::SHADED);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+class LightPatternsGpu : public BakedLightingGpu {};
+
+// AC15, R42: the eight patterns on a plain lit floor at a fixed phase (no bake needed: R43)
+TEST_F(LightPatternsGpu, EachPatternDraws){
+    JASPER_REQUIRE_GPU();
+    Primitive floor(&scene);
+    floor.createPlane(10.0f, 10.0f);
+    floor.setColor(0.8f, 0.8f, 0.8f);
+    Light light(&scene);
+    light.setType(LightType::POINT);
+    // pointing along +x, its up axis vertical: the rotor's blades, the disco's spots and the discoball's
+    // beams turn about the vertical, so the floor shows them
+    light.setPosition(0.0f, 2.5f, 0.0f);
+    light.setDirection(1.0f, 0.0f, 0.0f);
+    light.setRange(10.0f);
+    light.setIntensity(14.0f);
+    light.setShadows(false);
+    LightComponent& component = light.getComponent<LightComponent>();
+    component.patternSpeed = 0.0f;
+    component.patternPhase = 0.2f;
+    component.patternFrequency = 3.0f;
+    component.discoVerticalSpeed = 0.0f;
+    component.shimmerScale = 2.0f;
+    component.shimmerMinimum = 0.3f;
+    component.innerConeCos = 0.97f;
+    component.outerConeCos = 0.94f;
+    const char* names[LIGHT_PATTERN_COUNT] = {"none", "wave", "interference", "rotor", "shock", "disco", "discoball",
+                                              "water_shimmer", "fire_shimmer"};
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> plain = shot();
+    for (int pattern = 1; pattern < LIGHT_PATTERN_COUNT; pattern++){
+        component.pattern = (LightPattern)pattern;
+        ASSERT_TRUE(render()) << names[pattern];
+        GpuEnvironment::drawFrames(1);
+        EXPECT_NE(floor.getComponent<MeshComponent>().submeshes[0].shaderProperties & ShaderPool::getLightPatternsProperty(), 0u);
+        EXPECT_GOLDEN(std::string("light_pattern_") + names[pattern]);
+        EXPECT_GT(darkerPixels(shot(), plain, 10), 1000u) << names[pattern] << " draws the plain light";
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 
