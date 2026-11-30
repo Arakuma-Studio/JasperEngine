@@ -70,6 +70,8 @@ void CharacterController::setMovingPlatforms(bool moving){ component().movingPla
 bool CharacterController::isMovingPlatforms() const{ return component().movingPlatforms; }
 void CharacterController::setInheritPlatformYaw(bool inherit){ component().inheritPlatformYaw = inherit; }
 bool CharacterController::isInheritPlatformYaw() const{ return component().inheritPlatformYaw; }
+void CharacterController::setPushedByKinematics(bool pushed){ component().pushedByKinematics = pushed; }
+bool CharacterController::isPushedByKinematics() const{ return component().pushedByKinematics; }
 void CharacterController::setDetectCollisions(bool detect){ component().detectCollisions = detect; }
 bool CharacterController::isDetectCollisions() const{ return component().detectCollisions; }
 void CharacterController::setCharacterCollisions(bool collide){ component().characterCollisions = collide; }

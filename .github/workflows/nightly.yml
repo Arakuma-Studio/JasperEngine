@@ -531,6 +531,8 @@ jobs:
       actions: write  # xcode-cache-save deletes the older entry
     env:
       JASPER_CI_REPRO: tools/ci/macos.sh xcode ios
+      # (as ci.yml's macos: no cleanup after the install)
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"

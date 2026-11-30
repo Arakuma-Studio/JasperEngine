@@ -2319,12 +2319,12 @@ sprites) sorted by their distance to the camera position, not by Z.
 
 | Member | Kind |
 |---|---|
-| `color` | rw `Vector4` (sRGB) |
+| `color` | rw `Vector4` (sRGB): submesh 0's base colour; a custom or library shader's main colour `@property` (`main`, else `baseColor`) |
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
-| `enabled` | rw |
-| `setTexture(path)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
-| `setShaderTexture(uniform, path [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given) |
+| `enabled` | rw (a model made of parts: every part) |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
 | `setNormalTexture([submesh,] path)`, `setNormalTexture(id, TextureData)`, `getNormalTexture([submesh])` | methods: the normal map of submesh 0 or of a submesh (tangent-space, OpenGL convention, green up; on sprites, tilemaps and polygons it answers Light 2Ds whose `height` is above 0; same size and frame layout as the colour texture; a Tilemap's submesh `i` is the tileset of its colour texture `i`) |
@@ -2344,7 +2344,8 @@ running scene uses gives nil and an error naming the fix (put it on a mesh of th
 template works). A walk of the scene's meshes: load once, not every frame.
 `Material` (rw): `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `alphaMode`,
 `alphaCutoff`, `emissiveFactor`, `baseColorTexture`, `emissiveTexture`,
-`metallicRoughnessTexture`, `occlusionTexture`, `normalTexture`, `lighting`
+`metallicRoughnessTexture`, `occlusionTexture`, `normalTexture` (a `Texture` assigned is copied:
+`m.emissiveTexture = m.baseColorTexture`), `lighting`
 (`MaterialLighting.*`: the stages evaluating the object's lights; set it on the copy
 `getMaterial(i)` returns, then `setMaterial(i, m)`), `stochasticTiling` (Stochastic Tiling of
 the built-in Lit's maps) with `stochasticCellSize`, `stochasticBlendSharpness`, `stochasticContrast`
@@ -2355,7 +2356,8 @@ and `stochasticRotation` (see the shaders guide). Shader library (same copy-then
 first, before distance); methods `setShaderParam(name, value)` (colours linear; a
 `Vector3` colour is opaque), `getShaderParam(name)` (unset: the manifest default),
 `removeShaderParam(name)`, `setShaderTexture(uniform, path)` (`""` back to the default; on a
-`@texture ... cube` uniform it sets a 2D texture: use the cube form),
+`@texture ... cube` uniform it sets a 2D texture: use the cube form), `setShaderTexture(uniform,
+framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
 up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
@@ -3546,7 +3548,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `trySetSize(height, radius, centerV3)` | method | false (old size kept) when it does not fit there |
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
-| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 

@@ -16,10 +16,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -175,16 +177,31 @@ TEST_F(Profiler, WorkerThreadsAppear){
     jobs::JobSystem& system = jobs::system();
     if (system.getWorkerCount() == 0)
         GTEST_SKIP() << "single-thread mode: no workers";
+    // The caller runs units too and closes the run once it has claimed the last one, so which
+    // workers get a unit is up to how fast they wake: the caller and one worker could run them all.
+    // Each unit holds until that many workers have one; the deadline only guards against a hang.
+    const size_t wanted = std::min<size_t>(2, (size_t)system.getWorkerCount());
+    const std::thread::id caller = std::this_thread::get_id();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    std::mutex mutex;
+    std::set<std::thread::id> workers;
+    std::atomic<bool> enoughWorkers{false};
     std::atomic<int> done{0};
-    for (int round = 0; round < 4; round++){
-        system.parallelFor(8, [&](size_t){
-            JE_PROFILE_SCOPE("TestJobWork");
-            spin(std::chrono::milliseconds(2));
-            done++;
-        });
-    }
+    system.parallelFor(8, [&](size_t){
+        JE_PROFILE_SCOPE("TestJobWork");
+        if (std::this_thread::get_id() != caller){
+            std::lock_guard<std::mutex> lock(mutex);
+            workers.insert(std::this_thread::get_id());
+            if (workers.size() >= wanted)
+                enoughWorkers = true;
+        }
+        while (!enoughWorkers && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        done++;
+    });
     nextFrame();
-    EXPECT_EQ(done.load(), 32);
+    ASSERT_TRUE(enoughWorkers) << "fewer than " << wanted << " workers ran a unit in 30 s";
+    EXPECT_EQ(done.load(), 8);
     const profiler::Frame* frame = lastFrame();
     ASSERT_TRUE(frame);
     std::set<std::string> workerLanes;
@@ -199,7 +216,7 @@ TEST_F(Profiler, WorkerThreadsAppear){
                 workerLanes.insert(info.name);
         }
     }
-    EXPECT_GE(workerLanes.size(), 2u);
+    EXPECT_GE(workerLanes.size(), wanted);
 }
 
 TEST_F(Profiler, DynamicNamesIntern){

@@ -4736,6 +4736,7 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
         const LightState lightState = scene->getLightState();
         if (lightState == LightState::ON || (lightState == LightState::AUTO && lights->size() > 0))
             probeEnvironment.lights = true;
+        probeEnvironment.lightsWithoutLight = probeEnvironment.lights && lights->size() == 0;
         for (size_t i = 0; i < lights->size(); ++i) {
             if (lights->getComponentFromIndex(i).shadows)
                 probeEnvironment.shadows = true;

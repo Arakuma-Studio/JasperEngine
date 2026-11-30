@@ -252,6 +252,7 @@ namespace {
         // RenderSystem::checkLightsAndShadow
         const LightState lightState = scene->getLightState();
         environment.lights = lightState == LightState::ON || (lightState == LightState::AUTO && (facts & FACT_LIGHTS));
+        environment.lightsWithoutLight = lightState == LightState::ON && !(facts & FACT_LIGHTS);
         // the device tier in effect while collecting (QualityResolver, as RenderSystem reads them)
         environment.lightCapacity = RenderSystem::getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
         environment.shadows = (facts & FACT_SHADOW_LIGHTS) != 0;
@@ -313,6 +314,7 @@ namespace {
             (e.directionalLightsOnly ? (1ull << 32) : 0ull) |
             (e.areaLights ? (1ull << 36) : 0ull) | (e.iesProfiles ? (1ull << 37) : 0ull) |
             (e.ambient2D ? (1ull << 40) : 0ull) | (e.light2DSteps ? (1ull << 41) : 0ull) | (e.cavityNormals ? (1ull << 38) : 0ull) |
+            (e.lightsWithoutLight ? (1ull << 39) : 0ull) |
             // T3 R34: the tier a build may force
             (e.terrainForced ? (1ull << (static_cast<int>(e.terrainForcedTier) + 33)) : 0ull);
     }
@@ -387,6 +389,14 @@ namespace {
                     environment.shadowsHQ = highFilters && environment.shadows;
                     if (distinct.insert(environmentBits(environment)).second){
                         environments.push_back(environment);
+                    }
+                    // Light State On without a Light: a script adding one reaches the lit variants
+                    if (environment.lightsWithoutLight){
+                        MeshShaderEnvironment lit = environment;
+                        lit.lightsWithoutLight = false;
+                        if (distinct.insert(environmentBits(lit)).second){
+                            environments.push_back(lit);
+                        }
                     }
                     // a script setting maxLightsPerObject reaches the other capacity tiers
                     if (allLightCapacities && environment.lights){

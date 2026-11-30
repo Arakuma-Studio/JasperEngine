@@ -380,10 +380,15 @@ jobs:
           filter: blob:none
       - name: Xcode 26.1.1 (R19)
         run: tools/ci/xcode_pin.sh
-      # (nasm: dav1d's x86-64 assembly of the universal and simulator slices)
+      # (nasm: dav1d's x86-64 assembly of the universal and simulator slices; one brew call without its
+      # cleanup after the install, as ci.yml's macos)
       - name: Install Ninja, ccache and NASM
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+          missing=()
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: macos
@@ -606,10 +611,15 @@ jobs:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
           filter: blob:none
-      # (nasm: dav1d's x86-64 assembly of the universal and simulator slices)
+      # (nasm: dav1d's x86-64 assembly of the universal and simulator slices; one brew call without its
+      # cleanup after the install, as ci.yml's macos)
       - name: Install Ninja, ccache and NASM
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+          missing=()
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: macos

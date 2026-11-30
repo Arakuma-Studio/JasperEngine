@@ -19,6 +19,8 @@
 
 #include "Jolt/Physics/Body/BodyFilter.h"
 #include "Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h"
+#include "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h"
+#include "Jolt/Physics/Collision/CollisionCollectorImpl.h"
 #include "Jolt/Physics/Collision/ObjectLayer.h"
 #include "Jolt/Physics/Collision/Shape/CapsuleShape.h"
 #include "Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h"
@@ -58,6 +60,9 @@ class CharacterControllerSystem::ContactListener : public JPH::CharacterContactL
 public:
     Scene* scene = nullptr;
     PhysicsSystem* physics = nullptr;
+    // the character of moveBy's own Update (not its stair and floor sweeps): on ground it can
+    // stand on, the part of its move down does not slide it along the slope
+    const JPH::CharacterVirtual* mainMove = nullptr;
 
     const CharacterControllerComponent* controllerOf(const JPH::CharacterVirtual* character) const{
         const Entity entity = CharacterControllerSystem::entityOf(character);
@@ -70,6 +75,19 @@ public:
         const CharacterControllerComponent* controller = controllerOf(character);
         if (controller && !controller->pushBodies)
             settings.mCanReceiveImpulses = false;
+    }
+
+    void OnContactSolve(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& subShape,
+                        JPH::RVec3Arg position, JPH::Vec3Arg normal, JPH::Vec3Arg contactVelocity, const JPH::PhysicsMaterial* material,
+                        JPH::Vec3Arg characterVelocity, JPH::Vec3& newCharacterVelocity) override{
+        // Jolt keeps what is left of the velocity along the plane it hits, and the small move
+        // down a game makes each step to stay on the ground crept down every walkable slope
+        // (#558). Unity's controller stands there: on still ground it can stand on, the part down
+        // is spent on the ground, the rest moves as Jolt has it
+        const float down = std::min(0.0f, characterVelocity.GetY());
+        if (character != mainMove || down == 0.0f || !contactVelocity.IsNearZero() || character->IsSlopeTooSteep(normal))
+            return;
+        newCharacterVelocity -= down * (JPH::Vec3::sAxisY() - normal.GetY() * normal);
     }
 
     bool OnCharacterContactValidate(const JPH::CharacterVirtual* character, const JPH::CharacterVirtual* other,
@@ -347,7 +365,9 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // contact more than Jolt's collision tolerance (1 mm) away, which a character walking off an
     // edge already is, and stick-to-floor would never run there
     bool groundToAir = character.IsSupported() || runtime.supportedByMove;
+    listener->mainMove = &character;
     character.Update(dt, gravity, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+    listener->mainMove = nullptr;
     if (character.IsSupported())
         groundToAir = false;
 
@@ -448,6 +468,55 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     const Vector3 position = foot - runtime.center * runtime.scale + Vector3(0.0f, scaledHeight * 0.5f, 0.0f);
     writeTransform(runtime, position, 0.0f);
     return flags;
+}
+
+void CharacterControllerSystem::pushOutOfKinematics(Runtime& runtime, CharacterControllerComponent& controller, float dt){
+    // A character's contacts are only solved in its own moves, before the step: a kinematic body
+    // the step moved into it (a door, a crusher) went through it, unless a move came after (#559).
+    // Near one, its contacts where it is now, then a move out of each kinematic body by how deep
+    // that body is in (to the skin), with collisions: what is behind the character stops it
+    JPH::CharacterVirtual& character = *runtime.character;
+    JPH::BodyInterface& bodies = physics->getBodyInterface3D();
+    const JPH::BodyID ground = character.GetGroundBodyID();
+    const float skin = character.GetCharacterPadding();
+    JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
+    JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, runtime.objectLayer);
+
+    // any kinematic body about it but what it stands on, which carries it (movingPlatforms)
+    JPH::AABox bounds = character.GetShape()->GetLocalBounds();
+    bounds.Translate(JPH::Vec3(character.GetPosition()));
+    bounds.ExpandBy(JPH::Vec3::sReplicate(skin + 0.01f));
+    JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> nearby;
+    physics->world3D.GetBroadPhaseQuery().CollideAABox(bounds, nearby, broadPhaseFilter, objectFilter);
+    const bool kinematicNear = std::any_of(nearby.mHits.begin(), nearby.mHits.end(), [&](const JPH::BodyID& body){
+        return body != ground && !isInnerBody(body) && bodies.GetMotionType(body) == JPH::EMotionType::Kinematic;
+    });
+    if (!kinematicNear)
+        return;
+
+    InnerBodiesFilter bodyFilter(*this);
+    JPH::ShapeFilter shapeFilter;
+    character.SetLinearVelocity(JPH::Vec3::sZero());
+    character.RefreshContacts(broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+    JPH::Vec3 push = JPH::Vec3::sZero();
+    for (const JPH::CharacterVirtual::Contact& contact : character.GetActiveContacts()){
+        if (contact.mIsSensorB || contact.mBodyB.IsInvalid() || contact.mBodyB == ground || contact.mMotionTypeB != JPH::EMotionType::Kinematic)
+            continue;
+        // the part of the way out along this normal the pushes so far have not covered
+        const float depth = skin - contact.mDistance - push.Dot(contact.mContactNormal);
+        if (depth > 1.0e-4f)
+            push += contact.mContactNormal * depth;
+    }
+    // at rest the refresh may drop the ground it stands on (beyond Jolt's 1 mm tolerance): the
+    // component keeps the last move's until a move or the push below
+    if (push.IsNearZero())
+        return;
+    // only shoved: its own velocity and flags are its moves'
+    const Vector3 velocityBefore = controller.velocity;
+    const int flagsBefore = controller.collisionFlags;
+    moveBy(runtime, controller, fromJolt(push), dt, false);
+    controller.velocity = velocityBefore;
+    controller.collisionFlags = flagsBefore;
 }
 
 void CharacterControllerSystem::deliverHits(Entity entity, const Vector3& motion){
@@ -693,6 +762,8 @@ void CharacterControllerSystem::postStep(float dt){
             if (transform)
                 writeTransform(runtime, transform->worldPosition, yaw);
         }
+        if (controller->pushedByKinematics)
+            pushOutOfKinematics(runtime, *controller, dt);
 
         // root motion: its velocity for the step, with collisions, and its turn
         if (runtime.hasRootMotion){
