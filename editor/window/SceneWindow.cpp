@@ -7,6 +7,7 @@
 #include "pixelart/BitmapFontPool.h"
 #include "pixelart/FontPixelReport.h"
 #include "SceneWindow.h"
+#include "lighting/LightingWindow.h"
 #include "scenetool/SceneTool.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
@@ -3535,6 +3536,18 @@ void editor::SceneWindow::show() {
                                           ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y), sceneProject.sceneRender->getFramebuffer());
                     particleOverlay.draw(project, &sceneProject, canvasMin, canvasAvail);
                     drawNavigationHud(sceneProject, canvasMin, canvasAvail);
+                    // S104 R70: the bake state of the Mixed lights over their icons
+                    if (sceneProject.sceneRender) {
+                        const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
+                        SceneRender* lightRender = sceneProject.sceneRender;
+                        LightingWindow::drawSceneBadges(project, sceneProject, [&](const Vector3& world, float& sx, float& sy) {
+                            Vector2 engine;
+                            if (!lightRender->worldToScreen(world, engine)) return false;
+                            sx = canvasMin.x + engine.x / engineScale.x;
+                            sy = canvasMin.y + engine.y / engineScale.y;
+                            return true;
+                        }, canvasMin, canvasAvail);
+                    }
                     drawDrawModeOverlays(sceneProject, canvasMin, ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y));
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
                     // an item over the image again, after the panel's widgets: the drop targets
