@@ -4,6 +4,8 @@
 // The Title Designer's toolbar and status bar (docs/specs/S82-title-designer.md R4, R9, R71, R72)
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -152,7 +154,7 @@ void TitleDesignerWindow::drawToolbar() {
     for (const titledesigner::PreviewModeDef& mode : titledesigner::previewModes()) {
         if (mode.id == v.previewAs) previewLabel = mode.label;
     }
-    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
     if (ImGui::BeginCombo("##previewas", ("Preview: " + previewLabel).c_str())) {
         if (ImGui::Selectable("Realtime", v.previewAs == "realtime")) setPreviewAs("realtime");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The renderer on the working document (what a Realtime title shows)");
@@ -166,7 +168,7 @@ void TitleDesignerWindow::drawToolbar() {
     }
     // Quality
     nextItem(110.0f);
-    ImGui::SetNextItemWidth(100.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(100.0f));
     const char* qualities[] = {"Auto", "Draft", "Full"};
     int q = (int)settings.quality;
     if (ImGui::Combo("##quality", &q, qualities, 3)) {
@@ -184,7 +186,7 @@ void TitleDesignerWindow::drawToolbar() {
     for (const auto& k : kinds) {
         if (v.backdrop.kind == k[0]) bgLabel = k[1];
     }
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     if (ImGui::BeginCombo("##background", ("BG: " + bgLabel).c_str())) {
         for (const auto& k : kinds) {
             const bool needsContext = std::string(k[0]) == "in_context";
@@ -221,7 +223,7 @@ void TitleDesignerWindow::drawToolbar() {
         if (const DeviceProfile* p = findDeviceProfile(v.device.profile)) deviceLabel = p->name;
         else deviceLabel = v.device.profile.substr(v.device.profile.rfind(':') + 1);
     }
-    ImGui::SetNextItemWidth(120.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     if (ImGui::BeginCombo("##device", ("Device: " + deviceLabel).c_str())) {
         if (ImGui::Selectable("None", v.device.profile.empty())) {
             titledesigner::DeviceChoice d = v.device;
@@ -252,7 +254,7 @@ void TitleDesignerWindow::drawToolbar() {
         if (!v.device.profile.empty()) {
             ImGui::SeparatorText("Placement");
             float height = (float)v.device.displayHeight;
-            ImGui::SetNextItemWidth(140.0f);
+            ImGui::SetNextItemWidth(Theme::dpi(140.0f));
             if (ImGui::DragFloat("Display Height", &height, 0.5f, 1.0f, v.device.displayHeightPx ? 8192.0f : 100.0f,
                                  v.device.displayHeightPx ? "%.0f px" : "%.0f %%")) {
                 v.device.displayHeight = height;
@@ -280,11 +282,11 @@ void TitleDesignerWindow::drawToolbar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Clear Guides", nullptr, false, !v.guides.empty())) v.guides.clear();
         ImGui::SeparatorText("Snap Increments (Ctrl)");
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         if (ImGui::DragFloat("Move", &settings.snapMove, 0.5f, 0.1f, 1000.0f, "%.1f px")) settings.save();
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         if (ImGui::DragFloat("Rotate", &settings.snapRotate, 0.5f, 0.1f, 180.0f, "%.1f\xC2\xB0")) settings.save();
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         if (ImGui::DragFloat("Scale", &settings.snapScale, 0.01f, 0.001f, 10.0f, "%.2f")) settings.save();
         ImGui::EndPopup();
     }
@@ -297,7 +299,7 @@ void TitleDesignerWindow::drawToolbar() {
     char zoomText[32];
     if (v.fit) std::snprintf(zoomText, sizeof(zoomText), "Fit");
     else std::snprintf(zoomText, sizeof(zoomText), "%.0f%%", xform.zoom * 100.0f);
-    ImGui::SetNextItemWidth(80.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
     if (ImGui::BeginCombo("##zoomcombo", zoomText)) {
         if (ImGui::Selectable("Fit (Home)", v.fit)) fit();
         for (float z : {0.5f, 1.0f, 2.0f, 4.0f}) {
@@ -365,7 +367,7 @@ void TitleDesignerWindow::drawStatusBar() {
     JE_PROFILE_SCOPE("TD drawStatusBar");
     ImGui::Separator();
     if (!doc.isOpen() || newerVersion()) {
-        ImGui::TextDisabled("Open a Title Art: double-click one in the Project window, or Assets > Create > Title Art");
+        textfit::wrappedDisabled("Open a Title Art: double-click one in the Project window, or Assets > Create > Title Art");
         return;
     }
     const ta::TitleArtDoc& shown = doc.shown();

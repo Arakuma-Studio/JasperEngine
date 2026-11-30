@@ -66,6 +66,10 @@ size_t ObjectRender::getVertexBindSlotCount() const{
     return backend.getVertexBindSlotCount();
 }
 
+bool ObjectRender::isInputPerInstance(int location) const{
+    return backend.isInputPerInstance(location);
+}
+
 void ObjectRender::getTextureBinding(std::pair<int, int> slot, uint32_t& view, uint32_t& sampler) const{
     backend.getTextureBinding(slot, view, sampler);
 }

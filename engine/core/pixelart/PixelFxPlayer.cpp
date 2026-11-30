@@ -779,6 +779,8 @@ namespace jasperengine::pixelart{
             s.alphas.clear();
         std::shared_ptr<const PixelFxFrameAlpha> result;
         TextureData data;
+        // only the mask stays: the decode is freed with `data` (a TextureData owns no pixels by default)
+        data.setDataOwned(true);
         if (!texturePath.empty() && data.loadTextureFromFile(texturePath.c_str()))
             result = alphaOf(data, x, y, w, h);
         s.alphas[key] = result;

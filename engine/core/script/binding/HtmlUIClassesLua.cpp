@@ -19,8 +19,10 @@
 #include "LuaBridgeAddon.h"
 #include "LuaComponentSetters.h"
 
+#include "Engine.h"
 #include "Log.h"
 #include "Scene.h"
+#include "object/Camera.h"
 #include "object/ui/UIDocument.h"
 #include "object/ui/UIElementInternal.h"
 #include "object/ui/HtmlUIEventListener.h"
@@ -43,6 +45,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <stdexcept>
 #include <variant>
 
 // the HTML UI module (docs/specs/S34-player-size.md R1): the Lua API description reads this condition
@@ -199,9 +202,10 @@ namespace {
     struct ListenerOptions {
         bool capture = false;
         bool once = false;
+        bool passive = false;
     };
 
-    // reads argument 4 (boolean or {capture=, once=}); false when it is neither
+    // reads argument 4 (boolean or {capture=, once=, passive=}); false when it is neither
     bool readListenerOptions(lua_State* L, int index, ListenerOptions& options){
         if (lua_isnoneornil(L, index))
             return true;
@@ -215,6 +219,9 @@ namespace {
             lua_pop(L, 1);
             lua_getfield(L, index, "once");
             options.once = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, index, "passive");
+            options.passive = lua_toboolean(L, -1);
             lua_pop(L, 1);
             return true;
         }
@@ -244,7 +251,7 @@ namespace {
             return;
         HtmlUIEventListener::Callback callback;
         callback.lua = HtmlUILuaRef(L, 3);
-        HtmlUIEventListener::attach(element, type, rmlType, options.capture, options.once, std::move(callback));
+        HtmlUIEventListener::attach(element, type, rmlType, options.capture, options.once, std::move(callback), options.passive);
     }
 
     void removeLuaListener(lua_State* L, Rml::Element* element, const std::string& type, const ListenerOptions& options){
@@ -258,7 +265,7 @@ namespace {
         luaL_checktype(L, 3, LUA_TFUNCTION);
         ListenerOptions options;
         if (!readListenerOptions(L, 4, options))
-            return luaL_argerror(L, 4, "boolean or {capture = boolean, once = boolean} expected");
+            return luaL_argerror(L, 4, "boolean or {capture = boolean, once = boolean, passive = boolean} expected");
         if (!element)
             return luaL_error(L, "%s", kHtmlUIDeadElementMessage);
         if (add){
@@ -1186,6 +1193,47 @@ namespace {
         return function;
     }
 
+    // #258 doc:setWorldAnchor(element, target, offset?, camera?): target a GameObject (any
+    // wrapper) or a Vector3, a world point of camera's scene (else the main scene)
+    void documentSetWorldAnchor(UIDocument* self, const UIElement& element, const luabridge::LuaRef& target, const luabridge::LuaRef& offset,
+                                const luabridge::LuaRef& camera){
+        Scene* cameraScene = nullptr;
+        Entity cameraEntity = NULL_ENTITY;
+        if (camera.isInstance<Camera>()){
+            const Camera* object = camera.cast<const Camera*>().value();
+            cameraScene = object->getScene();
+            cameraEntity = object->getEntity();
+        }else if (!camera.isNil()){
+            throw std::runtime_error("UIDocument:setWorldAnchor: camera must be a Camera or nil (the followed scene's camera)");
+        }
+        Vector3 offsetValue(0.0f, 0.0f, 0.0f);
+        if (offset.isInstance<Vector3>()){
+            offsetValue = offset.cast<Vector3>().value();
+        }else if (!offset.isNil()){
+            throw std::runtime_error("UIDocument:setWorldAnchor: offset must be a Vector3 or nil");
+        }
+        Scene* targetScene = nullptr;
+        Entity targetEntity = NULL_ENTITY;
+        if (target.isInstance<EntityHandle>()){
+            const EntityHandle* object = target.cast<const EntityHandle*>().value();
+            targetScene = object->getScene();
+            targetEntity = object->getEntity();
+        }else if (target.isInstance<Vector3>()){
+            targetScene = cameraScene ? cameraScene : Engine::getMainScene();
+            if (!targetScene)
+                targetScene = self->getScene();
+            offsetValue = target.cast<Vector3>().value() + offsetValue;
+        }else{
+            throw std::runtime_error("UIDocument:setWorldAnchor: target must be a GameObject or a Vector3 (a world point)");
+        }
+        if (cameraScene && cameraScene != targetScene)
+            throw std::runtime_error("UIDocument:setWorldAnchor: the camera must be in the target's scene");
+        std::string error;
+        if (!self->getScene()->getSystem<UIDocumentSystem>()->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue,
+                                                                             cameraEntity, error))
+            throw std::runtime_error("UIDocument:setWorldAnchor: " + error);
+    }
+
     // the HtmlUI table's static members
     struct HtmlUILuaNamespace {};
 
@@ -1695,6 +1743,7 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .beginNamespace("UIDocumentUpdateMode")
         .addVariable("UNSCALED_TIME", UIDocumentUpdateMode::UNSCALED_TIME)
         .addVariable("GAME_TIME", UIDocumentUpdateMode::GAME_TIME)
+        .addVariable("UNSCALED_PAUSABLE", UIDocumentUpdateMode::UNSCALED_PAUSABLE)
         .endNamespace();
 
     // the component of a UIDocument (UIDocument:getUIDocumentComponent())
@@ -1820,6 +1869,9 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
             return self->addStyleSheet(css, name.value_or(std::string()));
         })
         .addFunction("addStyleSheetFile", &UIDocument::addStyleSheetFile)
+        .addFunction("setWorldAnchor", &documentSetWorldAnchor)
+        .addFunction("clearWorldAnchor", &UIDocument::clearWorldAnchor)
+        .addProperty("worldAnchorCount", &UIDocument::getWorldAnchorCount)
         .addStaticFunction("setEffectTime", [](std::optional<double> seconds){ UIDocument::setEffectTime(seconds); })
         .addStaticFunction("getEffectTime", &UIDocument::getEffectTime)
         // S93 R15: the glyphs of every text (hidden parts too) and data-warm attribute, and the images, made before they show

@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <set>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -281,6 +282,76 @@ void editor::titleArtOutputSize(const TitleRectI& frame, double scale, int round
     };
     width = side(frame.width);
     height = side(frame.height);
+}
+
+// ==================================================================== the pixel grid
+
+std::optional<TitlePixelGrid> editor::titleArtPixelGrid(const titleart::TitleArtDoc& doc, std::string* why) {
+    auto refuse = [&](const std::string& reason) -> std::optional<TitlePixelGrid> {
+        if (why) *why = reason;
+        return std::nullopt;
+    };
+    double cell = 0.0;
+    std::string refusal;
+    std::set<std::string> hidden;
+    titleart::forEachLayer(doc.root, [&](const TJson& layer, const TJson* parent, int) {
+        const std::string id = layer.value("id", std::string());
+        if (!layer.value("visible", true) || (parent && hidden.count(parent->value("id", std::string())))) {
+            hidden.insert(id);
+            return true;
+        }
+        if (!layer.contains("effects") || !layer["effects"].is_array()) return true;
+        for (const TJson& effect : layer["effects"]) {
+            if (effect.value("type", std::string()) != "pixelate" || !effect.value("enabled", true)) continue;
+            const TJson params = effect.value("params", TJson::object());
+            if (params.value("align", std::string("canvas")) == "layer") {
+                refusal = "the Pixelate of layer " + layer.value("name", id) + " moves with its layer (Align: Layer)";
+                return false;
+            }
+            const double size = std::max(1.0, params.value("size", 8.0));
+            if (cell > 0.0 && std::abs(size - cell) > 1e-6) {
+                refusal = "the Pixelate effects have different cell sizes";
+                return false;
+            }
+            cell = size;
+        }
+        return true;
+    });
+    if (!refusal.empty()) return refuse(refusal);
+    if (cell <= 0.0) return refuse("the document has no enabled Pixelate effect");
+    TitlePixelGrid grid;
+    grid.cell = cell;
+    grid.originX = doc.canvasWidth() * 0.5;
+    grid.originY = doc.canvasHeight() * 0.5;
+    return grid;
+}
+
+TitleRectI editor::titleArtGridFrame(const TitleRectI& frame, TitlePixelGrid& grid) {
+    const double c = grid.cell;
+    grid.x0 = grid.originX + std::floor((frame.x - grid.originX) / c + 1e-9) * c;
+    grid.y0 = grid.originY + std::floor((frame.y - grid.originY) / c + 1e-9) * c;
+    grid.columns = std::max(1, static_cast<int>(std::ceil((frame.x + frame.width - grid.x0) / c - 1e-9)));
+    grid.rows = std::max(1, static_cast<int>(std::ceil((frame.y + frame.height - grid.y0) / c - 1e-9)));
+    const int x0 = static_cast<int>(std::floor(grid.x0)), y0 = static_cast<int>(std::floor(grid.y0));
+    const int x1 = static_cast<int>(std::ceil(grid.x0 + grid.columns * c)), y1 = static_cast<int>(std::ceil(grid.y0 + grid.rows * c));
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
+texsynth::Image editor::titleArtGridSample(const texsynth::Image& image, const TitleRectI& imageFrame, const TitlePixelGrid& grid, int width,
+                                           int height) {
+    texsynth::Image out = texsynth::Image::make(width, height, 4, image.bitDepth);
+    if (image.empty()) return out;
+    const size_t pixel = out.bytesPerPixel();
+    for (int y = 0; y < std::min(height, grid.rows); y++) {
+        const int sy = static_cast<int>(std::floor(grid.y0 + (y + 0.5) * grid.cell)) - imageFrame.y;
+        if (sy < 0 || sy >= image.height) continue;
+        for (int x = 0; x < std::min(width, grid.columns); x++) {
+            const int sx = static_cast<int>(std::floor(grid.x0 + (x + 0.5) * grid.cell)) - imageFrame.x;
+            if (sx < 0 || sx >= image.width) continue;
+            std::copy_n(image.pixel(sx, sy), pixel, out.pixel(x, y));
+        }
+    }
+    return out;
 }
 
 // ==================================================================== hashes

@@ -76,6 +76,32 @@ namespace jasperengine::editor {
     // an output's PNG size for the frame at `scale`, sides rounded up to `roundTo`
     void titleArtOutputSize(const titleart::TitleRectI& frame, double scale, int roundTo, int& width, int& height);
 
+    // ---- the pixel grid (outputs[].pixel_grid) ----
+
+    // The cells of the document's Pixelate effects, canvas px in image space: lines at
+    // `originX + k * cell` and `originY + k * cell` (Pixelate's canvas alignment puts one through
+    // the canvas centre)
+    struct TitlePixelGrid {
+        double cell = 0.0;
+        double originX = 0.0, originY = 0.0;
+        // the first line at or before the frame's corner, and the cells across and down
+        double x0 = 0.0, y0 = 0.0;
+        int columns = 0, rows = 0;
+    };
+    // The grid of the enabled Pixelate effects of the layers that show: they must all be aligned
+    // to the canvas and share one cell size. nullopt with `why` when there is no such effect, or
+    // one follows its layer, or their sizes differ
+    std::optional<TitlePixelGrid> titleArtPixelGrid(const titleart::TitleArtDoc& doc, std::string* why);
+    // `frame` grown outward to whole cells of `grid` (`grid` gets x0, y0, columns, rows); the
+    // frame may pass the canvas edge by less than a cell, so that its corner is the cells' corner
+    // (to within half a canvas pixel where a line falls between pixels)
+    titleart::TitleRectI titleArtGridFrame(const titleart::TitleRectI& frame, TitlePixelGrid& grid);
+    // one pixel per cell of `grid`: the pixel of `image` under the cell's centre, no filtering
+    // (`image` covers `imageFrame`, one pixel a canvas pixel); `width` x `height` (the cells
+    // rounded up to round_to: the extra pixels transparent)
+    texsynth::Image titleArtGridSample(const texsynth::Image& image, const titleart::TitleRectI& imageFrame, const TitlePixelGrid& grid,
+                                       int width, int height);
+
     // ---- hashes ----
 
     // SHA-256 (hex) of the canonical text of the document

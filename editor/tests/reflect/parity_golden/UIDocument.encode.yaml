@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest b56e26afb4d51871
+digest a81e10bce3901c0c
 --- 0
 enabled: true
 filename: ui/menu.html
@@ -25,7 +25,7 @@ inputSurface: 88
 pixelRatio: 95
 gamepadCursor: true
 msaaSamples: 16
-updateMode: game
+updateMode: pausable
 pixelsPerUnit: -.inf
 billboard: true
 --- 2
@@ -40,7 +40,7 @@ pixelRatio: 3e+38
 isMenu: true
 gamepadCursor: true
 msaaSamples: 16
-updateMode: game
+updateMode: pausable
 pixelsPerUnit: 1e-45
 --- 3
 enabled: false
@@ -53,6 +53,7 @@ textureHeight: -19
 inputSurface: 275
 pixelRatio: 112.42857
 msaaSamples: -2
+updateMode: pausable
 pixelsPerUnit: -4
 billboard: true
 --- 4
@@ -66,7 +67,6 @@ textureHeight: 20
 inputSurface: 369
 gamepadCursor: true
 msaaSamples: -17
-updateMode: game
 pixelsPerUnit: -12
 billboard: true
 --- 5
@@ -81,6 +81,7 @@ inputSurface: 122
 pixelRatio: 9267.8
 gamepadCursor: true
 msaaSamples: 20
+updateMode: game
 pixelsPerUnit: -0
 --- 6
 enabled: true
@@ -107,6 +108,5 @@ textureHeight: -14
 pixelRatio: -19.428572
 gamepadCursor: true
 msaaSamples: 8
-updateMode: game
 pixelsPerUnit: 29
 billboard: true

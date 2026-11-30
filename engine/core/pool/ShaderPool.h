@@ -43,6 +43,9 @@ namespace jasperengine{
         // the dither); Analytic simulation (PARTICLE_ANALYTIC: each particle from its slot)
         bool pixel = false;
         bool analytic = false;
+        // PARTICLE_ALPHA_CLIP: a blended system that writes depth discards its nearly transparent
+        // fragments, so the corners of its quads hide nothing behind them
+        bool alphaClip = false;
     };
 
     class JASPERENGINE_API ShaderPool{

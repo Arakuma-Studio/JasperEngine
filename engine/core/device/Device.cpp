@@ -144,8 +144,9 @@ void Device::detect(){
         profile.gpuName = SystemRender::getDeviceName();
     setDetection(detectTier(profile, GpuTierDatabase::builtIn()));
     const DeviceRunState& s = deviceRunState();
+    const std::string forced = isTierForced() ? std::string("; not applied, the project forces ") + DeviceNames::tierLabel(getTier()) : std::string();
     Log::print("Device tier: %s (%s)%s", s.detection.reason.c_str(), profile.backend.c_str(),
-               s.configured ? "" : "; not applied (the editor applies a simulated or set tier only)");
+               s.configured ? forced.c_str() : "; not applied (the editor applies a simulated or set tier only)");
 }
 
 void Device::setDetection(const DeviceDetection& detection){
@@ -161,6 +162,8 @@ void Device::configure(const DeviceSettings& settings){
     deviceRunState().configured = true;
     QualityResolver::setSettings(settings);
     applyTier();
+    if (isTierForced())
+        Log::print("Device tier: %s (forced by Project Settings > Quality > Forced Tier)", DeviceNames::tierLabel(getTier()));
 }
 
 void Device::configure(const char* settingsJson){
@@ -183,17 +186,32 @@ void Device::setProjectSettings(const DeviceSettings& settings){
 
 // ---------------------------------------------------------------- the tier
 
+std::optional<DeviceTier> Device::pickTier(std::optional<DeviceTier> simulated, std::optional<DeviceTier> set, bool configured,
+                                          std::optional<DeviceTier> forced, const DeviceDetection& detection){
+    if (simulated)
+        return simulated;
+    if (set)
+        return set;
+    if (!configured)
+        return std::nullopt;
+    if (forced)
+        return forced;
+    if (detection.detected)
+        return detection.tier;
+    return std::nullopt;
+}
+
 void Device::applyTier(){
     const DeviceRunState& s = deviceRunState();
-    std::optional<DeviceTier> tier;
-    if (s.simulation.tier)
-        tier = s.simulation.tier;
-    else if (s.setTier)
-        tier = s.setTier;
-    else if (s.configured && s.detection.detected)
-        tier = s.detection.tier;
-    QualityResolver::setTier(tier);
-    QualityResolver::setPlatformGroup(s.simulation.group ? *s.simulation.group : QualityResolver::platformGroupOf((int)Engine::getPlatform()));
+    const DevicePlatformGroup group = s.simulation.group ? *s.simulation.group : QualityResolver::platformGroupOf((int)Engine::getPlatform());
+    QualityResolver::setTier(pickTier(s.simulation.tier, s.setTier, s.configured, QualityResolver::getSettings().forcedTier[(size_t)group], s.detection));
+    QualityResolver::setPlatformGroup(group);
+}
+
+bool Device::isTierForced(){
+    const DeviceRunState& s = deviceRunState();
+    return s.configured && !s.simulation.tier && !s.setTier &&
+           QualityResolver::getSettings().forcedTier[(size_t)QualityResolver::getPlatformGroup()].has_value();
 }
 
 DeviceTier Device::getTier(){

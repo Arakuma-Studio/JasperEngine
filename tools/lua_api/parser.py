@@ -2049,6 +2049,10 @@ _GET_SCRIPT_DOCS = {
                              "GameObjects only with `includeInactive`."],
     'getScriptInParent': ["The first script of class `className` on this GameObject or an ancestor (upward); inactive",
                           "GameObjects only with `includeInactive`."],
+    'hasComponent': ["Whether this GameObject has the component of the wrapper `className` (\"Mesh\", \"Camera\",",
+                     "\"Rigidbody2D\"...): false for a destroyed GameObject; an unknown name is an error naming the fix."],
+    'getComponent': ["This GameObject's component as the wrapper `className` (Unity's GetComponent<T>()), or nil when it",
+                     "has none: `local mesh = go:getComponent(\"Mesh\")`. For a Lua script class use getScript."],
 }
 _GET_SCRIPT_SIGS = {
     'getScript': [([('className', 'string')], 'any')],
@@ -2056,6 +2060,26 @@ _GET_SCRIPT_SIGS = {
     'getScriptInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
     'getScriptsInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'ScriptInstance[]')],
     'getScriptInParent': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
+    'hasComponent': [([('className', 'string')], 'boolean')],
+    'getComponent': [([('className', 'string')], 'any')],
+}
+OVERRIDES[('Mesh', 'setGeometry')] = {
+    'doc': ["Replaces the mesh's geometry with one triangle submesh from per-vertex arrays (Unity's Mesh.vertices,",
+            "normals, uv, colors, triangles); left-out arrays take smooth normals, uv (0, 0), white and the vertices",
+            "in order. An array that does not fit is an error naming it."],
+    'overloads': [([('geometry', 'MeshGeometry')], '')],
+}
+OVERRIDES[('UIDocument', 'setWorldAnchor')] = {
+    'doc': ["Pins `element` (of this screen document) over a GameObject, or a fixed world point: each frame, after",
+            "everything moved, its left and top become the document px of the point (+ `offset`, world units) seen",
+            "through `camera` (the target scene's camera by default); hidden while the point is behind the camera",
+            "or the GameObject inactive. Give the element position: absolute."],
+    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera')], '')],
+}
+OVERRIDES[('Scene', 'hasComponent')] = {
+    'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
+            "an unknown name is an error naming the fix."],
+    'overloads': [([('entity', 'integer'), ('className', 'string')], 'boolean')],
 }
 for _name, _doc in _GET_SCRIPT_DOCS.items():
     OVERRIDES[('EntityHandle', _name)] = {'doc': _doc, 'overloads': _GET_SCRIPT_SIGS[_name]}

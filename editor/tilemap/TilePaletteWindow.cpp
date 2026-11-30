@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "tilemap/TilemapMeshAccess.h"
+#include "util/TextFit.h"
 #include "tilemap/TilePaletteWindow.h"
 
 #include "Out.h"
@@ -417,7 +418,7 @@ void TilePaletteWindow::drawTerrains(const std::shared_ptr<const TilesetRuntime>
     TilemapTools& tools = TilemapTools::get();
     TileBrushState& brush = tools.brush();
     if (data->terrainSets.empty()) {
-        ImGui::TextDisabled("This Tileset has no terrain sets: add them in the Tileset Editor.");
+        textfit::wrappedDisabled("This Tileset has no terrain sets: add them in the Tileset Editor.");
         return;
     }
     if (ImGui::Selectable("None", !brush.terrainOn)) {
@@ -570,7 +571,7 @@ void TilePaletteWindow::show() {
         TilemapTools& tools = TilemapTools::get();
         const TileLayerContext context = tools.resolve();
         if (!context.layer) {
-            ImGui::TextDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+            textfit::wrappedDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
         } else if (!context.tileset) {
             // a set path that does not load says why, rather than "no Tileset"
             const std::string& path = context.layer->tileset.path;

@@ -108,10 +108,14 @@ Next to the table:
   the project-wide LOD multipliers, Unity's `QualitySettings.lodBias`.
 - **Thermal Response** per platform family (`quality.thermal_response.<family>`): on for Mobile,
   off for Desktop and Web.
+- **Forced Tier** per platform family (`quality.forced_tier.<family>`: `detect`, `low`, `medium`,
+  `high` or `ultra`; default `detect`): a game that ships one tier makes every player of that
+  family use it from `Device::configure` on, before any system starts, whatever its GPU. Detection
+  still runs and is logged; `--device-tier` and `Device.setTier` still pick another.
 
 ## The tier at runtime
 
-- A player applies the tier it detects. The generated `main.cpp` calls `Device::configure` with the
+- A player applies the tier it detects, or the project's Forced Tier. The generated `main.cpp` calls `Device::configure` with the
   project's settings; the prebuilt player reads them from `game.json`'s `device` object.
 - `--device-tier=low` (or `--device-tier low`; `?device-tier=low` on the web) picks a tier instead.
 - Lua `Device.setTier(DeviceTier.Low)` picks one for the rest of the run (a graphics menu);
@@ -217,6 +221,7 @@ end
 | `Device.gpuName` | ro | the renderer name detection read |
 | `Device.tierReason` | ro | why: `"Adreno (TM) 650, rule name (adreno 650), tier Medium"` |
 | `Device.tierApplied` | ro | whether a tier's overrides apply (false in the editor until simulated or set) |
+| `Device.tierForced` | ro | whether the tier is the project's Forced Tier, not the detected one |
 | `Device.thermalState` | ro `ThermalState` | the platform's state |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |

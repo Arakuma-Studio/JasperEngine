@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "InputActionsWindow.h"
+#include "util/TextFit.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -268,7 +269,7 @@ void InputActionsWindow::show(){
     drawToolbar();
 
     if (file.empty()){
-        ImGui::TextDisabled("Open an .inputactions asset (double-click it in the Project window), or:");
+        textfit::wrappedDisabled("Open an .inputactions asset (double-click it in the Project window), or:");
         if (ImGui::Button(ICON_FA_PLUS " New Input Actions Asset")) createAsset();
     }else if (!loadError.empty()){
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", loadError.c_str());
@@ -991,7 +992,7 @@ void InputActionsWindow::finishListen(const std::string& path){
 
 void InputActionsWindow::drawDebug(){
     if (!InputActions::isLoaded()){
-        ImGui::TextDisabled("The game has no input actions loaded (Project Settings > Input, or InputActions.load).");
+        textfit::wrappedDisabled("The game has no input actions loaded (Project Settings > Input, or InputActions.load).");
         return;
     }
     ImGui::Text("Playing with %s%s", InputActions::getAssetPath().c_str(), InputActions::isRebinding() ? "  (rebinding)" : "");

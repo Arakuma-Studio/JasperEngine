@@ -11,6 +11,7 @@
 #include "component/Transform.h"
 #include "util/FileUtils.h"
 #include "AnimationWindowClipUtil.h"
+#include "widget/CanvasNavigation.h"
 #include "animation/PropertyBindings.h"
 #include "animation/ClipPropertyNames.h"
 #include "animation/ClipTangents.h"
@@ -972,14 +973,24 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     const bool overSheet = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
                            io.MousePos.x >= keyAreaX && io.MousePos.x <= keyAreaX + keyAreaWidth &&
                            io.MousePos.y >= origin.y && io.MousePos.y <= origin.y + sheetHeight;
-    if (overSheet && io.MouseWheel != 0.0f && (io.KeyCtrl || rulerHovered || eventsHovered)){
+    // a trackpad: a pinch zooms at the mouse, a sideways two-finger drag pans the time (the rows scroll
+    // with the vertical part as a list does)
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##ClipSheetNavigation"), overSheet);
+    // the Curves view zooms and pans its values with the pinch and the vertical drag
+    const bool curvesBelow = view == View::Curves && !rulerHovered && !eventsHovered;
+    curvesTrackpadZoom = curvesBelow ? nav.zoom : 0.0f;
+    curvesTrackpadPanY = curvesBelow ? nav.panY : 0.0f;
+    const float zoomWheel = (io.KeyCtrl || rulerHovered || eventsHovered) ? nav.wheelY : 0.0f;
+    const float timeZoom = zoomWheel + (curvesBelow ? 0.0f : nav.zoom);
+    if (timeZoom != 0.0f){
         const float anchor = timeAt(io.MousePos.x);
-        pixelsPerSecond = std::clamp(pixelsPerSecond * (1.0f + io.MouseWheel * 0.1f), 10.0f, 4000.0f);
+        pixelsPerSecond = std::clamp(pixelsPerSecond * std::max(0.05f, 1.0f + timeZoom * 0.1f), 10.0f, 4000.0f);
         scrollX = std::max(0.0f, anchor * pixelsPerSecond - (io.MousePos.x - timeX));
-    }else if (overSheet && (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))){
-        const float wheel = io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel;
+    }else if (nav.wheelX != 0.0f || (io.KeyShift && nav.wheelY != 0.0f)){
+        const float wheel = nav.wheelX != 0.0f ? nav.wheelX : nav.wheelY;
         scrollX = std::max(0.0f, scrollX - wheel * 60.0f * m.s);
     }
+    if (nav.panX != 0.0f) scrollX = std::max(0.0f, scrollX - nav.panX);
     if (overSheet && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) scrollX = std::max(0.0f, scrollX - io.MouseDelta.x);
 
     const float playX = xAt(c.getTime());

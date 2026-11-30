@@ -69,6 +69,22 @@ bool TextReferences::isLocalTarget(const std::string& target) {
     return target.find("{{") == std::string::npos && target.find("${") == std::string::npos;
 }
 
+std::string TextReferences::assetRootTarget(const std::string& target) {
+    // the HTML UI reads "/x" and "asset://x" from the assets directory (compat UrlResolver,
+    // RootRelative); "//host/x" is a URL
+    std::string rest;
+    if (target.size() > 1 && target[0] == '/' && target[1] != '/') {
+        rest = target.substr(1);
+    } else if (target.size() > 8 && (target.compare(0, 8, "asset://") == 0 || target.compare(0, 8, "ASSET://") == 0)) {
+        rest = target.substr(8);
+    }
+    return isLocalTarget(rest) ? rest : std::string();
+}
+
+bool TextReferences::isUiTarget(const std::string& target) {
+    return isLocalTarget(target) || !assetRootTarget(target).empty();
+}
+
 std::string TextReferences::luaModulePath(const std::string& module) {
     std::string path = module;
     std::replace(path.begin(), path.end(), '.', '/');
@@ -105,7 +121,7 @@ std::vector<TextReference> TextReferences::scanHtml(const std::string& text) {
                 size_t end = 0;
                 if (!readValue(tag, eq + 1, value, end, false)) continue;
                 value = stripQuery(value);
-                if (!isLocalTarget(value)) continue;
+                if (!isUiTarget(value)) continue;
                 const bool isLinkHref = stylesheet && std::string(attribute) == "href";
                 found.push_back({value, lineAt(text, i + at, lastOffset, lastLine),
                                  isLinkHref ? DepEdgeKind::UIStylesheet : DepEdgeKind::UIImage});
@@ -148,7 +164,7 @@ std::vector<TextReference> TextReferences::scanCss(const std::string& text) {
                 continue;
             }
             value = stripQuery(value);
-            if (isLocalTarget(value)) {
+            if (isUiTarget(value)) {
                 found.push_back({value, lineAt(text, i, lastOffset, lastLine), DepEdgeKind::UIStylesheet});
             }
             i = end;
@@ -159,7 +175,7 @@ std::vector<TextReference> TextReferences::scanCss(const std::string& text) {
             size_t end = 0;
             if (!readValue(text, i + 4, value, end, true)) continue;
             value = stripQuery(value);
-            if (isLocalTarget(value)) {
+            if (isUiTarget(value)) {
                 found.push_back({value, lineAt(text, i, lastOffset, lastLine), DepEdgeKind::UIImage});
             }
             i = end;

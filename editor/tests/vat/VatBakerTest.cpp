@@ -787,6 +787,63 @@ TEST(VatBakerCompute, ValidationKindsOfTheBake) {
     }
 }
 
+// #539: a skin whose bind space is scaled (a centimetre mesh under a 0.01 armature, as a Mixamo
+// FBX through Blender comes): the Bones rest is the mesh as it stands, each bone its motion from
+// there, so the shader's separate T/R interpolation follows the motion between the frames instead
+// of cancelling two 100 m terms
+TEST(VatBakerCompute, AScaledBindSpaceBakesBonesAsMotionsFromTheRestAsItStands) {
+    VatBakeRenderer renderer = quadRenderer("Body");
+    cpuskin::CpuSkinSource& source = renderer.source;
+    // the unit quad 4 mm wide in mesh space, placed by its rest skin (x 250, 100 m down): 1 m at the origin
+    const Matrix4 bind = Matrix4::translateMatrix(Vector3(0, -100, 0)) * Matrix4::scaleMatrix(250.0f);
+    for (size_t v = 0; v < 4; v++) {
+        const Vector3 unit = source.positions[v];
+        source.positions[v] = Vector3(unit.x * 0.004f, 0.4f + unit.y * 0.004f, 0.0f);
+        // the left edge on joint 0, which stays; the right edge on joint 1, which turns
+        source.boneIds[v] = {unit.x > 0.5f ? 1 : 0, 0, 0, 0};
+        source.boneWeights[v] = Vector4(1, 0, 0, 0);
+    }
+    source.submeshes[0].hasSkinning = true;
+    renderer.restSkin = {bind, bind};
+    VatBakeInput input;
+    input.renderers = {renderer};
+    input.mode = VatModeChoice::Bones;
+    // joint 1 turns about the quad's centre, one turn a second: 12 degrees between the 30 fps frames
+    input.clips.push_back(movingClip("Turn", 1, 1.0f, 30.0f, ClipWrapMode::Loop, [](size_t, float) { return Matrix4(); }));
+    VatBakeClipInput& clip = input.clips[0];
+    auto skinAt = [&](float time) {
+        const float half = 3.14159265f * time;
+        const Vector3 centre(0.5f, 0.5f, 0.0f);
+        const Matrix4 turn = Matrix4::translateMatrix(centre) * Quaternion(std::cos(half), 0.0f, 0.0f, std::sin(half)).getRotationMatrix() *
+                             Matrix4::translateMatrix(Vector3(-0.5f, -0.5f, 0.0f));
+        return std::vector<Matrix4>{bind, turn * bind};
+    };
+    for (int f = 0; f < clip.frames; f++)
+        clip.samples[(size_t)f].renderers[0].skin = skinAt(clipSampleTime(clip.length, clip.wrap, clip.frames, clip.fps, f));
+    for (size_t m = 0; m < clip.midFrames.size(); m++) {
+        const int f = clip.midFrames[m];
+        const float t0 = clipSampleTime(clip.length, clip.wrap, clip.frames, clip.fps, f);
+        const float t1 = f + 1 >= clip.frames ? clip.length : clipSampleTime(clip.length, clip.wrap, clip.frames, clip.fps, f + 1);
+        clip.mids[m].renderers[0].skin = skinAt((t0 + t1) * 0.5f);
+    }
+    VatBakeOutput out;
+    std::string error;
+    ASSERT_TRUE(computeVatBake(input, out, error)) << error;
+    ASSERT_EQ(out.data.mode, VatMode::Bones);
+    // the rest is the quad as it stands (1 m), not its 4 mm bind mesh
+    ASSERT_EQ(out.mesh.positions.size(), 12u);
+    for (size_t v = 0; v < 4; v++) {
+        const float x = out.mesh.positions[v * 3], y = out.mesh.positions[v * 3 + 1];
+        EXPECT_NEAR(x, quadRenderer("Q").source.positions[v].x, 1e-4f) << v;
+        EXPECT_NEAR(y, quadRenderer("Q").source.positions[v].y, 1e-4f) << v;
+    }
+    // the frames exact either way; between them the turn's chord about a centre 0.7 m from the
+    // origin (0.7 m x (1 - cos 6 degrees) = 3.9 mm), not about one 100 m away (551 mm)
+    EXPECT_LT(out.bonesErrorMm, 0.1f);
+    EXPECT_LT(out.report.clips[0].interpolationErrorMm, 5.0f) << out.report.clips[0].interpolationErrorMm;
+    EXPECT_GT(out.report.clips[0].interpolationErrorMm, 2.0f) << out.report.clips[0].interpolationErrorMm;
+}
+
 TEST(VatBakerCompute, ALoopThatDoesntEndWhereItStartsIsNotToldToRaiseFps) {
     // the loop seam is measured even past VAT_MAX_MID_SAMPLES pairs
     for (int frames : {10, 33, 64, 65, 90, 400}) {
@@ -2344,6 +2401,43 @@ TEST_F(VatBaker_, ASourceOutsideAssetsBakesUnderAssets) {
     ASSERT_NE(written.entity, NULL_ENTITY) << "placed: the files are assets";
     EXPECT_EQ(vatBakerSceneOf(written.sceneId)->getComponent<VertexAnimatorComponent>(written.entity).animation, "anim/outside.vat");
     fs::remove_all(vatBakerRoot() / "anim");
+}
+
+// #537: a model outside the assets folder bakes its own clips (read where it is, not as
+// "../src/..." under the assets) to the same folder under assets; an FBX there, which imports
+// only under the assets, is refused saying so
+TEST_F(VatBaker_, AModelOutsideAssetsBakesItsClips) {
+    const fs::path outside = vatBakerRoot() / "src";
+    fs::create_directories(outside);
+    fs::copy_file(vatBakerRepoFile(fs::path("tools") / "fixtures" / "vertex-animation" / "assets" / "models" / "rigid_arm.gltf"),
+                  outside / "rigid_arm.gltf", fs::copy_options::overwrite_existing);
+    VatBakeSpec spec;
+    spec.source.kind = VatSourceKind::Model;
+    spec.source.path = "src/rigid_arm.gltf";
+    spec.clips = {"Swing"};
+    {
+        std::unique_ptr<VatBakeSession> session = bake(spec);
+        ASSERT_TRUE(session->result());
+        ASSERT_EQ(session->result()->data.clips.size(), 1u);
+        EXPECT_EQ(session->result()->data.clips[0].name, "Swing");
+        EXPECT_GT(session->result()->data.clips[0].frames, 1);
+        std::string planned, error;
+        bool rewrite = true;
+        ASSERT_TRUE(session->plannedOutput(planned, rewrite, error)) << error;
+        EXPECT_EQ(planned, "assets/src/rigid_arm.vat");
+    }
+    std::ofstream(outside / "cat.fbx") << "not imported";
+    spec.source.path = "src/cat.fbx";
+    spec.clips.clear();
+    auto session = std::make_unique<VatBakeSession>(vatBakerProject());
+    session->setSpec(spec);
+    EXPECT_FALSE(session->run());
+    bool error = false;
+    EXPECT_TRUE(vatBakerHasKind(session->failureIssues(), "invalid_source", &error)) << vatBakerKinds(session->failureIssues());
+    EXPECT_TRUE(error);
+    EXPECT_NE(vatBakerKinds(session->failureIssues()).find("outside the assets folder"), std::string::npos)
+        << vatBakerKinds(session->failureIssues());
+    fs::remove_all(outside);
 }
 
 // review 11: the rest pose is captured after previews of the source stop, and a scene edited

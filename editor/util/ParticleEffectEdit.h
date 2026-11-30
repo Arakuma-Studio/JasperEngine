@@ -58,6 +58,11 @@ namespace jasperengine::editor {
 
         // A new "<directory>/<name>.particles" path (assets-relative) no file has yet
         static std::string freeAssetPath(Project* project, const std::string& directory, const std::string& name);
+
+        // The Renderer Filter Mode of a texture (assets-relative): its import Filter Mode (Unity's,
+        // Pixel Art's Point), Default when the texture sets none. build() and buildAsset() give it
+        // to a texture an edit assigns, unless the same edit sets the Filter Mode
+        static particles::ParticleTextureFilter textureFilterOf(const Project& project, const std::string& texture);
     };
 
 }

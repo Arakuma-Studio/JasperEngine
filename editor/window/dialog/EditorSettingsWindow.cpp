@@ -705,6 +705,22 @@ void EditorSettingsWindow::drawSceneViewSettings() {
             }
             ImGui::Checkbox((std::string("##SceneView") + label).c_str(), &value);
         };
+        if (sectionRow("Navigation")) {
+            if (settingsui::beginRow("preferences.scene_view.two_finger_drag")) {
+                if (prefsBeginSettingsRow("Two-Finger Drag",
+                                          "What a trackpad's two-finger drag does over the Scene view and the other views that pan and zoom "
+                                          "(graphs, curves, timelines, sprite and texture editors). Pan: the view follows the fingers; a pinch "
+                                          "or Ctrl/Cmd + drag zooms, Alt/Option + drag orbits a 3D view. Zoom: the drag acts as a mouse wheel "
+                                          "(the editor's behaviour before). Lists and inspectors scroll either way.",
+                                          m_sceneView.twoFingerZoom != defaults.twoFingerZoom)) {
+                    m_sceneView.twoFingerZoom = defaults.twoFingerZoom;
+                }
+                static const char* const meanings[] = {"Pan", "Zoom"};
+                int meaning = m_sceneView.twoFingerZoom ? 1 : 0;
+                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                if (ImGui::Combo("##SceneViewTwoFingerDrag", &meaning, meanings, IM_ARRAYSIZE(meanings))) m_sceneView.twoFingerZoom = meaning == 1;
+            }
+        }
         if (sectionRow("Picking")) {
             toggleRow("preferences.scene_view.exact_pick", "Exact Pick",
                       "A click selects the GameObject under it, never its prefab or model root (the toolbar's Exact Pick).",

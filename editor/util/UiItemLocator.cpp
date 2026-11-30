@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "UiItemLocator.h"
+#include "UiLayoutAudit.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -73,7 +74,8 @@ void UiItemLocator::start(const std::string& label, const std::string& window) {
 std::vector<UiItemLocator::Item> UiItemLocator::stop() {
     LocatorState& locator = state();
     locator.recording = false;
-    if (ImGuiContext* context = ImGui::GetCurrentContext()) context->TestEngineHookItems = false;
+    // the layout audit reads the same hooks every frame
+    if (ImGuiContext* context = ImGui::GetCurrentContext()) context->TestEngineHookItems = UiLayoutAudit::recording();
     std::vector<Item> items;
     for (auto& entry : locator.items) items.push_back(std::move(entry.second));
     locator.items.clear();
@@ -103,7 +105,7 @@ namespace {
 }
 
 // ImGui's test-engine hooks: ImGui calls them only while TestEngineHookItems is set (a lookup
-// records). ItemAdd registers every item, by id: the label's id in the current window (its ID
+// records, or the layout audit runs: ItemInfo hands it each label). ItemAdd registers every item, by id: the label's id in the current window (its ID
 // stack, as the widget hashed it) finds the widgets that report no label, combos among them.
 // ItemInfo adds the label of the item ItemAdd registered last, for a match on its visible text.
 
@@ -119,6 +121,7 @@ void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect
 }
 
 void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char* label, ImGuiItemStatusFlags) {
+    if (UiLayoutAudit::recording()) UiLayoutAudit::itemInfo(*context, id, label);
     LocatorState& locator = state();
     ImGuiWindow* window = context->CurrentWindow;
     if (!locator.recording || !label || !window || context->LastItemData.ID != id) return;

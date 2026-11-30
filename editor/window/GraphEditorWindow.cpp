@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "GraphEditorWindow.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "Theme.h"
@@ -877,7 +878,7 @@ void GraphEditorWindow::show(){
     drawToolbar();
     if (!document){
         ImGui::Spacing();
-        ImGui::TextDisabled("Open a graph file (double-click it in the Project window, or Open...).");
+        textfit::wrappedDisabled("Open a graph file (double-click it in the Project window, or Open...).");
         ImGui::End();
         return;
     }

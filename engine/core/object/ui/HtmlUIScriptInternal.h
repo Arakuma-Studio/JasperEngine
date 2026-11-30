@@ -61,6 +61,7 @@ namespace jasperengine{
         Rml::Event* event = nullptr;
         std::string type;              // DOM name (the listener's, or the custom name)
         const UIValue* detail = nullptr;   // dispatchEvent detail (valid during the dispatch only)
+        bool passive = false;              // a passive listener's: preventDefault does nothing (DOM)
     };
 
     // ---- data models ----
