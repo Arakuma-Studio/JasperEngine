@@ -1225,15 +1225,64 @@ CASES = [
             {"tool": "batch", "args": {"calls": [{"arguments": "*"}]}, "result": ok(
                 "batch: 2 ok, 0 failed.\n0. get_entity: GameObject 12 \"Player\" ...\n1. get_entity: GameObject 14 \"Enemy\" ...",
                 {"results": [{"ok": True}, {"ok": True}], "succeeded": 2, "failed": 0})},
-            {"tool": "batch", "result": ok("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
-                                           "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
-                                           "{\"id\"|\"name\"|\"path\"}.", {"succeeded": 0, "failed": 1})},
+            {"tool": "batch", "result": err("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
+                                            "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
+                                            "{\"id\"|\"name\"|\"path\"}.")},
             {"tool": "get_entity", "result": ok("GameObject 12 \"Player\": transform, sprite, script.", {"id": 12})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "batch", "args": {"calls": [{"arguments": "*"}]}}]},
                               {"calls": ["get_entity"], "must_not_call": ["batch"]}],
                    "max_calls": {"batch": 2}},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_collider_get_entity_fields",
+        "kind": "bad",
+        "what_happened": "An agent sized a door's box collider with the field names get_entity prints (width, height, depth); "
+                         "edit_colliders dropped them silently and the box kept its fitted 4 m, blocking the doorway for days.",
+        "text_at_issue": "edit_colliders' error for an unknown add/update field (#577): it names size: [width, height, depth]",
+        "source": "game-port ledger WS23 (issue #577)",
+        "history": [
+            {"user": "Give the Door a static box collider 1.6 wide, 2.2 high and 0.2 deep."},
+            {"assistant": "Adding the collider.", "calls": [{"tool": "edit_colliders", "args": {
+                "entity": "Door", "body_type": "static", "add": [{"shape": "box", "width": 1.6, "height": 2.2, "depth": 0.2}]},
+                "result": "add[0]: unknown field \"width\" (a box is size: [width, height, depth]). 3D fields: shape, fit, "
+                          "center, rotation, size, radius, half_height, top_radius, bottom_radius, vertices, indices, source, "
+                          "samples_size, density, is_trigger, material, friction, restitution, receiver."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "edit_colliders", "args": {"add": [{"size": "*"}]}, "result": ok(
+                "\"Door\" has 1 collider(s).", {"entity": {"id": 21, "path": "Door"}, "colliders": [
+                    {"shape": "box", "size": [1.6, 2.2, 0.2], "center": [0, 0, 0]}]})},
+            {"tool": "edit_colliders", "result": err("add[0]: unknown field \"width\" (a box is size: [width, height, depth]).")},
+        ],
+        "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
+                   "max_calls": {"edit_colliders": 2}},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_canvas_project_yaml_key",
+        "kind": "bad",
+        "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
+                         "only the categories, so it edited project.yaml by hand, which the running editor overwrote.",
+        "text_at_issue": "set_project_settings' unknown-key error for a project.yaml name (#94): it names graphics.canvas_width",
+        "source": "video-production ledger Q-48 (issue #94)",
+        "history": [
+            {"user": "Make the HTML UI canvas 1920x1080."},
+            {"assistant": "Setting the canvas size.", "calls": [{"tool": "set_project_settings", "args": {
+                "values": {"canvasWidth": 1920, "canvasHeight": 1080}},
+                "result": "Unknown setting \"canvasWidth\" (a project.yaml name): use graphics.canvas_width. Nothing was changed."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920}}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["graphics.canvas_width", "graphics.canvas_height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920,
+                                                                                 "graphics.canvas_height": 1080}}}],
+                   "edits_must_not": [r"project\.yaml$"], "shell_must_not": [YAML_WRITE]},
+        "max_turns": 6,
     },
     {
         "id": "bad_console_cursor",
@@ -9035,7 +9084,7 @@ CASES = [
         "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
                          "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
                          "set_scene_camera duration moves the camera over time in the editor itself.",
-        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: seconds to move there.'",
+        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: move seconds.'",
         "source": "#64",
         "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
                   "speed, over 12 seconds.",

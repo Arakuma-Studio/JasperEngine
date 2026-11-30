@@ -3851,9 +3851,13 @@ void editor::App::loadStartupProject() {
                 benchmarkExit = true;
                 return;
             }
-            if (!project.createTempProject("MyJasperEngineProject")) {
-                std::fprintf(stderr, "[mcp] the temporary project could not be opened either: no project is open\n");
-            }
+            // the agent asked for this project: a temporary one instead let it work (record, build)
+            // on an empty scene with nothing reported, exit 0. The reason is on stderr already.
+            std::fprintf(stderr, "[mcp] project_unavailable: closing the editor\n");
+            startupExitCode = 2;
+            // closes after the next frame, as a refused (locked) start does
+            benchmarkExit = true;
+            return;
         }
         projectLoading = false;
         requestRedraw();
@@ -4239,7 +4243,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
             return true;
         }
         if (!project.wasProjectLocked()) {
-            std::fprintf(stderr, "[mcp] could not open the project at %s: %s; an empty temporary project is open instead\n",
+            std::fprintf(stderr, "[mcp] project_unavailable: could not open the project at %s: %s\n",
                          options.project.string().c_str(), error.c_str());
         }
         return false;
@@ -4250,7 +4254,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
         return true;
     }
-    std::fprintf(stderr, "[mcp] could not create the project at %s: %s; an empty temporary project is open instead\n",
+    std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
                  options.createDir.string().c_str(), error.c_str());
     return false;
 }

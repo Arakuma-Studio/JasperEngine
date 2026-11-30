@@ -87,6 +87,11 @@ async def test_new_counters(ed: Editor):
         summary = (await ed.call_raw("get_render_stats", {"view": "game"})).text
         ed.check(" main, " in summary and " shadow; " in summary and " instanced)" in summary, f"the summary splits the draws: {summary}")
         S["on"] = stats
+        # samples: that many frames read one by one, as ranges (#593: one frame swings)
+        sampled = (await ed.call("get_render_stats", view="game", samples=5))["samples"]
+        draws = sampled["draw_calls"]
+        ed.check(sampled["frames"] == 5 and not sampled.get("timed_out"), f"5 frames sampled: {sampled}")
+        ed.check(draws["min"] <= draws["avg"] <= draws["max"] and draws["min"] >= 1, f"the draws' range: {draws}")
 
         # Lua's view of the same frame
         lua = (await ed.call("eval_lua", code="local s = scene:getRenderStats() return s.mainDrawCalls, s.instancedDraws, "
@@ -236,3 +241,23 @@ async def test_culling_monitors(ed: Editor):
         ed.check(stats[0] == 2 and stats[1] == 1 and stats[2] == 0 and stats[3] is True, f"DebugOverlay.getStats: {stats}")
     finally:
         await ed.call("play", action="stop", fixed_fps=0)
+
+
+async def test_render_budget_counts_instanced_draws(ed: Editor):
+    """check_render_budgets counts the 16 spheres GPU Instancing draws together as one draw, and a
+    mobile scene without a project budget is held to the default one (#593: every submesh counted
+    as its own draw, and no budget at all refused the check)"""
+    scene = await spheres(ed)
+    # the editor's Scene view builds the spheres' instancing variants as it draws them
+    for _ in range(30):
+        r = await ed.call("check_render_budgets", scene=scene, platform="mobile", timeout=600)
+        values = r["values"]
+        if values["draw_calls"] < values["draw_calls_without_instancing"]:
+            break
+        await ed.call("wait", frames=10)
+    ed.check(r["ok"] and r["budget_source"] == "default", f"the default mobile budget, met: {r}")
+    ed.check_eq((r["budgets"]["triangles"], r["budgets"]["draw_calls"]), (300000, 150), "the default's figures")
+    ed.check(values["draw_calls_without_instancing"] >= 17, f"16 spheres and the floor apart: {values}")
+    ed.check(values["draw_calls"] <= values["draw_calls_without_instancing"] - 15, f"the spheres as one draw: {values}")
+    message = await ed.call("check_render_budgets", scene=scene, platform="desktop", expect_error=True)
+    ed.check("No render budget for desktop" in message, f"desktop has no default: {message}")

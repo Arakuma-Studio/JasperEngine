@@ -313,4 +313,29 @@ TEST(SchemaValidate, EveryRegisteredToolSchema) {
     }
 }
 
+// The CLI validates call and batch lines against the listed schemas: the fields an op or an
+// alias the handler takes must pass (#55, #605: every edit_pose_animation op field failed as
+// "ops[0].angles: unknown key"; #56: read_console refused the level "warning")
+TEST(SchemaValidate, RegisteredSchemasTakeTheHandlersFields) {
+    jasperengine::editor::mcp::McpRegistry registry;
+    jasperengine::editor::mcp::buildToolRegistry(registry);
+    auto listed = [&registry](const std::string& name) {
+        const jasperengine::editor::mcp::ToolDef* tool = registry.findTool(name);
+        EXPECT_NE(tool, nullptr) << name;
+        return tool ? jasperengine::editor::mcp::McpRegistry::toolToJson(*tool)["inputSchema"] : Json::object();
+    };
+    const Json pose = listed("edit_pose_animation");
+    const Json setPose = Json::parse(R"({"path": "anim/a.poseanim", "ops": [
+        {"op": "update_pose", "index": 0, "angles": {"spine": [10, 0, 0]}},
+        {"op": "set_humanoid", "model": "models/hero.glb", "animation_type": "humanoid"}]})");
+    const std::vector<std::string> poseErrors = validate(pose, setPose, true);
+    EXPECT_TRUE(poseErrors.empty()) << poseErrors.front();
+    EXPECT_TRUE(hasError(validate(pose, Json::parse(R"({"ops": [{"index": 0}]})"), true), "ops[0].op: required"));
+
+    for (const char* tool : {"read_console", "wait_for_log"}) {
+        const std::vector<std::string> errors = validate(listed(tool), Json{{"since", 0}, {"levels", {"warning", "error"}}}, true);
+        EXPECT_TRUE(errors.empty()) << tool << ": " << errors.front();
+    }
+}
+
 }  // namespace SchemaArgsTest_cpp

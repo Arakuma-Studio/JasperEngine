@@ -849,6 +849,28 @@ std::string unknownKeyMessage(const std::string& key) {
     if (renamed != renamedSettings().end()) {
         return "\"" + key + "\" was renamed: use " + renamed->second + ".";
     }
+    // a project.yaml key (canvasWidth, scalingMode...): the setting whose last part is its snake_case
+    if (key.find('.') == std::string::npos) {
+        std::string snake;
+        for (char c : key) {
+            if (std::isupper(static_cast<unsigned char>(c))) {
+                if (!snake.empty()) snake += '_';
+                snake += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            } else {
+                snake += c;
+            }
+        }
+        std::string matches;
+        int count = 0;
+        for (const Setting& s : settingsTable()) {
+            const size_t dot = s.key.rfind('.');
+            if (dot == std::string::npos || s.key.compare(dot + 1, std::string::npos, snake) != 0) continue;
+            matches += (matches.empty() ? "" : ", ") + s.key;
+            count++;
+        }
+        // a generic word (enabled) names too many settings to point at one
+        if (count > 0 && count <= 3) return "Unknown setting \"" + key + "\" (a project.yaml name): use " + matches + ".";
+    }
     std::string text = "Unknown setting \"" + key + "\".";
     const std::string category = categoryOf(key);
     std::string sameCategory;

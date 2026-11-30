@@ -562,7 +562,7 @@ void registerConsoleTools(McpRegistry& registry) {
             {"since", integer("")},
             {"limit", withDefault(integer("", 1, 1000), 100)},
             {"types", array(stringEnum("", {"info", "success", "warning", "error", "build"}), "")},
-            {"levels", array(stringEnum("", {"trace", "debug", "info", "warn", "error", "fatal"}), "")},
+            {"levels", array(stringEnum("", {"trace", "debug", "info", "warn", "warning", "error", "fatal"}), "")},
             {"categories", array(string(""), "engine, editor, lua, build, render... (get_log_config).")},
             {"has_source", boolean("Only entries with (true) / without (false) a source file:line.")},
             {"only_problems", withDefault(boolean("Warnings, errors, build output."), false)},
@@ -589,7 +589,7 @@ void registerConsoleTools(McpRegistry& registry) {
             {"since", integer("Cursor; only later entries match.")},
             {"contains", string("Substring, case-insensitive.")},
             {"regex", string("ECMAScript, case-insensitive.")},
-            {"levels", array(stringEnum("", {"trace", "debug", "info", "warn", "error", "fatal"}), "")},
+            {"levels", array(stringEnum("", {"trace", "debug", "info", "warn", "warning", "error", "fatal"}), "")},
             {"categories", array(string(""), "")},
             {"limit", withDefault(integer("", 1, 200), 20)},
             {"timeout_ms", withDefault(integer("", 0, 30000), 5000)}

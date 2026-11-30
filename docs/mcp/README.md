@@ -53,7 +53,7 @@ The design is in [DESIGN.md](DESIGN.md).
 
 ```
 jasperengine-editor mcp [--project <dir|project.yaml>] [--create <dir> [--name <Name>]]
-                        [--headless] [--http-port <N>]
+                        [--headless] [--http-port <N> [--no-stdio]]
 ```
 
 - `--project` opens an existing project. You can give the project folder or its
@@ -64,6 +64,12 @@ jasperengine-editor mcp [--project <dir|project.yaml>] [--create <dir> [--name <
   play mode work, but nobody sees it.
 - `--http-port N` also serves HTTP on `127.0.0.1:N`, so you can attach a second client to an
   editor that a stdio client started.
+- `--no-stdio` (with `--http-port`) serves MCP only over HTTP: the editor does not read stdin, so
+  stdin closing (a detached start, `< /dev/null`) does not close it. Stop it with a signal
+  (`SIGTERM`; nothing is saved).
+- `--project` or `--create` that cannot be opened (a project that does not load, a `--create`
+  directory that cannot be made) exits with code 2 and `[mcp] project_unavailable: ...` on
+  stderr; another editor holding the project exits with code 3 (`project_locked`).
 
 In stdio mode, stdout carries only the protocol. Everything else the editor prints, including
 Lua `print` output, goes to stderr. The editor keeps `settings.yaml`, `editor.log` and its

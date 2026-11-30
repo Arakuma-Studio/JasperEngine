@@ -15,6 +15,9 @@ answer) and an empty working directory, which must stay empty (R15).
 - --wait-job follows a generate_shaders job to its end; SIGINT while waiting cancels the job
   (cancel_job) and exits 3; build_project --wait-job under JASPER_SLOW_BUILD=1;
 - batch: 3 lines with the second failing print 2 envelopes and exit 1, with --continue 3;
+  a line failing the schema check stops the batch before any call and says nothing ran, with
+  --continue it is a usage envelope of its own and the valid lines run (#57); `call batch` with a
+  failed call exits 1 with its results kept (#578);
   --atomic makes them one undo step; 201 lines with --atomic exit 2 before anything runs;
 - check_shader on a shader that does not compile is an MCP error and exits 1 (S98 REQ-22).
 """
@@ -349,6 +352,22 @@ async def test_batch(ed: Editor):
                                                           ("create_entity", {"name": "NeverMade2", "type": "nope"})))
     ed.check(p.returncode == 2 and not harness.find_entities(await ed.call("find_entities", name="NeverMade")),
              f"invalid arguments are checked before anything runs: {p.stdout}")
+    ed.check("nothing ran (1 of 2 lines invalid" in envelopes(p)[0]["error"], f"and it says nothing ran: {p.stdout}")
+    # --continue: the invalid line is its own usage envelope, the valid ones run (#57)
+    p = await cli.arun("batch", *ATTACH, "--continue", stdin=batch_lines(
+        ("create_entity", {"name": "C1"}), ("set_texture_import_settings", {"scene": 1, "paths": ["x.png"]}),
+        ("create_entity", {"name": "C3"})))
+    env = envelopes(p)
+    ed.check(p.returncode == 2 and len(env) == 3 and env[0]["ok"] and env[2]["ok"], f"--continue runs the valid lines: {p.stdout}")
+    ed.check(env[1]["code"] == "usage" and "line 2" in env[1]["error"] and "not run" in env[1]["error"], f"the invalid one: {env[1]}")
+    for name in ("C1", "C3"):
+        ed.check(harness.find_entities(await ed.call("find_entities", name=name)), f"{name} made")
+    # the batch tool with a failed call is an error: exit 1, its results kept (#578)
+    p = await cli.arun("call", *ATTACH, "--json", "batch", json.dumps({"calls": [
+        {"tool": "editor_status", "arguments": {}}, {"tool": "delete_entities", "arguments": {"entities": ["NoSuchB"]}}]}))
+    env = envelopes(p)
+    ed.check(p.returncode == 1 and env and not env[0]["ok"], f"call batch with a failed call exits 1: {p.stdout} {p.stderr}")
+    ed.check(env and (env[0]["structured"] or {}).get("failed") == 1, f"and keeps its results: {p.stdout}")
     # --atomic: one undo reverts every line
     atomic = batch_lines(("create_entity", {"name": "A1"}), ("create_entity", {"name": "A2"}),
                          ("create_entity", {"name": "A3"}))

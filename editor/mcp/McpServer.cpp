@@ -217,7 +217,7 @@ void McpServer::start(App& app) {
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
-    if (options.stdio && options.stdioOutFd >= 0 && options.stdioInFd >= 0) {
+    if (options.stdio && options.serveStdio && options.stdioOutFd >= 0 && options.stdioInFd >= 0) {
         stdioTransport = std::make_unique<McpTransportStdio>(*this, options.stdioInFd, options.stdioOutFd);
         stdioTransport->start();
     }

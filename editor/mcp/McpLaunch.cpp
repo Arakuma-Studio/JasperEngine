@@ -63,6 +63,8 @@ void printUsage(const std::string& name) {
         << "      --name <name>      Name of the --create project. Default: the directory name.\n"
         << "      --headless         Linux: with no DISPLAY, run on a private Xvfb server.\n"
         << "      --http-port <n>    Also serve MCP over HTTP on http://127.0.0.1:<n>/mcp.\n"
+        << "      --no-stdio         With --http-port: serve MCP only over HTTP; stdin closing does\n"
+        << "                         not close the editor (a long-lived server).\n"
         << "      --tool-groups <g>  Tool groups to list besides core: a,b or all (default: Editor\n"
         << "                         Settings mcp.tool_groups). Every tool is callable either way.\n"
         << "      --ignore-lock      Open the project even when another editor has it open\n"
@@ -241,6 +243,8 @@ int prepareMcpCommand(int argc, char** argv, const char* executableName) {
             options.toolGroupsSet = true;
         } else if (arg == "--ignore-lock") {
             options.ignoreLock = true;
+        } else if (arg == "--no-stdio") {
+            options.serveStdio = false;
         } else if (arg == "--http-port") {
             if (!value(text)) return 2;
             if (!parsePort(text, options.httpPort)) {
@@ -261,6 +265,10 @@ int prepareMcpCommand(int argc, char** argv, const char* executableName) {
     }
     if (!options.createName.empty() && options.createDir.empty()) {
         std::cerr << name << " mcp: --name goes with --create\n";
+        return 2;
+    }
+    if (!options.serveStdio && options.httpPort <= 0) {
+        std::cerr << name << " mcp: --no-stdio needs --http-port (it serves MCP only over HTTP)\n";
         return 2;
     }
     if (!options.project.empty()) {

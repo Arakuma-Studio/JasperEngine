@@ -342,6 +342,10 @@ async def test_projection_toggle(ed: Editor):
 async def test_axis_view_goes_ortho(ed: Editor):
     sid = await new_scene(ed, "Axis")
     await cube(ed, sid, "Box", (0, 0, 0))
+    # orbit is added to the current view, and +pitch raises the camera (the description says so)
+    await look(ed, sid, (0, 0, 6), (0, 0, 0))
+    raised = await ed.call("set_scene_camera", scene=sid, orbit={"pitch": 12})
+    ed.check(raised["camera"]["position"][1] > 0.5, f"+pitch raises the camera: {raised['camera']}")
     await look(ed, sid, (6, 4, 6), (0, 0, 0))
     got = await ed.call("set_scene_camera", scene=sid, view="top")
     ed.check_eq(got["camera"]["projection"], "orthographic", "an axis view is orthographic while aligned")
