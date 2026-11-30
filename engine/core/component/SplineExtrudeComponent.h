@@ -58,6 +58,14 @@ namespace jasperengine{
         Chain2D         // a Box2D chain of the centreline on the GameObject's Rigidbody2D (2D)
     };
 
+    // the side of a Chain 2D line that collides, looking along the spline (a line drawn left to
+    // right: Left is above it): Both is Unity's EdgeCollider2D, one side a one-sided chain
+    enum class SplineChainSide{
+        Both,
+        Left,
+        Right
+    };
+
     // one point of a Custom profile: x across (positive: right of travel), y up, in units of the
     // half-width for x and world units for y
     struct SplineProfilePoint{
@@ -119,6 +127,7 @@ namespace jasperengine{
         float stationSpacing = 1.0f;        // world units between stations at most
 
         SplineCollision collision = SplineCollision::None;
+        SplineChainSide chainSide = SplineChainSide::Both;
     };
 
 }

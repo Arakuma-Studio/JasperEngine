@@ -28,11 +28,13 @@
 #include "pose/ModelRig.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseBaker.h"
+#include "pose/PoseClipImport.h"
 #include "pose/PoseMetrics.h"
 #include "pose/PoseRig.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
 #include "pose/PoseTemplates.h"
+#include "pose/PoseUiLogic.h"
 #include "pose/PoseSampler.h"
 #include "pose/PoseTween.h"
 #include "pose/PoseAnimationIO.h"
@@ -268,6 +270,10 @@ std::string previewModelPath(Project* project, const PoseAnimationData& data) {
     return projectRel(project, previewModelFile(project, data));
 }
 
+// rig.palms when a neutral palm is further off than this (degrees): a rig modelled with the palms
+// forward or backward, not a slightly turned hand
+constexpr float PALM_TWIST_WARN = 30.0f;
+
 // The rig the tools use: a model GameObject's (`model`), else the preview model's
 struct RigUse {
     std::shared_ptr<const PoseRigInfo> info;   // null: no preview model and no model given
@@ -299,6 +305,21 @@ Json rigJson(const RigUse& use, bool full) {
     if (info.rig) rig["human_scale"] = r4(info.rig->humanScale());
     if (!info.error.empty()) rig["error"] = info.error;
     if (full && !info.notes.empty()) rig["notes"] = info.notes;
+    // #114: a rig whose rest pose leaves the neutral palms facing away from the body (its fingers
+    // say so): the twist corrections that turn them as documented
+    if (info.rig) {
+        const float left = neutralPalmTwist(*info.rig, info.extra, BodySide::Left);
+        const float right = neutralPalmTwist(*info.rig, info.extra, BodySide::Right);
+        if ((std::isfinite(left) && std::fabs(left) > PALM_TWIST_WARN) || (std::isfinite(right) && std::fabs(right) > PALM_TWIST_WARN)) {
+            auto fix = [&](HumanBone hand, float off) { return fmt(wrapAngle(info.rig->twist(hand) + off), 0); };
+            rig["palms"] = "the neutral pose's palms do not face the body on this rig (left " + (std::isfinite(left) ? fmt(left, 0) : std::string("?")) +
+                           ", right " + (std::isfinite(right) ? fmt(right, 0) : std::string("?")) + " degrees off): set_humanoid {model, twist: {" +
+                           (std::isfinite(left) ? "left_hand: " + fix(HumanBone::LeftHand, left) : std::string()) +
+                           (std::isfinite(left) && std::isfinite(right) ? ", " : "") +
+                           (std::isfinite(right) ? "right_hand: " + fix(HumanBone::RightHand, right) : std::string()) +
+                           "}} turns them (its clips and poses use the corrected neutral)";
+        }
+    }
     return rig;
 }
 
@@ -330,6 +351,19 @@ Json poseJson(const PoseAnimationData& data, const Timeline& timeline, const Pos
             if (std::fabs(value) >= 0.05f) angles[dofName(dof)] = r1(value);
         }
         pose["angles"] = angles;
+        // hand shapes (#117): only a hand that has one
+        Json hands = Json::object();
+        for (int side = 0; side < 2; side++) {
+            Json hand = Json::object();
+            bool shaped = false;
+            for (int v = 0; v < HAND_VALUES; v++) {
+                const float value = key.body.hands[(size_t)(side * HAND_VALUES + v)];
+                hand[handValueName(static_cast<HandValue>(v))] = r4(value);
+                shaped = shaped || value != 0.0f;
+            }
+            if (shaped) hands[side == 0 ? "left" : "right"] = hand;
+        }
+        if (!hands.empty()) pose["hands"] = hands;
     }
     if (realised && index < realised->metrics.size()) pose["metrics"] = metricsJson(realised->metrics[index]);
     return pose;
@@ -437,7 +471,7 @@ bool readTransition(const Json& value, const std::string& path, Transition& out,
     if (!readObject(value, path, error) || !checkKeys(value, path, {"curve", "duration", "overshoot", "anticipation"}, error)) return false;
     if (value.contains("curve")) {
         if (!value["curve"].is_string() || !curveFromName(value["curve"].get<std::string>(), out.curve)) {
-            error = path + ".curve must be spring, linear or smooth";
+            error = path + ".curve must be spring, linear, smooth or auto";
             return false;
         }
     }
@@ -514,9 +548,10 @@ struct EditState {
 
 const std::map<std::string, std::vector<std::string>>& opArguments() {
     static const std::map<std::string, std::vector<std::string>> table = {
-        {"add_pose", {"op", "after", "name", "from", "blend_to", "blend", "hold", "grounded", "lift", "offset", "angles",
-                      "add_angles", "transition"}},
-        {"update_pose", {"op", "index", "name", "hold", "grounded", "lift", "offset", "angles", "add_angles", "transition"}},
+        {"add_pose", {"op", "after", "name", "from", "blend_to", "blend", "from_clip", "time", "hold", "grounded", "lift", "offset",
+                      "angles", "add_angles", "hands", "transition"}},
+        {"import_clip", {"op", "clip", "poses", "step", "extremes", "start", "end", "mode"}},
+        {"update_pose", {"op", "index", "name", "hold", "grounded", "lift", "offset", "angles", "add_angles", "hands", "transition"}},
         {"delete_pose", {"op", "index"}},
         {"move_pose", {"op", "index", "to"}},
         {"mirror_pose", {"op", "index", "as_new", "name"}},
@@ -537,6 +572,39 @@ std::vector<std::string> opNames() {
     std::vector<std::string> names;
     for (const auto& entry : opArguments()) names.push_back(entry.first);
     return names;
+}
+
+// hands (#117): {left, right}, each a preset name or a partial {thumb, index, middle, ring, little,
+// spread} (0..1, clamped later with the other values)
+bool readHands(const Json& value, const std::string& path, HandShapes& hands, std::string& error) {
+    if (!readObject(value, path, error) || !checkKeys(value, path, {"left", "right"}, error)) return false;
+    for (int side = 0; side < 2; side++) {
+        const char* name = side == 0 ? "left" : "right";
+        if (!value.contains(name)) continue;
+        const Json& hand = value[name];
+        const std::string handPath = path + "." + name;
+        float* values = &hands[(size_t)(side * HAND_VALUES)];
+        if (hand.is_string()) {
+            std::array<float, HAND_VALUES> preset{};
+            if (!handPreset(hand.get<std::string>(), preset)) {
+                std::string names;
+                for (const std::string& n : handPresetNames()) names += (names.empty() ? "" : ", ") + n;
+                error = handPath + ": unknown hand shape '" + hand.get<std::string>() + "' (presets: " + names +
+                        "; or an object of thumb, index, middle, ring, little, spread 0..1)";
+                return false;
+            }
+            std::copy(preset.begin(), preset.end(), values);
+            continue;
+        }
+        if (!readObject(hand, handPath, error) ||
+            !checkKeys(hand, handPath, {"thumb", "index", "middle", "ring", "little", "spread"}, error)) return false;
+        for (auto it = hand.begin(); it != hand.end(); ++it) {
+            HandValue v = HandValue::Thumb;
+            handValueFromName(it.key(), v);
+            if (!readNumber(it.value(), handPath + "." + it.key(), values[static_cast<int>(v)], error)) return false;
+        }
+    }
+    return true;
 }
 
 // The fields add_pose and update_pose share: hold, grounded, lift, offset, angles, add_angles,
@@ -596,6 +664,120 @@ bool applyKeyFields(EditState& state, size_t index, const Json& op, const std::s
         for (const auto& [dof, degrees] : angles) key.body.angles[dof] += degrees;
         fields.push_back("add_angles (" + std::to_string(angles.size()) + ")");
     }
+    if (op.contains("hands")) {
+        if (!readHands(op["hands"], path + ".hands", key.body.hands, error)) return false;
+        fields.push_back("hands");
+    }
+    return true;
+}
+
+// The rig of the preview model at this op (grounding of poses taken from a clip), null without one
+const PoseRig* previewPoseRig(EditState& state, RigUse& keep) {
+    keep = previewRig(state.project, state.data);
+    return keep.info && keep.info->rig && keep.info->rig->valid() ? keep.info->rig.get() : nullptr;
+}
+
+// A clip argument (#115): a project-relative .anim or a model's sub-clip ("assets/models/hero.fbx#Walk")
+bool readClipArg(EditState& state, const Json& value, const std::string& path, poseclip::ClipPoses& out, std::string& error) {
+    if (!value.is_string() || value.get<std::string>().empty()) {
+        error = path + " must be a clip: a project-relative .anim or \"<model file>#<clip name>\"";
+        return false;
+    }
+    std::string why;
+    if (!poseclip::open(poseclip::poolReference(state.project, value.get<std::string>()), out, &why)) {
+        error = path + ": " + why;
+        return false;
+    }
+    return true;
+}
+
+bool readClipTime(const Json& op, const char* key, const std::string& path, const poseclip::ClipPoses& clip, float& out, std::string& error) {
+    if (!op.contains(key)) return true;
+    if (!readNumber(op[key], path + "." + key, out, error)) return false;
+    if (out < 0.0f || out > clip.length + 1e-4f) {
+        error = path + "." + key + " must be 0.." + fmt(clip.length, 3) + " (seconds of the clip)";
+        return false;
+    }
+    return true;
+}
+
+// add_pose {from_clip, time}: the clip's pose at `time` (#115)
+bool addPoseFromClip(EditState& state, const Json& op, const std::string& path, int after, std::string& error) {
+    poseclip::ClipPoses clip;
+    if (!readClipArg(state, op["from_clip"], path + ".from_clip", clip, error)) return false;
+    float time = 0.0f;
+    if (!readClipTime(op, "time", path, clip, time, error)) return false;
+    RigUse rig;
+    PoseKey key = poseclip::poseAt(clip, time, previewPoseRig(state, rig));
+    std::vector<PoseKey>& poses = state.data.poses;
+    const size_t at = static_cast<size_t>(after + 1);
+    poses.insert(poses.begin() + at, key);
+    state.touched.insert(state.touched.begin() + at, PoseMark(TOUCHED | ANGLES_SET));
+    std::vector<std::string> fields;
+    if (!applyKeyFields(state, at, op, path, fields, error)) return false;
+    state.changes.push_back("add_pose: \"" + poses[at].name + "\" at " + std::to_string(at) + " (from " + op["from_clip"].get<std::string>() +
+                            " at " + fmt(time, 3) + " s" + (poses[at].grounded ? "" : ", airborne") + ")");
+    return true;
+}
+
+// import_clip: poses sampled from a clip, timed to play it back with Auto transitions (#115)
+bool importClip(EditState& state, const Json& op, const std::string& path, std::string& error) {
+    if (!op.contains("clip")) {
+        error = path + ".clip is required";
+        return false;
+    }
+    poseclip::ClipPoses clip;
+    if (!readClipArg(state, op["clip"], path + ".clip", clip, error)) return false;
+    poseclip::ImportOptions options;
+    if (op.contains("poses")) {
+        if (!op["poses"].is_number_integer() || op["poses"].get<long long>() < 2 || op["poses"].get<long long>() > MAX_POSES) {
+            error = path + ".poses must be an integer 2.." + std::to_string(MAX_POSES);
+            return false;
+        }
+        options.poses = static_cast<int>(op["poses"].get<long long>());
+    }
+    if (op.contains("step")) {
+        if (!readNumber(op["step"], path + ".step", options.step, error)) return false;
+        if (!(options.step >= 1.0f / 120.0f)) {
+            error = path + ".step must be at least 1/120 s (seconds between poses)";
+            return false;
+        }
+    }
+    if (op.contains("poses") && op.contains("step") && !op.contains("extremes")) {
+        error = path + ": give poses (how many) or step (seconds apart), not both";
+        return false;
+    }
+    if (op.contains("extremes") && !readBool(op["extremes"], path + ".extremes", options.extremes, error)) return false;
+    if (!readClipTime(op, "start", path, clip, options.start, error)) return false;
+    if (!readClipTime(op, "end", path, clip, options.end, error)) return false;
+    std::string mode = "replace";
+    if (op.contains("mode")) {
+        if (!op["mode"].is_string() || (op["mode"].get<std::string>() != "replace" && op["mode"].get<std::string>() != "append")) {
+            error = path + ".mode must be replace (default) or append";
+            return false;
+        }
+        mode = op["mode"].get<std::string>();
+    }
+    const bool append = mode == "append";
+    const size_t first = append ? state.data.poses.size() : 0;
+    std::vector<float> times;
+    bool loop = false;
+    std::string why;
+    RigUse rig;
+    if (!poseclip::importInto(state.data, clip, options, append, previewPoseRig(state, rig), static_cast<size_t>(MAX_POSES), times, loop, &why)) {
+        error = path + ": " + why;
+        return false;
+    }
+    const size_t added = state.data.poses.size() - first;
+    if (append) {
+        state.touched.insert(state.touched.end(), added, PoseMark(TOUCHED | ANGLES_SET));
+    } else {
+        state.touched.assign(added, PoseMark(TOUCHED | ANGLES_SET));
+    }
+    state.changes.push_back("import_clip: " + std::to_string(added) + " poses from " + op["clip"].get<std::string>() + " (" +
+                            fmt(times.front(), 3) + ".." + fmt(times.back(), 3) + " s, " +
+                            (options.extremes ? std::string("at the motion's extremes") : "evenly spaced") + ", Auto transitions" +
+                            (append ? ", appended" : (loop ? ", loop" : ", once")) + ")");
     return true;
 }
 
@@ -608,6 +790,17 @@ bool addPose(EditState& state, const Json& op, const std::string& path, std::str
     }
     int after = static_cast<int>(count) - 1;
     if (op.contains("after") && !readIndex(op["after"], path + ".after", count, after, error, -1)) return false;
+    if (op.contains("from_clip")) {
+        if (op.contains("from") || op.contains("blend_to") || op.contains("blend")) {
+            error = path + ": from_clip takes the pose from the clip; leave out from, blend_to and blend";
+            return false;
+        }
+        return addPoseFromClip(state, op, path, after, error);
+    }
+    if (op.contains("time")) {
+        error = path + ".time needs from_clip (the clip to take the pose from)";
+        return false;
+    }
     int from = after >= 0 ? after : (count > 0 ? 0 : -1);
     if (op.contains("from") && !readIndex(op["from"], path + ".from", count, from, error)) return false;
     PoseKey key = from >= 0 ? poses[from] : PoseKey();
@@ -623,6 +816,7 @@ bool addPose(EditState& state, const Json& op, const std::string& path, std::str
         }
         const PoseKey& target = poses[to];
         for (int dof = 0; dof < DOF_COUNT; dof++) key.body.angles[dof] = lerpDof(key.body.angles[dof], target.body.angles[dof], blend);
+        for (size_t v = 0; v < key.body.hands.size(); v++) key.body.hands[v] += (target.body.hands[v] - key.body.hands[v]) * blend;
         key.body.offset.x += (target.body.offset.x - key.body.offset.x) * blend;
         key.body.offset.z += (target.body.offset.z - key.body.offset.z) * blend;
         key.lift += (target.lift - key.lift) * blend;
@@ -1021,13 +1215,15 @@ bool mirrorPose(EditState& state, const Json& op, const std::string& path, std::
             error = path + ": an animation has at most " + std::to_string(MAX_POSES) + " poses";
             return false;
         }
-        key.name = op.contains("name") ? op["name"].get<std::string>() : key.name + " (mirrored)";
+        const std::string swapped = poseui::mirrorPoseName(key.name);
+        key.name = op.contains("name") ? op["name"].get<std::string>() : (swapped != key.name ? swapped : key.name + " (mirrored)");
         at = static_cast<size_t>(index + 1);
         poses.insert(poses.begin() + at, key);
         state.touched.insert(state.touched.begin() + at, PoseMark(TOUCHED | ANGLES_SET));
         state.changes.push_back("mirror_pose " + std::to_string(index) + ": mirrored copy \"" + key.name + "\" at " + std::to_string(at));
     } else {
-        if (op.contains("name")) key.name = op["name"].get<std::string>();
+        // the mirror image's name swaps L and R ("Contact R" -> "Contact L"), as in the Pose window
+        key.name = op.contains("name") ? op["name"].get<std::string>() : poseui::mirrorPoseName(key.name);
         poses[at] = key;
         state.touched[at] |= TOUCHED | ANGLES_SET;
         state.changes.push_back("mirror_pose " + std::to_string(index) + " \"" + key.name + "\": mirrored in place");
@@ -1197,6 +1393,7 @@ bool applyOp(EditState& state, const Json& op, size_t opIndex, std::string& erro
     }
     if (!checkKeys(op, path + " (" + name + ")", it->second, error)) return false;
     if (name == "add_pose") return addPose(state, op, path, error);
+    if (name == "import_clip") return importClip(state, op, path, error);
     if (name == "update_pose") return updatePose(state, op, path, error);
     if (name == "delete_pose") return deletePose(state, op, path, error);
     if (name == "move_pose") return movePose(state, op, path, error);

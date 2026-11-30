@@ -377,6 +377,15 @@ namespace{
         return (v - CINEON_BLACK_OFFSET) / (1.0f - CINEON_BLACK_OFFSET);
     }
 
+    // the engine's display encoding (pow 1/2.2) and its inverse
+    float linearToGamma(float x){
+        return std::pow(std::max(x, 0.0f), 1.0f / GAMMA);
+    }
+
+    float gammaToLinear(float x){
+        return std::pow(std::max(x, 0.0f), GAMMA);
+    }
+
     Vector3 perChannel(float (*f)(float), const Vector3& c){
         return Vector3(f(c.x), f(c.y), f(c.z));
     }
@@ -389,6 +398,7 @@ namespace{
             case LutInputEncoding::ACESCCT: return perChannel(linearToAcesCct, mul(REC709_TO_AP1, linear));
             case LutInputEncoding::CINEON: return perChannel(linearToCineon, linear);
             case LutInputEncoding::DAVINCI_INTERMEDIATE: return perChannel(linearToDaVinci, mul(REC709_TO_DWG, linear));
+            case LutInputEncoding::GAMMA22: return perChannel(linearToGamma, linear);
             case LutInputEncoding::LINEAR:
             case LutInputEncoding::AUTO:
             default: return linear;
@@ -403,6 +413,7 @@ namespace{
             case LutInputEncoding::ACESCCT: return mul(AP1_TO_REC709, perChannel(acesCctToLinear, c));
             case LutInputEncoding::CINEON: return perChannel(cineonToLinear, c);
             case LutInputEncoding::DAVINCI_INTERMEDIATE: return mul(DWG_TO_REC709, perChannel(daVinciToLinear, c));
+            case LutInputEncoding::GAMMA22: return perChannel(gammaToLinear, c);
             case LutInputEncoding::LINEAR:
             case LutInputEncoding::AUTO:
             default: return c;
@@ -421,6 +432,7 @@ namespace{
             case LutInputEncoding::ACESCCT: return acesCctToLinear(top);
             case LutInputEncoding::CINEON: return cineonToLinear(top);
             case LutInputEncoding::DAVINCI_INTERMEDIATE: return daVinciToLinear(top);
+            case LutInputEncoding::GAMMA22: return gammaToLinear(top);
             case LutInputEncoding::LINEAR:
             case LutInputEncoding::AUTO:
             default: return top;
@@ -442,6 +454,7 @@ namespace{
             case LutInputEncoding::ACESCCT: return "ACEScct";
             case LutInputEncoding::CINEON: return "Cineon";
             case LutInputEncoding::DAVINCI_INTERMEDIATE: return "DaVinci Intermediate";
+            case LutInputEncoding::GAMMA22: return "Gamma 2.2";
         }
         return "Rec.709 / sRGB";
     }
@@ -736,7 +749,9 @@ LutInputEncoding jasperengine::proposeEncoding(const CubeLut& lut, std::string& 
 }
 
 LutInputEncoding jasperengine::resolveEncoding(LutInputEncoding setting, const CubeLut& lut, std::string* reason){
-    if (setting == LutInputEncoding::AUTO || lut.fromStrip){
+    // a set encoding holds for a strip as for a .cube (a strip baked for the engine's own
+    // encoding, as strips were read before they followed sRGB, takes GAMMA22)
+    if (setting == LutInputEncoding::AUTO){
         std::string proposal;
         const LutInputEncoding encoding = proposeEncoding(lut, proposal);
         if (reason)
@@ -749,9 +764,9 @@ LutInputEncoding jasperengine::resolveEncoding(LutInputEncoding setting, const C
 }
 
 LutStage jasperengine::stageOf(LutInputEncoding encoding, const CubeLut& lut){
-    if (encoding == LutInputEncoding::AUTO || lut.fromStrip)
+    if (encoding == LutInputEncoding::AUTO)
         encoding = resolveEncoding(encoding, lut);
-    if (encoding == LutInputEncoding::SRGB)
+    if (encoding == LutInputEncoding::SRGB || encoding == LutInputEncoding::GAMMA22)
         return LutStage::DISPLAY;
     if (encoding == LutInputEncoding::LINEAR)
         return lut.inputMax() <= 1.0f ? LutStage::DISPLAY : LutStage::SCENE;
@@ -765,6 +780,11 @@ Vector3 jasperengine::applyDisplayStage(const CubeLut& lut, LutInputEncoding enc
     if (encoding == LutInputEncoding::SRGB){
         const Vector3 c = lut.sample(Vector3(engineToSrgb(e.x), engineToSrgb(e.y), engineToSrgb(e.z)));
         return Vector3(srgbToEngine(c.x), srgbToEngine(c.y), srgbToEngine(c.z));
+    }
+    // the engine's display colour is the LUT's input and its output as they are
+    if (encoding == LutInputEncoding::GAMMA22){
+        const Vector3 c = lut.sample(e);
+        return Vector3(saturate(c.x), saturate(c.y), saturate(c.z));
     }
     const Vector3 linear(std::pow(e.x, GAMMA), std::pow(e.y, GAMMA), std::pow(e.z, GAMMA));
     const Vector3 c = applyEncoded(lut, encoding, linear);

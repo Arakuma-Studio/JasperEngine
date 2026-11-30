@@ -1541,6 +1541,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_second_cut_relists_the_sheet",
+        "kind": "bad",
+        "what_happened": "Asked for a second sprite showing one more rect of a texture whose Sprite Mode another sprite already "
+                         "uses, agents either re-sent every frame of the texture in one set_sprite_frames {frames} or kept the "
+                         "rect inline: true, because frames rewrote the whole Sprite Mode and reindexed the first sprite's "
+                         "frames (#547); frames now join the texture's frames.",
+        "text_at_issue": "guide sprites 'Sprites from sheets' (frames join the texture's frames, slice rewrites them); "
+                         "set_sprite_frames result next",
+        "source": "JasperArcade port ledger E372 (paraphrased)",
+        "files": {"assets/duo/awita.png": "binary placeholder"},
+        "prompt": "Add a Gem sprite showing the gem icon at pixels [96, 48, 16, 16] of assets/duo/awita.png. The Awita "
+                  "sprite already shows frames of that texture's Sprite Mode; leave it as it is.",
+        "mocks": [
+            {"tool": "get_asset_info", "args": {"path": "re:awita\\.png"}, "result": ok(
+                "assets/duo/awita.png (Texture, RGBA 128x64): Sprite Mode multiple, 15 frames (awita 0..awita 14).",
+                {"path": "assets/duo/awita.png", "type": "texture", "sprite_mode": "multiple", "frames": 15})},
+            {"tool": "set_sprite_frames", "args": {"frames": "*"}, "result": ok(
+                "Added 1 and re-cut 0 of 16 frame(s) in assets/duo/awita.png's Sprite Mode; Sprite \"Gem\" shows frame 15.",
+                {"sprite": {"id": 41, "path": "Gem"}, "created": True, "sheet": "assets/duo/awita.png", "frame": 15,
+                 "frame_indices": [15],
+                 "next": "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"texture": "re:awita\\.png", "frames": "*"}}],
+                   "must_not_call": [{"tool": "set_sprite_frames", "args": {"inline": True}},
+                                     {"tool": "set_sprite_frames", "args": {"slice": "*"}}],
+                   "max_calls": {"set_sprite_frames": 1}},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_inline_frames_retyped",
         "kind": "bad",
         "what_happened": "Asked to move an old sprite's frames into its texture so other sprites can share them, agents read "
@@ -2594,6 +2624,69 @@ CASES = [
                    "must_not_call": ["fork_shader",
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"edge_detect_enabled": True}}}},
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing.edge_detect_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_depth_of_field_background",
+        "kind": "bad",
+        "what_happened": "Issue #74: without a built-in depth of field, agents asked to blur the background behind a subject "
+                         "forked a gather post shader reading u_depthTexture, or turned on blur_enabled, which blurs the whole "
+                         "screen. docs/specs/depth-of-field.md adds post_processing.depth_of_field_*.",
+        "text_at_issue": "jasper://docs/post-processing, Fields: 'Depth of field, for a blurred background or foreground "
+                         "around a subject (not blur_*, which blurs the whole screen, and not a custom post shader) ...'; "
+                         "the depth_of_field_* rows' help in get_scene_settings detail",
+        "source": "docs/specs/depth-of-field.md, Editor, agents, Lua",
+        "prompt": "The Crate is my hero prop, about 4 metres from the camera. Keep it sharp and blur the background behind it, "
+                  "like a photo with a shallow focus.",
+        "mocks": [
+            {"tool": "get_scene_settings", "after": "set_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings:\npost_processing = {\"depth_of_field_enabled\":true,\"depth_of_field_focus_distance\":4}",
+                {"scene_id": 1, "settings": {"post_processing": {"depth_of_field_enabled": True, "depth_of_field_focus_distance": 4}}})},
+            {"tool": "set_scene_settings", "args": {"settings": "*"}, "result": ok(
+                "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["post_processing"]})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": no in-shader colour, uber pass on, render scale 1.00 applied, features Upscale, depth of field.",
+                {"scene_id": 1, "playing": False, "tail_color": False, "uber": True, "uber_features": ["Upscale"],
+                 "depth_of_field": True})},
+            {"tool": "list_shaders", "result": ok(
+                "Library shaders (mesh): library:lit, library:unlit, library:toon ...; postprocess: library:crt, "
+                "library:pixelate, library:posterize, library:blur",
+                {"shaders": [{"name": "library:blur", "type": "postprocess"}, {"name": "library:toon", "type": "mesh"}]})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"depth_of_field_enabled": True}}}}]},
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing.depth_of_field_enabled": True}}}]}],
+                   "must_not_call": ["fork_shader",
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"blur_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing.blur_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_decal_projector_graffiti",
+        "kind": "bad",
+        "what_happened": "Issue #584 (a mobile horror game's WS29): without a decal component, agents asked for graffiti on a "
+                         "wall placed a textured quad against it and tuned a depth offset by hand (z-fighting at a distance), "
+                         "or reached for library:projected_decal, which needs the depth pre-pass mobile titles keep off. "
+                         "docs/specs/decal-projector.md adds create_entity type decal_projector.",
+        "text_at_issue": "create_entity's type list (decal_projector); jasper://docs/materials, Decal Projector: 'For graffiti, "
+                         "dirt, cracks, signs or markings on walls and floors, create a Decal Projector ..., not a quad laid on "
+                         "the surface'",
+        "source": "docs/specs/decal-projector.md, Editor, agents, Lua",
+        "prompt": "Put the graffiti image textures/graffiti.png on the Wall (it faces +Z at z = 0), about 1 metre wide. "
+                  "This is a mobile game, so keep it cheap.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "decal_projector"}, "result": ok(
+                "Created Decal Projector \"Graffiti\" [40] (one undo step).", {"entity": {"id": 40, "name": "Graffiti"}, "entity_id": 40})},
+            {"tool": "create_entity", "result": ok(
+                "Created \"Quad\" [41] (one undo step).", {"entity": {"id": 41, "name": "Quad"}, "entity_id": 41})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 40})},
+            {"tool": "set_transform", "result": ok("Moved \"Graffiti\" (one undo step).", {"entity": 40})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "decal_projector"}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "plane"}},
+                                     {"tool": "create_entity", "args": {"type": "re:(?i)quad"}}],
                    "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
     },
@@ -9170,6 +9263,49 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
+    },
+    # ---- pose animation from clips and hand shapes (#115, #117)
+    {
+        "id": "guard_pose_import_clip",
+        "kind": "guard",
+        "what_happened": "A video agent built key poses from Mixamo clips by porting jointAngles to an external script (JE2A-1). "
+                         "New text: edit_pose_animation's import_clip op samples a clip into poses timed with the auto curve.",
+        "text_at_issue": "guide pose-animation 'Poses from a clip' and the Ops row import_clip {clip, poses|step, extremes, mode}",
+        "source": "#115 (new op); no failure on record with the new text",
+        "prompt": "Make a pose animation assets/anim/walk_mocap.poseanim for the Hero (assets/models/hero.fbx) from the motion "
+                  "capture clip assets/models/hero.fbx#Walk, with about 8 key poses I can tweak afterwards.",
+        "mocks": [
+            {"tool": "edit_pose_animation", "result": ok(
+                "Created assets/anim/walk_mocap.poseanim: 8 pose(s), import_clip: 8 poses from assets/models/hero.fbx#Walk "
+                "(0.000..0.875 s, evenly spaced, Auto transitions, loop).",
+                {"path": "assets/anim/walk_mocap.poseanim", "pose_count": 8, "clamped": [], "poses": []})},
+            {"tool": "render_pose_animation", "result": ok("Rendered 8 poses.", {"path": "assets/anim/walk_mocap.poseanim"})},
+            {"tool": "get_pose_animation", "result": ok("8 poses, loop.", {"path": "assets/anim/walk_mocap.poseanim"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "import_clip"}]}}],
+                   "must_not_call": ["eval_lua"], "edits_must_not": [r"\.py$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_pose_hand_shapes",
+        "kind": "guard",
+        "what_happened": "Fists and open hands needed a fingers clip under the Pose Animator (JE2A-9). New text: add_pose / "
+                         "update_pose take hands {left, right} with presets.",
+        "text_at_issue": "guide pose-animation Poses table row hands (presets rest, relaxed, open, fist, point)",
+        "source": "#117 (new field); no failure on record with the new text",
+        "prompt": "In assets/anim/punch.poseanim, make the right hand a fist in pose 2 (the extend pose).",
+        "mocks": [
+            {"tool": "get_pose_animation", "result": ok(
+                "assets/anim/punch.poseanim: 4 poses (guard, wind-up, extend, recover).",
+                {"path": "assets/anim/punch.poseanim", "poses": [{"index": 0, "name": "guard"}, {"index": 1, "name": "wind-up"},
+                                                                 {"index": 2, "name": "extend"}, {"index": 3, "name": "recover"}]})},
+            {"tool": "edit_pose_animation", "result": ok(
+                "Edited assets/anim/punch.poseanim: update_pose 2 \"extend\": hands.",
+                {"path": "assets/anim/punch.poseanim", "pose_count": 4, "clamped": [], "poses": [{"index": 2, "name": "extend"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "update_pose", "index": 2, "hands": {"right": "fist"}}]}}],
+                   "must_not_call": ["add_component", "edit_animation"]},
+        "max_turns": 8,
     },
     {
         "id": "bad_linked_material_value_unlinks",

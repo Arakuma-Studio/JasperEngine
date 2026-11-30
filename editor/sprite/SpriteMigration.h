@@ -52,6 +52,17 @@ namespace jasperengine::editor::sprite {
     // name used twice gets " 2", " 3"... as the sheet's frames do)
     TextureSheetSettings sheetFromFrames(const std::string& texture, const std::vector<SpriteFrameData>& pixelFrames);
 
+    // #547: pixel frames cut from a texture that already has frames (mode multiple) join them, so
+    // the frames other sprites show keep their indices: a frame with the same rect is that frame,
+    // a named one with the same name takes the new rect in its place, the rest are added at the
+    // end (unnamed: "<prefix><n>", the first n no frame has). `indices` gets each cut frame's index.
+    struct SheetMerge {
+        TextureSheetSettings sheet;
+        std::vector<int> indices;
+        int added = 0, changed = 0, kept = 0;
+    };
+    SheetMerge mergeSheetFrames(const TextureSheetSettings& existing, const std::vector<SpriteFrameData>& pixelFrames, const std::string& prefix);
+
     // the legacy sprites of one scene or prefab file (any thread, no editor)
     // (assetsRoot: where texture sizes are read for normalized rects; empty: not read)
     std::vector<LegacySprite> scanSceneFile(const std::filesystem::path& file, const std::string& owner, const std::filesystem::path& assetsRoot = {});

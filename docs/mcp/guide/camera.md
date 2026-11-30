@@ -11,6 +11,17 @@ Served as `jasper://docs/camera`. Two components, both run by the scene's `Camer
 
 User guide: `docs/camera.md`. Lua reference: `jasper://docs/lua-api`, section 4.9.1.
 
+## A scene without a Camera
+
+A 2D scene with no Camera GameObject draws through its default camera: an orthographic one over
+the canvas, (0, 0) at the bottom-left, +y up, one unit per canvas pixel (a UI scene's is the same
+with (0, 0) at the top-left, +y down; a 3D scene needs a Camera). What it shows follows the canvas size:
+the Game view's resolution, or with Free Aspect the panel's size, so a sprite at (640, 360) is
+centred only on a 1280 x 720 canvas. `record_game` renders at its recording size (the Game view
+takes it while recording), so a take's framing depends on that size alone. For a framing that does not move, add a Camera:
+`create_entity {type: "camera"}` in a 2D or UI scene makes an orthographic one, y up, its bounds
+0..canvas width and 0..canvas height (`autoResize`).
+
 ## Orthographic bounds
 
 An orthographic camera with `autoResize` (the default) takes the canvas's pixels as its bounds.

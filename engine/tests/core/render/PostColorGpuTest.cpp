@@ -6,6 +6,10 @@
 // the screen's edge), untouched inside start and fully darkened past end; Smoothness keeps the
 // engine's original maths. Both in the shaders' tail (T0) and in the uber pass (with FXAA). A white
 // sky fills the view (the sky's shader applies the post-processing colour as every scene shader).
+//
+// The background colour (issue #78) is a display colour that the grade, the vignette and the
+// dither reach on every tier: without a sky the background takes the same vignette as the sky,
+// and its grade in the shaders' tail equals the uber pass's.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -21,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <vector>
@@ -76,6 +81,11 @@ namespace {
         // every pixel of the centre row within tolerance of 255 * (1 - darkening(r))
         void expectRow(const PostProcessingSettings& settings, const std::function<float(float)>& darkening, int tolerance,
                        const std::string& what){
+            expectRowOf(settings, darkening, tolerance, 255.0f, what);
+        }
+
+        void expectRowOf(const PostProcessingSettings& settings, const std::function<float(float)>& darkening, int tolerance,
+                         float white, const std::string& what){
             int width = 0, height = 0;
             const std::vector<uint8_t> row = centreRow(settings, width, height);
             ASSERT_EQ(row.size(), (size_t)width * 4) << what;
@@ -87,7 +97,7 @@ namespace {
             for (int x = 0; x < width; x++){
                 const float dx = ((float)x + 0.5f - 0.5f * (float)width) / halfHeight;
                 const float r = std::sqrt(dx * dx + dy * dy);
-                const int expected = (int)std::lround(255.0f * (1.0f - darkening(r)));
+                const int expected = (int)std::lround(white * (1.0f - darkening(r)));
                 const int diff = std::abs((int)row[(size_t)x * 4] - expected);
                 if (diff > worst){
                     worst = diff;
@@ -140,6 +150,49 @@ TEST_F(PostColorGpu, VignetteSmoothnessKeepsItsMaths){
         return w * w * (3.0f - 2.0f * w);
     };
     expectRow(vignette(VignetteFalloff::SMOOTHNESS), darkening, 1, "smoothness");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #78: with no sky the cleared background takes the vignette as the sky does, in the shaders'
+// tail (one draw at the far plane, or first in a pass without depth) and in the uber pass
+TEST_F(PostColorGpu, BackgroundTakesTheVignette){
+    JASPER_REQUIRE_GPU();
+    sky.setVisible(false);
+    scene.setBackgroundColor(1.0f, 1.0f, 1.0f, 1.0f);
+    const PostProcessingSettings radii = vignette(VignetteFalloff::RADII);
+    auto darkening = [](float r){ return smoothstep(0.4f, 0.9f, r); };
+    expectRow(radii, darkening, 1, "the background in the shaders' tier");
+    PostProcessingSettings uber = radii;
+    uber.fxaaEnabled = true;
+    expectRow(uber, darkening, 2, "the background in the uber pass");
+    // a camera without distance sorting draws it first
+    camera.setTransparentSort(false);
+    expectRow(radii, darkening, 1, "the background drawn first");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #78: the background's grade without the uber pass (the clear graded on the CPU) is the uber
+// pass's grade of it
+TEST_F(PostColorGpu, BackgroundTakesTheGrade){
+    JASPER_REQUIRE_GPU();
+    sky.setVisible(false);
+    scene.setBackgroundColor(0.5f, 0.5f, 0.5f, 1.0f);
+    PostProcessingSettings graded;
+    graded.colorGradingEnabled = true;
+    graded.contrast = 1.6f;
+    graded.gain = Vector3(1.2f, 0.9f, 0.7f);
+    int width = 0, height = 0;
+    const std::vector<uint8_t> tail = centreRow(graded, width, height);
+    ASSERT_EQ(tail.size(), (size_t)width * 4);
+    PostProcessingSettings uber = graded;
+    uber.fxaaEnabled = true;
+    const std::vector<uint8_t> pass = centreRow(uber, width, height);
+    ASSERT_EQ(pass.size(), (size_t)width * 4);
+    const size_t centre = (size_t)(width / 2) * 4;
+    for (int c = 0; c < 3; c++){
+        EXPECT_NEAR((int)tail[centre + c], (int)pass[centre + c], 2) << "channel " << c;
+        EXPECT_GT(std::abs((int)tail[centre + c] - 128), 8) << "channel " << c << " is the ungraded background";
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

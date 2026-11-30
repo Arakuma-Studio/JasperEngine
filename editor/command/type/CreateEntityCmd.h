@@ -98,6 +98,8 @@ namespace jasperengine::editor{
         LATTICE,
         LOCAL_VOLUMETRIC_FOG,
         VOLUMETRIC_CLOUDS,
+        // a Decal Projector and the Mesh it draws (docs/specs/decal-projector.md)
+        DECAL_PROJECTOR,
         // GameObject › Spline (S18 R23): a spline configured by its preset (SplinePresets).
         // SPLINE_DRAW is an empty spline the Draw Spline tool starts on.
         SPLINE_EMPTY,

@@ -8,8 +8,12 @@
 
 #include "Project.h"
 #include "command/CommandHandle.h"
+#include "command/type/AddComponentCmd.h"
 #include "command/type/DeleteEntityCmd.h"
+#include "component/CharacterController2DComponent.h"
 #include "component/GridComponent.h"
+#include "component/Rigidbody2DComponent.h"
+#include "component/TilemapCollider2DComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
@@ -359,6 +363,48 @@ TEST(TilemapImportAsepriteStrip, AReimportedStripReachesTheTileset) {
 
     ImportedAssets::setProvider(nullptr);
     TilesetPool::invalidate("maps/strip.tileset");
+}
+
+// #546: Add Component (the Inspector and MCP's add_component) of a Tilemap Collider 2D brings the
+// static Rigidbody 2D its colliders go into, in the same undo step; a body already there is kept
+// as it is, and a GameObject that cannot hold one (a Character Controller 2D) gets none
+TEST_F(TilemapImportApplyTest, TilemapCollider2DComesWithAStaticRigidbody2D) {
+    Scene* world = scene->scene;
+    auto makeEntity = [&](const char* name) {
+        const Entity entity = world->createEntity();
+        scene->entities.push_back(entity);
+        world->setEntityName(entity, name);
+        world->addComponent<Transform>(entity, Transform{});
+        return entity;
+    };
+    CommandHistory* history = CommandHandle::get(sceneId);
+
+    const Entity bare = makeEntity("Bare Layer");
+    ASSERT_TRUE(history->addCommandNoMerge(new AddComponentCmd(project, sceneId, bare, ComponentType::TilemapCollider2DComponent)));
+    ASSERT_NE(world->findComponent<TilemapCollider2DComponent>(bare), nullptr);
+    const Rigidbody2DComponent* body = world->findComponent<Rigidbody2DComponent>(bare);
+    ASSERT_NE(body, nullptr) << "a Rigidbody 2D comes with it";
+    EXPECT_EQ(body->type, BodyType::STATIC);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(world->findComponent<TilemapCollider2DComponent>(bare), nullptr);
+    EXPECT_EQ(world->findComponent<Rigidbody2DComponent>(bare), nullptr) << "one undo step takes the body too";
+    ASSERT_TRUE(history->redo());
+    EXPECT_NE(world->findComponent<Rigidbody2DComponent>(bare), nullptr);
+
+    const Entity kinematic = makeEntity("Moving Layer");
+    Rigidbody2DComponent moving;
+    moving.type = BodyType::KINEMATIC;
+    world->addComponent<Rigidbody2DComponent>(kinematic, moving);
+    ASSERT_TRUE(history->addCommandNoMerge(new AddComponentCmd(project, sceneId, kinematic, ComponentType::TilemapCollider2DComponent)));
+    EXPECT_EQ(world->getComponent<Rigidbody2DComponent>(kinematic).type, BodyType::KINEMATIC) << "the body there is kept";
+    ASSERT_TRUE(history->undo());
+    EXPECT_NE(world->findComponent<Rigidbody2DComponent>(kinematic), nullptr) << "the undo leaves the body it did not add";
+
+    const Entity character = makeEntity("Character");
+    world->addComponent<CharacterController2DComponent>(character, CharacterController2DComponent{});
+    ASSERT_TRUE(history->addCommandNoMerge(new AddComponentCmd(project, sceneId, character, ComponentType::TilemapCollider2DComponent)));
+    EXPECT_NE(world->findComponent<TilemapCollider2DComponent>(character), nullptr);
+    EXPECT_EQ(world->findComponent<Rigidbody2DComponent>(character), nullptr);
 }
 
 }  // namespace TilemapImportApplyTest_cpp

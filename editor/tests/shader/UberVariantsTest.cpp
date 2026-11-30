@@ -40,4 +40,17 @@ TEST(UberVariants, CompileForEveryBackend) {
     }
 }
 
+// #78: the background's vignette and dither under the in-shader colour, on every backend
+TEST(UberVariants, BackgroundCompilesForEveryBackend) {
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    for (ShaderBackend backend : ShaderPool::getShaderBackends()) {
+        ShaderData data;
+        std::string error, log;
+        EXPECT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::BACKGROUND, 0), backend, nullptr, data, &error, &log))
+            << ShaderPool::getShaderLangStr(backend) << ": " << error << "\n" << log;
+        EXPECT_NE(data.getUniformBlockIndexByName("u_fs_background"), -1) << ShaderPool::getShaderLangStr(backend);
+        EXPECT_NE(data.getUniformBlockIndexByName("u_fs_postColor"), -1) << ShaderPool::getShaderLangStr(backend);
+    }
+}
+
 }  // namespace UberVariantsTest_cpp

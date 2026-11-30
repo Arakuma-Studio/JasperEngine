@@ -44,6 +44,10 @@ namespace {
             {"physics2DContactPushSpeed", "physics_2d_contact_push_speed", "Contact Push Speed",
              "Metres a second overlapping bodies are pushed apart at, at most (default 3).",
              false, true, PhysicsWorldSettingField::Type::Float, 0.0f, 1000.0f, offsetof(ScenePhysics2DSettings, contactPushSpeed)},
+            {"physics2DContactOffset", "physics_2d_contact_offset", "Contact Offset",
+             "Metres kept between touching 2D colliders, 0 to 0.04 (default 0: a body rests on the surface, slightly in it). "
+             "Unity's Default Contact Offset is 0.01. Ray casts and shape casts see the colliders as they are.",
+             false, true, PhysicsWorldSettingField::Type::Float, 0.0f, 0.04f, offsetof(ScenePhysics2DSettings, contactOffset)},
             {"physics2DJointHertz", "physics_2d_joint_hertz", "Joint Hertz",
              "Joint stiffness in Hz (default 60); capped at an eighth of the sub-step rate.",
              false, true, PhysicsWorldSettingField::Type::Float, 0.0f, 10000.0f, offsetof(ScenePhysics2DSettings, jointHertz)},
@@ -183,6 +187,7 @@ void jasperengine::applyPhysicsWorldSettings(const ScenePhysics2DSettings& setti
     def.contactHertz = settings.contactHertz;
     def.contactDampingRatio = settings.contactDampingRatio;
     def.contactPushSpeed = settings.contactPushSpeed;
+    def.contactOffset = settings.contactOffset;
     def.jointHertz = settings.jointHertz;
     def.jointDampingRatio = settings.jointDampingRatio;
     def.restitutionThreshold = settings.bounceThreshold;
@@ -195,6 +200,7 @@ void jasperengine::applyPhysicsWorldSettings(const ScenePhysics2DSettings& setti
 void jasperengine::applyPhysicsWorldSettings(const ScenePhysics2DSettings& settings, const b2WorldId& world){
     b2World_SetMaximumRotation(world, maxRotationRadians(settings));
     b2World_SetContactTuning(world, settings.contactHertz, settings.contactDampingRatio, settings.contactPushSpeed);
+    b2World_SetContactOffset(world, settings.contactOffset);
     b2World_SetJointTuning(world, settings.jointHertz, settings.jointDampingRatio);
     b2World_SetRestitutionThreshold(world, settings.bounceThreshold);
     b2World_SetMaximumLinearSpeed(world, settings.maxLinearSpeed);
