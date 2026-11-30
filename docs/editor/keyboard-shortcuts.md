@@ -120,6 +120,15 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Erase with the Tool's Shape | Right Drag | Tile Palette |
 | Pick Across Layers | Alt+Click | Tile Palette |
 
+## Tile Rules
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Copy Rule or Group | Ctrl+C | Tile Rules |
+| Paste Rules or Group | Ctrl+V | Tile Rules |
+| Duplicate Rule or Group | Ctrl+D | Tile Rules |
+| Delete Rule or Group | Delete / Backspace | Tile Rules |
+
 ## Tools
 
 | Command | Shortcut | Context |

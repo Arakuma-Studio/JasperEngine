@@ -1552,7 +1552,7 @@ void TileRulesWindow::drawPreviewImage(PreviewImage& image, const TileRulesData&
     }
     if (!image.note.empty()) ImGui::TextDisabled("%s", image.note.c_str());
     TextureRender* render = image.texture.empty() ? nullptr : image.texture.getRender();
-    if (!render || image.width <= 0) return;
+    if (!render || !render->isCreated() || image.width <= 0) return;
     const float scale = std::min(1.0f, maxWidth / (float)image.width);
     ImGui::Image(Backend::getImGuiTexture(render), ImVec2((float)image.width * scale, (float)image.height * scale));
 }
