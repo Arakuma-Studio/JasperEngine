@@ -6,11 +6,15 @@
 #   tools/build.sh exec linux env JOBS=8 tools/perf/build-bench.sh <label> <scenario> [phase...]
 #   tools/build.sh exec web env JOBS=8 tools/perf/build-bench.sh <label> web [phase...]
 #   tools/build.sh exec android env JOBS=8 tools/perf/build-bench.sh <label> android [phase...]
+#   tools/build.sh exec android env JOBS=8 ENGINE_LIBS_DIR=<archives> tools/perf/build-bench.sh <label> android-compile [phase...]
 #
 # scenario: editor (jasperengine-editor, linux-release), engine (jasperengine-project,
 # engine-linux-release), core-tests (engine-linux-tests), editor-tests (linux-ci), web
 # (engine-web-debug), web-threads (engine-web-threads), android (the Gradle debug APK, every ABI
-# unless ANDROID_ABIS). EXTRA_CMAKE_ARGS goes to every configure (e.g. -DJASPERENGINE_UNITY_BUILD=ON).
+# unless ANDROID_ABIS), android-compile (docs/specs/S103-android-compile-in-editor.md R16, AC6: the
+# editor's Android build of tools/fixtures/prefab-runtime, arm64-v8a release unless ANDROID_ABIS,
+# on ENGINE_LIBS_DIR's archive, else --engine-library local; phases first and edit-script, which
+# edits one of its C++ scripts). EXTRA_CMAKE_ARGS goes to every configure (e.g. -DJASPERENGINE_UNITY_BUILD=ON).
 #
 # phase (default: cold warm noop edit-cpp edit-header):
 #   cold         a new build directory, ccache recaching (CCACHE_RECACHE: every unit compiles,
@@ -27,10 +31,11 @@
 # since a shared host's other jobs skew the wall times.
 set -euo pipefail
 
-[[ $# -ge 2 ]] || { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 2 ]] || { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 LABEL="$1"; SCENARIO="$2"; shift 2
 PHASES=("$@")
 [[ ${#PHASES[@]} -gt 0 ]] || PHASES=(cold warm noop edit-cpp edit-header)
+[[ "$SCENARIO" == android-compile && "$*" == "" ]] && PHASES=(first edit-script)
 [[ "$LABEL" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "label: letters, digits, . _ - only" >&2; exit 2; }
 JOBS="${JOBS:-$(nproc)}"
 OUT="build/bench/$LABEL"
@@ -47,7 +52,7 @@ case "$SCENARIO" in
     editor-tests) PRESET=linux-ci;             TARGET=jasperengine-editor-tests ;;
     web)          PRESET=engine-web-debug;     TARGET=jasperengine-project; TREE=engine ;;
     web-threads)  PRESET=engine-web-threads;   TARGET=jasperengine-project; TREE=engine ;;
-    android) ;;
+    android|android-compile) ;;
     *) echo "unknown scenario $SCENARIO" >&2; exit 2 ;;
 esac
 # what a typical edit touches: a mid-sized engine source, or an editor one in the editor-only targets
@@ -185,9 +190,47 @@ android_phase() {
     done < <(find "$app/.cxx" -name .ninja_log -print0)
 }
 
+# S103: the editor's Android Compile build (the fast route), as a user's Build: the first one with
+# the archive (its ThinLTO link included), then one after a C++ script edit
+android_compile_phase() {
+    local kind="$1" project="$OUT/android-compile-project" editor=build/linux/editor-install/bin/jasperengine-editor
+    local abis="${ANDROID_ABIS:-arm64-v8a}" libs=(--engine-library local) l0 t0 t1
+    [[ -n "${ENGINE_LIBS_DIR:-}" ]] && libs=(--engine-libs-dir "$ENGINE_LIBS_DIR")
+    case "$kind" in
+        first)
+            rm -rf "$project" "$OUT/android-compile-cache"
+            cp -r tools/fixtures/prefab-runtime "$project"
+            {
+                echo "android:"
+                echo "  architectures:"
+                for abi in armeabi-v7a arm64-v8a x86_64; do
+                    if [[ ",$abis," == *",$abi,"* ]]; then echo "    $abi: true"; else echo "    $abi: false"; fi
+                done
+            } >> "$project/project.yaml" ;;
+        edit-script)
+            local script
+            script="$(find "$project" -name '*.cpp' -not -path '*/.jasperengine/*' | sort | head -n 1)"
+            [[ -n "$script" ]] || { echo "edit-script needs the first phase" >&2; exit 1; }
+            echo "// edited $(date +%s.%N)" >> "$script" ;;
+        *) echo "android-compile: phases first edit-script" >&2; exit 2 ;;
+    esac
+    l0=$(load); t0=$(now)
+    XDG_CACHE_HOME="$PWD/$OUT/android-compile-cache" dbus-run-session -- "$editor" build --project "$project" --platform android \
+        --android-format apk "${libs[@]}" --out "$OUT/android-compile-out" >"$OUT/android-compile-$kind.out" 2>&1 \
+        || { tail -50 "$OUT/android-compile-$kind.out" >&2; exit 1; }
+    t1=$(now)
+    record "$kind" "$project" "$(elapsed "$t0" "$t1")" "$l0" "$(load)" 0 '"ccache_hits": null, "ccache_misses": null' \
+        "\"engine_library\": \"$(sed -n 's/^engine_library: //p' "$OUT/android-compile-$kind.out" | head -n 1)\", \"abis\": \"$abis\""
+    local log
+    while IFS= read -r -d '' log; do
+        cp "$log" "$OUT/android-compile-$kind.$(basename "$(dirname "$log")").ninja_log"
+    done < <(find "$OUT/android-compile-cache" "$project" -path '*build-android-*/.ninja_log' -print0 2>/dev/null)
+}
+
 for phase in "${PHASES[@]}"; do
     echo "== $SCENARIO $phase (jobs $JOBS, load $(load))" >&2
     if [[ "$SCENARIO" == android ]]; then android_phase "$phase"; continue; fi
+    if [[ "$SCENARIO" == android-compile ]]; then android_compile_phase "$phase"; continue; fi
     case "$phase" in
         cold|warm) phase_tree "$phase" ;;
         noop) phase_noop ;;

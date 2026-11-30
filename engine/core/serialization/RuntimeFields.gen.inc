@@ -2240,6 +2240,7 @@ const FieldEntry kBody_CharacterControllerComponent_fields[] = {
     JE_RF(CharacterControllerComponent, pushBodies, 0xd9c38d8eu, Bool),
     JE_RF(CharacterControllerComponent, movingPlatforms, 0x07b788d0u, Bool),
     JE_RF(CharacterControllerComponent, inheritPlatformYaw, 0x383f8e01u, Bool),
+    JE_RF(CharacterControllerComponent, pushedByKinematics, 0x3bd8dbf0u, Bool),
     JE_RF(CharacterControllerComponent, detectCollisions, 0x157454b4u, Bool),
     JE_RF(CharacterControllerComponent, characterCollisions, 0x3f2d6684u, Bool),
     JE_RF(CharacterControllerComponent, enhancedEdgeRemoval, 0xd94665e7u, Bool),

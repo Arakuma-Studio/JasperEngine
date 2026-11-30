@@ -45,7 +45,11 @@ uint64_t WaterSystem::getWaveEvaluations(){
     return waveEvaluations.load(std::memory_order_relaxed);
 }
 
-WaterSystem::WaterSystem(Scene* scene, PhysicsSystem* physics): scene(scene), physics(physics){
+WaterSystem::WaterSystem(Scene* scene, PhysicsSystem* physics): scene(scene)
+#ifdef JASPERENGINE_PHYSICS_3D
+    , physics(physics)
+#endif
+{
 }
 
 void WaterSystem::gatherVolumes() const{

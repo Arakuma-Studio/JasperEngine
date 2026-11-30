@@ -240,6 +240,42 @@ TEST(PayloadValidator, AndroidLibrariesAreStoredAnd16KAligned) {
     EXPECT_TRUE(hasFinding(findings, "1 native library is compressed and 1 stored")) << join(findings);
 }
 
+// S103 R6: an Android Compile build's library reads its content at the assets root, as a Gradle-built
+// game does; the check looks there (red before: "missing assets/game/content-manifest.json")
+TEST(PayloadValidator, AndroidCompileBuildsHoldTheirContentAtTheAssetsRoot) {
+    TestTempDir dir("payload");
+    player::ContentManifest manifest;
+    manifest.engineVersion = "v1.0.0";
+    manifest.contentFormatVersion = jasperengine::cook::contentFormatVersion();
+    manifest.method = "compile";
+    manifest.backend = "gles3";
+    manifest.startScene = 1;
+    manifest.scenes = {"scenes/1.jscn"};
+    const std::string text = manifest.toJson().dump(2);
+    ValidationTarget target;
+    target.platform = BuildPlatform::Android;
+    target.arch = "universal";
+    target.verifyApk = [](const fs::path&, std::string& output) {
+        output = "Verifies";
+        return true;
+    };
+    for (bool withScene : {false, true}) {
+        ZipWriter zip;
+        std::string error;
+        ASSERT_TRUE(zip.open(dir / "game.apk", error)) << error;
+        ASSERT_TRUE(zip.add("AndroidManifest.xml", "x", 1, true, error)) << error;
+        ASSERT_TRUE(zip.add("assets/content-manifest.json", text.data(), text.size(), false, error)) << error;
+        if (withScene) {
+            ASSERT_TRUE(zip.add("assets/scenes/1.jscn", "JSCN", 4, false, error)) << error;
+        }
+        ASSERT_TRUE(zip.finish(error)) << error;
+        std::vector<std::string> findings;
+        validatePayload(dir.path(), target, findings);
+        EXPECT_FALSE(hasFinding(findings, "content-manifest.json")) << join(findings);
+        EXPECT_EQ(hasFinding(findings, "missing scene game.apk!assets/scenes/1.jscn"), !withScene) << join(findings);
+    }
+}
+
 // a bundle's libraries are bundletool's to pack: compressed in the .aab (it compresses every
 // entry) is no finding; their 16 KB alignment still is checked
 TEST(PayloadValidator, AndroidBundleLibrariesMayBeCompressed) {

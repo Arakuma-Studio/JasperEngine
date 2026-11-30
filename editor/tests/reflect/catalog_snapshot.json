@@ -15450,6 +15450,7 @@
     "movingPlatforms",
     "pushBodies",
     "pushStrength",
+    "pushedByKinematics",
     "radius",
     "skinWidth",
     "slopeLimit",
@@ -15514,6 +15515,11 @@
     ],
     "pushStrength": [
      2,
+     0,
+     true
+    ],
+    "pushedByKinematics": [
+     0,
      0,
      true
     ],
@@ -15596,6 +15602,11 @@
     ],
     "pushStrength": [
      2,
+     0,
+     true
+    ],
+    "pushedByKinematics": [
+     0,
      0,
      true
     ],
@@ -28175,6 +28186,11 @@
    ],
    "pushStrength": [
     2,
+    0,
+    true
+   ],
+   "pushedByKinematics": [
+    0,
     0,
     true
    ],

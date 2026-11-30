@@ -17,6 +17,7 @@
 #include "manager/SceneManager.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
+#include "subsystem/PhysicsSystem.h"
 
 #include "lua.hpp"
 
@@ -325,6 +326,9 @@ void ScriptRuntime::awakeScene(Scene* scene) {
         return;
     }
     startedScenes.push_back(scene);
+    // its colliders in the physics world before its scripts' init can query them (#437): a game
+    // shows the scene after this, and the editor plays a scene whose models may still be loading
+    scene->getSystem<PhysicsSystem>()->loadForScripts();
     // the fixed step the scene's init reads (and may change) is its own (S95 D-7)
     SceneManager::mainSceneStarting(scene);
     // what the scripts instantiate goes to their scene, not yet the Engine's

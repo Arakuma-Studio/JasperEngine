@@ -1885,6 +1885,7 @@ entities:
         pushBodies: false
         movingPlatforms: false
         inheritPlatformYaw: false
+        pushedByKinematics: false
         detectCollisions: false
         characterCollisions: false
         enhancedEdgeRemoval: true

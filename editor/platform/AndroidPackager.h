@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,6 +53,16 @@ namespace jasperengine::editor::platform {
         std::string keyPassword;               // else JASPER_ANDROID_KEY_PASS, else the keystore's
         // a bundle's bundletool jar; empty: the pinned one, downloaded once (AndroidTools::bundletoolJar)
         std::filesystem::path bundletool;
+        // where the content goes below assets/: the prebuilt player reads assets/game; an Android
+        // Compile build's library reads the assets root, as the Gradle-built game does ("")
+        std::string contentFolder = "game";
+        // per ABI, the native libraries packaged instead of the runtime's lib/<abi>/ (an Android
+        // Compile build's, docs/specs/S103-android-compile-in-editor.md R6); an ABI not listed
+        // takes the runtime's
+        std::map<std::string, std::vector<std::filesystem::path>> nativeLibraries;
+        // a bundle's BUNDLE-METADATA files: path below BUNDLE-METADATA/ -> the file (native debug
+        // metadata, S103 R5)
+        std::map<std::string, std::filesystem::path> bundleMetadata;
     };
 
     // Android's asset filter (androidResources.ignoreAssetsPattern of the Gradle template): its
@@ -83,6 +94,27 @@ namespace jasperengine::editor::platform {
 
     bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, const std::function<bool()>& cancelled,
                              std::vector<BuildWarning>& warnings, std::string& error);
+
+    // An APK or bundle from a project's Android template (docs/specs/S103-android-compile-in-editor.md R11; the template
+    // is AndroidSdkTemplate's), without Gradle: the build's native libraries (nativeLibraries, every packaged ABI) in the
+    // template's slots, the per-build values written where its sentinels are, an aapt2 link of its compiled resources and
+    // the build's icons with its stable ids, its dex unchanged and in order, its Java resources, SDK libraries and assets
+    // with the content beside them (contentFolder); zipalign and apksigner, or bundletool (its config and metadata, and
+    // bundleMetadata) and jarsigner. runtimeDir is not read; applicationId must be the template's.
+    bool buildAndroidPackageFromTemplate(const AndroidPackage& package, const std::filesystem::path& templateDir, CommandRunner& runner,
+                                         const std::function<bool()>& cancelled, std::vector<BuildWarning>& warnings, std::string& error);
+
+    // Signs a package another tool made (S103 AC7's full Gradle build, unsigned) as the editor signs its own: an APK
+    // aligned (zipalign -P 16) and signed with apksigner, a bundle with jarsigner, with the package's key (the
+    // project's keystore, or the debug one), into package.output
+    bool signAndroidPackage(const AndroidPackage& package, const std::filesystem::path& unsignedPackage, CommandRunner& runner,
+                            std::vector<BuildWarning>& warnings, std::string& error);
+
+    // A template's merged manifest with the build's repack-applied values (S103 R10) written where its sentinels are:
+    // the label, the theme and fullscreen, keep-screen-on, and the orientation; the settings moved into its
+    // fingerprint (template.json "moved") are already written in. False with error when a sentinel is not there.
+    bool writeTemplateManifest(const AndroidPackage& package, const std::string& mergedManifest, const std::vector<std::string>& expected,
+                               std::string& manifest, std::string& error);
 
     // the project's selected ABIs (Project Settings > Android > Architectures), in package order
     std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& settings);

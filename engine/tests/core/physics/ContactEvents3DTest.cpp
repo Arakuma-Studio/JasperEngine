@@ -11,6 +11,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/Joint3DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
 #include "object/physics/Contact3D.h"
@@ -21,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -190,6 +192,100 @@ TEST_F(ContactEvents3DTest, SettingChangedOnADeliveredContactAppliesFromTheNextS
     steps(90);
     EXPECT_GE(touched, 1);
     EXPECT_LT(Rigidbody(scene.get(), faller).getPosition().y, -2.0f) << "the box went through the floor once the contact was a sensor";
+}
+
+TEST_F(ContactEvents3DTest, DeactivatingSeveralBodyRootsAtOnceKeepsStepping){
+    // #432: a race scene's roots switched off in one go between two frames, then on, then a
+    // section switched off from inside a contact callback: a road of static mesh colliders under
+    // a root, cars resting on it (one held to a post by a fixed joint), a trigger across them, and a
+    // subscriber that reads both bodies of every contact (as the cars' scripts do). The joint
+    // going with its car woke the car after it left the world, and Jolt stepped it outside its
+    // broad phase (a heap overflow in QuadTree::GetBodyLocation, a crash without ASan)
+    const Entity road = test::makeTransformEntity(*scene);
+    std::vector<Entity> bodies;
+    for (int i = 0; i < 2; i++){
+        const Entity piece = test::makeTransformEntity(*scene, road);
+        Transform& transform = scene->getComponent<Transform>(piece);
+        transform.position = Vector3(i * 8.0f - 4.0f, 0.0f, 0.0f);
+        transform.needUpdate = true;
+        RigidbodyComponent rigidbody;
+        rigidbody.type = BodyType::STATIC;
+        Collider3D quad;
+        quad.type = Collider3DType::MESH;
+        quad.source = Collider3DSource::RAW_MESH;
+        quad.vertices = {Vector3(-4, 0, -4), Vector3(-4, 0, 4), Vector3(4, 0, 4), Vector3(4, 0, -4)};
+        quad.indices = {0, 1, 2, 0, 2, 3};
+        rigidbody.colliders = {quad};
+        scene->addComponent<RigidbodyComponent>(piece, rigidbody);
+        bodies.push_back(piece);
+    }
+    std::vector<Entity> roots{road};
+    for (int i = 0; i < 4; i++){
+        const Entity car = box(Vector3(i * 2.0f - 3.0f, 0.3f, 0.0f), Vector3(1.0f, 0.5f, 1.5f), BodyType::DYNAMIC);
+        roots.push_back(car);
+        bodies.push_back(car);
+    }
+    const Entity post = box(Vector3(3.0f, 0.3f, 2.0f), Vector3(0.3f, 0.5f, 0.3f), BodyType::KINEMATIC);
+    bodies.push_back(post);
+    const Entity finish = box(Vector3(0.0f, 0.5f, 0.0f), Vector3(1.0f, 1.0f, 6.0f), BodyType::STATIC);
+    scene->getComponent<RigidbodyComponent>(finish).sensor = true;
+    roots.push_back(finish);
+    bodies.push_back(finish);
+    const Entity joint = test::makeTransformEntity(*scene);
+    Joint3DComponent fixed;
+    fixed.type = Joint3DType::FIXED;
+    fixed.bodyA = roots[4];
+    fixed.bodyB = post;
+    scene->addComponent<Joint3DComponent>(joint, fixed);
+    roots.push_back(joint);
+
+    int contacts = 0;
+    bool switchRoadOff = false;
+    const auto read = [&](Rigidbody a, Rigidbody b){
+        if (a.isValid() && b.isValid() && std::isfinite(a.getPosition().y + b.getPosition().y))
+            contacts++;
+        if (switchRoadOff){
+            switchRoadOff = false;
+            scene->setEntityActive(road, false);
+        }
+    };
+    physics->onContactAdded3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody a, Rigidbody b, Contact3D){ read(a, b); }));
+    physics->onContactPersisted3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody a, Rigidbody b, Contact3D){ read(a, b); }));
+    physics->onContactRemoved3D.add("test", std::function<void(Rigidbody, Rigidbody, unsigned long, unsigned long)>(
+        [&](Rigidbody a, Rigidbody b, unsigned long, unsigned long){ read(a, b); }));
+
+    const auto inWorld = [&](Entity entity){
+        const RigidbodyComponent& rigidbody = scene->getComponent<RigidbodyComponent>(entity);
+        return !rigidbody.body.IsInvalid() && physics->getBodyInterface3D().IsAdded(rigidbody.body);
+    };
+    steps(60);
+    ASSERT_GT(contacts, 0);
+    for (Entity entity : bodies) ASSERT_TRUE(inWorld(entity));
+    ASSERT_NE(scene->getComponent<Joint3DComponent>(joint).joint, nullptr);
+
+    for (Entity entity : roots) scene->setEntityActive(entity, false);
+    steps(30);
+    for (Entity entity : bodies){
+        if (entity != post){
+            EXPECT_FALSE(inWorld(entity));
+        }
+    }
+    EXPECT_EQ(scene->getComponent<Joint3DComponent>(joint).joint, nullptr);
+
+    for (Entity entity : roots) scene->setEntityActive(entity, true);
+    steps(30);
+    for (Entity entity : bodies) EXPECT_TRUE(inWorld(entity));
+    EXPECT_NE(scene->getComponent<Joint3DComponent>(joint).joint, nullptr);
+    for (int i = 1; i <= 4; i++) EXPECT_GT(scene->getComponent<Transform>(roots[i]).worldPosition.y, 0.0f) << "a car fell through the road";
+
+    switchRoadOff = true;
+    steps(60);
+    EXPECT_FALSE(switchRoadOff);
+    EXPECT_FALSE(inWorld(bodies[0]));
+    EXPECT_LT(scene->getComponent<Transform>(roots[1]).worldPosition.y, -1.0f) << "the cars fall once the road is gone";
+    physics->onContactAdded3D.remove("test");
+    physics->onContactPersisted3D.remove("test");
+    physics->onContactRemoved3D.remove("test");
 }
 
 }  // namespace ContactEvents3DTest_cpp

@@ -5,6 +5,7 @@
 
 #include "asset/AssetTypes.h"
 #include "util/FileUtils.h"
+#include "util/NativePluginMerge.h"
 #include "util/SafeWrite.h"
 #include "Out.h"
 
@@ -191,47 +192,115 @@ size_t NativePlugins::Scan::count(const std::string& platform) const{
     return it == files.end() ? 0 : it->second.size();
 }
 
+std::vector<std::string> NativePlugins::Scan::allFiles(const std::string& platform, const std::vector<std::string>& extensions) const{
+    std::vector<std::string> out;
+    auto keep = [&extensions](const std::string& file) {
+        return extensions.empty() || std::find(extensions.begin(), extensions.end(), extensionOf(file)) != extensions.end();
+    };
+    auto flat = files.find(platform);
+    if (flat != files.end()){
+        for (const std::string& file : flat->second){
+            if (keep(file)) out.push_back(platform + "/" + file);
+        }
+    }
+    for (const Folder& folder : folders){
+        auto list = folder.files.find(platform);
+        if (list == folder.files.end()) continue;
+        for (const std::string& file : list->second){
+            if (keep(file)) out.push_back(folder.name + "/" + platform + "/" + file);
+        }
+    }
+    return out;
+}
+
+bool NativePlugins::Scan::hasAny(const std::string& platform) const{
+    if (has(platform)) return true;
+    for (const Folder& folder : folders){
+        auto list = folder.files.find(platform);
+        if (list != folder.files.end() && !list->second.empty()) return true;
+    }
+    return false;
+}
+
+std::string NativePlugins::pluginOf(const std::string& nativePath){
+    const size_t slash = nativePath.find('/');
+    if (slash == std::string::npos) return std::string();
+    const std::string top = nativePath.substr(0, slash);
+    const auto& names = platformNames();
+    return std::find(names.begin(), names.end(), top) != names.end() ? std::string() : top;
+}
+
+namespace {
+
+    // the files below each platform folder of `base` (the flat root or a plugin folder)
+    std::map<std::string, std::vector<std::string>> nativeScanPlatforms(const fs::path& base){
+        std::map<std::string, std::vector<std::string>> out;
+        std::error_code ec;
+        for (const std::string& platform : NativePlugins::platformNames()){
+            const fs::path dir = base / platform;
+            if (!fs::is_directory(dir, ec)) continue;
+            std::vector<std::string>& list = out[platform];
+            for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec)){
+                const bool directory = it->is_directory(ec);
+                if (NativePlugins::isSkippedEntry(it->path(), directory)){
+                    if (directory) it.disable_recursion_pending();
+                    continue;
+                }
+                const std::string relative = it->path().lexically_relative(dir).generic_string();
+                if (directory){
+                    // an SDK bundle is one entry
+                    if (isBundle(it->path())){
+                        list.push_back(relative);
+                        it.disable_recursion_pending();
+                    }
+                    continue;
+                }
+                if (it->is_regular_file(ec)) list.push_back(relative);
+            }
+            std::sort(list.begin(), list.end());
+        }
+        return out;
+    }
+
+}
+
 NativePlugins::Scan NativePlugins::scan(const fs::path& projectPath){
     Scan result;
     result.root = root(projectPath);
     std::error_code ec;
     result.exists = fs::is_directory(result.root, ec);
     if (!result.exists) return result;
-    for (const std::string& platform : platformNames()){
-        const fs::path dir = result.root / platform;
-        if (!fs::is_directory(dir, ec)) continue;
-        std::vector<std::string>& list = result.files[platform];
-        for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
-             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)){
-            const bool directory = it->is_directory(ec);
-            if (isSkippedEntry(it->path(), directory)){
-                if (directory) it.disable_recursion_pending();
-                continue;
-            }
-            const std::string relative = it->path().lexically_relative(dir).generic_string();
-            if (directory){
-                // an SDK bundle is one entry
-                if (isBundle(it->path())){
-                    list.push_back(relative);
-                    it.disable_recursion_pending();
-                }
-                continue;
-            }
-            if (it->is_regular_file(ec)) list.push_back(relative);
+    result.files = nativeScanPlatforms(result.root);
+    // the drop-in plugin folders (S103 R19): any other folder holding a plugin.yaml
+    for (auto it = fs::directory_iterator(result.root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)){
+        if (!it->is_directory(ec) || isSkippedEntry(it->path(), true)) continue;
+        const std::string name = FileUtils::pathToGenericUtf8(it->path().filename());
+        const auto& names = platformNames();
+        if (std::find(names.begin(), names.end(), name) != names.end()) continue;
+        if (!fs::is_regular_file(it->path() / PLUGIN_MANIFEST, ec)){
+            result.ignored.push_back(name);
+            continue;
         }
-        std::sort(list.begin(), list.end());
+        result.folders.push_back({name, nativeScanPlatforms(it->path())});
     }
+    std::sort(result.folders.begin(), result.folders.end(), [](const Scan::Folder& a, const Scan::Folder& b) {
+        const std::string la = lower(a.name), lb = lower(b.name);
+        return la != lb ? la < lb : a.name < b.name;
+    });
+    std::sort(result.ignored.begin(), result.ignored.end());
     return result;
 }
 
 std::vector<NativePlugins::PluginInfo> NativePlugins::listPlugins(const Scan& scan){
     std::map<std::string, PluginInfo> plugins;
     std::map<std::string, std::set<std::string>> methods;
+    std::string prefixOfFile;   // the folder being listed: "" or "AdsKit/"
     auto add = [&](const std::string& name, const std::string& platform, const std::string& file, const std::vector<std::string>& found) {
         if (!isIdentifier(name)) return;
         PluginInfo& info = plugins[name];
         info.name = name;
-        info.files[platform].push_back(platform + "/" + file);
+        info.files[platform].push_back(prefixOfFile + platform + "/" + file);
         for (const std::string& method : found){
             if (method != "onJasperInit" && method != "jasperInit" && method != "register") methods[name].insert(method);
         }
@@ -247,10 +316,15 @@ std::vector<NativePlugins::PluginInfo> NativePlugins::listPlugins(const Scan& sc
     static const std::regex cppPlugin(R"(JASPERENGINE_NATIVE_PLUGIN\s*\(\s*(\w+)\s*\))");
     static const std::regex cppMethod(R"re(\.\s*(?:method|asyncMethod)\s*\(\s*"(\w+)")re");
 
-    for (const auto& [platform, files] : scan.files){
+    // the flat folders ("" prefix), then each plugin folder's ("AdsKit/")
+    std::vector<std::pair<std::string, const std::map<std::string, std::vector<std::string>>*>> roots = {{std::string(), &scan.files}};
+    for (const Scan::Folder& folder : scan.folders) roots.push_back({folder.name + "/", &folder.files});
+    for (const auto& [prefix, folderFiles] : roots)
+    for (const auto& [platform, files] : *folderFiles){
+        prefixOfFile = prefix;
         for (const std::string& file : files){
             const std::string ext = extensionOf(file);
-            const fs::path path = scan.root / platform / file;
+            const fs::path path = scan.root / FileUtils::pathFromUtf8(prefix) / platform / file;
             if (platform == "android"){
                 if (ext == ".java") add(stemOf(file), platform, file, matches(readSmallFile(path), javaMethod));
                 else if (ext == ".kt") add(stemOf(file), platform, file, matches(readSmallFile(path), kotlinMethod));
@@ -296,6 +370,23 @@ std::vector<std::string> NativePlugins::listMocks(const fs::path& luaDir){
         if (it->is_regular_file(ec) && lower(it->path().extension().string()) == ".lua") mocks.push_back(it->path().stem().string());
     }
     std::sort(mocks.begin(), mocks.end());
+    return mocks;
+}
+
+std::map<std::string, std::string> NativePlugins::listFolderMocks(const Scan& scan){
+    std::map<std::string, std::string> mocks;
+    std::error_code ec;
+    for (const Scan::Folder& folder : scan.folders){
+        const fs::path dir = scan.root / FileUtils::pathFromUtf8(folder.name) / "mocks";
+        if (!fs::is_directory(dir, ec)) continue;
+        std::vector<std::string> names;
+        for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)){
+            if (it->is_regular_file(ec) && lower(it->path().extension().string()) == ".lua") names.push_back(FileUtils::pathToGenericUtf8(it->path().filename()));
+        }
+        std::sort(names.begin(), names.end());
+        // the first folder (in name order) that has one keeps it
+        for (const std::string& name : names) mocks.emplace(stemOf(name), folder.name + "/mocks/" + name);
+    }
     return mocks;
 }
 
@@ -380,7 +471,12 @@ std::string NativePlugins::platformOf(const fs::path& projectPath, const fs::pat
     const std::string top = first->string();
     if (top == "." || top == "..") return std::string();
     const auto& names = platformNames();
-    return std::find(names.begin(), names.end(), top) != names.end() ? top : std::string();
+    if (std::find(names.begin(), names.end(), top) != names.end()) return top;
+    // a plugin folder's platform folder: <Name>/<platform>/...
+    std::error_code ec;
+    if (++first == relative.end() || !fs::is_regular_file(root(projectPath) / top / PLUGIN_MANIFEST, ec)) return std::string();
+    const std::string inner = first->string();
+    return std::find(names.begin(), names.end(), inner) != names.end() ? inner : std::string();
 }
 
 bool NativePlugins::isEditorSidecar(const fs::path& path){
@@ -395,13 +491,16 @@ bool NativePlugins::isSkippedEntry(const fs::path& path, bool directory){
 
 std::vector<NativePlugins::MacosSdk> NativePlugins::macosSdks(const Scan& scan){
     std::vector<MacosSdk> sdks;
+    std::vector<std::pair<std::string, const std::map<std::string, std::vector<std::string>>*>> roots = {{std::string(), &scan.files}};
+    for (const Scan::Folder& plugin : scan.folders) roots.push_back({plugin.name + "/", &plugin.files});
+    for (const auto& [prefix, folderFiles] : roots)
     for (const char* folder : {"apple", "macos"}){
-        auto files = scan.files.find(folder);
-        if (files == scan.files.end()) continue;
+        auto files = folderFiles->find(folder);
+        if (files == folderFiles->end()) continue;
         for (const std::string& file : files->second){
             const std::string ext = extensionOf(file);
             MacosSdk sdk;
-            sdk.path = std::string(folder) + "/" + file;
+            sdk.path = prefix + folder + "/" + file;
             sdk.library = sdk.path;
             const fs::path absolute = scan.root / FileUtils::pathFromUtf8(sdk.path);
             if (ext == ".bundle"){
@@ -449,11 +548,11 @@ std::string NativePlugins::macosCMake(const Scan& scan, const std::string& targe
                                       const std::vector<std::string>& frameworks, const std::string& includeDir, bool executable){
     std::vector<std::string> sources;
     for (const char* folder : {"apple", "macos"}){
-        for (const std::string& file : scan.filesWith(folder, {".m", ".mm", ".c", ".cpp", ".cc", ".cxx"})){
-            sources.push_back(rootExpression + "/" + folder + "/" + file);
+        for (const std::string& file : scan.allFiles(folder, {".m", ".mm", ".c", ".cpp", ".cc", ".cxx"})){
+            sources.push_back(rootExpression + "/" + file);
         }
     }
-    const bool anyApple = scan.has("apple") || scan.has("macos");
+    const bool anyApple = scan.hasAny("apple") || scan.hasAny("macos");
     if (!anyApple) return std::string();
     std::string s;
     s += "\n# Objective-C native plugins (plugins/native/apple and macos), macOS only\n";
@@ -906,7 +1005,12 @@ namespace {
 
     std::vector<PlannedFile> plan(const fs::path& projectPath, const fs::path& luaPath, const NativePlugins::CreateOptions& o){
         std::vector<PlannedFile> files;
-        const fs::path native = NativePlugins::root(projectPath);
+        // R19's layout: the plugin folder takes the platform folders, its plugin.yaml first
+        const fs::path native = o.folder ? NativePlugins::root(projectPath) / FileUtils::pathFromUtf8(o.name) : NativePlugins::root(projectPath);
+        std::error_code ec;
+        if (o.folder && !fs::exists(native / NativePlugins::PLUGIN_MANIFEST, ec)){
+            files.push_back({native / NativePlugins::PLUGIN_MANIFEST, NativePluginMerge::manifestTemplate(o.name)});
+        }
         if (wants(o, "android")){
             if (o.androidLanguage == "kotlin"){
                 files.push_back({native / "android" / "kotlin" / packagePath(o.package) / (o.name + ".kt"), kotlinSource(o)});
@@ -925,7 +1029,8 @@ namespace {
         }
         if (wants(o, "web")) files.push_back({native / "web" / (lower(o.name) + ".js"), webSource(o)});
         if (wants(o, "cpp")) files.push_back({native / "cpp" / (o.name + "Plugin.cpp"), cppSource(o)});
-        files.push_back({luaPath / "native_mocks" / (o.name + ".lua"), mockSource(o)});
+        // the mock goes last (create() writes it beneath the Lua folder, or the plugin folder's mocks/)
+        files.push_back({o.folder ? native / "mocks" / (o.name + ".lua") : luaPath / "native_mocks" / (o.name + ".lua"), mockSource(o)});
         return files;
     }
 
@@ -936,8 +1041,44 @@ namespace {
 
 }
 
+bool NativePlugins::createFolder(const fs::path& projectPath, const std::string& name, const std::vector<std::string>& platforms,
+                                 std::vector<CreatedFile>& written, std::string& error){
+    written.clear();
+    if (!NativePluginMerge::isPluginName(name)){
+        error = "\"" + name + "\" is not a plugin folder name: a letter, then letters, digits, _ or -, and none of android, apple, ios, macos, web, cpp";
+        return false;
+    }
+    const auto& names = platformNames();
+    for (const std::string& platform : platforms){
+        if (std::find(names.begin(), names.end(), platform) == names.end()){
+            error = "unknown platform folder \"" + platform + "\" (android, apple, ios, macos, web, cpp)";
+            return false;
+        }
+    }
+    // folder names compare case-insensitively, as on Windows and macOS
+    std::error_code ec;
+    const fs::path nativeRoot = root(projectPath);
+    for (auto it = fs::directory_iterator(nativeRoot, ec); !ec && it != fs::directory_iterator(); it.increment(ec)){
+        if (lower(FileUtils::pathToGenericUtf8(it->path().filename())) == lower(name)){
+            error = projectRelative(projectPath, it->path()) + " already exists";
+            return false;
+        }
+    }
+    const fs::path folder = nativeRoot / FileUtils::pathFromUtf8(name);
+    if (!safewrite::writeFileResolvedBeneath(projectPath, folder / PLUGIN_MANIFEST, NativePluginMerge::manifestTemplate(name), error)) return false;
+    written.push_back({projectRelative(projectPath, folder / PLUGIN_MANIFEST), false});
+    for (const std::string& platform : platforms){
+        // an empty folder does not survive git: a .gitkeep holds it (the scan skips hidden files)
+        const fs::path keep = folder / platform / ".gitkeep";
+        if (!safewrite::writeFileResolvedBeneath(projectPath, keep, std::string(), error)) return false;
+        written.push_back({projectRelative(projectPath, folder / platform), false});
+    }
+    return true;
+}
+
 std::string NativePlugins::validate(const CreateOptions& o){
     if (!isIdentifier(o.name)) return "name must be an identifier (letters, digits, _; not starting with a digit), e.g. \"Device\"";
+    if (o.folder && !NativePluginMerge::isPluginName(o.name)) return "name \"" + o.name + "\" cannot name a plugin folder";
     if (javaKeywords().count(o.name)) return "name \"" + o.name + "\" is a reserved word";
     if (o.platforms.empty()) return "platforms must list at least one of android, ios, macos, web, cpp";
     for (const std::string& platform : o.platforms){
@@ -994,7 +1135,7 @@ bool NativePlugins::create(const fs::path& projectPath, const fs::path& luaPath,
     for (size_t i = 0; i < files.size(); i++){
         const PlannedFile& file = files[i];
         const bool isMock = i + 1 == files.size();
-        const fs::path writeRoot = isMock ? luaPath : projectPath;
+        const fs::path writeRoot = isMock && !options.folder ? luaPath : projectPath;
         if (!safewrite::writeFileResolvedBeneath(writeRoot, file.path, file.content, error)){
             return false;
         }

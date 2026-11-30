@@ -1,0 +1,370 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// The template route of an Android build with Android SDKs (docs/specs/S103-android-compile-in-editor.md R7-R12): the
+// dependency-set fingerprint and its canonical document, the cache (verification, eviction, installing, the settings a
+// sentinel moved), the sentinels, the Gradle diagnostics and the Gradle project the template is built from. Gradle
+// itself runs in tools/ci/android_template_route.sh.
+
+#include "support/TestTempDir.h"
+
+#include "platform/AndroidPackager.h"
+#include "platform/AndroidSdkTemplate.h"
+
+#include <gtest/gtest.h>
+
+#include <functional>
+
+namespace android_sdk_template_test {
+
+namespace fs = std::filesystem;
+using namespace jasperengine;
+using namespace jasperengine::editor;
+using namespace jasperengine::editor::platform::androidtemplate;
+using jasperengine::test::TestTempDir;
+
+    Inputs sdkInputs(const fs::path& project) {
+        Inputs inputs;
+        inputs.projectPath = project;
+        inputs.settings.gradleDependencies = {"com.google.code.gson:gson:2.11.0"};
+        inputs.settings.gradleRepositories = {"https://jitpack.io"};
+        inputs.settings.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
+        inputs.settings.gradleProperties = {"android.enableJetifier=true"};
+        inputs.settings.manifestApplicationXml = "<meta-data android:name=\"a\" android:value=\"b\" tools:replace=\"android:value\"/>";
+        inputs.applicationId = "com.example.game";
+        inputs.permissions = {"android.permission.INTERNET", "android.permission.VIBRATE"};
+        inputs.tools = {"21.0.8", "9.6.0", "9.4.1", "35.0.0", "android-36", true};
+        inputs.playerVersion = "1.0.0";
+        inputs.playerSourcesSha256 = std::string(64, 'a');
+        return inputs;
+    }
+
+    std::string fingerprint(const Inputs& inputs) {
+        nlohmann::json document;
+        std::string error;
+        EXPECT_TRUE(depsDocument(inputs, document, error)) << error;
+        return fingerprintOf(document);
+    }
+
+    // a template folder with a template.json, created at `created`
+    fs::path makeTemplate(const fs::path& root, const std::string& fingerprint, const std::string& created) {
+        const fs::path dir = root / fingerprint;
+        TestTempDir::write(dir / "dex" / "classes.dex", "dex " + fingerprint);
+        TestTempDir::write(dir / "res" / "stable-ids.txt", "com.example.game:string/app_name = 0x7f010000\n");
+        std::string error;
+        EXPECT_TRUE(writeTemplateJson(dir, {{"fingerprint", fingerprint}, {"created", created}}, error)) << error;
+        return dir;
+    }
+
+TEST(AndroidDepsFingerprint, CanonicalJsonSortsKeysWithoutWhitespace) {
+    const nlohmann::json document = nlohmann::json::parse(R"({ "b": [2, 1], "a": { "z": "é", "y": true } })");
+    EXPECT_EQ(canonicalJson(document), "{\"a\":{\"y\":true,\"z\":\"é\"},\"b\":[2,1]}");
+    // the same document read in another key order is the same text, so the same fingerprint
+    EXPECT_EQ(fingerprintOf(document), fingerprintOf(nlohmann::json::parse(R"({"a":{"y":true,"z":"é"},"b":[2,1]})")));
+    EXPECT_EQ(fingerprintOf(document).size(), 64u);
+}
+
+TEST(AndroidDepsFingerprint, OrderAndLineEndsDoNotChangeIt) {
+    TestTempDir dir("android-deps");
+    Inputs a = sdkInputs(dir.path());
+    Inputs b = a;
+    b.permissions = {"android.permission.VIBRATE", "android.permission.INTERNET", "android.permission.VIBRATE"};
+    b.settings.manifestApplicationXml = "\r\n" + a.settings.manifestApplicationXml + "\r\n";
+    b.settings.gradleDependencies = {"  com.google.code.gson:gson:2.11.0 ", ""};
+    EXPECT_EQ(fingerprint(a), fingerprint(b));
+}
+
+TEST(AndroidDepsFingerprint, EverySdkInputChangesIt) {
+    TestTempDir dir("android-deps");
+    TestTempDir::write(dir / "plugins/native/android/Ads.kt", "object Ads");
+    const Inputs base = sdkInputs(dir.path());
+    const std::string before = fingerprint(base);
+    const std::vector<std::pair<std::string, std::function<void(Inputs&)>>> changes = {
+        {"a Maven version", [](Inputs& i) { i.settings.gradleDependencies = {"com.google.code.gson:gson:2.12.0"}; }},
+        {"a repository", [](Inputs& i) { i.settings.gradleRepositories.push_back("https://maven.example.com"); }},
+        {"a Gradle plugin", [](Inputs& i) { i.settings.gradlePlugins = {"com.google.gms.google-services:4.4.3"}; }},
+        {"a Gradle property", [](Inputs& i) { i.settings.gradleProperties = {"android.enableJetifier=false"}; }},
+        {"the manifest XML", [](Inputs& i) { i.settings.manifestXml = "<uses-feature android:name=\"x\"/>"; }},
+        {"the application XML", [](Inputs& i) { i.settings.manifestApplicationXml.clear(); }},
+        {"the plugin folders' merged result", [](Inputs& i) { i.pluginInputs = {{"plugin/AdsKit/plugin.yaml", std::string(64, 'b')}}; }},
+        {"the application id", [](Inputs& i) { i.applicationId = "com.example.other"; }},
+        {"minSdk", [](Inputs& i) { i.settings.minSdk = 24; }},
+        {"targetSdk", [](Inputs& i) { i.settings.targetSdk = 35; }},
+        {"a permission", [](Inputs& i) { i.permissions.push_back("android.permission.CAMERA"); }},
+        {"the ASTC feature", [](Inputs& i) { i.astc = false; }},
+        {"allowBackup", [](Inputs& i) { i.settings.allowBackup = false; }},
+        {"the build type", [](Inputs& i) { i.development = true; }},
+        {"the JDK", [](Inputs& i) { i.tools.jdk = "21.0.9"; }},
+        {"Gradle", [](Inputs& i) { i.tools.gradle = "9.7.0"; }},
+        {"AGP", [](Inputs& i) { i.tools.agp = "9.5.0"; }},
+        {"the build-tools", [](Inputs& i) { i.tools.buildTools = "36.0.0"; }},
+        {"an unpinned tool", [](Inputs& i) { i.tools.pinned = false; }},
+        {"the editor version", [](Inputs& i) { i.playerVersion = "1.0.1"; }},
+        {"the player's sources", [](Inputs& i) { i.playerSourcesSha256 = std::string(64, 'c'); }},
+        {"a setting a sentinel moved", [](Inputs& i) { i.moved["label"] = "My Game"; }},
+    };
+    for (const auto& [what, change] : changes) {
+        Inputs changed = base;
+        change(changed);
+        EXPECT_NE(fingerprint(changed), before) << what << " is an input (S103 R7)";
+    }
+    // a plugin file's bytes
+    TestTempDir::write(dir / "plugins/native/android/Ads.kt", "object Ads { fun show() {} }");
+    EXPECT_NE(fingerprint(base), before) << "the Kotlin source is an input";
+}
+
+TEST(AndroidDepsFingerprint, PerBuildValuesLeaveItAlone) {
+    TestTempDir dir("android-deps");
+    TestTempDir::write(dir / "plugins/native/android/Ads.kt", "object Ads");
+    const Inputs base = sdkInputs(dir.path());
+    const std::string before = fingerprint(base);
+    // what the repack applies (S103 R7: "Nothing else is an input")
+    Inputs changed = base;
+    changed.settings.versionCode = 42;
+    changed.settings.versionName = "4.2";
+    changed.settings.applicationName = "Another Label";
+    changed.settings.launcherIcon = "icons/new.png";
+    changed.settings.adaptiveIconForeground = "icons/fg.png";
+    changed.settings.abiX86_64 = !changed.settings.abiX86_64;
+    changed.settings.abiArmeabiV7a = !changed.settings.abiArmeabiV7a;
+    changed.settings.fullscreen = !changed.settings.fullscreen;
+    changed.settings.packageFormat = "apk";
+    changed.settings.keystorePath = "release.keystore";
+    changed.settings.keystoreAlias = "release";
+    EXPECT_EQ(fingerprint(changed), before);
+    // a README in the plugin folder compiles nothing; scenes, Lua and C++ are not read at all
+    TestTempDir::write(dir / "plugins/native/android/README.md", "notes");
+    TestTempDir::write(dir / "lua/main.lua", "print(1)");
+    TestTempDir::write(dir / "scripts/Game.cpp", "int x;");
+    EXPECT_EQ(fingerprint(base), before);
+}
+
+TEST(AndroidDepsFingerprint, ChangedInputsNameWhatDiffers) {
+    TestTempDir dir("android-deps");
+    Inputs a = sdkInputs(dir.path());
+    Inputs b = a;
+    b.settings.minSdk = 26;
+    b.settings.gradleDependencies.push_back("com.squareup.okio:okio:3.9.0");
+    nlohmann::json da, db;
+    std::string error;
+    ASSERT_TRUE(depsDocument(a, da, error));
+    ASSERT_TRUE(depsDocument(b, db, error));
+    EXPECT_EQ(changedInputs(da, db), (std::vector<std::string>{"android.gradle_dependencies", "build.min_sdk"}));
+    EXPECT_TRUE(changedInputs(da, da).empty());
+}
+
+TEST(AndroidTemplateCache, VerifyAcceptsAnIntactTemplateAndRefusesAChangedOne) {
+    TestTempDir dir("android-cache");
+    const fs::path t = makeTemplate(dir.path(), std::string(64, '1'), "2026-11-29T10:00:00.000Z");
+    EXPECT_EQ(verifyTemplate(t), "");
+    TestTempDir::write(t / "dex" / "classes.dex", "tampered");
+    EXPECT_NE(verifyTemplate(t).find("dex/classes.dex"), std::string::npos);
+}
+
+TEST(AndroidTemplateCache, VerifyRefusesMissingAndAddedFiles) {
+    TestTempDir dir("android-cache");
+    const fs::path t = makeTemplate(dir.path(), std::string(64, '1'), "2026-11-29T10:00:00.000Z");
+    TestTempDir::write(t / "dex" / "classes2.dex", "added");
+    EXPECT_NE(verifyTemplate(t).find("classes2.dex is not listed"), std::string::npos);
+    fs::remove(t / "dex" / "classes2.dex");
+    fs::remove(t / "res" / "stable-ids.txt");
+    EXPECT_NE(verifyTemplate(t).find("res/stable-ids.txt is missing"), std::string::npos);
+    fs::remove(t / "template.json");
+    EXPECT_EQ(verifyTemplate(t), "no template.json");
+}
+
+TEST(AndroidTemplateCache, EvictionKeepsTheThreeNewest) {
+    TestTempDir dir("android-cache");
+    std::vector<fs::path> templates;
+    for (int i = 0; i < 5; i++)
+        templates.push_back(makeTemplate(dir.path(), std::string(64, static_cast<char>('a' + i)), "2026-11-29T10:00:0" + std::to_string(i) + ".000Z"));
+    // the current one is kept whatever its age; with it, the two newest others
+    const std::vector<fs::path> removed = evictTemplates(dir.path(), KEEP_TEMPLATES, std::string(64, 'a'));
+    EXPECT_EQ(removed.size(), 2u);
+    EXPECT_TRUE(fs::exists(templates[0])) << "the template in use";
+    EXPECT_FALSE(fs::exists(templates[1]));
+    EXPECT_FALSE(fs::exists(templates[2]));
+    EXPECT_TRUE(fs::exists(templates[3]));
+    EXPECT_TRUE(fs::exists(templates[4]));
+    // nothing else in the cache is a template to evict
+    TestTempDir::write(dir / "moved.json", "{}");
+    TestTempDir::write(dir / "notes" / "x.txt", "x");
+    EXPECT_TRUE(evictTemplates(dir.path(), KEEP_TEMPLATES, std::string(64, 'a')).empty());
+}
+
+TEST(AndroidTemplateCache, InstallPutsAStagedTemplateInPlaceAndReplacesADamagedOne) {
+    TestTempDir dir("android-cache");
+    const std::string fingerprint(64, 'f');
+    const fs::path staged = makeTemplate(dir.path() / ".staging-1", "template", "2026-11-29T10:00:00.000Z");
+    std::string error;
+    ASSERT_TRUE(installTemplate(staged, dir.path(), fingerprint, error)) << error;
+    EXPECT_EQ(verifyTemplate(dir.path() / fingerprint), "");
+    EXPECT_FALSE(fs::exists(staged));
+    // a damaged one of the same fingerprint is replaced by the next complete build
+    TestTempDir::write(dir.path() / fingerprint / "dex" / "classes.dex", "damaged");
+    const fs::path again = makeTemplate(dir.path() / ".staging-2", "template", "2026-11-29T11:00:00.000Z");
+    ASSERT_TRUE(installTemplate(again, dir.path(), fingerprint, error)) << error;
+    EXPECT_EQ(verifyTemplate(dir.path() / fingerprint), "");
+}
+
+TEST(AndroidTemplateCache, MovedSettingsArePerDependencySet) {
+    TestTempDir dir("android-cache");
+    std::string error;
+    EXPECT_TRUE(movedSettings(dir.path(), "base1").empty());
+    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {{"orientation", "an SDK's activity"}}, error)) << error;
+    ASSERT_TRUE(recordMovedSettings(dir.path(), "base1", {{"keep_screen_on", "a rule"}}, error)) << error;
+    const std::map<std::string, std::string> moved = movedSettings(dir.path(), "base1");
+    EXPECT_EQ(moved, (std::map<std::string, std::string>{{"keep_screen_on", "a rule"}, {"orientation", "an SDK's activity"}}));
+    EXPECT_TRUE(movedSettings(dir.path(), "base2").empty());
+}
+
+TEST(AndroidTemplateSentinels, AMergeRuleThatReplacedOneIsNamed) {
+    const std::string intact =
+        "<manifest><application android:label=\"JE_SENTINEL_LABEL\" android:icon=\"@mipmap/ic_launcher_game\">\n"
+        "<activity android:name=\"com.jaspergameengine.jasperengine.MainActivity\" android:label=\"JE_SENTINEL_LABEL\" "
+        "android:theme=\"@style/JasperSentinelTheme\">\n"
+        "<meta-data android:name=\"jasperengine.fullscreen\" android:value=\"JE_SENTINEL_FULLSCREEN\" />\n"
+        "<meta-data android:name=\"jasperengine.keepScreenOn\" android:value=\"JE_SENTINEL_KEEP_SCREEN_ON\" />\n"
+        "</activity></application></manifest>\n";
+    const std::vector<std::string> all = {SETTING_LABEL, SETTING_FULLSCREEN, SETTING_KEEP_SCREEN_ON, SETTING_ORIENTATION};
+    EXPECT_TRUE(missingSentinels(intact, all).empty());
+    std::string replaced = intact;
+    replaced.replace(replaced.find("android:label=\"JE_SENTINEL_LABEL\""), 33, "android:label=\"SDK\" tools:replace=\"android:label\"");
+    const auto missing = missingSentinels(replaced, all);
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_NE(missing.at(SETTING_LABEL).find("tools:replace=\"android:label\""), std::string::npos);
+    std::string oriented = intact;
+    oriented.insert(oriented.find("android:theme"), "android:screenOrientation=\"portrait\" ");
+    EXPECT_EQ(missingSentinels(oriented, all).count(SETTING_ORIENTATION), 1u);
+    // a moved setting is not looked for
+    EXPECT_TRUE(missingSentinels(replaced, {SETTING_FULLSCREEN, SETTING_KEEP_SCREEN_ON}).empty());
+}
+
+TEST(AndroidTemplateSentinels, TheRepackWritesTheBuildsValuesThere) {
+    const std::string merged =
+        "<application android:label=\"JE_SENTINEL_LABEL\">\n"
+        "<activity android:name=\"com.jaspergameengine.jasperengine.MainActivity\" android:label=\"JE_SENTINEL_LABEL\" "
+        "android:theme=\"@style/JasperSentinelTheme\">\n"
+        "<meta-data android:name=\"jasperengine.fullscreen\" android:value=\"JE_SENTINEL_FULLSCREEN\" />\n"
+        "<meta-data android:name=\"jasperengine.keepScreenOn\" android:value=\"JE_SENTINEL_KEEP_SCREEN_ON\" />\n";
+    platform::AndroidPackage package;
+    package.label = "Tom & Jerry";
+    package.settings.fullscreen = false;
+    package.presentation.keepScreenOn = true;
+    std::string manifest, error;
+    ASSERT_TRUE(platform::writeTemplateManifest(package, merged, {SETTING_LABEL, SETTING_FULLSCREEN, SETTING_KEEP_SCREEN_ON, SETTING_ORIENTATION},
+                                                manifest, error))
+        << error;
+    EXPECT_EQ(manifest.find("JE_SENTINEL"), std::string::npos);
+    EXPECT_EQ(manifest.find("JasperSentinelTheme"), std::string::npos);
+    EXPECT_NE(manifest.find("android:label=\"Tom &amp; Jerry\""), std::string::npos);
+    EXPECT_NE(manifest.find("android:theme=\"@style/AppThemeWindowed\""), std::string::npos);
+    EXPECT_NE(manifest.find("android:value=\"true\""), std::string::npos);
+    // a template whose sentinel is gone is refused, never silently patched
+    std::string broken = merged;
+    broken.replace(broken.find("JE_SENTINEL_FULLSCREEN"), 22, "true");
+    EXPECT_FALSE(platform::writeTemplateManifest(package, broken, {SETTING_FULLSCREEN}, manifest, error));
+    EXPECT_NE(error.find("Rebuild Android Template"), std::string::npos);
+}
+
+TEST(AndroidTemplateGradle, DiagnosticsNameTheFileAndLine) {
+    EXPECT_EQ(gradleDiagnostic("e: file:///p/plugins/native/android/Ads.kt:12:5 Unresolved reference 'show'."),
+              "/p/plugins/native/android/Ads.kt:12: error: Unresolved reference 'show'.");
+    EXPECT_EQ(gradleDiagnostic("/p/plugins/native/android/Pay.java:7: error: ';' expected"), "/p/plugins/native/android/Pay.java:7: error: ';' expected");
+    EXPECT_EQ(gradleDiagnostic("/p/app/src/main/AndroidManifest.xml:21:9-60 Error:"), "/p/app/src/main/AndroidManifest.xml:21: error: ");
+    EXPECT_EQ(gradleDiagnostic("ERROR: /p/res/values/strings.xml:3: AAPT: error: unescaped apostrophe."),
+              "/p/res/values/strings.xml:3: error: AAPT: error: unescaped apostrophe.");
+    EXPECT_EQ(gradleDiagnostic("   > Could not find com.example:missing:1.0."), "cannot resolve com.example:missing:1.0");
+    EXPECT_EQ(gradleDiagnostic("       - https://dl.google.com/dl/android/maven2/com/example/missing/1.0/missing-1.0.pom"),
+              "  searched https://dl.google.com/dl/android/maven2/com/example/missing/1.0/missing-1.0.pom");
+    EXPECT_EQ(gradleDiagnostic("> Task :app:compileReleaseKotlin"), "");
+    EXPECT_EQ(gradleDiagnostic("w: file:///p/A.kt:1:1 deprecated"), "");
+}
+
+TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
+    TestTempDir dir("android-gradle");
+    const fs::path project = dir / "project";
+    TestTempDir::write(project / "plugins/native/android/com/example/Ads.kt", "package com.example\nobject Ads { fun show() = 1 }\n");
+    TestTempDir::write(project / "plugins/native/android/google-services.json", "{\"project_info\":{}}");
+    GradleBuild build;
+    build.inputs = sdkInputs(project);
+    build.inputs.settings.minSdk = 24;
+    build.inputs.configFiles = {{"google-services.json", "android"}};
+    build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+    build.workDir = dir / "work";
+    build.libsDir = dir / "libs";
+    build.tools.sdk = dir / "sdk";
+    std::string error;
+    ASSERT_TRUE(writeGradleProject(build, error)) << error;
+    const fs::path workspace = build.workDir / "gradle" / "workspaces" / "androidstudio";
+    const std::string app = TestTempDir::read(workspace / "app" / "build.gradle");
+    EXPECT_EQ(app.find("path jasperengineRootAbs+\"/CMakeLists.txt\""), std::string::npos) << "no native build: the libraries are jniLibs";
+    EXPECT_EQ(app.rfind("import com.android.build.api.artifact.SingleArtifact\n", 0), 0u) << "the template script's imports first";
+    EXPECT_NE(app.find("tasks.register(\"jasperTemplate\""), std::string::npos) << "the template script in the app module";
+    EXPECT_NE(app.find("applicationId \"com.example.game\""), std::string::npos);
+    EXPECT_NE(app.find("minSdkVersion 24"), std::string::npos);
+    EXPECT_NE(app.find("versionCode 1\n"), std::string::npos) << "the version is the repack's";
+    EXPECT_NE(app.find("implementation project(':nativeplugins')"), std::string::npos);
+    EXPECT_NE(app.find("apply plugin: 'com.google.gms.google-services'"), std::string::npos);
+    EXPECT_TRUE(fs::is_regular_file(workspace / "app" / "google-services.json")) << "the plugin's config file beside the app module";
+    EXPECT_NE(TestTempDir::read(workspace / "build.gradle").find("id 'com.google.gms.google-services' version '4.4.2' apply false"), std::string::npos);
+    EXPECT_FALSE(fs::exists(workspace / "gradle" / "gradle-daemon-jvm.properties")) << "the pinned JDK, never a provisioned one";
+    // the manifest: the per-build values as sentinels, the template-rebuild ones written in, in AGP's form
+    const std::string manifest = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_NE(manifest.find("android:label=\"JE_SENTINEL_LABEL\""), std::string::npos);
+    EXPECT_NE(manifest.find("android:theme=\"@style/JasperSentinelTheme\""), std::string::npos);
+    EXPECT_NE(manifest.find("JE_SENTINEL_FULLSCREEN"), std::string::npos);
+    EXPECT_NE(manifest.find("JE_SENTINEL_KEEP_SCREEN_ON"), std::string::npos);
+    EXPECT_NE(manifest.find("<uses-permission android:name=\"android.permission.VIBRATE\" />"), std::string::npos);
+    EXPECT_NE(manifest.find("tools:replace=\"android:value\""), std::string::npos);
+    EXPECT_NE(manifest.find("xmlns:tools="), std::string::npos);
+    for (const char* marker : {"{{PERMISSIONS}}", "{{LABEL}}", "{{THEME}}", "{{ICON}}", "{{ORIENTATION}}", "{{FULLSCREEN}}", "{{KEEP_SCREEN_ON}}",
+                               "{{NATIVE_APPLICATION_XML}}", "{{DEBUGGABLE}}"})
+        EXPECT_EQ(manifest.find(marker), std::string::npos) << marker;
+    EXPECT_EQ(manifest.find("package="), std::string::npos);
+    EXPECT_EQ(manifest.find("<uses-sdk"), std::string::npos);
+    EXPECT_EQ(manifest.find("screenOrientation"), std::string::npos) << "the repack writes it";
+    // the placeholder icons of every name a build may set, and the asset pack's placeholder
+    for (const std::string& name : iconResourceNames())
+        EXPECT_TRUE(fs::is_regular_file(workspace / "app" / "jasper-template-res" / "mipmap-xxhdpi" / (name + ".png"))) << name;
+    EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "jasper-template-placeholder.txt"));
+    EXPECT_NE(TestTempDir::read(workspace / "local.properties").find("sdk.dir="), std::string::npos);
+}
+
+TEST(AndroidTemplateGradle, AFullBuildWritesTheBuildsValues) {
+    TestTempDir dir("android-gradle");
+    GradleBuild build;
+    build.inputs = sdkInputs(dir / "project");
+    build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+    build.workDir = dir / "work";
+    build.tools.sdk = dir / "sdk";
+    build.full = true;
+    build.format = "aab";
+    build.contentDir = dir / "content";
+    TestTempDir::write(build.contentDir / "game.json", "{}");
+    build.label = "My Game";
+    build.versionCode = 7;
+    build.versionName = "7.0";
+    std::string error;
+    ASSERT_TRUE(writeGradleProject(build, error)) << error;
+    const fs::path workspace = build.workDir / "gradle" / "workspaces" / "androidstudio";
+    const std::string manifest = TestTempDir::read(workspace / "app" / "src" / "main" / "AndroidManifest.xml");
+    EXPECT_EQ(manifest.find("JE_SENTINEL"), std::string::npos);
+    EXPECT_NE(manifest.find("android:label=\"My Game\""), std::string::npos);
+    EXPECT_NE(TestTempDir::read(workspace / "app" / "build.gradle").find("versionCode 7\n"), std::string::npos);
+    EXPECT_TRUE(fs::is_regular_file(workspace / "game_content" / "src" / "main" / "assets" / "game.json"));
+}
+
+TEST(AndroidTemplateGradle, ABadGradlePluginEntryIsRefused) {
+    TestTempDir dir("android-gradle");
+    GradleBuild build;
+    build.inputs = sdkInputs(dir / "project");
+    build.inputs.settings.gradlePlugins = {"google services 4.4"};
+    build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+    build.workDir = dir / "work";
+    std::string error;
+    EXPECT_FALSE(writeGradleProject(build, error));
+    EXPECT_NE(error.find("plugin.id:version"), std::string::npos) << error;
+}
+
+}
