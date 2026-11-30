@@ -56,7 +56,7 @@ TEST(PoseViewportLogic, JointDotsAndSides){
     EXPECT_FALSE(poseview::boneFromName("tail", bone));
 }
 
-TEST(PoseViewportLogic, HandlePickingNearestToTheCameraWins){
+TEST(PoseViewportLogic, HandlePickingPrefersTheCentredHandle){
     const Vector3 origin(0, 0, 10);
     const Vector3 dir(0, 0, -1);
     EXPECT_NEAR(poseview::raySphere(origin, dir, Vector3(0, 0, 0), 1.0f), 9.0f, 1e-5);
