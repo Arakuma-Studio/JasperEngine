@@ -9,5 +9,5 @@
 #include "library/impostor.glsl"
 
 vec3 surfaceDisplace(vec3 objectPosition, vec3 objectNormal, vec4 color, vec2 uv){
-    return impostorPlace(a_position.xy, a_texcoord1);
+    return impostorPlace(a_position.xy, uv);
 }
