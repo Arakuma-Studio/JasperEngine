@@ -25,10 +25,19 @@ pull() {
     docker pull -q "$1" > /dev/null
 }
 
-# The builder of the registry's layer cache: the docker driver cannot read a type=registry cache
+# The builder of the registry's layer cache, into BUILDER: the docker driver cannot read a type=registry
+# cache, so a docker-container builder of our own; on a Namespace runner its remote builder (the current
+# one, driver `remote`), which reads that cache too and keeps what one job built for the next jobs of a
+# run (a builder of our own would bypass it: docs/testing.md "Namespace runners")
+BUILDER=()
 builder() {
+    if [[ "$(docker buildx inspect 2> /dev/null | awk '$1 == "Driver:" && !d { d = $2 } END { print d }')" == remote ]]; then
+        BUILDER=()
+        return
+    fi
     docker buildx inspect jasper-ci > /dev/null 2>&1 \
         || docker buildx create --name jasper-ci --driver docker-container > /dev/null
+    BUILDER=(--builder jasper-ci)
 }
 
 # ensure <target>: a local image of the target's tag, pulled or else built, into ENSURED
@@ -55,7 +64,7 @@ ensure() {
         docker build --build-arg "BASE=$ENSURED" -t "$ref" -f "docker/$target.Dockerfile" docker >&2
     else
         builder
-        docker buildx build --builder jasper-ci --load -t "$ref" \
+        docker buildx build ${BUILDER[@]+"${BUILDER[@]}"} --load -t "$ref" \
             --cache-from "type=registry,ref=$REGISTRY/jasperengine-$target-build:buildcache" \
             -f "docker/$target.Dockerfile" docker >&2
     fi
