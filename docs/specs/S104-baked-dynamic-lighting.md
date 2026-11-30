@@ -1186,3 +1186,11 @@ Each milestone is one PR that leaves `main` shippable.
   alone. A moved or removed contributor stales the lights that reach where it was; the editor knows that place
   from the bake it landed or from a check that found the contributor unchanged, else (an edit before the first
   check of a session, of a mesh that is no receiver) it stales every light.
+- **A Fix in the Lighting window is one edit, never a bake** (R66, `editor/lighting/LightingActions.h`): a finding whose fix is a
+  setting and a bake (`channel_overflow` asking for more Mask Channels, `atlas_full`, `memory_over_budget`...) gets a Fix that sets
+  the setting as one undo step, and the bake stays Generate Lighting's; a finding fixed only by a bake (`not_baked`, `bake_stale`,
+  `bake_is_preview`, `light_demoted`) and one whose fix is more than one value has no Fix button.
+- **The Hierarchy carries the state badge alone** (R70): a Mixed light's row shows its stale, overflow or not-baked badge on its
+  icon, with the status line as its tooltip; the marks of an effect, a pattern and bounce are drawn in the Scene view only, where a
+  row's name does not cover them. The badges do not show in Play, where staleness (the edited scene's) does not apply; there the Light
+  Inspector's status line says only whether the runtime demoted the light (R35).
