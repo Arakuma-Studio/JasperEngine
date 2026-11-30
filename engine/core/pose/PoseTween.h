@@ -16,7 +16,8 @@ namespace jasperengine::pose {
 
     // Progress of a transition at x = (t - start) / duration: 0 before the start, 1 at x = 1.
     // Spring: an underdamped step response with a wind-up dip to -anticipation and a first peak of
-    // 1 + overshoot * (1 + anticipation); Linear and Smooth ignore overshoot and anticipation.
+    // 1 + overshoot * (1 + anticipation); Linear, Smooth and Auto ignore overshoot and anticipation
+    // (Auto alone is the cubic smoothstep: the sampler shapes it through the neighbouring poses).
     JASPERENGINE_API float ease(float x, const Transition& transition);
     JASPERENGINE_API double easePrecise(double x, const Transition& transition);
 

@@ -30,8 +30,9 @@ and `render_pose_animation` (see [docs/mcp/guide/pose-animation.md](mcp/guide/po
 3. **Pose with the handles.** While the window has a pose selected, the Scene view shows handles
    on the character: drag a **hand** or a **foot** sphere and the arm or leg bends to follow (IK),
    drag the yellow **hips** cube to lower or shift the body while the feet stay planted, click a
-   joint dot to get **rotation rings** for it. Hold Shift to keep a hand or foot on a horizontal
-   plane, Ctrl/Cmd to rotate rings in 5 degree steps. The character stays on the floor by itself
+   joint dot to get **rotation rings** for it. A foot slides on the floor's plane (it keeps its
+   height); hold Shift to lift it (it then moves in the view's plane). Hold Shift to keep a hand or
+   the hips on a horizontal plane, Ctrl/Cmd to rotate rings in 5 degree steps. The character stays on the floor by itself
    while a pose is **Grounded**. Every drag is one undo step.
    You can also type angles: the Pose tab's **Joint angles** section has every joint in degrees,
    with its limits.
@@ -39,12 +40,22 @@ and `render_pose_animation` (see [docs/mcp/guide/pose-animation.md](mcp/guide/po
    change the copy. For a walk or a run, pose the right-side half once and use **Duplicate
    Mirrored** (`Ctrl/Cmd+Shift+D`): the copy is the exact mirror image and its name swaps L and R
    (`Contact R` -> `Contact L`). Drag cards to reorder them.
+   **From a clip:** right-click the **+** card (or a pose card) for **Add Pose from Clip...** (the
+   pose of a clip at a moment, after the selected pose) and **Import Poses from Clip...** (poses
+   sampled from a clip: evenly spaced, or **At extremes**, where the motion turns or pauses; a range;
+   replacing the poses or appended). The clip is a humanoid clip or a model's clip (`anim/walk.anim`,
+   `models/hero.fbx#Walk`; drop it from the Project window). The poses are the clip's joint angles;
+   each hand's twist goes to the forearm, where joint limits allow it (Mixamo-style rigs keep it in
+   the hand), so the wrists stay whole. Imported poses play back the clip's timing with the Auto
+   curve and in place (the clip's travel is taken out). One undo step. Then tweak them.
 5. **Time it.** The timing bar under the strip shows every hold and every transition to scale,
    with the transition's curve (overshoot and wind-up are visible). Drag a hold end or a
    transition end to change it (values snap to frames; hold Alt to drag freely). **Auto Timing**
    gives bigger moves longer snaps while keeping the total length.
 6. **Choose a feel** in the Feel tab: a preset chip (Snappy, Cartoon, Rubbery, Stop-motion, Heavy,
-   Linear, Soft) and the fine controls under it: curve, snap time, overshoot, wind-up,
+   Linear, Soft) and the fine controls under it: curve (Spring, Linear, Smooth, or **Auto**: one
+   smooth curve through all the poses, without stopping at the ones that have no hold: for many
+   poses, or poses taken from a clip), snap time, overshoot, wind-up,
    choppiness (poses per second like stop motion, 12 = "on twos"), overlap (how much later hands,
    feet and head arrive), looseness (how much further they swing) and the body weights that scale
    overlap and looseness per body part. A single pose can have its own transition (Pose tab,
@@ -102,7 +113,8 @@ rebinds them, and Help > Keyboard Shortcuts lists them ([docs/editor/keyboard-sh
 | E | Global Edit | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Y | undo, redo |
 
 Undo and redo follow the order of your pose edits while the window or a posing Scene view has
-focus. The strip's right-click menu has the rest: Duplicate at End, Mirror (L <-> R), Copy and
+focus. Mirror (`M`) also swaps L and R in the pose's name, like Duplicate Mirrored. The strip's
+right-click menu has the rest: Duplicate at End, Mirror (L <-> R), Copy and
 Paste Pose (paste keeps the target's name, hold and transition), Reset to Neutral, Rename.
 
 ## Templates
@@ -143,6 +155,11 @@ The built-in templates:
 The locomotion templates walk and run in place: move the GameObject in your script (or bake and
 use root motion of your own) to travel.
 
+`jasperengine-editor check --project <dir> --pose-templates` checks the templates without a rig
+or the unit tests: the built-ins of that editor and the project's `pose-templates/` files. A file
+that does not parse or has no template object is an error; parse warnings, joint limits off,
+angles outside the joint limits and a grounded pose with a leftover lift are warnings.
+
 ## How poses are stored: joint angles
 
 Every pose is a list of joint angles in degrees. Zero everywhere is the **neutral standing pose**
@@ -154,8 +171,15 @@ values on both sides are mirror images. The full table with the signs and the li
 [agent guide](mcp/guide/pose-animation.md#angles-degrees-from-a-neutral-standing-pose).
 
 Because the angles are measured from each model's own neutral pose, they mean the same thing on
-every humanoid. Fingers, eyes and the jaw are not part of a pose (they keep their rest pose; humanoid
-clips animate them).
+every humanoid. Eyes and the jaw are not part of a pose (they keep their rest pose; humanoid clips
+animate them).
+
+A pose can also shape each **hand**: the Pose tab's **Hands** section has a preset per hand
+(Rest, Relaxed, Open, Fist, Point) and a slider for the curl of each finger (0 = the model's own
+fingers, 1 = curled into the palm) and for the spread. The curls bend toward the palm on every
+rig (measured from its finger bones, so the hand needs its fingers mapped: Avatar > Mapping), move
+with the hand's timing and mirror with the pose. An animation where every hand is at Rest leaves
+the fingers alone, so a fingers clip on the Animation Player underneath still drives them.
 
 A pose also has: a **hold** (seconds it is held before the transition out), **Grounded** (the
 lowest point of the body touches the floor, automatically; turn it off for airborne poses and set
@@ -181,7 +205,9 @@ to the Pose window's Map Bones.
   pose is relative to). A **twist correction** per slot (-180 to 180 degrees) turns a bone's
   neutral pose about its own direction: use it when a downloaded character's forearms or wrists
   look twisted in every clip. Twists change the model's pose animations too (one rig, one neutral
-  pose). A **Test clip** (type or drop a clip) plays retargeted with a scrubber, with **Mirror** and
+  pose). Above the list, **Palms** says how far the neutral pose's palms are from facing the body
+  (measured from the finger bones); **Turn Palms to the Body** sets the hands' twists that fix a
+  rig modelled with its palms forward or backward. A **Test clip** (type or drop a clip) plays retargeted with a scrubber, with **Mirror** and
   **Foot IK** to try.
 - **Notes**: what the detection decided and why. A bone whose name contains `proxy` is never
   mapped. A model with an animated spine proxy node beside the hips (`Rig/B-root/B-spineProxy` in
@@ -202,7 +228,7 @@ local Hero = { properties = {} }
 
 function Hero:init()
     self.anim = Model(self.scene, self.entity):getPoseAnimator()
-    self.anim:setAnimation("anim/walk.poseanim")   -- relative to the assets folder
+    self.anim:setAnimation("assets/anim/walk.poseanim")   -- project-relative: starts with assets/
     self.anim:play()
     RegisterEngineEvent(self, "onKeyDown")
 end

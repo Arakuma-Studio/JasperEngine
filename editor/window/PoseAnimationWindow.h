@@ -199,6 +199,18 @@ namespace jasperengine::editor{
         int renameIndex = -1;
         bool renameFocus = false;
         char renameBuffer[128] = {};
+        // Add Pose from Clip / Import Poses from Clip (#115): the dialog's fields
+        int clipDialog = 0;                     // 0 closed, 1 add one pose, 2 import poses
+        bool clipDialogRequested = false;
+        char clipText[512] = {};
+        float clipLength = 0.0f;                // of the clip in clipText (0: not loaded)
+        std::string clipError;
+        float clipTime = 0.0f;
+        int clipPoses = 8;
+        bool clipExtremes = false;
+        bool clipAppend = false;
+        float clipStart = 0.0f;
+        float clipEnd = 0.0f;
         int contextPose = -1;
         bool cardMenuRequested = false;         // a card's right-click: drawCardMenu opens the menu
         // the context menu drawn last (MCP state): "card" or "template:<name>", in frame menuShownFrame
@@ -308,10 +320,13 @@ namespace jasperengine::editor{
         void drawFeelTab();
         void drawHumanizeTab();
         void drawJointAngles();
+        void drawHands();
         void drawCurvePlot(const pose::Transition& transition, const ImVec2& size);
         void drawMappingPopup();
         void drawOpenPopup();
         void drawRenamePopup();
+        void drawClipPopup();
+        void loadClipField(const std::string& text);
 
         // edits through the session (one undo step; mergeKey merges a held widget)
         bool commit(const pose::PoseAnimationData& data, const std::string& undoName, const std::string& mergeKey = "");
@@ -334,6 +349,7 @@ namespace jasperengine::editor{
         void actionCenter();
         void actionRename(int index);
         void actionAutoTiming();
+        void actionFromClip(bool import);
         void actionResetCustom();
         void actionSelect(int index, bool additive, bool range);
         void actionStepFrame(int direction);

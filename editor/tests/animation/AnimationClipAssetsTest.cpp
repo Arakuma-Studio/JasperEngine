@@ -1117,6 +1117,32 @@ TEST_F(AnimationClipAssets, APoseAnimationCommitNeverOverwritesAnUnseenOutsideEd
     EXPECT_EQ(document->data().poses.size(), 3u) << "the outside edit survives the undo";
 }
 
+// A pose animation deleted behind the document's back (delete_asset, rm) and created again with
+// the same content is written (#112): the open document's old text does not make it a no-op
+TEST_F(AnimationClipAssets, APoseAnimationCreatedAgainAfterAnUnseenDeleteIsWritten) {
+    const std::string dir = folder("recreatepose");
+    pose::PoseAnimationData initial;
+    initial.poses.resize(2);
+    initial.poses[0].name = "Rest";
+    initial.poses[1].name = "Raise";
+    std::string error;
+    std::shared_ptr<PoseAnimationDocument> document =
+        PoseAnimationDocument::create(project(), dir + "/wave.poseanim", initial, "Create", nullptr, &error);
+    ASSERT_TRUE(document) << error;
+    const fs::path file = document->absolutePath();
+    const std::string written = readAll(file);
+
+    std::error_code ec;
+    ASSERT_TRUE(fs::remove(file, ec)) << ec.message();
+    std::shared_ptr<PoseAnimationDocument> again =
+        PoseAnimationDocument::create(project(), dir + "/wave.poseanim", initial, "Create", nullptr, &error);
+    ASSERT_TRUE(again) << error;
+    ASSERT_TRUE(fs::is_regular_file(file, ec)) << "created again, so the file is on disk";
+    EXPECT_EQ(readAll(file), written);
+    EXPECT_TRUE(again->exists());
+    EXPECT_EQ(again->data().poses.size(), 2u);
+}
+
 TEST_F(AnimationClipAssets, AFailedWriteReportsItsReason) {
     const std::string dir = folder("writefail");
     writeAll(root() / dir / "file.txt", "a file, not a folder");

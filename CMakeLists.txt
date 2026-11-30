@@ -1207,6 +1207,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/pose/PoseEditSession.cpp
     ${EDITOR_DIR}/pose/PoseThumbnails.cpp
     ${EDITOR_DIR}/pose/PoseUiLogic.cpp
+    ${EDITOR_DIR}/pose/PoseClipImport.cpp
     ${EDITOR_DIR}/pose/PoseViewport.cpp
     ${EDITOR_DIR}/pose/PoseViewportLogic.cpp
     ${EDITOR_DIR}/animation/AnimationClipController.cpp
