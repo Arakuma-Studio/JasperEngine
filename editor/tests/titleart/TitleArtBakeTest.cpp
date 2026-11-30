@@ -146,6 +146,78 @@ TEST(TitleArtBakeTest, SharedFrameRoundsToAndPads) {
     EXPECT_EQ(h, 28);
 }
 
+// #552: outputs[].pixel_grid reads the document's Pixelate cells: one pixel per cell, the frame
+// grown to whole cells (a canvas of odd width puts the lines between pixels), each cell read at its
+// centre; a document whose Pixelates disagree, follow their layer or are missing has no grid
+TEST(TitleArtBakeTest, PixelGridIsWholePixelateCells) {
+    titleart::NewTitleArtOptions options;
+    options.width = 1001;
+    options.height = 600;
+    titleart::TitleArtDoc doc = titleart::makeNewTitleArt(options);
+    std::string why;
+    EXPECT_FALSE(titleArtPixelGrid(doc, &why));
+    EXPECT_NE(why.find("no enabled Pixelate"), std::string::npos) << why;
+    auto pixelate = [](const TJson& params) { return TJson{{"type", "pixelate"}, {"enabled", true}, {"params", params}}; };
+    doc.root["layers"][0]["effects"] = TJson::array({pixelate(TJson{{"size", 6}})});
+    titleart::normalizeTitleArt(doc, nullptr);
+    std::optional<TitlePixelGrid> grid = titleArtPixelGrid(doc, &why);
+    ASSERT_TRUE(grid) << why;
+    EXPECT_EQ(grid->cell, 6.0);
+    EXPECT_EQ(grid->originX, 500.5);
+    EXPECT_EQ(grid->originY, 300.0);
+
+    // the frame grows to the lines at or before its corner and after its far side
+    const TitleRectI frame = titleArtGridFrame({100, 203, 548, 92}, *grid);
+    EXPECT_EQ(grid->x0, 98.5);              // 500.5 - 67 cells
+    EXPECT_EQ(grid->y0, 198.0);             // 300 - 17 cells
+    EXPECT_EQ(grid->columns, 92);           // up to 650.5, past 648
+    EXPECT_EQ(grid->rows, 17);              // up to 300, past 295
+    EXPECT_TRUE(frame == (TitleRectI{98, 198, 553, 102})) << frame.x << " " << frame.y << " " << frame.width << " " << frame.height;
+
+    // a render at scale 1 of 6 px cells: every pixel the colour of the cell its centre is in
+    texsynth::Image render = rgba(1001, 600);
+    auto cellColour = [](int cx, int cy, uint8_t* out) {
+        out[0] = static_cast<uint8_t>(cx * 7);
+        out[1] = static_cast<uint8_t>(cy * 13);
+        out[2] = static_cast<uint8_t>((cx + cy) & 1 ? 255 : 0);
+        out[3] = 255;
+    };
+    for (int y = 0; y < render.height; y++) {
+        for (int x = 0; x < render.width; x++) {
+            cellColour((int)std::floor((x + 0.5 - 500.5) / 6.0), (int)std::floor((y + 0.5 - 300.0) / 6.0), render.pixel(x, y));
+        }
+    }
+    const texsynth::Image cells = titleArtGridSample(render, {0, 0, 1001, 600}, *grid, 92, 20);
+    ASSERT_EQ(cells.width, 92);
+    ASSERT_EQ(cells.height, 20);
+    int wrong = 0;
+    for (int y = 0; y < grid->rows; y++) {
+        for (int x = 0; x < grid->columns; x++) {
+            uint8_t expected[4];
+            cellColour(x - 67, y - 17, expected);
+            if (!std::equal(expected, expected + 4, cells.pixel(x, y))) wrong++;
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "every output pixel is its cell's colour";
+    for (int y = grid->rows; y < 20; y++) EXPECT_EQ(cells.pixel(0, y)[3], 0) << "round_to's rows are transparent";
+
+    // a hidden layer's Pixelate is not read; one aligned to its layer, or of another size, refuses
+    TJson hidden = doc.root["layers"][0];
+    hidden["id"] = "0000beef";
+    hidden["visible"] = false;
+    hidden["effects"] = TJson::array({pixelate(TJson{{"size", 9}})});
+    doc.root["layers"].push_back(hidden);
+    titleart::normalizeTitleArt(doc, nullptr);
+    EXPECT_TRUE(titleArtPixelGrid(doc, &why)) << why;
+    doc.root["layers"][1]["visible"] = true;
+    EXPECT_FALSE(titleArtPixelGrid(doc, &why));
+    EXPECT_NE(why.find("different cell sizes"), std::string::npos) << why;
+    doc.root["layers"][1]["effects"][0]["params"]["size"] = 6;
+    doc.root["layers"][1]["effects"][0]["params"]["align"] = "layer";
+    EXPECT_FALSE(titleArtPixelGrid(doc, &why));
+    EXPECT_NE(why.find("Align: Layer"), std::string::npos) << why;
+}
+
 TEST(TitleArtBakeTest, BleedReach) {
     for (int reach : {8, 64}) {
         texsynth::Image image = rgba(160, 160);

@@ -13,6 +13,7 @@
 #include "component/BoneComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/TranslateTracksComponent.h"
@@ -101,7 +102,7 @@ editor::SceneRender3D::~SceneRender3D(){
 
 std::vector<editor::GizmoLineBatch*> editor::SceneRender3D::lineBatches(){
     return {&lightLines, &cameraLines, &bodyLines, &jointLines, &boneLines, &linePointLines, &polygonPointLines, &trackLines,
-            &reflectionProbeLines, &fogVolumeLines, &fogZoneLines, &controllerLines, &waterVolumeLines, &waterExcluderLines, &waterWakeLines,
+            &reflectionProbeLines, &fogVolumeLines, &fogZoneLines, &decalLines, &controllerLines, &waterVolumeLines, &waterExcluderLines, &waterWakeLines,
             &buoyancyLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines};
 }
 
@@ -378,6 +379,31 @@ void editor::SceneRender3D::createOrUpdateFogVolumeLines(Entity entity, const Tr
     drawShape(half, outerColor);
     if (blend > 0.0f && inner.x > 0.0f && inner.y > 0.0f && inner.z > 0.0f)
         drawShape(inner, innerColor);
+}
+
+// A Decal Projector: its box (the Transform's frame, its size times the scale) and an arrow from its
+// +Z face along -Z, the way it projects onto what lies in the box
+void editor::SceneRender3D::createOrUpdateDecalLines(Entity entity, const Transform& transform, const DecalProjectorComponent& projector, bool visible){
+    GizmoLineBatch* lines = &decalLines;
+    if (!transform.visible || !visible) return;
+    (void)entity;
+    const Vector3 e(std::fabs(projector.size.x * transform.worldScale.x) * 0.5f, std::fabs(projector.size.y * transform.worldScale.y) * 0.5f,
+                    std::fabs(projector.size.z * transform.worldScale.z) * 0.5f);
+    const Matrix4 rotation = transform.worldRotation.getRotationMatrix();
+    auto world = [&](const Vector3& local){ return transform.worldPosition + rotation * local; };
+    const Vector4 color(1.0f, 0.75f, 0.3f, 1.0f);
+    const Vector3 p[8] = {
+        world(Vector3(-e.x, -e.y, -e.z)), world(Vector3(e.x, -e.y, -e.z)), world(Vector3(e.x, e.y, -e.z)), world(Vector3(-e.x, e.y, -e.z)),
+        world(Vector3(-e.x, -e.y, e.z)), world(Vector3(e.x, -e.y, e.z)), world(Vector3(e.x, e.y, e.z)), world(Vector3(-e.x, e.y, e.z))
+    };
+    const int edges[12][2] = {{0,1}, {1,2}, {2,3}, {3,0}, {4,5}, {5,6}, {6,7}, {7,4}, {0,4}, {1,5}, {2,6}, {3,7}};
+    for (const auto& edge : edges) lines->addLine(p[edge[0]], p[edge[1]], color);
+    const Vector3 from = world(Vector3(0.0f, 0.0f, e.z));
+    const Vector3 to = world(Vector3(0.0f, 0.0f, -e.z));
+    lines->addLine(from, to, color);
+    const float head = std::min(e.x, e.y) * 0.3f;
+    lines->addLine(to, world(Vector3(head, 0.0f, -e.z + head)), color);
+    lines->addLine(to, world(Vector3(-head, 0.0f, -e.z + head)), color);
 }
 
 // A Fog Zone: its box or sphere (the Transform's frame, the size times its scale, as the resolve
@@ -1562,6 +1588,12 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             const FogZoneComponent& zone = scene->getComponent<FogZoneComponent>(entity);
             Transform& transform = scene->getComponent<Transform>(entity);
             createOrUpdateFogZoneLines(entity, transform, zone, selectedEntities.find(entity) != selectedEntities.end());
+        }
+
+        if (signature.test(scene->getComponentId<DecalProjectorComponent>()) && signature.test(scene->getComponentId<Transform>())) {
+            const DecalProjectorComponent& projector = scene->getComponent<DecalProjectorComponent>(entity);
+            Transform& transform = scene->getComponent<Transform>(entity);
+            createOrUpdateDecalLines(entity, transform, projector, selectedEntities.find(entity) != selectedEntities.end());
         }
 
         if (signature.test(scene->getComponentId<WaterVolumeComponent>()) && signature.test(scene->getComponentId<Transform>())) {

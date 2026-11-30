@@ -7,6 +7,7 @@ also measures the thirty seeded stars' Lua geometry update separately from SVG r
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
@@ -193,6 +194,11 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
 
         capture = await ed.call("capture_profile", frames=30, gpu=False,
                                 save_path="captures/motion-graphics.jetrace.json", timeout=600)
+        # Play ends with the recording's 64th frame: a profile that outlasted it would measure
+        # edit-mode frames with no procedural callback in them.
+        state = await ed.call("get_job", job_id=job_id)
+        ed.check(state["status"] == "running" and state["progress"] is not None and state["progress"] < 1.0,
+                 f"the profiled frames all ran in the recording's Play: {state}")
         samples = []
         for frame in ("median", "worst"):
             profile = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], frame=frame,
@@ -200,11 +206,15 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
             rows = [row for row in profile["rows"] if row["name"] == "motion_graphics.procedural"]
             ed.check(rows and rows[0]["calls"] == 1, f"the procedural callback ran once in the {frame} frame: {profile}")
             samples.append({"frame": frame, "geometry_cpu_ms": rows[0]["total_ms"], "frame_cpu_ms": profile["cpu_ms"]})
-        for _ in range(120):
+        # Run the game to the recording's last frame, where it ends Play (exit_play): `wait`
+        # reports that end as an error, and the job finishes once its writes are flushed.
+        ran = await ed.call_raw("wait", {"frames": 64, "timeout_seconds": 60})
+        ed.check(ran.is_error and "Play ended" in ran.text, f"the recording ended Play within 64 frames: {ran.text[:500]}")
+        for _ in range(600):
             state = await ed.call("get_job", job_id=job_id)
             if state["status"] != "running":
                 break
-            await ed.call("wait", frames=2, timeout_seconds=60)
+            await asyncio.sleep(0.5)
         ed.check_eq(state["status"], "succeeded", f"the profiling recording completed: {state}")
         ed.check_eq(state["result"]["frames"], 64, "the profiling workload captured every fixed-time frame")
         output = ed.scratch.root / "motion-graphics-cost.json"

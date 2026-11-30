@@ -495,6 +495,78 @@ TEST_F(PassThrough, MoveListenerOnBodyDoesNotTakePresses){
     }
 }
 
+// #264: a passive press listener on the page only observes: the empty parts still pass the pointer on, presses on the
+// page's elements reach it, its preventDefault does nothing, and the page is not reported as taking presses
+TEST_F(PassThrough, PassiveListenerOnThePageObservesPresses){
+    UIDocument hud = add("hud", std::string(kButtonCss) + "body { min-height: 100vh; }\n#ok { left: 100px; top: 100px; }\n",
+                         "<button id=\"ok\">OK</button>", 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    int observed = 0;
+    bool prevented = true;
+    const uint64_t onDocument = hud.addEventListener("click", [&](UIEvent& event){
+        observed++;
+        event.preventDefault();
+        prevented = event.isDefaultPrevented();
+    }, false, true);
+    ASSERT_NE(onDocument, 0u);
+    const uint64_t onBody = hud.getBody().addEventListener("pointerdown", [](UIEvent&){}, true, true);
+    ASSERT_NE(onBody, 0u);
+
+    click(900, 600);
+    EXPECT_EQ(gameDowns, 1) << "the empty page passes the press on";
+    EXPECT_EQ(observed, 0);
+    Engine::systemTouchStart(1, 900, 600);
+    Engine::systemTouchEnd(1, 900, 600);
+    EXPECT_EQ(gameTouches, 1);
+
+    click(150, 120);
+    EXPECT_EQ(observed, 1) << "a press on the page's button reaches the passive listener";
+    EXPECT_FALSE(prevented) << "preventDefault does nothing in a passive listener";
+    EXPECT_EQ(gameDowns, 1);
+    EXPECT_TRUE(pressListenerNotes(hud).empty()) << "a page that takes no press is not reported";
+
+    hud.removeEventListener(onDocument);
+    hud.getBody().removeEventListener(onBody);
+}
+
+// #544: a press on one child of a button and its release over another (the finger slid within it, or the :active press
+// squash moved the child away) click their nearest common ancestor, the button (DOM), with the mouse and with a touch.
+// The release had to be over the press's own element, so a tile made of child elements often missed its first tap.
+TEST_F(InputPassThroughTest, AReleaseOnAnotherChildClicksTheButton){
+    UIDocument menu = add("menu", "html, body { margin: 0; }\n"
+                                  "#tile { position: absolute; left: 100px; top: 100px; width: 200px; height: 60px; }\n"
+                                  "#tile span { position: absolute; top: 0; width: 100px; height: 60px; }\n"
+                                  "#screen { left: 0; }\n#marquee { left: 100px; }\n",
+                          "<div id=\"tile\"><span id=\"screen\">S</span><span id=\"marquee\">M</span></div>", 0);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Counter& tile = listen(element(menu, "tile"), {"click"});
+    Counter& screen = listen(element(menu, "screen"), {"click"});
+    Counter& marquee = listen(element(menu, "marquee"), {"click"});
+
+    Engine::systemMouseMove(150, 130, 0);
+    Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 150, 130, 0);
+    Engine::systemMouseMove(250, 130, 0);
+    Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 250, 130, 0);
+    EXPECT_EQ(tile["click"], 1) << "the mouse";
+    EXPECT_EQ(screen["click"], 0) << "the click's target is the common ancestor";
+    EXPECT_EQ(marquee["click"], 0);
+
+    Engine::systemTouchStart(1, 150, 130);
+    Engine::systemTouchMove(1, 250, 130);
+    Engine::systemTouchEnd(1, 250, 130);
+    EXPECT_EQ(tile["click"], 2) << "a touch";
+    EXPECT_EQ(screen["click"], 0);
+    EXPECT_EQ(marquee["click"], 0);
+
+    // a release over the pressed child still clicks it (and its click bubbles to the tile)
+    Engine::systemTouchStart(2, 250, 130);
+    Engine::systemTouchEnd(2, 250, 130);
+    EXPECT_EQ(marquee["click"], 1);
+    EXPECT_EQ(tile["click"], 3);
+    EXPECT_EQ(gameDowns, 0);
+    EXPECT_EQ(gameTouches, 0);
+}
+
 // "click outside closes the dropdown": a mousedown listener on the upper document closes its
 // menu, and the button of the lower document under the press is not clicked
 TEST_F(InputPassThroughTest, ClickOutsideClosesTheDropdown){

@@ -2,7 +2,10 @@
 decompose turns a torus's Mesh collider into convex hulls (same pose and material, one undo step)
 so the body can be dynamic and fall in Play; a capsule's half_height 0 is accepted (a sphere) and a
 negative one refused naming the field; body attach_to_parent_body makes a child's collider part of
-its parent's body (query_physics names the child, its body the parent)."""
+its parent's body (query_physics names the child, its body the parent).
+
+#44: two Plays of the same physics scene (a pile of boxes and convex hulls) run the same, bit for
+bit: each Play makes its bodies again in new worlds, not in the worlds the last Play left."""
 
 from harness import Editor
 
@@ -102,3 +105,41 @@ async def test_attach_to_parent_body(ed: Editor):
         ed.check(car[1] < 2.95, f"the compound falls: {car}")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+
+
+POSES = """local out = {}
+for i = 0, 7 do
+  local rb = object('Piece' .. i, 'GameObject'):getRigidbody()
+  local p, q, v = rb.position, rb.rotation, rb.linearVelocity
+  out[#out + 1] = string.format('%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g', p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z)
+end
+return table.concat(out, ';')"""
+
+
+async def play_poses(ed: Editor, sid: int) -> list:
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        poses = []
+        for _ in range(3):
+            await ed.call("wait", frames=40)
+            poses.append((await ed.call("eval_lua", code=POSES))["values"][0])
+        return poses
+    finally:
+        await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+async def test_two_plays_of_a_pile_are_identical(ed: Editor):
+    sid = await scene3d(ed, "Pile")
+    for i in range(8):
+        name = f"Piece{i}"
+        position = [(i % 3) * 0.7 - 0.7 + 0.05 * i, 1 + i * 0.9, (i % 2) * 0.3]
+        await ed.call("create_entity", scene=sid, name=name, type="box", position=position, rotation={"euler": [10 * i, 20 * i, 0]})
+        shape = {"shape": "box"} if i % 2 == 0 else {
+            "shape": "convex_hull", "vertices": [[0.4 * ((k * 37) % 7 - 3) / 3, 0.4 * ((k * 11) % 5 - 2) / 2, 0.4 * ((k * 23) % 9 - 4) / 4]
+                                                 for k in range(16)]}
+        await ed.call("edit_colliders", scene=sid, entity=name, body_type="dynamic", add=[shape])
+    await ed.call("save_scene", scene=sid)
+    first = await play_poses(ed, sid)
+    second = await play_poses(ed, sid)
+    ed.check(first[0] != first[2], f"the pile moved: {first[0][:120]}")
+    ed.check_eq(second, first, "a second Play of the pile runs as the first, bit for bit")

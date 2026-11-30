@@ -171,9 +171,16 @@ namespace jasperengine{
         bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
+        // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
+        // by name, so a re-export that reorders the nodes keeps every joint on its bone; a node
+        // change the saved GameObjects cannot cover is logged as an error
+        void remapNodesByName(ModelComponent& model);
+        // The same reload gives the saved bones the file's joint slot, inverse bind and bind pose;
+        // a bone still at its saved bind pose moves to the file's
+        void refreshBoneBinds(ModelComponent& model);
         void buildGLTFSkinBindings(Entity entity, ModelComponent& model);
         Entity generateSketetalStructure(Entity entity, ModelComponent& model, int nodeIndex, int skinIndex);
-        TextureFilter convertFilter(int filter);
+        TextureFilter convertFilter(int filter, TextureFilter unset);
         TextureWrap convertWrap(int wrap);
 
         // Terrain
@@ -203,6 +210,9 @@ namespace jasperengine{
         static std::string spriteSourceTexture(const SpriteComponent& sprite, const MeshComponent& mesh);
         // the source texture's size (unchanged when the sprite draws from its own texture)
         static void spriteSourceSize(const SpriteComponent& sprite, const MeshComponent& mesh, float& width, float& height);
+        // the inline frame whose rect a legacy sprite shows, whoever set it (setFrame, a clip, a
+        // sprite animation): the first of equal rects; -1 when the rect is none of its frames
+        static int shownInlineFrame(const SpriteComponent& sprite, const MeshComponent& mesh);
         // What a Terrain needs of its height and blend maps, whatever a file said: a save and the
         // generated code hold them too (the editor applies them on load and before a save)
         static void applyTerrainMapSettings(TerrainComponent& terrain);
@@ -229,6 +239,8 @@ namespace jasperengine{
         // skinned vertices). A palette shorter than that is read past its end
         static size_t skinJointCount(MeshComponent& mesh);
         static void prepareMeshPolygonMesh(MeshComponent& mesh);
+        // a Decal Projector's Mesh: one submesh of triangles, positions, UVs, normals, colours
+        static void prepareDecalMesh(MeshComponent& mesh);
         static void prepareTilemapMesh(MeshComponent& mesh);
         // Both terrain submeshes (full and half resolution) draw with this layout
         static void prepareTerrainMesh(MeshComponent& mesh);
@@ -236,12 +248,18 @@ namespace jasperengine{
         static bool usesTextureRect(const Submesh& submesh);
         // Puts the fields a model load must keep (Submesh::overrideFields) on a loaded submesh
         static void applySubmeshOverride(const Submesh& saved, Submesh& submesh);
+        // The SubmeshOverrideFlags of the material fields that differ between the two: what a
+        // runtime material write (Mesh::setMaterial) must flag for a model load to keep it
+        static uint64_t changedMaterialFields(const Material& from, const Material& to);
         // The edited lobes over the ones a load made: all of them (one override bit), but a map
         // that is still the file's keeps the loaded texture, which knows how to make its pixels
         // (a map packed from two of the file's images, TexturePack)
         static void restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded);
         // true when a frame of another size needs the sprite rebuilt for its texture scale factor
         static bool changesSpriteInset(const SpriteComponent& sprite, const Rect& oldRect, const Rect& newRect);
+        // true when a sprite sized by its frame (#549, SpriteComponent::isAutoSized) shows a frame of
+        // another size (a normalized rect)
+        static bool changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect);
         // The handedness (tangent w) of the flat 2D meshes (sprite, sprite grid, MeshPolygon,
         // Tilemap: N = +Z, T = +X along u): the bitangent cross(N, T) * w points up the image,
         // where v shrinks, so normal maps read OpenGL style (green up), as Lit. v shrinks toward
@@ -287,6 +305,19 @@ namespace jasperengine{
         // The shape is read back from the geometry; false (nothing changed) when no primitive
         // gives that geometry. The editor calls it when the flag changes.
         bool rebuildPrimitiveLightmap(MeshComponent& mesh);
+        // Unity's Mesh.vertices / normals / uv / colors / triangles: one triangle submesh from
+        // per-vertex arrays. normals: smooth (area weighted) from the triangles when empty; uvs
+        // (0, 0) and colours white when empty; indices: 0-based, three a triangle, the vertices in
+        // order when empty (32-bit past 65536 vertices). dynamic: the GPU buffers are rewritten in
+        // place while the vertex and index counts stay (geometry rebuilt every frame). False, with
+        // `error` naming the fix, when the arrays do not fit together (the mesh is left as it was).
+        // #332 Material.load: a copy of the material of a .material asset ("assets/" optional) as a
+        // mesh of the running scenes uses it (cooked scenes carry each submesh's material with
+        // its asset path); false when no mesh of them links that asset. A linear walk of the meshes
+        static bool findLinkedMaterial(const std::string& path, Material& out);
+        bool createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
+                        const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
+                        bool dynamic, std::string& error);
         bool canMergeStaticModel(const ModelComponent& model, std::string* reason = nullptr) const;
         bool canEditModelHierarchy(const ModelComponent& model, std::string* reason = nullptr) const;
         // Whether a part or local group can move without breaking the model's animation.
@@ -295,6 +326,19 @@ namespace jasperengine{
         std::map<int, Entity> getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const;
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
+        // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
+        // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
+        // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
+        // OBJ follows its .mtl newmtl order reversed, not its usemtl order, #569): the scenes'
+        // per-submesh values depend on that order, so it stays, and this says which submesh is
+        // which. False for a mesh no model load built or a model whose file is not loaded.
+        struct SubmeshSource {
+            int node = -1;
+            int primitive = -1;
+            std::string material;
+            int fbxSlot = -1;
+        };
+        bool getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const;
         bool hasCustomMeshParenting(Entity modelEntity, const ModelComponent& model) const;
 
         // Canonical form of a model path: the same file spelled in different ways maps to one key.
@@ -462,6 +506,10 @@ namespace jasperengine{
         bool createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& mesh, SpriteSkinComponent* skin = nullptr);
         bool createOrUpdateTerrain(TerrainComponent& terrain, MeshComponent& mesh, Transform& transform);
         bool createOrUpdateMeshPolygon(MeshPolygonComponent& polygon, MeshComponent& mesh);
+        // Decal Projectors (docs/specs/decal-projector.md; MeshSystemDecal.cpp): each one's Mesh
+        // built again when it or a surface in its box changed; nothing at all without one
+        void updateDecalProjectors();
+        bool createOrUpdateDecalProjector(Entity entity, DecalProjectorComponent& projector, MeshComponent& mesh);
         bool createOrUpdateTilemap(TilemapComponent& tilemap, MeshComponent& mesh);
         bool createOrUpdateModel(Entity entity, ModelComponent& model, MeshComponent& mesh);
 

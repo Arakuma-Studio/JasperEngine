@@ -247,6 +247,60 @@ TEST(TextureCook, RawPathAndUncompressedCookAgree){
     }
 }
 
+// An explicit uncompressed format the type's levels do not fit (RGBA8 on a normal map, whose levels
+// are RG): the cook stores the type's own format and reports it, never fails every cook (#92)
+TEST(TextureCook, AnUncompressedFormatTheTypeCannotHoldCooksTheTypesOwn){
+    CookBench bench("cook-normal-rgba8");
+    const fs::path file = bench.source("normal", 64);
+    const TextureCookResult result = bench.cook(file, cookSettings(TextureImportType::Normal, TextureCookQuality::Normal, "RGBA8"), TextureFamily::Desktop);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.record.format, "RG8");
+    ASSERT_FALSE(result.record.warnings.empty());
+    EXPECT_NE(result.record.warnings[0].find("RGBA8 cannot hold"), std::string::npos) << result.record.warnings[0];
+}
+
+// A texture over the family's default Max Size is clamped, and the cook says so as it does for an
+// explicit Max Size (#91: a 3072 px timing map was cooked down to 2048 without a word)
+TEST(TextureCook, AClampByTheDefaultMaxSizeIsAWarning){
+    CookBench bench("cook-default-clamp");
+    TextureCookRequest request;
+    request.source = bench.source("photo", 64);
+    request.assetPath = "photo.png";
+    request.project.defaultMaxSize[(size_t)TextureFamily::Desktop] = 32;
+    TextureCookPlan plan;
+    std::string error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_EQ(plan.choice.warnings.size(), 1u);
+    EXPECT_NE(plan.choice.warnings[0].find("64x64 is clamped to 32x32 by Max Size 32 (the default"), std::string::npos) << plan.choice.warnings[0];
+    request.settings.maxSize = 32;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_EQ(plan.choice.warnings.size(), 1u);
+    EXPECT_EQ(plan.choice.warnings[0].find("the default"), std::string::npos) << plan.choice.warnings[0];
+}
+
+// Preferences > Uncompressed Desktop Previews (#339): the editor's own desktop cook of a colour
+// texture is RGBA8 under its own key, so a software renderer samples no BC7 / BC1, while the
+// texture's settings (what a build cooks) still give BC
+TEST(TextureCook, UncompressedPreviewsCookRgba8UnderTheirOwnKey){
+    CookBench bench("cook-uncompressed-preview");
+    TextureCookRequest request;
+    request.source = bench.source("photo", 64);
+    request.assetPath = "photo.png";
+    request.settings = cookSettings(TextureImportType::Default, TextureCookQuality::High, "BC7");
+    TextureCookPlan build, preview;
+    std::string error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, build, error)) << error;
+    EXPECT_EQ(build.choice.format, GpuTextureFormat::BC7);
+    request.uncompressedPreview = true;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, preview, error)) << error;
+    EXPECT_TRUE(preview.choice.uncompressed);
+    EXPECT_EQ(preview.choice.format, GpuTextureFormat::RGBA8);
+    EXPECT_NE(preview.key, build.key);
+    const TextureCookResult cooked = TextureCooker::cook(bench.cache, request, nullptr);
+    ASSERT_TRUE(cooked.ok) << cooked.error;
+    EXPECT_EQ(cooked.record.format, "RGBA8");
+}
+
 // S42 AC3 (R4): a 256 x 128 sprite with pixelArt: true cooks to one RGBA8 level on every family
 // (uncompressed, zstd: lossless), and each decodes to the source's bytes exactly
 TEST(TextureCook, PixelArtLossless){

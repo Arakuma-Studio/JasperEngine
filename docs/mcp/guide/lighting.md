@@ -8,7 +8,8 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   GameObject's rotation turns it. `create_entity` gives `[0, -1, 0]` (straight down, not Unity's
   forward +Z), so a rotation such as `{"euler": [-35, 35, 0]}` tilts that down vector:
   `get_entity` still reads `direction [0, -1, 0]`. Aim with one of them: a slanted key light is
-  `direction [0.4, -0.8, -0.4]` at no rotation.
+  `direction [0.4, -0.8, -0.4]` at no rotation. A light whose world direction points up (from below the floor) casts no
+  shadow on it; Lua `Light:getWorldDirection()` reads the result.
 
 - Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled on the Medium
   tier and above, Per Object on Low), per_object, tiled. Tiled draws every point and spot light per

@@ -3,10 +3,10 @@
 
 // The cooked fixtures of the GPU format test (spec S14 AC8, engine/tests/core/render/
 // TextureFormatsGpuTest.cpp): a 32 px corpus image cooked to every GpuTextureFormat, with the
-// CPU decode of each level next to it (the engine's test binary has no ASTC / ETC2 decoder: the
-// editor's are the reference). JASPER_TEST_UPDATE_FIXTURES=1 writes them; otherwise this checks
-// that the committed files are complete and that their decodes still match the editor's
-// decoders (the encoders' bytes may differ on another ISA: D11).
+// CPU decode of each level next to it (the reference of the engine's decoders:
+// TextureFallbackTest.cpp). JASPER_TEST_UPDATE_FIXTURES=1 writes them; otherwise this checks
+// that the committed files are complete and that their decodes still match (the encoders' bytes
+// may differ on another ISA: D11).
 
 #include <gtest/gtest.h>
 
@@ -17,7 +17,6 @@
 #include "texture/TextureCookCache.h"
 #include "texture/TextureCooker.h"
 #include "texture/TextureDecode.h"
-#include "texture/TextureEncoders.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -67,7 +66,6 @@ namespace {
 
     // every level's decode (TextureDecode::decodedFormat of the stored format), concatenated
     bool fixtureDecode(const std::vector<uint8_t>& ktx2, std::vector<uint8_t>& out, std::string& error){
-        registerEditorTextureCodecs();
         Ktx2Info info;
         if (!Ktx2::parseInfo(ktx2, ktx2.size(), info, error))
             return false;

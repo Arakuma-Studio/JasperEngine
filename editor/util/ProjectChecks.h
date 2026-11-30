@@ -93,7 +93,12 @@ namespace jasperengine::editor {
             bool syntaxOk = true;
             std::vector<Finding> findings;           // errors
             std::vector<ScriptProperty> properties;  // when it loaded
+            std::vector<Finding> warnings;           // luaScriptWarnings once it parses; when it loaded: a property hiding a method
         };
+        // What a parsing script does that runs but is not what it says (warnings): a
+        // Quaternion(x, y, z, RotationOrder.*) call, which LuaBridge takes as Quaternion(w, x, y, z)
+        // (the order is a number), not Euler angles in that order: Quaternion.euler is (#383)
+        static std::vector<Finding> luaScriptWarnings(const std::string& code, const std::string& path);
         // A Lua script: its syntax, then, when it parses and L is set, its properties read as
         // the editor reads them (ProjectUtils::runLuaScriptProperties: this RUNS the script's top
         // level in L, an isolated state like newIsolatedLuaState's). A script whose top level

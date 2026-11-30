@@ -81,7 +81,7 @@ Device.onThermalStateChanged = function(state)
 end
 ```
 
-`Device.tier`, `Device.gpuName`, `Device.tierReason`, `Device.tierApplied`, `Device.thermalState`,
+`Device.tier`, `Device.gpuName`, `Device.tierReason`, `Device.tierApplied`, `Device.tierForced`, `Device.thermalState`,
 `Device.setTier`, `Device.resetTier`, `Device.onThermalStateChanged`, `Device.onLowMemory`.
 
 ## Players and builds

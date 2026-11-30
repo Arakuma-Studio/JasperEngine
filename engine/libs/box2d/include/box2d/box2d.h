@@ -193,6 +193,15 @@ B2_API void b2World_SetMaximumRotation( b2WorldId worldId, float maximumRotation
 /// Get the maximum rotation of a body per time step, in radians.
 B2_API float b2World_GetMaximumRotation( b2WorldId worldId );
 
+// JASPER PATCH: contact offset
+/// Set the gap kept between touching shapes, usually in meters (clamped to 0 .. 2 * B2_SPECULATIVE_DISTANCE).
+/// @see b2WorldDef::contactOffset
+B2_API void b2World_SetContactOffset( b2WorldId worldId, float contactOffset );
+
+// JASPER PATCH: contact offset
+/// Get the gap kept between touching shapes.
+B2_API float b2World_GetContactOffset( b2WorldId worldId );
+
 /// Enable/disable constraint warm starting. Advanced feature for testing. Disabling
 /// sleeping greatly reduces stability and provides no performance gain.
 B2_API void b2World_EnableWarmStarting( b2WorldId worldId, bool flag );

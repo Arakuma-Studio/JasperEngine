@@ -133,6 +133,26 @@ async def test_prebuilt_linux_build(ed: Editor):
     await ed.check_error("build_project", mode="player", platform="linux", output_dir=str(out), method="fast", contains="method")
 
 
+async def test_default_output_folder_without_an_export_folder():
+    """No export folder chosen (no Preferences default, none in Build Settings): build_project with no output_dir builds
+    into its own default, the project's .jasperengine/builds/desktop, and the refusal of another folder names it. Red
+    before: the default was refused as under a hidden folder, so no build_project could build at all"""
+    async with Editor(create=True, name="No Export Folder", label="no-export-folder", settings={"export": {}}) as ed:
+        await ed.call("create_entity", name="Box", type="box")
+        await ed.call("save_project", untitled_scene_dir="scenes")
+        info = await ed.call("get_build_info")
+        archive = runtime_archive(ed.scratch.root / f"jasperengine-player-{RUNTIME}.zip", info["editor_version"])
+        r = await ed.call("install_player_runtime", archive=str(archive), timeout_seconds=120)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+
+        await ed.check_error("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "elsewhere"),
+                             contains=".jasperengine/builds/desktop, the default output folder")
+        r = await ed.call("build_project", mode="player", platform="linux", timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        ed.check(r["result"]["output_dir"].endswith(".jasperengine/builds/desktop"), f"{r['result']['output_dir']}")
+        ed.check(Path(r["result"]["executable"]).is_file(), f"{r['result']}")
+
+
 async def test_ios_simulator_parameter(ed: Editor):
     """S47: an agent can ask for the simulator .app. Here (no iOS runtime, no Mac) the build says what is missing."""
     ed.check_eq(ed.tool("build_project").input_schema["properties"]["ios_simulator"]["type"], "boolean")

@@ -691,6 +691,7 @@ LightState Scene::getLightState() const{
 void Scene::setGlobalIllumination(float intensity, Vector3 color){
     settings.globalIllumIntensity = intensity;
     settings.globalIllumColor = Color::sRGBToLinear(color);
+    settings.globalIllumColorSRGB = color;
 }
 
 void Scene::setGlobalIllumination(float intensity){
@@ -699,6 +700,7 @@ void Scene::setGlobalIllumination(float intensity){
 
 void Scene::setGlobalIllumination(Vector3 color){
     settings.globalIllumColor = Color::sRGBToLinear(color);
+    settings.globalIllumColorSRGB = color;
 }
 
 float Scene::getGlobalIlluminationIntensity() const{
@@ -706,7 +708,8 @@ float Scene::getGlobalIlluminationIntensity() const{
 }
 
 Vector3 Scene::getGlobalIlluminationColor() const{
-    return Color::linearTosRGB(settings.globalIllumColor);
+    // not linearTosRGB(globalIllumColor): the float round trip drifts in the last digits
+    return settings.globalIllumColorSRGB;
 }
 
 Vector3 Scene::getGlobalIlluminationColorLinear() const{
@@ -983,6 +986,16 @@ void Scene::setPhysics2DContactPushSpeed(float value){
 
 float Scene::getPhysics2DContactPushSpeed() const{
     return getPhysics2DWorldSettings().contactPushSpeed;
+}
+
+void Scene::setPhysics2DContactOffset(float value){
+    ScenePhysics2DSettings settings = getPhysics2DWorldSettings();
+    settings.contactOffset = value;
+    setPhysics2DWorldSettings(settings);
+}
+
+float Scene::getPhysics2DContactOffset() const{
+    return getPhysics2DWorldSettings().contactOffset;
 }
 
 void Scene::setPhysics2DJointHertz(float value){

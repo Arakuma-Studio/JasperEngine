@@ -54,13 +54,18 @@ GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites 
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
+UNIT_PROCESSES=6 tools/build.sh unit-tests                  # each binary in 6 processes, one after another
 UNIT_BUILD_PART=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # compile part 1 of 2 of the objects, then stop
 ```
 
 `UNIT_SHARD=K/N` runs whole suites, balanced by test count, out of what the filter selects (the filter
 minus the other shards' suites; single tests when there are fewer suites than shards, all of them in
 every shard when there are fewer tests), so no shard runs nothing; an unfiltered shard must reach its
-share of the counts above. `UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
+share of the counts above. `UNIT_PROCESSES=N` runs each binary's tests as N such shards, one process
+after another, each with its own `<result>-<k>.xml` (the nightly's TSan lane: its runtime keeps
+everything a process ever allocated and every stack it recorded, so one process over the whole editor
+suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan).
+`UNIT_BUILD_PART=K/N` compiles every Nth object of the binary's compile
 steps (`ninja -t commands`, sorted), the same part in every tree of one configure, through
 `unit-part.ninja`: `build.ninja` without the libraries and executables CMake makes compiles and code
 generators wait for (order-only), so a part links nothing. CI's editor parts share them through ccache
@@ -82,7 +87,8 @@ the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
 `JASPER_TEST_RECORDER_FAIL=<list>` forces Recorder failures (`editor/recorder/RecorderSettings.h`): `audio@N`,
 `audio-header`, `video@N`, `encoder-kill@N`, `mux`, `png@N`, `publish` (they read as a full disk),
-`hold-limit=<ms>` (the wait for a frame's loads) and `free=<MB>` (the free space seen); read once per
+`hold-limit=<ms>` (the wait for a frame's loads), `stall-limit=<ms>` (the wait for a game frame) and `free=<MB>`
+(the free space seen); read once per
 recording, nothing when unset (`tools/mcp/tests/test_recorder_integrity.py`).
 `JASPER_MESH_LOAD_HOLD_FILE=<path>` holds the first load (the binding) of the meshes of a scene that
 loaded a model in the background while that file exists, so what else loads the same model meanwhile
@@ -93,6 +99,10 @@ loaded a model in the background while that file exists, so what else loads the 
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
 there (`CrashLeftovers.*` in `editor/tests/hub/HubTest.cpp`, `tools/mcp/tests/test_crash_leftovers.py`).
+`JASPER_UI_LAYOUT_AUDIT=<file>` has the editor write, each time they change, the layout findings of its last frame
+(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box and labels wider than their
+widget, read from the frame's glyphs and ImGui's label hooks; a UI sweep opens each surface at several UI scales and
+window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAuditTest.cpp`).
 
 ### HTML UI, MCP, smoke, web
 
@@ -259,6 +269,15 @@ The cache cannot hide a bug:
   flags and directory; the build's hits and misses go in its `key.json` and in the run's output.
 - A failed build fails every test that needs it, with its log, for the rest of the run. The next
   run tries again.
+- **The nightly's shards build none of a release's runtimes.** When the nightly's `decide` job names a
+  release of the same commit (this run's, or the published one when main did not move), the shards'
+  editor is stamped with its version (`JASPERENGINE_VERSION`). `tools/ci/mcp_shard.sh` with
+  `MCP_RELEASE_PLAYERS` then fetches that release's `linux-x64-glcore-release` archive in the background
+  (`tools/ci/nightly-mcp-players.sh`, which waits for build-release.yml's players-linux artifact). With
+  `JASPER_MCP_RELEASE_PLAYERS=<dir>`, `build_cache.py` waits for it, installs it with the editor's
+  `players install`, and uses it in place of a build, but only when its `engineVersion` is the
+  editor's. Such a runtime is linked with LTO, as shipped. A runtime the release lacks (a development
+  flavour) or one that did not come is built as above.
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -417,7 +436,7 @@ tools/android-emulator-test.sh build/android-render-gate/app-debug.apk \
     --scene lit3d --scene ui2d --scene htmlui --scene htmlui-u27 --scene titleart --golden tools/test-projects/render-gate/golden
 ```
 
-`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a quarter of the build).
+`ANDROID_ABIS=x86_64` builds only the emulator's ABI (a third of the build).
 
 #### The emulator's GPU
 
@@ -959,7 +978,7 @@ tools/build.sh exec linux tools/check-physics-off.sh dialogue-off
 
 ```sh
 SANITIZE=address,undefined tools/build.sh unit-tests   # build/linux/core-tests-address-undefined, Debug
-SANITIZE=thread UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
 SANITIZE=address,undefined tools/build.sh linux        # an instrumented editor: build/linux/editor-address-undefined(-install)
 SANITIZE=address,undefined tools/build.sh mcp-tests tools/mcp/tests/test_protocol.py   # MCP tests on that install
 SANITIZE=address,undefined HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
@@ -997,13 +1016,18 @@ GCC 11's TSan (the Linux image) does not intercept `pthread_cond_clockwait` or
 (`std::condition_variable::wait_for`, `wait_until` on `steady_clock`, `std::timed_mutex::try_lock_for`):
 it misses the unlock inside the wait, reports double locks there, and, since a `std::mutex` never
 tells TSan it is gone, breaks the next mutex at its address (reports of races under a mutex both sides
-hold). So a GCC TSan build on Linux links `engine/cmake/TsanClockWaits.c` into every executable and
-shared library (`JasperSanitizers.cmake` compiles it at configure time and adds it to the link
-options): its definitions of both come before libc's and call the intercepted
-`pthread_cond_timedwait` and `pthread_mutex_timedlock` with the deadline on the realtime clock.
-`TsanClockWaits.*` fails under TSan without it. Engine and editor code waits as it would anywhere;
-`jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the `try_lock` loops of `Logger.cpp`
-(`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`) predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
+hold). Nor does it intercept `__longjmp_chk`, which `longjmp`, `_longjmp` and `siglongjmp` compile to
+under `_FORTIFY_SOURCE` (Ubuntu's GCC defines it from `-O1`): it never unwinds its shadow stack on a
+jump, so every Lua error and coroutine yield grew the stacks it records (`CoroutineTest`'s 10,000
+suspended coroutines held 15 GB) until the shadow stack ran past its end (a SEGV inside TSan), and a
+handler left by `siglongjmp` (`CrashGuard`) stayed "inside a signal". So a GCC TSan build on Linux links
+`engine/cmake/TsanInterceptors.c` into every executable and shared library (`JasperSanitizers.cmake`
+compiles it at configure time and adds it to the link options): its definitions come before libc's and
+call the intercepted `pthread_cond_timedwait`, `pthread_mutex_timedlock` (the deadline on the realtime
+clock) and `longjmp`. `TsanInterceptors.*` fails under TSan without it. Engine and editor code waits
+and jumps as it would anywhere; `jobs::detail::timedWait` (`jobs/detail/TimedWait.h`) and the
+`try_lock` loops of `Logger.cpp` (`lockUntil`) and `io/watch/backends/Backends.h` (`lockWithin`)
+predate the shim. `Crash*` and `HangWatchdog.*` run under TSan with the rest. The GPU suites run
 with `halt_on_error=1` too: `tsan.supp` has Mesa's `swrast_dri.so`, whose reports are about its own mutexes. A budget
 in wall clock is printed under a sanitizer, never enforced there: `perfSlack()`, or the build's
 `JASPERENGINE_SANITIZE_*` where a test's own limit is unconditional.
@@ -1494,6 +1518,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   7.3 GB cap a 20 GB volume allows. The MCP shards, on GitHub's runners, restore nothing: their player
   runtimes, the games of the slow builds and the web project are no CI lane's build (the linux entry
   they restored hit 0 of 2,099 compiles, nightly 46192772195).
+- **ccache in the release build** (`build-release.yml`): the Android players are one job per release
+  variant (`players-android`, `tools/ci/plan_lanes.py` `ANDROID_RELEASE_VARIANTS`; the full variant's also
+  builds the stable channel's development flavour), each with a volume of its own, tag
+  `jasperengine-release-players-android-<variant>` (`RELEASE_OWN_CACHE`), which a release of `main` (the
+  nightly's, a stable one) commits as the nightly's own; off Namespace they build cold and save nothing.
+  The release keeps full debug information, so its objects are no CI lane's. Its cap, 5G for every
+  variant (its `max-size`), comes from lite2d's three ABIs: 2,859 compiles, 1.42 GB at zstd level 1 (1.16
+  at level 9), and 99.9 % hits (2,856) on a second build of the same tree, 305 s against 819 s cold; the
+  full variant, about twice lite2d's compiles by its build time, half again within the cap, and twice the
+  cap and the images within the 20 GB volume as above.
 - **Full run**: the nightly runs the whole suite on `main`; never dispatch `full=true` by hand.
 
 ### Plan inputs
@@ -1691,6 +1725,9 @@ PR or in the queue, about 100 in the nightly).
   does not have (a PR that changes `docker/`, until its merge runs `images.yml`) is built in the job
   from the registry's layer cache and logs `is not in the registry; building it`, then
   `image: built <ref> in <n> s`; a missing tag is asked for once, any other pull failure twice.
+  On a Namespace runner the build runs on Namespace's remote builder (the runner's current buildx
+  builder), which the run's jobs share; elsewhere on a `docker-container` builder of the job's own
+  (the `docker` driver cannot read a registry cache).
   `images.yml` pushes zstd layers, which unpack about 4 times as fast as gzip (Docker 23 or later
   pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally); tags pushed before that stay gzip until
   the weekly rebuild.
@@ -1845,9 +1882,10 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
 - **The nightly and the release build**: their long jobs are routed the same way, by
   `tools/ci/plan_lanes.py runners` (`WORKFLOW_JOBS`, through `.github/actions/runners` in `nightly.yml`'s
   `runners` job and `build-release.yml`'s `check-inputs`), on a schedule too. Their keys are their own (one
-  per slow suite and Windows leg of the nightly), so no overflow runner takes one. The release build's have
-  no cache volume: they restore the Actions cache and commit nothing. The nightly's builds read a CI lane's
-  volume without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
+  per slow suite and Windows leg of the nightly, and per Android release variant), so no overflow runner
+  takes one. The release build's have no cache volume (they restore the Actions cache and commit nothing)
+  but the Android players' ("ccache in the release build"). The nightly's builds read a CI lane's volume
+  without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
   Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
 - **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
@@ -1866,6 +1904,26 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
   `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
   committed.
+- **Setup on Namespace** (measured by NS probe runs 46476128091, 46478579543 and 46480815159 on a
+  probe branch, 2026-11-30):
+  - Image builds: the image action builds an unpublished tag on Namespace's remote builder, not on a
+    builder of its own, which would bypass it (Namespace's docs: no `docker/setup-buildx-action` on
+    their runners). With every layer changed, the linux image took 211 s there and 18 s in the next job
+    of the run, against 270 s in each job on a `docker-container` builder. `images.yml` stays on
+    GitHub's runners, so it keeps `docker/setup-buildx-action` and the registry's layer cache, which the
+    remote builder reads too.
+  - Homebrew: the macOS jobs install their tools in one `brew install`, with
+    `HOMEBREW_NO_INSTALL_CLEANUP`: 10 s against 19 s. `namespacelabs/nscloud-cache-action`'s `brew`
+    mode is not used: it hides the image's Homebrew cache, so brew fetched a newer formula index and
+    then failed to pour `ca-certificates` (`undefined method '[]' for nil`).
+  - Not used: the git mirror (`nscloud-git-mirror-<N>gb` with `namespacelabs/nscloud-checkout-action`).
+    The mirror needs a cache volume (`changes` and `lint` have none), a checkout with it must
+    `dissociate` or git in the build images cannot read the objects, and none of 8 jobs on 3 OSes found
+    a mirror an earlier job had committed. A cold mirror cost 22-28 s on Linux (`actions/checkout`: 14 s),
+    46-50 s on Windows (17) and 19 s on macOS (12); a warm one saved 5 s on a depth-1 checkout and 15 s
+    on `changes`' full history.
+  - Not needed: action downloads take 0.1-0.2 s each on Namespace, with or without a cache volume
+    (about 1 s on GitHub's runners), and the jobs' `uv` installs take 1-2 s. No job runs apt on the runner.
 - **When Namespace is down**: `tools/ci/runner_dispatch.py` calls an OS down when one of its Namespace
   jobs has waited 10 min (`NAMESPACE_DOWN_WAIT`) while none of that OS runs there: an outage, the app
   uninstalled, or a plan not enabled. A full concurrency limit is not down, since jobs are running. The

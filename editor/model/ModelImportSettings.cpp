@@ -106,8 +106,8 @@ namespace {
     const char* const settingKeys[] = {
         "optimizeMesh", "meshCompression", "weldVertices", "indexFormat", "readWrite", "normals", "smoothingAngle",
         "normalsWeighting", "smoothnessSource", "tangents", "generateLods", "lodCount", "lodReduction", "shipSource",
-        "restPose", "restPoseTake"};
-    const char* const modelOnlyKeys[] = {"smoothnessSource", "restPose", "restPoseTake"};
+        "restPose", "restPoseTake", "scaleFactor"};
+    const char* const modelOnlyKeys[] = {"smoothnessSource", "restPose", "restPoseTake", "scaleFactor"};
 
     bool isSettingKey(const std::string& key){
         return std::find_if(std::begin(settingKeys), std::end(settingKeys), [&](const char* k){ return key == k; }) != std::end(settingKeys);
@@ -185,6 +185,10 @@ namespace {
         r.boolean("shipSource", v.shipSource);
         r.enumeration("restPose", restPoseNames, v.restPose);
         r.text("restPoseTake", v.restPoseTake);
+        if (r.number("scaleFactor", v.scaleFactor, 0.0f, 10000.0f) && v.scaleFactor && *v.scaleFactor <= 0.0f){
+            v.scaleFactor.reset();
+            r.fail("scaleFactor", "must be above 0 (1 keeps the file's size)");
+        }
     }
 
     void writeValues(YAML::Node& node, const ModelSettingValues& v){
@@ -204,6 +208,7 @@ namespace {
         if (v.shipSource) node["shipSource"] = *v.shipSource;
         if (v.restPose) node["restPose"] = entryOf(restPoseNames, *v.restPose).name;
         if (v.restPoseTake) node["restPoseTake"] = *v.restPoseTake;
+        if (v.scaleFactor) node["scaleFactor"] = *v.scaleFactor;
     }
 
     // the first value that is set: the platform override, the model's, the project default
@@ -226,7 +231,7 @@ namespace {
 bool ModelSettingValues::empty() const{
     return !optimizeMesh && !meshCompression && !weldVertices && !indexFormat && !readWrite && !normals && !smoothingAngle &&
            !normalsWeighting && !smoothnessSource && !tangents && !generateLods && !lodCount && !lodReduction && !shipSource &&
-           !restPose && !restPoseTake && !generateLightmapUVs;
+           !restPose && !restPoseTake && !generateLightmapUVs && !scaleFactor;
 }
 
 const char* editor::modelFamilyName(ModelFamily family){ return entryOf(familyNames, family).name; }
@@ -332,7 +337,7 @@ bool ModelImportSettings::parse(const YAML::Node& node, ModelImportSettings& out
                 p.override = overrides.value_or(false);
                 for (const char* key : modelOnlyKeys)
                     if (block[key])
-                        pr.fail(key, "is a setting of the model, not of a platform (the FBX conversion reads it)");
+                        pr.fail(key, "is a setting of the model, not of a platform");
                 if (block[lightmapUvsKey])
                     pr.fail(lightmapUvsKey, "is one value for every platform (the baked lighting reads one lightmap UV set)");
                 readValues(pr, p.values);
@@ -423,6 +428,7 @@ ResolvedModelSettings ModelImportSettings::resolve(ModelFamily family, const Mod
     r.lodReduction = pick(p.values.lodReduction, o, v.lodReduction, d.lodReduction, r.lodReduction);
     r.shipSource = pick(p.values.shipSource, o, v.shipSource, d.shipSource, r.shipSource);
     r.generateLightmapUVs = v.generateLightmapUVs.value_or(project.generateLightmapUVs);
+    r.scaleFactor = v.scaleFactor.value_or(1.0f);
     return r;
 }
 
@@ -454,6 +460,9 @@ std::string ResolvedModelSettings::canonical() const{
     // written only when on: the keys of models without it stay what they were
     if (generateLightmapUVs)
         out << ",\"generateLightmapUvs\":1";
+    // written only when it scales: every older key stays (millionths: a small factor keeps its digits)
+    if (scaleFactor != 1.0f)
+        out << ",\"scaleFactor\":" << std::llround((double)scaleFactor * 1000000.0);
     out << "}";
     return out.str();
 }

@@ -4,9 +4,12 @@
 #include "SettingsSearch.h"
 
 #include "search/SearchScorer.h"
+#include "external/IconsFontAwesome6.h"
+#include "util/TextFit.h"
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cassert>
 
 using namespace jasperengine::editor;
@@ -143,8 +146,18 @@ void settingsui::rowLabel(const char* label) {
             ImVec2(pos.x - 4.0f, pos.y - 2.0f), ImVec2(pos.x + ImGui::GetContentRegionAvail().x, pos.y + ImGui::GetFrameHeight()),
             ImGui::GetColorU32(ImVec4(0.30f, 0.55f, 0.95f, 0.45f * alpha)), 3.0f);
     }
-    highlightedText(label);
-    if (!s.profileKeys.empty() && s.profileKeys.count(s.currentKey)) {
+    // the label column is as wide as the page allows: a longer label ends with an ellipsis, the
+    // whole of it in a tooltip, instead of running under the value beside it. Room is kept for
+    // the row's reset arrow and Build Profile mark.
+    const bool profiled = !s.profileKeys.empty() && s.profileKeys.count(s.currentKey);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float room = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x - 6.0f - style.ItemSpacing.x;
+    if (profiled) room -= ImGui::CalcTextSize("(P)").x + style.ItemSpacing.x;
+    bool cut = false;
+    const std::string shown = textfit::line(label, std::max(room, ImGui::GetFontSize()), &cut);
+    highlightedText(shown.c_str());
+    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", label);
+    if (profiled) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "%s", "(P)");
         ImGui::SetItemTooltip("Overridden by Build Profile '%s' in builds", s.profile.c_str());

@@ -240,13 +240,13 @@ void UIDocument::setTitle(const std::string& title){
         document->SetTitle(title);
 }
 
-uint64_t UIDocument::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture){
+uint64_t UIDocument::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture, bool passive){
     Rml::ElementDocument* document = loadedDocument(scene, entity);
     if (!document){
         Log::error("[HTML UI] UIDocument::addEventListener('%s'): the document is not loaded", type.c_str());
         return 0;
     }
-    return UIElementAccess::wrap(document).addEventListener(type, std::move(fn), capture);
+    return UIElementAccess::wrap(document).addEventListener(type, std::move(fn), capture, passive);
 }
 
 void UIDocument::removeEventListener(uint64_t listenerId){
@@ -333,6 +333,25 @@ void UIDocument::setColorScheme(const std::string& scheme){
 
 void UIDocument::setReducedMotion(bool reduced){
     scene->getSystem<UIDocumentSystem>()->setReducedMotion(entity, reduced);
+}
+
+// ---- #258 ----
+
+bool UIDocument::setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera){
+    std::string error;
+    if (!scene->getSystem<UIDocumentSystem>()->setWorldAnchor(entity, element, targetScene, target, offset, camera, error)){
+        Log::error("UIDocument.setWorldAnchor: %s", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool UIDocument::clearWorldAnchor(const UIElement& element){
+    return scene->getSystem<UIDocumentSystem>()->clearWorldAnchor(element);
+}
+
+size_t UIDocument::getWorldAnchorCount() const{
+    return scene->getSystem<UIDocumentSystem>()->getWorldAnchorCount(entity);
 }
 
 // ---- S93 R29 ----

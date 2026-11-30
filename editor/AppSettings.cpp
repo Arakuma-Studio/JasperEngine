@@ -15,6 +15,7 @@
 #include "util/SafeWrite.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/VideoImporter.h"
+#include "texture/TextureCookQueue.h"
 #include <fstream>
 #include <algorithm>
 #include <chrono>
@@ -136,6 +137,7 @@ YAML::Node AppSettings::settingsData;
 YAML::Node AppSettings::loadedSettings;
 bool AppSettings::autosaveEnabled = true;
 bool AppSettings::networkOffline = false;
+bool AppSettings::uncompressedTexturePreviews = false;
 int AppSettings::autosaveIntervalSeconds = AppSettings::defaultAutosaveInterval;
 std::vector<hub::RecentProject> AppSettings::recentProjects;
 std::filesystem::path AppSettings::lastProjectPath;
@@ -448,6 +450,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
         if (settingsData["network"] && settingsData["network"]["offline"]) {
             networkOffline = settingsData["network"]["offline"].as<bool>();
         }
+        if (settingsData["textures"] && settingsData["textures"]["uncompressed_previews"] && settingsData["textures"]["uncompressed_previews"].IsScalar()) {
+            setUncompressedTexturePreviews(settingsData["textures"]["uncompressed_previews"].as<bool>(false));
+        }
 
         // Load editor viewport settings
         if (settingsData["editor"]) {
@@ -551,6 +556,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (sceneNode["rulers"]) sceneViewSettings.rulers = sceneNode["rulers"].as<bool>();
                 if (sceneNode["preview_particles"]) sceneViewSettings.previewParticles = sceneNode["preview_particles"].as<bool>();
                 if (sceneNode["alt_alternates"]) sceneViewSettings.altAlternates = sceneNode["alt_alternates"].as<bool>();
+                if (sceneNode["two_finger_drag"]) sceneViewSettings.twoFingerZoom = sceneNode["two_finger_drag"].as<std::string>() == "zoom";
             }
             if (editorNode["profiler"]) {
                 auto profilerNode = editorNode["profiler"];
@@ -805,6 +811,12 @@ bool AppSettings::saveSettings() {
         YAML::Node networkNode;
         networkNode["offline"] = networkOffline;
         settingsData["network"] = networkNode;
+        if (uncompressedTexturePreviews) {
+            settingsData["textures"]["uncompressed_previews"] = true;
+        } else if (settingsData["textures"] && settingsData["textures"].IsMap()) {
+            settingsData["textures"].remove("uncompressed_previews");
+            if (settingsData["textures"].size() == 0) settingsData.remove("textures");
+        }
 
         // Editor viewport settings
         YAML::Node editorNode;
@@ -888,6 +900,7 @@ bool AppSettings::saveSettings() {
         sceneViewNode["rulers"] = sceneViewSettings.rulers;
         sceneViewNode["preview_particles"] = sceneViewSettings.previewParticles;
         sceneViewNode["alt_alternates"] = sceneViewSettings.altAlternates;
+        sceneViewNode["two_finger_drag"] = sceneViewSettings.twoFingerZoom ? "zoom" : "pan";
         editorNode["scene_view"] = sceneViewNode;
         YAML::Node profilerNode;
         profilerNode["budget_fps"] = profilerSettings.budgetFps;
@@ -1873,6 +1886,15 @@ bool AppSettings::isNetworkOffline() {
 
 void AppSettings::setNetworkOffline(bool offline) {
     networkOffline = offline;
+}
+
+bool AppSettings::getUncompressedTexturePreviews() {
+    return uncompressedTexturePreviews;
+}
+
+void AppSettings::setUncompressedTexturePreviews(bool uncompressed) {
+    uncompressedTexturePreviews = uncompressed;
+    TextureCookQueue::get().setUncompressedDesktopPreviews(uncompressed);
 }
 
 } // namespace jasperengine::editor

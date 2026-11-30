@@ -5,9 +5,10 @@
 #define SUBSYSTEM_TILEMAP_COLLIDERS_H
 
 // The per-chunk colliders of a Tilemap Collider 2D (docs/specs/S50-grid-tilemap.md R38-R43, D8).
-// The TilemapSystem marks chunks dirty as cells change and calls update() once per fixed step,
-// before physics: the dirty chunks and the neighbours that see their cells rebuild on jobs, and
-// the chunks whose colliders changed are written to the Rigidbody2D's generated list (R42).
+// The TilemapSystem calls update() once per fixed step, before physics: update() finds the chunks
+// whose cells changed by their revisions (so an edit made between frames or earlier in the step is
+// in the step's world), the dirty chunks and the neighbours that see their cells rebuild on jobs,
+// and the chunks whose colliders changed are written to the Rigidbody2D's generated list (R42).
 // Without JASPERENGINE_PHYSICS_2D every function here does nothing.
 
 #include "Export.h"
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace jasperengine{
@@ -29,6 +31,13 @@ namespace jasperengine{
     struct TileColliderState{
         std::unordered_set<ChunkCoord, ChunkCoordHash> dirty;
         bool allDirty = true;
+        // the cells the colliders follow: the store and its revision, and each chunk's revision
+        // (TileCells' clock), compared with the layer's at every update
+        const void* seenStore = nullptr;
+        uint64_t seenRevision = 0;
+        std::unordered_map<ChunkCoord, uint64_t, ChunkCoordHash> seenChunks;
+        // a collider without a Rigidbody2D warned once
+        bool warnedNoBody = false;
         // what each chunk last gave: an unchanged result leaves its colliders alone (R41)
         std::map<ChunkCoord, TileColliderChunk> built;
         // chunks built and chunks whose colliders were replaced, for the tests and diagnostics
@@ -42,7 +51,7 @@ namespace jasperengine{
         // every chunk rebuilds; only the ones whose shapes differ are replaced (a changed field of
         // the collider itself replaces them all: needUpdate)
         JASPERENGINE_API void markAll(TilemapCollider2DComponent& collider);
-        // rebuilds what is dirty and writes the results to the entity's Rigidbody2D; `tileset`
+        // rebuilds what is dirty (marked, or cells changed since the last update) and writes the results to the entity's Rigidbody2D; `tileset`
         // may be null while it loads (nothing is generated from a null one)
         JASPERENGINE_API void update(Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                                      TilemapCollider2DComponent& collider, const TileGridSpec& grid,

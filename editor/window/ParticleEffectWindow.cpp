@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "ParticleEffectWindow.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
+#include "widget/CanvasNavigation.h"
 #include "ParticleModuleRows.h"
 #include "Project.h"
 #include "Theme.h"
@@ -705,7 +707,7 @@ void ParticleEffectWindow::show() {
     }
     focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (effectPath.empty() && subtreeRoot == NULL_ENTITY) {
-        ImGui::TextDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
+        textfit::wrappedDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
         ImGui::TextDisabled("and choose Open in Particle Effect.");
         ImGui::End();
         return;
@@ -851,13 +853,24 @@ void ParticleEffectWindow::drawStage(float width, float height) {
         stage.orbit(-delta.x * 0.4f, delta.y * 0.4f);
         stageChanged();
     }
+    // a trackpad: a pinch zooms, a two-finger drag turns the stage as a drag does (it has no pan), a
+    // two-finger double tap frames again
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), ImGui::IsItemHovered());
+    if (nav.panX != 0.0f || nav.panY != 0.0f) {
+        stage.orbit(-nav.panX * 0.4f, nav.panY * 0.4f);
+        stageChanged();
+    }
+    if (nav.zoom != 0.0f) {
+        stage.zoom(std::pow(0.9f, nav.zoom));
+        stageChanged();
+    }
     if (ImGui::IsItemHovered()) {
-        const float wheel = ImGui::GetIO().MouseWheel;
+        const float wheel = nav.wheelY;
         if (wheel != 0.0f) {
             stage.zoom(wheel > 0.0f ? 0.9f : 1.1f);
             stageChanged();
         }
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || nav.frame) {
             stage.resetView();
             stageChanged();
         }
@@ -1055,9 +1068,9 @@ void ParticleEffectWindow::drawExposed() {
     const std::vector<ExposedRow> exposed = exposedRows();
     const std::vector<std::string> triggers = triggerNames();
     if (!ImGui::CollapsingHeader("Exposed Parameters", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::TextDisabled("Drive the preview only; the effect keeps its values.");
+    textfit::wrappedDisabled("Drive the preview only; the effect keeps its values.");
     if (exposed.empty() && triggers.empty()) {
-        ImGui::TextDisabled("The effect exposes no parameter and answers no trigger.");
+        textfit::wrappedDisabled("The effect exposes no parameter and answers no trigger.");
         return;
     }
     for (const ExposedRow& row : exposed) {

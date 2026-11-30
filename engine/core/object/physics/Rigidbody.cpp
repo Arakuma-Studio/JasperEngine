@@ -417,7 +417,11 @@ void Rigidbody::activate(){
 
     checkBody(body);
 
-    getBodyInterface().ActivateBody(body.body);
+    // a body out of the world (disabled, inactive GameObject) stays asleep: Jolt would step it
+    // outside its broad phase
+    if (getBodyInterface().IsAdded(body.body)){
+        getBodyInterface().ActivateBody(body.body);
+    }
 }
 
 void Rigidbody::deactivate(){
@@ -790,7 +794,7 @@ void Rigidbody::setCollisionGroupID(uint32_t group){
     if (!body.body.IsInvalid()){
         std::shared_ptr<PhysicsSystem> physics = scene->getSystem<PhysicsSystem>();
         getJoltBodyWrite().SetCollisionGroup(JPH::CollisionGroup(&physics->getPairFilter3D(), group, (JPH::CollisionGroup::SubGroupID)entity));
-        if (!physics->isSteppingWorld3D()){
+        if (!physics->isSteppingWorld3D() && getBodyInterface().IsAdded(body.body)){
             getBodyInterface().ActivateBody(body.body);
         }
     }

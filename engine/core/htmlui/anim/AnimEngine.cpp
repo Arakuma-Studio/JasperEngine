@@ -72,29 +72,33 @@ size_t AnimEngine::getLiveTimerCount(){
 }
 
 void AnimEngine::tick(double uiTimeSeconds){
-    // the game clock of the Game Time documents (S93 R35): stopped outside Play and in its Pause
-    tick(uiTimeSeconds, HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME));
+    // the game clock of the Game Time documents (S93 R35): stopped outside Play and in its Pause;
+    // the Unscaled Time (Pausable) documents' clock (#254): stopped while the game is paused too
+    tick(uiTimeSeconds, HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME), HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
 }
 
-void AnimEngine::tick(double uiTimeSeconds, double gameTimeSeconds){
-    tickMilliseconds(uiTimeSeconds * AnimConst::K, gameTimeSeconds * AnimConst::K);
+void AnimEngine::tick(double uiTimeSeconds, double gameTimeSeconds, double pausableTimeSeconds){
+    tickMilliseconds(uiTimeSeconds * AnimConst::K, gameTimeSeconds * AnimConst::K, pausableTimeSeconds * AnimConst::K);
 }
 
-void AnimEngine::tickMilliseconds(double uiTimeMs, double gameTimeMs){
+void AnimEngine::tickMilliseconds(double uiTimeMs, double gameTimeMs, double pausableTimeMs){
     if (updating || tickPauseDepth != 0)
         return;
-    if (ticked && uiTimeMs == uiNow && gameTimeMs == lastGameSource)
+    if (ticked && uiTimeMs == uiNow && gameTimeMs == lastGameSource && pausableTimeMs == lastPausableSource)
         return;
     // the game clock accumulates the (scaled) deltas: a restarted game time never goes back
     const double gameDelta = ticked && gameTimeMs > lastGameSource ? gameTimeMs - lastGameSource : 0.0;
     gameNow += gameDelta;
     lastGameSource = gameTimeMs;
+    const double pausableDelta = ticked && pausableTimeMs > lastPausableSource ? pausableTimeMs - lastPausableSource : 0.0;
+    pausableNow += pausableDelta;
+    lastPausableSource = pausableTimeMs;
     uiNow = uiTimeMs;
     ticked = true;
     update();
 }
 
-void AnimEngine::alignClockSources(double uiTimeSeconds, double gameTimeSeconds){
+void AnimEngine::alignClockSources(double uiTimeSeconds, double gameTimeSeconds, double pausableTimeSeconds){
     const double nextUi = uiTimeSeconds * AnimConst::K;
     const double shift = nextUi - now(AnimClock::UI);
     for (AnimTimer* timer = head; timer; timer = timer->next){
@@ -105,6 +109,7 @@ void AnimEngine::alignClockSources(double uiTimeSeconds, double gameTimeSeconds)
     }
     uiNow = nextUi;
     lastGameSource = gameTimeSeconds * AnimConst::K;
+    lastPausableSource = pausableTimeSeconds * AnimConst::K;
     ticked = true;
     flushValues();
 }
@@ -112,6 +117,8 @@ void AnimEngine::alignClockSources(double uiTimeSeconds, double gameTimeSeconds)
 double AnimEngine::now(AnimClock clock) const{
     if (clock == AnimClock::GAME)
         return gameNow;
+    if (clock == AnimClock::PAUSABLE)
+        return pausableNow;
     return ticked ? uiNow : HtmlUIClock::now() * AnimConst::K;
 }
 
@@ -270,4 +277,6 @@ void AnimEngine::reset(){
     ticked = false;
     gameNow = 0;
     lastGameSource = 0;
+    pausableNow = 0;
+    lastPausableSource = 0;
 }

@@ -160,6 +160,14 @@ namespace {
         return rmlui_dynamic_cast<Rml::ElementFormControl*>(element);
     }
 
+    // whether the element has a box, its document laid out first if a change since its last update could move one:
+    // a read in the same call that un-hid it sees its box, as in a browser (#275)
+    bool laidOut(Rml::Element* element){
+        if (Rml::ElementDocument* document = element->GetOwnerDocument())
+            document->UpdateLayoutForRead();
+        return htmlui::inspect::hasLayoutBox(element);
+    }
+
     const Rml::TransformState* transformStateOf(Rml::Element* element){
         for (Rml::Element* walk = element; walk; walk = walk->GetParentNode()){
             if (const Rml::TransformState* state = walk->GetTransformState())
@@ -393,7 +401,7 @@ void UIElement::removeStyleProperty(const std::string& name){
 Rect UIElement::getBoundingBox() const{
     HTMLUI_ELEMENT(Rect(0, 0, 0, 0))
     // no box (display: none, or not in a document): 0, as getBoundingClientRect
-    if (!htmlui::inspect::hasLayoutBox(element))
+    if (!laidOut(element))
         return Rect(0, 0, 0, 0);
 
     const Rml::Vector2f position = element->GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -892,7 +900,7 @@ void UIElement::scrollBy(float dx, float dy, bool smooth){
 
 float UIElement::getScrollTop() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetScrollTop() : 0.0f;
+    return laidOut(element) ? element->GetScrollTop() : 0.0f;
 }
 
 void UIElement::setScrollTop(float value){
@@ -921,7 +929,7 @@ void UIElement::stopScrolling(){
 
 float UIElement::getScrollLeft() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetScrollLeft() : 0.0f;
+    return laidOut(element) ? element->GetScrollLeft() : 0.0f;
 }
 
 void UIElement::setScrollLeft(float value){
@@ -931,49 +939,49 @@ void UIElement::setScrollLeft(float value){
 
 float UIElement::getScrollWidth() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetScrollWidth() : 0.0f;
+    return laidOut(element) ? element->GetScrollWidth() : 0.0f;
 }
 
 float UIElement::getScrollHeight() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetScrollHeight() : 0.0f;
+    return laidOut(element) ? element->GetScrollHeight() : 0.0f;
 }
 
 float UIElement::getClientWidth() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetClientWidth() : 0.0f;
+    return laidOut(element) ? element->GetClientWidth() : 0.0f;
 }
 
 float UIElement::getClientHeight() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetClientHeight() : 0.0f;
+    return laidOut(element) ? element->GetClientHeight() : 0.0f;
 }
 
 float UIElement::getOffsetWidth() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetOffsetWidth() : 0.0f;
+    return laidOut(element) ? element->GetOffsetWidth() : 0.0f;
 }
 
 float UIElement::getOffsetHeight() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetOffsetHeight() : 0.0f;
+    return laidOut(element) ? element->GetOffsetHeight() : 0.0f;
 }
 
 float UIElement::getOffsetLeft() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetOffsetLeft() : 0.0f;
+    return laidOut(element) ? element->GetOffsetLeft() : 0.0f;
 }
 
 float UIElement::getOffsetTop() const{
     HTMLUI_ELEMENT(0.0f)
-    return htmlui::inspect::hasLayoutBox(element) ? element->GetOffsetTop() : 0.0f;
+    return laidOut(element) ? element->GetOffsetTop() : 0.0f;
 }
 
 UIRect UIElement::getBoundingClientRect() const{
     HTMLUI_ELEMENT((UIRect{0, 0, 0, 0, 0, 0, 0, 0}))
     // an element without a box (display: none on it or an ancestor, display: contents, not in
     // a document): all zeros, as in a browser (RmlUi keeps the box it had last)
-    if (!htmlui::inspect::hasLayoutBox(element))
+    if (!laidOut(element))
         return UIRect{0, 0, 0, 0, 0, 0, 0, 0};
 
     // the border box in document px, through the element's transforms as in a browser
@@ -1015,7 +1023,7 @@ UIRect UIElement::getBoundingClientRect() const{
 
 // ---- events ----
 
-uint64_t UIElement::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture){
+uint64_t UIElement::addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture, bool passive){
     HTMLUI_ELEMENT(0)
     if (!fn)
         return 0;
@@ -1024,7 +1032,7 @@ uint64_t UIElement::addEventListener(const std::string& type, std::function<void
         return 0;
     HtmlUIEventListener::Callback callback;
     callback.fn = std::move(fn);
-    HtmlUIEventListener* listener = HtmlUIEventListener::attach(element, type, rmlType, capture, false, std::move(callback));
+    HtmlUIEventListener* listener = HtmlUIEventListener::attach(element, type, rmlType, capture, false, std::move(callback), passive);
     return listener ? listener->getId() : 0;
 }
 

@@ -31,6 +31,7 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "util/WorldTransforms.h"
 #include "reflect/Reflect.h"
@@ -2999,6 +3000,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->getCxxStandard() != Project::defaultCxxStandard) {
         root["cxxStandard"] = project->getCxxStandard();
     }
+    // absent = follow (projects from before the setting); projects made since write keep
+    if (project->getChangedPropertyDefaults() == ChangedPropertyDefaults::Keep) {
+        root["changedPropertyDefaults"] = "keep";
+    }
     if (project->isPhysics2DEnabled() != Project::defaultPhysics2DEnabled) {
         root["physics2D"] = project->isPhysics2DEnabled();
     }
@@ -3422,7 +3427,6 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         YAML::Node abiNode;
         if (android.abiArmeabiV7a != defaults.abiArmeabiV7a) abiNode["armeabi-v7a"] = android.abiArmeabiV7a;
         if (android.abiArm64V8a != defaults.abiArm64V8a) abiNode["arm64-v8a"] = android.abiArm64V8a;
-        if (android.abiX86 != defaults.abiX86) abiNode["x86"] = android.abiX86;
         if (android.abiX86_64 != defaults.abiX86_64) abiNode["x86_64"] = android.abiX86_64;
         if (abiNode.size()) androidNode["architectures"] = abiNode;
 
@@ -4048,6 +4052,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setCxxStandard(cxxStandard);
     }
 
+    {
+        ChangedPropertyDefaults mode = Project::defaultChangedPropertyDefaults;
+        if (node["changedPropertyDefaults"]) {
+            const std::string text = node["changedPropertyDefaults"].Scalar();
+            if (text == "keep") mode = ChangedPropertyDefaults::Keep;
+            else if (text != "follow") Out::warning("Project changedPropertyDefaults '%s' is not keep or follow; defaults are followed", text.c_str());
+        }
+        project->setChangedPropertyDefaults(mode);
+    }
+
     if (node["physics2D"]) {
         project->setPhysics2DEnabled(YamlNumbers::as<bool>(node["physics2D"]));
     }
@@ -4577,8 +4591,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             const YAML::Node& abiNode = androidNode["architectures"];
             if (abiNode["armeabi-v7a"].IsDefined()) android.abiArmeabiV7a = YamlNumbers::as<bool>(abiNode["armeabi-v7a"]);
             if (abiNode["arm64-v8a"].IsDefined()) android.abiArm64V8a = YamlNumbers::as<bool>(abiNode["arm64-v8a"]);
-            if (abiNode["x86"].IsDefined()) android.abiX86 = YamlNumbers::as<bool>(abiNode["x86"]);
             if (abiNode["x86_64"].IsDefined()) android.abiX86_64 = YamlNumbers::as<bool>(abiNode["x86_64"]);
+            // x86 (32-bit) is no longer built: no player or export ships it. It was on by default, so a
+            // project that turned every other one off gets x86_64, the 64-bit ABI of the same devices
+            const bool x86 = !abiNode["x86"].IsDefined() || YamlNumbers::as<bool>(abiNode["x86"]);
+            if (x86 && !android.abiArmeabiV7a && !android.abiArm64V8a && !android.abiX86_64) {
+                android.abiX86_64 = true;
+                Log::warn("Android architecture x86 (32-bit) is no longer built: x86_64 replaces it");
+            } else if (x86 && abiNode["x86"].IsDefined()) {
+                Log::warn("Android architecture x86 (32-bit) is no longer built: the export leaves it out");
+            }
         }
 
         if (androidNode["permissions"] && androidNode["permissions"].IsSequence()) {
@@ -6711,6 +6733,8 @@ bool editor::Stream::isGeneratedMesh(const EntityRegistry* registry, Signature s
            signature.test(registry->getComponentId<TilemapLayerComponent>()) ||
            signature.test(registry->getComponentId<MeshPolygonComponent>()) ||
            signature.test(registry->getComponentId<TerrainComponent>()) ||
+           // a Decal Projector's Mesh is built from the surfaces in its box: material and flags, no geometry
+           signature.test(registry->getComponentId<DecalProjectorComponent>()) ||
            // the Spline Extrude's Mesh is its chunks' template: material and flags, no geometry
            signature.test(registry->getComponentId<SplineExtrudeComponent>());
 }
@@ -6863,6 +6887,9 @@ namespace {
         if (update && desc.type == ComponentType::MeshComponent) flags |= editor::UpdateFlags_Mesh_Reload | editor::UpdateFlags_Mesh_Texture;
         if (isTransform) {
             registry->addEntityChild(parent, entity, false);
+            // a new parent moves the branch inside the dense Transform array (a GameObject Play or
+            // an undone step re-parented): the old slot may now be another GameObject's
+            existing = desc.find(registry, entity);
         }
         desc.body.ops->move(existing, value.get());
         registry->markChanged(desc.componentId(registry), entity);

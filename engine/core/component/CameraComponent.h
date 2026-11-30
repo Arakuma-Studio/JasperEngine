@@ -100,9 +100,10 @@ namespace jasperengine{
         // order, like a 2D canvas. Instance and point batches follow the main camera
         bool depthTest = true;
 
-        // when true (the default, and re-enabled by Camera::setTarget) updateCamera
-        // builds the view from lookAt(position, target, up) and ignores the Transform
-        // rotation; when false the rotation drives it (forward = rotation * -Z)
+        // when true (the default, kept by Camera(scene); re-enabled by Camera::setTarget)
+        // updateCamera builds the view from lookAt(position, target, up) and ignores the
+        // Transform rotation; when false the rotation drives it (forward = rotation * -Z), as
+        // for a camera the editor's GameObject > Camera or MCP create_entity makes
         bool useTarget = true;
         bool autoResize = true;
         // Unity's orthographic Size (S94 F28): > 0 on an orthographic camera centres its bounds,

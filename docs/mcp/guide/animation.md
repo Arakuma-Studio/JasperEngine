@@ -291,7 +291,7 @@ frame". Two Animators keying one GameObject's property: the later Animator's val
 | `sprite` | `frame` (index, stepped: Unity's sprite swap) |
 | `light` | `color`, `intensity`, `range`, `innerConeCos`, `outerConeCos` (keys: the full cone angle in degrees, Unity's Spot Angle; not a cosine, not the half angle) |
 | `light2d` | `color`, `intensity`, `range`, `falloff`, `height` |
-| `camera` | `yfov`, `near`, `far`, `left`, `right`, `bottom`, `top` |
+| `camera` | `yfov` (radians), `near`, `far`, `left`, `right`, `bottom`, `top` |
 | `audiosource` | `volume`, `speed` (pitch), `pan` |
 | `fog` | `color`, `density`, `linearStart`, `linearEnd` |
 | `skybox` / `progressbar` | `color` / `value` |
@@ -382,7 +382,8 @@ Component `animationplayer` (Add Component > Animation > Animation Player). Prop
 name, a later duplicate plays as "walk 2" (a warning once per player); `wrap` `default` (the
 clip's), `once`, `loop`, `ping_pong`, `clamp_forever`),
 `defaultClip` (state name; empty = the first), `playAutomatically` (true: the default clip plays
-when the game starts), `speed` (multiplies every state), `defaultFadeTime` (0.25 s), `enabled`.
+when the game starts, unless a script played or stopped a state on its layer first; states a script
+started on other layers play with it), `speed` (multiplies every state), `defaultFadeTime` (0.25 s), `enabled`.
 
 Playback (Unity legacy semantics), from Lua (`GameObject(...):getAnimationPlayer()`):
 

@@ -51,9 +51,11 @@ namespace jasperengine{
         };
 
         // attaches a listener for the DOM event domType (already mapped to rmlType); returns
-        // it (its id for removeEventListener) or nullptr if element is null
+        // it (its id for removeEventListener) or nullptr if element is null. A passive listener
+        // observes: its preventDefault does nothing (DOM), and on a page it does not make the
+        // page take presses (HtmlUIContext::passesPointerThrough)
         static HtmlUIEventListener* attach(Rml::Element* element, const std::string& domType, const std::string& rmlType,
-                                           bool capture, bool once, Callback callback);
+                                           bool capture, bool once, Callback callback, bool passive = false);
         // detaches (and so deletes) the listener with this id; false if there is none
         static bool detach(uint64_t id);
         static HtmlUIEventListener* find(uint64_t id);
@@ -70,6 +72,7 @@ namespace jasperengine{
         const std::string& getRmlType() const { return rmlType; }
         bool isCapture() const { return capture; }
         bool isOnce() const { return once; }
+        bool isPassive() const { return passive; }
         Rml::Element* getElement() const { return element.get(); }
         const Callback& getCallback() const { return callback; }
 
@@ -106,7 +109,7 @@ namespace jasperengine{
         void OnDetach(Rml::Element* element) override;
 
     private:
-        HtmlUIEventListener(uint64_t id, std::string domType, std::string rmlType, bool capture, bool once, Callback callback);
+        HtmlUIEventListener(uint64_t id, std::string domType, std::string rmlType, bool capture, bool once, bool passive, Callback callback);
         ~HtmlUIEventListener();
 
         void invoke(UIEvent& event);
@@ -116,6 +119,7 @@ namespace jasperengine{
         std::string rmlType;
         bool capture;
         bool once;
+        bool passive;
         Callback callback;
         Rml::ObserverPtr<Rml::Element> element;
         Rml::Element* registeredOn = nullptr;   // key in the per-element registry

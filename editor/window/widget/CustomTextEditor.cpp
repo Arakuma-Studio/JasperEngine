@@ -11,6 +11,7 @@
 #include "App.h"
 #include "Backend.h"
 #include "Theme.h"
+#include "widget/CanvasNavigation.h"
 #include "htmlui/compat/SupportTables.h"
 #include <set>
 
@@ -3392,9 +3393,14 @@ void CustomTextEditor::handleMouseInput() {
     bool shift = io.KeyShift;
     bool alt = io.KeyAlt;
 
-    // Ctrl+mouse wheel zooms the font (ImGui skips scrolling while Ctrl is held)
-    if (ctrl && io.MouseWheel != 0.0f) {
-        if (onFontZoom) onFontZoom(io.MouseWheel > 0.0f ? 1 : -1);
+    // Ctrl+mouse wheel or a pinch zooms the font (ImGui skips scrolling while Ctrl is held); a
+    // trackpad's two-finger drag scrolls the text
+    CanvasNavOptions zoomOptions;
+    zoomOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##CodeEditorFontZoom"), ImGui::IsWindowHovered(), zoomOptions);
+    const float fontZoom = (ctrl ? nav.wheelY : 0.0f) + nav.zoom;
+    if (fontZoom != 0.0f) {
+        if (onFontZoom) onFontZoom(fontZoom > 0.0f ? 1 : -1);
     }
 
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {

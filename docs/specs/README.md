@@ -187,3 +187,12 @@ studied there. Every feature in these specs must make sense for any game genre.
 | `shipped-game-diagnostics.md` | Shipped game diagnostics: gameplay Journal in every report, player "Report a Problem", crash grouping by build id, Crash Reports window | Craftsman 2 |
 | `release-performance-and-gpu-quirks.md` | Release performance and GPU quirks: gameplay-only frame sampler in Release, main-thread CPU time, `gpu_quirks.json` with overrides and same-image tests | Craftsman 2 |
 | `build-size-tools.md` | Build size tools: full build reports with history and comparison, Referenced By chains, size budgets, Force To Mono with a stereo-width measure | Craftsman 2 |
+
+## Specs from issue fixes
+
+Named by feature, without an ID, written while fixing the issue they name.
+
+| Spec | Stream | Wave |
+|---|---|---|
+| `depth-of-field.md` | Depth of field (#74): the blur chain weighted by each pixel's blur from the scene depth, mixed in by the uber pass; far and near blur; settings rows, Inspector, Lua, MCP keys | Rendering fixes |
+| `decal-projector.md` | Decal Projector (#584): a mesh decal clipped on the CPU from the surfaces in its box into its GameObject's Mesh, with no depth pre-pass, for every tier; editor, Lua, MCP | Rendering fixes |

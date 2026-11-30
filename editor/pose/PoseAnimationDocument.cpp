@@ -137,7 +137,11 @@ std::shared_ptr<editor::PoseAnimationDocument> editor::PoseAnimationDocument::cr
     std::shared_ptr<PoseAnimationDocument> document;
     auto it = reg.documents.find(key);
     if (it != reg.documents.end()){
-        document = it->second;   // a document whose file was deleted (an undone creation)
+        // a document whose file was deleted (an undone creation, delete_asset, another program):
+        // the file is known to be gone, so forget the old text even when no poll noticed, else a
+        // creation with that same text compares equal and writes nothing
+        document = it->second;
+        document->reloadFromDisk();
     }else{
         document.reset(new PoseAnimationDocument());
         document->project = project;

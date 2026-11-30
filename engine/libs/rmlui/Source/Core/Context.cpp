@@ -864,11 +864,10 @@ bool Context::ProcessMouseButtonUp(int button_index, int key_modifier_state)
 		if (mouse_capture ? up_target_obs.get() : hover)
 			(mouse_capture ? up_target_obs.get() : hover)->DispatchEvent(EventId::Mouseup, parameters);
 
-		// If the active element (the one that was being hovered over when the mouse button was pressed) is still being
-		// hovered over, we click it.
-		if (hover && active && active == FindFocusElement(hover))
+		// The press's and the release's nearest common ancestor is clicked (fork, #544: DOM).
+		if (Element* click_target = FindClickTarget(active, hover))
 		{
-			active->DispatchEvent(EventId::Click, parameters);
+			click_target->DispatchEvent(EventId::Click, parameters);
 		}
 
 		ResetActiveChain();

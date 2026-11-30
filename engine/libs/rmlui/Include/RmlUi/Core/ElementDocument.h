@@ -153,6 +153,11 @@ public:
 	/// has already been called after the change. This has a performance penalty, only call when necessary.
 	void UpdateDocument();
 
+	/// Fork (#275): makes the boxes current for a geometry read between two updates, as a browser lays out on such a
+	/// read: computes the properties of the elements whose style changed (no animation steps, no events) and formats a
+	/// dirty layout. Free while nothing changed since the last call; does nothing during a layout.
+	void UpdateLayoutForRead();
+
 	/// Fork (P7-L): how many document layouts so far formatted only layout boundaries (Element::SetLayoutBoundary),
 	/// over every document (tests and benchmarks).
 	static int GetBoundaryLayoutCount();
@@ -227,6 +232,10 @@ private:
 
 	bool layout_dirty;
 	bool position_dirty;
+
+	// Fork (#275): ElementStyle::GetStyleChangeCount at the last UpdateLayoutForRead, and whether a layout is running.
+	unsigned int read_style_changes = 0;
+	bool in_layout = false;
 
 	// Fork (P7-L): the layout boundaries to format alone at the next UpdateLayout.
 	Vector<ObserverPtr<Element>> dirty_layout_boundaries;

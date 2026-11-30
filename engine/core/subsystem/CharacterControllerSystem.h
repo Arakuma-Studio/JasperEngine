@@ -94,6 +94,8 @@ namespace jasperengine{
         // a move of a displacement over dt, with the stairs and the floor; the move's flags
         int moveBy(Runtime& runtime, CharacterControllerComponent& controller, const Vector3& motion, float dt, bool reportHits);
         void readGroundState(Runtime& runtime, CharacterControllerComponent& controller);
+        // after the step: out of the way of the kinematic bodies that moved into it (pushedByKinematics)
+        void pushOutOfKinematics(Runtime& runtime, CharacterControllerComponent& controller, float dt);
         void writeTransform(Runtime& runtime, const Vector3& worldPosition, float yawDelta);
         void deliverHits(Entity entity, const Vector3& motion);
         float moveDelta() const;

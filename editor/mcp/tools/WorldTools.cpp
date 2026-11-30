@@ -3490,28 +3490,47 @@ void convertSpriteFrames(const CallPtr& call, Target& target, bool allUsers) {
 
 // S45 R35: slice / frames into the texture's Sprite Mode, the sprite showing one of its frames
 void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, bool created, const std::string& texture,
-                           const std::vector<SliceRect>& frames) {
+                           const std::vector<SliceRect>& frames, bool merge) {
     const Json& args = call->args();
     Scene* scene = target.engineScene();
     if (texture.empty()) {
         step.fail(call, "The sprite has no texture to hold the frames: pass texture.");
         return;
     }
+    const fs::path absolute = target.project->getAssetsPath() / texture;
     std::vector<SpriteFrameData> rects;
     for (const SliceRect& f : frames) rects.push_back({f.name, f.rect});
-    TextureSheetSettings sheet = sprite::sheetFromFrames(texture, rects);
-    int shown = intOr(args, "frame", 0);
-    if (has(args, "frame") && args["frame"].is_string()) {
+    // #547: frames cut from a texture that has frames join them (the ones other sprites show keep
+    // their indices); a slice is the whole sheet again, as the Slicer makes it
+    const sprite::TextureSheetInfo existing = sprite::textureSheetSettings(absolute);
+    const bool merging = merge && existing.source == sprite::TextureSheetInfo::Source::Meta && !existing.readOnly &&
+                         existing.settings.mode == TextureSpriteMode::MULTIPLE && !existing.settings.frames.empty();
+    sprite::SheetMerge merged;
+    if (merging) {
+        merged = sprite::mergeSheetFrames(existing.settings, rects, "frame_");
+    } else {
+        for (size_t i = 0; i < rects.size(); i++) {
+            if (rects[i].name.empty()) rects[i].name = "frame_" + std::to_string(i);
+        }
+        merged.sheet = sprite::sheetFromFrames(texture, rects);
+        for (size_t i = 0; i < merged.sheet.frames.size(); i++) merged.indices.push_back(static_cast<int>(i));
+    }
+    const TextureSheetSettings& sheet = merged.sheet;
+    int shown = merged.indices.empty() ? 0 : merged.indices[0];
+    if (has(args, "frame") && args["frame"].is_number()) {
+        // an index into this call's frames
+        const int picked = intOr(args, "frame", 0);
+        shown = picked >= 0 && picked < static_cast<int>(merged.indices.size()) ? merged.indices[static_cast<size_t>(picked)] : -1;
+    } else if (has(args, "frame") && args["frame"].is_string()) {
         shown = -1;
         for (size_t i = 0; i < sheet.frames.size(); i++) {
             if (sheet.frames[i].name == args["frame"].get<std::string>()) shown = static_cast<int>(i);
         }
     }
     if (sheet.frames.empty() || shown < 0 || shown >= static_cast<int>(sheet.frames.size())) {
-        step.fail(call, sheet.frames.empty() ? std::string("The slice gave no frames.") : "frame is not one of the " + std::to_string(sheet.frames.size()) + " frames.");
+        step.fail(call, sheet.frames.empty() ? std::string("The slice gave no frames.") : "frame is not one of the " + std::to_string(merged.indices.size()) + " frames.");
         return;
     }
-    const fs::path absolute = target.project->getAssetsPath() / texture;
     Command* meta = new SetAssetMetaCmd(target.project, target.project->normalizeToProjectRelative(absolute), sprite::kSpriteSheetKey,
                                         sprite::sheetSettingsToYaml(sheet));
     CommandHistory* projectHistory = target.project->getProjectCommandHistory();
@@ -3582,11 +3601,15 @@ void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, 
         Rect r = sheet.frames[i].rect;
         list.push_back({{"index", i}, {"name", sheet.frames[i].name}, {"rect", rectJson(r)}});
     }
-    call->ok("Wrote " + std::to_string(sheet.frames.size()) + " frame(s) to " + texture + "'s Sprite Mode; Sprite \"" + scene->getEntityName(target.entity) +
-             "\" shows frame " + std::to_string(shown) + ".",
-             Json{{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
-                  {"sheet", McpValues::assetPathToJson(target.project, texture)}, {"frame", shown},
-                  {"next", "The frames are the texture's now (every sprite of it can use them); inline: true keeps them in the sprite instead."}});
+    const std::string written = merging ? "Added " + std::to_string(merged.added) + " and re-cut " + std::to_string(merged.changed) + " of " +
+                                              std::to_string(sheet.frames.size()) + " frame(s) in "
+                                        : "Wrote " + std::to_string(sheet.frames.size()) + " frame(s) to ";
+    Json data = {{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
+                 {"sheet", McpValues::assetPathToJson(target.project, texture)}, {"frame", shown},
+                 {"next", merging ? "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."
+                                  : "The frames are the texture's now (every sprite of it can use them); inline: true keeps them in the sprite instead."}};
+    if (merging) data["frame_indices"] = merged.indices;
+    call->ok(written + texture + "'s Sprite Mode; Sprite \"" + scene->getEntityName(target.entity) + "\" shows frame " + std::to_string(shown) + ".", data);
 }
 
 void setSpriteFramesTool(const CallPtr& call) {
@@ -3695,7 +3718,8 @@ void setSpriteFramesTool(const CallPtr& call) {
         }
         for (const Json& item : args["frames"]) {
             SliceRect slice;
-            slice.name = stringOr(item, "name", "frame_" + std::to_string(frames.size()));
+            // unnamed: "frame_<i>", or the first free one of the texture's (sliceIntoTextureSheet)
+            slice.name = stringOr(item, "name", "");
             if (!has(item, "rect") || !parseRect(item["rect"], slice.rect)) {
                 delete multi;
                 failWith("frames: each item needs rect [x, y, width, height] in pixels from the image's top-left.");
@@ -3715,8 +3739,11 @@ void setSpriteFramesTool(const CallPtr& call) {
     // sprite show a frame of it; inline: true keeps the frames in the sprite
     if (framesGiven && !boolOr(args, "inline", false)) {
         delete multi;
-        sliceIntoTextureSheet(call, target, step, created, stored, frames);
+        sliceIntoTextureSheet(call, target, step, created, stored, frames, !has(args, "slice"));
         return;
+    }
+    for (size_t i = 0; i < frames.size(); i++) {
+        if (frames[i].name.empty()) frames[i].name = "frame_" + std::to_string(i);
     }
     if (framesGiven) {
         for (unsigned i = static_cast<unsigned>(frames.size()); i < sprite->numFramesRect; i++) {
@@ -5856,8 +5883,14 @@ bool applyParticleOverrides(const Json& args, ParticleSettings& s, std::string& 
     if (has(args, "rate")) s.rate = std::max(0, intOr(args, "rate", 10));
     s.loop = boolOr(args, "loop", s.loop);
     if (has(args, "life") && !readRange(args["life"], s.life)) { error = "life is seconds: a number or [min, max]."; return false; }
+    const Vector2 presetSize = s.size;
     if (has(args, "size") && !readRange(args["size"], s.size)) { error = "size is a number or [min, max]."; return false; }
     if (has(args, "size_over_life") && !McpValues::parseVector2(args["size_over_life"], s.sizeOverLife)) { error = "size_over_life is [from, to]."; return false; }
+    // the size over life is absolute (it overrides the start size): a size given without one
+    // scales the preset's with it, so the particles take the size asked for and keep the shape
+    const float presetMid = (presetSize.x + presetSize.y) * 0.5f;
+    if (has(args, "size") && !has(args, "size_over_life") && s.sizeOverLife.x >= 0.0f && presetMid > 0.0f)
+        s.sizeOverLife = s.sizeOverLife * ((s.size.x + s.size.y) * 0.5f / presetMid);
     if (has(args, "alpha_over_life") && !McpValues::parseVector2(args["alpha_over_life"], s.alphaOverLife)) { error = "alpha_over_life is [from, to] (0-1)."; return false; }
     if (has(args, "velocity") && !readMinMax3(args["velocity"], s.minVelocity, s.maxVelocity, error, "velocity")) return false;
     if (has(args, "acceleration") && !readMinMax3(args["acceleration"], s.minAcceleration, s.maxAcceleration, error, "acceleration")) return false;
@@ -6046,11 +6079,21 @@ void createParticlesTool(const CallPtr& call) {
     };
     const bool is2D = target.scene->sceneType != SceneType::SCENE_3D;
 
-    // the effect's texture (the Renderer's), by path and GUID
+    // the effect's texture (the Renderer's), by path and GUID: project-relative (assets/fx/spark.png),
+    // a GUID, or the stored assets-relative form (fx/spark.png), as other tools take one; a file
+    // that is not there is refused (stored, it was read again and again in Play)
     std::string texture;
     if (has(args, "texture")) {
-        texture = stringOr(args, "texture", "");
-        if (!texture.empty() && target.project->isInsideAssetsPath(texture)) texture = target.project->normalizeToAssetsRelative(texture).generic_string();
+        const std::string requested = stringOr(args, "texture", "");
+        if (!McpValues::storedAssetPathFromJson(target.project, requested, texture, error)) {
+            call->fail("texture: " + error);
+            return;
+        }
+        std::error_code ec;
+        if (!texture.empty() && !fs::is_regular_file(target.project->resolveAssetPath(texture), ec)) {
+            call->fail("texture: \"" + requested + "\" does not exist: pass a project-relative image path (assets/fx/spark.png).");
+            return;
+        }
     }
 
     Entity system = NULL_ENTITY;
@@ -6161,6 +6204,8 @@ void createParticlesTool(const CallPtr& call) {
         }
         created = true;
         particles::ParticleEffectDocument document = particles::LegacyParticleConverter::convert(legacy, legacyTarget);
+        // the texture samples as its import Filter Mode says (ParticleEffectEdit gives it to the other edits)
+        document.renderer.textureFilter = ParticleEffectEdit::textureFilterOf(*target.project, document.renderer.texture);
         // a new effect draws Unity's soft particle without a texture (the converter keeps the old squares)
         document.renderer.untexturedShape = particles::UntexturedShape::Disc;
         if (inUI) document.simulationSpace = particles::SimulationSpace::Local;
@@ -6198,6 +6243,23 @@ void createParticlesTool(const CallPtr& call) {
 
 // ================================================================== models
 
+// what each submesh of a model's mesh was built from, in submesh order (not the file's: #290,
+// #569): submesh_materials, the material's name, and submesh_slots, the source's slot (an FBX's
+// material slot, an OBJ's .mtl material, else the glTF primitive); none when no load built them
+void addSubmeshSources(Scene* scene, Entity meshEntity, unsigned int submeshes, Json& out) {
+    MeshSystem* meshSystem = scene->getSystem<MeshSystem>().get();
+    Json materials = Json::array(), slots = Json::array();
+    for (unsigned int s = 0; s < submeshes; s++) {
+        MeshSystem::SubmeshSource source;
+        if (!meshSystem || !meshSystem->getSubmeshSource(meshEntity, s, source)) return;
+        materials.push_back(source.material);
+        slots.push_back(source.fbxSlot >= 0 ? source.fbxSlot : source.primitive);
+    }
+    if (submeshes == 0) return;
+    out["submesh_materials"] = materials;
+    out["submesh_slots"] = slots;
+}
+
 Json modelInfoJson(const Target& target, Entity entity) {
     Scene* scene = target.engineScene();
     ModelComponent& model = scene->getComponent<ModelComponent>(entity);
@@ -6206,7 +6268,10 @@ Json modelInfoJson(const Target& target, Entity entity) {
         if (item.second != NULL_ENTITY && scene->isEntityCreated(item.second)) {
             Json m = entityJson(target, item.second);
             m["node"] = item.first;
-            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) m["submeshes"] = mesh->numSubmeshes;
+            if (MeshComponent* mesh = scene->findComponent<MeshComponent>(item.second)) {
+                m["submeshes"] = mesh->numSubmeshes;
+                addSubmeshSources(scene, item.second, mesh->numSubmeshes, m);
+            }
             meshes.push_back(m);
         }
     }
@@ -6215,6 +6280,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
             if (mesh->numSubmeshes > 0) {
                 Json m = entityJson(target, entity);
                 m["submeshes"] = mesh->numSubmeshes;
+                addSubmeshSources(scene, entity, mesh->numSubmeshes, m);
                 meshes.push_back(m);
             }
         }
@@ -6399,6 +6465,12 @@ void setModelTool(const CallPtr& call) {
     }
     if (!scene->findComponent<ModelComponent>(target.entity)) {
         step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Model component.");
+        return;
+    }
+    // the model loads into the GameObject's Mesh (ModelLoadCmd refuses without one)
+    if (!clear && !scene->findComponent<MeshComponent>(target.entity)) {
+        step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Mesh component for the model to load into: "
+                        "add_component mesh, then set_model again.");
         return;
     }
     if (clear) {

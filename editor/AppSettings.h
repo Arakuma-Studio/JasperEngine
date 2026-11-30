@@ -206,10 +206,13 @@ struct SceneViewSettings {
     bool previewParticles = true; // animation edit previews (Animator, Animation windows) seek the Particle Systems under them
     // T1 R56: Alt+LMB paints the armed terrain or voxel brush's alternate instead of orbiting (Terrain3D's grammar)
     bool altAlternates = false;
+    // a trackpad's two-finger drag zooms the views as a wheel does, instead of panning them (widget/CanvasNavigation.h)
+    bool twoFingerZoom = false;
 
     bool operator==(const SceneViewSettings& other) const {
         return exactPick == other.exactPick && alignToSurface == other.alignToSurface && rulers == other.rulers &&
-               previewParticles == other.previewParticles && altAlternates == other.altAlternates;
+               previewParticles == other.previewParticles && altAlternates == other.altAlternates &&
+               twoFingerZoom == other.twoFingerZoom;
     }
     bool operator!=(const SceneViewSettings& other) const { return !(*this == other); }
 };
@@ -294,6 +297,7 @@ private:
     static bool autosaveEnabled;
     static int autosaveIntervalSeconds;
     static bool networkOffline;
+    static bool uncompressedTexturePreviews;
     // settingsData parsed into the members
     static bool applySettings(const YAML::Node& node);
     static bool writeMerged();
@@ -651,6 +655,13 @@ public:
     // makes no network request of its own (Lospec, S43 R8) and says so before trying
     static bool isNetworkOffline();
     static void setNetworkOffline(bool offline);
+
+    // Preferences > General > Textures > Uncompressed Desktop Previews (settings.yaml
+    // textures.uncompressed_previews): the editor's own desktop cooks are uncompressed, for a
+    // software renderer (llvmpipe, a CI machine) that decodes BC texel by texel. Builds and the
+    // texture batch still cook BC.
+    static bool getUncompressedTexturePreviews();
+    static void setUncompressedTexturePreviews(bool uncompressed);
 };
 
 } // namespace jasperengine::editor

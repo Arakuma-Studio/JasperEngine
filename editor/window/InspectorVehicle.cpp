@@ -7,6 +7,7 @@
 // scene plays. Every edit is one PropertyCmd (undo).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Theme.h"
 #include "command/CommandHandle.h"
@@ -273,7 +274,7 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
 
         separatorText("Differentials");
         if (drivetrain.differentials.empty()){
-            ImGui::TextDisabled("None: every axle is driven, the torque shared evenly.");
+            editor::textfit::wrappedDisabled("None: every axle is driven, the torque shared evenly.");
         }
         for (size_t i = 0; i < drivetrain.differentials.size(); i++){
             ImGui::PushID("differential");

@@ -113,6 +113,15 @@ uint32_t PrefabManager::findPrefab(const std::string& nameOrGuid) {
     if (it != byName.end()) {
         return entries[it->second].id;
     }
+    // prefabs are known by their project-relative path: an assets-relative one ("enemies/Bat", as
+    // particle textures and asset paths in scripts are written) finds "assets/enemies/Bat", and in a
+    // project with its assets at the root "assets/enemies/Bat" finds "enemies/Bat"
+    static const std::string assetsFolder = "assets/";
+    const std::string other = name.compare(0, assetsFolder.size(), assetsFolder) == 0 ? name.substr(assetsFolder.size()) : assetsFolder + name;
+    it = byName.find(other);
+    if (it != byName.end()) {
+        return entries[it->second].id;
+    }
 
     // a bare file name, when it names one prefab only
     if (name.find('/') == std::string::npos) {

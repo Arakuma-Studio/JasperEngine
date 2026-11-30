@@ -12,6 +12,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "object/Camera.h"
+#include "object/Primitive.h"
 #include "object/PixelPerfectCamera.h"
 #include "object/Sprite.h"
 #include "pool/ShaderPool.h"
@@ -154,6 +155,30 @@ TEST_F(ShaderVariantTest, SnappingScenesShipTheSnapPivotTwin){
 // R24: the new inputs compile everywhere: the built-in sprite with 'Pxs' + 'Spv' (colour and depth),
 // library:sprite with FLASH, OUTLINE, PALETTE_SWAP and 'Sfx' + 'Sfr' + 'Pxs' + 'Spv', and their
 // instanced forms (a Sprite Batch: 'Ist' + 'Sfx', i_spriteFx; 'Ist' + 'Spv', i_snapPivot)
+// #362: Light State On without a Light draws a library shader's lit mode unlit, and a script may
+// add a Light: the export ships both the unlit variant and the lit one
+TEST_F(ShaderVariantTest, LightStateOnWithoutALightShipsUnlitAndLit){
+    Scene scene;
+    scene.setLightState(LightState::ON);
+    Primitive plane(&scene);
+    plane.createPlane(2.0f, 2.0f);
+    scene.getComponent<MeshComponent>(plane.getEntity()).submeshes[0].material.shader = "library:simple_lit";
+    const std::set<ShaderKey> keys = collect(scene, false);
+    size_t unlit = 0;
+    size_t lit = 0;
+    for (ShaderKey key : keys){
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || key.customId == 0)
+            continue;
+        const uint64_t properties = ShaderPool::getPropertiesFromKey(key);
+        if (properties & shaderPropertyBit(0))
+            unlit++;
+        if (properties & shaderPropertyBit(3))
+            lit++;
+    }
+    EXPECT_GT(unlit, 0u) << "no unlit variant of library:simple_lit:" << names(keys);
+    EXPECT_GT(lit, 0u) << "no lit variant of library:simple_lit:" << names(keys);
+}
+
 TEST_F(ShaderVariantTest, S52VariantsCompileForEveryBackend){
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
     // unlit, uv1, vertex colour 4, texture rect: a sprite

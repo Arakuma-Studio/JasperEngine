@@ -14,12 +14,16 @@
 #include "LogCapture.h"
 #include "Scene.h"
 #include "component/CharacterControllerComponent.h"
+#include "component/ModelComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "math/Ray.h"
+#include "object/Model.h"
 #include "physics/PhysicsQueries3D.h"
 #include "registry/PhysicsLayers.h"
+#include "script/ScriptRuntime.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
@@ -450,6 +454,49 @@ TEST_F(PhysicsQueries3DTest, HitFields){
     EXPECT_EQ(colliders[0].entity, player);
     EXPECT_TRUE(colliders[0].hasGameObject());
     EXPECT_FALSE(colliders[0].isValid());
+}
+
+TEST_F(PhysicsQueries3DTest, CollidersAnswerQueriesFromTheScriptsInit){
+    // #437: a scene's scripts start (init) before its first step, and before the Engine shows it
+    // (a game) or while its models still parse on a worker (a fresh editor session): its colliders
+    // are in the world for their queries all the same, a MeshCollider on a loading model included
+    const Entity wall = body(Vector3(0, 0, 0), {boxCollider(Vector3(1, 2, 1))});
+
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(true);
+    MeshSystem::setModelLoadDelayForTest(300);
+    Model post(scene.get());
+    const Entity postEntity = post.getEntity();
+    Transform& postTransform = scene->getComponent<Transform>(postEntity);
+    postTransform.position = Vector3(10, 0, 0);
+    postTransform.needUpdate = true;
+    const std::string file = JASPER_TEST_REPO_DIR "/engine/tests/core/fixtures/splines/post.obj";
+    ModelComponent& model = scene->getComponent<ModelComponent>(postEntity);
+    model.filename = file;
+    model.needUpdateModel = true;
+    scene->getSystem<MeshSystem>()->update(0);
+    MeshSystem::setModelLoadDelayForTest(0);
+    ASSERT_TRUE(scene->getSystem<MeshSystem>()->isAsyncModelLoadPending(postEntity, file));
+    Collider3D meshCollider;
+    meshCollider.type = Collider3DType::MESH;
+    meshCollider.source = Collider3DSource::ENTITY_MESH;
+    RigidbodyComponent rigidbody;
+    rigidbody.type = BodyType::STATIC;
+    rigidbody.colliders = {meshCollider};
+    scene->addComponent<RigidbodyComponent>(postEntity, rigidbody);
+
+    ScriptRuntime::awakeScene(scene.get());
+    const RayReturn atWall = Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f);
+    const RayReturn atPost = Physics::raycast(scene.get(), Vector3(10, 0.6f, -5), Vector3(0, 0, 1), 10.0f);
+    ScriptRuntime::forgetScene(scene.get());
+    Engine::setAsyncLoading(wasAsync);
+
+    EXPECT_TRUE(atWall.hit);
+    EXPECT_EQ(atWall.body, wall);
+    EXPECT_NEAR(atWall.distance, 4.5f, EPS);
+    EXPECT_TRUE(atPost.hit);
+    EXPECT_EQ(atPost.body, postEntity);
+    EXPECT_NEAR(atPost.distance, 5.0f - 0.08f, EPS);
 }
 
 }  // namespace PhysicsQueries3DTest_cpp

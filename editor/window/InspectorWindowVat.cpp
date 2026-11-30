@@ -343,6 +343,9 @@ namespace jasperengine::editor{
         std::string crowdResult;
         bool crowdResultOk = false;
         bool crowdOnSurface = false;
+        // fewer than Count fit (planCrowd): the dialog asks before it creates them
+        bool crowdShort = false;
+        int crowdShortPlaced = 0;
 
         void forgetProject(const fs::path& path){
             if (project == path) return;
@@ -1266,6 +1269,7 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
                 state.crowd.center = transform.worldPosition;
             }
             state.crowdResult.clear();
+            state.crowdShort = false;
             ImGui::OpenPopup(popup);
         }
     }
@@ -1374,6 +1378,47 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
 
     const bool canCreate = sceneProject && sceneProject->scene && sceneProject->sceneType == SceneType::SCENE_3D &&
                            sceneProject->playState == ScenePlayState::STOPPED;
+    // the crowd as created, the selection then shown instead of the asset view
+    auto create = [&](){
+        const ev::CrowdResult result = ev::createCrowd(project, sceneProject->id, crowd);
+        state.crowdResult = result.message;
+        state.crowdResultOk = result.ok;
+        state.crowdShort = false;
+        if (result.ok){
+            Out::info("Create Crowd: %s", result.message.c_str());
+            project->clearInspectedAsset();
+            ImGui::CloseCurrentPopup();
+        }
+    };
+    if (state.crowdShort){
+        // fewer than Count fit: asked here, before anything is created
+        EditorModal::message(state.crowdResult);
+        ImGui::Separator();
+        warningText(state.crowdResult);
+        ImGui::BeginDisabled(!canCreate);
+        if (EditorModal::button((ICON_FA_PEOPLE_GROUP " Create " + std::to_string(state.crowdShortPlaced) + "##crowd_create_fewer").c_str(),
+                                "create_fewer", ImVec2(140, 0))){
+            create();
+        }
+        ImGui::EndDisabled();
+        UIProbe::item("crowd.createFewer");
+        ImGui::SetItemTooltip("Create the crowd with the instances that fit");
+        ImGui::SameLine();
+        if (EditorModal::button(ICON_FA_ARROW_LEFT " Back##crowd_back", "back", ImVec2(120, 0))){
+            state.crowdShort = false;
+            state.crowdResult.clear();
+        }
+        UIProbe::item("crowd.back");
+        ImGui::SetItemTooltip("Change the settings: enlarge the area or lower the spacing");
+        ImGui::SameLine();
+        if (EditorModal::button("Cancel##crowd_short_cancel", "cancel", ImVec2(120, 0))){
+            state.crowdShort = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+        return;
+    }
+
     EditorModal::error(!state.crowdResult.empty() && !state.crowdResultOk ? state.crowdResult :
                        canCreate ? std::string() : std::string("Open a 3D scene (and stop the game) to create a crowd in it"));
     ImGui::Separator();
@@ -1388,14 +1433,17 @@ void editor::InspectorWindow::drawCreateCrowdDialog(){
         if (crowd.clipWeights.size() == 1 && crowd.clipWeights[0].clip == data.clips[0].name){
             crowd.clipWeights.clear();      // every instance plays the default clip: nothing per instance
         }
-        const ev::CrowdResult result = ev::createCrowd(project, sceneProject->id, crowd);
-        state.crowdResult = result.message;
-        state.crowdResultOk = result.ok;
-        if (result.ok){
-            Out::info("Create Crowd: %s", result.message.c_str());
-            // the new GameObject is shown (the asset view gives way to the selection)
-            project->clearInspectedAsset();
-            ImGui::CloseCurrentPopup();
+        const ev::CrowdResult plan = ev::planCrowd(project, sceneProject->id, crowd);
+        if (!plan.ok){
+            state.crowdResult = plan.message;
+            state.crowdResultOk = false;
+        }else if (plan.placed < plan.requested){
+            state.crowdShort = true;
+            state.crowdShortPlaced = plan.placed;
+            state.crowdResult = plan.message;
+            state.crowdResultOk = true;
+        }else{
+            create();
         }
     }
     ImGui::EndDisabled();

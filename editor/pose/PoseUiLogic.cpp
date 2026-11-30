@@ -374,7 +374,11 @@ poseui::Edit poseui::deletePoses(const pose::PoseAnimationData& data, const std:
 }
 
 poseui::Edit poseui::mirrorPoses(const pose::PoseAnimationData& data, const std::vector<int>& selected, int primary){
-    return eachSelected(data, selected, primary, [](pose::PoseKey& key){ key.body = pose::mirrorBodyPose(key.body); });
+    // the mirror image of "Contact R" is "Contact L", as Duplicate Mirrored names it (#118)
+    return eachSelected(data, selected, primary, [](pose::PoseKey& key){
+        key.body = pose::mirrorBodyPose(key.body);
+        key.name = mirrorPoseName(key.name);
+    });
 }
 
 poseui::Edit poseui::pastePose(const pose::PoseAnimationData& data, const std::vector<int>& selected, int primary, const pose::PoseKey& source){

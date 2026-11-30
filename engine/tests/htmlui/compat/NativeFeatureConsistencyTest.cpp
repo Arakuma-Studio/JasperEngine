@@ -219,6 +219,8 @@ namespace {
         {ForkFeature::CurrentColor, SampleKind::Declaration, "background-color: currentColor", "var(--html-current-color", ""},
         {ForkFeature::CurrentColor, SampleKind::Declaration, "color: currentcolor", "var(--html-unset)", ""},
         {ForkFeature::CurrentColor, SampleKind::Declaration, "border-color: currentcolor", "var(--html-current-color", ""},
+        // (#572: RmlUi's image-color too, which got the static companion: black where the rule set no literal color)
+        {ForkFeature::CurrentColor, SampleKind::Declaration, "image-color: currentColor", "var(--html-current-color", ""},
         {ForkFeature::CurrentColor, SampleKind::Declaration, "border-top-color: color-mix(in srgb, currentcolor 40%, blue)", "", "HTMLUI-CSS-0016"},
         {ForkFeature::CurrentColor, SampleKind::Declaration, "background-color: color-mix(in oklab, currentColor, white)", "", "HTMLUI-CSS-0016"},
         {ForkFeature::ExtraUnits, SampleKind::Declaration, "width: 10vmin", "", "HTMLUI-CSS-0013"},

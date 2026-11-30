@@ -4,7 +4,7 @@
 decoder only: `src/woff2_dec.cc`, `woff2_common.cc`, `table_tags.cc`, `variable_length.cc`,
 `woff2_out.cc`, the headers they include (`buffer.h`, `port.h`, `round.h`, `store_bytes.h`,
 `table_tags.h`, `variable_length.h`, `woff2_common.h`), `include/woff2/decode.h` and `output.h`,
-and `LICENSE`, unmodified but for the patch below. The encoder, the command-line tools and the
+and `LICENSE`, unmodified but for the patches below. The encoder, the command-line tools and the
 bundled Brotli submodule are not vendored (the decoder links `libs/brotli/`).
 
 The editor uses it to import `.woff2` web fonts as TrueType or OpenType files: Brotli, then the
@@ -24,3 +24,8 @@ Each changed place carries a `JasperEngine patch` comment.
    misaligned pointer was undefined behaviour, which UBSan stopped the editor tests on
    (`WebFontDecodeTest`, `FontCatalogTest` under `SANITIZE=address,undefined`). Drop it when updating
    to a release that contains that commit.
+2. `include/woff2/output.h` includes `<stdint.h>` and `<stddef.h>`: it uses `uint8_t` and `size_t`
+   and relied on `<algorithm>`, `<cstring>`, `<memory>` and `<string>` to bring them, which newer
+   libstdc++ no longer do (GCC 16 stopped `woff2_out.cc` with "'uint8_t' does not name a type",
+   issue #195). Upstream added the same `<stdint.h>` in `1f184d05566b` (after 1.0.2); drop it when
+   updating to a release that contains that commit.

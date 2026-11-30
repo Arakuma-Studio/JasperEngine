@@ -73,9 +73,10 @@ namespace {
         return false;
     }
 
+    // (a passive listener observes the press: it does not make the element take it)
     bool isClickListener(const HtmlUIEventListener& listener){
         const std::string& type = listener.getDomType();
-        return type == "click" || type == "pointerdown" || type == "mousedown";
+        return !listener.isPassive() && (type == "click" || type == "pointerdown" || type == "mousedown");
     }
 
     // ... and the wheel only (the RmlUi name of the DOM wheel event is mousescroll)
@@ -85,11 +86,13 @@ namespace {
 
     // the type of the element's first listener of a kind: addEventListener (Lua or C++) or a
     // data-event-* binding (the engine's inline handlers: on* attributes are JavaScript, dropped
-    // by the compat layer); "" for none
+    // by the compat layer); "" for none. Passive listeners ({passive = true}) only observe (#264)
     std::string pageListener(Rml::Element* element, bool (*kind)(const std::string&)){
         if (!element)
             return std::string();
         for (HtmlUIEventListener* listener : HtmlUIEventListener::listenersOf(element)){
+            if (listener->isPassive())
+                continue;
             if (kind(listener->getDomType()))
                 return listener->getDomType();
             if (kind(listener->getRmlType()))
@@ -143,8 +146,9 @@ namespace {
         diagnostic.severity = htmlui::compat::Severity::Info;
         diagnostic.message = "a '" + type + "' listener on <" + name + "> makes the page take presses: the document now takes every "
                              "press on its empty parts, which no longer reach the documents below or the game";
-        diagnostic.suggestion = "listen on the elements that take the press; move, up, over and out listeners on the page take "
-                                "nothing, a wheel listener only the wheel";
+        diagnostic.suggestion = "listen on the elements that take the press, or pass {passive = true} to addEventListener to only "
+                                "observe presses; move, up, over and out listeners on the page take nothing, a wheel listener only "
+                                "the wheel";
         diagnostic.subject = type;
         htmlui::compat::DocumentLoader::addRuntimeDiagnostic(document, diagnostic);
         Log::print("[HTML UI] %s", htmlui::compat::toText(diagnostic).c_str());

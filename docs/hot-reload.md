@@ -16,7 +16,7 @@ reload. (Specification: [specs/S05-file-watcher-hot-reload.md](specs/S05-file-wa
 | Shader (`.vert`, `.frag`, `.glsl`) | Only the forks whose files or `#include`s hold the file are compiled again, on a worker. The old program stays bound until the new one compiled; a compile error keeps it and is reported with its file and line. |
 | Audio (`.wav`, `.ogg`, `.mp3`, `.flac`) | A new sample replaces the old one: a sound that is playing finishes, the next play uses the new file. |
 | Font (`.ttf`, `.otf`) | Loaded again; texts using it rebuild their glyph atlas. |
-| Lua script | Script properties of the GameObjects using it are read again, its syntax is checked, the lua-language-server stubs are written. While a scene plays this waits until Play stops. |
+| Lua script | Script properties of the GameObjects using it are read again, its syntax is checked, the lua-language-server stubs are written. While a scene plays, its new code runs in the live objects at the next frame (Preferences > Scripting > Script Changes While Playing: [Lua hot reload during Play](scripting.md#lua-hot-reload-during-play)), during a recording too. |
 | C++ script | Its properties are read again; the scripts need a build, as before. |
 | HTML UI (`.html`, `.css` and what documents read) | The documents reading it reload (`[HTML UI] Reloaded ...` in the Console). |
 | Prefab not open | Its instances follow the file (unsaved edits in the editor win). |

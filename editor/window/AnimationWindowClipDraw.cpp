@@ -11,6 +11,7 @@
 #include "component/Transform.h"
 #include "util/FileUtils.h"
 #include "AnimationWindowClipUtil.h"
+#include "widget/CanvasNavigation.h"
 #include "animation/PropertyBindings.h"
 #include "animation/ClipPropertyNames.h"
 #include "animation/ClipTangents.h"
@@ -948,30 +949,48 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     drawList->AddText(ImVec2(origin.x + 8.0f * m.s, origin.y + m.rulerHeight + (m.eventsHeight - ImGui::GetTextLineHeight()) * 0.5f),
                       clipui::color(Theme::Colors::SubtleText), "Events");
 
-    // the label column's splitter (on the header: the rows' child window is above the parent)
-    ImGui::SetCursorScreenPos(ImVec2(keyAreaX - 4.0f * m.s, origin.y));
-    ImGui::InvisibleButton("##clip_splitter", ImVec2(8.0f * m.s, headerHeight));
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-    if (ImGui::IsItemActivated()) dragStartLabelWidth = labelWidth;
-    if (ImGui::IsItemActive()){
-        labelWidth = std::clamp(dragStartLabelWidth + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x / m.s, 160.0f, 900.0f);
-    }
-    // the width is kept with the editor layout
-    if (ImGui::IsItemDeactivated()) saveSettings();
-    ImGui::SetItemTooltip("Drag to resize the property column");
+    // the label column's splitter, the whole height of the sheet: a hit area on the header and one
+    // in the rows' child window (it is above the parent there), sharing the drag. Submitted before
+    // what it overlaps, so it takes the hover
+    auto labelSplitter = [&](const char* id, float y, float height){
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(keyAreaX - 4.0f * m.s, y));
+        ImGui::InvisibleButton(id, ImVec2(8.0f * m.s, std::max(1.0f, height)));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (ImGui::IsItemActivated()) dragStartLabelWidth = labelWidth;
+        if (ImGui::IsItemActive()){
+            labelWidth = std::clamp(dragStartLabelWidth + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x / m.s, 160.0f, 900.0f);
+        }
+        // the width is kept with the editor layout
+        if (ImGui::IsItemDeactivated()) saveSettings();
+        ImGui::SetItemTooltip("Drag to resize the property column");
+        ImGui::SetCursorScreenPos(cursor);
+    };
+    // the curves view draws in this window: there the header's area runs down the sheet
+    labelSplitter("##clip_splitter", origin.y, view == View::Curves ? sheetHeight : headerHeight);
 
     // zoom and pan with the wheel (over the header, or Ctrl: zoom at the mouse; Shift: pan)
     const bool overSheet = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
                            io.MousePos.x >= keyAreaX && io.MousePos.x <= keyAreaX + keyAreaWidth &&
                            io.MousePos.y >= origin.y && io.MousePos.y <= origin.y + sheetHeight;
-    if (overSheet && io.MouseWheel != 0.0f && (io.KeyCtrl || rulerHovered || eventsHovered)){
+    // a trackpad: a pinch zooms at the mouse, a sideways two-finger drag pans the time (the rows scroll
+    // with the vertical part as a list does)
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##ClipSheetNavigation"), overSheet);
+    // the Curves view zooms and pans its values with the pinch and the vertical drag
+    const bool curvesBelow = view == View::Curves && !rulerHovered && !eventsHovered;
+    curvesTrackpadZoom = curvesBelow ? nav.zoom : 0.0f;
+    curvesTrackpadPanY = curvesBelow ? nav.panY : 0.0f;
+    const float zoomWheel = (io.KeyCtrl || rulerHovered || eventsHovered) ? nav.wheelY : 0.0f;
+    const float timeZoom = zoomWheel + (curvesBelow ? 0.0f : nav.zoom);
+    if (timeZoom != 0.0f){
         const float anchor = timeAt(io.MousePos.x);
-        pixelsPerSecond = std::clamp(pixelsPerSecond * (1.0f + io.MouseWheel * 0.1f), 10.0f, 4000.0f);
+        pixelsPerSecond = std::clamp(pixelsPerSecond * std::max(0.05f, 1.0f + timeZoom * 0.1f), 10.0f, 4000.0f);
         scrollX = std::max(0.0f, anchor * pixelsPerSecond - (io.MousePos.x - timeX));
-    }else if (overSheet && (io.MouseWheelH != 0.0f || (io.KeyShift && io.MouseWheel != 0.0f))){
-        const float wheel = io.MouseWheelH != 0.0f ? io.MouseWheelH : io.MouseWheel;
+    }else if (nav.wheelX != 0.0f || (io.KeyShift && nav.wheelY != 0.0f)){
+        const float wheel = nav.wheelX != 0.0f ? nav.wheelX : nav.wheelY;
         scrollX = std::max(0.0f, scrollX - wheel * 60.0f * m.s);
     }
+    if (nav.panX != 0.0f) scrollX = std::max(0.0f, scrollX - nav.panX);
     if (overSheet && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) scrollX = std::max(0.0f, scrollX - io.MouseDelta.x);
 
     const float playX = xAt(c.getTime());
@@ -989,6 +1008,7 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
         const float contentHeight = std::max((float)rows.size() * m.rowHeight + m.rowHeight, ImGui::GetContentRegionAvail().y);
         const ImVec2 clipMin = ImGui::GetWindowPos();
         const ImVec2 clipMax = ImVec2(clipMin.x + ImGui::GetWindowSize().x, clipMin.y + ImGui::GetWindowSize().y);
+        labelSplitter("##clip_splitter_rows", clipMin.y, clipMax.y - clipMin.y);
 
         // backgrounds: the timeline is red while recording, blue while previewing (Unity)
         const ImU32 keyBackground = c.isRecording() ? clipui::color(Theme::Colors::ErrorText, 0.22f)

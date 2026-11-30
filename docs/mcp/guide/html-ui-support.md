@@ -1333,7 +1333,7 @@ A construct that is not native is reported where it is written (`check --ui`, th
 | `text-decoration-thickness` | native | decoration details are not supported (Info); native with the fork | draw a custom line with border-bottom (and padding-bottom) or a box-shadow |
 | `text-effect` | emulated | engine extension: per-character animation of the text (wave, bounce, shake, pulse, typewriter, fade-in, grow, unfold, rainbow, gradient), the native Text Effect's formulas |  |
 | `text-effect-iteration` | emulated | engine extension: how many times the one-shot text effects run (infinite or an integer); texteffectend after the last |  |
-| `text-effect-time` | emulated | engine extension: the clock of the text effects: auto (the UI Document's Update Mode), ui (unscaled, runs at Engine.timeScale 0) or game (scaled game time) |  |
+| `text-effect-time` | emulated | engine extension: the clock of the text effects: auto (the UI Document's Update Mode), ui (unscaled, runs at Engine.timeScale 0), game (scaled game time) or pausable (real time that holds while the game is paused) |  |
 | `text-emphasis` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |
 | `text-emphasis-color` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |
 | `text-emphasis-position` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |
@@ -1535,7 +1535,7 @@ Values of a property that are not handled like the property's other values; `<..
 | `background-image` | `image-set()` | rewritten | candidate chosen by the dp ratio |  |
 | `background-image` | `paint()` | unsupported | image function not supported; layer dropped (Warning) (HTMLUI-CSS-0004) | use url() or a gradient |
 | `background-image` | `url()` | rewritten | compat html-layer decorator |  |
-| `border-radius` | `<h> / <v>` | approximated | elliptical radii use the horizontal radius (Warning) (HTMLUI-CSS-0006) |  |
+| `border-radius` | `<h> / <v>` | native | elliptical a / b radii as in CSS (PercentRadius) |  |
 | `border-radius` | `<percentage>` | native | percentages of the box's width and height, as in CSS (PercentRadius) |  |
 | `border-style` | `dashed` | native | as in CSS (BorderStyle) |  |
 | `border-style` | `dotted` | native | as in CSS (BorderStyle) |  |
@@ -2323,6 +2323,7 @@ Severity "by case": the construct decides (the default is given).
 | Code | Severity | Meaning |
 |---|---|---|
 | `HTMLUI-FONT-0001` | by case (info) | **Characters drawn by a fallback font** (`fallback-glyph`): Characters of the text are not in the first available face of its font-family list; a fallback face (a later family of the list, a registered fallback font or the built-in Roboto and Noto Sans Arabic) draws them, in the text's weight and style, with its font-effect and text-effect. They can look different from the rest of the text. Use a font that has the characters, or name one that has them after it in font-family. An info once the text is drawn; a warning from check --ui and inspect_ui of a file, for the static text of the document's own fonts. |
+| `HTMLUI-FONT-0002` | warning | **Characters no font has** (`missing-glyph`): Characters of the text are in no face of its font chain (the font-family list, the registered fallback fonts, the built-in Roboto and Noto Sans Arabic): each draws as an empty box. No emoji or symbol font is built in. Add a font that has them to font-family or as a fallback font, or use other characters. Reported once the text is drawn. |
 
 ### FX
 
