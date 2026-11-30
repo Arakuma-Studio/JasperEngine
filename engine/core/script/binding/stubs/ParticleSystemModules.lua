@@ -46,6 +46,7 @@
 ---@field useUnscaledTime boolean
 ---@field stopAction string
 ---@field emitterVelocityMode string
+---@field cullingMode string
 ---@field randomSeed integer
 ---@field startSizeX MinMaxCurve|number|{min: number, max: number}
 ---@field startSizeXMultiplier number
@@ -412,6 +413,7 @@
 ---@field texture string
 ---@field textureGuid string
 ---@field textureTiling Vector4
+---@field textureFilter string
 ---@field untexturedShape string
 ---@field trailTexture string
 ---@field trailTextureGuid string

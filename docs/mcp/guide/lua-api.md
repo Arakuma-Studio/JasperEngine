@@ -547,14 +547,14 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltatime` | ro | seconds since last frame (clamped, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
+| `deltatime` | ro | seconds since last frame (capped at `maxDeltatime`, times `timeScale`). Same value inside `onFixedUpdate` (`Time.deltaTime` gives the fixed step there, 2.16). |
 | `unscaledDeltatime`, `unscaledTime` | ro | the frame delta before `timeScale` (0 while paused or held) and its sum: `Time.unscaledDeltaTime` / `Time.unscaledTime` |
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
 | `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
-| `gameTime` | ro | scaled seconds the update loop has run since start (not while paused or held) |
-| `frameCount` | ro | frames the update loop has run since start (not while paused or held) |
+| `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
+| `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
 | `framerate` | ro | fps (measured) |
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
@@ -1080,6 +1080,7 @@ subfolder). Use it for shared helper modules.
 | `Device.tier` | ro | `DeviceTier.Low`, `Medium`, `High`, `Ultra`: the tier in effect (set, simulated or detected) |
 | `Device.gpuName`, `Device.tierReason` | ro | the renderer name, and why it got its tier |
 | `Device.tierApplied` | ro | false in the editor until the Game view simulates a tier or a script sets one |
+| `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (desktops and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |
@@ -1147,7 +1148,7 @@ count. A tag the project does not define logs "Tag: X is not defined." and finds
 
 | Name | Kind |
 |---|---|
-| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional) |
+| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional; the path from the project or from `assets/`, or the file name of a prefab no other shares) |
 | `PrefabAsset()` | empty constructor |
 | `id`, `valid`, `guid`, `path`, `name` | ro properties |
 | `isValid()` | method |
@@ -1266,7 +1267,9 @@ An engine overlay that covers the screen in an ink colour and reveals it again: 
 loads and covers the HUD's layer scenes and the loading scene (`jasper://docs/pixel-fx` has every
 kind and option). Kinds are names or `TransitionKind` values (`IRIS`, `BLINDS`, `SLASH`,
 `PIXEL_DISSOLVE`, `CRT_OFF`, `BURN_AWAY`, `FADE`); a left-out kind, duration or option comes from
-Project Settings > Graphics > Screen Transitions. Unscaled time.
+Project Settings > Graphics > Screen Transitions (the rim then takes the project's ramp, or the
+built-in orange ember ramp: give `opts.rampColors = {"#1a1a2e", "#ffffff"}`, 1-16 colours inner to
+outer, or `palette` and `ramp` for a matching rim). Unscaled time.
 
 | Member | |
 |---|---|
@@ -1320,6 +1323,7 @@ Entities are plain integers (`0` = none).
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
 | `isEntityCreated(e)` | |
+| `hasComponent(e, className)` | whether entity `e` has the component of that wrapper (`"Mesh"`, `"Camera"`...) |
 | `setEntityActive(e, b)`, `isEntityActive(e)`, `isEntityActiveInHierarchy(e)` | |
 | `setEntityTag(e, tag)` (tag must be defined in project), `getEntityTag(e)` | |
 | `setEntityLayer(e, n)`, `getEntityLayer(e)` | |
@@ -1331,6 +1335,7 @@ Entities are plain integers (`0` = none).
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |
+| `sceneTime` (number, rw), `sceneTimePaused` (bool, rw) | the scene clock game-time shaders animate on (`Water.getTime(scene)`): seconds the scene has run, scaled by `Time.timeScale`; set it to jump the animation, pause it to hold it while the game runs (it already holds while the game is paused) |
 | `fixedTimestep` (number, rw) | the fixed step (seconds) while this is the main scene, 0 = the project's (default); the scene setting `fixed_timestep`. A load into this scene applies it before its scripts' `init`; a load into a scene without one after it brings the project's back. Setting it at runtime takes effect at the next load: change the running step with `Time.fixedDeltaTime` |
 | `physics2DSubSteps` (integer, rw) | Box2D sub-steps of each fixed step, 1-16 (default 4); the scene setting `physics_2d_sub_steps` |
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
@@ -1834,16 +1839,16 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 
 | Name | Kind | Notes |
 |---|---|---|
-| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop |
+| `deltaTime` | ro | game seconds of this frame (times `timeScale`, 0 during a hit-stop); inside `onFixedUpdate` (a fixed step) the fixed step `fixedDeltaTime`; inside a Hit Stop Exempt GameObject's callbacks the delta without the hit-stop. A frame is capped at `maximumDeltaTime` (default 0.25 s) before `timeScale`: a frame that stalls (a scene load, shaders being made) still moves motion driven by `deltaTime` by up to that much at once. Motion that must be seen frame by frame needs a lower cap (Project Settings > Time > Maximum Allowed Timestep) |
 | `unscaledDeltaTime` | ro | the frame delta before `timeScale` (runs at time scale 0: pause menus); inside a fixed step `fixedUnscaledDeltaTime`; 0 while the app or the editor's Play is paused |
 | `fixedDeltaTime` | rw | game seconds per fixed step (physics, `onFixedUpdate`): starts at Project Settings > Time > Fixed Timestep (`time.fixed_timestep`, default 1/60); a scene's Fixed Timestep (`scene.fixedTimestep`) applies when a load makes it the main scene; a value set here survives loads into scenes without one |
 | `fixedUnscaledDeltaTime` | ro | `fixedDeltaTime / timeScale` (0 at time scale 0) |
-| `time` | ro | game seconds since start (inside a fixed step, `fixedTime`) |
-| `fixedTime` | ro | sum of the fixed steps run (inside a step: the time at its start) |
-| `unscaledTime` | ro | sum of `unscaledDeltaTime` |
+| `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
+| `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
+| `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
 | `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
-| `frameCount` | ro | frames the update loop has run |
+| `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
 | `maximumDeltaTime` | rw | cap of a frame's delta: starts at Project Settings > Time > Maximum Allowed Timestep (`time.maximum_delta_time`, default 0.25); values <= 0 are ignored with a warning |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
@@ -2112,7 +2117,7 @@ assert(Vector2(0, 0):moveTowards(Vector2(3, 4), 2.5) == Vector2(1.5, 2))
 | `Quaternion()` | identity (w=1); same as `Quaternion.IDENTITY` |
 | `Quaternion(w, x, y, z)` | raw components (w first) |
 | `Quaternion(xDeg, yDeg, zDeg)` | Euler angles in default units (degrees), ZYX order |
-| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)` |
+| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)`: `Quaternion(x, y, z, RotationOrder.YXZ)` is not Euler angles (`check --lua` and `check_script` warn on it) |
 | `Quaternion(angle, axisVector3)` | angle-axis (a unit axis); `Quaternion.angleAxis(angle, axis)` normalizes the axis (Unity's `AngleAxis`) |
 | `Quaternion(Matrix3)`, `Quaternion(Matrix4)`, `Quaternion(xAxis, yAxis, zAxis)` | |
 | `Quaternion.IDENTITY` | static |
@@ -2233,8 +2238,9 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
-Script instances (`self`) have the same five methods for their own GameObject:
+Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
 non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:getScript("Enemy") ---@type Enemy`.
 
@@ -2288,8 +2294,10 @@ GameObject.destroy(holder)
 GameObject.destroy(arm)
 ```
 
-There is no `getComponent`: wrap the same entity with the class you need
-(`Sprite(self.scene, self.entity)`).
+`go:getComponent("Sprite")` gives the wrapper of a component the GameObject has, nil without it
+(`go:hasComponent("Sprite")` asks); wrapping the entity yourself (`Sprite(self.scene, self.entity)`)
+works too, but a member of a wrapper over a missing component raises
+`Retrieving non-existent component SpriteComponent: entity <id>`.
 
 **2D draw order.** A 2D or UI scene's camera draws without a depth test, in Hierarchy order: a
 parent before its children, and among siblings the later one on top (a GameObject created at
@@ -2318,9 +2326,15 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
+| `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
 | `setShaderUniform(name, float/Vector2/3/4)`, `getShaderUniform(name)`, `removeShaderUniform(name)` | methods: a value under its materials' parameters (a material setting the same name wins, and a warning says so): to win over the material use a `MaterialPropertyBlock` |
 | instancing: `createInstancedMesh()`, `addInstance(...)`, `updateInstance(i, ...)`, `removeInstance(i)`, `getNumInstances()`, `clearInstances()` | methods |
 
+`Material.load(path)` returns a copy of a `.material` asset's material ("assets/" optional), as a mesh
+of the running scenes uses it: `mesh:setMaterial(Material.load("Models/Coin/Coin.material"))` gives a
+runtime mesh the asset's look, edits of the asset included. Only materials of the build: one no mesh of a
+running scene uses gives nil and an error naming the fix (put it on a mesh of the scene; a hidden
+template works). A walk of the scene's meshes: load once, not every frame.
 `Material` (rw): `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `alphaMode`,
 `alphaCutoff`, `emissiveFactor`, `baseColorTexture`, `emissiveTexture`,
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture`, `lighting`
@@ -2451,6 +2465,11 @@ segments quads, 1..255, for `library:water` WAVES), `createWall(w, h [, tiles])`
 `(baseR, topR, h)` / `(r, h, slices, stacks)` / `(baseR, topR, h, slices, stacks)`,
 `createCapsule(...)` (same overload shapes as cylinder), `createTorus(r, ringR [, sides, rings])`.
 Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)`.
+Axes (local space, every shape centred on the origin): `createPlane` and `createGrid` lie in XZ facing +Y
+(width along X, depth along Z, uv (0, 0) at -X -Z); `createWall` stands in XY facing +Z, the way a camera
+looks at it from +Z (width along X, height along Y, uv (0, 0) at the top left); `createBox` spans width
+on X, height on Y, depth on Z; `createSphere`, `createCylinder` and `createCapsule` stand along Y (a
+capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ around Y.
 
 ### 4.5 Sprite (Mesh)
 
@@ -2873,19 +2892,27 @@ end
 ### 4.9 Camera (GameObject) - partial
 
 rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `rightClip`,
-`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`,
+`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`
+(the vertical field of view in degrees, the default angle unit; MCP's and the scene's `camera.yfov` is radians:
+0.75 there is 43 here),
 `target` (Vector3), `useTarget`, `up` (Vector3), `autoResize`, `orthographicSize` (Unity's Size: half the view's
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
 `oitWeightScale` (`jasper://docs/lighting`).
-Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfov, aspect, near,
+Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
 `getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
+top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
+units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
+is its inverse. Both, and `screenToRay`, use the camera's pose now: a move of the camera or its rig
+earlier in the frame is included. The three matrix getters are the last update's (what the last frame
+drew): a projection with them in `onUpdate` / `onPostUpdate` after a move lags one frame.
 `Camera(scene)` starts in target mode (`useTarget` true): the view is a look-at of `target` (the
 origin until set) and the rotation is ignored. Set `cam.useTarget = false` (`disableTarget()`) to aim
 it with the GameObject's rotation, as Unity and the editor's GameObject > Camera do: forward is
@@ -3242,8 +3269,10 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
 | `attachToParentBody` | rw bool | its colliders join the nearest parent's Rigidbody 2D (compound body); no body of its own |
 | `attachedRigidbody` | ro `Rigidbody2D` or nil | the body its colliders joined |
-| `linearVelocity` | rw `Vector2` | points per second |
-| `angularVelocity` | rw | |
+| `linearVelocity` | rw `Vector2` | points per second: the centre of mass' velocity |
+| `angularVelocity` | rw number | radians per second (Box2D's unit), counter-clockwise; not the degrees of `angle` |
+| `worldCenterOfMass` | ro `Vector2` | the centre of mass in world points (Unity's `worldCenterOfMass`) |
+| `getPointVelocity(worldPointV2)` | method | points per second of the body's point now at that world point: `linearVelocity` plus the spin about `worldCenterOfMass` (Unity's `GetPointVelocity`) |
 | `linearDamping`, `angularDamping`, `gravityScale` | rw | saved fields too (Unity drag, gravity scale) |
 | `type` | rw | `BodyType.STATIC`, `BodyType.KINEMATIC`, `BodyType.DYNAMIC` |
 | `fixedRotation`, `bullet`, `awake`, `enableSleep`, `enabled` | rw bool | `bullet` = `collisionDetection` CONTINUOUS, `enableSleep` false = NEVER_SLEEP |
@@ -3870,7 +3899,7 @@ fog.profile = mine                 -- runtime only
 Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
 
 - `UIDocument` (GameObject; `UIDocument(scene)` adds the component, `UIDocument(scene, entity)`):
-  rw `filename`, `title`, `visible`, `sortOrder`, `updateMode` (`UIDocumentUpdateMode.UNSCALED_TIME`/`GAME_TIME`:
+  rw `filename`, `title`, `visible`, `sortOrder`, `updateMode` (`UIDocumentUpdateMode.UNSCALED_TIME`/`GAME_TIME`/`UNSCALED_PAUSABLE`:
   the clock of its animations, applied at once); ro `loaded`, `body`, `documentElement` (the
   `<html>`); `getDiagnostics()` (what the engine does not draw like a browser: a list of
   `{severity, code, name, message, suggestion, file, line, column, text}`),
@@ -3878,10 +3907,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
+  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
+  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,
-  `addEventListener(type, fn[, capture|{capture=, once=}])`, `removeEventListener(...)`,
+  `addEventListener(type, fn[, capture|{capture=, once=, passive=}])`, `removeEventListener(...)`,
   `createDataModel(name, table)` (returns the model proxy), `getDataModel(name)`,
   `removeDataModel(name)`, `getTargetTexture()` (TEXTURE mode: a `Framebuffer`, else nil),
   `getUIDocumentComponent()` (rw `filename`, `sortOrder`, `enabled`, `interactive`,

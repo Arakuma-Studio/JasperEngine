@@ -1333,7 +1333,7 @@ A construct that is not native is reported where it is written (`check --ui`, th
 | `text-decoration-thickness` | native | decoration details are not supported (Info); native with the fork | draw a custom line with border-bottom (and padding-bottom) or a box-shadow |
 | `text-effect` | emulated | engine extension: per-character animation of the text (wave, bounce, shake, pulse, typewriter, fade-in, grow, unfold, rainbow, gradient), the native Text Effect's formulas |  |
 | `text-effect-iteration` | emulated | engine extension: how many times the one-shot text effects run (infinite or an integer); texteffectend after the last |  |
-| `text-effect-time` | emulated | engine extension: the clock of the text effects: auto (the UI Document's Update Mode), ui (unscaled, runs at Engine.timeScale 0) or game (scaled game time) |  |
+| `text-effect-time` | emulated | engine extension: the clock of the text effects: auto (the UI Document's Update Mode), ui (unscaled, runs at Engine.timeScale 0), game (scaled game time) or pausable (real time that holds while the game is paused) |  |
 | `text-emphasis` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |
 | `text-emphasis-color` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |
 | `text-emphasis-position` | unsupported | emphasis marks are not supported (Info) (HTMLUI-CSS-0002) | mark the characters with a span carrying the emphasis glyph |

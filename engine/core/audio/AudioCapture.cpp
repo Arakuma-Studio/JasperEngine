@@ -924,7 +924,7 @@ AudioCapture::Line::Line(const char* kind) {
     out += "\",\"sample\":" + std::to_string(sample) + ",\"t\":";
     jsonNumber(out, (double)sample / s.rate, 6);
     out += ",\"frame\":" + std::to_string(s.frames) + ",\"game_time\":";
-    jsonNumber(out, Engine::getGameTime() - s.baseGameTime, 6);
+    jsonNumber(out, Engine::getTotalGameTime() - s.baseGameTime, 6);
 }
 
 AudioCapture::Line::~Line() {
@@ -1076,7 +1076,7 @@ bool AudioCapture::begin(const AudioCaptureOptions& options, std::string* error)
     s.startedUtc = utcText("%Y-%m-%dT%H:%M:%SZ", std::time(nullptr));
     s.rate = AudioSystem::getSoloud().getBackendSamplerate();
     s.baseFrame = AudioSystem::getMixedFrames();
-    s.baseGameTime = Engine::getGameTime();
+    s.baseGameTime = Engine::getTotalGameTime();
     s.maxFrames = (uint64_t)s.options.maxSeconds * s.rate;
     s.masterLevel.init(s.rate);
     s.mixerPath = AudioMixer::getPath();

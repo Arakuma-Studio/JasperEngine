@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PlayModeChangesWindow.h"
+#include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -108,7 +109,7 @@ void PlayModeChangesWindow::show() {
     }
     if (!pending) {
         ImGui::TextDisabled("No changes from Play mode to review.");
-        ImGui::TextDisabled("Edits made while playing are listed here after Stop.");
+        textfit::wrappedDisabled("Edits made while playing are listed here after Stop.");
         ImGui::End();
         if (!open) setOpen(false);
         return;

@@ -28,7 +28,7 @@
 namespace jasperengine {
     // the frame counter Engine::systemDraw advances after the latch
     struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; }
+        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; }
     };
 }
 

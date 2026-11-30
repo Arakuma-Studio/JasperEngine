@@ -410,6 +410,40 @@ TEST_F(LightGlowGpu, RadiusKeepsEnergy) {
     EXPECT_NEAR(b, a, 0.01 * a);
 }
 
+// #552: Pixelate's Sample Center makes each cell the one pixel at its centre, so a cell across an
+// edge (an Outline's line against the face, an Extrude's side) takes one side's colour; Average
+// mixes them (the red control)
+TEST_F(TitleFxCatalogueGpu, PixelateCenterSampleKeepsEdgesWhole) {
+    // red left of x = 9, blue from it: the canvas centre (30) puts the lines every 6 px from 0, so
+    // the cell over 6..12 straddles the edge
+    LinearImage edge;
+    edge.width = 60;
+    edge.height = 60;
+    edge.rgba.assign((size_t)edge.width * edge.height * 4, 0.0f);
+    for (int y = 0; y < edge.height; y++) {
+        for (int x = 0; x < edge.width; x++) {
+            float* p = edge.at(x, y);
+            p[x < 9 ? 0 : 2] = 1.0f;
+            p[3] = 1.0f;
+        }
+    }
+    auto mixedPixels = [&](const char* sample) {
+        LinearImage out;
+        std::string error;
+        EXPECT_TRUE(rig->runEffect("pixelate", Json{{"size", 6}, {"sample", sample}}, edge, 1.0f, out, error)) << error;
+        int mixed = 0;
+        for (int y = 0; y < out.height; y++) {
+            for (int x = 0; x < out.width; x++) {
+                const float* o = out.at(x, y);
+                if (o[0] > 0.02f && o[2] > 0.02f) mixed++;
+            }
+        }
+        return mixed;
+    };
+    EXPECT_GT(mixedPixels("average"), 0) << "averaged cells over the edge mix red and blue";
+    EXPECT_EQ(mixedPixels("center"), 0);
+}
+
 // AC4: Pachislop parity of the ported effects. The exceptions (at most ten, §7) are the effects
 // whose S83 design departs from Pachislop's on purpose; each still renders and is reported
 TEST_F(TitleFxCatalogueGpu, PachislopParity) {

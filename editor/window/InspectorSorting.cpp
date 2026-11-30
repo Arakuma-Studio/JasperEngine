@@ -6,6 +6,7 @@
 // edit is one scene undo step (PropertyCmd through propertyRow).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "component/SortingGroupComponent.h"
 #include "component/SpriteBatchComponent.h"
@@ -77,6 +78,6 @@ void editor::InspectorWindow::drawSpriteBatchComponent(ComponentType cpType, Sce
     ImGui::EndDisabled();
     UIProbe::item("spritebatch.instances");
     if (batch.count == 0){
-        ImGui::TextDisabled("Filled by scripts: SpriteBatch:setPositions (docs/rendering/sprite-batch.md)");
+        editor::textfit::wrappedDisabled("Filled by scripts: SpriteBatch:setPositions (docs/rendering/sprite-batch.md)");
     }
 }

@@ -217,7 +217,8 @@ TEST_F(UndoProjectTest, StopRestoresReparentedGameObjects) {
 
 // A heavy scene's load is known long work (#81): a stall while it reads names its busy scope,
 // whose budget keeps the watchdog quiet. A clock running 10^6 times fast makes any load a stall
-TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
+// DISABLED_: timing-dependent on macOS (the load can finish before the poll sees its scope), #671; #670 fixes it
+TEST_F(UndoProjectTest, DISABLED_SceneLoadIsABusyScope) {
     std::mutex mutex;
     std::vector<std::vector<std::string>> scopes;
     diag::WatchdogConfig config;

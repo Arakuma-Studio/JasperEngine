@@ -13,6 +13,7 @@
 #include "AnimationWindowClipCurves.h"
 #include "AnimationWindowClip.h"
 #include "AnimationWindowClipUtil.h"
+#include "widget/CanvasNavigation.h"
 
 #include "imgui_internal.h"
 #include "external/IconsFontAwesome6.h"
@@ -1071,15 +1072,23 @@ void AnimationWindowClip::drawCurves(SceneProject* sceneProject, ImVec2 origin, 
     }
     // the wheel zooms the values at the mouse (Ctrl: time, Shift: pan, as in the dopesheet); the
     // middle button pans time and values
-    if (hovered && io.MouseWheel != 0.0f && !io.KeyCtrl && !io.KeyShift){
+    // (a trackpad: the sheet hands over its pinch and vertical two-finger drag)
+    const float wheel = canvasMouseWheel();
+    const float valueZoom = (io.KeyCtrl || io.KeyShift ? 0.0f : wheel) + curvesTrackpadZoom;
+    if (hovered && valueZoom != 0.0f){
         const float anchor = valueAt(io.MousePos.y);
-        const float factor = 1.0f - io.MouseWheel * 0.1f;
+        const float factor = std::max(0.05f, 1.0f - valueZoom * 0.1f);
         const float low = anchor - (anchor - curveMin) * factor;
         const float high = anchor + (curveMax - anchor) * factor;
         if (high - low > 1e-5f && high - low < 1e7f){
             curveMin = low;
             curveMax = high;
         }
+    }
+    if (hovered && curvesTrackpadPanY != 0.0f){
+        const float shift = curvesTrackpadPanY / pixelsPerValue;
+        curveMin += shift;
+        curveMax += shift;
     }
     if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)){
         const float shift = io.MouseDelta.y / pixelsPerValue;

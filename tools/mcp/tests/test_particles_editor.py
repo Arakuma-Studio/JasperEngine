@@ -13,7 +13,7 @@ import asyncio
 import json
 import time
 
-from harness import Editor
+from harness import Editor, find_key
 
 CI = True
 EDITOR = {"create": True, "name": "Particles Editor CI"}
@@ -283,3 +283,30 @@ async def test_world_budget_setting(ed: Editor):
     finally:
         await ed.call("play", action="stop", fixed_fps=0)
         await ed.call("set_project_settings", values={"particles.world_budget": 0})
+
+
+async def test_texture_path_forms(ed: Editor):
+    """#521, #529, #351: create_particles takes its texture project-relative (assets/...) or in the
+    stored assets-relative form, keeps one stored form with its GUID and refuses a file that is not
+    there; a Trail Renderer's texture takes both forms too; the texture's import Filter Mode comes
+    with it (Point sampled crisp, not bilinear)."""
+    async with Editor(create=True, name="Particle Texture Paths", env={"JASPER_TEST_FLAT_NEW_PROJECT": "0"}) as p:
+        await p.call("tool_groups", enable=["particles"])
+        await p.call("generate_placeholder_art", path="assets/fx/dot.png", width=4, height=4, color="#ffffff")
+        await p.call("set_texture_import_settings", paths=["assets/fx/dot.png"], settings={"filter_mode": "point"})
+        made = await p.call("create_scene", name="Fx", type="3D", path="assets/scenes/Fx")
+        scene = made["scene"]["id"]
+        for given in ("assets/fx/dot.png", "fx/dot.png"):
+            system = (await p.call("create_particles", scene=scene, name="Dots", preset="sparks", texture=given))["particle_system"]["id"]
+            renderer = (await p.call("get_particle_effect", scene=scene, entity=system))["effect"]["modules"]["renderer"]
+            p.check_eq(renderer.get("texture"), "fx/dot.png", f"{given}: one stored form")
+            p.check(bool(renderer.get("textureGuid")), f"{given}: the texture's GUID: {renderer}")
+            p.check_eq(renderer.get("textureFilter"), "point", f"{given}: the import Filter Mode")
+        await p.check_error("create_particles", {"scene": scene, "name": "Missing", "preset": "sparks", "texture": "assets/fx/missing.png"},
+                            contains="does not exist")
+        trail_id = find_key(await p.call("create_entity", scene=scene, type="trail_renderer", name="Trail"), "entity_id", "id")
+        for given in ("assets/fx/dot.png", "fx/dot.png"):
+            await p.call("set_properties", scene=scene, entity=trail_id, values={"trailrenderer": {"texture": given}})
+            got = await p.call("get_entity", scene=scene, entity=trail_id, components=["trailrenderer"], properties=["shaderTextures"])
+            textures = got["components"]["trailrenderer"]["shaderTextures"]
+            p.check("fx/dot.png" in str(textures), f"{given}: the trail's texture: {textures!r}")

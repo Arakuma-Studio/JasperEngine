@@ -206,10 +206,13 @@ struct SceneViewSettings {
     bool previewParticles = true; // animation edit previews (Animator, Animation windows) seek the Particle Systems under them
     // T1 R56: Alt+LMB paints the armed terrain or voxel brush's alternate instead of orbiting (Terrain3D's grammar)
     bool altAlternates = false;
+    // a trackpad's two-finger drag zooms the views as a wheel does, instead of panning them (widget/CanvasNavigation.h)
+    bool twoFingerZoom = false;
 
     bool operator==(const SceneViewSettings& other) const {
         return exactPick == other.exactPick && alignToSurface == other.alignToSurface && rulers == other.rulers &&
-               previewParticles == other.previewParticles && altAlternates == other.altAlternates;
+               previewParticles == other.previewParticles && altAlternates == other.altAlternates &&
+               twoFingerZoom == other.twoFingerZoom;
     }
     bool operator!=(const SceneViewSettings& other) const { return !(*this == other); }
 };

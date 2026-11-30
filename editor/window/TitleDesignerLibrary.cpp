@@ -9,6 +9,7 @@
 // outlived its dialog (report p7), the provider's tiles here go through the preview queue.
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -289,11 +290,11 @@ void TitleDesignerWindow::drawLibrary(float width, float height) {
     wrap(160.0f);
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), "%s", v.libraryQuery.c_str());
-    ImGui::SetNextItemWidth(160.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     if (ImGui::InputTextWithHint("##libsearch", ICON_FA_MAGNIFYING_GLASS " Search", buffer, sizeof(buffer))) v.libraryQuery = buffer;
     ImGui::SameLine();
     wrap(70.0f);
-    ImGui::SetNextItemWidth(70.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(70.0f));
     const char* dims[] = {"All", "2D", "3D"};
     int dim = v.libraryDimension == "2d" ? 1 : v.libraryDimension == "3d" ? 2 : 0;
     if (ImGui::Combo("##libdim", &dim, dims, 3)) v.libraryDimension = dim == 1 ? "2d" : dim == 2 ? "3d" : "all";

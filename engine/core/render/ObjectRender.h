@@ -51,6 +51,8 @@ namespace jasperengine {
         void getTextureBinding(std::pair<int, int> slot, uint32_t& view, uint32_t& sampler) const;
         // the vertex buffer bind slots its attributes use (diagnostics, tests)
         size_t getVertexBindSlotCount() const;
+        // the attribute at that location is read per instance (diagnostics, tests)
+        bool isInputPerInstance(int location) const;
         void addTexture(std::pair<int, int> slot, ShaderStageType stage, TextureRender* texture);
         // the texture through the sampler (filter, wrap) of another one: a pass that needs
         // bilinear taps of a target the user made NEAREST

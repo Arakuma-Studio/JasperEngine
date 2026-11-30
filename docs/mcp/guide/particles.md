@@ -61,6 +61,10 @@ for a given seed and frame-rate independent.
   sizeOverLifetime, sizeBySpeed, rotationOverLifetime, rotationBySpeed, externalForces, noise,
   orbit, collision, subEmitters, textureSheetAnimation, trails, customData, setOverAge, renderer.
   Main and Renderer are always there; the others are present or not, each with `enabled`.
+- Limit Velocity's defaults are `limit` 1 and `dampen` 1 (clamped): every particle is held at 1
+  unit/s. For drag only, set `dampen: 0` (the effect's diagnostics warn otherwise).
+- Renderer `textureFilter` (default, point, bilinear, trilinear) samples the texture; assigning a
+  texture takes its import Filter Mode.
 - Unity's fields origin/main's systems had are S20's too: the effect's `startDelay` (a number or
   a random range picked per play), `useUnscaledTime`, `stopAction` (none, disable, destroy,
   callback: `onParticleSystemStopped` in scripts), `emitterVelocityMode` (transform, rigidbody);
@@ -168,7 +172,8 @@ size of the frame playing the sheet through Texture Sheet Animation) as one undo
 ```lua
 local ps = self.fire           -- a script property of type ParticleSystem, or ParticleSystem(scene, entity)
 ps:play()
-ps:emit(20, {position = Vector3(0, 1, 0), color = Vector4(1, 0.5, 0.2, 1)})  -- born at the next tick
+ps:emit(20, {position = Vector3(0, 1, 0), color = Vector4(1, 0.5, 0.2, 1)})  -- born at the next tick, on that point
+ps:emit(20, {position = Vector3(0, 1, 0), applyShapeToPosition = true})     -- spread over the Shape around it
 ps:seek(1.5)
 ps:stop(true)                  -- true also clears the particles
 ps:setFloat("Intensity", 3)    -- an exposed parameter of the effect
@@ -184,7 +189,8 @@ end)
 ```
 
 Unity's module access works on the effect (inline: the GameObject's own; an asset: copied inline
-first, said once): `ps.main.startSpeed = 4` (a number, `MinMaxCurve`, `{min, max}`),
+first, said once): `ps.main.startSpeed = 4` (any curve value: a number, `MinMaxCurve`, `{min = 2, max = 5}`),
+`ps.main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate`,
 `ps.emission.rateOverTime`, `ps.shape.radius`, `ps.noise.enabled = true`; Unity's names map
 (`startLifetime`, `startRotation` in radians as in Unity, `...Multiplier` suffixes,
 `emission:getBurst(i)` / `setBurst(i, {time, count, cycles, interval, probability})` /

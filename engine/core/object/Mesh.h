@@ -34,6 +34,13 @@ namespace jasperengine{
 
         bool load();
 
+        // Unity's Mesh.vertices / normals / uv / colors / triangles (MeshSystem::createMesh): the
+        // mesh's geometry from per-vertex arrays, one triangle submesh; empty arrays take
+        // computed normals, uv (0, 0), white, the vertices in order. False with `error` when they
+        // do not fit together
+        bool setGeometry(const std::vector<Vector3>& positions, const std::vector<Vector3>& normals, const std::vector<Vector2>& uvs,
+                         const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices, bool dynamic, std::string& error);
+
         void setTexture(const std::string& path);
         void setTexture(const std::string& id, TextureData data);
         void setTexture(Framebuffer* framebuffer);

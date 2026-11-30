@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AnimatorWindow.h"
+#include "util/TextFit.h"
 
 #include "shortcuts/CommandCatalog.h"
 
@@ -1467,7 +1468,7 @@ void AnimatorWindow::drawGraph(){
     anim::ControllerDef def = working();
     anim::StateMachineDef* machine = machineOf(def);
     if (!machine){
-        ImGui::TextDisabled("The controller has no layer: add one in the Layers tab.");
+        textfit::wrappedDisabled("The controller has no layer: add one in the Layers tab.");
         return;
     }
     // breadcrumb
@@ -1868,7 +1869,7 @@ bool AnimatorWindow::drawSelectionInspector(){
         }
     }else if (selection.kind == SelectionKind::SubMachine){
         ImGui::Text(ICON_FA_DIAGRAM_PROJECT " Sub-State Machine  %s", selection.name.c_str());
-        ImGui::TextDisabled("Double-click it in the Animator window to edit its states.");
+        textfit::wrappedDisabled("Double-click it in the Animator window to edit its states.");
         drew = true;
     }else if (selection.kind == SelectionKind::Transition){
         std::vector<anim::TransitionDef>* list = nullptr;

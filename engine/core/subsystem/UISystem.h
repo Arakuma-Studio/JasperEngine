@@ -377,6 +377,11 @@ namespace jasperengine{
 
         Rect getAnchorReferenceRect(const RectTransformComponent& layout, const Transform& transform, bool worldPosition);
 
+        // the Buttons an edit changed (needUpdateButton) updated now, not at the next update: the
+        // editor calls it before it saves, so the UIComponent their transition owns is written as
+        // it renders (#615)
+        void applyButtonUpdates();
+
         // the editor lays a scene out at a size of its choosing (0 = none set)
         void setAnchorReferenceSize(float width, float height);
         void clearAnchorReferenceSize();

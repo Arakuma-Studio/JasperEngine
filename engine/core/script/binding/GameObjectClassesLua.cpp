@@ -127,6 +127,10 @@
 #include "Collision.h"
 #include <stdexcept>
 #endif
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -1366,6 +1370,113 @@ int luaCameraShakerShakeAt(lua_State* L){
 #ifndef DISABLE_LUA_BINDINGS
 namespace {
 
+    // Mesh:setGeometry's array `field` of the options table at `table`: VectorN values or a flat
+    // list of numbers, `components` a vertex; nil leaves `out` empty. Raw reads only: nothing
+    // here raises a Lua error while C++ values are alive
+    void meshGeometryFloats(lua_State* L, int table, const char* field, int components, std::vector<float>& out){
+        lua_getfield(L, table, field);
+        const int list = lua_gettop(L);
+        if (lua_isnil(L, list)){
+            lua_pop(L, 1);
+            return;
+        }
+        if (!lua_istable(L, list)){
+            lua_pop(L, 1);
+            throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + " must be a list (Vector" + std::to_string(components) +
+                                     " values or numbers)");
+        }
+        const lua_Integer count = (lua_Integer)lua_rawlen(L, list);
+        out.reserve((size_t)count * (size_t)components);
+        for (lua_Integer i = 1; i <= count; i++){
+            lua_rawgeti(L, list, i);
+            bool ok = true;
+            if (lua_type(L, -1) == LUA_TNUMBER){
+                out.push_back((float)lua_tonumber(L, -1));
+            }else if (components == 2 && luabridge::isInstance<Vector2>(L, -1)){
+                const Vector2 v = luabridge::Stack<Vector2>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y});
+            }else if (components == 3 && luabridge::isInstance<Vector3>(L, -1)){
+                const Vector3 v = luabridge::Stack<Vector3>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y, v.z});
+            }else if (components == 4 && luabridge::isInstance<Vector4>(L, -1)){
+                const Vector4 v = luabridge::Stack<Vector4>::get(L, -1).value();
+                out.insert(out.end(), {v.x, v.y, v.z, v.w});
+            }else{
+                ok = false;
+            }
+            lua_pop(L, 1);
+            if (!ok){
+                lua_pop(L, 1);
+                throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + "[" + std::to_string((long long)i) + "] must be a Vector" +
+                                         std::to_string(components) + " or a number");
+            }
+        }
+        lua_pop(L, 1);
+        if (out.size() % (size_t)components != 0){
+            throw std::runtime_error(std::string("Mesh:setGeometry: ") + field + " has " + std::to_string(out.size()) + " numbers: " +
+                                     std::to_string(components) + " a vertex");
+        }
+    }
+
+    // Mesh:setGeometry{positions =, normals =, uvs =, colors =, indices =, dynamic =}
+    void luaMeshSetGeometry(Mesh* self, const luabridge::LuaRef& options, lua_State* L){
+        if (!options.isTable()){
+            throw std::runtime_error("Mesh:setGeometry: call it with a table, mesh:setGeometry{positions = {...}, indices = {...}}");
+        }
+        options.push(L);
+        const int table = lua_gettop(L);
+        std::vector<float> positionValues, normalValues, uvValues, colorValues;
+        try{
+            meshGeometryFloats(L, table, "positions", 3, positionValues);
+            meshGeometryFloats(L, table, "normals", 3, normalValues);
+            meshGeometryFloats(L, table, "uvs", 2, uvValues);
+            meshGeometryFloats(L, table, "colors", 4, colorValues);
+        }catch (...){
+            lua_settop(L, table - 1);
+            throw;
+        }
+        std::vector<uint32_t> indices;
+        lua_getfield(L, table, "indices");
+        if (lua_istable(L, -1)){
+            const lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+            indices.reserve((size_t)count);
+            for (lua_Integer i = 1; i <= count; i++){
+                lua_rawgeti(L, -1, i);
+                const bool integer = lua_isinteger(L, -1) != 0;
+                const lua_Integer value = integer ? lua_tointeger(L, -1) : -1;
+                lua_pop(L, 1);
+                if (value < 0 || value > (lua_Integer)std::numeric_limits<uint32_t>::max()){
+                    lua_settop(L, table - 1);
+                    throw std::runtime_error("Mesh:setGeometry: indices[" + std::to_string((long long)i) +
+                                             "] must be an integer of 0 or more (indices are 0-based)");
+                }
+                indices.push_back((uint32_t)value);
+            }
+        }else if (!lua_isnil(L, -1)){
+            lua_settop(L, table - 1);
+            throw std::runtime_error("Mesh:setGeometry: indices must be a list of integers (0-based, three a triangle)");
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, table, "dynamic");
+        const bool dynamic = lua_toboolean(L, -1) != 0;
+        lua_settop(L, table - 1);
+
+        std::vector<Vector3> positions(positionValues.size() / 3);
+        for (size_t i = 0; i < positions.size(); i++) positions[i] = Vector3(positionValues[i * 3], positionValues[i * 3 + 1], positionValues[i * 3 + 2]);
+        std::vector<Vector3> normals(normalValues.size() / 3);
+        for (size_t i = 0; i < normals.size(); i++) normals[i] = Vector3(normalValues[i * 3], normalValues[i * 3 + 1], normalValues[i * 3 + 2]);
+        std::vector<Vector2> uvs(uvValues.size() / 2);
+        for (size_t i = 0; i < uvs.size(); i++) uvs[i] = Vector2(uvValues[i * 2], uvValues[i * 2 + 1]);
+        std::vector<Vector4> colors(colorValues.size() / 4);
+        for (size_t i = 0; i < colors.size(); i++)
+            colors[i] = Vector4(colorValues[i * 4], colorValues[i * 4 + 1], colorValues[i * 4 + 2], colorValues[i * 4 + 3]);
+
+        std::string error;
+        if (!self->setGeometry(positions, normals, uvs, colors, indices, dynamic, error)){
+            throw std::runtime_error("Mesh:setGeometry: " + error);
+        }
+    }
+
     // an Analytic effect raises no particle events (S49 R19): said once a system, when a script
     // first listens to one of them
     void warnAnalyticEvents(ParticleSystem& system){
@@ -1612,6 +1723,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getScriptInChildren", &LuaBinding::luaGetScriptInChildren)
         .addFunction("getScriptsInChildren", &LuaBinding::luaGetScriptsInChildren)
         .addFunction("getScriptInParent", &LuaBinding::luaGetScriptInParent)
+        .addFunction("hasComponent", &LuaBinding::luaHasComponent)
+        .addFunction("getComponent", &LuaBinding::luaGetComponent)
         .endClass();
     registerEntityHandleProbes(L);
 
@@ -2216,6 +2329,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("depthTest", &Camera::isDepthTest, &Camera::setDepthTest)
         .addProperty("cullingMask", &getLuaCullingMask<Camera>, &setLuaCullingMask<Camera>)
         .addFunction("screenToRay", &Camera::screenToRay)
+        .addFunction("worldToScreenPoint", &Camera::worldToScreenPoint)
+        .addFunction("screenToWorldPoint", &Camera::screenToWorldPoint)
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
@@ -2569,6 +2684,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getWorldAABB", &Mesh::getWorldAABB)
         .addFunction("getNumSubmeshes", &Mesh::getNumSubmeshes)
         .addProperty("vertexCount", &Mesh::getVertexCount)
+        .addFunction("setGeometry", &luaMeshSetGeometry)
         .addProperty("receiveLights", &Mesh::isReceiveLights, &Mesh::setReceiveLights)
         .addProperty("receiveIBL", &Mesh::isReceiveIBL, &Mesh::setReceiveIBL)
         .addProperty("castShadows", &Mesh::isCastShadows, &Mesh::setCastShadows)
@@ -3018,7 +3134,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             self->stop(true, lua_gettop(L) >= 2 && lua_toboolean(L, 2) != 0);
         })
         .addFunction("restart", &ParticleSystem::restart)
-        // emit(count [, {position = Vector3, velocity = Vector3, size = n, color = Vector4, lifetime = n}])
+        // emit(count [, {position = Vector3, applyShapeToPosition = boolean, velocity = Vector3, size = n, color = Vector4, lifetime = n}]):
+        // applyShapeToPosition (Unity's EmitParams) spreads the particles over the Shape around position
         .addFunction("emit", +[](ParticleSystem* self, lua_State* L) {
             const unsigned int count = (unsigned int)luaL_checkinteger(L, 2);
             if (lua_gettop(L) < 3 || lua_isnil(L, 3)){
@@ -3033,6 +3150,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 overrides.hasPosition = true;
                 overrides.position[0] = v.x; overrides.position[1] = v.y; overrides.position[2] = v.z;
             }
+            lua_pop(L, 1);
+            lua_getfield(L, 3, "applyShapeToPosition");
+            overrides.applyShapeToPosition = lua_toboolean(L, -1) != 0;
             lua_pop(L, 1);
             lua_getfield(L, 3, "velocity");
             if (luaValueArg<Vector3>(L, -1, v)){
@@ -5554,6 +5674,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         })
         .addProperty("linearVelocity", &Rigidbody2D::getLinearVelocity, &Rigidbody2D::setLinearVelocity)
         .addProperty("angularVelocity", &Rigidbody2D::getAngularVelocity, &Rigidbody2D::setAngularVelocity)
+        .addProperty("worldCenterOfMass", &Rigidbody2D::getWorldCenterOfMass)
+        .addFunction("getPointVelocity", &Rigidbody2D::getPointVelocity)
         .addProperty("linearDamping", &Rigidbody2D::getLinearDamping, &Rigidbody2D::setLinearDamping)
         .addProperty("angularDamping", &Rigidbody2D::getAngularDamping, &Rigidbody2D::setAngularDamping)
         .addProperty("enableSleep", &Rigidbody2D::isEnableSleep, &Rigidbody2D::setEnableSleep)

@@ -40,7 +40,7 @@
 ---@field playbackRate? number
 ---@field frameRate? number
 ---@field playbackEase? AnimeEaseValue
----@field clock? "ui"|"game" # "game": runs on the scaled game time (freezes with Engine.timeScale = 0)
+---@field clock? "ui"|"game"|"pausable" # "game": runs on the scaled game time (freezes with Engine.timeScale = 0); "pausable": real time that holds while the game is paused
 ---@field onBegin? fun(self: AnimeTimer)
 ---@field onBeforeUpdate? fun(self: AnimeTimer)
 ---@field onUpdate? fun(self: AnimeTimer)

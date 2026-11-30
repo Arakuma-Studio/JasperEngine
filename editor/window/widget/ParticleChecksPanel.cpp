@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ParticleChecksPanel.h"
+#include "Theme.h"
 
 #include "Backend.h"
 #include "Log.h"
@@ -265,11 +266,11 @@ void ParticleChecksPanel::draw(Project* project){
     static const char* const platforms[] = {"mobile", "web", "desktop"};
     int platformIndex = (int)(std::find(std::begin(platforms), std::end(platforms), platform) - std::begin(platforms));
     if (platformIndex > 2) platformIndex = 0;
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     if (ImGui::Combo("Platform##particleChecks", &platformIndex, platforms, 3)) platform = platforms[platformIndex];
     UIProbe::item("particleChecks.platform");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(90.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
     ImGui::SliderInt("Frames##particleChecks", &frames, 0, ParticleEffectPreview::MAX_FRAMES);
     ImGui::SameLine();
     ImGui::BeginDisabled(pixelView);
@@ -282,7 +283,7 @@ void ParticleChecksPanel::draw(Project* project){
     UIProbe::item("particleChecks.pixel");
     if (pixelView){
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(70.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
         ImGui::SliderInt("Scale##particleChecks", &pixelScale, 1, 8);
     }
     ImGui::SameLine();
@@ -350,22 +351,22 @@ void ParticleChecksPanel::draw(Project* project){
     ImGui::SameLine();
     ImGui::RadioButton("Sequence##particleRecord", &recordKind, 1);
     if (recordKind == 0){
-        ImGui::SetNextItemWidth(70.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
         ImGui::InputInt("Columns##particleRecord", &columns);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(70.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
         ImGui::InputInt("Rows##particleRecord", &rowsCount);
         columns = std::clamp(columns, 1, ParticleSheetBake::MAX_TILES);
         rowsCount = std::clamp(rowsCount, 1, ParticleSheetBake::MAX_TILES);
     }else{
-        ImGui::SetNextItemWidth(70.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
         ImGui::InputInt("Frames##particleRecordFrames", &columns);
         columns = std::clamp(columns, 1, ParticleEffectPreview::MAX_FRAMES);
         rowsCount = 1;
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(pixelView);   // the pixel view's cells are its base pixels at Scale
-    ImGui::SetNextItemWidth(80.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
     ImGui::InputInt("Cell Size##particleRecord", &cellSize, 16);
     cellSize = std::clamp(cellSize, 16, 1024);
     ImGui::EndDisabled();
