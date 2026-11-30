@@ -2733,6 +2733,8 @@ namespace jasperengine::editor{
         // updateRender: the registry draws (its meshes reload what changed). document: names the
         // scene or prefab in one warning when values saved in it were replaced. True when one changed.
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
+        // the GUIDs of a material's references by path alone, as a load resolves them
+        void resolveMaterialRefGuids(Material& material) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode

@@ -374,4 +374,33 @@ TEST(ProjectPrefabMaterials, InstanceMeshOverrideLeavesOutScannedFlags) {
     jasperengine::editor::test::closeProject(*project);
 }
 
+// A scene an older editor saved whose submeshes link .material files holding the same values (the
+// upgrade-from-main project, tools/ci/upgrade_from_main): its copies' textures have the GUIDs the
+// load resolved, the files name them by path alone. The same textures: nothing was replaced, so
+// nothing is said (#568's warning is for a copy that differs), on the first open and after a save.
+TEST(ProjectPrefabMaterials, AMatchingCopyIsNoReplacement) {
+    jasperengine::editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path() / "project";
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/test-projects/upgrade-from-main/project", root, fs::copy_options::recursive);
+    if (!Out::memorySinkId()) Out::startLogging();
+    for (const char* when : {"first open", "after its save"}) {
+        const uint64_t cursor = Out::lastLogId();
+        std::unique_ptr<Project> project = openProject(root);
+        const uint32_t sceneId = project->findSceneByPath(root / "scenes/Level1.scene");
+        ASSERT_NE(sceneId, NULL_PROJECT_SCENE) << when;
+        if (!project->getScene(sceneId)->scene) {
+            project->loadScene(project->getScene(sceneId)->filepath, true, false, true);
+        }
+        ASSERT_NE(project->getScene(sceneId)->scene, nullptr) << when;
+        const std::vector<std::string> warnings = warningsSince(cursor, "held other values");
+        EXPECT_TRUE(warnings.empty()) << when << ": " << (warnings.empty() ? std::string() : warnings[0]);
+        std::string error;
+        ASSERT_TRUE(project->saveSceneNow(sceneId, {}, &error)) << when << ": " << error;
+        jasperengine::editor::test::closeProject(*project);
+    }
+}
+
 }  // namespace ProjectPrefabMaterialsTest_cpp
