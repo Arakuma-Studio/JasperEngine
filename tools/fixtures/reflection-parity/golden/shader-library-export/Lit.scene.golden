@@ -106,7 +106,15 @@ shaderKeys:
   - type: mesh
     properties: 77611406426
   - type: mesh
+    properties: 2199023259713
+  - type: mesh
+    properties: 2199023259736
+  - type: mesh
+    properties: 2199023260675
+  - type: mesh
     properties: 2199023260762
+  - type: mesh
+    properties: 2199056814145
   - type: mesh
     properties: 2199056814147
   - type: mesh
@@ -126,6 +134,8 @@ shaderKeys:
   - type: mesh
     properties: 2199325250650
   - type: mesh
+    properties: 2207613194328
+  - type: mesh
     properties: 2207613195354
   - type: mesh
     properties: 2207646749784
@@ -134,6 +144,8 @@ shaderKeys:
   - type: mesh
     properties: 2207915185242
   - type: mesh
+    properties: 2267742736472
+  - type: mesh
     properties: 2267742737498
   - type: mesh
     properties: 2267776291928
@@ -141,6 +153,8 @@ shaderKeys:
     properties: 2267776291930
   - type: mesh
     properties: 2268044727386
+  - type: mesh
+    properties: 2276332671064
   - type: mesh
     properties: 2276332672090
   - type: mesh
@@ -167,6 +181,9 @@ shaderKeys:
   - type: shadowcache
   - type: mesh
     properties: 5123
+    customShader: library:decal#BLEND_ALPHA,DECAL_BLEND_ALPHA,VERTEX_COLOR
+  - type: mesh
+    properties: 2199023260675
     customShader: library:decal#BLEND_ALPHA,DECAL_BLEND_ALPHA,VERTEX_COLOR
   - type: mesh
     properties: 33558595
@@ -235,6 +252,9 @@ shaderKeys:
   - type: mesh
     properties: 33559555
     customShader: library:flipbook#BLEND_ALPHA,VERTEX_COLOR
+  - type: mesh
+    properties: 2199056815107
+    customShader: library:flipbook#BLEND_ALPHA,VERTEX_COLOR
   - type: depth
     customShader: library:flipbook#VERTEX_COLOR
   - type: mesh
@@ -293,6 +313,9 @@ shaderKeys:
     properties: 33558593
     customShader: library:hologram#BLEND_ADDITIVE,BLEND_MODE_ADDITIVE,SCANLINE_TEXTURE
   - type: mesh
+    properties: 2199056814145
+    customShader: library:hologram#BLEND_ADDITIVE,BLEND_MODE_ADDITIVE,SCANLINE_TEXTURE
+  - type: mesh
     properties: 33559619
     customShader: library:matcap#BLEND_NONE,MATCAP_MODE_MULTIPLY,RIM
   - type: mesh
@@ -308,6 +331,9 @@ shaderKeys:
     customShader: library:procedural_sky#BLEND_ALPHA,CLOUDS
   - type: mesh
     properties: 33558595
+    customShader: library:rim#BLEND_ADDITIVE,TEXTURE
+  - type: mesh
+    properties: 2199056814147
     customShader: library:rim#BLEND_ADDITIVE,TEXTURE
   - type: mesh
     properties: 5210
@@ -441,6 +467,9 @@ shaderKeys:
     customShader: library:spin_bob#VERTEX_COLOR
   - type: mesh
     properties: 33559555
+    customShader: library:sprite#BLEND_ALPHA,FLASH,OUTLINE
+  - type: mesh
+    properties: 2199056815107
     customShader: library:sprite#BLEND_ALPHA,FLASH,OUTLINE
   - type: mesh
     properties: 301995074
@@ -602,6 +631,21 @@ shaderKeys:
     customShader: library:water#BLEND_ALPHA,WAVES
   - type: mesh
     properties: 77309415512
+    customShader: library:water#BLEND_ALPHA,WAVES
+  - type: mesh
+    properties: 2199023259713
+    customShader: library:water#BLEND_ALPHA,WAVES
+  - type: mesh
+    properties: 2199023259736
+    customShader: library:water#BLEND_ALPHA,WAVES
+  - type: mesh
+    properties: 2207613194328
+    customShader: library:water#BLEND_ALPHA,WAVES
+  - type: mesh
+    properties: 2267742736472
+    customShader: library:water#BLEND_ALPHA,WAVES
+  - type: mesh
+    properties: 2276332671064
     customShader: library:water#BLEND_ALPHA,WAVES
   - type: depth
     customShader: library:water#WAVES
