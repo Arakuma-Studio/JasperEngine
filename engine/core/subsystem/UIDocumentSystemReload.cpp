@@ -20,6 +20,8 @@
 #include "object/ui/HtmlUIScriptInternal.h"
 #include "htmlui/effects/EffectRegistry.h"
 
+#include <RmlUi/Core/Animation.h>
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -463,13 +465,35 @@ void UIDocumentSystem::reloadDocument(Entity entity, bool preserveState){
     reloadDocument(entity, preserveState, getReloadMode());
 }
 
+namespace {
+
+    // an element of the subtree declares a CSS animation ('animation' with a keyframes name)
+    bool playReloadDeclaresCssAnimation(Rml::Element* element){
+        const Rml::AnimationList* animations = element->GetComputedValues().animation();
+        if (animations && !animations->empty())
+            return true;
+        const int children = element->GetNumChildren(true);
+        for (int i = 0; i < children; i++){
+            if (playReloadDeclaresCssAnimation(element->GetChild(i)))
+                return true;
+        }
+        return false;
+    }
+
+}
+
 void UIDocumentSystem::reloadDocumentsForPlay(){
-    // (by entity first: a reload changes the document map)
-    std::vector<Entity> loaded;
-    loaded.reserve(documents.size());
-    for (const auto& entry : documents)
-        loaded.push_back(entry.first);
-    for (Entity entity : loaded)
+    // Only the Unscaled Time documents with CSS animations: the other clocks hold in edit mode, and a
+    // document without one would only pay the load and fire its load events again (by entity first: a
+    // reload changes the document map)
+    std::vector<Entity> stale;
+    for (const auto& entry : documents){
+        const UIDocumentComponent* component = scene->findComponent<UIDocumentComponent>(entry.first);
+        if (component && component->updateMode == UIDocumentUpdateMode::UNSCALED_TIME && entry.second &&
+            playReloadDeclaresCssAnimation(entry.second))
+            stale.push_back(entry.first);
+    }
+    for (Entity entity : stale)
         reloadDocument(entity, false, UIReloadMode::REBUILD);
 }
 
