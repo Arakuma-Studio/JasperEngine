@@ -7,6 +7,7 @@
 #include "lua.hpp"
 #include "LuaBridge.h"
 #include "Scene.h"
+#include "lighting/LightingTypes.h"
 #include "util/CanvasScaler.h"
 #include "util/TextAlignment.h"
 #include "util/TextEffects.h"
@@ -271,6 +272,11 @@ namespace luabridge
     template<> struct Stack<jasperengine::AmbientMode> : EnumWrapper<jasperengine::AmbientMode>{};
     template<> struct Stack<jasperengine::LightUnit> : EnumWrapper<jasperengine::LightUnit>{};
     template<> struct Stack<jasperengine::AreaLightShape> : EnumWrapper<jasperengine::AreaLightShape>{};
+    // baked dynamic lighting (S104)
+    template<> struct Stack<jasperengine::LightBakeMode> : EnumWrapper<jasperengine::LightBakeMode>{};
+    template<> struct Stack<jasperengine::LightBakeState> : EnumWrapper<jasperengine::LightBakeState>{};
+    template<> struct Stack<jasperengine::LightEffect> : EnumWrapper<jasperengine::LightEffect>{};
+    template<> struct Stack<jasperengine::LightPattern> : EnumWrapper<jasperengine::LightPattern>{};
     template<> struct Stack<jasperengine::TonemapMode> : EnumWrapper<jasperengine::TonemapMode>{};
     template<> struct Stack<jasperengine::MonochromeMode> : EnumWrapper<jasperengine::MonochromeMode>{};
     template<> struct Stack<jasperengine::FilmGrainType> : EnumWrapper<jasperengine::FilmGrainType>{};

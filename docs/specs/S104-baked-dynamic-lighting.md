@@ -1160,3 +1160,9 @@ Each milestone is one PR that leaves `main` shippable.
   (`MeshSystem::rebuildPrimitiveLightmap`); geometry no generator gives (edited by hand) is left as
   it is, without a set. The capsule's lit build also leaves out the zero-area triangles its index
   loop adds across each row's seam, which would span its chart.
+- **AC2's tests that need a device are in `LightEffectsGpu`** (`engine/tests/core/lighting/LightEffectsGpuTest.cpp`):
+  docs/testing.md names a GPU suite `*Gpu`. `LightEffectsGpu.MultipliesResolvedIntensity` draws
+  the multiplier against a halved intensity in lumens, the goldens are
+  `LightEffectsGpu.StrobeOnAndOffGoldens`, and `LightEffectsGpu.DoesNotRedrawStaticShadowCache`
+  counts shadow passes; `LightEffectsCore.*` keeps the CPU checks (`.DoesNotRedrawStaticShadowCache`
+  there checks the flags and revision the shadow cache keys on).

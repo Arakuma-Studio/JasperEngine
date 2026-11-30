@@ -655,6 +655,8 @@ namespace jasperengine::editor {
         bool shipsFluidEffect() const;
         static const char* postFxLicensePath();
         static const char* openEngineLicensePath();
+        // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S104 R88)
+        static const char* dynamicLightingLicensePath();
 
         // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
         // Android exports then need no INTERNET for videos)

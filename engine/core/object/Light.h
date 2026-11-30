@@ -13,6 +13,9 @@ namespace jasperengine{
     enum class LightShading;
     enum class LightUnit;
     enum class AreaLightShape;
+    enum class LightBakeMode : int;
+    enum class LightEffect : int;
+    enum class LightPattern : int;
 
     class JASPERENGINE_API Light: public GameObject{
     public:
@@ -161,6 +164,66 @@ namespace jasperengine{
         float getContactShadowThickness() const;
         void setContactShadowSampleCount(int samples);
         int getContactShadowSampleCount() const;
+
+        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md). Values out of their
+        // range are clamped.
+        // Mode (R10): MIXED only on a point or spot light (an error otherwise, the mode kept)
+        void setBakeMode(LightBakeMode mode);
+        LightBakeMode getBakeMode() const;
+        // Effect (R1-R5): an animated multiplier on the intensity (lighting/LightEffects.h)
+        void setEffect(LightEffect effect);
+        LightEffect getEffect() const;
+        // >= 0: a negative speed is 0
+        void setEffectSpeed(float speed);
+        float getEffectSpeed() const;
+        // 0..1
+        void setEffectMinimum(float minimum);
+        float getEffectMinimum() const;
+        // 0..1
+        void setEffectPhase(float phase);
+        float getEffectPhase() const;
+        // 1..120 Hz
+        void setEffectRate(float rate);
+        float getEffectRate() const;
+        // 0: derived from the entity number
+        void setEffectSeed(uint32_t seed);
+        uint32_t getEffectSeed() const;
+        // the effect's multiplier this frame (1 without an effect)
+        float getEffectValue() const;
+        // Pattern (R41-R44): DISCOBALL only on a point light (an error on a spot light)
+        void setPattern(LightPattern pattern);
+        LightPattern getPattern() const;
+        void setPatternSpeed(float speed);
+        float getPatternSpeed() const;
+        // >= 0
+        void setPatternFrequency(float frequency);
+        float getPatternFrequency() const;
+        // 0..1
+        void setPatternPhase(float phase);
+        float getPatternPhase() const;
+        // -1..1
+        void setRotorCenter(float center);
+        float getRotorCenter() const;
+        void setDiscoVerticalSpeed(float speed);
+        float getDiscoVerticalSpeed() const;
+        // > 0
+        void setShimmerScale(float scale);
+        float getShimmerScale() const;
+        // 0..1
+        void setShimmerMinimum(float minimum);
+        float getShimmerMinimum() const;
+        // Bounce light (R45): bakeBounce is a bake input (the editor sets it); the other two are
+        // free at run time
+        bool isBakeBounce() const;
+        // >= 0
+        void setIndirectMultiplier(float multiplier);
+        float getIndirectMultiplier() const;
+        // linear, each channel >= 0
+        void setBounceTint(Vector3 tint);
+        Vector3 getBounceTint() const;
+        // Sets the fields a built-in preset lists (lighting/LightPresets.h, R8); false with an
+        // error naming the presets for an unknown id
+        bool applyPreset(const std::string& id);
     };
 }
 
