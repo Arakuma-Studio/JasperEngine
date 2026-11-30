@@ -110,6 +110,7 @@
 #include "command/type/RemoveChildSceneCmd.h"
 #include "lattice/LatticeSceneTools.h"
 #include "navigation/NavigationEditor.h"
+#include "lighting/LightBakeEditor.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "util/EntityClipboard.h"
 #include "mcp/McpActivityWindow.h"
@@ -4486,6 +4487,8 @@ void editor::App::engineRender(){
     ScriptReloadService::get().update();
     // navigation bakes of the stopped scenes: landed and saved (.navmesh) as they finish
     NavigationEditor::get().update(&project);
+    // light bakes of the stopped scenes: landed and saved (.lightbake), and their staleness (S104 R18, R30)
+    LightBakeEditor::get().update(&project);
     // V1 R10: painted meshes a reimport changed, transferred (nothing without a Vertex Colors component)
     tickVertexColors(&project);
     // T5: a bake renders a view a frame, and asks for the next one so an idle editor goes on

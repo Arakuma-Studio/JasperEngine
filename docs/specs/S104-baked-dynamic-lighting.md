@@ -1135,3 +1135,14 @@ Each milestone is one PR that leaves `main` shippable.
   (R11), so the bake cannot follow the shader's smoothstep between the two.
 - **`bounce_channels` 0 turns bounce off without a finding** (R47): no light raises
   `bounce_channel_overflow` when the scene asked for no bounce channel.
+- **`mesh_missing_lightmap_uv` and `mesh_uv_overlap` fire only for contributors with Receive Shadows on**
+  (R52, `editor/lighting/LightBakeFindings.cpp`): a contributor that only occludes never reads its lightmap
+  UV set, so a warning about it would have no fix that changes anything.
+- **A bake marks the scene modified only when its `bakedLighting` reference changes** (R29,
+  `editor/lighting/LightBakeEditor.cpp`), as the NavMesh bake does: rewriting the same `.lightbake` leaves the
+  scene file as it was, so there is nothing to save.
+- **A contributor's R30 hash keeps its world transform in its low 32 bits and the rest in its high 32 bits**
+  (`editor/lighting/LightBakeCollector.h`), so staleness tells `mesh_moved` from `mesh_changed` from the file
+  alone. A moved or removed contributor stales the lights that reach where it was; the editor knows that place
+  from the bake it landed or from a check that found the contributor unchanged, else (an edit before the first
+  check of a session, of a mesh that is no receiver) it stales every light.

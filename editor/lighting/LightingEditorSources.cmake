@@ -4,4 +4,8 @@
 list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/lighting/LightBaker.cpp
     ${EDITOR_DIR}/lighting/LightBakeGeometry.cpp
+    ${EDITOR_DIR}/lighting/LightBakeCollector.cpp
+    ${EDITOR_DIR}/lighting/LightBakeEditor.cpp
+    ${EDITOR_DIR}/lighting/LightBakeFindings.cpp
+    ${EDITOR_DIR}/lighting/LightBakeStaleness.cpp
 )

@@ -1,0 +1,90 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#ifndef LIGHTBAKECOLLECTOR_H
+#define LIGHTBAKECOLLECTOR_H
+
+// The main thread's side of a bake (docs/specs/S104-baked-dynamic-lighting.md R18, R30): what of a
+// scene is a bake input, read into the baker's immutable LightBakeInput, and the hashes R30's
+// staleness compares. Main thread only (it reads the ECS and the meshes' CPU geometry).
+//
+// A contributor's hash keeps its two halves apart, so staleness can say what changed from the
+// file alone: the low 32 bits hash its world transform (mesh_moved), the high 32 bits everything
+// else R30 lists (mesh_changed): its geometry, the second UV set inside it, Contribute Baked
+// Lighting, Scale In Lightmap, Cast and Receive Shadows, and each submesh's alpha mode and cutoff.
+// The geometry enters as a hash of its bytes, computed once per loaded geometry and kept, so a
+// check reads revision stamps and transforms, never mesh bytes.
+
+#include "ecs/Entity.h"
+#include "lighting/LightBakeInput.h"
+#include "math/AABB.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace jasperengine {
+    class Scene;
+    struct LightComponent;
+    struct MeshComponent;
+}
+
+namespace jasperengine::editor {
+
+    // What a contributor's lightmap UV set is (R15)
+    enum class LightmapUvState : uint8_t {
+        VALID,
+        MISSING,        // no second UV set
+        OUT_OF_RANGE,   // a triangle leaves [0,1]^2
+        OVERLAP         // two triangles cover the same texels
+    };
+
+    class LightBakeCollector {
+    public:
+        // Seams for what the model cook knows (R15, R17). Without a provider the levels are 0 (full
+        // precision: no cap on a receiver's square) and the UV check reads the set on the CPU for
+        // MISSING and OUT_OF_RANGE (an overlap shows in the bake's own findings)
+        using UvLevelsFn = std::function<uint32_t(const Scene& scene, Entity mesh)>;
+        using UvCheckFn = std::function<LightmapUvState(const Scene& scene, Entity mesh)>;
+        static void setUvLevelsProvider(UvLevelsFn provider);
+        static void setUvCheck(UvCheckFn check);
+        static uint32_t uvLevels(const Scene& scene, Entity mesh);
+        static LightmapUvState uvState(const Scene& scene, Entity mesh);
+
+        // A light the bake covers: Mixed, point or spot (R10)
+        static bool isBakedLight(const LightComponent& light);
+        // A mesh the bake covers: enabled, Contribute Baked Lighting on, with submeshes (R14)
+        static bool isContributor(const MeshComponent& mesh);
+        // The scene's Mixed point and spot lights and its contributors, by entity
+        static std::vector<Entity> bakedLights(const Scene& scene);
+        static std::vector<Entity> contributors(const Scene& scene);
+
+        // A light's bake inputs as they are now (R11), from its world transform
+        static LightBakeLight lightInputs(const Scene& scene, Entity entity, const LightComponent& light);
+
+        static BakedLightingSettings settingsOf(const Scene& scene);
+        static uint64_t settingsHash(const BakedLightingSettings& settings);
+        // R30, in the two halves the header describes
+        static uint64_t contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh);
+        static uint32_t transformPart(uint64_t hash) { return (uint32_t)(hash & 0xFFFFFFFFu); }
+        static uint32_t contentPart(uint64_t hash) { return (uint32_t)(hash >> 32); }
+        // The mesh's world bounds now; false when they are not known (no bounds yet)
+        static bool worldBounds(const Scene& scene, Entity entity, const MeshComponent& mesh, AABB& out);
+        // The world area of a submesh's triangles (R52's texel density), 0 when unreadable
+        static double submeshWorldArea(const Scene& scene, Entity entity, uint32_t submesh);
+
+        struct Options {
+            LightBakeQuality quality = LightBakeQuality::FINAL;
+            int64_t bakedAt = 0;
+        };
+        // The scene as the baker reads it. Lights and contributors in entity order; each
+        // contributor carries one LightBakeSubmesh per submesh of its mesh (a submesh that is not
+        // a triangle list has no indices), so the bake's submesh numbers are the mesh's
+        static std::shared_ptr<LightBakeInput> collect(const Scene& scene, const Options& options);
+    };
+
+}
+
+#endif
