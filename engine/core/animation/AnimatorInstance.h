@@ -12,7 +12,8 @@
 //   between updates.
 // - State machine (D5): Any State transitions first, then the current state's, in order; at
 //   most one transition starts per layer and update; conditions ANDed; triggers stay set until
-//   a transition that tests them is taken (or resetTrigger); exit time below 1 is tested every
+//   a transition that tests them is taken (or resetTrigger, or the max age setTrigger gave them
+//   runs out); exit time below 1 is tested every
 //   loop at that fraction, from 1 once; an interrupted transition freezes the layer's last pose
 //   as a snapshot it blends from; sub-state machines enter through their entries then their
 //   default; Exit continues with the parent's transitions out of that machine, else the
@@ -297,6 +298,16 @@ namespace jasperengine::anim{
         std::vector<float> dampTimes;
         // per parameter: a trigger a transition consumed this update (reset after every layer)
         std::vector<uint8_t> consumedTriggers;
+        // per parameter: the seconds of Animator time a trigger set with a max age still waits
+        // for a transition before it is reset (0: it waits until one takes it, Unity's latch)
+        std::vector<float> triggerAges;
+        // setLayerWeight before a controller loaded: applied by the next setController, by layer
+        // index (fade < 0: none was queued for that layer)
+        struct PendingLayerWeight{
+            float weight = 0.0f;
+            float fade = -1.0f;
+        };
+        std::vector<PendingLayerWeight> pendingLayerWeights;
         std::vector<AnimatorLayerRun> layers;
         std::vector<AnimatorClipSlot> clips;            // controller slots, then montage clips
         size_t controllerClipCount = 0;
@@ -357,6 +368,8 @@ namespace jasperengine::anim{
         void bindClip(size_t slot, const AnimatorComponent& component);
         // the bone of a path or humanoid slot name, -1 when none
         int resolveBone(const std::string& pathOrSlot) const;
+        // the same, or the bone of a name no other bone of the rig has (the scripts' bone queries)
+        int resolveBoneOrName(const std::string& bone) const;
 
         // ---- control (main thread, between updates) ----
 
@@ -369,15 +382,20 @@ namespace jasperengine::anim{
         bool setInteger(const std::string& name, int value);
         bool setBool(const std::string& name, bool value);
         bool setTrigger(const std::string& name);
+        // a trigger no transition takes within `maxAge` seconds of Animator time is reset then
+        // (maxAge <= 0: kept until one takes it, as setTrigger(name))
+        bool setTrigger(const std::string& name, float maxAge);
         bool resetTrigger(const std::string& name);
         float getParameter(const std::string& name) const;     // 0 when unknown
         // the state at once (normalizedTime < 0: from its start, or kept when it is the current one)
         bool play(const std::string& state, int layer, float normalizedTime);
         // a transition to the state (duration in source-state lengths, or seconds when fixed)
         bool crossFade(const std::string& state, float duration, bool fixed, int layer, float offset);
-        void setLayerWeight(int layer, float weight);
-        // weight reached linearly over `fade` seconds (<= 0: at once)
-        void setLayerWeight(int layer, float weight, float fade);
+        bool setLayerWeight(int layer, float weight);
+        // weight reached linearly over `fade` seconds (<= 0: at once). Without a controller the
+        // weight waits for the next setController (pendingLayerWeights); false for a layer the
+        // loaded controller does not have
+        bool setLayerWeight(int layer, float weight, float fade);
         // every layer back to its default state (transitions cancelled, montages stopped,
         // parameters kept): Unity's Animator enabled again (upstream's player stop() and enable)
         void restart();

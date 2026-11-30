@@ -118,6 +118,8 @@ it), or with MCP `write_file`. Nothing restarts:
 
 The Console logs each reload:
 `[Script Reload] Reloaded Counter.lua (1 instance, ...; 0.4 ms, 160 ms after the save)`.
+A save during a recording (the Recorder, MCP `record_game`, even one that waits for its end)
+reloads in it the same way, at the frame the editor picks the change up.
 
 **Preferences > Scripting > Script Changes While Playing** chooses what a save during Play does:
 

@@ -5,6 +5,8 @@
 // units, and a pixel rect (what Sprite:addFrame takes) warns once per Points (the port's R54).
 // An old script's Points on the GameObject of a migrated Particle System (the S20 migration
 // removed its empty Points) forwards its frame, blend and depth write calls to the effect.
+// getPoint gives a copy (the port's R106: a reference kept by Lua dangled once addPoint grew the
+// points, and a write through it corrupted the heap), and Lua can make a PointData.
 
 #include "Log.h"
 #include "Scene.h"
@@ -13,7 +15,12 @@
 #include "object/ParticleSystem.h"
 #include "object/Points.h"
 
+#include "script/LuaBinding.h"
+
 #include "LogCapture.h"
+
+#include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <gtest/gtest.h>
 
@@ -161,6 +168,39 @@ TEST_F(PointsTest, OwnPointsDoNotForward){
     EXPECT_TRUE(both.system.getEffectDocument().textureSheetAnimation.sprites.empty());
     EXPECT_EQ(both.system.getEffectDocument().renderer.blend, particles::ParticleBlend::Alpha);
     EXPECT_EQ(log.count(D_LOG_WARN, kForwardNote), 0u);
+}
+
+TEST_F(PointsTest, GetPointIsACopyLuaCanKeep){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    Points points(&scene);
+    points.addPoint(Vector3(1, 2, 3));
+    luabridge::setGlobal(L, &points, "pointsUnderTest");
+    const std::string code = R"(
+        local kept = pointsUnderTest:getPoint(0)
+        kept.size = 5
+        assert(pointsUnderTest:getPoint(0).size == 1, "a copy: the stored point is unchanged")
+        -- kept while the points grow (and move), then written
+        for i = 1, 100 do pointsUnderTest:addPoint(Vector3(i, 0, 0)) end
+        kept.position = Vector3(9, 9, 9)
+        assert(kept.size == 5 and kept.position.x == 9, "the copy keeps its values")
+        pointsUnderTest:updatePoint(0, kept)
+        local made = PointData()
+        made.position = Vector3(4, 5, 6)
+        made.size = 2
+        pointsUnderTest:addPoint(made)
+        pointsUnderTest = nil
+    )";
+    if (luaL_loadstring(L, code.c_str()) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK){
+        ADD_FAILURE() << lua_tostring(L, -1);
+        lua_pop(L, 1);
+    }
+    ASSERT_EQ(points.getNumPoints(), 102u);
+    EXPECT_EQ(points.getPoint(0).size, 5.0f);
+    EXPECT_EQ(points.getPoint(0).position, Vector3(9, 9, 9));
+    EXPECT_EQ(points.getPoint(101).position, Vector3(4, 5, 6));
+    EXPECT_EQ(points.getPoint(101).size, 2.0f);
 }
 
 }  // namespace PointsTest_cpp
