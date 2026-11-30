@@ -48,6 +48,8 @@ namespace jasperengine::diag {
         uint32_t pollMs = 250;
         uint32_t reReportMs = 5000;
         std::function<uint64_t()> clock;
+        // Tests: the main thread's CPU time in nanoseconds (~0: unknown); empty: the OS's
+        std::function<uint64_t()> cpuClock;
         // Each report and each recovery, on the watchdog thread (tests); after the file is written
         std::function<void(const struct HangReport&)> onReport;
     };
@@ -114,15 +116,22 @@ namespace jasperengine::diag {
 
         // Runaway Lua (editor Play): while the stall's phase is a Lua phase ("lua..."), the
         // watchdog asks `locate` once per stall to name where the script is (it fills the Lua
-        // context slot from the main thread), and calls `interrupt` once the stall passes
-        // breakAfterMs (0: never). Both run on the watchdog thread; set them from the main thread.
+        // context slot from the main thread), and calls `interrupt` once the Lua call in progress
+        // (luaCall: luaCallNumber() when it began) ran for breakAfterMs (0: never), counted from
+        // the first poll that saw it and in the main thread's CPU time where the OS gives it: the
+        // editor's work before the call and a host that did not run the process are not the
+        // script's. Both run on the watchdog thread; set them from the main thread.
         struct LuaHooks {
             std::function<void()> locate;
-            std::function<void(uint64_t stalledMs)> interrupt;
+            std::function<void(uint64_t ranMs, uint64_t luaCall)> interrupt;
         };
         JASPERENGINE_API void setLuaHooks(LuaHooks hooks);
         JASPERENGINE_API void setBreakLuaAfterMs(uint32_t milliseconds);
         JASPERENGINE_API uint32_t breakLuaAfterMs();
+        // The number of the Lua call in progress on the main thread (its outermost Lua phase;
+        // they count from 1), 0 outside one. Any thread: an interrupt armed for one call is
+        // stale once this differs.
+        JASPERENGINE_API uint64_t luaCallNumber();
 
         // Tests (pollMs = 0): one watchdog tick, as the thread would run it
         JASPERENGINE_API void poll();
@@ -161,6 +170,9 @@ namespace jasperengine::diag {
 
         // Platform capture is initialized on the watched thread before the worker starts.
         JASPERENGINE_INTERNAL void initializeMainThreadCapture();
+        // The calling thread's CPU clock, read from any thread by mainThreadCpuNs (~0: unknown)
+        JASPERENGINE_INTERNAL void initializeMainThreadCpuClock();
+        JASPERENGINE_INTERNAL uint64_t mainThreadCpuNs();
         // Windows deadline regression: delay the helper beyond the capture budget.
         JASPERENGINE_API void forceWalkerStallForTest(bool enabled);
         // Windows: the symbols the capture names frames with load beside the watchdog after its

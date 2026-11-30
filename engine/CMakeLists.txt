@@ -1240,9 +1240,26 @@ else()
 endif()
 option(JASPERENGINE_BASIS_TRANSCODER "Transcode Basis Universal KTX2 textures at load" ${JASPERENGINE_BASIS_TRANSCODER_DEFAULT})
 add_subdirectory(libs/basisu)
+# The CPU decode of ASTC (astcenc, decompression only outside the editor tree): an Android player
+# whose GPU has no ASTC (an emulator, a sideloaded install) and every CPU reader of a cooked
+# texture (the HTML UI's images) decode it. Desktop and web games ship no ASTC, and the Xcode
+# project of iOS compiles no astcenc (every iOS GPU samples ASTC); ETC2 / EAC and BC are decoded
+# in every build (TextureDecode.cpp).
+if(ANDROID OR JASPERENGINE_SHARED OR JASPERENGINE_TESTS OR JASPERENGINE_TEXTURE_ENCODERS)
+    set(JASPERENGINE_ASTC_DECODER_DEFAULT ON)
+else()
+    set(JASPERENGINE_ASTC_DECODER_DEFAULT OFF)
+endif()
+option(JASPERENGINE_ASTC_DECODER "Decode ASTC textures on the CPU" ${JASPERENGINE_ASTC_DECODER_DEFAULT})
+if(JASPERENGINE_TEXTURE_ENCODERS OR JASPERENGINE_ASTC_DECODER)
+    # the editor tree's encoders need the whole library; a game's decoder only the decompressor
+    if(NOT JASPERENGINE_TEXTURE_ENCODERS)
+        set(ASTCENC_DECOMPRESSOR ON)
+    endif()
+    add_subdirectory(libs/astcenc)
+endif()
 if(JASPERENGINE_TEXTURE_ENCODERS)
     add_subdirectory(libs/bc7enc_rdo)
-    add_subdirectory(libs/astcenc)
     # the export's font subsetter of Title Art (S81 R50), editor only like the encoders
     add_subdirectory(libs/harfbuzz/subset)
 endif()
@@ -1360,7 +1377,10 @@ endif()
 
 set(JASPERENGINE_TEXTURE_LIBS zstd_decompress zstd basisu_transcoder)
 if(JASPERENGINE_TEXTURE_ENCODERS)
-    list(APPEND JASPERENGINE_TEXTURE_LIBS basisu_encoder bc7enc_rdo astcenc)
+    list(APPEND JASPERENGINE_TEXTURE_LIBS basisu_encoder bc7enc_rdo)
+endif()
+if(JASPERENGINE_TEXTURE_ENCODERS OR JASPERENGINE_ASTC_DECODER)
+    list(APPEND JASPERENGINE_TEXTURE_LIBS astcenc)
 endif()
 
 set(jasperengineQuietVideoLibs "")
@@ -1415,8 +1435,11 @@ jasperengine_apply_cxx_standard(
     sokol soloud tinyobjloader tinygltf tinyxml2 harfbuzz meshoptimizer
     lunasvg ${jasperengineCxxHtmlUILibs} ${JASPERENGINE_TITLE_ART_LIBS} ${JASPERENGINE_PHYSICS_LIBS} basisu_transcoder)
 if(JASPERENGINE_TEXTURE_ENCODERS)
-    jasperengine_apply_cxx_standard(basisu_encoder bc7enc_rdo astcenc harfbuzz-subset)
+    jasperengine_apply_cxx_standard(basisu_encoder bc7enc_rdo harfbuzz-subset)
     target_compile_options(harfbuzz-subset PRIVATE ${EXTERNAL_WARNING_FLAG})
+endif()
+if(JASPERENGINE_TEXTURE_ENCODERS OR JASPERENGINE_ASTC_DECODER)
+    jasperengine_apply_cxx_standard(astcenc)
 endif()
 if(JASPERENGINE_RUNTIME_SHADERS)
     # shadercompiler and every glslang, SPIRV and spirv-cross target it creates
@@ -2605,6 +2628,10 @@ if(JASPERENGINE_BASIS_TRANSCODER)
     target_link_libraries(jasperengine PUBLIC basisu_transcoder)
     target_compile_definitions(jasperengine PUBLIC JASPERENGINE_BASIS_TRANSCODER)
 endif()
+if(JASPERENGINE_ASTC_DECODER)
+    target_link_libraries(jasperengine PRIVATE astcenc)
+    target_compile_definitions(jasperengine PRIVATE JASPERENGINE_ASTC_DECODER)
+endif()
 # the Animator's pose kernels (docs/specs/S21-animation.md R17): SIMD and scalar give the same
 # bits only without floating-point contraction; WebAssembly builds the kernels (AnimatorPose.cpp
 # only: the others include Jolt, whose SSE detection simd128 would trip) with simd128 like the
@@ -2769,9 +2796,9 @@ if(JASPERENGINE_SHARED)
         target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,liblexbor.a")
         # the <video> decoders (hidden visibility too: dav1d_*, opus_*, mkvparser::)
         target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libdav1d.a:libopus.a:libwebm.a")
-        # the texture decoders (hidden visibility too: ZSTD_*, basist::); the editor links its own
-        # zstd and basisu encoder
-        target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libzstd_decompress.a:libbasisu_transcoder.a")
+        # the texture decoders (hidden visibility too: ZSTD_*, basist::, astcenc_*); the editor links
+        # its own zstd, basisu encoder and astcenc
+        target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libzstd_decompress.a:libbasisu_transcoder.a:libastcenc.a")
         # and what engine code instantiates over RmlUi types (see the script; ELF only)
         if(NOT WIN32)
             target_link_options(jasperengine PRIVATE "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libs/rmlui/hidden-symbols.map")
