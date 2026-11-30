@@ -14,6 +14,7 @@ namespace jasperengine{
     enum class LightUnit;
     enum class AreaLightShape;
     enum class LightBakeMode : int;
+    enum class LightBakeState : int;
     enum class LightEffect : int;
     enum class LightPattern : int;
 
