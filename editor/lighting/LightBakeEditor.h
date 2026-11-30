@@ -85,6 +85,7 @@ namespace jasperengine::editor {
     };
 
     struct LightBakeProgress {
+        std::string title;              // "Bake lighting of '<scene>'" (the status bar's line)
         LightBakePhase phase = LightBakePhase::COLLECT;
         float phaseFraction = 0.0f;
         float fraction = 0.0f;          // of the whole bake, 0..1
@@ -117,6 +118,8 @@ namespace jasperengine::editor {
         bool cancel(uint32_t sceneId);
         bool isRunning(uint32_t sceneId) const;
         bool isBusy() const;
+        // the scenes baking now, for the status bar (progress() gives each one's line)
+        std::vector<uint32_t> runningScenes() const;
         bool progress(uint32_t sceneId, LightBakeProgress& out) const;
         // The scene's last bake this session (a refusal counts; a cancel leaves a failure standing);
         // null when none, or after a clear
@@ -140,6 +143,8 @@ namespace jasperengine::editor {
         std::set<Entity> unbakedLights(const Scene& scene);
         // Registers unbakedLights as the build's cook::setUnbakedLightsProvider (update() does it once)
         static void installBuildHook();
+        // Registers the renderer's R55 fallbacks as the findings' provider (update() does it once)
+        static void installRenderHooks();
 
         // The file a bake of the scene writes (absolute)
         static std::filesystem::path bakeFileOf(Project* project, const SceneProject& sceneProject);
@@ -178,6 +183,8 @@ namespace jasperengine::editor {
         SceneState* stateOf(Project* project, uint32_t sceneId);
         void readData(Project* project, SceneProject& sceneProject, SceneState& state);
         void refreshStaleness(SceneProject& sceneProject, SceneState& state);
+        // hands the editor's data to the scene's BakedLightingRuntime (or clears it), when it differs
+        void publish(SceneState& state);
         void setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path);
         bool clear(Project* project, SceneProject& sceneProject, SceneState& state, LightBakeOutcome& outcome);
         void land(Project* project, SceneState& state);
