@@ -51,6 +51,7 @@
 #include "tilemap/TilePaletteWindow.h"
 #include "vertexcolor/VertexPaintWindow.h"
 #include "tilemap/TilesetEditorWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "window/PhysicsPlacementWindow.h"
 #include "window/PlayInput.h"
 #include "window/PoseAnimationWindow.h"
@@ -330,6 +331,7 @@ editor::App::App(){
     pixelArtCleanupWindow = new PixelArtCleanupWindow(&project);
     tilePaletteWindow = new tilemap::TilePaletteWindow(&project);
     tilesetEditorWindow = new tilemap::TilesetEditorWindow(&project);
+    tileRulesWindow = new tilemap::TileRulesWindow(&project);
     // S42 R19, R25: the window checks again after imports; a Console summary opens it on its finding
     pixelart::PixelArtMode::get().setAssetsListener([this]() { pixelArtCheckWindow->assetsChanged(); });
     pixelart::PixelArtMode::get().setOpenAction([this](const std::string& key) { pixelArtCheckWindow->focusFinding(key); });
@@ -939,7 +941,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.pixelArtCheck", windowMenuLabel(PixelArtCheckWindow::WINDOW_NAME)),
             catalogItem("window.pixelArtCleanup", windowMenuLabel(PixelArtCleanupWindow::WINDOW_NAME)),
             catalogItem("window.tilePalette", windowMenuLabel(tilemap::TilePaletteWindow::WINDOW_NAME)),
-            catalogItem("window.tilesetEditor", windowMenuLabel(tilemap::TilesetEditorWindow::WINDOW_NAME))
+            catalogItem("window.tilesetEditor", windowMenuLabel(tilemap::TilesetEditorWindow::WINDOW_NAME)),
+            catalogItem("window.tileRules", windowMenuLabel(tilemap::TileRulesWindow::WINDOW_NAME))
         }),
         menuSubmenu("MCP", {
             catalogItem("window.mcpActivity", windowMenuLabel(mcp::McpActivityWindow::WINDOW_NAME))
@@ -1277,6 +1280,11 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             // the payload: a .tileset to open (Assets > Open and run_command pass one)
             if (!command.payload.empty()) tilesetEditorWindow->open(FileUtils::pathFromUtf8(command.payload));
             else tilesetEditorWindow->setOpen(true);
+            break;
+        case AppMenuCommand::ToggleTileRules:
+            // the payload: a .tilerules to open (S104 R105)
+            if (!command.payload.empty()) tileRulesWindow->open(FileUtils::pathFromUtf8(command.payload));
+            else tileRulesWindow->setOpen(true);
             break;
         case AppMenuCommand::ToggleParticleEffect:
             showEditorWindow(particleEffectWindow);
@@ -2844,6 +2852,7 @@ void editor::App::setup() {
     pixelArtCheckWindow->bindCommands(CommandCatalog::editor());
     pixelArtCleanupWindow->bindCommands(CommandCatalog::editor());
     tilePaletteWindow->bindCommands(CommandCatalog::editor());
+    tileRulesWindow->bindCommands(CommandCatalog::editor());
     vertexcolor::VertexPaintWindow::get().bindCommands(CommandCatalog::editor());
     vertexcolor::VertexPaintWindow::installPaintToolHook();
     applyPaletteDialog->bindCommands(CommandCatalog::editor());
@@ -3359,6 +3368,7 @@ void editor::App::show(){
     // a tile sheet dropped (S104 R94): once the tilemap is made, the palette opens (Paint is armed)
     if (tilemap::CreateTilemapDialog::get().show()) tilePaletteWindow->setOpen(true);
     tilesetEditorWindow->show();
+    tileRulesWindow->show();
     // also the cursor's fade and a running generator with the window closed
     vertexcolor::VertexPaintWindow::get().setProject(&project);
     vertexcolor::VertexPaintWindow::get().show();
@@ -5876,6 +5886,7 @@ void editor::App::prepareForProjectSwitch() {
     levelframes::LevelFrames::get().clear();
     vertexcolor::VertexPaintTools::get().reset();
     tilesetEditorWindow->resetForProjectSwitch();
+    tileRulesWindow->resetForProjectSwitch();
     applyPaletteDialog->resetForProjectSwitch();
     // a live preview or a Shift-click generation is cancelled, its sources and results forgotten
     spriteNormalsWindow->resetForProjectSwitch();

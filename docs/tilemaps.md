@@ -169,6 +169,71 @@ the file changes, matching layers by name. Unlink it on the Grid to edit it in t
 tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
 Convert to Grid Tilemap button in its Inspector.
 
+## Editing Tile Rules
+
+Double-click a `.tilerules` in the Project window, or open **Window > 2D > Tile Rules**, to edit an
+asset. Make one with **Assets > Create > 2D > Tile Rules**, or **Create Tile Rules** on a tileset.
+Every change is written at once and is one step of **Edit > Undo**; dragging a slider is one step.
+
+**Values.** The table lists what a cell can be: a name, a colour, an optional group, a collision kind
+(None, Solid, One Way with its direction, Sensor) and a navigation area. **Add Value** gives the new value
+the colour of the palette that the fewest values use. Drag a row's number to reorder the table. Click a
+row's number to draw that value in patterns. Renaming a value keeps every scene and rule that uses it.
+Values that share a group name can be matched together, for example `#Ground` for both Solid and Sand.
+
+**Rule layers.** Each rule layer is a separate art layer drawn from the same values, for example
+walls, shadows and decorations. A rule layer has its own default tileset and an **Outside** setting
+for cells beyond a Level's edge: Extend, Empty, Fail or a value. A Rule layer in a scene names the
+rule layer it draws.
+
+**Groups and rules.** A rule layer holds groups of rules in order. For each cell, the rules run from
+the top of the list, and the first rule that matches is drawn on top. Each row has a checkbox to turn
+it on or off and a thumbnail of its pattern and first tile. Drag rows to reorder them, or drop a rule
+on a group's row to move it into that group. An **Optional** group draws only on the Rule layers that
+list it in **Enabled Groups**, for example plants on some levels only. Copy (`Ctrl+C`), paste (`Ctrl+V`)
+and duplicate (`Ctrl+D`) work on the selected rule or group. A copy has its own random choices, so the
+original's art does not change.
+
+![The Tile Rules window: the value table, a rule layer, a group with its rules' thumbnails, and the selected rule's pattern grid, palette and tile picker](img/tilemaps/tile-rules-window.png)
+
+**The pattern grid.** The selected rule's pattern is centred on the cell being tiled, with a faint
+ring of empty cells around it so it can grow to 9 × 9. Choose a value, a group, Any or Empty in the
+list beside the grid. Then:
+
+- a left click makes the cell require it;
+- a second left click on the same cell makes it require "not" that value or group, and Any becomes
+  Empty;
+- a right click clears the cell.
+
+Unused outer rings are removed when the pattern is saved. Below the grid, pick the rule's tiles from
+the sheet: click tiles to add them as alternatives, each with a weight, or switch to **Stamps** and
+drag a rectangle to add a stamp, then click one of its tiles to make it the anchor. The rest of the
+editor holds **Stop**, **Mirror**, **Rotate**, **Chance**, **Every** with its offset, **Checker**,
+**Noise**, **Offset**, **Jitter**, **Alpha** and the rule's own **Outside**.
+
+![New Group from Template: the rules a Block 3x3 would write and the sample drawn with them](img/tilemaps/tile-rules-template.png)
+
+**Templates.** **New Group from Template...** writes a group from a block of tiles whose top-left tile
+is the **Origin Tile**. The choices are Blob 47 (cr31's 7×7 sheet or Godot's 12×4), Sides 16 and
+Block 3x3, for a value and an optional outer value. The dialog shows the rules and the sample drawn
+with them before anything is written. Writing it again with the same group name keeps the random
+choices of the rules that stay. **New Group from Terrain Set...** turns a blob or sides terrain set of
+the rule layer's tileset into a group, with a value for each terrain. **Duplicate and Remap...**
+copies a group or the whole rule layer with values swapped and tiles shifted in their sheet, for a
+second material laid out the same way.
+
+**Checks and preview.** The strip under the toolbar lists the asset's problems, such as a rule without
+tiles or a tile the tileset lacks. Click a problem to select its rule. The **Preview** draws a sample
+area solved with the asset after every edit; it is the same image `edit_tile_rules` returns. Deleting
+a value, a group or a rule layer that rules or open scenes use asks first and says how many. An unused
+one is deleted at once.
+
+**In the scene.** Edits show in the open scenes at once, and undo brings the art back with the asset.
+While a rule is selected, the Scene view outlines the cells where it added tiles. With a tile tool up,
+Alt+click on a generated tile selects the rule that made it. **Coverage of the Active Rule Layer**
+lists, by value, the cells of the selected Rule layer that hold a value but got no tile; click a cell
+to centre the Scene view on it.
+
 ## Lua
 
 ```lua

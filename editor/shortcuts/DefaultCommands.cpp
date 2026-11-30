@@ -296,6 +296,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "The tile brushes: tools, terrains, random brushes and stamps of the active Tilemap Layer";
     b.menu("window.tilesetEditor", "Tileset Editor", AppMenuCommand::ToggleTilesetEditor).description =
         "Edit a .tileset: collision, animation, terrains and properties of its tiles";
+    b.menu("window.tileRules", "Tile Rules", AppMenuCommand::ToggleTileRules).description =
+        "Edit a .tilerules: its values, rule layers, groups and rules, with a live preview";
     b.menu("window.pixelArtCheck", "Pixel Art Check", AppMenuCommand::TogglePixelArtCheck).description =
         "The pixel-art rules on the project: findings, measured values and one-click fixes";
     b.menu("window.pixelArtCleanup", "Pixel Art Cleanup", AppMenuCommand::TogglePixelArtCleanup).description =
@@ -376,6 +378,13 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
               "In a 2D Scene view with a paint tool up; a right click keeps opening menus (Preferences > Scene View)");
     b.gesture("tilePalette.altPick", "Pick Across Layers", C::TilePalette, "Alt+Click",
               "The topmost visible, unlocked layer's cell under the pointer: its layer becomes active, its tile the brush");
+
+    // S104 R105: the Tile Rules window's rules and groups, while it has the focus
+    b.group = "Tile Rules";
+    b.add("tileRules.copy", "Copy Rule or Group", C::TileRules, "Ctrl+C");
+    b.add("tileRules.paste", "Paste Rules or Group", C::TileRules, "Ctrl+V").description = "After the selected rule, or after the selected group";
+    b.add("tileRules.duplicate", "Duplicate Rule or Group", C::TileRules, "Ctrl+D").description = "The copy gets new ids and salts";
+    b.add("tileRules.delete", "Delete Rule or Group", C::TileRules, "Delete", "Backspace").description = "A group in use asks first";
 
     b.group = "Tools";
     b.add("tools.hand", "Hand Tool", C::Editor, "Q").description = "Pan the Scene view";

@@ -17,7 +17,7 @@
 #include "subsystem/TilemapValues.h"
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TileRulesRefresh.h"
-#include "window/CodeEditor.h"
+#include "tilemap/TileRulesWindow.h"
 
 #include "imgui.h"
 
@@ -29,13 +29,11 @@ using namespace jasperengine;
 
 namespace jasperengine::editor::inspectortilemaprules {
 
-    // "Edit Rules" (R105): the Tile Rules window lands with its own workstream; until then the
-    // asset opens in its default editor
+    // "Edit Rules" (R105): the Tile Rules window on the asset, its rule layer selected
     void editRules(Project* project, const AssetRef& rules, const std::string& ruleLayer) {
-        (void)ruleLayer;
         const std::string path = TileRulesPool::pathOf(rules);
         if (path.empty()) return;
-        Backend::getApp().getCodeEditor()->openFile(project->resolveAssetPath(path).string(), true);
+        if (tilemap::TileRulesWindow* window = Backend::getApp().getTileRulesWindow()) window->editRules(project->resolveAssetPath(path), ruleLayer);
     }
 
 }

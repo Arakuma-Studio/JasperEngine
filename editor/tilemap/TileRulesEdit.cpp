@@ -4,6 +4,11 @@
 #include "tilemap/TileRulesEdit.h"
 
 #include "Project.h"
+#include "Scene.h"
+#include "component/TilemapLayerComponent.h"
+#include "subsystem/TilemapSystem.h"
+#include "subsystem/TilemapValues.h"
+#include "tilemap/TileRulesRefresh.h"
 #include "tilemap/TileRuleSolver.h"
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapComposite.h"
@@ -127,9 +132,13 @@ namespace jasperengine::editor::tilemap {
         const auto assetPath = [project](const std::filesystem::path& path) {
             return project ? project->normalizeToAssetsRelative(path).generic_string() : path.generic_string();
         };
+        // after the write, its undo and its redo: the open scenes re-solve at their next update (R106)
         const auto afterChange = [project, assetPath](const std::vector<std::filesystem::path>& changed) {
             ProjectFileWrites::filesWritten(project, changed);
-            for (const std::filesystem::path& path : changed) TileRulesPool::invalidate(assetPath(path));
+            for (const std::filesystem::path& path : changed) {
+                TileRulesPool::invalidate(assetPath(path));
+                if (project) refreshTileRules(*project, assetPath(path));
+            }
         };
         WriteFilesCmd::Item item = tileRulesFileItem(project, absolute, data);
         std::vector<TilesetProblem> problems;
@@ -174,11 +183,59 @@ namespace jasperengine::editor::tilemap {
         return count;
     }
 
+    uint64_t sceneCellsUsing(Scene* scene, const std::string& assetPath, const TileRulesData& data, const TileRulesUse& use) {
+        if (!scene) return 0;
+        uint64_t count = 0;
+        auto layers = scene->getComponentArray<TilemapLayerComponent>();
+        for (size_t i = 0; i < layers->size(); i++) {
+            const TilemapLayerComponent& layer = layers->getComponentFromIndex(i);
+            if (layer.tileRules.empty() || TileRulesPool::pathOf(layer.tileRules) != assetPath) continue;
+            if (use.kind == TileRulesUse::Kind::Value) {
+                if (!tilemapvalues::isValuesLayer(layer)) continue;
+                layer.cells.read().forEachUsed([&](CellCoord, uint32_t, uint8_t terrain) {
+                    if (terrain == use.value) count++;
+                });
+                continue;
+            }
+            if (!tilemapvalues::isRuleLayer(layer) || layer.ruleLayer != use.layer) continue;
+            const TileEntries* entries = TilemapSystem::drawnEntries(layer);
+            if (!entries) continue;
+            // a group: the orders its rules' entries carry on this layer
+            std::vector<bool> ofGroup;
+            if (use.kind == TileRulesUse::Kind::Group) {
+                const int ruleLayer = data.findLayer(use.layer);
+                if (ruleLayer < 0) continue;
+                for (const TileRuleGroup& group : data.layers[(size_t)ruleLayer].groups) {
+                    if (!group.enabled) continue;
+                    if (group.optional && std::find(layer.enabledGroups.begin(), layer.enabledGroups.end(), group.name) == layer.enabledGroups.end()) continue;
+                    for (const TileRule& rule : group.rules) {
+                        if (rule.enabled) ofGroup.push_back(group.name == use.group);
+                    }
+                }
+            }
+            for (const auto& [coord, chunk] : entries->chunks()) {
+                // entries are sorted by cell: a cell counts once
+                int lastCell = -1;
+                for (const TileEntry& entry : chunk.entries) {
+                    if ((int)entry.cellIndex == lastCell) continue;
+                    if (use.kind == TileRulesUse::Kind::Group && (entry.order >= ofGroup.size() || !ofGroup[entry.order])) continue;
+                    lastCell = (int)entry.cellIndex;
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     uint64_t openSceneCellsUsing(Project* project, const std::string& assetPath, const TileRulesUse& use) {
-        (void)project;
-        (void)assetPath;
-        (void)use;
-        return 0;
+        if (!project) return 0;
+        const std::shared_ptr<const TileRulesRuntime> rules = TileRulesPool::get(assetPath);
+        if (!rules || !rules->data) return 0;
+        uint64_t count = 0;
+        for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
+            if (sceneProject && sceneProject->scene) count += sceneCellsUsing(sceneProject->scene, assetPath, *rules->data, use);
+        }
+        return count;
     }
 
     TileRulesUseCount tileRulesUseCount(Project* project, const std::string& assetPath, const TileRulesData& data, const TileRulesUse& use) {

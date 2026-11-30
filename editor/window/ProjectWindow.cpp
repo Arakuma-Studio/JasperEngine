@@ -100,6 +100,7 @@
 #include "tilemap/TileRulesEdit.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetEditorWindow.h"
+#include "tilemap/TileRulesWindow.h"
 #include "tilemap/TilesetPool.h"
 #include "pixelart/Palette.h"
 #include "pose/PoseAnimationDocument.h"
@@ -6009,6 +6010,8 @@ void editor::ProjectWindow::openFile(const FileEntry& file, const fs::path& file
         if (PaletteWindow* palettes = Backend::getApp().getPaletteWindow()) palettes->open(filePath);
     } else if (file.type == FileType::TILESET) {
         if (tilemap::TilesetEditorWindow* editorWindow = Backend::getApp().getTilesetEditorWindow()) editorWindow->open(filePath);
+    } else if (file.type == FileType::TILE_RULES) {
+        if (tilemap::TileRulesWindow* rulesWindow = Backend::getApp().getTileRulesWindow()) rulesWindow->open(filePath);
     } else if (graphEditorHooks().openGraph && graphEditorHooks().openGraph(filePath.string())) {
         // a graph kind's file: the window of its kind (S90 R26)
     } else {
