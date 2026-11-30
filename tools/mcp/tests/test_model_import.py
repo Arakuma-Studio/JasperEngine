@@ -190,20 +190,16 @@ async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
     model = "assets/models/panel.gltf"
     before = await cooked(ed, model)
     ed.check(all("TEXCOORD_1" not in a for a in cooked_attributes(ed, before)), "the panel has no second UV set")
-    # the GameObject that draws the panel's mesh (a node of its hierarchy, not the Model's own)
-    # (the model loads asynchronously: wait for its mesh to have a GameObject)
-    deadline = time.monotonic() + 120
-    while True:
-        node = (await ed.call("get_model_info", scene="Main", entity="Panel"))["mesh_nodes"][0]
-        if node["drawn_by"] is not None:
-            break
-        if time.monotonic() > deadline:
-            ed.fail(f"the panel's mesh never loaded: {node}")
-        await asyncio.sleep(0.2)
-    panel = node["drawn_by"]["id"]
-    await ed.call("set_properties", scene="Main", entity=panel, values={"mesh": {"contributeBakedLighting": True}})
-    await ed.call("set_properties", scene="Main", entity="Spot", values={"light": {"bakeMode": "mixed"}})
-    info = await ed.call("get_lighting_info", scene="Main")
+    # a scene of its own: the panel placed, contributing, under a Mixed light
+    scene = (await ed.call("create_scene", name="Lightmapped", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    made = await ed.call("set_model", scene=scene, create={"name": "Panel"}, path=model)
+    node = (await ed.call("get_model_info", scene=scene, entity=made["model"]["id"]))["mesh_nodes"][0]
+    ed.check(node["drawn_by"] is not None, f"the panel's mesh has a GameObject: {node}")
+    await ed.call("set_properties", scene=scene, entity=node["drawn_by"]["id"], values={"mesh": {"contributeBakedLighting": True}})
+    lamp = (await ed.call("create_entity", scene=scene, type="point_light", name="Lamp", position=[0, 2, 0]))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=lamp, values={"light": {"bakeMode": "mixed", "range": 8}})
+    info = await ed.call("get_lighting_info", scene=scene)
     missing = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
     expected = {"tool": "set_model_import_settings", "arguments": {"paths": [model], "settings": {"generate_lightmap_uvs": True}}}
     if missing:
@@ -224,9 +220,16 @@ async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
     ed.check(all("TEXCOORD_1" in a for a in cooked_attributes(ed, after)), f"a second UV set: {cooked_attributes(ed, after)}")
     report = (await ed.call("inspect_models", paths=[model]))["models"][0]
     ed.check_eq(report["settings"]["resolved"]["generate_lightmap_uvs"], True, "inspect_models shows it")
-    info = await ed.call("get_lighting_info", scene="Main")
-    ed.check(not [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"],
-             f"no mesh_missing_lightmap_uv after the fix: {info['findings']}")
+    # the scene shows the recook once its model reloads
+    deadline = time.monotonic() + 120
+    while True:
+        info = await ed.call("get_lighting_info", scene=scene)
+        left = [f for f in info["findings"] if f["code"] == "mesh_missing_lightmap_uv"]
+        if not left:
+            break
+        if time.monotonic() > deadline:
+            ed.fail(f"mesh_missing_lightmap_uv stays after the fix: {left}")
+        await asyncio.sleep(0.2)
     await ed.call("undo", scope="project")
 
 
