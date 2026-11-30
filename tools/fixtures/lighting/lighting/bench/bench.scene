@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 534f2f77fdc0d9a9046c7931c4701312
-id: 1837305859
+guid: caa0178f0af7dd1f10cc4ee8f42434da
+id: 2571424261
 name: BakedLightingBench
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]

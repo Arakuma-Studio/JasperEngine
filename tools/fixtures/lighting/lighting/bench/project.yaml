@@ -1,7 +1,7 @@
 formatVersion: 2
-name: Baked Lighting Room
-canvasWidth: 640
-canvasHeight: 360
+name: Baked Lighting Bench
+canvasWidth: 1280
+canvasHeight: 720
 scalingMode: fitwidth
 textureStrategy: none
 vsync: true
@@ -23,13 +23,13 @@ graphics:
     windows: high
   compressTerrainLayers: true
 windowMode: windowed
-windowWidth: 640
-windowHeight: 360
+windowWidth: 1280
+windowHeight: 720
 windowResizable: true
 luaDir: .
 versionControl:
   lfs: true
-startSceneId: 3103456010
+startSceneId: 2571424261
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -38,6 +38,5 @@ audio:
   outputStage: linear
   iosSessionCategory: ambient
 scenes:
-  - filepath: scenes/Room.scene
-    filepathGuid: f27c4f71067d20aaa8421ad1f6151b2d
-runtimeShaders: false
+  - filepath: bench.scene
+    filepathGuid: caa0178f0af7dd1f10cc4ee8f42434da

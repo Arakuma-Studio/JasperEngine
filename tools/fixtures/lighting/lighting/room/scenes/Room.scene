@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: f27c4f71067d20aaa8421ad1f6151b2d
-id: 3103456010
+guid: 3061c69db216516c326cc16aba6c309f
+id: 3275161569
 name: Room
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -64,6 +64,46 @@ shaderKeys:
     properties: 2267742733400
   - type: mesh
     properties: 2276332667992
+  - type: mesh
+    properties: 1112
+  - type: mesh
+    properties: 8589935704
+  - type: mesh
+    properties: 68719477848
+  - type: mesh
+    properties: 77309412440
+  - type: mesh
+    properties: 1099511628888
+  - type: mesh
+    properties: 1108101563480
+  - type: mesh
+    properties: 1168231105624
+  - type: mesh
+    properties: 1176821040216
+  - type: mesh
+    properties: 2199023256664
+  - type: mesh
+    properties: 2207613191256
+  - type: mesh
+    properties: 2267742733400
+  - type: mesh
+    properties: 2276332667992
+  - type: mesh
+    properties: 1112
+  - type: mesh
+    properties: 8589935704
+  - type: mesh
+    properties: 68719477848
+  - type: mesh
+    properties: 77309412440
+  - type: mesh
+    properties: 1099511628888
+  - type: mesh
+    properties: 1108101563480
+  - type: mesh
+    properties: 1168231105624
+  - type: mesh
+    properties: 1176821040216
   - type: sky
   - type: depth
   - type: depth
@@ -107,6 +147,66 @@ shaderKeys:
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
     properties: 2276332667992
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1112
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 8589935704
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 68719477848
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 77309412440
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1099511628888
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1108101563480
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1168231105624
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1176821040216
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 2199023256664
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 2207613191256
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 2267742733400
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 2276332667992
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1112
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 8589935704
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 68719477848
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 77309412440
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1099511628888
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1108101563480
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1168231105624
+    customShader: builtin:lit#USE_LIT_QUALITY
+  - type: mesh
+    properties: 1176821040216
     customShader: builtin:lit#USE_LIT_QUALITY
 entities:
   - type: Entity
