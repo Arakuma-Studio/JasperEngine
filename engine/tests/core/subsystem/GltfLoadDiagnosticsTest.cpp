@@ -8,6 +8,7 @@
 // them), and leaves a file without these extensions as it was. CPU only.
 
 #include "Engine.h"
+#include "animation/VertexAnimation.h"
 #include "subsystem/GltfNormalize.h"
 #include "subsystem/MeshSystem.h"
 
@@ -145,6 +146,18 @@ TEST(GltfLoadDiagnostics, SupportedExtensionsListTheCooksLods){
                              "KHR_texture_basisu", "EXT_mesh_gpu_instancing", "MSFT_lod", "KHR_draco_mesh_compression", "EXT_texture_webp"})
         EXPECT_TRUE(GltfNormalize::isSupportedExtension(name)) << name;
     EXPECT_FALSE(GltfNormalize::isSupportedExtension("EXT_unknown_required_extension"));
+}
+
+TEST(GltfLoadDiagnostics, TheBakersVertexAnimationExtensionIsNotReportedUnread){
+    // a .vat.glb names the engine's own extension: the Vertex Animator reads it, the Model loads the mesh
+    tinygltf::Model model;
+    model.extensionsUsed.push_back(vat::VAT_GLTF_EXTENSION);
+    model.extensions[vat::VAT_GLTF_EXTENSION] = tinygltf::Value(tinygltf::Value::Object());
+    EXPECT_TRUE(GltfNormalize::isSupportedExtension(vat::VAT_GLTF_EXTENSION));
+    GltfNormalizeResult result;
+    ASSERT_TRUE(GltfNormalize::normalize(model, "crowd.vat.glb", result)) << result.firstError();
+    EXPECT_EQ(gltfLoadDiagnosticsFind(result.diagnostics, vat::VAT_GLTF_EXTENSION), nullptr);
+    EXPECT_TRUE(result.diagnostics.empty());
 }
 
 TEST(GltfLoadDiagnostics, AFileWithoutTheExtensionsIsLeftAsItWas){

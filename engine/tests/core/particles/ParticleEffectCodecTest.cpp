@@ -302,4 +302,28 @@ TEST(ParticleEffectCodec, GenerateLightingDataLoadsButIsNotShown){
     EXPECT_NE(ParticleEffectCodec::write(document).find("generateLightingData"), std::string::npos);
 }
 
+// the port's R153: a Limit Velocity added for its drag keeps Speed 1 and Dampen 1 and clamps every
+// particle to 1 unit/s; reading it says so, and says nothing once dampen is 0 or the limit is above
+// the start speed
+TEST(ParticleEffectCodec, LimitVelocityForDragWarnsWhenItClamps){
+    auto warnings = [](const std::string& limitVelocity){
+        ParticleEffectDocument document;
+        std::vector<Diagnostic> diagnostics;
+        EXPECT_TRUE(ParticleEffectCodec::read(R"({"version": 1, "modules": [{"type": "main", "startSpeed": {"mode": "twoConstants", "constant": 2, "constantMax": 6}},
+            {"type": "limitVelocity", )" + limitVelocity + "}]}", document, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+        size_t n = 0;
+        for (const Diagnostic& d : diagnostics){
+            if (d.severity == Diagnostic::Severity::Warning && d.path == "limitVelocity.limit"){
+                EXPECT_NE(d.message.find("dampen 0"), std::string::npos) << d.message;
+                n++;
+            }
+        }
+        return n;
+    };
+    EXPECT_EQ(warnings(R"("drag": 0.5)"), 1u) << "the defaults hold it at 1 unit/s";
+    EXPECT_EQ(warnings(R"("drag": 0.5, "dampen": 0)"), 0u);
+    EXPECT_EQ(warnings(R"("drag": 0.5, "limit": 10)"), 0u);
+    EXPECT_EQ(warnings(R"("limit": 3, "dampen": 0.5)"), 0u) << "a limit on its own is what it was added for";
+}
+
 }  // namespace ParticleEffectCodecTest_cpp

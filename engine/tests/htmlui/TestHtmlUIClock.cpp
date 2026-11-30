@@ -381,3 +381,88 @@ TEST_F(HtmlUIClockTest, GameClockStopsWithTheGameEvents){
     EXPECT_EQ(HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME), paused) << "a fixed UI time holds the game clock too";
     HtmlUIClock::setFixedTime(std::nullopt);
 }
+
+// #254: the Unscaled Time (Pausable) clock advances by the unscaled delta of the frames the game clock runs in with a time
+// scale above 0, and is pinned and released as the game clock is (the recorder, render_ui_frames)
+TEST_F(HtmlUIClockTest, PausableClockAdvancesWithTheRunningGame){
+    HtmlUIClock::advanceGame(0.1, 0.2);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME), 0.1);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 0.2);
+    HtmlUIClock::advanceGame(0.0, 0.0);
+    HtmlUIClock::advance(1.0);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 0.2) << "the UI clock alone does not move it";
+
+    HtmlUIClock::setFixedPausableTime(3.0);
+    HtmlUIClock::advanceGame(0.5, 0.5);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 3.0);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME), 0.6) << "pinned alone";
+    HtmlUIClock::setFixedPausableTime(std::nullopt);
+    HtmlUIClock::advanceGame(0.0, 0.25);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 3.25) << "released without a jump";
+    HtmlUIClock::setFixedTime(1.0);
+    HtmlUIClock::advanceGame(0.5, 0.5);
+    EXPECT_DOUBLE_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 3.25) << "a fixed UI time holds it, as the game clock";
+    HtmlUIClock::setFixedTime(std::nullopt);
+
+    EXPECT_EQ(HtmlUIClock::animationClockOf(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 2);
+    EXPECT_EQ(HtmlUIClock::modeOfAnimationClock(2), UIDocumentUpdateMode::UNSCALED_PAUSABLE);
+    HtmlUIClock::setFixedPausableTime(-1.0);
+    EXPECT_FALSE(HtmlUIClock::getFixedPausableTime().has_value());
+    HtmlUIClock::reset();
+    EXPECT_EQ(HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE), 0.0);
+}
+
+// #254: an Unscaled Time (Pausable) document's CSS transitions, @keyframes and anime run on real time (Engine.timeScale does
+// not speed them) and hold while the game is paused: time scale 0, the game events paused (the editor's Pause, edit mode)
+TEST_F(HtmlUIClockTest, PausableDocumentRunsRealTimeAndHoldsInAPause){
+    JASPER_REQUIRE_GPU();
+
+    Engine::setFixedDeltatime(0.05);
+    Engine::setTimeScale(1.5f);
+
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument pausable = fixture.addDocument("p1/clock_update_mode.rml");
+    pausable.getComponent<UIDocumentComponent>().updateMode = UIDocumentUpdateMode::UNSCALED_PAUSABLE;
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+    EXPECT_EQ(pausable.getUpdateMode(), UIDocumentUpdateMode::UNSCALED_PAUSABLE);
+    Rml::Element* slide = documentElement(scene, pausable, "slide");
+    Rml::Element* keys = documentElement(scene, pausable, "keys");
+    ASSERT_TRUE(slide && keys);
+
+    auto move = Anime::animate({AnimTargets::fromElement(pausable.getElementById("move"))},
+                               AnimParam::object({{"left", 100}, {"duration", 1000}, {"ease", "linear"}}));
+    EXPECT_EQ(move->getClock(), AnimClock::PAUSABLE) << "anime without a clock takes its targets' document's";
+    auto given = Anime::animate({AnimTargets::fromElement(pausable.getElementById("keys"))},
+                                AnimParam::object({{"opacity", 0.5}, {"duration", 100}, {"clock", "pausable"}}));
+    EXPECT_EQ(given->getClock(), AnimClock::PAUSABLE);
+
+    // a 1 s transition: half way after 0.5 s of real time, though the game runs at 1.5
+    slide->SetProperty("left", "100px");
+    GpuEnvironment::drawFrames(11);
+    EXPECT_NEAR(slide->GetOffsetLeft(), 50.0f, 6.0f);
+    EXPECT_NEAR(documentElement(scene, pausable, "move")->GetOffsetLeft(), 50.0f, 6.0f);
+
+    // time scale 0: everything holds
+    Engine::setTimeScale(0.0f);
+    const float slideHeld = slide->GetOffsetLeft();
+    const float keysHeld = keys->GetOffsetLeft();
+    const float moveHeld = documentElement(scene, pausable, "move")->GetOffsetLeft();
+    GpuEnvironment::drawFrames(10);
+    EXPECT_FLOAT_EQ(slide->GetOffsetLeft(), slideHeld);
+    EXPECT_FLOAT_EQ(keys->GetOffsetLeft(), keysHeld);
+    EXPECT_FLOAT_EQ(documentElement(scene, pausable, "move")->GetOffsetLeft(), moveHeld);
+
+    // the game events paused (the editor's Pause): held too, while the UI clock runs on
+    Engine::setTimeScale(1.0f);
+    Engine::pauseGameEvents(true);
+    const double ui = HtmlUIClock::now();
+    GpuEnvironment::drawFrames(5);
+    Engine::pauseGameEvents(false);
+    EXPECT_GT(HtmlUIClock::now(), ui);
+    EXPECT_FLOAT_EQ(slide->GetOffsetLeft(), slideHeld);
+
+    // and it runs on at time scale 1
+    GpuEnvironment::drawFrames(4);
+    EXPECT_GT(slide->GetOffsetLeft(), slideHeld + 10.0f);
+}

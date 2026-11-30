@@ -11,10 +11,12 @@
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "hub/HubPaths.h"
+#include "hub/TemplateCardLayout.h"
 #include "pixelart/PixelArtSettings.h"
 #include "texture/TextureData.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "widget/ColorMath.h"
 
@@ -32,9 +34,6 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
-
-    constexpr float kCardWidth = 240.0f;
-    constexpr float kCardHeight = 135.0f;
 
     void copyText(std::array<char, 128>& out, const std::string& text) {
         std::snprintf(out.data(), out.size(), "%s", text.c_str());
@@ -58,6 +57,14 @@ namespace {
         Vector4 srgb;
         if (!colormath::fromHex(hex, srgb)) return IM_COL32(90, 103, 167, 255);
         return IM_COL32(colormath::toByte(srgb.x), colormath::toByte(srgb.y), colormath::toByte(srgb.z), 255);
+    }
+
+    // a text field's width with `button` beside it on the same line: `preferred`, or less where the
+    // page is narrower, so the button stays on the page
+    float fieldBesideButton(float preferred, const char* button) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float buttonWidth = ImGui::CalcTextSize(button).x + 2.0f * style.FramePadding.x + style.ItemSpacing.x;
+        return std::max(Theme::dpi(80.0f), std::min(preferred, ImGui::GetContentRegionAvail().x - buttonWidth));
     }
 
     // a key over a file's thumbnail, refreshed when the file changes
@@ -227,6 +234,7 @@ void ProjectHubWindow::drawNavigation() {
     for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Projects", Page::Projects}, Item{ICON_FA_PLUS "  New Project", Page::NewProject},
                              Item{ICON_FA_FOLDER "  Open", Page::Open}, Item{ICON_FA_DOWNLOAD "  Import", Page::Import}}) {
         if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight()))) page = item.page;
+        UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
     if (actions.hasProject && actions.hasProject()) {
         ImGui::Separator();
@@ -237,21 +245,21 @@ void ProjectHubWindow::drawNavigation() {
 
 void ProjectHubWindow::drawLeftovers() {
     if (leftovers.empty()) {
-        if (!leftoverMessage.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", leftoverMessage.c_str());
+        if (!leftoverMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), leftoverMessage.c_str());
         return;
     }
     const std::string header = "Leftover Folders (" + std::to_string(leftovers.size()) + ")###hubLeftovers";
     if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::TextWrapped("A stopped import or template copy may have left these, and they may hold your files, so the Hub does not remove them by itself.");
-    if (!leftoverMessage.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", leftoverMessage.c_str());
+    if (!leftoverMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), leftoverMessage.c_str());
     const bool working = sweepTask.valid();
     for (size_t i = 0; i < leftovers.size(); i++) {
         const hub::staging::Leftover& leftover = leftovers[i];
         const std::string probe = "hub.leftover." + std::to_string(i);
         ImGui::PushID(leftover.folder.generic_string().c_str());
         ImGui::BeginGroup();
-        ImGui::TextUnformatted(FileUtils::pathToUtf8(leftover.folder).c_str());
-        ImGui::TextDisabled("%s", leftover.reason.c_str());
+        textfit::text(FileUtils::pathToUtf8(leftover.folder).c_str());
+        textfit::wrappedDisabled(leftover.reason.c_str());
         ImGui::EndGroup();
         ImGui::BeginDisabled(working);
         if (ImGui::SmallButton("Show in Folder")) {
@@ -292,18 +300,21 @@ void ProjectHubWindow::drawProjects() {
     int sortIndex = (int)sort;
     ImGui::SetNextItemWidth(Theme::dpi(130.0f));
     if (ImGui::Combo("##hubSort", &sortIndex, kSorts, 2)) sort = (hub::recent::Sort)sortIndex;
-    if (!projectsMessage.empty()) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s", projectsMessage.c_str());
+    if (!projectsMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), projectsMessage.c_str());
     ImGui::Separator();
     drawLeftovers();
 
     std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
     const std::vector<hub::RecentProject> rows = hub::recent::listed(records, sort, search.data());
     if (rows.empty()) {
-        ImGui::TextDisabled(records.empty() ? "No recent projects: make one in New Project, or Open or Import one." : "No project matches.");
+        textfit::wrappedDisabled(records.empty() ? "No recent projects: make one in New Project, or Open or Import one." : "No project matches.");
         return;
     }
     const auto now = std::chrono::system_clock::now();
     const float thumbWidth = Theme::dpi(160.0f), thumbHeight = Theme::dpi(90.0f);
+    const float pinWidth = ImGui::CalcTextSize(ICON_FA_THUMBTACK).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    // the row holds the thumbnail and its three lines of text, whichever is taller
+    const float rowHeight = std::max(thumbHeight, 3.0f * ImGui::GetTextLineHeightWithSpacing());
     bool changed = false;
     for (const hub::RecentProject& project : rows) {
         std::error_code ec;
@@ -311,7 +322,7 @@ void ProjectHubWindow::drawProjects() {
         ImGui::PushID(project.path.generic_string().c_str());
         const ImVec2 rowMin = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
-                                               ImVec2(0, thumbHeight + ImGui::GetStyle().ItemSpacing.y));
+                                               ImVec2(0, rowHeight + ImGui::GetStyle().ItemSpacing.y));
         const bool open = clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         if (ImGui::BeginPopupContextItem("##projectMenu")) {
             if (ImGui::MenuItem(
@@ -348,10 +359,19 @@ void ProjectHubWindow::drawProjects() {
             ImGui::Dummy(ImVec2(thumbWidth, thumbHeight));
         }
         ImGui::SameLine();
+        // the text keeps clear of the buttons at the row's end: a long name or path ends with an
+        // ellipsis (the whole of it in a tooltip) instead of running under them
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float buttons = missing ? ImGui::CalcTextSize("Locate...").x + ImGui::CalcTextSize("Remove from List").x + 4.0f * style.FramePadding.x +
+                                            2.0f * style.ItemSpacing.x
+                                      : pinWidth + style.ItemSpacing.x;
+        const float textWidth = std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().x - buttons);
         ImGui::BeginGroup();
-        ImGui::Text("%s%s", project.pinned ? ICON_FA_THUMBTACK " " : "", project.name.c_str());
-        ImGui::TextDisabled("%s", FileUtils::pathToUtf8(project.path).c_str());
-        ImGui::TextDisabled("%s", missing ? "Missing: moved or deleted" : hub::recent::openedAgo(project.lastOpened, now).c_str());
+        textfit::text((std::string(project.pinned ? ICON_FA_THUMBTACK " " : "") + project.name).c_str(), textWidth);
+        ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        textfit::text(FileUtils::pathToUtf8(project.path).c_str(), textWidth);
+        textfit::text(missing ? "Missing: moved or deleted" : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
+        ImGui::PopStyleColor();
         ImGui::EndGroup();
         if (missing) {
             ImGui::EndDisabled();
@@ -374,7 +394,8 @@ void ProjectHubWindow::drawProjects() {
                 changed = true;
             }
         } else {
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - Theme::dpi(60.0f));
+            // at the row's right end (the cursor is on a fresh line here: window coordinates)
+            ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - pinWidth);
             if (ImGui::SmallButton(project.pinned ? ICON_FA_THUMBTACK "##unpin" : ICON_FA_THUMBTACK "##pin")) {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
@@ -398,52 +419,70 @@ void ProjectHubWindow::drawNewProject() {
     }
     ImGui::TextUnformatted("New Project");
     ImGui::Separator();
-    const float cardWidth = Theme::dpi(kCardWidth), cardHeight = Theme::dpi(kCardHeight);
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const int columns = std::max(1, (int)((ImGui::GetContentRegionAvail().x + spacing) / (cardWidth + spacing)));
     for (int section = 0; section < 2; section++) {
         const bool builtIn = section == 0;
-        const bool any = std::any_of(templateList.begin(), templateList.end(), [&](const hub::ProjectTemplate& t) { return t.builtIn == builtIn; });
-        if (!any && builtIn) continue;
-        ImGui::SeparatorText(builtIn ? "Built-in" : "My Templates");
-        if (!any) {
-            ImGui::TextDisabled("File > Save Project as Template... adds the open project here.");
-            continue;
-        }
-        int column = 0;
+        std::vector<const hub::ProjectTemplate*> shown;
+        std::vector<hub::TemplateCardText> texts;
         for (const hub::ProjectTemplate& t : templateList) {
             if (t.builtIn != builtIn) continue;
-            if (column > 0) ImGui::SameLine();
+            shown.push_back(&t);
+            texts.push_back({t.name, t.description});
+        }
+        if (shown.empty() && builtIn) continue;
+        ImGui::SeparatorText(builtIn ? "Built-in" : "My Templates");
+        if (shown.empty()) {
+            ImGui::TextWrapped("File > Save Project as Template... adds the open project here.");
+            continue;
+        }
+        const hub::TemplateCardGrid grid = hub::layoutTemplateCards(texts, ImGui::GetContentRegionAvail().x);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const float rounding = Theme::dpi(6.0f);
+        for (size_t i = 0; i < shown.size(); i++) {
+            const hub::ProjectTemplate& t = *shown[i];
+            const hub::TemplateCardRect& card = grid.cards[i];
+            const ImVec2 min(origin.x + card.min.x, origin.y + card.min.y);
+            const ImVec2 max(origin.x + card.max.x, origin.y + card.max.y);
+            const float pictureBottom = origin.y + card.pictureBottom;
             ImGui::PushID(t.id.c_str());
-            const ImVec2 min = ImGui::GetCursorScreenPos();
-            const float textHeight = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-            if (ImGui::InvisibleButton("##card", ImVec2(cardWidth, cardHeight + textHeight))) selectedTemplate = t.id;
+            ImGui::SetCursorScreenPos(min);
+            if (ImGui::InvisibleButton("##card", ImVec2(max.x - min.x, max.y - min.y))) selectedTemplate = t.id;
+            UIProbe::item("hub.card." + t.id);
             const bool hovered = ImGui::IsItemHovered();
-            ImDrawList* drawList = ImGui::GetWindowDrawList();
-            const ImVec2 max(min.x + cardWidth, min.y + cardHeight + textHeight);
             const bool selected = selectedTemplate == t.id;
-            drawList->AddRectFilled(min, max, selected ? IM_COL32(60, 70, 110, 255) : (hovered ? IM_COL32(50, 50, 58, 255) : IM_COL32(38, 38, 44, 255)), 6.0f);
+            drawList->AddRectFilled(min, max, selected ? IM_COL32(60, 70, 110, 255) : (hovered ? IM_COL32(50, 50, 58, 255) : IM_COL32(38, 38, 44, 255)), rounding);
             Texture* texture = thumbnailFromBytes("template:" + t.id + (t.builtIn ? ":builtin" : ":user"), t.thumbnailPng);
             if (texture && texture->getRender()) {
-                drawList->AddImage(Backend::getImGuiTexture(texture->getRender()), min, ImVec2(max.x, min.y + cardHeight));
+                drawList->AddImageRounded(Backend::getImGuiTexture(texture->getRender()), min, ImVec2(max.x, pictureBottom), ImVec2(0, 0), ImVec2(1, 1),
+                                          IM_COL32_WHITE, rounding, ImDrawFlags_RoundCornersTop);
             }
             // the accent bar
-            drawList->AddRectFilled(ImVec2(min.x, min.y + cardHeight - Theme::dpi(4.0f)), ImVec2(max.x, min.y + cardHeight), accent(t.accentColor));
-            drawList->AddText(ImVec2(min.x + 6.0f, min.y + cardHeight + 2.0f), IM_COL32(240, 240, 240, 255), t.name.c_str());
-            drawList->AddText(nullptr, 0.0f, ImVec2(min.x + 6.0f, min.y + cardHeight + 2.0f + ImGui::GetTextLineHeight()), IM_COL32(170, 170, 170, 255),
-                              t.description.c_str(), nullptr, cardWidth - 12.0f);
-            if (selected) drawList->AddRect(min, max, IM_COL32(120, 160, 255, 255), 6.0f, 0, 2.0f);
-            if (hovered && !t.description.empty()) ImGui::SetTooltip("%s", t.description.c_str());
+            drawList->AddRectFilled(ImVec2(min.x, pictureBottom - Theme::dpi(4.0f)), ImVec2(max.x, pictureBottom), accent(t.accentColor));
+            drawList->AddText(ImVec2(origin.x + card.namePos.x, origin.y + card.namePos.y), IM_COL32(240, 240, 240, 255), card.name.c_str());
+            drawList->AddText(nullptr, 0.0f, ImVec2(origin.x + card.descriptionPos.x, origin.y + card.descriptionPos.y), IM_COL32(170, 170, 170, 255),
+                              card.description.c_str(), nullptr, card.wrapWidth);
+            if (selected) drawList->AddRect(min, max, IM_COL32(120, 160, 255, 255), rounding, 0, Theme::dpi(2.0f));
+            // the whole text where the card cut it, and the description wherever it is read in full
+            if (hovered && (card.cut || !t.description.empty())) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+                if (card.cut) ImGui::TextUnformatted(t.name.c_str());
+                if (!t.description.empty()) ImGui::TextUnformatted(t.description.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
             ImGui::PopID();
-            column = (column + 1) % columns;
         }
+        // the next widgets go under the tallest row, whatever the cards hold
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::Dummy(grid.size);
     }
     ImGui::Separator();
     ImGui::TextUnformatted("Project Name");
-    ImGui::SetNextItemWidth(Theme::dpi(320.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputText("##hubProjectName", projectName.data(), projectName.size());
     ImGui::TextUnformatted("Location");
-    ImGui::SetNextItemWidth(Theme::dpi(420.0f));
+    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##hubLocation", location.data(), location.size());
     ImGui::SameLine();
     if (ImGui::Button("Browse...##location")) {
@@ -479,11 +518,10 @@ void ProjectHubWindow::drawNewProject() {
             customBaseWidth = std::clamp(customBaseWidth, 16, 4096);
             customBaseHeight = std::clamp(customBaseHeight, 16, 4096);
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("the art's resolution; the window opens at 4x");
+        textfit::wrappedDisabled("The art's resolution; the window opens at 4x.");
     }
-    if (!problem.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", problem.c_str());
-    else ImGui::TextDisabled("%s", FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
+    if (!problem.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), problem.c_str());
+    else textfit::wrappedDisabled(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
     ImGui::BeginDisabled(!problem.empty() || !chosen);
     if (ImGui::Button("Create", ImVec2(Theme::dpi(120.0f), 0)) && chosen && actions.createProject) {
         std::error_code ec;
@@ -497,7 +535,7 @@ void ProjectHubWindow::drawNewProject() {
         actions.createProject(info, projectName.data(), parent);
     }
     ImGui::EndDisabled();
-    if (!createMessage.empty()) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s", createMessage.c_str());
+    if (!createMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), createMessage.c_str());
 }
 
 void ProjectHubWindow::openFolder(const fs::path& dir) {
@@ -518,7 +556,7 @@ void ProjectHubWindow::drawOpen() {
         const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(defaultLocation()), FILE_DIALOG_ALL, true);
         if (!picked.empty()) openFolder(FileUtils::pathFromUtf8(picked));
     }
-    if (!openMessage.empty()) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", openMessage.c_str());
+    if (!openMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), openMessage.c_str());
 }
 
 void ProjectHubWindow::drawImport() {
@@ -532,12 +570,12 @@ void ProjectHubWindow::drawImport() {
         if (!picked.empty()) std::snprintf(importSource.data(), importSource.size(), "%s", picked.c_str());
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("or a Git URL (https://, ssh://, user@host:path):");
+    textfit::wrappedDisabled("or a Git URL (https://, ssh://, user@host:path):");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##importSource", "https://github.com/team/game.git or a .zip", importSource.data(), importSource.size());
     ImGui::TextUnformatted("Into");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(420.0f));
+    ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##importLocation", importLocation.data(), importLocation.size());
     ImGui::SameLine();
     if (ImGui::Button("Browse...##importLocation")) {
@@ -547,7 +585,7 @@ void ProjectHubWindow::drawImport() {
     const std::string source = importSource.data();
     std::string why;
     const bool sourceOk = hub::ProjectImporter::isZipSource(source) || hub::isAcceptedGitUrl(source, why);
-    if (!source.empty() && !sourceOk) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", why.c_str());
+    if (!source.empty() && !sourceOk) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), why.c_str());
     ImGui::BeginDisabled(source.empty() || !sourceOk);
     if (ImGui::Button("Import", ImVec2(Theme::dpi(120.0f), 0))) {
         const fs::path parent = FileUtils::pathFromUtf8(importLocation.data());
@@ -568,9 +606,9 @@ void ProjectHubWindow::drawImport() {
         if (running) {
             if (ImGui::Button("Cancel")) import.cancel();
         } else if (!import.succeeded()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "Import failed: %s", import.error().c_str());
+            textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), ("Import failed: " + import.error()).c_str());
         }
-        ImGui::BeginChild("##importLog", ImVec2(0, Theme::dpi(160.0f)), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##importLog", ImVec2(0, Theme::dpi(160.0f)), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const std::string& line : import.logTail(12)) ImGui::TextUnformatted(line.c_str());
         ImGui::EndChild();
         if (import.succeeded() && !importOpened) {

@@ -59,6 +59,7 @@
 #include "asset/AssetFileWrite.h"
 #include "json.hpp"
 #include "util/ProjectChecks.h"
+#include "pose/PoseTemplates.h"
 #include "titleart/TitleArtProjectCheck.h"
 #include "util/QaChecks.h"
 #include "particles/ParticleEffectPreview.h"
@@ -2176,6 +2177,7 @@ struct CheckOptions {
     bool titles = false;
     bool particles = false;
     bool materials = false;
+    bool poseTemplates = false;
     std::string failOn = "fail";
     bool sprites = false;
     bool pixelArt = false;
@@ -2233,6 +2235,10 @@ void printCheckUsage(const std::string& commandName) {
         << "      --materials          Procedural Materials (.procmat): graph problems (with the fix), a graph that\n"
         << "                           does not bake (errors), and baked PNGs whose graph changed since or is gone\n"
         << "                           (warnings: bake again).\n"
+        << "      --pose-templates     Pose animation templates, data only (no rig): the built-ins of this editor and\n"
+        << "                           <project>/pose-templates: a file that does not parse or is no template (errors),\n"
+        << "                           parse warnings, joint limits off, angles outside the joint limits, a grounded\n"
+        << "                           pose with a leftover lift (warnings).\n"
         << "      --fail-on <verdict>  fail (default) or warn: --particles reports WARN rows as errors too.\n"
         << "      --sprites            Sprites: legacy sprites with inline frames (scene or prefab, GameObject, texture,\n"
         << "                           frame count; info) and Sprite Atlas problems (missing members, a frame larger\n"
@@ -2243,7 +2249,8 @@ void printCheckUsage(const std::string& commandName) {
         << "                           when the project's Pixel Art Mode is on; given files, only the findings of the\n"
         << "                           changed scenes, of the changed images that are pixel art and of project.yaml.\n"
         << "      --all                Lua, shaders, C++, UI, textures, clips, clip quality, vertex animations, normal maps,\n"
-        << "                           videos, sprites, particle effects, Procedural Materials, pixel art and titles.\n"
+        << "                           videos, sprites, particle effects, Procedural Materials, pixel art, titles and pose\n"
+        << "                           templates.\n"
         << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles\n"
         << "                           (and --pixel-art in Pixel Art Mode).\n"
         << "      --files <paths...>   Only these files (absolute, or relative to the current directory or\n"
@@ -2303,6 +2310,8 @@ bool parseCheckArgs(int argc, char** argv, CheckOptions& options, std::string& e
             options.videos = true;
         } else if (arg == "--particles") {
             options.particles = true;
+        } else if (arg == "--pose-templates") {
+            options.poseTemplates = true;
         } else if (arg == "--materials") {
             options.materials = true;
         } else if (arg == "--fail-on") {
@@ -3399,6 +3408,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             const ProjectChecks::LuaScriptCheck check = ProjectChecks::checkLuaScript(code, ProjectChecks::projectRelative(root, file), L);
             ProjectChecks::closeIsolatedLuaState(L);
             run.findings.insert(run.findings.end(), check.findings.begin(), check.findings.end());
+            run.findings.insert(run.findings.end(), check.warnings.begin(), check.warnings.end());
         }
         run.checked.push_back({"lua", count});
     }
@@ -3640,11 +3650,12 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     bool titles = options.titles || options.all;
     const bool particles = options.particles || options.all;
     const bool materials = options.materials || options.all;
+    const bool poseTemplates = (options.poseTemplates || options.all) && !options.hook;
     const bool sprites = options.sprites || options.all;
     bool pixelArt = options.pixelArt || options.all;
     if (!options.lua && !options.shaders && !options.cpp && !options.ui && !options.textures && !options.anims && !options.vat && !options.normals &&
         !options.videos && !options.animQuality && !options.particles && !options.materials && !options.sprites && !options.pixelArt &&
-        !options.titles && !options.all) {
+        !options.titles && !options.poseTemplates && !options.all) {
         lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = true;
         // S42 R24: in the default set (and so in --hook) while Pixel Art Mode is on
         pixelArt = pixelArtModeOn(options.project);
@@ -3852,6 +3863,19 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
         run.findings.insert(run.findings.end(), materialsCheck.findings.begin(), materialsCheck.findings.end());
         run.checked.push_back({"materials", materialsCheck.graphs + materialsCheck.bakes});
     }
+    if (poseTemplates && !fileMode) {
+        // the template files only: no engine, no rig
+        size_t templates = 0;
+        for (const PoseTemplates::CheckFinding& found : PoseTemplates::check(root, &templates)) {
+            ProjectChecks::Finding f;
+            f.tool = "pose_templates";
+            f.path = found.path;
+            f.severity = found.severity;
+            f.message = found.message;
+            run.findings.push_back(f);
+        }
+        run.checked.push_back({"pose_templates", templates});
+    }
     if (sprites && !fileMode) {
         // S45 R22: the scene, prefab and atlas files (YAML, JSON, image headers): no engine
         // the project's assets folder: its project.yaml's, else the default (the project folder)
@@ -3957,6 +3981,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                                                           {"textures", "recipe"}, {"texture_imports", "texture"}, {"anims", "clip"}, {"anim_quality", "clip"},
                                                           {"vat", "file"}, {"navigation", "surface"},
                                                           {"normals", "map"}, {"videos", "Video Player"}, {"titles", "title"}, {"materials", "file"}, {"sprites", "file"},
+                                                          {"pose_templates", "template"},
                                                           {"pixel_art", "item"}};
         for (const auto& [category, count] : run.checked) {
             // a category without a unit here still prints (never a map::at abort after the results)

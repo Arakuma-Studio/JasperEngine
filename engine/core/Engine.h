@@ -236,6 +236,10 @@ namespace jasperengine {
         struct FrameStats{
             uint32_t drawCalls = 0;
             uint32_t instances = 0;
+            // the draws of more than one instance (instanced meshes, VAT crowds, particles and
+            // GPU Instancing's batches) and the instances they drew
+            uint32_t instancedDraws = 0;
+            uint32_t instancedInstances = 0;
             uint64_t triangles = 0;
             // mesh draws the passes' visible lists kept and culled (spec S55 R4)
             uint32_t visible = 0;
@@ -418,9 +422,17 @@ namespace jasperengine {
         static double timeScale;
         static double fixedDeltatime;
         static double gameTime;
+        // gameTime and gameFrames as they would be had restartGameClocks never run (getTotalGameTime)
+        static double totalGameTime;
+        static std::atomic<uint64_t> totalGameFrames;
         // the shader clock of the frame (latchShaderTime), and whether it last advanced by fixedDeltatime
         static double shaderTime;
         static bool shaderTimeFixed;
+        // with a fixed frame delta: the shader clock and the game frame count where it began to
+        // advance by that delta (latchShaderTime)
+        static double shaderTimeFixedBase;
+        static uint64_t shaderTimeFixedFrames;
+        static double shaderTimeFixedDelta;
         // setPinnedShaderTime's time, negative when not pinned
         static double pinnedShaderTime;
         // read by Log from any thread (the frame of a line)
@@ -870,8 +882,9 @@ namespace jasperengine {
         // frame (at the top of systemDraw for a game, by the editor's loop for it), so every fixed
         // step of the frame, its draw and the CPU's waves (Buoyancy, Water.sample) agree. It is the
         // wall clock (getSystemTime) when it latches, or, with a fixed frame delta, advances by
-        // exactly that a frame from where the clock was when fixed mode began: captures under
-        // `play fixed_fps` are reproducible.
+        // exactly that for each game frame run since fixed mode began (from where the clock was
+        // then; from 0 after restartGameClocks): a held or paused frame does not move it, so
+        // captures under `play fixed_fps` and record_game are reproducible.
         static void latchShaderTime();
         static float getShaderTime();
         static double getShaderTimeSeconds();
@@ -897,9 +910,19 @@ namespace jasperengine {
         // The debug overlay's "development" mode follows it
         static void setDevelopmentBuild(bool development);
         static bool isDevelopmentBuild();
-        // Scaled seconds and frames the update loop has run (since start; not while paused or held)
+        // Scaled seconds and frames the update loop has run (since the game started: the process,
+        // or the editor's Play; not while paused or held)
         static double getGameTime();
         static uint64_t getGameFrames();
+        // The same, never restarted (restartGameClocks): the bases of what tooling counts across a
+        // Play's start (the editor's play session, the Recorder, input recordings)
+        static double getTotalGameTime();
+        static uint64_t getTotalGameFrames();
+        // The game's clocks start again, as a process's do (the editor's Play, before its scripts'
+        // init): the game time and frames, the fixed, unscaled and level-load times, the fixed
+        // steps' backlog, the smoothed delta and, with a fixed frame delta, the shader clock all
+        // count from 0, so two Plays of the same scene and inputs see the same values
+        static void restartGameClocks();
         // Frames the engine has run, paused, held or in the editor's edit mode too: the key of
         // what a cache keeps for one frame (main thread)
         static uint64_t getFrameIndex();
@@ -1238,6 +1261,9 @@ namespace jasperengine {
         // Existing events (keep these as they are safe for runtime usage)
         static FunctionSubscribe<void()> onViewLoaded;
         static FunctionSubscribe<void()> onViewChanged;
+        // How many times onViewChanged (Lua onCanvasChanged) fired: a script whose events start
+        // later gets the one it missed (ScriptRuntime, at its start)
+        static uint64_t getViewChangeCount();
         static FunctionSubscribe<void()> onViewDestroyed;
         static FunctionSubscribe<void()> onDraw;
         static FunctionSubscribe<void()> onUpdate;

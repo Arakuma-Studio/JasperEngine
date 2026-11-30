@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "util/CppIdentifier.h"
+#include "util/TextFit.h"
 #include "ExportWindow.h"
 #include "cook/BuildReportHistory.h"
 #include "command/type/ShaderOverridesCmd.h"
@@ -553,7 +554,7 @@ void ExportWindow::drawScenesInBuild(float height) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild("##ScenesInBuild", ImVec2(0, std::max(1.0f, height - buttonsHeight)), ImGuiChildFlags_Borders)) {
         if (scenes.empty() && openNotInBuild.empty()) {
-            ImGui::TextDisabled("No saved scenes. Save a scene to add it to the build.");
+            textfit::wrappedDisabled("No saved scenes. Save a scene to add it to the build.");
         } else if (ImGui::BeginTable("##ScenesInBuildTable", 3, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Included", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
             ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch);
@@ -1284,7 +1285,7 @@ void ExportWindow::drawTextureSection() {
         TextureCookQueue::familiesForExport(platforms, m_project->getTextureSettings().androidEtc2Fallback);
     TextureCookQueue& cooks = TextureCookQueue::get();
     if (cooks.getProject() != m_project) {
-        ImGui::TextDisabled("Texture cooks start once the project is open.");
+        textfit::wrappedDisabled("Texture cooks start once the project is open.");
         return;
     }
     const std::vector<std::string> textures = projectTextureSources(*m_project, true);
@@ -1323,7 +1324,7 @@ void ExportWindow::drawTextureSection() {
         ImGui::EndTable();
     }
     if (missing) {
-        ImGui::TextDisabled("The totals cover the cooked textures; the export cooks the rest.");
+        textfit::wrappedDisabled("The totals cover the cooked textures; the export cooks the rest.");
     }
     if (std::find(families.begin(), families.end(), TextureFamily::AndroidEtc2) != families.end()) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION
@@ -1498,7 +1499,7 @@ void ExportWindow::drawOverwriteConfirmDialog() {
         ImGui::Text("Files with the same name will be overwritten.");
     }
     if (m_mode == ExportMode::SourceCode) {
-        ImGui::TextDisabled("Files left from an earlier build are not removed and may break it.");
+        textfit::wrappedDisabled("Files left from an earlier build are not removed and may break it.");
     }
     ImGui::PopTextWrapPos();
 
@@ -1737,7 +1738,7 @@ void ExportWindow::drawAddShaderDialog() {
             if (!effects.empty()) effect = effects[m_addShaderEffectIndex];
             // a filter effect has the filter form only
             if (effect && effect->kind == fx::EffectKind::Filter) m_addShaderProps[0] = true;
-            ImGui::TextDisabled("The filter form draws filter and backdrop-filter uses (and gradient text).");
+            textfit::wrappedDisabled("The filter form draws filter and backdrop-filter uses (and gradient text).");
         }
 
         if (propCount > 0) {

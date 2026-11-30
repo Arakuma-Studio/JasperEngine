@@ -5,6 +5,7 @@
 // sub-selection, frame lists, particle modules).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/InstancedMeshComponent.h"
 #include "reflect/Reflect.h"
 #include "reflect/Enums.h"
@@ -23,6 +24,7 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/HtmlUiImportPanel.h"
 #include "util/EntityPayload.h"
+#include "pixelart/PixelArtAssign.h"
 #include "util/CameraTextureLink.h"
 #include "external/IconsFontAwesome6.h"
 #include "command/CommandHandle.h"
@@ -378,7 +380,7 @@ void editor::InspectorWindow::drawLineSegmentsList(ComponentType cpType, ScenePr
 void editor::InspectorWindow::drawPolygonComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     if (entities.size() != 1) {
         separatorText("Vertices");
-        ImGui::TextDisabled("Select a single GameObject to edit polygon vertices");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit polygon vertices");
         return;
     }
 
@@ -518,7 +520,7 @@ void editor::InspectorWindow::drawMeshPolygonComponent(ComponentType cpType, Sce
 
     if (entities.size() != 1) {
         separatorText("Vertices");
-        ImGui::TextDisabled("Select a single GameObject to edit mesh polygon vertices");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit mesh polygon vertices");
         return;
     }
 
@@ -947,7 +949,8 @@ void editor::InspectorWindow::drawPropertyOverridesRows(ComponentType cpType, Sc
         ImGui::InputText("##override_path", path, sizeof(path));
         if (ImGui::IsItemDeactivatedAfterEdit()){
             OverrideTextures changed = textures;
-            ShaderLibraryValues::setTexture(changed, uniform, path);
+            if (ShaderLibraryValues::setTexture(changed, uniform, path))
+                editor::pixelart::applyAssignmentFilters(*project, changed, uniform);
             setTextures(changed);
         }
         if (ImGui::BeginDragDropTarget()){
@@ -955,7 +958,8 @@ void editor::InspectorWindow::drawPropertyOverridesRows(ComponentType cpType, Sc
                 std::vector<std::string> received = Util::getStringsFromPayload(payload);
                 if (!received.empty() && Util::isImageFile(received[0]) && project->isInsideAssetsPath(received[0])){
                     OverrideTextures changed = textures;
-                    ShaderLibraryValues::setTexture(changed, uniform, project->normalizeToAssetsRelative(received[0]).generic_string());
+                    if (ShaderLibraryValues::setTexture(changed, uniform, project->normalizeToAssetsRelative(received[0]).generic_string()))
+                        editor::pixelart::applyAssignmentFilters(*project, changed, uniform);
                     setTextures(changed);
                 }
             }

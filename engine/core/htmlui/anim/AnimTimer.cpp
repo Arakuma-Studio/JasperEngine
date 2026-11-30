@@ -119,8 +119,13 @@ bool jasperengine::parseAnimClock(const AnimParam& value, AnimClock& clock, std:
         clock = AnimClock::GAME;
         return true;
     }
+    if (value.isString() && value.asString() == "pausable"){
+        clock = AnimClock::PAUSABLE;
+        return true;
+    }
     if (error){
-        *error = "anime: clock must be \"ui\" (the unscaled UI clock) or \"game\" (scaled game time; without a clock: the targets' UI Document's Update Mode), got " +
+        *error = "anime: clock must be \"ui\" (the unscaled UI clock), \"game\" (scaled game time) or \"pausable\" (real time that holds "
+                 "while the game is paused); without a clock: the targets' UI Document's Update Mode; got " +
                  (value.isString() ? "\"" + value.asString() + "\"" : std::string("a non-string value"));
     }
     return false;
@@ -211,8 +216,13 @@ AnimTimer::~AnimTimer(){
 AnimClock AnimTimer::clockOfTargets(const AnimTargetList& targets){
     for (const AnimTargetPtr& target : targets){
         Rml::Element* element = target ? AnimProperty::getElement(*target) : nullptr;
-        if (element && HtmlUIClock::modeOf(element) == UIDocumentUpdateMode::GAME_TIME)
+        if (!element)
+            continue;
+        const UIDocumentUpdateMode mode = HtmlUIClock::modeOf(element);
+        if (mode == UIDocumentUpdateMode::GAME_TIME)
             return AnimClock::GAME;
+        if (mode == UIDocumentUpdateMode::UNSCALED_PAUSABLE)
+            return AnimClock::PAUSABLE;
     }
     return AnimClock::UI;
 }

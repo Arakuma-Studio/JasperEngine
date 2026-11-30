@@ -96,8 +96,8 @@
     },
     "exceptions": {
         "set_model_import_settings": {
-            "limit": 1737,
-            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1798,
+            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own)"
         },
         "configure_game_view": {
             "limit": 1617,
@@ -140,8 +140,8 @@
             "reason": "grandfathered by S31: 2067 chars when the limits were set, +5% (tighter than its HTML UI cap 2400); 2031 measured after mcp-budget-trim cut wording (the craftsman merge took core over 99,000); 2020 once 'languages' left its description (no eval case needed it)"
         },
         "create_entity": {
-            "limit": 2188,
-            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description"
+            "limit": 2187,
+            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description; 2187 with decal_projector and a trimmed description"
         },
         "set_sprite_frames": {
             "limit": 1792,

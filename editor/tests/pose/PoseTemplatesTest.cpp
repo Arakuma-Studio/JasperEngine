@@ -241,6 +241,50 @@ TEST(PoseTemplates, BuiltinsLoadWithoutWarnings){
     }
 }
 
+// #118: check --pose-templates' data checks: the built-ins are clean; a project template with an
+// angle outside its limits, joint limits off and a leftover lift is warned about, a file that is no
+// template or does not parse is an error
+TEST(PoseTemplates, DataCheckOfTheTemplates){
+    const fs::path project = fs::temp_directory_path() / "jasper-pose-template-check";
+    fs::remove_all(project);
+    size_t checked = 0;
+    std::vector<PoseTemplates::CheckFinding> findings = PoseTemplates::check(project, &checked);
+    EXPECT_EQ(checked, PoseTemplates::builtinResources().size());
+    for (const PoseTemplates::CheckFinding& f : findings) ADD_FAILURE() << f.path << ": " << f.message;
+
+    const fs::path dir = PoseTemplates::userDirectory(project);
+    fs::create_directories(dir);
+    PoseAnimationData data;
+    data.settings.humanize.jointLimits = false;
+    PoseKey key;
+    key.name = "Wave";
+    key.body.angles[dofIndex(HumanBone::LeftHand, 2)] = -60.0f;   // hand twist: -15..15
+    key.lift = 0.2f;                                              // grounded: a leftover
+    data.poses.push_back(key);
+    PoseAnimationTemplateInfo info;
+    info.name = "Bad";
+    info.description = "a wave";
+    info.category = "User";
+    std::ofstream(dir / "bad.poseanim", std::ios::binary) << writePoseAnimation(data, &info);
+    std::ofstream(dir / "plain.poseanim", std::ios::binary) << writePoseAnimation(data);
+    std::ofstream(dir / "broken.poseanim", std::ios::binary) << "{ not json";
+
+    findings = PoseTemplates::check(project, &checked);
+    EXPECT_EQ(checked, PoseTemplates::builtinResources().size() + 3);
+    auto has = [&](const std::string& file, const std::string& severity, const std::string& text){
+        for (const PoseTemplates::CheckFinding& f : findings){
+            if (f.path == "pose-templates/" + file && f.severity == severity && f.message.find(text) != std::string::npos) return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(has("bad.poseanim", "warning", "left_hand.twist -60 is outside its joint limits (-15..15)"));
+    EXPECT_TRUE(has("bad.poseanim", "warning", "joint limits are off"));
+    EXPECT_TRUE(has("bad.poseanim", "warning", "leftover lift"));
+    EXPECT_TRUE(has("plain.poseanim", "error", "no \"template\" object"));
+    EXPECT_TRUE(has("broken.poseanim", "error", "not a pose animation"));
+    fs::remove_all(project);
+}
+
 TEST(PoseTemplates, FixtureRigsReadFromTheGltfFiles){
     ASSERT_EQ(fixtureRigs().size(), 2u);
     EXPECT_TRUE(fixtureRigs()[0].rig->has(HumanBone::UpperChest));    // hero: Mixamo Spine2

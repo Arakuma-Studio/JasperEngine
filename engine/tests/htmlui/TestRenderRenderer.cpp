@@ -11,6 +11,7 @@
 #include "TempDir.h"
 #include "compat/PerfFixtures.h"
 
+#include "HtmlUI.h"
 #include "HtmlUIClock.h"
 #include "HtmlUIImageCache.h"
 #include "component/UIDocumentComponent.h"
@@ -815,6 +816,47 @@ TEST_F(RenderRendererGpu, ImageCacheSharedAcrossContexts){
         EXPECT_EQ(cache.getCounters().decodes - before.decodes, 2u);
     }
     EXPECT_EQ(cache.getEntryCount(), 0u);
+}
+
+// #277: a context's texture database keeps every image it drew until the context dies, so a sequence
+// of large pictures held them all; HtmlUI::releaseImage frees one now, and an element still showing
+// it decodes it again
+TEST_F(RenderRendererGpu, ReleaseImageFreesItWhileItsContextLives){
+    JASPER_REQUIRE_GPU();
+    HtmlUIImageCache& cache = HtmlUIImageCache::get();
+    cache.clear();
+    const HtmlUIImageCache::Counters before = cache.getCounters();
+    const std::string image = "s93/images/quad3.png";
+    SceneFixture fixture;
+    UIDocument shown = fixture.addDocument("s93/shared-image.html");
+    UIDocument done = fixture.addDocument("s93/shared-image.html");
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+    GpuEnvironment::drawFrames(2);
+    ASSERT_EQ(cache.getEntryCount(), 1u);
+
+    // no element shows it any more: still held (the context's texture database), nothing released
+    shown.querySelector("img").remove();
+    done.querySelector("img").remove();
+    GpuEnvironment::drawFrames(3);
+    EXPECT_EQ(cache.getEntryCount(), 1u);
+    EXPECT_EQ(cache.getReleasedBytes(), 0u);
+
+    EXPECT_EQ(HtmlUI::releaseImage("asset://" + image + "?htmlui-filter=nearest"), 1u) << "any spelling of the file";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(cache.getEntryCount(), 0u) << "the texture is destroyed, not kept in the cache";
+    EXPECT_EQ(HtmlUI::releaseImage(image), 0u) << "nothing left to release";
+
+    // released while shown: drawn again from a new decode, with no error
+    TestSystem::get().clearLogs();
+    UIElement img = shown.getBody().appendChild(shown.createElement("img"));
+    img.setAttribute("src", "images/quad3.png");
+    GpuEnvironment::drawFrames(3);
+    ASSERT_EQ(cache.getEntryCount(), 1u);
+    EXPECT_EQ(HtmlUI::releaseImage(image), 1u);
+    GpuEnvironment::drawFrames(3);
+    EXPECT_EQ(cache.getEntryCount(), 1u) << "decoded again for the element that shows it";
+    EXPECT_EQ(cache.getCounters().decodes - before.decodes, 3u);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }
 
 // R15 (images): a prewarmed image is decoded and uploaded before a document shows it: its first

@@ -904,13 +904,16 @@ void editor::PoseEditSession::applyPose(const pose::HumanPose& pose){
     }
     // every skeleton bone: slots from the pose, the others at rest (as the rig's FK has them)
     const std::vector<Matrix4>& bridges = rigInfoPtr->bridges;
+    const bool shaped = pose::hasHandShape(pose.hands);
     for (size_t i = 0; i < skeleton.bones.size() && i < entities.size(); i++){
         if (entities[i] == NULL_ENTITY) continue;
         const pose::SkeletonBone& rest = skeleton.bones[i];
         Transform& transform = scenePtr->getComponent<Transform>(entities[i]);
         const int slot = rigPtr->slotOfBone(static_cast<int>(i));
         Vector3 position = slot == pose::boneIndex(pose::HumanBone::Hips) ? pose.hipsPosition : rest.position;
-        Quaternion rotation = slot >= 0 ? pose.rotations[slot] : rest.rotation;
+        // the fingers turned by the pose's hand shape (#117); without one every non-slot bone at rest
+        Quaternion rotation = slot >= 0 ? pose.rotations[slot]
+                                        : (shaped ? rigPtr->localRotationPrecise(static_cast<int>(i), pose).toQuaternion() : rest.rotation);
         Vector3 scale = rest.scale;
         if (i < bridges.size() && !(bridges[i] == Matrix4())){
             // the skeleton folds non-bone ancestors into this bone (skeleton local = bridge *

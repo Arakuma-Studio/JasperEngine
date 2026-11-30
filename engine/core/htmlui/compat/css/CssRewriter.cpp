@@ -1485,6 +1485,10 @@ namespace {
     // The fork reads currentcolor itself in these values (p3-text: text-shadow, text-decoration-color):
     // the keyword is kept instead of the rule's static color.
     bool keepsCurrentColorKeyword(const Session& session, const PropertySupport& row){
+        // RmlUi's image-color, written as declared: the fork's colour parser takes currentcolor and follows the element's
+        // color (#572: the static companion it got instead was black wherever the rule set no literal color)
+        if (std::strcmp(row.name, "image-color") == 0)
+            return session.options.fork.has(ForkFeature::CurrentColor);
         if (row.rewrite == RewriteId::TextShadow)
             return session.options.fork.has(ForkFeature::TextShadow);
         if (row.rewrite == RewriteId::TextDecoration)

@@ -261,6 +261,7 @@ applies before the next step.
 | Points Per Meter (2D) | `physics_2d_points_per_meter` / `physics2DPointsPerMeter` | 64 | canvas points in a metre: sizes and speeds of 2D bodies are points, masses, forces and the settings below metres. Changed with bodies made, each is made again where it is, as fast in points, its mass from its colliders in the new metres (an explicit mass kept); contacts start again (`OnCollisionExit2D` / `Enter2D`). Set it in the scene, not every frame |
 | Max Rotation Per Step (2D) | `physics_2d_max_rotation` / `physics2DMaxRotation` | 45 (degrees) | a 2D body turns at most this much a fixed step (45 at 50 Hz is 39 rad/s); Unity's Max Rotation Speed is 360. A Rigidbody 2D with `allowFastRotation` is not capped |
 | World > Contact Hertz, Contact Damping Ratio, Contact Push Speed (2D) | `physics_2d_contact_hertz` (30), `..._contact_damping_ratio` (10), `..._contact_push_speed` (3 m/s) | | contact stiffness, bounciness, how fast overlaps separate |
+| World > Contact Offset (2D) | `physics_2d_contact_offset` / `physics2DContactOffset` | 0 (metres, up to 0.04) | the gap kept between touching 2D colliders; Unity's Default Contact Offset is 0.01. At 0 a body rests on the surface, a little in it under soft contacts. Ray casts see the colliders as they are |
 | World > Joint Hertz, Joint Damping Ratio (2D) | `physics_2d_joint_hertz` (60), `physics_2d_joint_damping_ratio` (2) | | joint stiffness |
 | World > Bounce Threshold (2D) | `physics_2d_bounce_threshold` / `physics2DBounceThreshold` | 1 m/s | slower collisions do not bounce (Unity Velocity Threshold) |
 | World > Max Linear Speed, Warm Starting, Continuous, Sleeping (2D) | `physics_2d_max_linear_speed` (400 m/s), `physics_2d_warm_starting`, `physics_2d_continuous`, `physics_2d_sleep` (true) | | |
@@ -274,6 +275,12 @@ A frame runs at most as many fixed steps as `Time.maximumDeltaTime` lets a frame
 the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSteps` and
 `editor_status` `physics.dropped_fixed_steps` count them; a higher `Time.maximumDeltaTime` raises the cap.
 
+**Repeatable runs.** The same scene and the same inputs per fixed step give the same simulation, bit
+for bit, on the same build and platform, however many fixed steps a frame runs. Every Play (and
+`record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
+repeat a run only from the same history: bodies destroyed and made again in a running scene (a level
+rebuilt in place) can resolve contacts differently from the first time.
+
 ## 2D bodies, colliders and materials
 
 `Rigidbody2DComponent` fields (Unity's Rigidbody2D; Catalog names for `set_properties`, `edit_colliders`
@@ -285,7 +292,7 @@ the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSt
 | `linearDamping`, `angularDamping` | 0, 0 | Unity Linear / Angular Drag |
 | `fixedRotation` | false | never turns (Unity Freeze Rotation) |
 | `allowFastRotation` | false | not capped by the scene's Max Rotation Per Step (wheels; "World settings") |
-| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, never tunnels through thin or fast bodies |
+| `collisionDetection` | `discrete` | `continuous`: a Box2D bullet, swept against every body, other `continuous` ones too (a `discrete` dynamic body is swept against static ones only); a body entering a one-sided chain from behind is not swept |
 | `sleepingMode` | `start_awake` | `never_sleep`, `start_asleep` |
 | `useAutoMass`, `mass` | true, 1 | false: `mass` kg instead of area x density (setting Lua `body.mass` turns it off) |
 | `autoCenterOfMass`, `centerOfMass` | true, (0,0) | body-local, in collider units (points) |
@@ -305,6 +312,28 @@ wheels roll over (a hill-climb terrain) use a `chain` (one-sided, no seams; coun
 collides outside). A `chain` of 4 or more points is a Box2D chain (an open chain does not collide
 on its first and last edges); of 2 or 3 points (not a loop of 4+) it is two-sided segments, Unity's
 EdgeCollider2D.
+
+**One-way surfaces.** A one-sided chain decides the side per segment from the other shape's centre
+(Box2D), so a body whose centre is in front of a segment's line is held by it even when it comes
+from behind (under a loop's lower arc). For a surface that holds only what comes into it (Unity's
+PlatformEffector2D), turn on the collider's pre-solve events (`body:setColliderPreSolveEvents(i,
+true)`) and drop the contact in `preSolve2D` when the other body moves out of the surface or
+through it: the manifold's normal points from `bodyA` to `bodyB`. A Tilemap Collider 2D has One Way
+tiles of its own. To switch a collider off and on without moving its body, set its category to 0
+(`body:setCategoryBitsFilter(i, 0)`, back to 1 after) or make it a sensor.
+
+```lua
+local physics = self.scene:getPhysicsSystem()
+physics.preSolve2D = function(bodyA, shapeA, bodyB, shapeB, manifold)
+    local mine = bodyA.entity == self.entity
+    if not mine and bodyB.entity ~= self.entity then return true end
+    local normal = manifold:getNormal()                         -- from bodyA to bodyB
+    local relative = bodyB.linearVelocity - bodyA.linearVelocity
+    local speed = normal:dotProduct(relative)                   -- > 0: B moves away from A
+    if not mine then speed = -speed end
+    return speed < 1.0                                          -- points a second
+end
+```
 
 **Editing from Lua at run time** rebuilds that collider only (the body keeps its velocity,
 joints and the contacts of its other colliders): `body:setColliderPoints(i, points)`,
@@ -671,10 +700,11 @@ by script: `cc:move(motion)` slides it at once (no gravity) and returns `Collisi
 capsule on Box2D's casts (at most 4 iterations a move). It climbs steps up to `stepOffset`
 (points), treats surfaces steeper than `slopeLimit` as walls (`isOnSteepSlope`), keeps
 `skinWidth` off colliders, sticks to the floor going down steps, is carried by the kinematic or
-dynamic body it stands on (`movingPlatforms`) and pushes dynamic bodies it walks into
+dynamic body it stands on (`movingPlatforms`: as far as the point under it moved in the step, along
+a turning platform's arc too) and pushes dynamic bodies it walks into
 (`pushBodies`: an impulse `pushStrength x dt` along the move; not what it stands on).
-- It has no Box2D body: ray casts, sensors and other controllers do not see it, and it does not
-  turn with a rotating platform. There is no `onControllerColliderHit` in 2D.
+- It has no Box2D body: ray casts, sensors and other controllers do not see it, and the capsule
+  stays upright on a rotating platform. There is no `onControllerColliderHit` in 2D.
 - It cannot share a GameObject with a Rigidbody 2D: Add Component and `add_component` refuse;
   one loaded with both does nothing and logs once.
 - Its layer, the 2D Layer Collision Matrix and `categoryBits`/`maskBits` filter what it hits.

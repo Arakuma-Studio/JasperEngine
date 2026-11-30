@@ -23,18 +23,27 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "log/LogSinks.h"
+#include "log/Logger.h"
 #include "Stream.h"
+#include "diag/HangWatchdog.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "support/EditorTestSupport.h"
+#include "util/ProjectUtils.h"
 
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace UndoProjectTest_cpp {
 
@@ -159,6 +168,87 @@ TEST_F(UndoProjectTest, StopDecodesAMeshAPlayChanged) {
     const MeshComponent& restored = scene->scene->getComponent<MeshComponent>(GAME);
     EXPECT_NE(restored.castShadows, played);
     EXPECT_TRUE(restored.needReload);
+}
+
+// Stop's restore puts a GameObject a script re-parented or un-parented back under its edit
+// parent: the move inside the Transform array must not write its edit Transform onto the
+// GameObject that slid into its old slot (#534, #353, #531), nor leave a split branch (#518)
+TEST_F(UndoProjectTest, StopRestoresReparentedGameObjects) {
+    Scene* world = scene->scene;
+    auto make = [&](Entity parent, const Vector3& at) {
+        const Entity entity = world->createEntity();
+        Transform transform;
+        transform.position = at;
+        world->addComponent<Transform>(entity, transform);
+        if (parent != NULL_ENTITY) world->addEntityChild(parent, entity, false);
+        scene->entities.push_back(entity);
+        return entity;
+    };
+    // A, B{B1}, Root{P{X, Z}, W}, in that storage order
+    const Entity a = make(NULL_ENTITY, Vector3(10, 0, 0));
+    const Entity b = make(NULL_ENTITY, Vector3(20, 0, 0));
+    const Entity b1 = make(b, Vector3(21, 0, 0));
+    const Entity root = make(NULL_ENTITY, Vector3(100, 0, 0));
+    const Entity p = make(root, Vector3(1, 0, 0));
+    const Entity x = make(p, Vector3(2, 0, 0));
+    const Entity z = make(p, Vector3(3, 0, 0));
+    const Entity w = make(root, Vector3(4, 0, 0));
+    const std::map<Entity, std::pair<Entity, Vector3>> edit = {
+        {a, {NULL_ENTITY, Vector3(10, 0, 0)}}, {b, {NULL_ENTITY, Vector3(20, 0, 0)}}, {b1, {b, Vector3(21, 0, 0)}},
+        {root, {NULL_ENTITY, Vector3(100, 0, 0)}}, {p, {root, Vector3(1, 0, 0)}}, {x, {p, Vector3(2, 0, 0)}},
+        {z, {p, Vector3(3, 0, 0)}}, {w, {root, Vector3(4, 0, 0)}}};
+    ASSERT_EQ(ProjectUtils::findSplitBranch(world), NULL_ENTITY);
+
+    beginPlay();
+    // a script moves B1 into an earlier branch (re-parent) and takes X out of its nested one
+    world->addEntityChild(a, b1, false);
+    world->getComponent<Transform>(b1).position = Vector3(99, 99, 99);
+    world->addEntityChild(NULL_ENTITY, x, false);
+    world->getComponent<Transform>(x).position = Vector3(88, 88, 88);
+    stopPlay();
+
+    for (const auto& [entity, expected] : edit) {
+        const Transform& transform = world->getComponent<Transform>(entity);
+        EXPECT_EQ(transform.parent, expected.first) << "entity " << entity;
+        EXPECT_EQ(transform.position, expected.second) << "entity " << entity;
+    }
+    // what the next save checks (it warned "the Transform order splits the branch")
+    EXPECT_EQ(ProjectUtils::findSplitBranch(world), NULL_ENTITY);
+}
+
+// A heavy scene's load is known long work (#81): while it reads, the watchdog sees its busy
+// scope, whose budget keeps it quiet. Read from inside the load, at the line it logs for a file
+// outside the project (an inline log sink runs on the logging thread), so no timing decides it
+TEST_F(UndoProjectTest, SceneLoadIsABusyScope) {
+    jasperengine::test::TestTempDir outside{"undo-outside"};
+    const fs::path file = outside.path() / "Outside.scene";
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "id: 9077\nname: Outside\nscene:\n  backgroundColor: [0.1, 0.1, 0.1, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+               "entities:\n  - type: Entity\n    entity: 1001\n    name: Probe\n    components:\n      transform:\n"
+               "        position: [0, 0, 0]\n";
+    }
+    diag::WatchdogConfig config;
+    config.pollMs = 0;
+    config.product = "UndoProjectTest";
+    diag::watchdog::start(config);
+    std::vector<std::vector<std::string>> seen;
+    // an inline sink is called on the thread that logs, as it logs: inside the load
+    const jasperengine::Logger::SinkId sink = jasperengine::Logger::addSink(std::make_unique<jasperengine::CallbackSink>(
+        "busy-scope-probe", [&seen](const jasperengine::LogRecord& record) {
+        if (std::string_view(record.text).find("is outside the project folder") != std::string_view::npos) {
+            seen.push_back(diag::watchdog::health().busyScopes);
+        }
+    }, jasperengine::LogSink::Delivery::Inline));
+    const bool loaded = project->loadScene(file, false, true, true, true);
+    jasperengine::Logger::removeSink(sink);
+    const std::vector<std::string> after = diag::watchdog::health().busyScopes;
+    diag::watchdog::stop();
+
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(seen.size(), 1u) << "the load logs the outside file once, inside its scope";
+    EXPECT_EQ(seen[0], std::vector<std::string>{"Loading scene Outside.scene"});
+    EXPECT_TRUE(after.empty()) << "the scope ends with the load";
 }
 
 TEST_F(UndoProjectTest, NoOpDropped) {

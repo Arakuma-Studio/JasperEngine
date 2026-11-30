@@ -1201,6 +1201,8 @@ void RenderSystem::destroy(){
     // S57's passes, targets and lists, before the views go
     releaseLightingFeatures(true);
     destroyCavity();
+    destroyBackground();
+    destroyDofComposite();
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
     destroySSAO();
@@ -1220,6 +1222,7 @@ void RenderSystem::destroy(){
     rv().bloomTargets.destroy();
     rv().blurTargets.destroy();
     rv().halationTargets.destroy();
+    rv().dofTargets.destroy();
     rv().msaaFramebuffer.destroy();
     rv().msaaWidth = 0;
     rv().msaaHeight = 0;
@@ -5279,6 +5282,9 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
     if (settings.sharpenEnabled && settings.sharpenIntensity > 0.0f && !vhs) features |= UBER_SHARPEN;
     if (QualityResolver::bloom(settings.bloomEnabled) && settings.bloomIntensity > 0.0f) features |= UBER_BLOOM;
     if (settings.blurEnabled) features |= UBER_BLUR;
+    // depth of field (docs/specs/depth-of-field.md): its chain and composite need the scene
+    // offscreen, which the uber pass gives (no bit of its own: the uber variants stay as they are)
+    tiers.depthOfField = settings.depthOfFieldEnabled;
     if (settings.halationEnabled && settings.halationIntensity > 0.0f){
         features |= UBER_HALATION;
         tiers.halationChain = !(features & UBER_BLOOM);
@@ -5308,7 +5314,7 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
     // resolution keeps it on at any scale, so a scale reaching 1 never changes the tiers, the
     // in-shader colour's variant or the objects (fixed resolution turns it off)
     tiers.dynamicResolution = settings.dynamicResolutionEnabled;
-    tiers.uber = features != 0 || tiers.renderScale < 1.0f || tiers.dynamicResolution;
+    tiers.uber = features != 0 || tiers.renderScale < 1.0f || tiers.dynamicResolution || tiers.depthOfField;
     if (tiers.uber){
         // the grade, vignette and dither move to the uber pass (after the bloom composite and
         // the chromatic aberration, so they are graded once); exposure and the curve stay in
@@ -5394,8 +5400,10 @@ void RenderSystem::applyPostProcessing(){
     // chain's programs (their targets go in renderCameraPass)
     if (!tiers.uber && uberLoaded)
         destroyUber();
-    if (!(tiers.uberFeatures & (UBER_BLOOM | UBER_BLUR | UBER_HALATION)))
+    if (!(tiers.uberFeatures & (UBER_BLOOM | UBER_BLUR | UBER_HALATION)) && !tiers.depthOfField)
         destroyBloomPrograms();
+    if (!tiers.depthOfField)
+        destroyDofComposite();
     // no Palette Quantize: no table, no bake
     if (!(tiers.uberFeatures & UBER_PALETTE) && paletteQuantizer)
         paletteQuantizer.reset();
@@ -5808,6 +5816,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
             uberRender.addTexture(uberSlotHalation, ShaderStageType::FRAGMENT, uberHalationTexture ? uberHalationTexture : &emptyBlack);
         if (uberSlotHalationWide.first != -1)
             uberRender.addTexture(uberSlotHalationWide, ShaderStageType::FRAGMENT, uberHalationWideTexture ? uberHalationWideTexture : &emptyBlack);
+
         // Palette Quantize: its table once baked (the previous one meanwhile; none: the pass leaves
         // the colour as it is, w 0)
         fs_uber.palette = Vector4(32.0f, 0.0f, 0.0f, 0.0f);
@@ -5901,15 +5910,23 @@ void RenderSystem::PostChainTargets::destroy(){
     upLevels = true;
 }
 
+namespace {
+    // ShaderType::BLOOM bits of each RenderSystem::BloomProgramKind: 'Pre' prefilter, 'Thr'
+    // threshold, 'Ups' upsample, 'Mix' level mix, 'Coc' depth of field's weights
+    const uint32_t BLOOM_PROGRAM_PROPERTIES[] = {
+        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2), (1u << 0) | (1u << 4)
+    };
+    // 'Coc' without 'Pre': depth of field's composite (RenderSystem::renderDofComposite)
+    const uint32_t BLOOM_DOF_COMPOSITE_PROPERTIES = (1u << 4);
+}
+
 bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
     BloomProgram& program = bloomPrograms[kind];
     if (program.loaded)
         return true;
 
-    // ShaderType::BLOOM bits: 'Pre' prefilter, 'Thr' threshold, 'Ups' upsample, 'Mix' level mix
-    static const uint32_t properties[BLOOM_PROGRAMS] = {
-        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2)
-    };
+    static_assert(sizeof(BLOOM_PROGRAM_PROPERTIES) / sizeof(BLOOM_PROGRAM_PROPERTIES[0]) == BLOOM_PROGRAMS, "a bits entry per kind");
+    const uint32_t* properties = BLOOM_PROGRAM_PROPERTIES;
     // the variant may still be building (async in the editor, at runtime without precompiled ones)
     std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLOOM, properties[kind]);
     if (!shader || !shader->isCreated())
@@ -5923,6 +5940,8 @@ bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
     program.slotFSParams = shaderData.getUniformBlockIndexByName("u_fs_bloomParams");
     program.slotSource = shaderData.getTextureIndexByName("u_sourceTexture");
     program.slotLevel = shaderData.getTextureIndexByName("u_levelTexture");
+    program.slotDepth = shaderData.getTextureIndexByName("u_depthTexture");
+    program.slotDofParams = shaderData.getUniformBlockIndexByName("u_fs_dofParams");
     // SRGB8A8 targets without depth, written whole
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     program.render.setImmediatePipelines(true);
@@ -5936,9 +5955,7 @@ bool RenderSystem::loadBloomProgram(BloomProgramKind kind){
 }
 
 void RenderSystem::destroyBloomPrograms(){
-    static const uint32_t properties[BLOOM_PROGRAMS] = {
-        (1u << 0) | (1u << 1), (1u << 0), 0u, (1u << 2) | (1u << 3), (1u << 2)
-    };
+    const uint32_t* properties = BLOOM_PROGRAM_PROPERTIES;
     for (int kind = 0; kind < BLOOM_PROGRAMS; kind++){
         BloomProgram& program = bloomPrograms[kind];
         if (program.loaded)
@@ -6046,6 +6063,12 @@ void RenderSystem::renderBloomPass(BloomProgramKind kind, const char* label, Tex
             program.render.addTexture(program.slotSource, ShaderStageType::FRAGMENT, source);
         if (program.slotLevel.first != -1)
             program.render.addTexture(program.slotLevel, ShaderStageType::FRAGMENT, level ? level : &emptyBlack);
+        // depth of field's prefilter: the scene depth and the focus (no depth: white, the far
+        // plane, under a focus of no blur)
+        if (program.slotDepth.first != -1)
+            program.render.addTexture(program.slotDepth, ShaderStageType::FRAGMENT, dofDepth ? dofDepth : &emptyWhite);
+        if (program.slotDofParams != -1)
+            program.render.applyUniformBlock(program.slotDofParams, sizeof(fs_dof_t), &fs_dof);
         vs_bloom.offset = offset;
         program.render.applyUniformBlock(program.slotVSParams, sizeof(vs_bloom_t), &vs_bloom);
         if (program.slotFSParams != -1)
@@ -6100,32 +6123,121 @@ int RenderSystem::getBlurLevels(float radius){
 }
 
 TextureRender* RenderSystem::renderBlurChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
-    if (!loadBloomProgram(BLOOM_PREFILTER_PLAIN) || !loadBloomProgram(BLOOM_DOWN) || !loadBloomProgram(BLOOM_UP))
+    JE_GPU_ALLOC_SCOPE(PostFX, "Blur");
+    static const char* const labels[3] = {"blur prefilter", "blur down", "blur up"};
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().blurRadius, rv().blurTargets,
+                            BLOOM_PREFILTER_PLAIN, labels);
+}
+
+TextureRender* RenderSystem::renderDofChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
+    JE_GPU_ALLOC_SCOPE(PostFX, "Depth of field");
+    static const char* const labels[3] = {"depth of field prefilter", "depth of field down", "depth of field up"};
+    return renderBlurLevels(source, sourceWidth, sourceHeight, nearestSource, scene->getPostProcessing().depthOfFieldRadius,
+                            rv().dofTargets, BLOOM_PREFILTER_COC, labels);
+}
+
+TextureRender* RenderSystem::renderBlurLevels(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource,
+                                              float radius, PostChainTargets& targets, BloomProgramKind prefilter, const char* const labels[3]){
+    if (!loadBloomProgram(prefilter) || !loadBloomProgram(BLOOM_DOWN) || !loadBloomProgram(BLOOM_UP))
         return nullptr;
     // the radius: as many dual-filter levels (each doubles the reach), the taps spread by the
     // fraction left (0: the quarter-resolution box alone)
-    const float radius = std::min(std::max(scene->getPostProcessing().blurRadius, 0.0f), 4.0f);
+    radius = std::min(std::max(radius, 0.0f), 4.0f);
     const int levels = getBlurLevels(radius);
     const float spread = levels > 0 ? radius / (float)levels : 1.0f;
-    PostChainTargets& targets = rv().blurTargets;
-    JE_GPU_ALLOC_SCOPE(PostFX, "Blur");
     if (!ensurePostChainTargets(targets, sourceWidth, sourceHeight, levels))
         return nullptr;
 
-    renderBloomPass(BLOOM_PREFILTER_PLAIN, "blur prefilter", source, sourceWidth, sourceHeight, nullptr, targets.down[0],
+    // (the labels are kept by the passes: literals)
+    renderBloomPass(prefilter, labels[0], source, sourceWidth, sourceHeight, nullptr, targets.down[0],
                     Vector4(1.0f / (float)sourceWidth, 1.0f / (float)sourceHeight, 0.0f, 0.0f), nearestSource ? linearSampler() : nullptr);
     for (int level = 0; level < levels; level++){
         Framebuffer& from = targets.down[level];
-        renderBloomPass(BLOOM_DOWN, "blur down", &from.getRender().getColorTexture(), from.getWidth(), from.getHeight(), nullptr,
+        renderBloomPass(BLOOM_DOWN, labels[1], &from.getRender().getColorTexture(), from.getWidth(), from.getHeight(), nullptr,
                         targets.down[level + 1], Vector4(spread / (float)from.getWidth(), spread / (float)from.getHeight(), 0.0f, 0.0f));
     }
     Framebuffer* from = &targets.down[levels];
     for (int level = levels - 1; level >= 0; level--){
-        renderBloomPass(BLOOM_UP, "blur up", &from->getRender().getColorTexture(), from->getWidth(), from->getHeight(), nullptr,
+        renderBloomPass(BLOOM_UP, labels[2], &from->getRender().getColorTexture(), from->getWidth(), from->getHeight(), nullptr,
                         targets.up[level], Vector4(0.5f * spread / (float)from->getWidth(), 0.5f * spread / (float)from->getHeight(), 0.0f, 0.0f));
         from = &targets.up[level];
     }
     return &from->getRender().getColorTexture();
+}
+
+bool RenderSystem::renderDofComposite(TextureRender* blurred, FramebufferRender* target){
+    if (!dofCompositeLoaded){
+        // asked again each frame until created (the runtime compiler builds it in the background)
+        std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BLOOM, BLOOM_DOF_COMPOSITE_PROPERTIES);
+        if (!shader || !shader->isCreated())
+            return false;
+        dofCompositeShader = shader;
+        ShaderData& data = shader->shaderData;
+        dofCompositeRender.beginLoad(PrimitiveType::TRIANGLES);
+        dofCompositeRender.setShader(shader.get());
+        dofCompositeSlotVS = data.getUniformBlockIndexByName("u_vs_bloomParams");
+        dofCompositeSlotFS = data.getUniformBlockIndexByName("u_fs_dofParams");
+        dofCompositeSlotSource = data.getTextureIndexByName("u_sourceTexture");
+        dofCompositeSlotDepth = data.getTextureIndexByName("u_depthTexture");
+        // a pass of the frame, created at once (spec S32 §6.4)
+        dofCompositeRender.setImmediatePipelines(true);
+        dofCompositeLoaded = dofCompositeSlotFS != -1 && dofCompositeRender.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE);
+        if (!dofCompositeLoaded){
+            destroyDofComposite();
+            return false;
+        }
+    }
+    // over the scene as it is (LOAD); the scene targets are RGBA8 with depth-stencil (PIP_RTT's)
+    dofPassRender.setLoadActionLoad();
+    dofPassRender.setLabel("depth of field composite");
+    dofPassRender.startRenderPass(target);
+    PipelineState state;
+    state.target = targetFormatFor(PIP_RTT);
+    state.blend = BlendMode::ALPHA;
+    state.writeMask = ColorWriteMask::RGB;
+    state.depthCompare = CompareFunc::ALWAYS;
+    state.depthWrite = false;
+    bool drawn = false;
+    if (dofCompositeRender.beginDraw(state)){
+        dofCompositeRender.addTexture(dofCompositeSlotSource, ShaderStageType::FRAGMENT, blurred);
+        if (dofCompositeSlotDepth.first != -1)
+            dofCompositeRender.addTexture(dofCompositeSlotDepth, ShaderStageType::FRAGMENT, dofDepth ? dofDepth : &emptyWhite);
+        vs_bloom.offset = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (dofCompositeSlotVS != -1)
+            dofCompositeRender.applyUniformBlock(dofCompositeSlotVS, sizeof(vs_bloom_t), &vs_bloom);
+        dofCompositeRender.applyUniformBlock(dofCompositeSlotFS, sizeof(fs_dof_t), &fs_dof);
+        dofCompositeRender.draw(0, 3, 1);
+        drawn = true;
+    }
+    dofPassRender.endRenderPass();
+    return drawn;
+}
+
+void RenderSystem::destroyDofComposite(){
+    if (dofCompositeLoaded)
+        dofCompositeRender.destroy();
+    dofCompositeLoaded = false;
+    if (dofCompositeShader){
+        dofCompositeShader.reset();
+        ShaderPool::remove(ShaderType::BLOOM, BLOOM_DOF_COMPOSITE_PROPERTIES);
+    }
+    dofCompositeSlotVS = dofCompositeSlotFS = -1;
+    dofCompositeSlotSource = dofCompositeSlotDepth = std::pair<int, int>(-1, -1);
+}
+
+void RenderSystem::fillDepthOfField(const CameraComponent& camera, TextureRender* depth){
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    dofDepth = depth;
+    // the view z of an NDC depth zn is (a zn + b) / (c zn + d): the inverse projection's z and
+    // w rows at the view's centre, linear in zn (perspective and orthographic alike)
+    const Matrix4 inverse = camera.projectionMatrix.inverse();
+    const Vector4 at0 = inverse * Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+    const Vector4 at1 = inverse * Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    fs_dof.depthZ = Vector4(at1.z - at0.z, at0.z, at1.w - at0.w, at0.w);
+    // no depth: a falloff of nothing, no blur anywhere
+    const float falloff = std::max(settings.depthOfFieldFalloff, 0.01f);
+    fs_dof.focus = Vector4(std::max(settings.depthOfFieldFocusDistance, 0.0f), 0.5f * std::max(settings.depthOfFieldFocusRange, 0.0f),
+                           depth ? 1.0f / falloff : 0.0f, settings.depthOfFieldNearBlur ? 1.0f : 0.0f);
 }
 
 bool RenderSystem::renderHalationChain(TextureRender* source, unsigned int sourceWidth, unsigned int sourceHeight, bool nearestSource){
@@ -12451,6 +12563,91 @@ bool RenderSystem::drawCavity(const CameraComponent& camera, PipelineType colorP
     return true;
 }
 
+//-----Background (issue #78)-----
+
+Vector4 RenderSystem::backgroundClearColor(bool graded){
+    const Vector4 background = scene->getBackgroundColor();
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    if (!graded || !PostColorLut::hasGrade(settings, postLut.get()))
+        return background;
+    // a display colour (the engine's encoding, pow 1/2.2) graded as the uber pass grades the
+    // frame: the display stage alone, no exposure or curve
+    auto toLinear = [](float v){ return std::pow(std::clamp(v, 0.0f, 1.0f), 2.2f); };
+    const Vector3 graded3 = PostColorLut::grade(settings, postLut.get(), Vector3(toLinear(background.x), toLinear(background.y), toLinear(background.z)));
+    return Vector4(graded3.x, graded3.y, graded3.z, background.w);
+}
+
+bool RenderSystem::backgroundDrawNeeded() const{
+    if (!postTiers.tailColor || !postTiers.tailGrade)
+        return false;
+    const PostProcessingSettings& settings = scene->getPostProcessing();
+    return (settings.vignetteEnabled && settings.vignetteIntensity > 0.0f) || settings.ditherEnabled;
+}
+
+void RenderSystem::updateBackground(){
+    // off: no program and no draw (a disabled effect costs nothing)
+    if (!backgroundDrawNeeded() || !Engine::isViewLoaded()){
+        if (backgroundShader)
+            destroyBackground();
+        return;
+    }
+    if (backgroundLoaded)
+        return;
+    // asked again each update until created (the runtime compiler builds it in the background)
+    std::shared_ptr<ShaderRender> shader = ShaderPool::get(ShaderType::BACKGROUND, 0);
+    if (!shader || !shader->isCreated())
+        return;
+    backgroundShader = shader;
+    backgroundRender.beginLoad(PrimitiveType::TRIANGLES);
+    backgroundRender.setShader(backgroundShader.get());
+    ShaderData& data = backgroundShader.get()->shaderData;
+    backgroundSlotParams = data.getUniformBlockIndexByName("u_fs_background");
+    backgroundSlotPostColor = data.getUniformBlockIndexByName("u_fs_postColor");
+    backgroundSlotLut = data.getTextureIndexByName("u_postColorLut");
+    // drawn into whatever target the colour pass has (MSAA included): pipelines by its format
+    // (drawBackground); a pass of the frame, created at once (spec S32 §6.4)
+    backgroundRender.setImmediatePipelines(true);
+    backgroundLoaded = backgroundSlotParams != -1 && backgroundSlotPostColor != -1 &&
+                       backgroundRender.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE);
+    if (!backgroundLoaded){
+        backgroundRender.destroy();
+        backgroundShader.reset();
+        ShaderPool::remove(ShaderType::BACKGROUND, 0);
+    }
+}
+
+void RenderSystem::destroyBackground(){
+    if (backgroundLoaded)
+        backgroundRender.destroy();
+    backgroundLoaded = false;
+    if (backgroundShader){
+        backgroundShader.reset();
+        ShaderPool::remove(ShaderType::BACKGROUND, 0);
+    }
+    backgroundSlotParams = -1;
+    backgroundSlotPostColor = -1;
+    backgroundSlotLut = std::pair<int, int>(-1, -1);
+}
+
+bool RenderSystem::drawBackground(PipelineType colorPip, int passMsaa, const Vector4& clear, bool depthTest){
+    if (!backgroundLoaded)
+        return false;
+    PipelineState state;
+    state.target = targetFormatFor(colorPip, passMsaa);
+    state.blend = BlendMode::NONE;
+    state.depthCompare = depthTest ? CompareFunc::LESS_EQUAL : CompareFunc::ALWAYS;
+    state.depthWrite = false;
+    if (!backgroundRender.beginDraw(state))
+        return false;
+    fs_background.color = clear;
+    backgroundRender.applyUniformBlock(backgroundSlotParams, sizeof(fs_background_t), &fs_background);
+    backgroundRender.applyUniformBlock(backgroundSlotPostColor, sizeof(post_color_t), &passPostColors[POST_BLEND_OWN]);
+    if (backgroundSlotLut.first != -1)
+        backgroundRender.addTexture(backgroundSlotLut, ShaderStageType::FRAGMENT, currentPostColorLut());
+    backgroundRender.draw(0, 3, 1);
+    return true;
+}
+
 void RenderSystem::gatherPassWaters(const std::vector<TransparentRenderData>& queue, std::vector<WaterLayer>& waters) const{
     waters.clear();
     if (waterMeshes.empty())
@@ -12649,10 +12846,11 @@ void RenderSystem::updateSceneInputPrograms(){
     // and destroying readers (an effect, a pickup) reloads every mesh once, not at each
     static const uint32_t HOLD_UPDATES = 600;
 
-    // a scene reading the scene depth (phase 3), or a post pass sampling the depth, gives every
-    // mesh a depth program for the depth pre-pass (a mesh without one is left out of it)
+    // a scene reading the scene depth (phase 3), a post pass sampling the depth, or depth of
+    // field gives every mesh a depth program for the depth pre-pass (a mesh without one is left
+    // out of it)
     const bool depthReaders = (sceneInputUsage & ShaderRequire_SceneDepth) != 0 ||
-        (postProcessLoaded && postProcessNeedsDepth && !scene->getPostProcessPasses().empty());
+        (postProcessLoaded && postProcessNeedsDepth && !scene->getPostProcessPasses().empty()) || postTiers.depthOfField;
     bool depthPrograms = sceneDepthPrograms;
     if (depthReaders){
         depthPrograms = true;
@@ -13834,11 +14032,32 @@ void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, Pi
                                                         overlayCanvasHeight);
 }
 
+void RenderSystem::drawDocumentsAboveLayers(){
+    if (!documentsAboveLayers.pending)
+        return;
+    documentsAboveLayers.pending = false;
+    Framebuffer* target = documentsAboveLayers.target;
+    if (target && !target->isCreated())
+        return;
+    documentsAboveLayersPass.setColorActions(LoadAction::LOAD, StoreAction::STORE);
+    documentsAboveLayersPass.setLabel("ui-documents-above-layers");
+    if (target)
+        documentsAboveLayersPass.startRenderPass(&target->getRender());
+    else
+        documentsAboveLayersPass.startRenderPass();
+    documentsAboveLayersPass.applyViewport(documentsAboveLayers.viewRect);
+    // as drawOverlayDocuments: the view's framebuffer is stored bottom row first on GL, the swapchain is not
+    const PipelineType pip = target ? PIP_RTT : PIP_DEFAULT;
+    scene->getSystem<UIDocumentSystem>()->drawComposite(pip, target && Engine::isOpenGL(), 1, documentsAboveLayers.canvasWidth,
+                                                        documentsAboveLayers.canvasHeight);
+    documentsAboveLayersPass.endRenderPass();
+}
+
 void RenderSystem::documentsCanvas(const CameraComponent& camera, float& width, float& height) const{
     width = 0.0f;
     height = 0.0f;
 #ifdef JASPERENGINE_EDITOR
-    // the editor's Game view outside Play frames the project canvas while the documents keep the
+    // the editor's Game view outside Play frames its game canvas while the documents keep the
     // layout the editor gave them: an Auto Resize UI or 2D camera's clip rectangle is the canvas
     // the view shows, which the documents' canvas pixels are placed in. A game lays its documents
     // out in the canvas its camera covers (they fill the viewport), and a Pixel Perfect Camera
@@ -16227,50 +16446,59 @@ Vector2 RenderSystem::getCameraNearFar(const CameraComponent& camera){
     return Vector2(nearClip, farClip);
 }
 
-void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
+void RenderSystem::composeCameraMatrices(const CameraComponent& camera, const Transform& transform, const TransformPose& world,
+                                         CameraMatrices& out, const float* clips){
+    const float leftClip = clips ? clips[0] : camera.leftClip;
+    const float rightClip = clips ? clips[1] : camera.rightClip;
+    const float bottomClip = clips ? clips[2] : camera.bottomClip;
+    const float topClip = clips ? clips[3] : camera.topClip;
+
     //Update ProjectionMatrix
     if (camera.type == CameraType::CAMERA_UI){
-        camera.projectionMatrix = Matrix4::orthoMatrix(camera.leftClip, camera.rightClip, camera.topClip, camera.bottomClip, camera.nearClip, camera.farClip);
+        out.projection = Matrix4::orthoMatrix(leftClip, rightClip, topClip, bottomClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_ORTHO) {
-        camera.projectionMatrix = Matrix4::orthoMatrix(camera.leftClip, camera.rightClip, camera.bottomClip, camera.topClip, camera.nearClip, camera.farClip);
+        out.projection = Matrix4::orthoMatrix(leftClip, rightClip, bottomClip, topClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_PERSPECTIVE){
         const Vector2 nearFar = getCameraNearFar(camera);
-        camera.projectionMatrix = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+        out.projection = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+    }else{
+        out.projection = camera.projectionMatrix;
     }
 
     if (camera.useTarget){
         // aimed straight up or down the stored up is parallel to the view: lookAt needs another
         const Vector3 up = cameraUpFor(camera.target - transform.position, camera.up);
-        camera.direction = (transform.position - camera.target).normalize();
-        camera.right = (up.crossProduct(camera.direction)).normalize();
+        out.direction = (transform.position - camera.target).normalize();
+        out.right = (up.crossProduct(out.direction)).normalize();
 
+        Vector3 worldUp;
         if (transform.parent != NULL_ENTITY){
-            camera.worldTarget = transform.modelMatrix * (camera.target - transform.position);
-            camera.worldUp = ((transform.modelMatrix * up) - (transform.modelMatrix * Vector3(0,0,0))).normalize();
+            out.worldTarget = world.modelMatrix * (camera.target - transform.position);
+            worldUp = ((world.modelMatrix * up) - (world.modelMatrix * Vector3(0,0,0))).normalize();
         }else{
-            camera.worldTarget = camera.target;
-            camera.worldUp = up;
+            out.worldTarget = camera.target;
+            worldUp = up;
         }
 
         //Update ViewMatrix
-        camera.viewMatrix = Matrix4::lookAtMatrix(transform.worldPosition, camera.worldTarget, camera.worldUp);
+        out.view = Matrix4::lookAtMatrix(world.position, out.worldTarget, worldUp);
     }else{
-        camera.direction = transform.rotation * Vector3(0, 0, 1);
-        camera.right = transform.rotation * Vector3(1, 0, 0);
+        out.direction = transform.rotation * Vector3(0, 0, 1);
+        out.right = transform.rotation * Vector3(1, 0, 0);
 
-        camera.worldTarget = transform.worldPosition - (transform.worldRotation * Vector3(0, 0, 1));
+        out.worldTarget = world.position - (world.rotation * Vector3(0, 0, 1));
 
         //Update ViewMatrix
-        camera.viewMatrix = transform.worldRotation.inverse().getRotationMatrix();
-        camera.viewMatrix.translateInPlace(-transform.worldPosition.x, -transform.worldPosition.y, -transform.worldPosition.z);
+        out.view = world.rotation.inverse().getRotationMatrix();
+        out.view.translateInPlace(-world.position.x, -world.position.y, -world.position.z);
     }
 
     // planar reflection drives the view matrix directly (mainView * reflect);
     // projection above still comes from the copied perspective params
     if (camera.hasCustomViewMatrix){
-        camera.viewMatrix = camera.customViewMatrix;
+        out.view = camera.customViewMatrix;
     }
-    camera.steadyWorldUp = Vector3(camera.viewMatrix[0][1], camera.viewMatrix[1][1], camera.viewMatrix[2][1]);
+    out.steadyWorldUp = Vector3(out.view[0][1], out.view[1][1], out.view[2][1]);
     if (!camera.hasCustomViewMatrix && camera.hasViewOffset){
         // a Camera Shaker's offset, a local pose O = T(p) * T(c) * R * T(-c) in camera space:
         // view = O^-1 * view (camera shake spec 5.1)
@@ -16278,8 +16506,19 @@ void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
         const Vector3& c = camera.viewOffsetPivot;
         Matrix4 inverseOffset = Matrix4::translateMatrix(c) * camera.viewOffsetRotation.inverse().getRotationMatrix();
         inverseOffset.translateInPlace(-c.x - p.x, -c.y - p.y, -c.z - p.z);
-        camera.viewMatrix = inverseOffset * camera.viewMatrix;
+        out.view = inverseOffset * out.view;
     }
+}
+
+void RenderSystem::updateCamera(CameraComponent& camera, Transform& transform){
+    CameraMatrices matrices;
+    composeCameraMatrices(camera, transform, transformPoseOf(transform), matrices);
+    camera.projectionMatrix = matrices.projection;
+    camera.viewMatrix = matrices.view;
+    camera.direction = matrices.direction;
+    camera.right = matrices.right;
+    camera.worldTarget = matrices.worldTarget;
+    camera.steadyWorldUp = matrices.steadyWorldUp;
 
     camera.worldRight = Vector3(camera.viewMatrix[0][0], camera.viewMatrix[1][0], camera.viewMatrix[2][0]);
     camera.worldUp = Vector3(camera.viewMatrix[0][1], camera.viewMatrix[1][1], camera.viewMatrix[2][1]);
@@ -18609,14 +18848,16 @@ uint16_t RenderSystem::getScenePipelines() const{
 // update runs it for the whole scene, the late transform pass (updateLateTransforms) again for
 // what moved after it. Each piece reads the needUpdate flags the propagation left.
 
-bool RenderSystem::updateSkinBindingBones(){
+bool RenderSystem::updateSkinBindingBones(bool late){
     bool touched = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++) {
         ModelComponent& model = models->getComponentFromIndex(i);
         for (const ModelSkinBinding& binding : model.skinBindings) {
-            // an Animator wrote this skin's matrices from its pose (AnimatorSystem)
-            if (binding.animatorDriven)
+            // an Animator wrote this skin's matrices from its pose (AnimatorSystem); after it,
+            // its joints' Transforms are that pose, plus what moved them late (Unity's
+            // LateUpdate over the Animator: a procedural bone, a look-at)
+            if (binding.animatorDriven && !(late && binding.animatorWritesJoints))
                 continue;
             MeshComponent* mesh = scene->findComponent<MeshComponent>(binding.mesh);
             Transform* meshTransform = scene->findComponent<Transform>(binding.mesh);
@@ -18945,7 +19186,7 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     // follow their moved joints and lattices (the followers' moves are stamped, so the loop
     // below sees them)
     updateSpriteBatches();
-    bool boundsPending = updateSkinBindingBones();
+    bool boundsPending = updateSkinBindingBones(true);
     if (scene->getComponentArray<LatticeFollowerComponent>()->size() > 0){
         scene->getSystem<LatticeSystem>()->lateUpdate();
         // the followers it moved, with the rest, in array order
@@ -19166,6 +19407,8 @@ void RenderSystem::update(double dt){
     applyPostProcessing();
     // S100: Cavity's depth programs and its draw follow the scene's settings
     updateCavity();
+    // #78: the background's vignette and dither under the in-shader colour
+    updateBackground();
 
     // the points, lines and sky of a colour bit switch reload once their new variants are built
     if (postColorReloadPending && postColorVariantsReady()){
@@ -20404,6 +20647,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             rv().bloomTargets.destroy();
         if (!(postTiers.uberFeatures & UBER_BLUR) && rv().blurTargets.isCreated())
             rv().blurTargets.destroy();
+        if (!postTiers.depthOfField && rv().dofTargets.isCreated())
+            rv().dofTargets.destroy();
         // halation's own chain only without bloom (with it, it reads bloom's levels)
         if (!postTiers.halationChain && rv().halationTargets.isCreated())
             rv().halationTargets.destroy();
@@ -20684,6 +20929,27 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             passContactMask = renderContactShadows(camera, contactDepth, depthWidth, depthHeight);
     }
 
+    // Depth of field (docs/specs/depth-of-field.md): the packed depth of this pass, an effect's
+    // above (the G-buffer's where it draws every visible opaque mesh as the colour pass does),
+    // else a depth pre-pass of its own the scene inputs then share. A camera without depth test
+    // has none: no blur
+    TextureRender* passDofDepth = nullptr;
+    if (useUber && postTiers.depthOfField && isMainCamera && camera.depthTest){
+        passDofDepth = sharedSceneDepth;
+        if (!passDofDepth && gbufferDepth && (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, 0)))
+            passDofDepth = gbufferDepth;
+        if (!passDofDepth){
+            const unsigned int depthWidth = (unsigned int)sceneInputViewport.getWidth();
+            const unsigned int depthHeight = (unsigned int)sceneInputViewport.getHeight();
+            if (SceneInputTarget* depthTarget = ensureSceneInputTarget(false, depthWidth, depthHeight, passPrepassNormals)){
+                renderOpaqueDepth(camera, depthTarget->framebuffer, depthWidth, depthHeight, 0, &rv().lodView,
+                                  perCameraMVP ? &cameraTransform : nullptr);
+                passDofDepth = &depthTarget->framebuffer.getRender().getColorTexture();
+                sharedSceneDepth = passDofDepth;
+            }
+        }
+    }
+
     // Cavity's depth and normals: the G-buffer's (the colour pass's size, ssrWidth), or those of
     // a depth pre-pass above of the colour pass's size, else a pre-pass of its own (S100 D7), which
     // the scene depth's readers then share. (SSAO's pre-pass is the view's size, which the
@@ -20788,15 +21054,27 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         pixelPerfectBars = renderPixelPerfectBars(*mainPixelDrive, viewRect);
     }
 
+    // the background colour is a display colour, which the grade, the vignette and the dither
+    // reach on every tier (#78): the uber pass gives them to it with the frame; the in-shader
+    // tier (the pass's own post-processing colour, as passPostColorActive below) grades the clear
+    // here and draws the vignette and dither over the pixels nothing covers (drawBackground)
+    const bool backgroundTail = postTiers.tailColor && postTiers.tailGrade && isMainCamera && (isBaseLayer() || pass.renderToTexture) &&
+        rv().postProcessing && postTailLut.isCreated();
+    bool backgroundDraw = false;
+    Vector4 backgroundClear;
     if (pixelPerfectBars){
         camera.render.setLoadActionLoad();
     }else if (isBaseLayer() || pass.renderToTexture){
-        Vector4 clear = scene->getBackgroundColor();
+        Vector4 clear = backgroundClearColor(backgroundTail);
+        backgroundDraw = backgroundTail && backgroundLoaded && !ssrStore && !videoFarPlanes;
 #ifdef JASPERENGINE_EDITOR
         // the Overdraw Draw Mode's layers add up from black
-        if (isMainCamera && rv().drawMode == ViewDrawMode::OVERDRAW)
+        if (isMainCamera && rv().drawMode == ViewDrawMode::OVERDRAW){
             clear = Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+            backgroundDraw = false;
+        }
 #endif
+        backgroundClear = clear;
         if (ssrStore){
             const Vector3 code = ssrStoredClearColor(Vector3(clear.x, clear.y, clear.z));
             clear = Vector4(code.x, code.y, code.z, clear.w);
@@ -21195,6 +21473,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (skyDrawn && !skyAfterOpaques){
         drawPassSky();
     }
+    // the background's vignette and dither (#78): at the far plane after the opaque queue, where
+    // the pass has depth; first otherwise. A sky covers the background
+    backgroundDraw = backgroundDraw && !skyDrawn;
+    const bool backgroundAtFar = distanceSort && camera.depthTest;
+    if (backgroundDraw && !backgroundAtFar)
+        drawBackground(colorPip, passMsaa, backgroundClear, false);
 
     //---------Video Players on this camera's planes----------
     if (videoFarPlanes){
@@ -21240,6 +21524,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // (the opaque runs Dynamic Batching holds draw first, under the sky's depth test)
             flushHeldBatchDraws();
             drawPassSky();
+        }
+        if (backgroundDraw && backgroundAtFar){
+            flushHeldBatchDraws();
+            drawBackground(colorPip, passMsaa, backgroundClear, true);
         }
         // SSR over the opaque queue and the sky (ssrInPass): the march between two halves of the
         // pass, the composite the first draw of the second, over every pixel of ssrPassTarget
@@ -21685,7 +21973,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY;
     if (drawDocuments)
         documentsCanvas(camera, overlayCanvasWidth, overlayCanvasHeight);
-    if (drawDocuments && !overlayDocumentsPending){
+    // #571: over every scene of the frame, later layers too: composited once they have drawn
+    const bool aboveLayers = drawDocuments && !documentsSceneView && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+    documentsAboveLayers.pending = aboveLayers;
+    if (aboveLayers){
+        documentsAboveLayers.target = targetFramebuffer();
+        documentsAboveLayers.viewRect = targetViewRect();
+        documentsAboveLayers.canvasWidth = overlayCanvasWidth;
+        documentsAboveLayers.canvasHeight = overlayCanvasHeight;
+    }
+    if (drawDocuments && !overlayDocumentsPending && !aboveLayers){
         camera.render.applyScissor(colorPassViewport);
         const bool throughCamera = documentsSceneView || scene->getHtmlUiRenderMode() == UIRenderMode::CAMERA;
         scene->getSystem<UIDocumentSystem>()->drawComposite(camera, cameraTransform, colorPip, isRenderingFlipped(camera), passMsaa,
@@ -21744,6 +22041,22 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         passPostColorLut = nullptr;
     }else if (useSSR){
         renderSSR(camera, ssrDestination);
+    }
+
+    // Depth of field over the finished scene (docs/specs/depth-of-field.md): its chain from the
+    // scene target, then its composite back into it, before the custom passes and the uber pass
+    // read it (the chain reads the target before the composite draws into it)
+    if (passDofDepth){
+        FramebufferRender* sceneTarget = usePostProcess ? &rv().postProcessFramebuffer[0].getRender() : uberSource;
+        if (sceneTarget){
+            TextureRender* sceneTexture = &sceneTarget->getColorTexture();
+            const bool nearestScene = !usePostProcess && useFixedRes && rv().fixedResFramebuffer.getMinFilter() == TextureFilter::NEAREST;
+            fillDepthOfField(camera, passDofDepth);
+            if (TextureRender* blurred = renderDofChain(sceneTexture, (unsigned int)sceneTexture->getWidth(),
+                                                        (unsigned int)sceneTexture->getHeight(), nearestScene))
+                renderDofComposite(blurred, sceneTarget);
+        }
+        dofDepth = nullptr;
     }
 
     // buffer 0 now holds the scene color (or the SSR composite)
@@ -22506,6 +22819,7 @@ void RenderSystem::destroyRenderView(RenderView& view){
     view.bloomTargets.destroy();
     view.blurTargets.destroy();
     view.halationTargets.destroy();
+    view.dofTargets.destroy();
     view.msaaFramebuffer.destroy();
     view.msaaWidth = 0;
     view.msaaHeight = 0;

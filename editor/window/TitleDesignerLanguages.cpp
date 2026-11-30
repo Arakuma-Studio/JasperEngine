@@ -11,6 +11,8 @@
 // badge). Every change is one named undo step through the document's ops.
 
 #include "Project.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/TitleArtHash.h"
@@ -125,7 +127,7 @@ namespace {
         for (const TitleLanguageState& s : states) {
             if (s.code == current) label += " \xc2\xb7 " + std::string(s.source ? "Source" : statusText(s));
         }
-        ImGui::SetNextItemWidth(260.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
         if (ImGui::BeginCombo("##titleLanguage", label.c_str())) {
             for (const TitleLanguageState& s : states) {
                 const bool complete = !s.source && !s.missing && !s.stale && !s.overflow;
@@ -145,7 +147,7 @@ namespace {
     void drawEditLanguages(titledesigner::TitleDesignerState& state) {
         Dialogs& d = dialogs();
         if (d.editOpen && !ImGui::IsPopupOpen("Edit Languages###titleEditLanguages")) ImGui::OpenPopup("Edit Languages###titleEditLanguages");
-        ImGui::SetNextWindowSize(ImVec2(620.0f, 520.0f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(Theme::dpi(ImVec2(620.0f, 520.0f)), ImGuiCond_Appearing);
         if (!EditorModal::begin("Edit Languages###titleEditLanguages", &d.editOpen)) return;
         EditorModal::message("The document's languages: its source, the languages it holds, and adding or removing one");
         const ta::TitleArtDoc& doc = state.committed();
@@ -157,7 +159,7 @@ namespace {
         ImGui::Text("Source Language: %s", source.empty() ? "(none: the first language added sets it)" : titleLanguageLabel(source).c_str());
         if (!source.empty() && doc.root.contains("languages") && !doc.root["languages"].empty()) {
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(170.0f);
+            ImGui::SetNextItemWidth(Theme::dpi(170.0f));
             if (ImGui::BeginCombo("##titleSourceLanguage", "Make Source...")) {
                 for (const ta::Json& l : doc.root["languages"]) {
                     const std::string code = str(l, "code");
@@ -175,12 +177,12 @@ namespace {
 
         // the languages
         if (ImGui::BeginTable("##titleLanguagesTable", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Code", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+            ImGui::TableSetupColumn("Code", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(70.0f));
             ImGui::TableSetupColumn("Name");
             ImGui::TableSetupColumn("Font");
-            ImGui::TableSetupColumn("Bake", ImGuiTableColumnFlags_WidthFixed, 40.0f);
-            ImGui::TableSetupColumn("Copy From", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 30.0f);
+            ImGui::TableSetupColumn("Bake", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(40.0f));
+            ImGui::TableSetupColumn("Copy From", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(90.0f));
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(30.0f));
             ImGui::TableHeadersRow();
             const ta::Json languages = doc.root.value("languages", ta::Json::array());
             for (size_t i = 0; i < languages.size(); i++) {
@@ -264,10 +266,10 @@ namespace {
 
         // add: the common game languages, or any BCP 47 tag
         ImGui::TextUnformatted("Add Language");
-        ImGui::SetNextItemWidth(220.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         ImGui::InputTextWithHint("##titleLanguageSearch", "Search (German, de, \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e)", d.search, sizeof(d.search));
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
         ImGui::InputTextWithHint("##titleLanguageTag", "or a tag: pt-BR", d.tag, sizeof(d.tag));
         ImGui::SameLine();
         std::string error;
@@ -326,7 +328,7 @@ namespace {
         }
         if (!d.thumbnails) d.thumbnails = std::make_unique<titledesigner::TitleLayerThumbnails>(state.project(), COMPARE_OWNER);
         d.thumbnails->process();
-        ImGui::SetNextWindowSize(ImVec2(760.0f, 480.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(Theme::dpi(ImVec2(760.0f, 480.0f)), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("Compare Languages###titleCompareLanguages", &d.compareOpen)) {
             ImGui::End();
             return;
@@ -380,7 +382,7 @@ namespace {
         }
         ImGui::TextColored(ImVec4(0.45f, 0.7f, 1.0f, 1.0f), ICON_FA_LANGUAGE " Editing %s: text, font, size, layout and fit write its translation",
                            titleLanguageLabel(code).c_str());
-        ImGui::TextDisabled("Shared property: colours, rims and effects change every language");
+        textfit::wrappedDisabled("Shared property: colours, rims and effects change every language");
         const std::vector<std::string> overrides = titleLayerOverrides(*layer, code);
         const ta::Json* t = ta::findTranslation(*layer, code);
         if (ta::translationHasText(t)) {

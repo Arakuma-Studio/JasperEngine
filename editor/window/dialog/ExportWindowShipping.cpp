@@ -8,6 +8,7 @@
 // Console.
 
 #include "ExportWindow.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
 #include "Backend.h"
@@ -416,7 +417,7 @@ void ExportWindow::drawPlayerRows() {
                 for (const std::string& missing : m_androidMissing) {
                     ImGui::TextColored(warningColor, ICON_FA_CIRCLE_XMARK " %s", missing.c_str());
                 }
-                ImGui::TextDisabled("Set paths in Preferences > External Tools (Android SDK, JDK).");
+                textfit::wrappedDisabled("Set paths in Preferences > External Tools (Android SDK, JDK).");
             }
         }
     } else if (target == ShipPlatform::IOS) {

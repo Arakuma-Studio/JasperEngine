@@ -932,6 +932,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/PixelArtReflect.cpp
     ${EDITOR_DIR}/reflect/components/SortingReflect.cpp
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
+    ${EDITOR_DIR}/reflect/components/DecalProjectorReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpriteSkinReflect.cpp
     ${EDITOR_DIR}/reflect/components/TilemapReflect.cpp
     # pixel art (S41: the editor's side of the Pixel Perfect Camera)
@@ -1105,6 +1106,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/NativeNeeds.cpp
     ${EDITOR_DIR}/util/BackgroundRelease.cpp
     ${EDITOR_DIR}/util/ImePreedit.cpp
+    ${EDITOR_DIR}/util/PointerGestures.cpp
+    ${EDITOR_DIR}/window/HierarchyKeys.cpp
     ${EDITOR_DIR}/reload/HotReloadService.cpp
     ${EDITOR_DIR}/window/StatusBar.cpp
     ${EDITOR_DIR}/reload/handlers/Animations.cpp
@@ -1203,6 +1206,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/TerrainMapUtils.cpp
     ${EDITOR_DIR}/util/UIUtils.cpp
     ${EDITOR_DIR}/util/UiItemLocator.cpp
+    ${EDITOR_DIR}/util/UiLayoutAudit.cpp
+    ${EDITOR_DIR}/util/TextFit.cpp
     ${EDITOR_DIR}/util/CommandRunner.cpp
     ${EDITOR_DIR}/util/TextEncoding.cpp
     ${EDITOR_DIR}/util/SystemFonts.cpp
@@ -1214,6 +1219,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/pose/PoseEditSession.cpp
     ${EDITOR_DIR}/pose/PoseThumbnails.cpp
     ${EDITOR_DIR}/pose/PoseUiLogic.cpp
+    ${EDITOR_DIR}/pose/PoseClipImport.cpp
     ${EDITOR_DIR}/pose/PoseViewport.cpp
     ${EDITOR_DIR}/pose/PoseViewportLogic.cpp
     ${EDITOR_DIR}/animation/AnimationClipController.cpp

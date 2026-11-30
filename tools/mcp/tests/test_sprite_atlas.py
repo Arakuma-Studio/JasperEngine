@@ -282,6 +282,30 @@ async def test_slicer(ed: Editor):
     check(old_meta is None or meta.read_bytes() == old_meta or b"spriteSheet" not in meta.read_bytes(), "inline writes no Sprite Mode")
 
 
+async def test_frames_join_the_textures_frames(ed: Editor):
+    """#547: a second sprite cutting one more rect from a texture with frames adds it; the first
+    sprite's frames keep their indices (frames rewrote the whole Sprite Mode)"""
+    texture = "assets/slicing/awita.png"
+    (ed.project / texture).parent.mkdir(parents=True, exist_ok=True)
+    (ed.project / texture).write_bytes(item_png(5, size=24, inset=0))
+    await ed.call("sync_files", paths=[texture])
+    first = await ed.call("set_sprite_frames", scene=S["main"], create={"name": "Awita"}, texture=texture,
+                          frames=[{"name": "a0", "rect": [0, 0, 12, 12]}, {"name": "a1", "rect": [12, 0, 12, 12]}], frame=1)
+    check(first["frame"] == 1 and len(first["frames"]) == 2, f"the first cut: {first}")
+    gem = await ed.call("set_sprite_frames", scene=S["main"], create={"name": "Gem"}, texture=texture,
+                        frames=[{"rect": [0, 12, 12, 12]}])
+    names = [f["name"] for f in gem["frames"]]
+    check(names == ["a0", "a1", "frame_0"] and gem["frame"] == 2 and gem.get("frame_indices") == [2],
+          f"the gem joins the frames: {gem}")
+    info = await ed.call("get_asset_info", path=texture)
+    check(info.get("sprite_mode", {}).get("frame_count") == 3, f"the texture keeps all three: {info.get('sprite_mode')}")
+    awita = (await ed.call("get_entity", scene=S["main"], entity="Awita", components=["sprite"]))["components"]["sprite"]
+    check(awita.get("frame") == 1 and awita.get("frameName") == "a1", f"the first sprite still shows a1: {awita}")
+    # a slice is the whole sheet again
+    sliced = await ed.call("set_sprite_frames", scene=S["main"], entity="Gem", slice={"tile_size": [24, 24]})
+    check(len(sliced["frames"]) == 1 and "frame_indices" not in sliced, f"a slice rewrites the Sprite Mode: {sliced}")
+
+
 async def test_set_sprite_frames_atlas_frame(ed: Editor):
     r = await ed.call("set_sprite_frames", scene=S["main"], create={"name": "FromAtlas"}, sheet=ATLAS, frame="sword")
     check(r["frame_name"] == "sword", f"an atlas frame by name: {r}")

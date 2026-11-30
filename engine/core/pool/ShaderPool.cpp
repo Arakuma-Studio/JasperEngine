@@ -224,6 +224,10 @@ bool ShaderPool::parseShaderTypeToken(const std::string& typeToken, ShaderType& 
         shaderType = ShaderType::CAVITY;
         return true;
     }
+    if (typeToken == "background") {
+        shaderType = ShaderType::BACKGROUND;
+        return true;
+    }
 
     return false;
 }
@@ -654,6 +658,7 @@ std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase)
         case ShaderType::TITLE_GLINT_SPRITE: return lowerCase ? "titleglintsprite" : "Title Glint Sprite";
         case ShaderType::TITLE_GLINT: return lowerCase ? "titleglint" : "Title Glint";
         case ShaderType::CAVITY: return lowerCase ? "cavity" : "Cavity";
+        case ShaderType::BACKGROUND: return lowerCase ? "background" : "Background";
         default:                 return lowerCase ? "unknown": "Unknown";
     }
 }
@@ -841,7 +846,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::COMPOSITE: return 0;
         case ShaderType::SHADOW2D: return 0;
         case ShaderType::BLIT:   return 21;  // RenderSystem::UBER_FEATURE_COUNT (PostProcessingTiers.S13Bits checks it)
-        case ShaderType::BLOOM:  return 4;
+        case ShaderType::BLOOM:  return 5;  // 'Pre', 'Thr', 'Ups', 'Mix', 'Coc'
         case ShaderType::HTMLUI: return 1;
         case ShaderType::HTMLUI_GRADIENT: return 0;
         case ShaderType::HTMLUI_POST: return 8;
@@ -856,7 +861,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
-        case ShaderType::PARTICLES: return 14;
+        case ShaderType::PARTICLES: return 15;
         case ShaderType::HTMLUI_PRIM: return 0;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
@@ -1136,6 +1141,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // pixel particles (S49): the grid, the shapes and the dither; Analytic simulation
             case 12: return shortName ? "Pxl" : "Pixel";
             case 13: return shortName ? "Ana" : "Analytic";
+            // a blended system writing depth: its nearly transparent fragments discarded
+            case 14: return shortName ? "Clp" : "Alpha Clip";
         }
     } else if (shaderType == ShaderType::LINES) {
         switch (bit) {
@@ -1185,6 +1192,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 1: return shortName ? "Thr" : "Threshold";
             case 2: return shortName ? "Ups" : "Upsample";
             case 3: return shortName ? "Mix" : "Mix Level";
+            // depth of field (BLOOM_COC): with 'Pre' its prefilter (each tap weighted by its blur), alone its composite
+            case 4: return shortName ? "Coc" : "Circle of Confusion";
         }
     } else if (shaderType == ShaderType::FLUID) {
         // FluidSimulator's programs (fluid.frag): 0 is the solver
@@ -2229,6 +2238,7 @@ uint64_t ShaderPool::getParticlesProperties(const ParticlesShaderFlags& flags){
     prop |= flags.fog            ? (1 <<  9) : 0;
     prop |= flags.pixel          ? (1 << 12) : 0;
     prop |= flags.analytic       ? (1 << 13) : 0;
+    prop |= flags.alphaClip      ? (1 << 14) : 0;
 
     return prop;
 }

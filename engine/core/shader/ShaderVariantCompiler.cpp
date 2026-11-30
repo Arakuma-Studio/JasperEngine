@@ -580,6 +580,7 @@ void addParticlesPropertyDefinitions(std::vector<shadercompiler::define_t>& defs
     if (prop & (1 << 11)) defs.push_back({"PIXEL_SNAP", "1"});               // 'Pxs' (S41)
     if (prop & (1 << 12)) defs.push_back({"PARTICLE_PIXEL", "1"});           // 'Pxl' (S49)
     if (prop & (1 << 13)) defs.push_back({"PARTICLE_ANALYTIC", "1"});        // 'Ana' (S49)
+    if (prop & (1 << 14)) defs.push_back({"PARTICLE_ALPHA_CLIP", "1"});      // 'Clp'
 }
 
 // the uber pass's features (RenderSystem::UberFeature)
@@ -598,6 +599,7 @@ void addBloomPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, co
     if (prop & shaderPropertyBit(1))  defs.push_back({"BLOOM_THRESHOLD", "1"});          // 'Thr'
     if (prop & shaderPropertyBit(2))  defs.push_back({"BLOOM_UPSAMPLE", "1"});           // 'Ups'
     if (prop & shaderPropertyBit(3))  defs.push_back({"BLOOM_MIX", "1"});                // 'Mix'
+    if (prop & shaderPropertyBit(4))  defs.push_back({"BLOOM_COC", "1"});                // 'Coc'
 }
 
 // FluidSimulator's programs: the solver (none), the look passes, the solver without linear filtering
@@ -815,6 +817,12 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         args.frag_file = "cavity.frag";
         if (properties & shaderPropertyBit(0)) args.defines.push_back({"CAVITY_SCREEN", "1"});   // 'Scr'
         if (properties & shaderPropertyBit(1)) args.defines.push_back({"CAVITY_WORLD", "1"});    // 'Wld'
+    }else if (shaderType == ShaderType::BACKGROUND){
+        // at the far plane: a LESS_EQUAL test passes where nothing was drawn
+        args.vert_file = "fullscreen.vert";
+        args.frag_file = "background.frag";
+        args.defines.push_back({"FULLSCREEN_AT_FAR", "1"});
+        args.defines.push_back({"USE_POST_COLOR", "1"});
     }else if (shaderType == ShaderType::PASS_PREVIEW){
         args.vert_file = "fullscreen.vert";
         args.frag_file = "pass_preview.frag";

@@ -300,6 +300,121 @@ static int luaSystemUpdateVirtualKeyboardText(lua_State* L){
     return 0;
 }
 
+// ---- Scene bulk transforms (docs/specs/lua-bulk-transforms.md): one call writes or reads the
+// Transforms of many entities from flat number arrays, so one script can move thousands of
+// objects without a bound call and a userdata per object (#104)
+namespace{
+
+    enum class BulkTransformField { POSITION, ROTATION, SCALE };
+
+    const char* bulkTransformFunction(BulkTransformField field, bool read){
+        if (read) return "Scene:getPositions";
+        switch (field){
+            case BulkTransformField::ROTATION: return "Scene:setRotations";
+            case BulkTransformField::SCALE: return "Scene:setScales";
+            default: return "Scene:setPositions";
+        }
+    }
+
+    // the work, with no Lua error raised inside (Lua is compiled as C: an error longjmps over
+    // C++ frames); false with the message in `error` at the first bad entry, the entries before
+    // it written
+    bool luaBulkTransforms(lua_State* L, Scene* scene, BulkTransformField field, bool read, lua_Integer& count, char* error, size_t errorSize){
+        const char* function = bulkTransformFunction(field, read);
+        count = (lua_Integer)lua_rawlen(L, 2);
+        if (!read && (lua_Integer)lua_rawlen(L, 3) < count * 3){
+            std::snprintf(error, errorSize, "%s: values holds %lld numbers, %lld entities need %lld (x, y, z each)",
+                          function, (long long)lua_rawlen(L, 3), (long long)count, (long long)(count * 3));
+            return false;
+        }
+        auto transforms = scene->getComponentArray<Transform>();
+        for (lua_Integer i = 1; i <= count; i++){
+            lua_rawgeti(L, 2, i);
+            const bool isEntity = lua_isinteger(L, -1) != 0;
+            const Entity entity = isEntity ? (Entity)lua_tointeger(L, -1) : NULL_ENTITY;
+            lua_pop(L, 1);
+            Transform* transform = isEntity ? transforms->findComponent(entity) : nullptr;
+            if (!transform){
+                if (isEntity){
+                    std::snprintf(error, errorSize, "%s: entities[%lld] (%u) has no Transform", function, (long long)i, (unsigned)entity);
+                }else{
+                    std::snprintf(error, errorSize, "%s: entities[%lld] is not an entity id", function, (long long)i);
+                }
+                return false;
+            }
+            if (read){
+                const float values[3] = {transform->position.x, transform->position.y, transform->position.z};
+                for (int k = 0; k < 3; k++){
+                    lua_pushnumber(L, values[k]);
+                    lua_rawseti(L, 3, (i - 1) * 3 + k + 1);
+                }
+                continue;
+            }
+            float values[3];
+            for (int k = 0; k < 3; k++){
+                const lua_Integer index = (i - 1) * 3 + k + 1;
+                if (lua_rawgeti(L, 3, index) != LUA_TNUMBER){
+                    lua_pop(L, 1);
+                    std::snprintf(error, errorSize, "%s: values[%lld] is not a number", function, (long long)index);
+                    return false;
+                }
+                values[k] = (float)lua_tonumber(L, -1);
+                lua_pop(L, 1);
+            }
+            bool changed = false;
+            if (field == BulkTransformField::POSITION){
+                const Vector3 position(values[0], values[1], values[2]);
+                changed = transform->position != position;
+                transform->position = position;
+            }else if (field == BulkTransformField::ROTATION){
+                const Quaternion rotation(values[0], values[1], values[2]);
+                changed = transform->rotation != rotation;
+                transform->rotation = rotation;
+            }else{
+                const Vector3 scale(values[0], values[1], values[2]);
+                changed = transform->scale != scale;
+                transform->scale = scale;
+            }
+            // as GameObject:setPosition / setRotation / setScale
+            if (changed){
+                transform->needUpdate = true;
+                transforms->markChanged(entity);
+            }
+        }
+        return true;
+    }
+
+    // Scene:setPositions / setRotations / setScales(entities, values) and
+    // Scene:getPositions(entities, out): entities a list of ids, values 3 numbers per entity
+    template<BulkTransformField field, bool read>
+    int luaSceneBulkTransforms(lua_State* L){
+        const char* function = bulkTransformFunction(field, read);
+        Scene* scene = nullptr;
+        if (luabridge::isInstance<Scene*>(L, 1)){
+            auto self = luabridge::get<Scene*>(L, 1);
+            scene = self ? self.value() : nullptr;
+        }
+        if (!scene){
+            return luaL_error(L, "%s: call it with ':' on a Scene", function);
+        }
+        if (!lua_istable(L, 2)){
+            return luaL_error(L, "%s: argument 1 (entities) must be a table of entity ids", function);
+        }
+        if (!lua_istable(L, 3)){
+            return luaL_error(L, read ? "%s: argument 2 (out) must be a table, kept and passed again each call"
+                                      : "%s: argument 2 (values) must be a table of numbers, x, y, z per entity", function);
+        }
+        lua_Integer count = 0;
+        char error[256];
+        if (!luaBulkTransforms(L, scene, field, read, count, error, sizeof(error))){
+            return luaL_error(L, "%s", error);
+        }
+        lua_pushinteger(L, count);
+        return 1;
+    }
+
+}
+
 // ---- Input (Unity's Input class: edges, touches, the Input Manager's actions)
 namespace{
 
@@ -1035,6 +1150,68 @@ namespace{
             }
 #endif
         }
+        return 1;
+    }
+
+    void luaSetResultNumber(lua_State* L, int table, const char* field, lua_Number value){
+        lua_pushnumber(L, value);
+        lua_setfield(L, table, field);
+    }
+
+    // Physics.raycastXYZ(scene, ox, oy, oz, dx, dy, dz, maxDistance, result [, layerMask [, options]])
+    // and Physics2D.raycastXY(scene, ox, oy, dx, dy, distance, result [, layerMask [, options]]):
+    // Physics.raycast with numbers in and the hit written into the caller's table as numbers, so a
+    // cast per step leaves no garbage once the table has its fields (#434, #447). A miss writes
+    // zeros too: every field stays in the table, and a field set to nil and back would grow it again.
+    template<bool is2D>
+    int luaRaycastNumbers(lua_State* L){
+        const char* function = is2D ? "Physics2D.raycastXY" : "Physics.raycastXYZ";
+        constexpr int axes = is2D ? 2 : 3;
+        Scene* scene = luaSceneArg(L, function);
+        float values[7] = {};
+        const char* names[] = {"originX", "originY", "originZ", "directionX", "directionY", "directionZ"};
+        for (int i = 0; i < 2 * axes + 1; i++){
+            if (lua_type(L, i + 2) != LUA_TNUMBER){
+                const char* name = i == 2 * axes ? (is2D ? "distance" : "maxDistance")
+                                                 : names[(i / axes) * 3 + (i % axes)];
+                return luaL_error(L, "%s: argument %d (%s) must be a number", function, i + 2, name);
+            }
+            values[i] = (float)lua_tonumber(L, i + 2);
+        }
+        const int resultIndex = 2 * axes + 3;
+        if (!lua_istable(L, resultIndex)){
+            return luaL_error(L, "%s: argument %d (result) must be a table, kept and passed again each call", function, resultIndex);
+        }
+        QueryOptions options;
+        std::vector<Entity> ignore;
+        options.layerMask = luaOptLayerMask(L, resultIndex + 1, Physics::DEFAULT_RAYCAST_LAYERS);
+        luaphysics::readQueryOptions(L, resultIndex + 2, function, is2D, options, ignore);
+
+        RayReturn hit = Ray::NO_HIT;
+        if constexpr (is2D){
+#ifdef JASPERENGINE_PHYSICS_2D
+            hit = Physics2D::raycast(scene, Vector2(values[0], values[1]), Vector2(values[2], values[3]), values[4], options);
+#endif
+        }else{
+#ifdef JASPERENGINE_PHYSICS_3D
+            hit = Physics::raycast(scene, Vector3(values[0], values[1], values[2]), Vector3(values[3], values[4], values[5]), values[6], options);
+#endif
+        }
+        lua_pushboolean(L, hit.hit ? 1 : 0);
+        lua_setfield(L, resultIndex, "hit");
+        luaSetResultNumber(L, resultIndex, "distance", hit.hit ? hit.distance : 0.0f);
+        luaSetResultNumber(L, resultIndex, "pointX", hit.hit ? hit.point.x : 0.0f);
+        luaSetResultNumber(L, resultIndex, "pointY", hit.hit ? hit.point.y : 0.0f);
+        if (!is2D) luaSetResultNumber(L, resultIndex, "pointZ", hit.hit ? hit.point.z : 0.0f);
+        luaSetResultNumber(L, resultIndex, "normalX", hit.hit ? hit.normal.x : 0.0f);
+        luaSetResultNumber(L, resultIndex, "normalY", hit.hit ? hit.normal.y : 0.0f);
+        if (!is2D) luaSetResultNumber(L, resultIndex, "normalZ", hit.hit ? hit.normal.z : 0.0f);
+        lua_pushinteger(L, hit.hit ? (lua_Integer)hit.body : (lua_Integer)NULL_ENTITY);
+        lua_setfield(L, resultIndex, "body");
+        lua_pushinteger(L, hit.hit ? (lua_Integer)hit.colliderIndex : 0);
+        lua_setfield(L, resultIndex, "colliderIndex");
+
+        lua_pushboolean(L, hit.hit ? 1 : 0);
         return 1;
     }
 #endif
@@ -2603,11 +2780,13 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .endNamespace();
 
     // where the scene's screen HTML UI documents composite (Scene.htmlUiRenderMode): OVERLAY after
-    // post-processing at the output resolution, CAMERA in the camera pass before it
+    // post-processing at the output resolution, CAMERA in the camera pass before it,
+    // OVERLAY_ABOVE_LAYERS as OVERLAY after every scene, over the scene layers added after it
     luabridge::getGlobalNamespace(L)
         .beginNamespace("UIRenderMode")
         .addVariable("OVERLAY", UIRenderMode::OVERLAY)
         .addVariable("CAMERA", UIRenderMode::CAMERA)
+        .addVariable("OVERLAY_ABOVE_LAYERS", UIRenderMode::OVERLAY_ABOVE_LAYERS)
         .endNamespace();
 
     // the resolution of the water reflection passes (Scene.planarReflectionResolution)
@@ -2694,6 +2873,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("ACESCCT", LutInputEncoding::ACESCCT)
         .addVariable("CINEON", LutInputEncoding::CINEON)
         .addVariable("DAVINCI_INTERMEDIATE", LutInputEncoding::DAVINCI_INTERMEDIATE)
+        .addVariable("GAMMA22", LutInputEncoding::GAMMA22)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
@@ -2743,6 +2923,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
 #ifdef JASPERENGINE_PHYSICS_3D
         .addStaticFunction("raycast", &luaRaycast<Vector3, false, false>)
         .addStaticFunction("raycastAll", &luaRaycast<Vector3, true, false>)
+        .addStaticFunction("raycastXYZ", &luaRaycastNumbers<false>)
 #endif
         .endClass();
 
@@ -2761,6 +2942,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
 #ifdef JASPERENGINE_PHYSICS_2D
         .addStaticFunction("raycast", &luaRaycast<Vector2, false, true>)
         .addStaticFunction("raycastAll", &luaRaycast<Vector2, true, true>)
+        .addStaticFunction("raycastXY", &luaRaycastNumbers<true>)
 #endif
         .endClass();
 
@@ -3230,6 +3412,12 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("blurEnabled", &PostProcessingSettings::blurEnabled, &PostProcessingSettings::blurEnabled)
         .addProperty("blurRadius", &PostProcessingSettings::blurRadius, &PostProcessingSettings::blurRadius)
         .addProperty("blurIntensity", &PostProcessingSettings::blurIntensity, &PostProcessingSettings::blurIntensity)
+        .addProperty("depthOfFieldEnabled", &PostProcessingSettings::depthOfFieldEnabled, &PostProcessingSettings::depthOfFieldEnabled)
+        .addProperty("depthOfFieldFocusDistance", &PostProcessingSettings::depthOfFieldFocusDistance, &PostProcessingSettings::depthOfFieldFocusDistance)
+        .addProperty("depthOfFieldFocusRange", &PostProcessingSettings::depthOfFieldFocusRange, &PostProcessingSettings::depthOfFieldFocusRange)
+        .addProperty("depthOfFieldFalloff", &PostProcessingSettings::depthOfFieldFalloff, &PostProcessingSettings::depthOfFieldFalloff)
+        .addProperty("depthOfFieldRadius", &PostProcessingSettings::depthOfFieldRadius, &PostProcessingSettings::depthOfFieldRadius)
+        .addProperty("depthOfFieldNearBlur", &PostProcessingSettings::depthOfFieldNearBlur, &PostProcessingSettings::depthOfFieldNearBlur)
         .addProperty("halationEnabled", &PostProcessingSettings::halationEnabled, &PostProcessingSettings::halationEnabled)
         .addProperty("halationIntensity", &PostProcessingSettings::halationIntensity, &PostProcessingSettings::halationIntensity)
         .addProperty("halationThreshold", &PostProcessingSettings::halationThreshold, &PostProcessingSettings::halationThreshold)
@@ -3816,6 +4004,15 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // Mesh::getMaterial hands back a copy: the values are written on it, then the copy is
         // set back (m.roughnessFactor = 0.2; mesh:setMaterial(m)). Textures stay read-only.
         .beginClass<Material>("Material")
+        // #332: a copy of a .material asset's material as a mesh of the running scenes uses it
+        .addStaticFunction("load", +[](const std::string& path) -> std::optional<Material> {
+            Material material;
+            if (MeshSystem::findLinkedMaterial(path, material))
+                return material;
+            Log::error("Material.load: '%s' is on no mesh of the running scenes: only materials of the build can be loaded "
+                       "(put it on a mesh of the scene, a hidden template works)", path.c_str());
+            return std::nullopt;
+        })
         .addProperty("baseColorFactor", &Material::baseColorFactor, &Material::baseColorFactor)
         .addProperty("metallicFactor", &Material::metallicFactor, &Material::metallicFactor)
         .addProperty("roughnessFactor", &Material::roughnessFactor, &Material::roughnessFactor)
@@ -4062,6 +4259,11 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("draw", &Scene::draw)
         .addFunction("update", &Scene::update)
         .addFunction("updateCameraSize", &Scene::updateCameraSize)
+        // the scene clock of game-time shaders (Water.getTime): seconds, scaled by Time.timeScale;
+        // a paused clock holds while the game runs
+        .addProperty("sceneTime", &Scene::getSceneTime, &Scene::setSceneTime)
+        .addProperty("sceneTimePaused", &Scene::isSceneTimePaused, &Scene::setSceneTimePaused)
+        .addFunction("hasComponent", &LuaBinding::luaSceneHasComponent)
         .addProperty("camera", (Entity(Scene::*)()const)&Scene::getCamera, (void(Scene::*)(Entity))&Scene::setCamera)
         .addFunction("setCamera", 
             luabridge::overload<Camera*>(&Scene::setCamera),
@@ -4120,6 +4322,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("physics2DContactHertz", &Scene::getPhysics2DContactHertz, &Scene::setPhysics2DContactHertz)
         .addProperty("physics2DContactDampingRatio", &Scene::getPhysics2DContactDampingRatio, &Scene::setPhysics2DContactDampingRatio)
         .addProperty("physics2DContactPushSpeed", &Scene::getPhysics2DContactPushSpeed, &Scene::setPhysics2DContactPushSpeed)
+        .addProperty("physics2DContactOffset", &Scene::getPhysics2DContactOffset, &Scene::setPhysics2DContactOffset)
         .addProperty("physics2DJointHertz", &Scene::getPhysics2DJointHertz, &Scene::setPhysics2DJointHertz)
         .addProperty("physics2DJointDampingRatio", &Scene::getPhysics2DJointDampingRatio, &Scene::setPhysics2DJointDampingRatio)
         .addProperty("physics2DBounceThreshold", &Scene::getPhysics2DBounceThreshold, &Scene::setPhysics2DBounceThreshold)
@@ -4291,6 +4494,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             }
             return self->markChanged(id, (Entity)luaL_checkinteger(L, 2));
         })
+        .addFunction("setPositions", &luaSceneBulkTransforms<BulkTransformField::POSITION, false>)
+        .addFunction("setRotations", &luaSceneBulkTransforms<BulkTransformField::ROTATION, false>)
+        .addFunction("setScales", &luaSceneBulkTransforms<BulkTransformField::SCALE, false>)
+        .addFunction("getPositions", &luaSceneBulkTransforms<BulkTransformField::POSITION, true>)
         .endClass();
 
     // Log.*(...): category lua, any values (tab-joined), with the calling chunk and line and a
@@ -4848,6 +5055,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("tierReason", [] () { return Device::getDetection().reason; })
         // whether a tier's overrides apply (false in the editor until a tier is simulated or set)
         .addStaticProperty("tierApplied", &Device::isTierApplied)
+        // whether the tier is the project's Forced Tier (Project Settings > Quality), not the detected one
+        .addStaticProperty("tierForced", &Device::isTierForced)
         // the platform's thermal state (ThermalState); Nominal on desktops and the web
         .addStaticProperty("thermalState", &Device::getThermalState)
         // the GPU quirks in effect: the names of the driver workarounds this device runs with

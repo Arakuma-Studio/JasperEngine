@@ -15,6 +15,7 @@
 #                                      PLAYER_PLATFORM=linux (default; PLAYER_BACKENDS="glcore gles3 vulkan")
 #                                      or web (single-thread and pthreads) or android; PLAYER_FLAVOURS="release development";
 #                                      PLAYER_ZIP=1 also writes the archives into build/players/archives/;
+#                                      PLAYERS_OUT=<dir> puts the runtimes (and archives) there instead, in or out of the checkout;
 #                                      PLAYER_VARIANTS="full lite3d" the release variants (default: every one of
 #                                      engine/player/variants.json; the development flavour is the full player);
 #                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's);
@@ -555,7 +556,26 @@ web)
 players)
     PLAYER_PLATFORM="${PLAYER_PLATFORM:-linux}"
     PLAYER_FLAVOURS="${PLAYER_FLAVOURS:-release development}"
-    PLAYERS_OUT=build/players
+    # PLAYERS_OUT: where the runtimes go (default build/players); a directory outside the checkout
+    # is mounted into the container. The build trees stay in the checkout (build/players-build, and
+    # Gradle's engine/workspaces/androidstudio/app/build)
+    mkdir -p "${PLAYERS_OUT:-$ROOT/build/players}"
+    PLAYERS_OUT_HOST="$(cd "${PLAYERS_OUT:-$ROOT/build/players}" && pwd -P)"
+    ROOT_REAL="$(cd "$ROOT" && pwd -P)"
+    if [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL" ]]; then
+        echo "PLAYERS_OUT is the checkout itself: name a directory inside it or outside" >&2; exit 2
+    elif [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL"/* ]]; then
+        PLAYERS_OUT="${PLAYERS_OUT_HOST#"$ROOT_REAL"/}"
+    elif [[ $IN_IMAGE == 1 ]]; then
+        PLAYERS_OUT="$PLAYERS_OUT_HOST"
+    else
+        [[ "$PLAYERS_OUT_HOST" != *:* ]] || { echo "PLAYERS_OUT cannot hold ':' (a Docker mount)" >&2; exit 2; }
+        MOUNT_FLAGS+=(-v "$PLAYERS_OUT_HOST:/players-out")
+        PLAYERS_OUT=/players-out
+    fi
+    # (expanded inside the container's bash -c)
+    [[ "$PLAYERS_OUT" =~ ^[A-Za-z0-9._/+-]+$ ]] || { echo "PLAYERS_OUT must be a path of [A-Za-z0-9._/+-] (got '$PLAYERS_OUT_HOST')" >&2; exit 2; }
+    echo "players: the runtimes go to $PLAYERS_OUT_HOST"
     ZIP_FLAG=""
     [[ "${PLAYER_ZIP:-0}" == 1 ]] && ZIP_FLAG="--zip $PLAYERS_OUT/archives"
     # the engine library archives (docs/specs/S102-prebuilt-engine-library.md R1) of the same trees

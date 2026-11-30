@@ -2049,6 +2049,10 @@ _GET_SCRIPT_DOCS = {
                              "GameObjects only with `includeInactive`."],
     'getScriptInParent': ["The first script of class `className` on this GameObject or an ancestor (upward); inactive",
                           "GameObjects only with `includeInactive`."],
+    'hasComponent': ["Whether this GameObject has the component of the wrapper `className` (\"Mesh\", \"Camera\",",
+                     "\"Rigidbody2D\"...): false for a destroyed GameObject; an unknown name is an error naming the fix."],
+    'getComponent': ["This GameObject's component as the wrapper `className` (Unity's GetComponent<T>()), or nil when it",
+                     "has none: `local mesh = go:getComponent(\"Mesh\")`. For a Lua script class use getScript."],
 }
 _GET_SCRIPT_SIGS = {
     'getScript': [([('className', 'string')], 'any')],
@@ -2056,6 +2060,26 @@ _GET_SCRIPT_SIGS = {
     'getScriptInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
     'getScriptsInChildren': [([('className', 'string'), ('includeInactive?', 'boolean')], 'ScriptInstance[]')],
     'getScriptInParent': [([('className', 'string'), ('includeInactive?', 'boolean')], 'any')],
+    'hasComponent': [([('className', 'string')], 'boolean')],
+    'getComponent': [([('className', 'string')], 'any')],
+}
+OVERRIDES[('Mesh', 'setGeometry')] = {
+    'doc': ["Replaces the mesh's geometry with one triangle submesh from per-vertex arrays (Unity's Mesh.vertices,",
+            "normals, uv, colors, triangles); left-out arrays take smooth normals, uv (0, 0), white and the vertices",
+            "in order. An array that does not fit is an error naming it."],
+    'overloads': [([('geometry', 'MeshGeometry')], '')],
+}
+OVERRIDES[('UIDocument', 'setWorldAnchor')] = {
+    'doc': ["Pins `element` (of this screen document) over a GameObject, or a fixed world point: each frame, after",
+            "everything moved, its left and top become the document px of the point (+ `offset`, world units) seen",
+            "through `camera` (the target scene's camera by default); hidden while the point is behind the camera",
+            "or the GameObject inactive. Give the element position: absolute."],
+    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera')], '')],
+}
+OVERRIDES[('Scene', 'hasComponent')] = {
+    'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
+            "an unknown name is an error naming the fix."],
+    'overloads': [([('entity', 'integer'), ('className', 'string')], 'boolean')],
 }
 for _name, _doc in _GET_SCRIPT_DOCS.items():
     OVERRIDES[('EntityHandle', _name)] = {'doc': _doc, 'overloads': _GET_SCRIPT_SIGS[_name]}
@@ -2589,7 +2613,7 @@ OVERRIDES.update({
         'doc': ["The cell's tile id (-1: empty) and its flag bits (TileFlip)."],
         'overloads': [([('x', 'integer'), ('y', 'integer')], 'integer, integer')]},
     ('TilemapLayer', 'setCell'): {
-        'doc': ['Writes a cell: a tile id (-1 erases) and TileFlip bits; the touched chunk rebuilds once this frame.'],
+        'doc': ['Writes a cell: a tile id (-1 erases) and TileFlip bits; the touched chunk redraws once this frame, and a Tilemap Collider 2D has its colliders from the next physics step.'],
         'overloads': [([('x', 'integer'), ('y', 'integer'), ('tile', 'integer'), ('flags?', 'integer')], '')]},
     ('TilemapLayer', 'fill'): {
         'doc': ['Fills the inclusive rectangle of cells with one tile (-1 erases), at most 1,000,000 cells.'],
@@ -2957,6 +2981,10 @@ PROPERTY_OVERRIDES = {
     # the GameObject a Camera Follow follows (its scene or the persistent one), nil without one
     ('CameraFollow', 'target'): ('GameObject?', False),
     ('HttpRequest', 'response'): ('HttpResponse|nil', False),
+    # #252: one proxy per element (HtmlUIClassesLua.cpp pushElementProxy), views of the element
+    ('UIElement', 'style'): ('UIStyle', False),
+    ('UIElement', 'classList'): ('UIClassList', False),
+    ('UIElement', 'dataset'): ('UIDataset', False),
     ('NativeCall', 'result'): ('JsonValue', False),
     ('NativeCall', 'errorCode'): ('NativeErrorCode|nil', False),
     # S96 RaycastHit fields: resolved through the hit's scene, nil without a physics body
@@ -3048,6 +3076,48 @@ for _phys, _vec in (('Physics', 'Vector3'), ('Physics2D', 'Vector2')):
             'overloads': [([('scene', 'Scene'), ('ray', 'Ray'), ('layerMask?', 'integer'), ('options?', _opts)], _ret),
                           ([('scene', 'Scene'), ('origin', _vec), ('direction', _vec), ('maxDistance', 'number'),
                             ('layerMask?', 'integer'), ('options?', _opts)], _ret)]}
+
+# #434, #447: the rays with numbers in and the hit written into a kept table (CoreClassesLua.cpp)
+OVERRIDES[('Physics', 'raycastXYZ')] = {
+    'doc': ['Physics.raycast with numbers: the closest hit written into `result` (hit, distance, pointX..Z,',
+            'normalX..Z, body, colliderIndex; zeros on a miss). Returns hit. No garbage once `result` has its fields:',
+            'keep the table and pass it again.'],
+    'overloads': [([('scene', 'Scene'), ('originX', 'number'), ('originY', 'number'), ('originZ', 'number'),
+                    ('directionX', 'number'), ('directionY', 'number'), ('directionZ', 'number'), ('maxDistance', 'number'),
+                    ('result', 'PhysicsRaycastResult'), ('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')], 'boolean')]}
+OVERRIDES[('Physics2D', 'raycastXY')] = {
+    'doc': ['Physics2D.raycast with numbers: the closest hit written into `result` (hit, distance, pointX, pointY,',
+            'normalX, normalY, body, colliderIndex; zeros on a miss). Returns hit. No garbage once `result` has its',
+            'fields: keep the table and pass it again.'],
+    'overloads': [([('scene', 'Scene'), ('originX', 'number'), ('originY', 'number'), ('directionX', 'number'),
+                    ('directionY', 'number'), ('distance', 'number'), ('result', 'PhysicsRaycastResult2D'),
+                    ('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions2D')], 'boolean')]}
+
+# #104: Scene's bulk transforms (CoreClassesLua.cpp, docs/specs/lua-bulk-transforms.md)
+for _name, _what in (('setPositions', 'local positions'), ('setRotations', 'local rotations (Euler degrees, as GameObject:setRotation)'),
+                     ('setScales', 'local scales')):
+    OVERRIDES[('Scene', _name)] = {
+        'doc': [f'Sets the {_what} of many entities in one call: `values` holds x, y, z per entity, in the order of',
+                '`entities`. Returns the count. Raises at the first entity without a Transform or value that is not a',
+                'number (the ones before it are set). No garbage.'],
+        'overloads': [([('entities', 'integer[]'), ('values', 'number[]')], 'integer')]}
+OVERRIDES[('Scene', 'getPositions')] = {
+    'doc': ['The local positions of many entities in one call, x, y, z per entity into `out` (kept and passed again:',
+            'no garbage once it has grown). Returns the count.'],
+    'overloads': [([('entities', 'integer[]'), ('out', 'number[]')], 'integer')]}
+
+# #415, #436: the numeric getters (GameObjectClassesLua.cpp): numbers, no Vector per read
+for _cls, _name, _what, _ret in (
+        ('GameObject', 'getPositionXYZ', 'The local position', 'number, number, number'),
+        ('GameObject', 'getScaleXYZ', 'The local scale', 'number, number, number'),
+        ('GameObject', 'getWorldPositionXYZ', 'getWorldPosition()', 'number, number, number'),
+        ('Rigidbody2D', 'getPositionXY', 'The body\'s position', 'number, number'),
+        ('Rigidbody2D', 'getLinearVelocityXY', 'The linear velocity', 'number, number'),
+        ('Rigidbody', 'getPositionXYZ', 'The body\'s position', 'number, number, number'),
+        ('Rigidbody', 'getLinearVelocityXYZ', 'The linear velocity', 'number, number, number')):
+    OVERRIDES[(_cls, _name)] = {
+        'doc': [f'{_what} as numbers: no userdata per read' + (' (nothing without a Transform).' if _cls == 'GameObject' else '.')],
+        'overloads': [([], _ret)]}
 
 # S96: the shape queries (PhysicsQueriesLua.cpp, lua_CFunctions); options: stubs/Physics.lua
 _Q3 = [('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')]
@@ -4251,12 +4321,13 @@ class Builder:
             m.cpp_visible = True
         if sig.problem:
             self.unresolve(c, m, 'getter: ' + sig.problem)
-        if sig.cfunc:
+        # a lua_CFunction getter says nothing of its type: PROPERTY_OVERRIDES has to
+        if sig.cfunc and (c.name, m.name) not in PROPERTY_OVERRIDES:
             self.unresolve(c, m, 'lua_CFunction property getter')
             m.lua_type = 'any'
             m.doc = list(m.call.doc)
             return
-        cpp_type = sig.ret
+        cpp_type = None if sig.cfunc else sig.ret
         m.cpp_type = cpp_type
         if kind in ('member', 'free'):
             n_self = 1 if (kind == 'free' and not static) else 0

@@ -127,6 +127,12 @@ namespace jasperengine::titleart::fxparams {
         return p;
     }
 
+    // a param added after documents were saved: left out of the text while at its default
+    inline ParamDef added(ParamDef p) {
+        p.omitDefault = true;
+        return p;
+    }
+
     inline ParamDef when(ParamDef p, const char* param, std::vector<const char*> values) {
         p.when.param = param;
         p.when.values = std::move(values);

@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 2a88d927f4f13c29
+digest 5a2f57b4b70277d3
 --- 0
 exposure: 2718.8833
 tonemap: agx
@@ -12,7 +12,7 @@ gamma: [43, 24, 0]
 gain: [-25.714285, 0.9523829, 0]
 lutTexture: fonts/Main.ttf
 lutContribution: -0.7551421
-lutInputEncoding: linear
+lutInputEncoding: srgb
 lutSize: 16
 lutFlipGreen: true
 monochromeMode: sepia
@@ -100,6 +100,10 @@ glitchBurstRate: .inf
 glitchBurstLength: 5515.084
 glitchFps: .inf
 glitchSeed: -16
+depthOfFieldFocusDistance: -0
+depthOfFieldFocusRange: -.inf
+depthOfFieldFalloff: 37
+depthOfFieldRadius: -141.57143
 --- 1
 exposure: 60
 tonemap: aces
@@ -112,7 +116,7 @@ gamma: [-0.72173584, -118, 43]
 gain: [0.022952903, 0, 0]
 lutTexture: ui/menu.html
 lutContribution: .inf
-lutInputEncoding: acescct
+lutInputEncoding: davinci_intermediate
 lutSize: 41070
 monochromeEnabled: true
 monochromeIntensity: .nan
@@ -202,6 +206,10 @@ glitchBurstRate: -98
 glitchBurstLength: .nan
 glitchFps: -0.31401786
 glitchSeed: 5
+depthOfFieldFocusDistance: 85
+depthOfFieldFocusRange: 0.9616219
+depthOfFieldFalloff: -26
+depthOfFieldRadius: 8541.3545
 --- 2
 exposure: .nan
 tonemap: neutral
@@ -214,7 +222,7 @@ gamma: [127.42857, -17, -106.14286]
 gain: [59.285713, 738.6635, 7483.578]
 lutTexture: fonts/Main.ttf
 lutContribution: -36.142857
-lutInputEncoding: srgb
+lutInputEncoding: cineon
 lutSize: 20
 lutFlipGreen: true
 monochromeMode: sepia
@@ -306,6 +314,12 @@ glitchBurstRate: -0
 glitchBurstLength: .nan
 glitchFps: .inf
 glitchSeed: 3
+depthOfFieldEnabled: true
+depthOfFieldFocusDistance: 5759.908
+depthOfFieldFocusRange: 36
+depthOfFieldFalloff: .nan
+depthOfFieldRadius: 2140.9954
+depthOfFieldNearBlur: false
 --- 3
 exposure: -101
 tonemap: neutral
@@ -319,7 +333,7 @@ gamma: [136.42857, 84, 0]
 gain: [3e+38, 54.285713, 390.3369]
 lutTexture: ui/menu.html
 lutContribution: .nan
-lutInputEncoding: linear
+lutInputEncoding: davinci_intermediate
 lutSize: 19
 monochromeMode: sepia
 monochromeIntensity: -0.11644353
@@ -410,6 +424,10 @@ glitchBurstRate: 141.42857
 glitchBurstLength: 8959.495
 glitchFps: 5796.482
 glitchSeed: 9
+depthOfFieldFocusDistance: -.inf
+depthOfFieldFocusRange: 3e+38
+depthOfFieldFalloff: -22
+depthOfFieldRadius: 3593.9993
 --- 4
 exposure: 3272.3667
 tonemap: agx
@@ -422,7 +440,7 @@ lift: [88, 0.9742776, 0]
 gamma: [0.9373623, 0, 2567.859]
 gain: [0.9980246, 1e-45, 0]
 lutContribution: 25
-lutInputEncoding: srgb
+lutInputEncoding: gamma22
 lutSize: 17340
 monochromeMode: sepia
 monochromeIntensity: 0.32869467
@@ -510,6 +528,11 @@ glitchBurstRate: -113.14286
 glitchBurstLength: -33
 glitchFps: 9225.622
 glitchSeed: 3
+depthOfFieldEnabled: true
+depthOfFieldFocusDistance: -106
+depthOfFieldFocusRange: -98
+depthOfFieldFalloff: 0.24348836
+depthOfFieldRadius: -0.81218404
 --- 5
 exposure: -40
 tonemap: neutral
@@ -610,6 +633,10 @@ glitchBurstRate: 0.2961261
 glitchBurstLength: 1e-45
 glitchFps: 0.558961
 glitchSeed: -46395
+depthOfFieldFocusDistance: .inf
+depthOfFieldFocusRange: 0.34025267
+depthOfFieldFalloff: -0.2580062
+depthOfFieldRadius: 59.142857
 --- 6
 exposure: 1e-45
 temperature: -87
@@ -620,7 +647,7 @@ lift: [0.46714103, 17, 7924.2686]
 gamma: [0, 43.57143, 0.15504387]
 gain: [41, 0, -86.14286]
 lutContribution: -0
-lutInputEncoding: logc3
+lutInputEncoding: davinci_intermediate
 lutSize: -14
 lutFlipGreen: true
 monochromeEnabled: true
@@ -713,6 +740,10 @@ glitchBurstRate: -0
 glitchBurstLength: -41.42857
 glitchFps: -0.33883074
 glitchSeed: 7
+depthOfFieldFocusDistance: 3e+38
+depthOfFieldFocusRange: 0.08689492
+depthOfFieldFalloff: 371.05
+depthOfFieldRadius: 1e-45
 --- 7
 exposure: 1e-45
 tonemap: agx
@@ -726,6 +757,7 @@ gamma: [0, -39.142857, 105.42857]
 gain: [-0.42673445, -0.49175474, 0.48483515]
 lutTexture: ui/menu.html
 lutContribution: -136.57143
+lutInputEncoding: acescct
 lutSize: 20
 lutFlipGreen: true
 monochromeIntensity: 81
@@ -816,3 +848,8 @@ glitchBurstRate: .inf
 glitchBurstLength: -16
 glitchFps: 0
 glitchSeed: -6
+depthOfFieldFocusDistance: -14
+depthOfFieldFocusRange: 2681.5088
+depthOfFieldFalloff: -34
+depthOfFieldRadius: .nan
+depthOfFieldNearBlur: false

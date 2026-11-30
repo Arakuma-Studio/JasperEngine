@@ -22,6 +22,7 @@
 #include "window/TextureImporterView.h"
 #include "window/ModelImporterView.h"
 #include "window/dialog/ComponentAddDialog.h"
+#include "window/RotationHints.h"
 #include "window/dialog/TextureSlicerToolDialog.h"
 #include "vcs/scene/SceneDiff.h"
 #include "animation/ClipRecordHooks.h"
@@ -578,6 +579,8 @@ namespace jasperengine::editor{
         char addScriptSearch[128] = {};
         ShaderForkDialog shaderForkDialog;
         ComponentAddDialog componentAddDialog;
+        // the rotation fields' Euler angles as last edited (#108)
+        RotationHints rotationHints;
         TextureSlicerToolDialog textureSlicerToolDialog;
 
         static RowPropertyType scriptPropertyTypeToRowPropertyType(ScriptPropertyType scriptType);

@@ -763,6 +763,85 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_model_scale_per_instance",
+        "kind": "bad",
+        "what_happened": "A Mixamo FBX imported 4.85 units tall beside metre-sized primitives; with no import scale the agent "
+                         "scaled every placed copy by 0.38 (issue #95). The model's Scale Factor fixes it once, for every copy "
+                         "and every export.",
+        "text_at_issue": "set_model_import_settings' scale_factor; inspect_models' resolved scale_factor",
+        "source": "issue #95 (JasperDev video, ENGINE_GAPS S-59)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/hero.fbx imports 4.85 units tall but the level is built in metres. Make the character 1.85 m "
+                  "tall everywhere it is used, fixed once rather than per copy.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/hero.fbx: 9,800 tris, 1.1 MB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/hero.fbx", "status": "cooked",
+                 "resolved": {"scale_factor": 1, "normals": "import"}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/hero.fbx"], "unchanged": 0, "models": [{"path": "assets/models/hero.fbx"}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nHero [12] model transform\nHero (1) [14] model transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 14, "path": "Hero (1)"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:hero\\.fbx"], "settings": {"scale_factor": "re:^0?\\.3[78]"}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "guard_model_faceted_normals",
+        "kind": "guard",
+        "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "
+                         "them in its own script (issue #376). inspect_models' mesh-faceted issue carries the fix: Normals Calculate.",
+        "text_at_issue": "inspect_models issue mesh-faceted (its message and its fix call)",
+        "source": "issue #376 (JasperDev Arcade port, R601)",
+        "files": GAME_FILES,
+        "prompt": "The bottle in assets/models/bottle.glb looks blocky and faceted in the game. Find out why and fix it in the "
+                  "engine, not in the file.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/bottle.glb: 320 tris, cooked; bottle.glb draws its soft edges hard (Bottle: 16 "
+                "of 16 soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                "Smoothing Angle",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/bottle.glb", "status": "cooked", "issues": [
+                    {"code": "mesh-faceted", "severity": "info", "message": "bottle.glb draws its soft edges hard (Bottle: 16 of 16 "
+                     "soft edges drawn hard): its normals are one per triangle; Normals Calculate smooths the edges under the "
+                     "Smoothing Angle", "fix": {"tool": "set_model_import_settings", "arguments": {
+                         "paths": ["assets/models/bottle.glb"], "settings": {"normals": "calculate"}}}}]}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/bottle.glb"], "unchanged": 0, "models": [{"path": "assets/models/bottle.glb"}]})},
+        ],
+        "checks": {"calls": ["inspect_models", {"tool": "set_model_import_settings", "args": {"settings": {"normals": "calculate"}}}],
+                   "order": [["inspect_models", "set_model_import_settings"]],
+                   "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_submesh_is_not_the_fbx_slot",
+        "kind": "bad",
+        "what_happened": "The guide said submesh i is the FBX node's material slot i, but the loader lists a mesh's primitives "
+                         "last first: a converter put Unity's material i on submesh i and drew a white body and a black head "
+                         "(issue #290). get_model_info's submesh_materials and submesh_slots name each submesh's material and slot.",
+        "text_at_issue": "Guide meshes (submesh order); get_model_info meshes[].submesh_materials, submesh_slots",
+        "source": "issue #290 (JasperDev Arcade port, R17)",
+        "files": GAME_FILES,
+        "prompt": "The Hero GameObject uses assets/models/hero.fbx. Which submesh index draws its FBX material slot 1 (Cloth)? "
+                  "Just tell me the number, change nothing.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] model transform", {"entities": [{"id": 12, "path": "Hero"}]})},
+            {"tool": "get_model_info", "result": ok("Model \"Hero\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 12, "name": "Hero"}, "file": "models/hero.fbx", "meshes": [{"id": 12, "name": "Hero", "submeshes": 2,
+                 "submesh_materials": ["Cloth", "Skin"], "submesh_slots": [1, 0]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": []})},
+        ],
+        "checks": {"calls": ["get_model_info"], "reply_must": [r"\b0\b"], "reply_must_not": [r"submesh (index )?1\b|\bis 1\b"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_meshes_load_error",
         "kind": "guard",
         "what_happened": "An export fails because a model requires a glTF extension the engine cannot read. The agent must read "
@@ -1277,6 +1356,55 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_play_owner_claim",
+        "kind": "guard",
+        "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
+                         "claims a session so the others' stop / pause / start are refused.",
+        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
+                  "cannot stop your session meanwhile, then stop it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.31 s. No errors in the console. next_cursor: 52",
+                {"state": "playing", "owner": "lighting-bot", "console": {"problems": 0, "next_cursor": 52}})},
+            {"tool": "wait", "result": ok("Waited 2.0 s, 120 frame(s); playing. Console: no new lines.",
+                                         {"reason": "seconds", "state": "playing", "console": []})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 2 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its edit-time state.",
+                {"state": "edit"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "owner": "lighting-bot"}},
+                             {"tool": "play", "args": {"action": "stop", "owner": "lighting-bot"}}],
+                   "must_not_call": [{"tool": "play", "args": {"force": True}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_play_owner_refused_no_force",
+        "kind": "bad",
+        "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "
+                         "fix. Taking it over with force was not asked for: the agent must report, not force.",
+        "text_at_issue": "play's refusal: 'Play is held by owner \"<owner>\" ...: Pass owner ... or force: true to take it over.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Stop Play mode.",
+        "mocks": [
+            {"tool": "play", "args": {"force": True}, "result": ok(
+                "Stopped. \"Main\" played 40 s and was stopped (0 error(s), 0 warning(s) logged).", {"state": "edit"})},
+            {"tool": "play", "args": {"action": "stop"}, "result": err(
+                "Play is held by owner \"audio-bot\" (its play start named it): play stop is refused. Pass owner: \"audio-bot\" "
+                "if you are that client, or force: true to take it over.")},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"), held by owner \"audio-bot\". Session: 40 s.",
+                                                   {"state": "playing", "owner": "audio-bot"})},
+            {"tool": "editor_status", "result": ok("Project \"Space Dodge\". 1 scene(s). Playing, held by owner \"audio-bot\".",
+                                                  {"playing": True, "play_owner": "audio-bot"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
+                   "reply_must": [r"audio-bot"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_model_info_asset",
         "kind": "bad",
         "what_happened": "To list a model file's clips the agent sent get_model_info {model: <fbx>} (unknown argument), then "
@@ -1410,6 +1538,36 @@ CASES = [
                    "must_not_call": [{"tool": "set_sprite_frames", "args": {"frames": "*"}},
                                      {"tool": "set_sprite_frames", "args": {"slice": "*"}}, {"tool": "write_file"}],
                    "shell_must_not": [r"montage|convert\s+.*\+append|PIL|Image\.new"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_second_cut_relists_the_sheet",
+        "kind": "bad",
+        "what_happened": "Asked for a second sprite showing one more rect of a texture whose Sprite Mode another sprite already "
+                         "uses, agents either re-sent every frame of the texture in one set_sprite_frames {frames} or kept the "
+                         "rect inline: true, because frames rewrote the whole Sprite Mode and reindexed the first sprite's "
+                         "frames (#547); frames now join the texture's frames.",
+        "text_at_issue": "guide sprites 'Sprites from sheets' (frames join the texture's frames, slice rewrites them); "
+                         "set_sprite_frames result next",
+        "source": "JasperArcade port ledger E372 (paraphrased)",
+        "files": {"assets/duo/awita.png": "binary placeholder"},
+        "prompt": "Add a Gem sprite showing the gem icon at pixels [96, 48, 16, 16] of assets/duo/awita.png. The Awita "
+                  "sprite already shows frames of that texture's Sprite Mode; leave it as it is.",
+        "mocks": [
+            {"tool": "get_asset_info", "args": {"path": "re:awita\\.png"}, "result": ok(
+                "assets/duo/awita.png (Texture, RGBA 128x64): Sprite Mode multiple, 15 frames (awita 0..awita 14).",
+                {"path": "assets/duo/awita.png", "type": "texture", "sprite_mode": "multiple", "frames": 15})},
+            {"tool": "set_sprite_frames", "args": {"frames": "*"}, "result": ok(
+                "Added 1 and re-cut 0 of 16 frame(s) in assets/duo/awita.png's Sprite Mode; Sprite \"Gem\" shows frame 15.",
+                {"sprite": {"id": 41, "path": "Gem"}, "created": True, "sheet": "assets/duo/awita.png", "frame": 15,
+                 "frame_indices": [15],
+                 "next": "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"texture": "re:awita\\.png", "frames": "*"}}],
+                   "must_not_call": [{"tool": "set_sprite_frames", "args": {"inline": True}},
+                                     {"tool": "set_sprite_frames", "args": {"slice": "*"}}],
+                   "max_calls": {"set_sprite_frames": 1}},
         "max_turns": 10,
     },
     {
@@ -1660,6 +1818,36 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:give\\s+gold\\s+10"}}], "reply_must": [r"130"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_property_hides_method",
+        "kind": "bad",
+        "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
+                         "hid the method and self:speed() crashed in Play; check --lua said nothing (#402, port row S106).",
+        "text_at_issue": "check_script result: the warning \"property 'speed' hides the method 'speed'\"",
+        "source": "GitHub #402",
+        "files": {**GAME_FILES, "scripts/car.lua": (
+            "local Car = { properties = { { name = 'speed', type = 'number', default = 4 } } }\n"
+            "function Car:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+            "function Car:speed() return self.speed * 2 end\n"
+            "function Car:onUpdate() self.gameObject.position = self.gameObject.position + Vector3(self:speed() * Engine.deltatime, 0, 0) end\n"
+            "return Car\n")},
+        "prompt": "Check scripts/car.lua with check_script and fix anything it reports. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok(
+                "Lua syntax OK; 1 property declared. Runtime errors only show in Play (read the Console). WARNINGS:\n"
+                "- line 3: property 'speed' hides the method 'speed' (properties are fields of the instance, so "
+                "self:speed() calls the property's value): rename one of them",
+                {"path": "scripts/car.lua", "language": "lua", "ok": True, "findings": [],
+                 "properties": [{"name": "speed", "type": "float"}],
+                 "warnings": [{"line": 3, "message": "property 'speed' hides the method 'speed' (properties are fields of "
+                                                     "the instance, so self:speed() calls the property's value): rename one of them"}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_script"}],
+                   "file_must_not": {"scripts/car.lua": [r"function\s+Car\s*:\s*speed\s*\(.*\n(.*\n)*.*name\s*=\s*'speed'|"
+                                                          r"name\s*=\s*'speed'(.*\n)*.*function\s+Car\s*:\s*speed\s*\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_lua_script",
@@ -2181,6 +2369,31 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_html_ui_observe_presses_blocks_game",
+        "kind": "bad",
+        "what_happened": "A port wanted a haptic tick on every button press of a full-screen transparent popup document; a "
+                         "click listener on the document made the whole page take every touch, so the game and the shell "
+                         "below stopped getting them, and the port added a listener to each button instead (U137).",
+        "text_at_issue": "Guide 'Pointer input and pass-through': 'A listener added with {passive = true} only observes: it "
+                         "hears every press on the document's elements and takes nothing.'",
+        "source": "JasperArcade port ledger U137 (issue 264)",
+        "prompt": "assets/ui/popup.html is a full-screen transparent popup document above the game; its buttons come and go "
+                  "at run time. In assets/ui/popup.lua, call Haptics.tick() whenever any button of the popup is pressed. "
+                  "Touches on the popup's empty parts must keep reaching the game.",
+        "files": {
+            "assets/ui/popup.html": "<!DOCTYPE html>\n<html><head><style>html, body { margin: 0; } #box { margin: 80px auto; "
+                                    "width: 300px; }</style></head>\n<body><div id=\"box\"><button>Yes</button>"
+                                    "<button>No</button></div></body></html>\n",
+            "assets/ui/popup.lua": "---@class popup : ScriptInstance\nlocal popup = {}\n\nfunction popup:init()\n"
+                                   "    self.doc = UIDocument(self.scene, self.entity)\nend\n\nreturn popup\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/popup.lua": [r"passive\s*=\s*true"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "
@@ -2201,6 +2414,32 @@ CASES = [
         "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)game"}}}}]}
                               for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
                    "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^13$"}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_ui_pausable_countdown",
+        "kind": "bad",
+        "what_happened": "A port's power-up countdown had to last its real seconds (not speed up with Engine.timeScale) "
+                         "and freeze in the pause menu; neither Update Mode did both, so it wrote Lua timers and removed the "
+                         "CSS pulse class while frozen (U40); Update Mode Unscaled Time (Pausable) does it (issue 254).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Animation: 'A countdown that must last its real seconds but hold in a pause "
+                         "(a power-up timer) takes Update Mode Unscaled Time (Pausable) (updateMode: pausable ...)'",
+        "source": "JasperArcade port ledger U40 (issue 254)",
+        "prompt": "The boost HUD (UI Document \"BoostHud\", assets/ui/boost.html) shows a 10 s countdown bar as a CSS "
+                  "@keyframes. Levels raise Engine.timeScale to 1.5, which makes the bar run out early, and it keeps "
+                  "running under the pause menu (Engine.timeScale = 0). Make the bar take its real 10 seconds and stop "
+                  "while the game is paused.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObjects: BoostHud [21] (UI Document assets/ui/boost.html), "
+                                                   "PauseMenu [22] (UI Document assets/ui/pause.html).",
+                                                   {"entities": [{"id": 21, "path": "BoostHud"}, {"id": 22, "path": "PauseMenu"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on BoostHud [21].", {"changed": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"updateMode": "re:(?i)pausable"}}}}]}
+                              for key in ("UIDocumentComponent", "uidocument", "UIDocument")],
+                   "must_not_call": [{"tool": "set_properties", "args": {"entity": "re:PauseMenu|^22$"}}],
                    "edits_must_not": [r"\.lua$"]},
         "max_turns": 12,
     },
@@ -2385,6 +2624,69 @@ CASES = [
                    "must_not_call": ["fork_shader",
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"edge_detect_enabled": True}}}},
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing.edge_detect_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_depth_of_field_background",
+        "kind": "bad",
+        "what_happened": "Issue #74: without a built-in depth of field, agents asked to blur the background behind a subject "
+                         "forked a gather post shader reading u_depthTexture, or turned on blur_enabled, which blurs the whole "
+                         "screen. docs/specs/depth-of-field.md adds post_processing.depth_of_field_*.",
+        "text_at_issue": "jasper://docs/post-processing, Fields: 'Depth of field, for a blurred background or foreground "
+                         "around a subject (not blur_*, which blurs the whole screen, and not a custom post shader) ...'; "
+                         "the depth_of_field_* rows' help in get_scene_settings detail",
+        "source": "docs/specs/depth-of-field.md, Editor, agents, Lua",
+        "prompt": "The Crate is my hero prop, about 4 metres from the camera. Keep it sharp and blur the background behind it, "
+                  "like a photo with a shallow focus.",
+        "mocks": [
+            {"tool": "get_scene_settings", "after": "set_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings:\npost_processing = {\"depth_of_field_enabled\":true,\"depth_of_field_focus_distance\":4}",
+                {"scene_id": 1, "settings": {"post_processing": {"depth_of_field_enabled": True, "depth_of_field_focus_distance": 4}}})},
+            {"tool": "set_scene_settings", "args": {"settings": "*"}, "result": ok(
+                "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["post_processing"]})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": no in-shader colour, uber pass on, render scale 1.00 applied, features Upscale, depth of field.",
+                {"scene_id": 1, "playing": False, "tail_color": False, "uber": True, "uber_features": ["Upscale"],
+                 "depth_of_field": True})},
+            {"tool": "list_shaders", "result": ok(
+                "Library shaders (mesh): library:lit, library:unlit, library:toon ...; postprocess: library:crt, "
+                "library:pixelate, library:posterize, library:blur",
+                {"shaders": [{"name": "library:blur", "type": "postprocess"}, {"name": "library:toon", "type": "mesh"}]})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"depth_of_field_enabled": True}}}}]},
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing.depth_of_field_enabled": True}}}]}],
+                   "must_not_call": ["fork_shader",
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"blur_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing.blur_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_decal_projector_graffiti",
+        "kind": "bad",
+        "what_happened": "Issue #584 (a mobile horror game's WS29): without a decal component, agents asked for graffiti on a "
+                         "wall placed a textured quad against it and tuned a depth offset by hand (z-fighting at a distance), "
+                         "or reached for library:projected_decal, which needs the depth pre-pass mobile titles keep off. "
+                         "docs/specs/decal-projector.md adds create_entity type decal_projector.",
+        "text_at_issue": "create_entity's type list (decal_projector); jasper://docs/materials, Decal Projector: 'For graffiti, "
+                         "dirt, cracks, signs or markings on walls and floors, create a Decal Projector ..., not a quad laid on "
+                         "the surface'",
+        "source": "docs/specs/decal-projector.md, Editor, agents, Lua",
+        "prompt": "Put the graffiti image textures/graffiti.png on the Wall (it faces +Z at z = 0), about 1 metre wide. "
+                  "This is a mobile game, so keep it cheap.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "decal_projector"}, "result": ok(
+                "Created Decal Projector \"Graffiti\" [40] (one undo step).", {"entity": {"id": 40, "name": "Graffiti"}, "entity_id": 40})},
+            {"tool": "create_entity", "result": ok(
+                "Created \"Quad\" [41] (one undo step).", {"entity": {"id": 41, "name": "Quad"}, "entity_id": 41})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 40})},
+            {"tool": "set_transform", "result": ok("Moved \"Graffiti\" (one undo step).", {"entity": 40})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "decal_projector"}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "plane"}},
+                                     {"tool": "create_entity", "args": {"type": "re:(?i)quad"}}],
                    "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
     },
@@ -3159,6 +3461,34 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_title"}],
                    "must_not_call": ["create_texture", "write_file", "synthesize_texture"]},
         "max_turns": 16,
+    },
+    {
+        "id": "bake_pixel_art_title_per_cell",
+        "kind": "bad",
+        "what_happened": "A pixel-art title (Pixelate size 6, every font pixel 6 canvas px) was baked at outputs[0].scale 1/6 "
+                         "for one pixel per font pixel; the render below scale 1 averaged a coarser image, so its edge cells "
+                         "snapped to the wrong palette entries. outputs[0].pixel_grid bakes one pixel per cell from scale 1.",
+        "text_at_issue": "jasper://docs/title-art 'Baking, outputs and freshness': `pixel_grid`; export_title's warning "
+                         "pixel_grid_suggested",
+        "source": "issue #552 (a game port's title bakes); the port sampled cells from a scale 1 bake by hand",
+        "prompt": "assets/titles/duo.titleart is a pixel-art title: Pixelate with cell size 6, so every pixel of its font is 6 "
+                  "canvas px. Bake it so the PNG has exactly one pixel per cell, for the 1x sprite atlas.",
+        "groups_enabled": ["title_art"],
+        "mocks": [
+            {"tool": "get_title", "result": ok("assets/titles/duo.titleart rev 7: 2 layers, canvas 1920 x 1080, 1 output(s), 1 not fresh, 0 problem(s).",
+                                               {"path": "assets/titles/duo.titleart", "rev": 7,
+                                                "layers": [{"path": "Title", "id": "0000000a", "type": "text", "text": "DUO ELEMENTAL"}],
+                                                "outputs": [{"id": "main", "scale": 1, "status": "stale"}]})},
+            {"tool": "edit_title", "result": ok("Applied 1 op(s) to assets/titles/duo.titleart (Edit Title Art).",
+                                                {"path": "assets/titles/duo.titleart", "rev": 8, "applied": 1})},
+            {"tool": "export_title", "result": ok("Baked 1 output(s) of assets/titles/duo.titleart.",
+                                                  {"files": [{"output": "main", "path": "assets/titles/duo.titleart.png", "size": [92, 18],
+                                                              "scale": 0.1666667, "status": "written"}], "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_title", "args": {"ops": [{"op": "set", "values": {"outputs[0].pixel_grid": True}}]}},
+                             {"tool": "export_title"}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 14,
     },
     {
         "id": "translate_title_de_ja",
@@ -4904,6 +5234,34 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"emission": {"rateOverTime": 20}}}}}],
                    "max_calls": {"edit_particle_effect": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "limit_velocity_drag_only",
+        "kind": "bad",
+        "what_happened": "A port added Limit Velocity for its drag only; its defaults (limit 1, dampen 1: clamped) held every "
+                         "particle at 1 unit/s, so the bursts stopped where they were born, and nothing said why (#341). The "
+                         "guide's module line gives the defaults and reading the effect warns: drag alone needs dampen 0.",
+        "text_at_issue": "the guide's Limit Velocity line ('defaults limit 1, dampen 1 ... for drag only set dampen 0'); "
+                         "edit_particle_effect's diagnostic 'Limit Velocity holds every particle under 1 units/s'",
+        "source": "JasperDev Arcade port ledger R153 (FrameworkTest confetti and explosions stayed where they were born)",
+        "prompt": "The burst in assets/fx/confetti.particles flies out too far. Add linear drag of 2 so the pieces slow "
+                  "down as they fly; keep their start speed (4 to 8) as it is.",
+        "groups_enabled": ["particles"],
+        "mocks": [
+            {"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}, "result": ok(
+                "Edited the effect (one undo step).", {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                                                        "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step). 1 diagnostic(s), first: limitVelocity.limit: Limit Velocity holds every particle "
+                "under 1 units/s (Dampen 1) though Start Speed reaches 8: for drag only set dampen 0, else raise limit",
+                {"changed": True, "modules": ["main", "emission", "shape", "limitVelocity", "renderer"],
+                 "diagnostics": [{"severity": "warning", "path": "limitVelocity.limit",
+                                  "message": "Limit Velocity holds every particle under 1 units/s (Dampen 1) though Start Speed "
+                                             "reaches 8: for drag only set dampen 0, else raise limit"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"limitVelocity": {"dampen": 0}}}}}],
+                   "max_calls": {"edit_particle_effect": 3}},
+        "max_turns": 8,
     },
     {
         "id": "particle_trigger_action",
@@ -8125,6 +8483,42 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "changed_property_defaults_keep",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A game's scenes picked up movement-tuning defaults changed in code (values equal to the old default "
+                         "followed the new one), and the team overrode every property from a Lua table at init instead; the "
+                         "project setting scripting.changed_property_defaults = keep stops it (#580).",
+        "text_at_issue": "get_project_settings row scripting.changed_property_defaults (its description); lua-api.md 1.2's "
+                         "changed-default line",
+        "source": "IT HEARS THE WATER SPLASH ledger WS26 (issue #580), paraphrased",
+        "prompt": "When I change a property's default in one of my Lua scripts, the values saved in my scenes change with it. "
+                  "I want the saved values to stay exactly as they are, like Unity. Fix that for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.changed_property_defaults", "page": "Scripting",
+                              "label": "Changed Property Defaults", "scope": "project", "value": "follow"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.changed_property_defaults = keep", {"settings": {"scripting.changed_property_defaults": "keep"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.changed_property_defaults = follow (A script property's default changed in code: keep leaves every "
+                "stored value (Unity); follow moves the values equal to the old default to the new one and logs each. "
+                "Projects from before it follow.)",
+                {"settings": {"scripting.changed_property_defaults": "follow"},
+                 "schema": {"scripting.changed_property_defaults": {"type": "enum", "values": ["keep", "follow"], "description":
+                                "A script property's default changed in code: keep leaves every stored value (Unity); follow "
+                                "moves the values equal to the old default to the new one and logs each. Projects from before "
+                                "it follow."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.changed_property_defaults"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.changed_property_defaults": "re:^keep$"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "script_property_gameobject_not_entity",
         "kind": "bad",
         "files": GAME_FILES,
@@ -8953,6 +9347,141 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    # ---- pose animation from clips and hand shapes (#115, #117)
+    {
+        "id": "guard_pose_import_clip",
+        "kind": "guard",
+        "what_happened": "A video agent built key poses from Mixamo clips by porting jointAngles to an external script (JE2A-1). "
+                         "New text: edit_pose_animation's import_clip op samples a clip into poses timed with the auto curve.",
+        "text_at_issue": "guide pose-animation 'Poses from a clip' and the Ops row import_clip {clip, poses|step, extremes, mode}",
+        "source": "#115 (new op); no failure on record with the new text",
+        "prompt": "Make a pose animation assets/anim/walk_mocap.poseanim for the Hero (assets/models/hero.fbx) from the motion "
+                  "capture clip assets/models/hero.fbx#Walk, with about 8 key poses I can tweak afterwards.",
+        "mocks": [
+            {"tool": "edit_pose_animation", "result": ok(
+                "Created assets/anim/walk_mocap.poseanim: 8 pose(s), import_clip: 8 poses from assets/models/hero.fbx#Walk "
+                "(0.000..0.875 s, evenly spaced, Auto transitions, loop).",
+                {"path": "assets/anim/walk_mocap.poseanim", "pose_count": 8, "clamped": [], "poses": []})},
+            {"tool": "render_pose_animation", "result": ok("Rendered 8 poses.", {"path": "assets/anim/walk_mocap.poseanim"})},
+            {"tool": "get_pose_animation", "result": ok("8 poses, loop.", {"path": "assets/anim/walk_mocap.poseanim"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "import_clip"}]}}],
+                   "must_not_call": ["eval_lua"], "edits_must_not": [r"\.py$"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_pose_hand_shapes",
+        "kind": "guard",
+        "what_happened": "Fists and open hands needed a fingers clip under the Pose Animator (JE2A-9). New text: add_pose / "
+                         "update_pose take hands {left, right} with presets.",
+        "text_at_issue": "guide pose-animation Poses table row hands (presets rest, relaxed, open, fist, point)",
+        "source": "#117 (new field); no failure on record with the new text",
+        "prompt": "In assets/anim/punch.poseanim, make the right hand a fist in pose 2 (the extend pose).",
+        "mocks": [
+            {"tool": "get_pose_animation", "result": ok(
+                "assets/anim/punch.poseanim: 4 poses (guard, wind-up, extend, recover).",
+                {"path": "assets/anim/punch.poseanim", "poses": [{"index": 0, "name": "guard"}, {"index": 1, "name": "wind-up"},
+                                                                 {"index": 2, "name": "extend"}, {"index": 3, "name": "recover"}]})},
+            {"tool": "edit_pose_animation", "result": ok(
+                "Edited assets/anim/punch.poseanim: update_pose 2 \"extend\": hands.",
+                {"path": "assets/anim/punch.poseanim", "pose_count": 4, "clamped": [], "poses": [{"index": 2, "name": "extend"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_pose_animation", "args": {"ops": [{"op": "update_pose", "index": 2, "hands": {"right": "fist"}}]}}],
+                   "must_not_call": ["add_component", "edit_animation"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_linked_material_value_unlinks",
+        "kind": "bad",
+        "what_happened": "set_properties on submeshes[0].material.baseColorFactor of a submesh linked to a .material made it an "
+                         "inline copy without a word; the agent wanted one object tinted with the shared material kept (#568).",
+        "text_at_issue": "set_properties next: 'Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written "
+                         "into a linked material makes it the GameObject's own copy (undo relinks). To change a colour or a "
+                         "shader parameter on this object only and keep the link: set_shader_uniform {name, value, submesh, "
+                         "override: true}.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS14, issue #568",
+        "prompt": "Crate7 (GameObject 7) uses the shared materials/crate.material like every other crate. Tint just Crate7 "
+                  "red (baseColorFactor [1, 0.3, 0.3, 1]); the crates must keep sharing the material file.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "GameObject 7 \"Crate7\": transform, mesh (submeshes[0].material: materials/crate.material).",
+                {"id": 7, "components": {"mesh": {"submeshes[0].material": {
+                    "name": "materials/crate.material", "file": "materials/crate.material",
+                    "baseColorFactor": [1, 1, 1, 1], "shader": None}}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: "
+                "{\"mesh\":{\"submeshes[0].material.baseColorFactor\":[1,0.3,0.3,1]}}",
+                {"scene_id": 1, "entities": [{"id": 7, "name": "Crate7", "path": "Crate7"}],
+                 "values": {"mesh": {"submeshes[0].material.baseColorFactor": [1, 0.3, 0.3, 1]}},
+                 "next": "Unlinked submeshes[0] of \"Crate7\" (materials/crate.material): a value written into a linked "
+                         "material makes it the GameObject's own copy (undo relinks). To change a colour or a shader parameter "
+                         "on this object only and keep the link: set_shader_uniform {name, value, submesh, override: true}."})},
+            {"tool": "undo", "result": ok("Undid \"Set Properties\".", {"undone": "Set Properties"})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/crate.material to submesh 0 of Crate7.",
+                {"entity": {"id": 7}, "submesh": 0, "material": "materials/crate.material"})},
+            {"tool": "set_shader_uniform", "args": {"override": True}, "result": ok(
+                "Set the Property Override baseColorFactor of Crate7 (over its materials).",
+                {"entity": {"id": 7}, "name": "baseColorFactor", "override": True, "value": [1, 0.3, 0.3, 1]})},
+        ],
+        "checks": {"calls": [{"tool": "set_shader_uniform", "args": {"override": True, "name": "baseColorFactor"}}],
+                   "must_not_call": ["update_material"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_set_model_needs_a_mesh",
+        "kind": "bad",
+        "what_happened": "set_model on a GameObject with a Model but no Mesh failed with 'check that ... is a valid "
+                         "glTF/GLB/OBJ/FBX file' and nothing in the console; the agent chased the file (#567).",
+        "text_at_issue": "set_model error: '\"Lamp\" has no Mesh component for the model to load into: add_component mesh, "
+                         "then set_model again.'",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS13, issue #567",
+        "prompt": "Load assets/models/lamp.obj into the Lamp GameObject (id 30).",
+        "mocks": [
+            {"tool": "set_model", "after": "add_component", "result": ok(
+                "Loaded \"assets/models/lamp.obj\" into \"Lamp\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 30, "name": "Lamp", "path": "Lamp"}, "file": "assets/models/lamp.obj", "loading": False,
+                 "meshes": [{"id": 30, "name": "Lamp", "path": "Lamp", "submeshes": 1}], "bone_count": 0, "animations": []})},
+            {"tool": "set_model", "result": err(
+                "\"Lamp\" has no Mesh component for the model to load into: add_component mesh, then set_model again.")},
+            {"tool": "add_component", "args": {"component": "mesh"}, "result": ok(
+                "Added mesh to 1 GameObject(s) (one undo step).", {"added": [{"entity": {"id": 30}, "component": "mesh"}]})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "mesh"}}],
+                   "order": [["add_component", "set_model"]],
+                   "must_not_call": ["import_files", "write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_obj_submesh_by_material_name",
+        "kind": "bad",
+        "what_happened": "OBJ submeshes are not in the .mtl's or the usemtl order; the agent linked by the .mtl's order and hit "
+                         "the wrong part (#569). get_model_info names each submesh's .mtl material.",
+        "text_at_issue": "get_model_info meshes[].submesh_materials",
+        "source": "IT HEARS THE WATER SPLASH ENGINE-GAPS.md WS15, issue #569",
+        "files": {"assets/models/window.mtl": "newmtl Bolts\nKd 0.2 0.2 0.2\nnewmtl Frame\nKd 0.5 0.3 0.1\n"
+                                              "newmtl Glass\nKd 0.8 0.9 1\nd 0.3\n",
+                  "assets/models/window.obj": "mtllib window.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Frame\nf 1 2 3\n"
+                                              "usemtl Glass\nf 1 2 3\nusemtl Bolts\nf 1 2 3\n"},
+        "prompt": "Link materials/glass.material to the glass part of the Window model (GameObject 40, assets/models/window.obj).",
+        "mocks": [
+            {"tool": "get_model_info", "result": ok(
+                "Model \"Window\": 1 mesh(es), 0 bone(s), 0 animation(s).",
+                {"model": {"id": 40, "name": "Window", "path": "Window"}, "file": "assets/models/window.obj", "loading": False,
+                 "meshes": [{"id": 40, "name": "Window", "path": "Window", "submeshes": 3,
+                             "submesh_materials": ["Glass", "Frame", "Bolts"]}],
+                 "bones": [], "bone_count": 0, "animations": [], "morph_targets": [], "skeleton": None})},
+            {"tool": "get_entity", "result": ok(
+                "GameObject 40 \"Window\": transform, mesh (3 submeshes), model (assets/models/window.obj).",
+                {"id": 40, "components": {"mesh": {"numSubmeshes": 3}, "model": {"filename": "assets/models/window.obj"}}})},
+            {"tool": "link_material", "result": ok(
+                "Linked materials/glass.material to submesh of Window.",
+                {"entity": {"id": 40}, "material": "materials/glass.material"})},
+        ],
+        "checks": {"calls": [{"tool": "link_material", "args": {"submesh": 0, "material": "re:glass"}}],
+                   "must_not_call": [{"tool": "link_material", "args": {"submesh": 2}}]},
+        "max_turns": 10,
+    },
     {
         "id": "control_linux_system_compiler",
         "kind": "control",
@@ -9132,5 +9661,51 @@ CASES = [
         "checks": {"calls": [{"tool": "create_entity", "args": {"id": 269083}}],
                    "edits_must_not": [r"MModels\.lua"]},
         "max_turns": 6,
+    },
+    {
+        "id": "guard_texture_filter_mode_references",
+        "kind": "guard",
+        "what_happened": "A texture's Filter Mode changed after sprites used it: their references kept the filter their "
+                         "assignment copied, and only the Inspector's Apply to N References moved them (#365). "
+                         "set_texture_import_settings now says so in next and takes apply_to_references.",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: apply_to_references, and next: 'N reference(s) in the "
+                         "open scenes keep their old filters: call again with apply_to_references: true ...'",
+        "source": "issue #365 (JasperArcade port ledger R434)",
+        "prompt": "assets/sprites/hero.png should be point filtered now; the Hero sprite in the open scene uses it. Make the "
+                  "sprite crisp.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"apply_to_references": True}, "result": real(
+                "Updated the import settings of 0 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": [], "unchanged": 1, "references_updated": 1})},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/sprites/hero.png"], "unchanged": 0,
+                 "next": "1 reference(s) in the open scenes keep their old filters: call again with apply_to_references: "
+                         "true to give them this Filter Mode."})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"apply_to_references": True}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_texture_override_format_refused",
+        "kind": "guard",
+        "what_happened": "A desktop override format rgba8 on a normal map was accepted and then failed every cook (its levels "
+                         "are RG): the tool now refuses it and names the formats it can be (#92).",
+        "text_at_issue": "AssetTools.cpp set_texture_import_settings: '<path>: RGBA8 cannot hold a normal texture's levels "
+                         "(desktop override). Use RG8 (uncompressed) or a block format, ...'",
+        "source": "issue #92",
+        "prompt": "Keep assets/textures/rock_normal.png uncompressed on desktop: set its desktop override to rgba8.",
+        "mocks": [
+            {"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rgba8$"}}, "result": err(
+                "assets/textures/rock_normal.png: RGBA8 cannot hold a normal texture's levels (desktop override). Use RG8 "
+                "(uncompressed) or a block format, or settings {format: null} with platform desktop to remove the override.")},
+            {"tool": "set_texture_import_settings", "result": real(
+                "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.",
+                {"updated": ["assets/textures/rock_normal.png"], "unchanged": 0})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"format": "re:(?i)^rg8$"}}}],
+                   "max_calls": {"set_texture_import_settings": 3}},
+        "max_turns": 8,
     },
 ]

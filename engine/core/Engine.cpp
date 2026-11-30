@@ -226,10 +226,15 @@ int Engine::startScreenHeight = 0;
 double Engine::timeScale = 1.0;
 double Engine::fixedDeltatime = 0.0;
 double Engine::gameTime = 0.0;
+double Engine::totalGameTime = 0.0;
+std::atomic<uint64_t> Engine::totalGameFrames{0};
 bool Engine::captureFrame = false;
 bool Engine::userCaptureFrame = false;
 double Engine::shaderTime = 0.0;
 bool Engine::shaderTimeFixed = false;
+double Engine::shaderTimeFixedBase = 0.0;
+uint64_t Engine::shaderTimeFixedFrames = 0;
+double Engine::shaderTimeFixedDelta = 0.0;
 double Engine::pinnedShaderTime = -1.0;
 std::atomic<uint64_t> Engine::gameFrames{0};
 uint64_t Engine::frameIndex = 0;
@@ -281,6 +286,11 @@ bool Engine::compositeExpected = false;
 //-----JasperEngine user events-----
 FunctionSubscribe<void()> Engine::onViewLoaded;
 FunctionSubscribe<void()> Engine::onViewChanged;
+namespace { uint64_t engineViewChangeCount = 0; }
+
+uint64_t Engine::getViewChangeCount(){
+    return engineViewChangeCount;
+}
 FunctionSubscribe<void()> Engine::onViewDestroyed;
 FunctionSubscribe<void()> Engine::onDraw;
 FunctionSubscribe<void()> Engine::onUpdate;
@@ -1317,6 +1327,10 @@ uint32_t Engine::getFrameDrawCalls(){
 void Engine::addDrawStats(uint32_t instances, uint64_t triangles, uint64_t vertices){
     currentFrameStats.drawCalls++;
     currentFrameStats.instances += instances;
+    if (instances > 1){
+        currentFrameStats.instancedDraws++;
+        currentFrameStats.instancedInstances += instances;
+    }
     currentFrameStats.triangles += triangles;
     currentFrameStats.vertices += vertices;
 }
@@ -1419,24 +1433,21 @@ double Engine::getSystemTime(){
 }
 
 void Engine::latchShaderTime(){
-    // in fixed mode: the clock where fixed mode began (or the delta changed), plus whole frames
-    // of the delta, so no rounding piles up over a long capture
-    static double fixedBase = 0.0;
-    static double fixedDelta = 0.0;
-    static uint64_t fixedFrames = 0;
+    // in fixed mode: the clock where fixed mode began (or the delta changed), plus whole game
+    // frames of the delta, so no rounding piles up over a long capture, and the frames the game
+    // did not run (a held or paused one, a capture waiting for its loads) do not move it
     if (pinnedShaderTime >= 0.0){
         shaderTime = pinnedShaderTime;
         shaderTimeFixed = false;
     }else if (fixedDeltatime > 0.0){
-        if (!shaderTimeFixed || fixedDelta != fixedDeltatime){
-            fixedBase = shaderTime;
-            fixedDelta = fixedDeltatime;
-            fixedFrames = 0;
-        }else{
-            fixedFrames++;
+        const uint64_t frames = gameFrames.load(std::memory_order_relaxed);
+        if (!shaderTimeFixed || shaderTimeFixedDelta != fixedDeltatime || frames < shaderTimeFixedFrames){
+            shaderTimeFixedBase = shaderTime;
+            shaderTimeFixedFrames = frames;
+            shaderTimeFixedDelta = fixedDeltatime;
         }
         shaderTimeFixed = true;
-        shaderTime = fixedBase + (double)fixedFrames * fixedDelta;
+        shaderTime = shaderTimeFixedBase + (double)(frames - shaderTimeFixedFrames) * shaderTimeFixedDelta;
     }else{
         shaderTimeFixed = false;
         shaderTime = getSystemTime();
@@ -1509,6 +1520,33 @@ double Engine::getGameTime(){
 
 uint64_t Engine::getGameFrames(){
     return gameFrames.load(std::memory_order_relaxed);
+}
+
+double Engine::getTotalGameTime(){
+    return totalGameTime;
+}
+
+uint64_t Engine::getTotalGameFrames(){
+    return totalGameFrames.load(std::memory_order_relaxed);
+}
+
+void Engine::restartGameClocks(){
+    gameTime = 0.0;
+    gameFrames.store(0, std::memory_order_relaxed);
+    fixedTime = 0.0;
+    unscaledTime = 0.0;
+    levelLoadGameTime = 0.0;
+    smoothDeltatime = 0.0f;
+    // what edit time left of a fixed step would move every step of the game by it
+    updateTimeCount = 0.0;
+    fixedStepsLeft = 1;
+    // a fixed frame delta's shader clock starts at 0 with the game, whenever the next latch comes
+    // (the wall clock stays the wall clock)
+    shaderTime = 0.0;
+    shaderTimeFixedBase = 0.0;
+    shaderTimeFixedFrames = 0;
+    shaderTimeFixedDelta = fixedDeltatime;
+    shaderTimeFixed = fixedDeltatime > 0.0 && pinnedShaderTime < 0.0;
 }
 
 uint64_t Engine::getFrameIndex(){
@@ -2122,6 +2160,7 @@ void Engine::refreshCanvas(bool notify){
         return;
 
     inCanvasRefresh = true;
+    engineViewChangeCount++;
     onViewChanged.call();
     systemOrientationChanged();
     if (!paused) Screen::dispatchSafeAreaEvent();
@@ -2459,6 +2498,7 @@ void Engine::systemViewChanged(){
     // the canvas mapping changed: Screen.safeArea follows (its event after the two below)
     Screen::updateSafeArea();
 
+    engineViewChangeCount++;
     onViewChanged.call();
 
     // a resize can be a rotation: onOrientationChanged comes after onCanvasChanged
@@ -2831,15 +2871,18 @@ void Engine::runFrame(bool draw){
         double frameDelta = deltatime;
         gameTime += frameDelta;
         gameFrames++;
+        totalGameTime += frameDelta;
+        totalGameFrames++;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
         for (int i = 0; i < scenes.size(); i++)
             scenes[i]->advanceSceneTime(frameDelta);
         // the scheduler's game clocks: stopped by the editor's Pause too (gameTime is not)
         const bool gameClocks = advanceGameClocks(scheduler, frameTime);
-        // the Game Time UI Documents' clock (S93 R35): the scaled delta, while the game clocks run
+        // the Game Time UI Documents' clock (S93 R35): the scaled delta, while the game clocks run;
+        // the Unscaled Time (Pausable) ones' (#254): the real frame time while the game is not paused
         if (gameClocks)
-            HtmlUIClock::advanceGame(frameDelta);
+            HtmlUIClock::advanceGame(frameDelta, timeScale > 0.0 ? frameTime : 0.0);
 
         unscaledTime += unscaledDeltatime;
         smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
@@ -2989,6 +3032,8 @@ void Engine::runFrame(bool draw){
         if (lateMoved) {
             for (int i = 0; i < scenes.size(); i++) {
                 scenes[i]->getSystem<AudioSystem>()->updateLate(viewMoved);
+                // the HTML elements pinned over GameObjects (#258) follow them there too
+                scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
         }
         // what was for this frame only (the virtual sources' deltas) goes
@@ -3034,6 +3079,9 @@ void Engine::runFrame(bool draw){
                     transitionDrawn = true;
                 }
             }
+            // #571: the documents of scenes in Screen Space - Overlay (Above Layers), over every scene
+            for (Scene* drawn : scenes)
+                drawn->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
             if (transition && !transitionDrawn)
                 pixelart::ScreenTransition::draw(framebuffer);
 
@@ -3165,6 +3213,11 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
         layer.scene->getSystem<RenderSystem>()->drawView(viewId, desc);
 
         baseLayer = false;
+    }
+    // #571: the documents of layers in Screen Space - Overlay (Above Layers), over every layer of the view
+    for (const ViewLayer& layer : layers){
+        if (layer.scene)
+            layer.scene->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
     }
 
     // the screen transition over a view that previews the game (the editor's Game view in edit mode)
@@ -3749,23 +3802,42 @@ namespace {
         return out;
     }
 
-    // the documents of the scenes that take document events, top layer first
+    // the scenes in the order their screen documents are drawn, top first (#571): the debug overlay's, then the scenes in
+    // Screen Space - Overlay (Above Layers), drawn after every scene, then the others; each group top layer first
+    std::vector<Scene*> documentScenesTopFirst(const std::vector<Scene*>& scenes){
+        std::vector<Scene*> ordered;
+        ordered.reserve(scenes.size());
+        const auto groupOf = [](Scene* scene){
+            if (scene == DebugOverlay::getScene())
+                return 0;
+            return scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS ? 1 : 2;
+        };
+        for (int group = 0; group < 3; group++){
+            for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+                if (groupOf(*it) == group)
+                    ordered.push_back(*it);
+            }
+        }
+        return ordered;
+    }
+
+    // the documents of the scenes that take document events, top first
     std::vector<UIDocumentSystem*> documentSystemsTopFirst(const std::vector<Scene*>& scenes){
         std::vector<UIDocumentSystem*> systems;
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if (canSendDocumentEvents(*it))
-                systems.push_back((*it)->getSystem<UIDocumentSystem>().get());
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (canSendDocumentEvents(scene))
+                systems.push_back(scene->getSystem<UIDocumentSystem>().get());
         }
         return systems;
     }
 
-    // offers an event to the documents, top layer first; the scene whose document consumed it, or null
+    // offers an event to the documents, top first; the scene whose document consumed it, or null
     Scene* dispatchToDocuments(const std::vector<Scene*>& scenes, const std::function<bool(UIDocumentSystem*)>& event){
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if (!canSendDocumentEvents(*it))
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (!canSendDocumentEvents(scene))
                 continue;
-            if (event((*it)->getSystem<UIDocumentSystem>().get()))
-                return *it;
+            if (event(scene->getSystem<UIDocumentSystem>().get()))
+                return scene;
         }
         return nullptr;
     }
@@ -3776,10 +3848,10 @@ namespace {
     bool dispatchReleaseToDocuments(const std::vector<Scene*>& scenes, int pointer, int button, bool touch,
                                     const std::function<bool(UIDocumentSystem*)>& event){
         bool consumed = false;
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
-            if ((*it)->getEnableUIEvents() == UIEventState::DISABLED)
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (scene->getEnableUIEvents() == UIEventState::DISABLED)
                 continue;
-            UIDocumentSystem* documents = (*it)->getSystem<UIDocumentSystem>().get();
+            UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
             if (consumed && !documents->hasPointerCapture(pointer, button, touch))
                 continue;
             if (event(documents))
@@ -4987,13 +5059,14 @@ bool Engine::systemBack(BackSource source){
     const std::vector<Scene*> scenes = (source == BackSource::Gamepad) ? getScenesSnapshot() : getInputScenes(true);
     BackRoute route = BackRoute::Unconsumed;
     // 0. an open select or modal dialog where the key goes closes as today: not a Back
-    for (auto it = scenes.rbegin(); it != scenes.rend() && route == BackRoute::Unconsumed; ++it){
+    const std::vector<Scene*> documentScenes = documentScenesTopFirst(scenes);
+    for (auto it = documentScenes.begin(); it != documentScenes.end() && route == BackRoute::Unconsumed; ++it){
         if (canSendDocumentEvents(*it) && (*it)->getSystem<UIDocumentSystem>()->hasBackOverlay())
             route = BackRoute::Key;
     }
-    // 1. the top menu document: the first scene with one, top layer first
+    // 1. the top menu document: the first scene with one, top first (as drawn)
     if (route == BackRoute::Unconsumed){
-        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+        for (auto it = documentScenes.begin(); it != documentScenes.end(); ++it){
             UIDocumentSystem* documents = (*it)->getSystem<UIDocumentSystem>().get();
             if (!canSendDocumentEvents(*it) || !documents->hasMenuDocument())
                 continue;

@@ -175,9 +175,12 @@ jasperengine-editor players remove <id>
 ```
 
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
-and `PLAYER_PLATFORM=android` for those), into `build/players/`; point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. A runtime is locked to the editor version
-it was built with, and reads the cooked content format of that version (`contentFormatVersion`,
+and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
+`PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Its build trees stay in the checkout
+(`build/players-build/`, and Gradle's `engine/workspaces/androidstudio/app/build/` for Android).
+A runtime is locked to the editor version it was built with, and reads the cooked content
+format of that version (`contentFormatVersion`,
 major.minor). A newer minor only adds what an older player skips: the editor does not use a
 runtime of an older minor than it cooks ("reads content format ..., older than the ... this
 editor writes: update the player runtime") unless the player-mismatch option asks for it (warning
@@ -240,7 +243,8 @@ navigation meshes. The build finds what the project reaches:
   build already cooks (moving, spawning prefabs, playing sounds and animations, physics, the
   light capacity, shadow and lit quality are all cooked);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
-  `require` of a computed name), or C++ scripts: every module.
+  `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
+  its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
 video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and

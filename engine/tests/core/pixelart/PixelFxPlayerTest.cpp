@@ -23,8 +23,13 @@
 #include "shader/ShaderUniforms.h"
 #include "texture/Texture.h"
 
+#include "TempDir.h"
+#include "stb_image_write.h"
+#include "support/AllocationCounter.h"
+
 #include <cmath>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace PixelFxPlayerTest_cpp {
@@ -362,6 +367,27 @@ TEST_F(PixelFxPlayerScene, ReplaceStopAndSet){
     scene.addComponent<Transform>(plain, Transform());
     EXPECT_FALSE(PixelFxPlayer::play(&scene, plain, PixelFxEffect::FLASH, 0.1f, PixelFxOptions(), &error).isValid());
     EXPECT_NE(error.find("library:sprite"), std::string::npos) << error;
+}
+
+// #418: an ember frame's alpha read from the texture file decodes it and keeps only the mask; the
+// decode itself stayed allocated (a TextureData owns no pixels by default): 1 MB a frame here
+TEST(PixelFxPlayer, FrameAlphaFromAFileFreesTheDecode){
+    test::TempDir dir;
+    constexpr int side = 512;
+    std::vector<uint8_t> rgba((size_t)side * side * 4, 255);
+    const std::string path = dir.file("sheet.png").string();
+    ASSERT_TRUE(stbi_write_png(path.c_str(), side, side, 4, rgba.data(), side * 4));
+    PixelFxPlayer::reset();
+    // a first read leaves what a first file read keeps (the file system's caches)
+    ASSERT_TRUE(PixelFxPlayer::frameAlpha(path, 0.0f, 0.0f, 1.0f / 64.0f, 1.0f / 64.0f));
+    const uint64_t before = testsupport::heapBytesInUse();
+    for (int i = 1; i <= 8; i++)
+        ASSERT_TRUE(PixelFxPlayer::frameAlpha(path, (float)i / 64.0f, 0.0f, 1.0f / 64.0f, 1.0f / 64.0f));
+    const uint64_t after = testsupport::heapBytesInUse();
+    PixelFxPlayer::reset();
+    if (before || after) {
+        EXPECT_LT(after > before ? after - before : 0u, (uint64_t)2 << 20) << "8 decodes of 1 MB each: the heap grew by " << (after > before ? after - before : 0u) << " bytes";
+    }
 }
 
 }  // namespace PixelFxPlayerTest_cpp

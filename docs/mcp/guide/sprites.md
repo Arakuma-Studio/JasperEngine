@@ -96,14 +96,18 @@ Every error has `kind`, `field`, `message` and `fix`:
   `offset`, `padding`, `count`, `names`, `prefix` (default `frame_`), `sheet_size` when the image is unreadable) or
   `frames` (pixel rects `[x, y, w, h]` from the image's top-left). They write the texture's
   Sprite Mode (Multiple) and make the Sprite show one of its frames, so every sprite of that texture
-  can use them; `inline: true` keeps them in the Sprite instead (legacy).
+  can use them; `inline: true` keeps them in the Sprite instead (legacy). `frames` join the frames
+  the texture already has: a rect it has is that frame, a name it has takes the new rect, the rest
+  are added at the end, so the frames other sprites show keep their indices (`frame_indices` in the
+  result). `slice` rewrites the whole Sprite Mode.
 - `convert: true` moves a legacy Sprite's inline frames into its texture's Sprite Mode (names and
   order kept, so clip keys and Sprite Animations keep their indices); `all_users: true` converts
   every sprite of the project using that texture with the same frames (open and closed scenes,
   prefabs). One `undo {scope: "project"}` restores all of it.
-- `frame` (default 0) picks the frame shown; `resize` (default true) sizes the Sprite to it (`0` width and
-  height for a sheet: the frame's own size); `size` sets it; `pivot` takes a preset or `frame` (the
-  frame's own pivot).
+- `frame` (default 0, an index into the call's frames) picks the frame shown; `resize` (default true)
+  sizes the Sprite to it (`0` width and height for a sheet: the frame's own size); `size` sets it;
+  `pivot` takes a preset or `frame` (the frame's own pivot). A legacy Sprite at `0` x `0` (`resize:
+  false` on a new one, or `Sprite:setSize(0, 0)`) is the size of each frame it shows too.
 - Animate: an Animation Player with the tag clips, `set_sprite_animation`, or scripts:
   `Sprite:setFrame(index or name)`, `Sprite:playTag("walk")`.
 
@@ -195,9 +199,12 @@ read.
 ## Flip and Size
 
 `sprite.flipX` mirrors the quad about its pivot (with Sprite Batch, Dynamic Batching and Sliced
-too). `sprite.size` ([x, y], world units, Unity's `SpriteRenderer.size`) sets the quad's size in
-every draw mode, Sliced corners unscaled; an axis at 0 keeps `width`/`height` over Pixels Per Unit.
-Lua: `sprite.flipX`, `sprite.size = Vector2(1, 1)`, `go:setScale(x, y, z)`.
+too). `sprite.mirrorY` (Lua `sprite.flipY`, Unity's Flip Y) draws the image upside down in its quad,
+against the camera's orientation; `flipY` / `automaticFlipY` are that orientation (true on a world
+camera, set from it while automatic). `sprite.size` ([x, y], world units, Unity's
+`SpriteRenderer.size`) sets the quad's size in every draw mode, Sliced corners unscaled; an axis at 0
+keeps `width`/`height` over Pixels Per Unit.
+Lua: `sprite.flipX`, `sprite.flipY`, `sprite.size = Vector2(1, 1)`, `go:setScale(x, y, z)`.
 
 ## Legacy inline frames
 

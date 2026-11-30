@@ -5,6 +5,7 @@
 // its bindings and bake, its follower and its tracks.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "component/LatticeFollowerComponent.h"
 #include "component/Transform.h"
@@ -245,7 +246,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
 
     if (!single){
         ImGui::SeparatorText("Points");
-        ImGui::TextDisabled("Select a single lattice to edit its points, presets and poses");
+        editor::textfit::wrappedDisabled("Select a single lattice to edit its points, presets and poses");
         return;
     }
 
@@ -731,7 +732,7 @@ void editor::InspectorWindow::drawLatticeModifierComponent(ComponentType cpType,
 
     if (entities.size() != 1){
         ImGui::SeparatorText("Bindings");
-        ImGui::TextDisabled("Select a single GameObject to edit its bindings");
+        editor::textfit::wrappedDisabled("Select a single GameObject to edit its bindings");
         return;
     }
 

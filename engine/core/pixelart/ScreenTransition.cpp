@@ -691,6 +691,10 @@ namespace jasperengine::pixelart {
         return run.kind;
     }
 
+    const std::vector<Rgba8>& ScreenTransition::getRampColors(){
+        return run.ramp;
+    }
+
     void ScreenTransition::stop(){
         if (run.holding)
             SceneManager::releaseLoading();

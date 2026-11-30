@@ -346,7 +346,7 @@ void readSceneSettings(Reader& r, Scene& scene) {
     // default samples, the project's (format 1.9)
     if (r.atEnd()) return;
     const uint8_t uiRenderMode = r.u8();
-    if (uiRenderMode <= static_cast<uint8_t>(UIRenderMode::CAMERA))
+    if (uiRenderMode <= static_cast<uint8_t>(UIRenderMode::OVERLAY_ABOVE_LAYERS))
         scene.setHtmlUiRenderMode(static_cast<UIRenderMode>(uiRenderMode));
     scene.setHtmlUiMsaaSamples(r.u8());
     // an older record ends here: the Color source and the default gradient (format 1.10)

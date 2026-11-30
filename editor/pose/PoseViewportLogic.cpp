@@ -158,13 +158,20 @@ bool poseview::clickLeavesPosing(bool handleTookIt, bool dragged, bool pickedSom
 int poseview::pickHandle(const Vector3& origin, const Vector3& direction, const std::vector<Handle>& handles, float* distance){
     int best = -1;
     float bestT = std::numeric_limits<float>::infinity();
+    float bestCentring = std::numeric_limits<float>::infinity();
+    const Vector3 dir = direction.normalized();
     for (size_t i = 0; i < handles.size(); i++){
         const Handle& handle = handles[i];
         if (handle.kind == HandleKind::None || handle.radius <= 0.0f) continue;
         const float t = handle.box ? rayOrientedBox(origin, direction, handle.center, handle.orientation, handle.radius)
                                    : raySphere(origin, direction, handle.center, handle.radius);
-        if (t >= 0.0f && t < bestT){
+        if (t < 0.0f) continue;
+        const Vector3 toCentre = handle.center - origin;
+        const float centring = (toCentre - dir * toCentre.dotProduct(dir)).length() / handle.radius;
+        const bool tie = std::fabs(centring - bestCentring) <= PICK_CENTRE_TIE;
+        if (best < 0 || (tie ? t < bestT : centring < bestCentring)){
             bestT = t;
+            bestCentring = centring;
             best = static_cast<int>(i);
         }
     }
@@ -312,6 +319,10 @@ bool poseview::dragPoint(const Vector3& origin, const Vector3& direction, const 
     if (!rayPlane(origin, dir, start, viewDirection.normalized(), hit)) return false;
     out = hit + offset;
     return true;
+}
+
+bool poseview::horizontalDrag(HandleKind kind, bool shift){
+    return kind == HandleKind::Foot ? !shift : shift;
 }
 
 // ---- joints ----

@@ -5304,6 +5304,17 @@
 		4A534E47ED31052A23DA080A /* AtmosphereDiagnostics.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */; };
 		4A534E4796FECB78FCB95090 /* FogProfile.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47030CA5E224EF3132 /* FogProfile.h */; };
 		4A534E47B6BCB09A641FD115 /* FogResolve.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4731DF58B5F2623C02 /* FogResolve.h */; };
+		4A534E53C187D3A861EACA34 /* DecalProjector.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534D59398CD9F0628A /* DecalProjector.cpp */; };
+		4A534E53434B5176903AF7AE /* DecalProjectorLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */; };
+		4A534E535C2367FA8F94BA69 /* MeshSystemDecal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539A15E514BFFD219E /* MeshSystemDecal.cpp */; };
+		4A534E536333EE5664BCD3DD /* DecalGeometry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5329D59952D2BE4FD3 /* DecalGeometry.cpp */; };
+		4A534E53D831D589E15EDF4C /* DecalProjector.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534D59398CD9F0628A /* DecalProjector.cpp */; };
+		4A534E53DB6B078CE370B414 /* DecalProjectorLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */; };
+		4A534E53FED2F3350B046FAF /* MeshSystemDecal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539A15E514BFFD219E /* MeshSystemDecal.cpp */; };
+		4A534E539135BF8F6F88E55E /* DecalGeometry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5329D59952D2BE4FD3 /* DecalGeometry.cpp */; };
+		4A534E47C54733D540FE869C /* DecalProjectorComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */; };
+		4A534E47FC43E78D2AA91DFF /* DecalProjector.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479A560927BF0EE51D /* DecalProjector.h */; };
+		4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10123,6 +10134,13 @@
 		4A534E4759BFE727A4C58941 /* AtmosphereDiagnostics.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AtmosphereDiagnostics.h; sourceTree = "<group>"; };
 		4A534E47030CA5E224EF3132 /* FogProfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogProfile.h; sourceTree = "<group>"; };
 		4A534E4731DF58B5F2623C02 /* FogResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = FogResolve.h; sourceTree = "<group>"; };
+		4A534E534D59398CD9F0628A /* DecalProjector.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DecalProjector.cpp; sourceTree = "<group>"; };
+		4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DecalProjectorLua.cpp; sourceTree = "<group>"; };
+		4A534E539A15E514BFFD219E /* MeshSystemDecal.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MeshSystemDecal.cpp; sourceTree = "<group>"; };
+		4A534E5329D59952D2BE4FD3 /* DecalGeometry.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = DecalGeometry.cpp; sourceTree = "<group>"; };
+		4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalProjectorComponent.h; sourceTree = "<group>"; };
+		4A534E479A560927BF0EE51D /* DecalProjector.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalProjector.h; sourceTree = "<group>"; };
+		4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalGeometry.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10717,6 +10735,7 @@
 				4A534E47ED1050B5CDC423D4 /* SceneConstructors.h */,
 				4A534E477E17544764F57217 /* DataAssetClassesLua.cpp */,
 				4A534E4782E9DA5FD47037A4 /* FogClassesLua.cpp */,
+				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -12524,6 +12543,8 @@
 				4A534E4718BD5F7E76CC0509 /* CancellableEvent.h */,
 				4A534E4734AB89F7CC3E692E /* TextAlignment.cpp */,
 				4A534E472F89CE36FE5B752A /* TextAlignment.h */,
+				4A534E5329D59952D2BE4FD3 /* DecalGeometry.cpp */,
+				4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */,
 			);
 			path = util;
 			sourceTree = "<group>";
@@ -12772,6 +12793,7 @@
 				4A534E47213A81837C82EE4C /* DialogueRunnerComponent.h */,
 				4A534E4796E2C3866F22D77C /* SimulationCullingComponent.h */,
 				4A534E4728AA92CD285C8E28 /* FogZoneComponent.h */,
+				4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -12925,6 +12947,8 @@
 				4A534E47961351BF5630DC7C /* DialogueRunner.h */,
 				4A534E475EE51C3B38637EFB /* SimulationCulling.h */,
 				4A534E53CB8B28243C275A9E /* DialogueRunner.cpp */,
+				4A534E534D59398CD9F0628A /* DecalProjector.cpp */,
+				4A534E479A560927BF0EE51D /* DecalProjector.h */,
 			);
 			path = object;
 			sourceTree = "<group>";
@@ -13157,6 +13181,7 @@
 				4A534E47E0D5D6B1D8260B79 /* RenderSystemLightProfiles.cpp */,
 				4A534E4730038C346CB914ED /* UIDocumentSystemStyle.cpp */,
 				4A534E47BDD7A4206548595D /* UIDocumentSystemWorld.cpp */,
+				4A534E539A15E514BFFD219E /* MeshSystemDecal.cpp */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -17865,6 +17890,9 @@
 				4A534E47ED31052A23DA080A /* AtmosphereDiagnostics.h in Headers */,
 				4A534E4796FECB78FCB95090 /* FogProfile.h in Headers */,
 				4A534E47B6BCB09A641FD115 /* FogResolve.h in Headers */,
+				4A534E47C54733D540FE869C /* DecalProjectorComponent.h in Headers */,
+				4A534E47FC43E78D2AA91DFF /* DecalProjector.h in Headers */,
+				4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -20679,6 +20707,10 @@
 				4A534E475CE1EF5E649C6D61 /* FogProfile.cpp in Sources */,
 				4A534E47176988312B02A9AE /* FogResolve.cpp in Sources */,
 				4A534E476493011846FA09E3 /* FogClassesLua.cpp in Sources */,
+				4A534E53D831D589E15EDF4C /* DecalProjector.cpp in Sources */,
+				4A534E53DB6B078CE370B414 /* DecalProjectorLua.cpp in Sources */,
+				4A534E53FED2F3350B046FAF /* MeshSystemDecal.cpp in Sources */,
+				4A534E539135BF8F6F88E55E /* DecalGeometry.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21784,6 +21816,10 @@
 				4A534E47A7BC5A4BFC986E2A /* FogProfile.cpp in Sources */,
 				4A534E4792186CD4B2CF5BB8 /* FogResolve.cpp in Sources */,
 				4A534E474D385538BA3AECAC /* FogClassesLua.cpp in Sources */,
+				4A534E53C187D3A861EACA34 /* DecalProjector.cpp in Sources */,
+				4A534E53434B5176903AF7AE /* DecalProjectorLua.cpp in Sources */,
+				4A534E535C2367FA8F94BA69 /* MeshSystemDecal.cpp in Sources */,
+				4A534E536333EE5664BCD3DD /* DecalGeometry.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

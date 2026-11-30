@@ -170,8 +170,8 @@ bool MeshSystem::loadGLTFLobeMap(ModelComponent& model, const GltfLobeMap& lobeM
     if (samplerTexture < (int)gltf.textures.size()){
         const int sampler = gltf.textures[samplerTexture].sampler;
         if (sampler >= 0 && sampler < (int)gltf.samplers.size()){
-            map.setMinFilter(convertFilter(gltf.samplers[sampler].minFilter));
-            map.setMagFilter(convertFilter(gltf.samplers[sampler].magFilter));
+            map.setMinFilter(convertFilter(gltf.samplers[sampler].minFilter, map.getMinFilter()));
+            map.setMagFilter(convertFilter(gltf.samplers[sampler].magFilter, map.getMagFilter()));
             map.setWrapU(convertWrap(gltf.samplers[sampler].wrapS));
             map.setWrapV(convertWrap(gltf.samplers[sampler].wrapT));
         }

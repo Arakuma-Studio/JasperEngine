@@ -10880,6 +10880,7 @@
     "frameName",
     "framesRect",
     "height",
+    "mirrorY",
     "pivotPreset",
     "pixelRotation",
     "pixelsPerUnit",
@@ -10931,6 +10932,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -11018,6 +11024,11 @@
      9,
      1024,
      false
+    ],
+    "mirrorY": [
+     0,
+     1024,
+     true
     ],
     "numFramesRect": [
      9,
@@ -13371,6 +13382,11 @@
       1,
       "game",
       "Game Time"
+     ],
+     [
+      2,
+      "pausable",
+      "Unscaled Time (Pausable)"
      ]
     ]
    },
@@ -17660,6 +17676,23 @@
   {
    "display_name": "Spline Extrude",
    "enum_options": {
+    "chainSide": [
+     [
+      0,
+      "both",
+      "Both"
+     ],
+     [
+      1,
+      "left",
+      "Left"
+     ],
+     [
+      2,
+      "right",
+      "Right"
+     ]
+    ],
     "collision": [
      [
       0,
@@ -17782,6 +17815,7 @@
    "icon": "ef8098",
    "key": "splineextrude",
    "known_keys": [
+    "chainSide",
     "collision",
     "conform",
     "corners",
@@ -17819,6 +17853,11 @@
    ],
    "name": "SplineExtrudeComponent",
    "properties_of_default": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -17991,6 +18030,11 @@
     ]
    },
    "properties_without_component": {
+    "chainSide": [
+     13,
+     0,
+     true
+    ],
     "collision": [
      13,
      0,
@@ -26416,6 +26460,79 @@
    "type": 111,
    "type_of_key": 111,
    "type_of_name": 111
+  },
+  {
+   "display_name": "Decal Projector",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef96bf",
+   "key": "decalprojector",
+   "known_keys": [
+    "depthBias",
+    "enabled",
+    "maxAngle",
+    "size",
+    "surfaceOffset"
+   ],
+   "name": "DecalProjectorComponent",
+   "properties_of_default": {
+    "depthBias": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxAngle": [
+     2,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "surfaceOffset": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "depthBias": [
+     2,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "maxAngle": [
+     2,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "surfaceOffset": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 112,
+   "type_of_key": 112,
+   "type_of_name": 112
   }
  ],
  "ease_options": [
@@ -27863,6 +27980,33 @@
    ],
    "useSRGB": [
     0,
+    0,
+    true
+   ]
+  },
+  "DecalProjectorComponent": {
+   "depthBias": [
+    2,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "maxAngle": [
+    2,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "surfaceOffset": [
+    2,
     0,
     true
    ]
@@ -33209,6 +33353,11 @@
    ]
   },
   "SplineExtrudeComponent": {
+   "chainSide": [
+    13,
+    0,
+    true
+   ],
    "collision": [
     13,
     0,
@@ -33676,6 +33825,11 @@
     9,
     1024,
     false
+   ],
+   "mirrorY": [
+    0,
+    1024,
+    true
    ],
    "numFramesRect": [
     9,

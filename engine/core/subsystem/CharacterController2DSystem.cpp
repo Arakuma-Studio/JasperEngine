@@ -593,6 +593,14 @@ bool CharacterController2DSystem::simpleMove(Entity entity, const Vector2& speed
     return controller->isGrounded;
 }
 
+void CharacterController2DSystem::preStep(){
+    for (auto& [entity, runtime] : runtimes){
+        runtime.hasGroundBefore = b2Body_IsValid(runtime.ground) && b2Body_GetType(runtime.ground) != b2_staticBody;
+        if (runtime.hasGroundBefore)
+            runtime.groundBefore = b2Body_GetTransform(runtime.ground);
+    }
+}
+
 void CharacterController2DSystem::postStep(float dt){
     auto controllers = scene->getComponentArray<CharacterController2DComponent>();
     if (controllers->size() == 0)
@@ -611,12 +619,16 @@ void CharacterController2DSystem::postStep(float dt){
         if (!makeCapsule(entity, controller, capsule))
             continue;
 
-        // the platform it stood on moved in the step: its velocity where it stood carries it
+        // the platform it stood on moved in the step: the point it stood on carries it as far as
+        // that point really went, turn included (a velocity times the step drifts when the
+        // platform's velocity is not what moved it: a turn, a stop, a move snapped to its target)
         b2Vec2 carry = {0.0f, 0.0f};
-        if (controller.movingPlatforms && controller.isGrounded && b2Body_IsValid(runtime.ground) &&
+        if (controller.movingPlatforms && controller.isGrounded && runtime.hasGroundBefore && b2Body_IsValid(runtime.ground) &&
                 b2Body_GetType(runtime.ground) != b2_staticBody){
-            carry = mul(dt, pointVelocity(runtime.ground, runtime.groundPoint));
+            const b2Vec2 local = b2InvTransformPoint(runtime.groundBefore, runtime.groundPoint);
+            carry = sub(b2TransformPoint(b2Body_GetTransform(runtime.ground), local), runtime.groundPoint);
         }
+        runtime.hasGroundBefore = false;
         if (carry.x != 0.0f || carry.y != 0.0f){
             // only carries: the move's own velocity and flags are not in it
             moveBy(entity, controller, runtime, carry, dt, false);

@@ -324,4 +324,36 @@ TEST_F(SubmeshOverrideTest, PbrSurvivesReload){
     EXPECT_FLOAT_EQ(file.emissiveStrength, 1.0f);
 }
 
+TEST_F(SubmeshOverrideTest, ScriptMaterialSurvivesReload){
+    // Mesh::setMaterial (Lua's setMaterial) flags the fields it changed, so a load of the same
+    // file (the editor reloads a model when its cook lands, mid-Play too: #357, #349's black
+    // body) keeps the script's material; the fields it left alone still follow the file
+    Model model(&scene);
+    ASSERT_TRUE(model.loadModel("gltf/clearcoat.gltf"));
+    Material material = model.getMaterial(0);
+    const float fileMetallic = material.metallicFactor;
+    material.shader = "library:Unlit";
+    material.roughnessFactor = 0.25f;
+    material.depthWrite = MaterialDepthWrite::DISABLED;
+    model.setMaterial(0, material);
+    model.setColor(Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+    const Vector4 scriptColor = model.getMaterial(0).baseColorFactor;
+
+    const uint64_t fields = scene.getComponent<MeshComponent>(model.getEntity()).submeshes[0].overrideFields;
+    EXPECT_EQ(fields, (uint64_t)(SubmeshOverride_Shader | SubmeshOverride_RoughnessFactor | SubmeshOverride_DepthWrite |
+                                 SubmeshOverride_BaseColorFactor));
+
+    ASSERT_TRUE(model.loadModel("gltf/clearcoat.gltf"));
+    const Material reloaded = model.getMaterial(0);
+    EXPECT_EQ(reloaded.shader.path, "library:Unlit");
+    EXPECT_FLOAT_EQ(reloaded.roughnessFactor, 0.25f);
+    EXPECT_EQ(reloaded.depthWrite, MaterialDepthWrite::DISABLED);
+    EXPECT_EQ(reloaded.baseColorFactor, scriptColor);
+    EXPECT_FLOAT_EQ(reloaded.metallicFactor, fileMetallic);
+
+    // setting the same material again flags nothing more
+    model.setMaterial(0, reloaded);
+    EXPECT_EQ(scene.getComponent<MeshComponent>(model.getEntity()).submeshes[0].overrideFields, fields);
+}
+
 }  // namespace GltfMaterialExtensionsTest_cpp

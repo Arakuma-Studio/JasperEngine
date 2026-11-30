@@ -56,6 +56,12 @@ std::string jasperengine::ecs::readableTypeName(const char* typeName){
     return name;
 }
 
+void jasperengine::ecs::missingComponent(const char* typeName, Entity entity){
+    const std::string message = "Retrieving non-existent component " + readableTypeName(typeName) + ": entity " + std::to_string(entity);
+    Log::error("%s", message.c_str());
+    throw std::out_of_range(message);
+}
+
 void ComponentManager::notRegistered(){
     Log::error("Component not registered before use");
     throw std::out_of_range("Component not registered before use");

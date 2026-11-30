@@ -735,6 +735,7 @@ namespace {
         const unsigned char* pixels = nullptr;
         int width = 0, height = 0, channels = 0, bytesPerChannel = 1;
         TextureData reloaded;
+        reloaded.setDataOwned(true);   // freed at the end of the bake's read (a TextureData owns no pixels by default)
         if (!terrain.heightMap.empty() && !terrain.heightMap.isFramebuffer()) {
             if (terrain.heightMap.hasData() && terrain.heightMap.getData().getData()) {
                 TextureData& data = terrain.heightMap.getData();

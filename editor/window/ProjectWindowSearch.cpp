@@ -10,8 +10,10 @@
 // 2026 Gamecrafters Guild Limited and contributors (NOTICE.md).
 
 #include "ProjectWindow.h"
+#include "util/TextFit.h"
 
 #include "AppSettings.h"
+#include "widget/CanvasNavigation.h"
 #include "Backend.h"
 #include "App.h"
 #include "Configs.h"
@@ -373,10 +375,15 @@ void editor::ProjectWindow::handleTypeAhead() {
 }
 
 void editor::ProjectWindow::handleWheelResize() {
-    // Ctrl/Cmd+wheel over the listing: the icon size in 16 px steps, saved once the wheel rests
+    // Ctrl/Cmd+wheel or a pinch over the listing: the icon size in 16 px steps, saved once the wheel rests
+    // (a trackpad's two-finger drag scrolls the listing as before)
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl && io.MouseWheel != 0.0f && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-        const int step = io.MouseWheel > 0.0f ? 16 : -16;
+    CanvasNavOptions navOptions;
+    navOptions.stepped = true;
+    const CanvasNav nav = canvasNavigation(ImGui::GetID("##ProjectIconSizeNavigation"), ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows), navOptions);
+    const float notches = (io.KeyCtrl ? nav.wheelY : 0.0f) + nav.zoom;
+    if (notches != 0.0f) {
+        const int step = notches > 0.0f ? 16 : -16;
         iconSize = std::clamp(((iconSize + step) / 16) * 16, MIN_GRID_ICON_SIZE, THUMBNAIL_SIZE);
         iconSizeChangedAt = ImGui::GetTime();
     }
@@ -591,7 +598,7 @@ void editor::ProjectWindow::renderSearchPopups() {
         EditorModal::inputTextWithHint("Folder", "folder", "the whole project", searchFolderBuffer, sizeof(searchFolderBuffer));
         ImGui::Separator();
         if (editSearchRaw) {
-            ImGui::TextDisabled("This search uses terms the rows cannot show: edit its text.");
+            textfit::wrappedDisabled("This search uses terms the rows cannot show: edit its text.");
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.0f);
             EditorModal::inputText("Query", "query", searchQueryBuffer, sizeof(searchQueryBuffer));
         } else {

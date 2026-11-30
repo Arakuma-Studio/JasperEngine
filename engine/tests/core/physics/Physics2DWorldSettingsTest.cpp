@@ -22,7 +22,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -217,6 +219,10 @@ TEST_F(Physics2DWorldSettingsTest, DefaultsAreBitIdentical){
     changed.contactHertz = 10.0f;
     changed.contactDampingRatio = 1.0f;
     changed.contactPushSpeed = 1.0f;
+    if (const PhysicsWorldSettingField* offset = findPhysicsWorldSettingField("physics_2d_contact_offset")){
+        ScenePhysics3DSettings unused;
+        setPhysicsWorldSetting(*offset, changed, unused, 0.02);
+    }
     changed.jointHertz = 20.0f;
     changed.jointDampingRatio = 1.0f;
     changed.bounceThreshold = 3.0f;
@@ -375,6 +381,139 @@ TEST_F(Physics2DWorldSettingsTest, WorldTuning){
     EXPECT_FLOAT_EQ(scene->getPhysics2DContactHertz(), 30.0f);
     scene->setPhysics3DCollisionSteps(9);
     EXPECT_EQ(scene->getPhysics3DCollisionSteps(), 4);
+}
+
+// #441, #445: Contact Offset keeps that gap between touching colliders (Unity's Default Contact
+// Offset; a Box2D patch), for a box, a ball and a capsule resting on a floor and for a capsule landing
+// on it at 10 m/s; at 0 they rest on the floor or a little in it, as Box2D does. Rays still see the
+// floor where it is. Through the settings table (what the scene file, Lua, MCP and the Inspector
+// use). Red: no such setting, every body rests at 0 or below
+TEST_F(Physics2DWorldSettingsTest, ContactOffsetKeepsAGap){
+    const PhysicsWorldSettingField* field = findPhysicsWorldSettingField("physics_2d_contact_offset");
+    EXPECT_NE(field, nullptr) << "the scene setting physics_2d_contact_offset";
+    auto setOffset = [&](double value){
+        if (!field) return;
+        ScenePhysics2DSettings settings = scene->getPhysics2DWorldSettings();
+        ScenePhysics3DSettings unused;
+        setPhysicsWorldSetting(*field, settings, unused, value);
+        scene->setPhysics2DWorldSettings(settings);
+    };
+    auto offsetSetting = [&](){
+        return field ? getPhysicsWorldSetting(*field, scene->getPhysics2DWorldSettings(), scene->getPhysics3DWorldSettings()) : 0.0;
+    };
+
+    // the bottoms (metres) of the resting box, ball and capsule, of the capsule dropped at 10 m/s and
+    // the lowest it reached, over a floor whose top is at y = 0
+    struct Rest { float box, ball, capsule, landed, landedLowest; };
+    auto rest = [&](float offset){
+        makeScene();
+        if (offset > 0.0f){
+            setOffset(offset);
+        }
+        box(Vector2(0.0f, -0.5f * M), Vector2(40.0f * M, 1.0f * M), BodyType::STATIC);
+        const Entity cube = box(Vector2(-4.0f * M, 0.6f * M), Vector2(M, M), BodyType::DYNAMIC);
+        const Entity round = ball(Vector2(-2.0f * M, 0.35f * M), 0.25f * M, BodyType::DYNAMIC);
+        Collider2D pill;
+        pill.type = Collider2DType::CAPSULE;
+        pill.pointA = Vector2(0.0f, -0.25f * M);
+        pill.pointB = Vector2(0.0f, 0.25f * M);
+        pill.radius = 0.3f * M;
+        const Entity standing = body(Vector2(0.0f, 0.6f * M), BodyType::DYNAMIC, pill);
+        component(standing).fixedRotation = true;
+        const Entity falling = body(Vector2(4.0f * M, (1.05f + 0.55f) * M), BodyType::DYNAMIC, pill);
+        component(falling).fixedRotation = true;
+        component(falling).gravityScale = 0.0f;
+        steps(1);
+        rb(falling).setLinearVelocity(Vector2(0.0f, -10.0f * M));
+        Rest out{};
+        out.landedLowest = 1e9f;
+        for (int i = 0; i < 180; i++){
+            steps(1);
+            out.landedLowest = std::min(out.landedLowest, b2Body_GetPosition(component(falling).body).y - 0.55f);
+            if (i == 30){
+                rb(falling).setGravityScale(1.0f);
+            }
+        }
+        out.box = b2Body_GetPosition(component(cube).body).y - 0.5f;
+        out.ball = b2Body_GetPosition(component(round).body).y - 0.25f;
+        out.capsule = b2Body_GetPosition(component(standing).body).y - 0.55f;
+        out.landed = b2Body_GetPosition(component(falling).body).y - 0.55f;
+        return out;
+    };
+
+    const Rest box2d = rest(0.0f);
+    std::printf("[ContactOffset] 0: box %.4f ball %.4f capsule %.4f landed %.4f (lowest %.4f)\n",
+                box2d.box, box2d.ball, box2d.capsule, box2d.landed, box2d.landedLowest);
+    for (float bottom : {box2d.box, box2d.ball, box2d.capsule, box2d.landed}){
+        EXPECT_LE(bottom, 0.001f) << "Box2D's own contacts rest on the floor or in it";
+        EXPECT_GT(bottom, -0.01f);
+    }
+
+    const Rest unity = rest(0.01f);
+    std::printf("[ContactOffset] 0.01: box %.4f ball %.4f capsule %.4f landed %.4f (lowest %.4f)\n",
+                unity.box, unity.ball, unity.capsule, unity.landed, unity.landedLowest);
+    for (float bottom : {unity.box, unity.ball, unity.capsule, unity.landed}){
+        EXPECT_NEAR(bottom, 0.01f, 0.002f) << "a 0.01 m gap";
+    }
+    EXPECT_GT(unity.landedLowest, -0.02f) << "the landing does not sink into the floor";
+
+    // rays see the floor where it is
+    const b2RayResult hit = b2World_CastRayClosest(physics->getWorld2D(), {6.0f, 1.0f}, {0.0f, -2.0f}, b2DefaultQueryFilter());
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NEAR(hit.point.y, 0.0f, 1e-4f);
+
+    // clamped to what Box2D reaches
+    setOffset(0.5);
+    EXPECT_NEAR(offsetSetting(), 0.04, 1e-6);
+}
+
+// #453: Unity's worldCenterOfMass and GetPointVelocity on a plank spinning about a centre of mass
+// away from its origin; angularVelocity is radians per second while angle is in the default unit
+TEST_F(Physics2DWorldSettingsTest, WorldCenterOfMassAndPointVelocity){
+    physics->setGravity2D(0.0f, 0.0f);
+    Collider2D collider;
+    collider.type = Collider2DType::POLYGON;
+    collider.pointA = Vector2(0.0f, 0.0f);
+    collider.pointB = Vector2(2.0f * M, 1.0f * M);
+    const Entity plank = body(Vector2(3.0f * M, 1.0f * M), BodyType::DYNAMIC, collider);
+    steps(1);
+    Rigidbody2D plankBody = rb(plank);
+    plankBody.setLinearDamping(0.0f);
+    plankBody.setAngularDamping(0.0f);
+
+    const Vector2 center = plankBody.getWorldCenterOfMass();
+    EXPECT_NEAR(center.x, 4.0f * M, 0.01f);
+    EXPECT_NEAR(center.y, 1.5f * M, 0.01f);
+
+    plankBody.setAngularVelocity(2.0f);
+    const float angleBefore = plankBody.getAngle();
+    steps(1);
+    EXPECT_NEAR(Angle::defaultToRad(plankBody.getAngle() - angleBefore), 2.0f * step, 1e-4f) << "radians per second";
+
+    // it turns about its centre of mass, which stays where it was
+    const Vector2 spunCenter = plankBody.getWorldCenterOfMass();
+    EXPECT_NEAR(spunCenter.x, center.x, 0.01f);
+    EXPECT_NEAR(spunCenter.y, center.y, 0.01f);
+    const Vector2 atCenter = plankBody.getPointVelocity(spunCenter);
+    EXPECT_NEAR(atCenter.x, 0.0f, 0.01f);
+    EXPECT_NEAR(atCenter.y, 0.0f, 0.01f);
+
+    // the body's origin moves with the spin, from Box2D's own values in metres: v + w x (p - c)
+    const Vector2 origin = plankBody.getPosition();
+    const Vector2 atOrigin = plankBody.getPointVelocity(origin);
+    const b2BodyId id = component(plank).body;
+    const b2Vec2 c = b2Body_GetWorldCenterOfMass(id);
+    const b2Vec2 v = b2Body_GetLinearVelocity(id);
+    const float w = b2Body_GetAngularVelocity(id);
+    const b2Vec2 arm = {origin.x / M - c.x, origin.y / M - c.y};
+    EXPECT_NEAR(atOrigin.x, (v.x - w * arm.y) * M, 0.05f);
+    EXPECT_NEAR(atOrigin.y, (v.y + w * arm.x) * M, 0.05f);
+    EXPECT_GT(std::hypot(atOrigin.x, atOrigin.y), 2.0f * M);   // 2 rad/s at 1.1 m from the centre
+    // and it is where the origin goes: its move over the next step (a short arc, 3 % slack)
+    steps(1);
+    const Vector2 moved = (plankBody.getPosition() - origin) / step;
+    EXPECT_NEAR(moved.x, atOrigin.x, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
+    EXPECT_NEAR(moved.y, atOrigin.y, 0.03f * std::hypot(atOrigin.x, atOrigin.y));
 }
 
 }  // namespace Physics2DWorldSettingsTest_cpp

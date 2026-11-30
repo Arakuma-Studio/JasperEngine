@@ -12,6 +12,7 @@
 // rows are propertyRow's Curve / Gradient types (S27's Curve and Gradient fields).
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
 
 #include "Catalog.h"
 #include "Theme.h"
@@ -21,6 +22,7 @@
 #include "component/LineRendererComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "pixelart/PixelArtAssign.h"
 #include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
 #include "util/FileDialogs.h"
@@ -78,7 +80,7 @@ void editor::InspectorWindow::drawLineRibbonRows(ComponentType cpType, SceneProj
     if (hairline){
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("Hairline (1 px): set a width for a thick line");
+        editor::textfit::wrappedDisabled("Hairline (1 px): set a width for a thick line");
     }
 
     RowSettings curveSettings;
@@ -150,6 +152,7 @@ void editor::InspectorWindow::drawLineTextureRow(ComponentType cpType, SceneProj
     auto setTexture = [&](const std::string& path){
         ShaderTextures changed = textures;
         if (ShaderLibraryValues::setTexture(changed, LINE_BASE_TEXTURE_UNIFORM, path)){
+            editor::pixelart::applyAssignmentFilters(*project, changed, LINE_BASE_TEXTURE_UNIFORM);
             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                 new PropertyCmd<ShaderTextures>(project, sceneId, entity, cpType, "shaderTextures", changed));
         }
@@ -240,7 +243,7 @@ void editor::InspectorWindow::drawLineRendererComponent(ComponentType cpType, Sc
 
     if (mixedMode){
         ImGui::SeparatorText("Points");
-        ImGui::TextDisabled("The selection mixes Polyline and Segments lines");
+        editor::textfit::wrappedDisabled("The selection mixes Polyline and Segments lines");
         return;
     }
     if (polyline){

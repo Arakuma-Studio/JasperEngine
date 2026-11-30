@@ -93,11 +93,14 @@ namespace jasperengine{
 
     // Where the scene's screen HTML UI documents composite (Unity's Canvas Render Mode): OVERLAY
     // after post-processing, at the output resolution (Screen Space - Overlay); CAMERA in the
-    // camera pass, before post, at the render scale (Screen Space - Camera). Stored as ints:
-    // append only.
+    // camera pass, before post, at the render scale (Screen Space - Camera); OVERLAY_ABOVE_LAYERS
+    // as OVERLAY, after every scene of the frame has drawn, so over the scene layers added after
+    // it (a UI scene's on-screen controls under a pause menu), which its documents also take
+    // input before. Stored as ints: append only.
     enum class UIRenderMode {
         OVERLAY,
-        CAMERA
+        CAMERA,
+        OVERLAY_ABOVE_LAYERS
     };
 
     // Resolution of the scene-colour copy sampled by shaders requiring scenecolor.
@@ -178,7 +181,9 @@ namespace jasperengine{
         LOGC3,                  // scene: ARRI LogC3 (EI 800), ARRI Wide Gamut 3
         ACESCCT,                // scene: ACEScct, AP1
         CINEON,                 // scene: Cineon film log, Rec. 709 primaries
-        DAVINCI_INTERMEDIATE    // scene: DaVinci Intermediate, DaVinci Wide Gamut
+        DAVINCI_INTERMEDIATE,   // scene: DaVinci Intermediate, DaVinci Wide Gamut
+        GAMMA22                 // display: pow 1/2.2, the engine's own encoding (a strip baked for
+                                // the reading before strips followed sRGB)
     };
 
     // How the vignette falls off (PostProcessingSettings::vignetteFalloff, S94 F19): SMOOTHNESS
@@ -220,8 +225,8 @@ namespace jasperengine{
         Vector3 gain = Vector3(1.0f, 1.0f, 1.0f);
         AssetRef lutTexture;
         float lutContribution = 1.0f;
-        // what a .cube LUT's input is (AUTO: from its title and input range); a PNG strip is
-        // always display colour
+        // what the LUT's input is (AUTO: a .cube's from its title and input range, a PNG strip's
+        // sRGB display colour; any other value holds for both)
         LutInputEncoding lutInputEncoding = LutInputEncoding::AUTO;
         // size of the engine's colour LUT (16 or 32 per side): 16 is lighter on low-end GPUs and
         // bands under strong grades
@@ -348,6 +353,18 @@ namespace jasperengine{
         bool blurEnabled = false;
         float blurRadius = 1.0f;
         float blurIntensity = 1.0f;
+
+        // T2 (docs/specs/depth-of-field.md): depth of field, a blur of what lies away from the
+        // focus distance (metres from the camera). Sharp within focusRange around it, fully blurred
+        // focusFalloff beyond that; radius as blurRadius (0..4: each step doubles the reach). The
+        // chain weights each pixel by its own blur, so a sharp object leaves no halo on a blurred
+        // background; the near blur stays inside a near object's outline. Reads the scene depth
+        bool depthOfFieldEnabled = false;
+        float depthOfFieldFocusDistance = 10.0f;    // 0.1..1000 metres
+        float depthOfFieldFocusRange = 2.0f;        // 0..1000 metres, fully sharp around the focus
+        float depthOfFieldFalloff = 10.0f;          // 0.01..1000 metres from sharp to fully blurred
+        float depthOfFieldRadius = 2.0f;            // 0..4 the full blur's size
+        bool depthOfFieldNearBlur = true;           // what is nearer than the sharp range blurs too
 
         // T2 (S13): halation, the red-orange glow film shows around bright highlights.
         // threshold on the display brightness (0..1; bloom's when bloom is on, whose chain it
@@ -517,6 +534,8 @@ namespace jasperengine{
 
         LightState lightState = LightState::AUTO;
         Vector3 globalIllumColor = Vector3(1.0, 1.0, 1.0);    // stored linear
+        // as set (sRGB): what is read back and saved, so a load and save keep its digits
+        Vector3 globalIllumColorSRGB = Vector3(1.0, 1.0, 1.0);
         float globalIllumIntensity = 0.1f;
         // a scene file without the key keeps COLOR (as it was drawn); the gradient's colours are
         // used as they are, as Unity's (its Intensity Multiplier is the Skybox source's), stored

@@ -571,7 +571,36 @@ bool b2UpdateContact( b2World* world, b2ContactSim* contactSim, b2Shape* shapeA,
 
 		// Compute new manifold
 		b2ManifoldFcn* fcn = s_registers[shapeA->type][shapeB->type].fcn;
-		contactSim->manifold = fcn( shapeA, transformA, shapeB, transformB, &contactSim->cache );
+		// JASPER PATCH: contact offset
+		// the pair collides as if one of its shapes were contactOffset larger (a rounded polygon,
+		// a fatter circle or capsule): the solver keeps that gap and the speculative reach grows
+		// with it. Every pair has a shape with a radius (segments only meet those).
+		if ( world->contactOffset > 0.0f )
+		{
+			bool inflateA = shapeA->type != b2_segmentShape && shapeA->type != b2_chainSegmentShape;
+			b2Shape inflated = inflateA ? *shapeA : *shapeB;
+			switch ( inflated.type )
+			{
+				case b2_circleShape:
+					inflated.circle.radius += world->contactOffset;
+					break;
+				case b2_capsuleShape:
+					inflated.capsule.radius += world->contactOffset;
+					break;
+				case b2_polygonShape:
+					inflated.polygon.radius += world->contactOffset;
+					break;
+				default:
+					B2_ASSERT( false );
+					break;
+			}
+			contactSim->manifold = inflateA ? fcn( &inflated, transformA, shapeB, transformB, &contactSim->cache )
+											: fcn( shapeA, transformA, &inflated, transformB, &contactSim->cache );
+		}
+		else
+		{
+			contactSim->manifold = fcn( shapeA, transformA, shapeB, transformB, &contactSim->cache );
+		}
 
 		int pointCount = contactSim->manifold.pointCount;
 		touching = pointCount > 0;

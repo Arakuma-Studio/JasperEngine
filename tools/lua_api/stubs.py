@@ -675,11 +675,11 @@ class Emitter:
             L.append(f'---@param {param} {ptype}')
             L.append(f'function ScriptCallbacks:{name}({param}) end')
             L.append('')
-        # the getScript family on a script instance, as on every GameObject handle (lua-api.json's
+        # the getScript family and hasComponent / getComponent on a script instance, as on every GameObject handle (lua-api.json's
         # EntityHandle methods: the emitters read only the JSON)
         handle = self.classes.get('EntityHandle')
         for m in (handle['methods'] if handle else []):
-            if not m['name'].startswith('getScript') or not m['overloads']:
+            if not (m['name'].startswith('getScript') or m['name'] in ('hasComponent', 'getComponent')) or not m['overloads']:
                 continue
             L += doc_lines(list(m['doc']))
             sig = m['overloads'][0]

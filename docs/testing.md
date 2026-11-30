@@ -99,6 +99,10 @@ loaded a model in the background while that file exists, so what else loads the 
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
 there (`CrashLeftovers.*` in `editor/tests/hub/HubTest.cpp`, `tools/mcp/tests/test_crash_leftovers.py`).
+`JASPER_UI_LAYOUT_AUDIT=<file>` has the editor write, each time they change, the layout findings of its last frame
+(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box and labels wider than their
+widget, read from the frame's glyphs and ImGui's label hooks; a UI sweep opens each surface at several UI scales and
+window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAuditTest.cpp`).
 
 ### HTML UI, MCP, smoke, web
 
