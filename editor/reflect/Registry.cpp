@@ -130,6 +130,7 @@ namespace {
         &kSpriteSkinDesc,
         &kVertexColorsDesc,
         &kFogZoneDesc,
+        &kDecalProjectorDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -158,6 +159,7 @@ namespace {
         &kForceFieldDesc,
         &kLocalVolumetricFogDesc,
         &kFogZoneDesc,
+        &kDecalProjectorDesc,
         &kVolumetricCloudsDesc,
         &kMirrorDesc,
         &kReflectionProbeDesc,
@@ -267,6 +269,7 @@ namespace {
         &kFogDesc,
         &kLocalVolumetricFogDesc,
         &kFogZoneDesc,
+        &kDecalProjectorDesc,
         &kVolumetricCloudsDesc,
         &kForceFieldDesc,
         &kMirrorDesc,

@@ -70,6 +70,7 @@
 #include "component/FogComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/LightComponent.h"
@@ -2015,6 +2016,7 @@ editor::ProjectUtils::EntityClassInfo editor::ProjectUtils::getEntityClassInfo(S
     if (signature.test(scene->getComponentId<LineRendererComponent>()))       return objectClass("LineRenderer");
     if (signature.test(scene->getComponentId<PolygonComponent>()))     return objectClass("Polygon");
     if (signature.test(scene->getComponentId<MeshPolygonComponent>())) return meshClass("MeshPolygon");
+    if (signature.test(scene->getComponentId<DecalProjectorComponent>())) return objectClass("DecalProjector");
     if (signature.test(scene->getComponentId<MirrorComponent>()))      return meshClass("Mirror");
     if (signature.test(scene->getComponentId<MeshComponent>()))        return meshClass("Mesh");
     if (signature.test(scene->getComponentId<SkyboxComponent>()))         return handleClass("Skybox");

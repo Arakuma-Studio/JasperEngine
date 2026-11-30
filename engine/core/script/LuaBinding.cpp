@@ -1261,6 +1261,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerPixelArtClasses(L);
     registerSortingClasses(L);
     registerOutlineClasses(L);
+    registerDecalProjectorClasses(L);
     registerSpriteSkinClasses(L);
     // after the GameObject classes: Mesh reopened for its Property Overrides
     registerMaterialPropertyBlockClasses(L);

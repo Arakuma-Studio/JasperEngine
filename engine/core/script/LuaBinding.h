@@ -122,6 +122,8 @@ namespace jasperengine {
         static void registerSortingClasses(lua_State *L);
         // S94 F22: OutlineMode, OutlineWidthUnits, Outline (OutlineLua.cpp)
         static void registerOutlineClasses(lua_State *L);
+        // DecalProjector (DecalProjectorLua.cpp, docs/specs/decal-projector.md)
+        static void registerDecalProjectorClasses(lua_State *L);
         // S94 F49: SpriteSkin (SpriteSkinLua.cpp)
         static void registerSpriteSkinClasses(lua_State *L);
         // S94: MaterialPropertyBlock and the Mesh calls taking it, Mesh:setShaderTexture (MaterialPropertyBlockLua.cpp)

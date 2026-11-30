@@ -3029,6 +3029,15 @@ const FieldEntry kBody_FogZoneComponent_fields[] = {
 };
 const StructTable kBody_FogZoneComponent{"fogzone", kBody_FogZoneComponent_fields, std::size(kBody_FogZoneComponent_fields)};
 
+const FieldEntry kBody_DecalProjectorComponent_fields[] = {
+    JE_RF(DecalProjectorComponent, enabled, 0xf6dbbb39u, Bool),
+    JE_RF(DecalProjectorComponent, size, 0x9b93b3f9u, Vector3),
+    JE_RF(DecalProjectorComponent, maxAngle, 0xd9ecbfbdu, Float),
+    JE_RF(DecalProjectorComponent, surfaceOffset, 0x61024390u, Float),
+    JE_RF(DecalProjectorComponent, depthBias, 0xc9a4ccbcu, Float),
+};
+const StructTable kBody_DecalProjectorComponent{"decalprojector", kBody_DecalProjectorComponent_fields, std::size(kBody_DecalProjectorComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3160,6 +3169,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SpriteSkinComponent, "spriteskin", 0x5e8efcadu),
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
+    JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
     JE_RF_COMPONENTS_END
 };
 

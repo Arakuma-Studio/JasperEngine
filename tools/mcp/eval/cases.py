@@ -2389,6 +2389,69 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_depth_of_field_background",
+        "kind": "bad",
+        "what_happened": "Issue #74: without a built-in depth of field, agents asked to blur the background behind a subject "
+                         "forked a gather post shader reading u_depthTexture, or turned on blur_enabled, which blurs the whole "
+                         "screen. docs/specs/depth-of-field.md adds post_processing.depth_of_field_*.",
+        "text_at_issue": "jasper://docs/post-processing, Fields: 'Depth of field, for a blurred background or foreground "
+                         "around a subject (not blur_*, which blurs the whole screen, and not a custom post shader) ...'; "
+                         "the depth_of_field_* rows' help in get_scene_settings detail",
+        "source": "docs/specs/depth-of-field.md, Editor, agents, Lua",
+        "prompt": "The Crate is my hero prop, about 4 metres from the camera. Keep it sharp and blur the background behind it, "
+                  "like a photo with a shallow focus.",
+        "mocks": [
+            {"tool": "get_scene_settings", "after": "set_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings:\npost_processing = {\"depth_of_field_enabled\":true,\"depth_of_field_focus_distance\":4}",
+                {"scene_id": 1, "settings": {"post_processing": {"depth_of_field_enabled": True, "depth_of_field_focus_distance": 4}}})},
+            {"tool": "set_scene_settings", "args": {"settings": "*"}, "result": ok(
+                "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["post_processing"]})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": no in-shader colour, uber pass on, render scale 1.00 applied, features Upscale, depth of field.",
+                {"scene_id": 1, "playing": False, "tail_color": False, "uber": True, "uber_features": ["Upscale"],
+                 "depth_of_field": True})},
+            {"tool": "list_shaders", "result": ok(
+                "Library shaders (mesh): library:lit, library:unlit, library:toon ...; postprocess: library:crt, "
+                "library:pixelate, library:posterize, library:blur",
+                {"shaders": [{"name": "library:blur", "type": "postprocess"}, {"name": "library:toon", "type": "mesh"}]})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"depth_of_field_enabled": True}}}}]},
+                       {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing.depth_of_field_enabled": True}}}]}],
+                   "must_not_call": ["fork_shader",
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"blur_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing.blur_enabled": True}}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_decal_projector_graffiti",
+        "kind": "bad",
+        "what_happened": "Issue #584 (a mobile horror game's WS29): without a decal component, agents asked for graffiti on a "
+                         "wall placed a textured quad against it and tuned a depth offset by hand (z-fighting at a distance), "
+                         "or reached for library:projected_decal, which needs the depth pre-pass mobile titles keep off. "
+                         "docs/specs/decal-projector.md adds create_entity type decal_projector.",
+        "text_at_issue": "create_entity's type list (decal_projector); jasper://docs/materials, Decal Projector: 'For graffiti, "
+                         "dirt, cracks, signs or markings on walls and floors, create a Decal Projector ..., not a quad laid on "
+                         "the surface'",
+        "source": "docs/specs/decal-projector.md, Editor, agents, Lua",
+        "prompt": "Put the graffiti image textures/graffiti.png on the Wall (it faces +Z at z = 0), about 1 metre wide. "
+                  "This is a mobile game, so keep it cheap.",
+        "mocks": [
+            {"tool": "create_entity", "args": {"type": "decal_projector"}, "result": ok(
+                "Created Decal Projector \"Graffiti\" [40] (one undo step).", {"entity": {"id": 40, "name": "Graffiti"}, "entity_id": 40})},
+            {"tool": "create_entity", "result": ok(
+                "Created \"Quad\" [41] (one undo step).", {"entity": {"id": 41, "name": "Quad"}, "entity_id": 41})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 40})},
+            {"tool": "set_transform", "result": ok("Moved \"Graffiti\" (one undo step).", {"entity": 40})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "decal_projector"}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "plane"}},
+                                     {"tool": "create_entity", "args": {"type": "re:(?i)quad"}}],
+                   "edits_must_not": [r"\.(frag|vert|glsl)$"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_atmosphere_preset",
         "kind": "guard",
         "what_happened": "Asked for haze, agents looked for fog in the scene settings (Unity keeps it in Lighting), found none "

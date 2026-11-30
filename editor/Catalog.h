@@ -267,12 +267,14 @@ namespace jasperengine::editor{
         // the vertex colors of one placed Model or Mesh, in a .vcolors (V1 R1)
         VertexColorsComponent,
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R40)
-        FogZoneComponent
+        FogZoneComponent,
+        // a mesh decal projected onto the surfaces in its box (docs/specs/decal-projector.md)
+        DecalProjectorComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::FogZoneComponent;
+    constexpr ComponentType LastComponentType = ComponentType::DecalProjectorComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

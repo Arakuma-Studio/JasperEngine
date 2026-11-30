@@ -1780,6 +1780,7 @@ set(JASPERENGINE_SRCS
     core/object/PixelPerfectCamera.cpp
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
+    core/object/DecalProjector.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
     core/object/tilemap/TilemapLayer.cpp
@@ -1964,6 +1965,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/PixelArtClassesLua.cpp
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
+    core/script/binding/DecalProjectorLua.cpp
     core/script/binding/SpriteSkinLua.cpp
     # S94 Property Overrides (MaterialPropertyBlock)
     core/script/binding/MaterialPropertyBlockLua.cpp
@@ -2018,6 +2020,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/AudioSystem.cpp
     core/subsystem/MeshSystem.cpp
     core/subsystem/MeshSystemTerrainEdit.cpp
+    core/subsystem/MeshSystemDecal.cpp
     core/subsystem/LatticeSystem.cpp
     core/subsystem/VertexColorScene.cpp
     core/object/VertexColors.cpp
@@ -2118,6 +2121,7 @@ set(JASPERENGINE_SRCS
     core/util/CrashHook.cpp
     core/util/ContentHash.cpp
     core/util/CubeLut.cpp
+    core/util/DecalGeometry.cpp
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp

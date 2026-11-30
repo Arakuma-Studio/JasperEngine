@@ -21,6 +21,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -761,6 +762,8 @@ namespace {
         rows.push_back(enabledRow<OutlineComponent>("outline"));
         rows.push_back(fieldRow<OutlineComponent, Vector4, &OutlineComponent::color>("outline", "color", "Outline Color", "OutlineColor", C4, SRGB));
         rows.push_back(fieldRow<OutlineComponent, float, &OutlineComponent::width>("outline", "width", "Outline Width", "OutlineWidth", F));
+        // the Decal Projector (docs/specs/decal-projector.md): its switch, as every component with one
+        rows.push_back(enabledRow<DecalProjectorComponent>("decalprojector"));
         // the Sprite Skin (S94 F49): its Inspector checkbox, as every component's with one
         rows.push_back(enabledRow<SpriteSkinComponent>("spriteskin"));
         rows.push_back(enabledRow<SpriteBatchComponent>("spritebatch"));

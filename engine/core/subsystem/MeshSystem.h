@@ -229,6 +229,8 @@ namespace jasperengine{
         // skinned vertices). A palette shorter than that is read past its end
         static size_t skinJointCount(MeshComponent& mesh);
         static void prepareMeshPolygonMesh(MeshComponent& mesh);
+        // a Decal Projector's Mesh: one submesh of triangles, positions, UVs, normals, colours
+        static void prepareDecalMesh(MeshComponent& mesh);
         static void prepareTilemapMesh(MeshComponent& mesh);
         // Both terrain submeshes (full and half resolution) draw with this layout
         static void prepareTerrainMesh(MeshComponent& mesh);
@@ -457,6 +459,10 @@ namespace jasperengine{
         bool createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& mesh, SpriteSkinComponent* skin = nullptr);
         bool createOrUpdateTerrain(TerrainComponent& terrain, MeshComponent& mesh, Transform& transform);
         bool createOrUpdateMeshPolygon(MeshPolygonComponent& polygon, MeshComponent& mesh);
+        // Decal Projectors (docs/specs/decal-projector.md; MeshSystemDecal.cpp): each one's Mesh
+        // built again when it or a surface in its box changed; nothing at all without one
+        void updateDecalProjectors();
+        bool createOrUpdateDecalProjector(Entity entity, DecalProjectorComponent& projector, MeshComponent& mesh);
         bool createOrUpdateTilemap(TilemapComponent& tilemap, MeshComponent& mesh);
         bool createOrUpdateModel(Entity entity, ModelComponent& model, MeshComponent& mesh);
 
