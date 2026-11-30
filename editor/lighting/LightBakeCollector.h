@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jasperengine {
@@ -64,6 +65,12 @@ namespace jasperengine::editor {
         // The entity whose Mesh holds the switch for `entity` (itself, or its Model's entity);
         // NULL_ENTITY when the mesh does not contribute
         static Entity contributionOwner(const Scene& scene, Entity entity);
+        // R18: why a contributor (or the Model holding its switch) is not ready for a snapshot: its
+        // .mesh asset not read yet, its Model loading or cooking, its lightmap UV set not built for
+        // its Contribute Baked Lighting yet (MeshSystem's next update); "" when it is ready
+        static std::string loadingReason(const Scene& scene, Entity entity, const Project* project);
+        // every mesh with the switch on (its own or its Model's) that is not ready, with why, by entity
+        static std::vector<std::pair<Entity, std::string>> loadingContributors(const Scene& scene, const Project* project);
         // The scene's Mixed point and spot lights and its contributors (geometry-bearing meshes), by entity
         static std::vector<Entity> bakedLights(const Scene& scene);
         static std::vector<Entity> contributors(const Scene& scene);
@@ -77,6 +84,8 @@ namespace jasperengine::editor {
         static uint64_t contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh);
         // Scale In Lightmap as it applies to a contributor (its switch owner's)
         static float lightmapScaleOf(const Scene& scene, Entity entity, const MeshComponent& mesh);
+        // the low half of contributorHash alone (an entity without its geometry yet)
+        static uint32_t transformHash(const Scene& scene, Entity entity);
         static uint32_t transformPart(uint64_t hash) { return (uint32_t)(hash & 0xFFFFFFFFu); }
         static uint32_t contentPart(uint64_t hash) { return (uint32_t)(hash >> 32); }
         // The mesh's world bounds now; false when they are not known (no bounds yet)

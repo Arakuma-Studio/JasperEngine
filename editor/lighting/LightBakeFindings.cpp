@@ -251,8 +251,8 @@ namespace jasperengine::editor {
                 "The scene's bake is a preview: 1 sample a texel and no bounce light", Json::object(), lbfBakeFix(Json{{"quality", "final"}}));
         }
 
-        // no_contributors
-        if (!lights.empty() && contributors.empty()){
+        // no_contributors (not while a mesh with the switch is still loading)
+        if (!lights.empty() && contributors.empty() && LightBakeCollector::loadingContributors(scene, input.project).empty()){
             add("no_contributors", LightBakeFindingSeverity::Error, NULL_ENTITY,
                 "No mesh contributes to baked lighting, so the Mixed lights have nothing to bake: turn on Contribute Baked "
                 "Lighting on the static meshes",
@@ -268,6 +268,8 @@ namespace jasperengine::editor {
             const MeshComponent& mesh = *meshes->findComponent(entity);
             if (!mesh.receiveShadows) continue;
             const Entity owner = LightBakeCollector::contributionOwner(scene, entity);
+            // its lightmap set may still be on its way (R18)
+            if (!LightBakeCollector::loadingReason(scene, entity, input.project).empty()) continue;
             LightmapUvState state = LightBakeCollector::uvState(scene, entity);
             Json submeshes = Json::array();
             if (last){

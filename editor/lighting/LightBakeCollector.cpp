@@ -354,6 +354,44 @@ namespace jasperengine::editor {
         return out;
     }
 
+    std::string LightBakeCollector::loadingReason(const Scene& scene, Entity entity, const Project* project){
+        if (const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity)){
+            if (!mesh->meshAsset.empty() && mesh->loadedMeshAsset != mesh->meshAsset.path) return "its mesh asset is not read yet";
+            // MeshSystem adds or drops a built-in primitive's lightmap set on its next update
+            if (mesh->primitiveLightmapMatched != mesh->contributeBakedLighting) return "its lightmap UV set is not built yet";
+        }
+        for (Entity current = entity; current != NULL_ENTITY; current = lightingtransform::parentOf(scene, current)){
+            const ModelComponent* model = lbcFind<ModelComponent>(scene, current);
+            if (!model || model->filename.empty()) continue;
+            if (model->needUpdateModel) return "its model is loading";
+            // the editor draws a model's Desktop cook once it is done (Generate Lightmap UVs lives there)
+            if (project && ModelCookQueue::get().getProject() == project){
+                const std::string path = modelOf(scene, entity, *project);
+                if (!path.empty() && ModelCookQueue::get().isPending(path, ModelFamily::Desktop)) return "its model is cooking";
+            }
+            break;
+        }
+        return "";
+    }
+
+    std::vector<std::pair<Entity, std::string>> LightBakeCollector::loadingContributors(const Scene& scene, const Project* project){
+        std::vector<Entity> candidates;
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            if (mesh.enabled && mesh.contributeBakedLighting) candidates.push_back(meshes->getEntity(i));
+        }
+        for (Entity entity : contributors(scene)) candidates.push_back(entity);
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        std::vector<std::pair<Entity, std::string>> out;
+        for (Entity entity : candidates){
+            std::string why = loadingReason(scene, entity, project);
+            if (!why.empty()) out.push_back({entity, std::move(why)});
+        }
+        return out;
+    }
+
     Entity LightBakeCollector::contributionOwner(const Scene& scene, Entity entity){
         auto meshes = scene.getComponentArray<MeshComponent>();
         const MeshComponent* mesh = meshes->findComponent(entity);
@@ -421,10 +459,14 @@ namespace jasperengine::editor {
         return hash.h;
     }
 
-    uint64_t LightBakeCollector::contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh){
+    uint32_t LightBakeCollector::transformHash(const Scene& scene, Entity entity){
         float matrix[16];
         lbcMatrix(scene, entity, matrix);
-        const uint64_t transform = hashContent64(matrix, sizeof(matrix), 0x5452414Eu);
+        return (uint32_t)(hashContent64(matrix, sizeof(matrix), 0x5452414Eu) & 0xFFFFFFFFull);
+    }
+
+    uint64_t LightBakeCollector::contributorHash(const Scene& scene, Entity entity, const MeshComponent& mesh){
+        const uint64_t transform = transformHash(scene, entity);
 
         LbcHash content(0x434F4E54u);
         content.put(lbcGeometryContent(mesh));

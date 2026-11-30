@@ -102,6 +102,8 @@ namespace jasperengine::editor {
             LightBakeRunMode mode = LightBakeRunMode::DIRTY;
             LightBakeQuality quality = LightBakeQuality::FINAL;
             DoneFn onDone;              // on the main thread, once it ended (landed, failed or cancelled)
+            // R18: how long a start waits for its contributors to finish loading before it fails
+            double readyTimeoutSeconds = 120.0;
         };
 
         static LightBakeEditor& get();
@@ -188,6 +190,12 @@ namespace jasperengine::editor {
         void setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path);
         bool clear(Project* project, SceneProject& sceneProject, SceneState& state, LightBakeOutcome& outcome);
         void land(Project* project, SceneState& state);
+        // the snapshot and the job of a start whose contributors are ready; `deferred`: after a wait
+        // (a refusal then reaches the callbacks)
+        bool begin(Project* project, SceneProject* sceneProject, SceneState* state, const StartOptions& options,
+                   std::vector<DoneFn> callbacks, bool deferred, LightBakeOutcome* refused, mcp::JobEstimate* estimate);
+        // a waiting start: begins once its contributors are ready, fails past its timeout
+        void pollWaiting(Project* project, SceneState& state);
         // logs a failure (one Console error) and keeps the outcome as the scene's last result
         void keep(SceneState& state, const std::string& sceneName, const LightBakeOutcome& outcome);
     };
