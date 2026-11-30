@@ -3,14 +3,16 @@
 
 // The shader clock (docs/specs/S22-gameplay.md R29, AC13): latched once a frame at the top of
 // Engine::systemDraw (latchShaderTime), so every fixed step of a frame, its draw and the CPU's
-// waves agree; with a fixed frame delta it advances exactly that much a frame. Pinned
-// (Engine::setPinnedShaderTime, the golden image tests) it stays put.
+// waves agree; with a fixed frame delta it advances exactly that much for each game frame run
+// (Engine::systemUpdate), and a latch without one (a held or paused frame) does not move it (#45).
+// Pinned (Engine::setPinnedShaderTime, the golden image tests) it stays put.
 
 #include "Engine.h"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <thread>
 #include <vector>
 
@@ -22,6 +24,13 @@ namespace {
 
     class ShaderTimeTest : public ::testing::Test {
     protected:
+        // one game frame: the latch at its start, then the frame counted
+        static void gameFrame(){
+            const uint64_t before = Engine::getGameFrames();
+            Engine::systemUpdate();
+            ASSERT_EQ(Engine::getGameFrames(), before + 1) << "the frame ran as a game frame";
+        }
+
         void TearDown() override{
             Engine::setPinnedShaderTime(-1.0);
             Engine::setFixedDeltatime(0.0);
@@ -52,9 +61,15 @@ TEST_F(ShaderTimeTest, FixedDeltaAdvancesExactly){
     Engine::setFixedDeltatime(1.0 / 60.0);
     Engine::latchShaderTime();
     const double start = Engine::getShaderTimeSeconds();
-    for (int frame = 0; frame < 60; frame++){
+    // latches without a game frame between them (a held or paused frame) hold it
+    for (int frame = 0; frame < 5; frame++){
         Engine::latchShaderTime();
     }
+    EXPECT_EQ(Engine::getShaderTimeSeconds(), start);
+    for (int frame = 0; frame < 60; frame++){
+        gameFrame();
+    }
+    Engine::latchShaderTime();
     EXPECT_NEAR(Engine::getShaderTimeSeconds() - start, 1.0, 1e-9);
 
     // whole frames of the delta from where fixed mode began: no rounding piles up (reproducible captures)
@@ -65,6 +80,7 @@ TEST_F(ShaderTimeTest, FixedDeltaAdvancesExactly){
     Engine::latchShaderTime();
     const double base = Engine::getShaderTimeSeconds();
     for (int frame = 0; frame < 4; frame++){
+        gameFrame();
         Engine::latchShaderTime();
         first.push_back(Engine::getShaderTimeSeconds() - base);
     }
@@ -92,6 +108,7 @@ TEST_F(ShaderTimeTest, PinnedHoldsUntilUnpinned){
     Engine::setPinnedShaderTime(-1.0);
     Engine::latchShaderTime();
     EXPECT_EQ(Engine::getShaderTimeSeconds(), 12.5);
+    gameFrame();
     Engine::latchShaderTime();
     EXPECT_NEAR(Engine::getShaderTimeSeconds(), 12.5 + 1.0 / 60.0, 1e-12);
 

@@ -193,6 +193,8 @@ namespace jasperengine::editor{
         float footerDeltaMs = 0.0f;
 
         bool benchmarkEnabled = false;
+        // quitWithoutPrompts by a stop signal left unsaved changes: their backups outlive the session
+        bool keepSessionBackups = false;
         std::vector<float> frameTimes;
         bool benchmarkExit = false;
         bool benchmarkFailed = false;
@@ -825,8 +827,9 @@ namespace jasperengine::editor{
         uint64_t getAlertSerial() const { return alertSerial; }
         // MCP busy policy: an export started in the Build Settings window is running
         bool isExportRunning() const { return exportWindow.isExporting(); }
-        // MCP stdio client gone: close without save prompts, reporting unsaved changes on stderr
-        void quitWithoutPrompts(const std::string& reason);
+        // MCP stdio client gone, or a stop signal: close without save prompts, reporting unsaved
+        // changes on stderr; keepBackupsOfUnsaved leaves their auto-saved copies for the next open
+        void quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved = false);
     };
 
 }

@@ -132,4 +132,32 @@ TEST(ModelExport, ADracoModelShipsItsCookWithoutDraco){
     closeProject(*project);
 }
 
+TEST(ModelExport, AVertexAnimationMeshShipsItsSourceForTheAnimator){
+    // #372: the Vertex Animator reads the .vat.glb itself, not the cook: an export that left it out
+    // played empty crowds
+    jasperengine::test::TestTempDir dir{"model-export-vat"};
+    std::unique_ptr<Project> project = modelExportLoadFixture(dir.path());
+    ASSERT_TRUE(project);
+    const fs::path vat = dir.path() / "assets" / "vat";
+    fs::create_directories(vat);
+    for (const char* name : {"quad.vat", "quad.vat.glb"})
+        fs::copy_file(fs::path(JASPER_TEST_FIXTURES_DIR) / "vat" / name, vat / name);
+    project->refreshAssetDatabase(true);
+    project->getAssetIndex().waitUntilReady();
+    ModelExportInputs inputs;
+    std::string error;
+    ASSERT_TRUE(ModelExport::gather(*project, {ModelFamily::Mobile}, inputs, error)) << error;
+    const fs::path out = dir.path() / "export" / "assets";
+    const ModelExportResult result = ModelExport::cookForExport(*project, inputs, out, 2, nullptr, nullptr);
+    ASSERT_TRUE(result.ok) << result.error;
+    std::ifstream in(out / CookedModels::kIndexFile, std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    const nlohmann::json index = nlohmann::json::parse(text.str(), nullptr, false);
+    ASSERT_TRUE(index.is_object() && index["models"].contains("vat/quad.vat.glb")) << "the Model still draws the cook: " << text.str();
+    EXPECT_FALSE(result.cookedSources.count("vat/quad.vat.glb")) << "the source ships for the Vertex Animator";
+    EXPECT_TRUE(result.cookedSources.count("models/robot.glb"));
+    closeProject(*project);
+}
+
 }  // namespace ModelExportTest_cpp

@@ -570,8 +570,8 @@ bool editor::Project::restoreUntitledBackup(const SceneBackupInfo& backup) {
     return true;
 }
 
-void editor::Project::endProjectSession() {
-    if (!projectPath.empty()) {
+void editor::Project::endProjectSession(bool keepBackups) {
+    if (!projectPath.empty() && !keepBackups) {
         // a backup still being written would come back after the cleanup
         for (int i = 0; i < 200 && autosaveWritesInFlight->load() > 0; i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));

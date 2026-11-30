@@ -225,10 +225,15 @@ int Engine::startScreenHeight = 0;
 double Engine::timeScale = 1.0;
 double Engine::fixedDeltatime = 0.0;
 double Engine::gameTime = 0.0;
+double Engine::totalGameTime = 0.0;
+std::atomic<uint64_t> Engine::totalGameFrames{0};
 bool Engine::captureFrame = false;
 bool Engine::userCaptureFrame = false;
 double Engine::shaderTime = 0.0;
 bool Engine::shaderTimeFixed = false;
+double Engine::shaderTimeFixedBase = 0.0;
+uint64_t Engine::shaderTimeFixedFrames = 0;
+double Engine::shaderTimeFixedDelta = 0.0;
 double Engine::pinnedShaderTime = -1.0;
 std::atomic<uint64_t> Engine::gameFrames{0};
 uint64_t Engine::frameIndex = 0;
@@ -1321,6 +1326,10 @@ uint32_t Engine::getFrameDrawCalls(){
 void Engine::addDrawStats(uint32_t instances, uint64_t triangles, uint64_t vertices){
     currentFrameStats.drawCalls++;
     currentFrameStats.instances += instances;
+    if (instances > 1){
+        currentFrameStats.instancedDraws++;
+        currentFrameStats.instancedInstances += instances;
+    }
     currentFrameStats.triangles += triangles;
     currentFrameStats.vertices += vertices;
 }
@@ -1423,24 +1432,21 @@ double Engine::getSystemTime(){
 }
 
 void Engine::latchShaderTime(){
-    // in fixed mode: the clock where fixed mode began (or the delta changed), plus whole frames
-    // of the delta, so no rounding piles up over a long capture
-    static double fixedBase = 0.0;
-    static double fixedDelta = 0.0;
-    static uint64_t fixedFrames = 0;
+    // in fixed mode: the clock where fixed mode began (or the delta changed), plus whole game
+    // frames of the delta, so no rounding piles up over a long capture, and the frames the game
+    // did not run (a held or paused one, a capture waiting for its loads) do not move it
     if (pinnedShaderTime >= 0.0){
         shaderTime = pinnedShaderTime;
         shaderTimeFixed = false;
     }else if (fixedDeltatime > 0.0){
-        if (!shaderTimeFixed || fixedDelta != fixedDeltatime){
-            fixedBase = shaderTime;
-            fixedDelta = fixedDeltatime;
-            fixedFrames = 0;
-        }else{
-            fixedFrames++;
+        const uint64_t frames = gameFrames.load(std::memory_order_relaxed);
+        if (!shaderTimeFixed || shaderTimeFixedDelta != fixedDeltatime || frames < shaderTimeFixedFrames){
+            shaderTimeFixedBase = shaderTime;
+            shaderTimeFixedFrames = frames;
+            shaderTimeFixedDelta = fixedDeltatime;
         }
         shaderTimeFixed = true;
-        shaderTime = fixedBase + (double)fixedFrames * fixedDelta;
+        shaderTime = shaderTimeFixedBase + (double)(frames - shaderTimeFixedFrames) * shaderTimeFixedDelta;
     }else{
         shaderTimeFixed = false;
         shaderTime = getSystemTime();
@@ -1513,6 +1519,33 @@ double Engine::getGameTime(){
 
 uint64_t Engine::getGameFrames(){
     return gameFrames.load(std::memory_order_relaxed);
+}
+
+double Engine::getTotalGameTime(){
+    return totalGameTime;
+}
+
+uint64_t Engine::getTotalGameFrames(){
+    return totalGameFrames.load(std::memory_order_relaxed);
+}
+
+void Engine::restartGameClocks(){
+    gameTime = 0.0;
+    gameFrames.store(0, std::memory_order_relaxed);
+    fixedTime = 0.0;
+    unscaledTime = 0.0;
+    levelLoadGameTime = 0.0;
+    smoothDeltatime = 0.0f;
+    // what edit time left of a fixed step would move every step of the game by it
+    updateTimeCount = 0.0;
+    fixedStepsLeft = 1;
+    // a fixed frame delta's shader clock starts at 0 with the game, whenever the next latch comes
+    // (the wall clock stays the wall clock)
+    shaderTime = 0.0;
+    shaderTimeFixedBase = 0.0;
+    shaderTimeFixedFrames = 0;
+    shaderTimeFixedDelta = fixedDeltatime;
+    shaderTimeFixed = fixedDeltatime > 0.0 && pinnedShaderTime < 0.0;
 }
 
 uint64_t Engine::getFrameIndex(){
@@ -2837,6 +2870,8 @@ void Engine::runFrame(bool draw){
         double frameDelta = deltatime;
         gameTime += frameDelta;
         gameFrames++;
+        totalGameTime += frameDelta;
+        totalGameFrames++;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
         for (int i = 0; i < scenes.size(); i++)

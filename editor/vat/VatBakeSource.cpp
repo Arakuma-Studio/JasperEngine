@@ -10,6 +10,7 @@
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseBaker.h"
 #include "util/EntityPath.h"
+#include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 #include "util/SHA1.h"
 
@@ -163,8 +164,11 @@ namespace{
         }
     }
 
-    std::string assetRelative(Project* project, const fs::path& absolute){
-        return ClipConverters::assetRelative(project, absolute);
+    // the path the model readers (clip lists, sub-clips, FBX imports) take: asset-relative under the
+    // assets, else absolute (FileData reads it as is; "../" from the assets would be cut to the assets)
+    std::string vatModelFilePath(Project* project, const fs::path& absolute){
+        if (project->isInsideAssetsPath(absolute)) return ClipConverters::assetRelative(project, absolute);
+        return FileUtils::pathToGenericUtf8(absolute);
     }
 
     // the sampled tracks of a clip that resolve to nothing under the root
@@ -353,7 +357,12 @@ namespace{
             addHash(target, relative, absolute);
             addHierarchyHashes(project, target);
         }else if (anim::isModelFilePath(relative)){
-            const std::string asset = assetRelative(project, absolute);
+            if (FbxImporter::isFbxFile(absolute) && !project->isInsideAssetsPath(absolute)){
+                issues.push_back(makeIssue("invalid_source", true, "the FBX '" + relative + "' is outside the assets folder, and an FBX "
+                                           "imports only under it", "move it under assets/, or export it as .glb"));
+                return false;
+            }
+            const std::string asset = vatModelFilePath(project, absolute);
             const Project::ModelImport import = project->prepareModelFile(asset);
             if (import == Project::ModelImport::Pending){
                 // the import runs on its job (S98 REQ-32): nothing waits for it here
@@ -539,7 +548,7 @@ bool resolveVatSource(Project* project, const VatSourceSpec& spec, VatBakeTarget
             fs::path absolute;
             std::string relative, error;
             projectFile(project, spec.path, absolute, relative, error);
-            addModelClips(project, target, assetRelative(project, absolute), relative, {}, issues);
+            addModelClips(project, target, vatModelFilePath(project, absolute), relative, {}, issues);
             break;
         }
         case VatSourceKind::Anim:{
@@ -961,10 +970,8 @@ bool VatPoser::begin(VatBakeTarget& bakeTarget, const std::vector<std::string>& 
                 if (binding.mesh == entity) joints = binding.joints;
             }
         }
-        std::vector<Matrix4> restSkin;
-        cpuskin::computeSkinMatrices(scene, entity, restSkin, nullptr);
+        cpuskin::computeSkinMatrices(scene, entity, renderer.restSkin, nullptr);
         rendererJoints.push_back(joints);
-        restSkins.push_back(restSkin);
         renderers.push_back(std::move(renderer));
         rendererEntities.push_back(entity);
     }
@@ -1142,7 +1149,7 @@ int VatPoser::estimatedBones(const std::set<Entity>& animated) const{
         const Matrix4 toRest = renderer.restToRoot.inverse();
         for (int joint : joints){
             const std::vector<Entity>& entities = rendererJoints[index];
-            const std::vector<Matrix4>& skins = restSkins[index];
+            const std::vector<Matrix4>& skins = renderer.restSkin;
             if (joint < 0 || (size_t)joint >= entities.size() || (size_t)joint >= skins.size() || entities[(size_t)joint] == NULL_ENTITY){
                 total++;
                 continue;

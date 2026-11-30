@@ -14,6 +14,8 @@ A UI scene over black (canvas 1280 x 720) on an owned empty project.
 import struct
 import zlib
 
+import yaml
+
 from harness import Editor
 from htmlui_pixels import Shot
 
@@ -86,6 +88,35 @@ async def test_button_field_edit_refreshes_and_ui_color_refused(ed: Editor):
     color = component_values(got, "ui")["color"]
     ed.check([round(c, 3) for c in color] == [0, 1, 0, 1], f"with sprite_swap ui.color is kept: {color!r}")
     await ed.call("delete_entities", scene=sid, entity="Edit")
+    await ed.call("save_scene", scene=sid, path="scenes/Buttons")
+
+
+async def test_button_normal_edit_is_saved_in_its_image(ed: Editor):
+    """#615 (WS60): what a Button's transition owns (ui.texture, ui.color) is set through button.textureNormal and
+    button.colorNormal; a save right after, in the same batch with no frame between, writes the Normal state's texture
+    and tint into the UIComponent, so the scene file holds what renders."""
+    sid = await scene(ed)
+    await ed.call("create_ui", scene=sid, root={
+        "type": "button", "name": "Saved", "text": "Saved", "texture": "assets/btn.png", "transition": "color_tint_and_sprite_swap",
+        "layout": {"anchor": "top_left", "position": [440, 600], "size": [160, 60]}})
+    await frame(ed)
+    refused = await ed.call_raw("set_properties", {"scene": sid, "entity": "Saved", "values": {"ui": {"texture": "assets/btn_pressed.png"}}})
+    ed.check(refused.is_error and "button.textureNormal" in refused.text, f"ui.texture names its route: {refused.text[:300]}")
+    r = await ed.call("batch", calls=[
+        {"tool": "set_properties", "arguments": {"scene": sid, "entity": "Saved", "values": {
+            "button": {"textureNormal": "assets/btn_pressed.png", "colorNormal": [1, 0, 0, 1]}}}},
+        {"tool": "save_scene", "arguments": {"scene": sid, "path": "scenes/Buttons"}}])
+    ed.check(r["failed"] == 0, f"the batch ran: {r}")
+    saved = yaml.safe_load((ed.project / "scenes" / "Buttons.scene").read_text(encoding="utf-8"))
+    entity = next(e for e in saved["entities"] if e.get("name") == "Saved")
+    ui = entity["components"]["ui"]
+    ed.check("btn_pressed.png" in str(ui.get("texture")), f"the saved ui.texture is the Normal texture: {ui.get('texture')!r}")
+    ed.check([round(c, 3) for c in ui.get("color", [])] == [1, 0, 0, 1], f"the saved ui.color is the Normal tint: {ui.get('color')!r}")
+    got = await ed.call("get_entity", scene=sid, entity="Saved", components=["ui"])
+    values = component_values(got, "ui")
+    ed.check([round(c, 3) for c in values["color"]] == [1, 0, 0, 1] and "btn_pressed.png" in str(values["texture"]),
+             f"and the live one: {values['color']!r}, {values['texture']!r}")
+    await ed.call("delete_entities", scene=sid, entity="Saved")
     await ed.call("save_scene", scene=sid, path="scenes/Buttons")
 
 

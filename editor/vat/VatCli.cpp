@@ -905,7 +905,14 @@ namespace{
         // written for the project's other files): a usage error or a dry run writes nothing,
         // a bake writes its .vat and .vat.glb only (the editor gives the mesh its meta)
         project.setReadOnlyAssets(true);
+        // a dry run writes nothing, so it reads a project another editor has open; a bake writes
+        // into the assets, which that editor would not know of until it scans them, so it takes the lock
+        project.setSkipProjectLock(o.dryRun);
         if (!project.loadProject(o.project, false)){
+            if (project.wasProjectLocked()){
+                return run.fail(3, "project_locked", project.getProjectLockMessage(),
+                                "close that editor and run again, bake in it (bake_vertex_animation), or check with --dry-run");
+            }
             return run.fail(2, "usage", "the project could not be loaded: " + FileUtils::pathToUtf8(o.project), "give a project directory or its project.yaml");
         }
         // loading the project turns asynchronous loading back on: models load now
@@ -971,7 +978,8 @@ void printBakeVatUsage(const std::string& commandName, std::ostream& out){
         << "JSON with --format json).\n"
         << "Exit code: 0 done (warnings allowed), 1 the bake, import or write failed (e.g. too_large, no_animation,\n"
         << "output_exists), 2 usage error (bad option or value, missing --project or --source, a source that is not a bake\n"
-        << "source, an unknown scene or GameObject, a project that doesn't load).\n";
+        << "source, an unknown scene or GameObject, a project that doesn't load), 3 project_locked: another editor has the\n"
+        << "project open (a --dry-run reads it anyway).\n";
 }
 
 int runBakeVat(int argc, char** argv, const std::string& commandName, std::ostream& out, std::ostream& err){

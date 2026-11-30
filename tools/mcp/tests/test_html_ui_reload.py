@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from harness import REPO, Editor
-from htmlui_pixels import Shot, check_color
+from htmlui_pixels import Shot, check_color, decode_png
 
 EDITOR = {"project": REPO / "tools" / "fixtures" / "html-ui"}
 CI = True
@@ -606,6 +606,93 @@ async def test_delete_document_file_during_play(ed: Editor):
         ed.check_eq(values, [True, "back"], "the document loads again")
     finally:
         await ed.call("play", action="stop")
+
+
+async def record_frame(ed: Editor, name: str) -> bytes:
+    """Frame 0 of a one-frame record_game of the selected scene, from edit mode."""
+    output = ed.scratch.root / name
+    result = await ed.call("record_game", frames=1, format="png", width=1280, height=720, output=str(output), exit_play=True,
+                           timeout_seconds=300, timeout=400)
+    ed.check_eq(result.get("frames"), 1, f"record_game: {result}")
+    files = sorted(output.rglob("frame_*.png"))
+    ed.check(files, f"record_game wrote its frame: {result}")
+    return files[0].read_bytes()
+
+
+def pixel(png: bytes, x: int, y: int) -> tuple:
+    w, h, ch, rows = decode_png(png)
+    x, y = min(w - 1, x * w // 1280), min(h - 1, y * h // 720)
+    return tuple(rows[y][x * ch:x * ch + 3])
+
+
+async def test_css_overwrite_renders_at_once(ed: Editor):
+    """#66: a linked stylesheet overwritten on disk (cp), then inspect_ui, then a render: the Game view and
+    record_game's frame 0 show the new style at once, not ~15 s later."""
+    from htmlui_pixels import count_near
+
+    await _setup_panel(ed)
+    await ed.call("select_scene", scene=P["scene"])
+    try:
+        for i, (css_color, rgb_color) in enumerate((("#00ff00", (0, 255, 0)), ("#ff00ff", (255, 0, 255)))):
+            source = ed.scratch.root / f"panel-{i}.css"
+            source.write_text(PANEL_STYLE.replace("--panel: #1e2430", f"--panel: {css_color}"), encoding="utf-8")
+            time.sleep(0.02)
+            shutil.copyfile(source, ed.project / PANEL_CSS)
+            r = await ed.call_raw("inspect_ui", {"scene": P["scene"], "entity": "Panel", "depth": 0, "limit": 1})
+            ed.check(not r.is_error, r.text[:300])
+            shot = await ed.call_raw("screenshot", {"view": "game", "scene": P["scene"], "max_width": 1280})
+            ed.check(not shot.is_error and shot.images, f"screenshot: {shot.text[:300]}")
+            ed.check(count_near(shot.images[0][0], rgb_color, tol=30) > 200, f"edit {i}: the Game view draws the new panel colour {css_color}")
+            frame = await record_frame(ed, f"css-overwrite-{i}")
+            (ed.scratch.root / f"css-overwrite-{i}.png").write_bytes(frame)
+            ed.check(count_near(frame, rgb_color, tol=30) > 200, f"edit {i}: record_game's frame 0 draws the new panel colour {css_color}")
+    finally:
+        await ed.call_raw("play", {"action": "stop"})
+        disk_write(ed, PANEL_CSS, PANEL_STYLE)
+        await status(ed)
+
+
+IDE_HTML = """<!DOCTYPE html>
+<html><head><link rel="stylesheet" href="ide.css"></head>
+<body><div class="ide"><div class="bar"></div><div class="code">code</div></div></body></html>
+"""
+IDE_CSS = """body { margin: 0; }
+.ide { position: absolute; left: 20px; top: 20px; width: 860px; height: 300px; overflow: hidden; border-radius: 16px;
+       background-color: #202020; }
+.bar { width: 2000px; height: 100px; background-color: #00ff00; }
+.code { width: 2000px; height: 100px; background-color: #0000ff; }
+"""
+
+
+async def test_widened_rounded_clip_after_css_patch(ed: Editor):
+    """#71: a stylesheet change widens an overflow: hidden + border-radius panel (860 -> 924 px): after
+    inspect_ui reports the new box, the children are drawn to the new edge (record_game and the Game view)."""
+    await _setup_panel(ed)
+    disk_write(ed, "assets/ui/pick/ide.html", IDE_HTML)
+    disk_write(ed, "assets/ui/pick/ide.css", IDE_CSS)
+    made = await ed.call("create_scene", name="HtmlUiIde", type="2D")
+    scene = made["scene"]["id"]
+    ent = await ed.call("create_entity", scene=scene, type="ui_document", name="Ide")
+    await ed.call("set_properties", scene=scene, entity=ent["entity_id"], values={"uidocument": {"filename": "assets/ui/pick/ide.html"}})
+    await ed.call("select_scene", scene=scene)
+    try:
+        frame = await record_frame(ed, "ide-860")
+        ed.check(pixel(frame, 860, 70)[1] > 200 and pixel(frame, 900, 70)[1] < 100, f"860 px wide: {pixel(frame, 860, 70)}, {pixel(frame, 900, 70)}")
+        disk_write(ed, "assets/ui/pick/ide.css", IDE_CSS.replace("width: 860px", "width: 924px"))
+        r = await ed.call("inspect_ui", scene=scene, entity="Ide", selector=".ide", depth=0)
+        ed.check_eq(r["elements"][0]["box"][2], 924, f"inspect_ui reports the new width: {r['elements'][0]}")
+        frame = await record_frame(ed, "ide-924")
+        (ed.scratch.root / "ide-924.png").write_bytes(frame)
+        # the children reach the new right edge (inside the rounded corners: rows 70 and 170)
+        for y, want in ((70, (0, 255, 0)), (170, (0, 0, 255))):
+            got = pixel(frame, 920, y)
+            ed.check(all(abs(a - b) <= 40 for a, b in zip(got, want)), f"record_game: the child at x 920, y {y} is drawn: {got}")
+        shot = await ed.call_raw("screenshot", {"view": "game", "scene": scene, "max_width": 1280})
+        ed.check(not shot.is_error and shot.images, f"screenshot: {shot.text[:300]}")
+        check_color(ed, Shot(shot.images[0][0], shot.value), (920, 70), (0, 255, 0), "the Game view draws the child to the new edge", tol=40)
+    finally:
+        await ed.call_raw("play", {"action": "stop"})
+        await ed.call("select_scene", scene=P["scene"])
 
 
 async def test_css_hot_reload_in_play_keeps_rendering(ed: Editor):

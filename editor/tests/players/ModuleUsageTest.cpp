@@ -420,6 +420,15 @@ TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {
     // a project module's require, and a method named load, are not
     EXPECT_EQ(modules(withLua("local util = require('lib.util')\nlocal other = require \"lib.other\"")), "");
     EXPECT_EQ(modules(withLua("self.prefab:load()\nlocal x = self.load")), "");
+    // nor a table key or a declaration named like one (#525: `{ load = true }` kept every module)
+    for (const char* code : {"local options = { load = true, debug = false }", "local t = {x = 1, load = 2; package = 3}",
+                             "local load = 1", "local function load() end", "function load() end"}) {
+        EXPECT_EQ(modules(withLua(code)), "") << code;
+    }
+    // while a value, a comparison and an assignment's right side still reach anything
+    for (const char* code : {"local t = { a = load }", "local t = { x, load == f }", "local t = { load }", "local f = debug"}) {
+        EXPECT_EQ(modules(withLua(code)), every) << code;
+    }
 }
 
 TEST(ModuleUsage, CppScriptsNeedEveryModule) {
