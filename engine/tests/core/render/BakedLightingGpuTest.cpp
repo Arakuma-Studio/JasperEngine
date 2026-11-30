@@ -930,7 +930,7 @@ TEST_F(BakedLightingGpu, BakedFogLightWall){
     roomWall(wall);
     Light light(&scene);
     roomLight(light, false);
-    light.setIntensity(40.0f);
+    light.setIntensity(4.0f);
     HandBake bake(ROOM_PAGE, 1, 0);
     bake.light(light, 0);
     bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
@@ -939,7 +939,7 @@ TEST_F(BakedLightingGpu, BakedFogLightWall){
     Fog fog(&scene);
     fog.setType(FogType::HEIGHT);
     fog.setColor(0.01f, 0.01f, 0.015f);
-    fog.setAttenuationDistance(12.0f);
+    fog.setAttenuationDistance(40.0f);
     fog.setBaseHeight(4.0f);
     fog.setMaximumHeight(20.0f);
     fog.setDirectionalInscattering(0.0f);
@@ -1046,8 +1046,10 @@ TEST_F(LightPatternsGpu, EachPatternDraws){
     floor.setColor(0.8f, 0.8f, 0.8f);
     Light light(&scene);
     light.setType(LightType::POINT);
+    // pointing along +x, its up axis vertical: the rotor's blades, the disco's spots and the discoball's
+    // beams turn about the vertical, so the floor shows them
     light.setPosition(0.0f, 2.5f, 0.0f);
-    light.setDirection(0.0f, -1.0f, 0.0f);
+    light.setDirection(1.0f, 0.0f, 0.0f);
     light.setRange(10.0f);
     light.setIntensity(14.0f);
     light.setShadows(false);
