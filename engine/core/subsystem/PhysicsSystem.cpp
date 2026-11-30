@@ -4626,6 +4626,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                 if (simulate){
                     bodyInterface.AddBody(body.body, body.type == BodyType::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
                 }else{
+                    // what rests on it falls (Unity): Jolt leaves a sleeping body on a floor it removes asleep
+                    wakeAround3D(body.body);
                     bodyInterface.RemoveBody(body.body);
                 }
             }
