@@ -1252,6 +1252,15 @@ V: dict = {}
 V_SHEET = "ground@16x16.png"
 
 
+async def vshot(ed: Editor, name: str) -> None:
+    """A screenshot of the editor into $JASPER_MCP_EVIDENCE_DIR (forwarded into the build image), else
+    $JE_EVIDENCE_DIR, else the scratch directory"""
+    root = os.environ.get("JASPER_MCP_EVIDENCE_DIR") or os.environ.get("JE_EVIDENCE_DIR") or str(ed.scratch.root)
+    folder = Path(root) / "s104-values"
+    folder.mkdir(parents=True, exist_ok=True)
+    await ed.screenshot("editor", folder / f"{name}.png", focus=False, max_width=0)
+
+
 def write_block_sheet(ed: Editor) -> None:
     """A 3 x 3 block of opaque 16 px tiles (corners, edges and centre for block_3x3), each its own colour"""
     data = bytearray()
@@ -1344,7 +1353,7 @@ async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
     inputs += 1
     surfaces.add("create_tilemap")
     await ui_input.frames(ed, 4)
-    await shot104(ed, "values-create-tilemap-template")
+    await vshot(ed, "values-create-tilemap-template")
     # 4: Create
     await ui(ed).click_item("Create", "CreateTilemap")
     inputs += 1
@@ -1400,7 +1409,7 @@ async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
     art = await generated_cells(ed)
     ed.check(all(art.get(cell) for cell in painted), f"the rules drew every painted cell: {sorted(art)}")
     ed.check(all(cell in painted for cell in art), f"and only them: {sorted(art)}")
-    await shot104(ed, "values-o1-painted")
+    await vshot(ed, "values-o1-painted")
 
     # the collider under the painted cells: a ray down onto the floor stops at its top, in Play
     await ed.call("save_scene", scene=sid)
@@ -1468,7 +1477,7 @@ async def test_value_tools_by_real_input(ed: Editor):
     ed.check_eq((await value_cells(ed)).get((5, 8)), "Solid", "the picked value was painted")
     await ui(ed).move(await vcell(ed, 3, 9))
     await ui_input.frames(ed, 4)
-    await shot104(ed, "values-tab-and-overlay")
+    await vshot(ed, "values-tab-and-overlay")
 
 
 async def test_status_pill_and_alt_click_to_the_values_layer(ed: Editor):
@@ -1504,7 +1513,7 @@ async def test_values_overlay_and_its_toggle(ed: Editor):
     await ui_input.frames(ed, 4)
     drawn = probed(ed, "tilemap.values.overlay.")
     ed.check(drawn is not None and int(drawn) > 0, f"Show Values draws them: {drawn}")
-    await shot104(ed, "values-show-values")
+    await vshot(ed, "values-show-values")
     await ed.call("set_scene_camera", scene=sid, display={"show_values": False})
     await ui_input.frames(ed, 4)
     ed.check(probed(ed, "tilemap.values.overlay.") is None, "and turning it off hides them")
@@ -1529,12 +1538,12 @@ async def test_layer_inspector_rows(ed: Editor):
     ed.check("Runtime Rules" not in rows, "Runtime Rules is a Values layer's row")
     for label in ("Edit Rules", "Refresh##tileRulesRefresh"):
         ed.check(bool(await ui(ed).find(label, "Inspector")), f"the {label} button")
-    await shot104(ed, "values-inspector-rule-layer")
+    await vshot(ed, "values-inspector-rule-layer")
     await ed.call("select_entities", scene=sid, entities=[V["values"]])
     await ui_input.frames(ed, 6)
     rows = {row["label"]: row for row in (await ed.call("get_inspector_layout", scene=sid, entities=[V["values"]]))["rows"]}
     ed.check("Runtime Rules" in rows and "Value Source" not in rows and "Generated Tiles" not in rows, f"a Values layer's rows: {sorted(rows)}")
-    await shot104(ed, "values-inspector-values-layer")
+    await vshot(ed, "values-inspector-values-layer")
 
     # R134: the S50 layer painted with Water above holds terrains: its Tile Rules field refuses the asset
     palette_scene, layer = STATE["scene"], STATE["layer"]
