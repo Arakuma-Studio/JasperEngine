@@ -771,7 +771,12 @@ void createEntityRun(const CallPtr& call, bool waited) {
     }
     if (!changes.empty()) {
         stepCount++;
-        steps->addStep([project, sceneId, created, changes](std::string& why) -> Command* {
+        const bool meshChanges = !modelStored.empty() && std::any_of(changes.begin(), changes.end(),
+            [](const McpValues::Change& c) { return c.component == ComponentType::MeshComponent; });
+        steps->addStep([project, sceneId, created, changes, meshChanges](std::string& why) -> Command* {
+            // the Mesh has no submeshes until its model loads: a value written to one now lands in
+            // no submesh and the load replaces it (#48), so the load ends first
+            if (meshChanges) ModelLoadCmd::completePendingLoad(sceneId, *created);
             auto* multi = new MultiPropertyCmd();
             if (!McpValues::appendChangeCommands(project, project->getScene(sceneId), {*created}, changes, *multi, why)) {
                 delete multi;

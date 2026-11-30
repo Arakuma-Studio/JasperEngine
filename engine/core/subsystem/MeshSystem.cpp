@@ -6734,6 +6734,19 @@ static std::string resolveObjTexture(const std::string& baseDir, const std::stri
     return baseDir + name;
 }
 
+std::vector<std::string> MeshSystem::getObjSubmeshMaterialNames(const ObjModelData& obj){
+    // as loadOBJ builds them: one submesh per .mtl material (one without materials), then reversed
+    std::vector<std::string> names;
+    for (const tinyobj::material_t& material : obj.materials) {
+        names.push_back(material.name);
+    }
+    if (names.empty()) {
+        names.emplace_back();
+    }
+    std::reverse(names.begin(), names.end());
+    return names;
+}
+
 bool MeshSystem::loadOBJ(Entity entity, const std::string filename, bool asyncLoad){
     if (isLoadOnMainThread()) {
         return prepareLoadOnMainThread(entity, filename, [this, entity, filename, asyncLoad]() {

@@ -5452,37 +5452,10 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         }
 
         if (opened){
-            // Sync linked materials with latest file contents on disk
-            for (Entity entity : targetScene->entities) {
-                editor::getEditorHost().reportLoadingProgress();
-                MeshComponent* mesh = targetScene->scene->findComponent<MeshComponent>(entity);
-                if (!mesh) continue;
-
-                for (unsigned int submeshIndex = 0; submeshIndex < mesh->numSubmeshes; submeshIndex++) {
-                    Material& material = mesh->submeshes[submeshIndex].material;
-                    if (material.name.empty()) continue;
-
-                    std::string normalizedPath = fs::path(material.name).lexically_normal().generic_string();
-
-                    fs::path materialPath = projectPath / normalizedPath;
-                    if (!fs::exists(materialPath) || fs::is_directory(materialPath)) continue;
-
-                    try {
-                        YAML::Node materialNode = DocumentFiles::read(materialPath, DocumentKind::Material).root;
-                        Material fileMaterial = Stream::decodeMaterial(materialNode);
-                        fileMaterial.name = AssetRef(normalizedPath, material.name.guid);
-
-                        if (material != fileMaterial) {
-                            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(material, fileMaterial);
-                            material = fileMaterial;
-                            mesh->submeshes[submeshIndex].needUpdateTexture = true;
-                            Catalog::updateEntity(targetScene->scene, entity, updateFlags);
-                            targetScene->needUpdateRender = true;
-                        }
-                    } catch (const std::exception& e) {
-                        Out::error("Error loading linked material file '%s': %s", materialPath.string().c_str(), e.what());
-                    }
-                }
+            // Linked materials take their files' current values (S98 REQ-29 reads prefabs the same way)
+            editor::getEditorHost().reportLoadingProgress();
+            if (applyLinkedMaterialFiles(targetScene->scene, true, "Scene '" + targetScene->name + "'")) {
+                targetScene->needUpdateRender = true;
             }
 
             // the fields its scripts declare now: they may have changed since the scene was saved
