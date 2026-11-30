@@ -1131,6 +1131,8 @@ const std::map<std::string, bool SceneDisplaySettings::*>& displayFlags() {
         {"show_foot_trails", &SceneDisplaySettings::showFootTrails},
         {"show_torso_direction", &SceneDisplaySettings::showTorsoDirection},
         {"frame_checks", &SceneDisplaySettings::frameChecks},
+        // S104 R113: every GameObject's script-field gizmos
+        {"field_gizmos", &SceneDisplaySettings::fieldGizmos},
         // S41 (in a scene with a Pixel Perfect Camera)
         {"pixel_zoom", &SceneDisplaySettings::pixelZoom},
         {"pixel_grid", &SceneDisplaySettings::pixelGrid},

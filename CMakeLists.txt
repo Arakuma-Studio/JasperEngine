@@ -1166,6 +1166,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ScriptAttach.cpp
     ${EDITOR_DIR}/util/ScriptPropertyCache.cpp
     ${EDITOR_DIR}/util/ScriptFieldInfo.cpp
+    ${EDITOR_DIR}/util/ScriptReferences.cpp
     ${EDITOR_DIR}/util/ScriptReloadService.cpp
     ${EDITOR_DIR}/util/ScriptStatus.cpp
     ${EDITOR_DIR}/util/SourceLocation.cpp
@@ -1521,6 +1522,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/Object2DGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/AnchorGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
@@ -1580,6 +1583,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/dataasset/DataAssets.cpp
     ${EDITOR_DIR}/window/InspectorDataAsset.cpp
     ${EDITOR_DIR}/window/ScriptValueEditor.cpp
+    ${EDITOR_DIR}/window/InspectorReferencedBy.cpp
+    ${EDITOR_DIR}/scenetool/ReferencePickTool.cpp
     ${EDITOR_DIR}/mcp/tools/DataAssetTools.cpp
     ${EDITOR_DIR}/window/InspectorIesProfile.cpp
     ${EDITOR_DIR}/window/InspectorAudioEffects.cpp

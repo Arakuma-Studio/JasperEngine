@@ -6,10 +6,14 @@
 // paint a cell): one cell holds one tile here, so every tile past a cell's first goes to an
 // overlay layer "<layer> (2)", "<layer> (3)", in the order LDtk draws them. Coordinates are y down
 // and flip to y up with the layer's row count; a level's Grid sits at its world position.
+//
+// That is S50's view of the file, which this file reads; LdtkLevelDesign.cpp then reads S104's
+// view of the same document (Levels, values, rules, objects; ImportPlan.h).
 
 #include "tilemap/import/LdtkImporter.h"
 
 #include "tilemap/import/ImportJsonReader.h"
+#include "tilemap/import/LdtkLevelDesign.h"
 
 #include "json.hpp"
 
@@ -18,6 +22,7 @@
 #include <cstdint>
 #include <exception>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -43,25 +48,32 @@ namespace jasperengine::editor::tilemapimport {
                 plan.format = "ldtk";
                 const json root = detail::parseJsonDocument(text, ctx);
                 if (!root.is_object()) ctx.fail("", "the document is not an LDtk project object");
+                readVersion(root, ctx);
 
                 readDefinitions(root, ctx);
                 defaultGridSize = detail::boundedInt(root, "defaultGridSize", 16, 1, 65536, ctx, "");
 
-                std::vector<std::pair<const json*, std::string>> levels;
+                std::vector<detail::LdtkWorldSource> worldSources;
+                std::vector<detail::LdtkLevelSource> levels;
                 if (const json* worlds = detail::findKey(root, "worlds"); worlds && worlds->is_array() && !worlds->empty()) {
                     for (size_t w = 0; w < worlds->size(); w++) {
                         const std::string worldPath = detail::indexPath("worlds", w);
+                        worldSources.push_back({&(*worlds)[w], worldPath});
                         const json* list = detail::findKey((*worlds)[w], "levels");
                         if (!list) continue;
-                        collectLevels(*list, detail::keyPath(worldPath, "levels"), levels, ctx);
+                        collectLevels(*list, detail::keyPath(worldPath, "levels"), static_cast<int>(w), levels, ctx);
                     }
                 } else {
+                    worldSources.push_back({&root, std::string()});
                     const json* list = detail::findKey(root, "levels");
                     if (!list) ctx.fail("levels", "the project has no levels");
-                    collectLevels(*list, "levels", levels, ctx);
+                    collectLevels(*list, "levels", 0, levels, ctx);
                 }
-                for (const auto& [level, path] : levels) readLevel(*level, path, ctx);
+                for (detail::LdtkLevelSource& level : levels) resolveExternal(level, ctx);
+                for (const detail::LdtkLevelSource& level : levels) readLevel(level);
                 if (offGridTiles > 0) warn(std::to_string(offGridTiles) + " tiles are off their layer's grid and snap to it");
+
+                detail::readLdtkLevelDesign(root, ctx, worldSources, levels, tilesetIndices, plan);
             }
 
         private:
@@ -76,15 +88,63 @@ namespace jasperengine::editor::tilemapimport {
             std::map<std::pair<int64_t, int>, std::map<int, uint8_t>> terrainMaps;   // (layer uid, tileset) -> intgrid value -> terrain value
             std::map<int64_t, int> intGridTilesets;               // layer uid -> generated tileset
             int64_t totalCells = 0;
+            std::vector<std::unique_ptr<json>> externals;   // the .ldtkl documents the level sources point into
 
             void warn(std::string message) { plan.warnings.push_back(std::move(message)); }
 
-            void collectLevels(const json& list, const std::string& path, std::vector<std::pair<const json*, std::string>>& out, const detail::SourceContext& ctx) const {
+            // R82: a file older than LDtk 1.0 has another shape; a newer major version may add data
+            void readVersion(const json& root, const detail::SourceContext& ctx) {
+                plan.sourceVersion = detail::getString(root, "jsonVersion", "", ctx, "");
+                if (plan.sourceVersion.empty()) {
+                    warn("The file has no jsonVersion; it is read as LDtk 1.x");
+                    return;
+                }
+                int64_t major = 0;
+                const size_t dot = plan.sourceVersion.find('.');
+                if (!detail::parseIntText(plan.sourceVersion.substr(0, dot), major)) {
+                    warn("The file's jsonVersion '" + plan.sourceVersion + "' is not a version number; it is read as LDtk 1.x");
+                    return;
+                }
+                if (major < 1) {
+                    ImportProblem p;
+                    p.kind = "unsupported_version";
+                    p.field = "jsonVersion";
+                    p.message = "the file is LDtk " + plan.sourceVersion + ", older than 1.0, whose files this importer does not read";
+                    p.fix = "open and save it in LDtk 1.x";
+                    p.file = fileName;
+                    throw detail::ParseFailure{std::move(p)};
+                }
+                if (major > 1) warn("The file is LDtk " + plan.sourceVersion + ", a newer major version than 1.x: it imports, but what that version added may be missing");
+            }
+
+            void collectLevels(const json& list, const std::string& path, int world, std::vector<detail::LdtkLevelSource>& out, const detail::SourceContext& ctx) {
                 if (!list.is_array()) ctx.fail(path, "expected an array of levels");
                 for (size_t i = 0; i < list.size(); i++) {
                     if (!list[i].is_object()) ctx.fail(detail::indexPath(path, i), "expected a level object");
-                    out.emplace_back(&list[i], detail::indexPath(path, i));
+                    detail::LdtkLevelSource level;
+                    level.level = &list[i];
+                    level.path = detail::indexPath(path, i);
+                    level.ctx = ctx;
+                    level.world = world;
+                    out.push_back(std::move(level));
                 }
+            }
+
+            // A level saved in its own file (.ldtkl) is read once, for both views
+            void resolveExternal(detail::LdtkLevelSource& level, const detail::SourceContext& ctx) {
+                const json* instances = detail::findKey(*level.level, "layerInstances");
+                const std::string relPath = detail::getString(*level.level, "externalRelPath", "", ctx, level.path);
+                if ((instances && instances->is_array()) || relPath.empty()) return;
+                std::string text;
+                const std::string file = detail::joinMapPath(std::string(), relPath);
+                if (!readFile || !readFile(file, text)) ctx.fail(detail::keyPath(level.path, "externalRelPath"), "cannot read the external level '" + file + "'");
+                detail::SourceContext externalCtx;
+                externalCtx.file = file;
+                externals.push_back(std::make_unique<json>(detail::parseJsonDocument(text, externalCtx)));
+                if (!externals.back()->is_object()) externalCtx.fail("", "the document is not a level object");
+                level.level = externals.back().get();
+                level.ctx = externalCtx;
+                level.path = std::string();
             }
 
             void readDefinitions(const json& root, const detail::SourceContext& ctx) {
@@ -158,6 +218,17 @@ namespace jasperengine::editor::tilemapimport {
                 data.nextId = static_cast<int32_t>(count);
 
                 readTileMetadata(ts, path, data, ctx);
+                out.sourceUid = uid;
+                if (const json* cached = detail::findKey(ts, "cachedPixelData")) {
+                    // one '0' or '1' per tile; LDtk ignores a string of another length, and so does this
+                    const json* opaque = detail::findKey(*cached, "opaqueTiles");
+                    if (opaque && opaque->is_string() && static_cast<int64_t>(opaque->get_ref<const std::string&>().size()) == count) {
+                        const std::string& flags = opaque->get_ref<const std::string&>();
+                        for (size_t id = 0; id < flags.size(); id++) {
+                            if (flags[id] == '1') out.opaqueTiles.push_back(static_cast<int32_t>(id));
+                        }
+                    }
+                }
 
                 const int index = static_cast<int>(plan.tilesets.size());
                 plan.tilesets.push_back(std::move(out));
@@ -255,27 +326,11 @@ namespace jasperengine::editor::tilemapimport {
 
             // ---- levels
 
-            void readLevel(const json& inlineLevel, const std::string& inlinePath, const detail::SourceContext& ctx) {
-                const json* level = &inlineLevel;
-                std::string path = inlinePath;
-                json external;
-                detail::SourceContext levelCtx = ctx;
-
+            void readLevel(const detail::LdtkLevelSource& source) {
+                const json* level = source.level;
+                const std::string& path = source.path;
+                const detail::SourceContext& levelCtx = source.ctx;
                 const json* instances = detail::findKey(*level, "layerInstances");
-                const std::string relPath = detail::getString(*level, "externalRelPath", "", ctx, path);
-                if ((!instances || !instances->is_array()) && !relPath.empty()) {
-                    std::string text;
-                    const std::string file = detail::joinMapPath(std::string(), relPath);
-                    if (!readFile || !readFile(file, text)) ctx.fail(detail::keyPath(path, "externalRelPath"), "cannot read the external level '" + file + "'");
-                    detail::SourceContext externalCtx;
-                    externalCtx.file = file;
-                    external = detail::parseJsonDocument(text, externalCtx);
-                    if (!external.is_object()) externalCtx.fail("", "the document is not a level object");
-                    level = &external;
-                    levelCtx = externalCtx;
-                    path = std::string();
-                    instances = detail::findKey(*level, "layerInstances");
-                }
                 if (!instances || !instances->is_array()) {
                     warn("Level '" + detail::getString(*level, "identifier", "", levelCtx, path) + "' has no layer instances and is skipped");
                     return;
@@ -428,18 +483,11 @@ namespace jasperengine::editor::tilemapimport {
                 const int64_t cellX = floorDiv(px, gridSize);
                 const int64_t cellY = floorDiv(py, gridSize);
 
-                const TilesetSource& source = data.sources[0];
-                const int stepX = data.tileWidth + source.spacing;
-                const int stepY = data.tileHeight + source.spacing;
-                const int64_t sourceX = sx - source.margin;
-                const int64_t sourceY = sy - source.margin;
-                const int columns = data.nextId > 0 && !data.tiles.empty() ? data.tiles.back().atX + 1 : 0;
-                const int rows = data.nextId > 0 && !data.tiles.empty() ? data.tiles.back().atY + 1 : 0;
-                if (sourceX < 0 || sourceY < 0 || sourceX % stepX != 0 || sourceY % stepY != 0 || sourceX / stepX >= columns || sourceY / stepY >= rows) {
+                const int64_t id = detail::ldtkTileId(data, sx, sy);
+                if (id < 0) {
                     warn("Layer '" + layerName + "': a tile's src (" + std::to_string(sx) + ", " + std::to_string(sy) + ") is outside tileset '" + data.name + "' and is skipped");
                     return;
                 }
-                const int64_t id = sourceY / stepY * columns + sourceX / stepX;
 
                 const int64_t flip = detail::getInt(tile, "f", 0, ctx, path);
                 uint32_t flags = 0;

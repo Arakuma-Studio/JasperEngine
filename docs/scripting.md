@@ -131,6 +131,44 @@ return Enemy
 - **Scenes.** None of these keys is stored in a scene: they are read from the script each time, so editing
   them changes no scene file. An enum value is stored as its name.
 
+### Gizmo hints in the Scene view
+
+The Scene view draws the hints of the selected GameObjects' scripts, and of every GameObject's while
+**Gizmos > Field Gizmos** is on (a view setting saved with your workspace, per scene; MCP:
+`set_scene_camera display: {"field_gizmos": true}`, read back in the result's `display`). With it off and
+nothing selected nothing is read. The editor draws from the declared hint and the stored value: no game
+code runs in Edit mode, and nothing is drawn in Play.
+
+| Hint | Drawn |
+|---|---|
+| `radius` | a circle around the GameObject; `unit = "cells"` multiplies by the cell width of the nearest Grid (on the GameObject or its nearest parent with one), world units without one |
+| `area` | a rectangle centred on the GameObject, the vec2 its width and height (`unit` as for `radius`, the cell's width and height) |
+| `points` | a dot at each position |
+| `path` | the positions joined in order, with a dot at each |
+| `loop` | the same, closed |
+| `link` | an arrow to each GameObject the reference (or each element of the list) holds; an unset element, a GameObject of another scene or one that no longer exists draws none |
+| `label` | the value as text under the GameObject, one line per label |
+| `tint` | the GameObject's frame in that colour, and every other hint of the GameObject takes it |
+
+- **Planes.** A vec2 lies in the plane of the nearest Grid (XY, or XZ with v along -z), XY without one; a
+  vec3 is an offset in 3D. Positions are offsets from the GameObject's position: its rotation and scale do
+  not apply.
+- **Errors.** A GameObject whose script has an unset `required` value, an enum name its list lacks or a
+  number out of range gets a red mark wherever its gizmos are drawn, also when it declares no hint and
+  whatever the other gizmo settings; hover it for the fixes.
+- **Handles.** The selected GameObject's `points`, `path` and `loop` positions get square handles: drag one
+  to move the position; it snaps to the centre of the nearest Grid's cell unless Ctrl is held, and Esc
+  during the drag puts it back. Each drag is one undo step. Add and remove positions with the list's rows in
+  the Inspector.
+- **Pick in Scene.** The crosshair button of a GameObject reference in the Inspector (and of each element of
+  a list of them) rings every GameObject of the scene the reference takes: any GameObject for
+  `type = "entity"`, one carrying the script for a script's name, one of the engine class for a class name
+  (`"Sprite"`, `"Camera"`). Click one to set it (one undo step), Esc or the button again to cancel.
+- **Referenced By.** The Inspector lists, under a GameObject's components, every script property of the
+  scene that references it; click a row to select that GameObject. Deleting a referenced GameObject sets
+  those references to None and says how many in the Console; one undo brings back the GameObject and the
+  references.
+
 ## Lua hot reload during Play
 
 Save a `.lua` file while the game plays and its new code runs in the objects that are already

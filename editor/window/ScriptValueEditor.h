@@ -5,7 +5,9 @@
 
 #include "script/ScriptProperty.h"
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -23,7 +25,14 @@ namespace jasperengine::editor {
         bool changed = false;
         bool editing = false;
     };
+    // What a GameObject reference's "Pick in Scene" assigns to (S104 R114): scripts[scriptIndex].<property>
+    // of the referrers, a list's element by its row
+    struct ScriptValuePick {
+        std::vector<Entity> referrers;
+        uint32_t scriptIndex = 0;
+        std::string property;
+    };
     ScriptValueEdit drawScriptValue(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value,
-                                    const std::string& id);
+                                    const std::string& id, const ScriptValuePick* pick = nullptr);
 
 }
