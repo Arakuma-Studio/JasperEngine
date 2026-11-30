@@ -224,6 +224,25 @@ TEST(TextureFormatSelector, ExplicitFormats){
     EXPECT_TRUE(choice.problems.empty());
     EXPECT_TRUE(choice.viaUastc);
 
+    // an uncompressed format that cannot hold the type's channels: the type's own, and a problem (#92)
+    TextureFormatInputs normal = selectorInputs(TextureFamily::Desktop, TextureImportType::Normal, false, false, TextureCookQuality::Normal);
+    normal.settings.format = "RGBA8";
+    choice = TextureFormatSelector::select(normal);
+    EXPECT_EQ(choice.format, F::RG8);
+    EXPECT_TRUE(choice.uncompressed);
+    EXPECT_EQ(choice.fallbackFrom, "RGBA8");
+    ASSERT_EQ(choice.problems.size(), 1u);
+    EXPECT_NE(choice.problems[0].find("normal"), std::string::npos) << choice.problems[0];
+    normal.settings.format = "RG8";
+    choice = TextureFormatSelector::select(normal);
+    EXPECT_EQ(choice.format, F::RG8);
+    EXPECT_TRUE(choice.problems.empty());
+    TextureFormatInputs hdr = selectorInputs(TextureFamily::Desktop, TextureImportType::HDR, false, true, TextureCookQuality::Normal);
+    hdr.settings.format = "RGBA8";
+    EXPECT_EQ(TextureFormatSelector::select(hdr).format, F::RGBA16F);
+    hdr.settings.format = "RGB9E5";
+    EXPECT_EQ(TextureFormatSelector::select(hdr).format, F::RGB9E5);
+
     EXPECT_TRUE(TextureFormatSelector::isFormatName("ASTC_4x4"));
     EXPECT_TRUE(TextureFormatSelector::isFormatName("UASTC_HDR"));
     EXPECT_FALSE(TextureFormatSelector::isFormatName("PVRTC"));

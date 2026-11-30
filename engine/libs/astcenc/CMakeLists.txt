@@ -1,6 +1,7 @@
 # astc-encoder 5.7.0 - https://github.com/ARM-software/astc-encoder (tag 5.7.0), Apache-2.0
 # (LICENSE.txt). ASTC LDR encoding and decoding of the editor's texture cook (S14,
-# README.jasper.md). Editor only. Replaces upstream's Source/cmake_core.cmake for the library.
+# README.jasper.md), and the decode of mobile players. Replaces upstream's
+# Source/cmake_core.cmake for the library.
 #
 # Always invariant (upstream's ASTCENC_INVARIANCE=ON): no fused multiply-adds, precise floating
 # point, so SSE4.1 (x86-64), NEON (arm64) and scalar builds write byte-identical blocks and the
@@ -11,6 +12,11 @@ jasperengine_glob_escape(ASTCENC_GLOB_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 file(GLOB ASTCENC_SOURCES CONFIGURE_DEPENDS ${ASTCENC_GLOB_DIR}/Source/astcenc_*.cpp)
 
 add_library(astcenc STATIC ${ASTCENC_SOURCES})
+# a game's tree (ASTCENC_DECOMPRESSOR, set by engine/CMakeLists.txt): upstream's decompressor-only
+# build, the compression code compiled out (the CPU decode of a player without ASTC sampling)
+if(ASTCENC_DECOMPRESSOR)
+    target_compile_definitions(astcenc PRIVATE ASTCENC_DECOMPRESS_ONLY)
+endif()
 
 target_include_directories(astcenc SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 

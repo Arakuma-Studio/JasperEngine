@@ -61,3 +61,17 @@ TEST(MacBundle, PrivacyManifestAndPlistEntries) {
 }
 
 }  // namespace MacBundleTest_cpp
+
+namespace MacBundleTest_cpp {
+
+// a Developer ID signature gets a secure timestamp, which notarization requires (red before: the
+// bundle was signed without one, and notarytool refused it); an ad hoc signature takes none
+TEST(MacBundle, ADeveloperIdSignatureIsTimestamped) {
+    const std::vector<std::string> developerId = platform::codesignArguments("codesign", "Developer ID Application: Example (TEAM123456)", "Game.app");
+    EXPECT_EQ(developerId, (std::vector<std::string>{"codesign", "--force", "--deep", "--options", "runtime", "--timestamp", "--sign",
+                                                     "Developer ID Application: Example (TEAM123456)", "Game.app"}));
+    const std::vector<std::string> adHoc = platform::codesignArguments("codesign", "-", "Game.app");
+    EXPECT_EQ(adHoc, (std::vector<std::string>{"codesign", "--force", "--deep", "--options", "runtime", "--sign", "-", "Game.app"}));
+}
+
+}  // namespace MacBundleTest_cpp

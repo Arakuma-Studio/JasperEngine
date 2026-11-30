@@ -28,9 +28,12 @@ freely, subject to the following restrictions:
 
 namespace SoLoud
 {
+	// JasperEngine local patch: under the audio mutex, which the mixer holds for the whole mix
 	void Soloud::setPostClipScaler(float aScaler)
 	{
+		lockAudioMutex_internal();
 		mPostClipScaler = aScaler;
+		unlockAudioMutex_internal();
 	}
 
 	void Soloud::setMainResampler(unsigned int aResampler)
@@ -39,10 +42,13 @@ namespace SoLoud
 			mResampler = aResampler;
 	}
 
+	// JasperEngine local patch: under the audio mutex, which the mixer holds for the whole mix
 	void Soloud::setGlobalVolume(float aVolume)
 	{
+		lockAudioMutex_internal();
 		mGlobalVolumeFader.mActive = 0;
 		mGlobalVolume = aVolume;
+		unlockAudioMutex_internal();
 	}		
 
 	result Soloud::setRelativePlaySpeed(handle aVoiceHandle, float aSpeed)
