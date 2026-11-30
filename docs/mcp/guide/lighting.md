@@ -69,6 +69,21 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
 
 ## Baked lighting
 
+- A Mixed light (`light` `bakeMode: "mixed"`, point and spot lights only) takes its shadows from
+  static geometry from the scene's bake. The order: the static meshes contribute (`set_properties`
+  `mesh` `contributeBakedLighting: true`; a model without a second UV set needs
+  `set_model_import_settings` `generate_lightmap_uvs: true`), then the lights, then
+  `bake_lighting`, then `get_lighting_info`: every Mixed light `bake_state: "baked"` and no
+  findings. Look at it with `set_scene_camera` `display: {draw_mode: "baked_shadow_mask"}`.
+- What needs a bake again: moving a Mixed light, its `range`, `shadowSourceRadius` or `bakeBounce`,
+  and moving, changing, adding or removing a contributor or the bake settings. `set_properties`
+  says so in `next`, and `get_lighting_info` lists the light as `stale` with its reasons. Colour,
+  intensity, effect, pattern, `indirectMultiplier` and `bounceTint` need no bake: never call
+  `bake_lighting` for them.
+- A `bake_lighting` result with `status: "running"` and a `job_id`: poll `get_job` with that id;
+  calling `bake_lighting` again does not make it faster.
+- A `bake_lighting` error or a finding names its fix (the `set_properties` or `bake_lighting
+  settings` call): make it, then bake once.
 - A light that should flicker, pulse, strobe or flash (a candle, fire, torch, failing fluorescent
   tube, lightning, passing clouds): `apply_light_preset` with the look's id (no `preset`: the list
   with what each sets), with `entity` on an existing Light, without to create one. It sets the
