@@ -97,6 +97,7 @@
 #include "util/PhysicsMaterialAssets.h"
 #include "window/ApplyPaletteDialog.h"
 #include "window/PaletteWindow.h"
+#include "tilemap/TileRulesEdit.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetEditorWindow.h"
 #include "tilemap/TilesetPool.h"
@@ -307,6 +308,24 @@ static void makeTilesetFileIcon(int size, std::vector<uint8_t>& rgba) {
     const uint32_t cells[] = {0x4A7C59, 0x6AA36F, 0x8A6A3F, 0x4A7C59, 0x6AA36F, 0x3A6FD8, 0x8A6A3F, 0x4A7C59, 0x6AA36F, 0x3A6FD8, 0x3A6FD8, 0x8A6A3F};
     for (int i = 0; i < 12; i++) {
         image.fillRect(px(8 + (i % 4) * 12.5f), px(12 + (i / 4) * 14.0f), px(11.5f), px(13), editor::PoseColor::hex(cells[i]));
+    }
+    rgba = image.getPixels();
+}
+
+// The .tilerules icon (S104 R117): a 3 x 3 value pattern on the left, the tiles it draws on the right
+static void makeTileRulesFileIcon(int size, std::vector<uint8_t>& rgba) {
+    editor::PoseImage image(size, size);
+    const float s = static_cast<float>(size) / 64.0f;
+    auto px = [s](float v) { return static_cast<int>(v * s); };
+    image.fillRect(px(4), px(8), px(56), px(48), editor::PoseColor::hex(0x2B2F36));
+    const uint32_t values[] = {0x2B2F36, 0x3A6FD8, 0x2B2F36, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F, 0x8A6A3F};
+    for (int i = 0; i < 9; i++) {
+        image.fillRect(px(8 + (i % 3) * 8.0f), px(16 + (i / 3) * 8.0f), px(7), px(7), editor::PoseColor::hex(values[i] == 0x2B2F36 ? 0x454B55 : values[i]));
+    }
+    image.drawLine(31.0f * s, 28.0f * s, 37.0f * s, 28.0f * s, 2.0f * s, editor::PoseColor::hex(0xD0D4DA));
+    const uint32_t tiles[] = {0x6AA36F, 0x4A7C59, 0x6AA36F, 0x8A6A3F};
+    for (int i = 0; i < 4; i++) {
+        image.fillRect(px(40 + (i % 2) * 8.0f), px(20 + (i / 2) * 8.0f), px(7.5f), px(7.5f), editor::PoseColor::hex(tiles[i]));
     }
     rgba = image.getPixels();
 }
@@ -1346,6 +1365,8 @@ ImU32 editor::ProjectWindow::fileSeparatorColor(const FileEntry& fe) const{
             return ImGui::GetColorU32(ImVec4(0.94f, 0.49f, 0.34f, 1.0f));
         case FileType::TILESET:
             return ImGui::GetColorU32(ImVec4(0.42f, 0.73f, 0.44f, 1.0f));
+        case FileType::TILE_RULES:
+            return ImGui::GetColorU32(ImVec4(0.54f, 0.42f, 0.25f, 1.0f));
         case FileType::MESH_ASSET:
             return ImGui::GetColorU32(ImVec4(0.56f, 0.72f, 0.91f, 1.0f));
         case FileType::NONE:
@@ -2491,6 +2512,17 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                         }
                     }
                 }
+                // S104 R117: a value table and one rule layer drawing with this tileset
+                if (!file.isDirectory && file.type == FileType::TILESET && project->isInsideAssetsPath(currentPath / file.name)) {
+                    const bool createRules = ImGui::MenuItem(ICON_FA_TABLE_CELLS " Create Tile Rules");
+                    uiBuilding.contextMenu.push_back({"Create Tile Rules", lastItemRect()});
+                    if (createRules) {
+                        std::string error;
+                        const fs::path created = tilemap::createTileRulesAsset(project, currentPath, currentPath / file.name, error);
+                        if (created.empty()) Backend::getApp().registerAlert("Create Tile Rules", "The Tile Rules could not be written: " + error);
+                        else selectCreated(currentPath, created.filename().string(), true);
+                    }
+                }
                 if (!file.isDirectory && Util::isAudioFile(file.name) && hasAudioSelection()) {
                     if (ImGui::MenuItem(ICON_FA_MUSIC " Create Sound Event from Clips")) {
                         assetsCreateSoundEventFromClips();
@@ -3301,6 +3333,9 @@ editor::FileEntry editor::ProjectWindow::makeFileEntry(const fs::path& path, con
         }else if (Util::isTilesetFile(fileEntry.extension)){
             fileEntry.type = FileType::TILESET;
             fileEntry.icon = tilesetIcon.getRender();
+        }else if (Util::isTileRulesFile(fileEntry.extension)){
+            fileEntry.type = FileType::TILE_RULES;
+            fileEntry.icon = tileRulesIcon.getRender();
         }else if (Util::isMeshAssetFile(fileEntry.extension)){
             fileEntry.type = FileType::MESH_ASSET;
             fileEntry.icon = meshAssetIcon.getRender();
@@ -4919,6 +4954,7 @@ void editor::ProjectWindow::show() {
         physicsMaterialIcon.load();
         proceduralIcon(paletteIcon, paletteIconPixels, "editor:resources:palette_icon", makePaletteFileIcon);
         proceduralIcon(tilesetIcon, tilesetIconPixels, "editor:resources:tileset_icon", makeTilesetFileIcon);
+        proceduralIcon(tileRulesIcon, tileRulesIconPixels, "editor:resources:tile_rules_icon", makeTileRulesFileIcon);
         proceduralIcon(meshAssetIcon, meshAssetIconPixels, "editor:resources:mesh_asset_icon", makeMeshAssetFileIcon);
 
         scanDirectory(project->getProjectPath().string());
@@ -5415,6 +5451,21 @@ void editor::ProjectWindow::assetsCreateTileset(const fs::path& directory) {
     const fs::path created = editorWindow->createEmpty(directory);
     if (created.empty()) {
         Backend::getApp().registerAlert("Create Tileset", "The tileset could not be written (see the Console).");
+        return;
+    }
+    selectCreated(directory, created.filename().string(), true);
+}
+
+void editor::ProjectWindow::assetsCreateTileRules(const fs::path& directory) {
+    if (!fs::is_directory(directory)) {
+        Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
+        return;
+    }
+    focusProjectPanel(this);
+    std::string error;
+    const fs::path created = tilemap::createTileRulesAsset(project, directory, {}, error);
+    if (created.empty()) {
+        Backend::getApp().registerAlert("Create Tile Rules", "The Tile Rules could not be written: " + error);
         return;
     }
     selectCreated(directory, created.filename().string(), true);
@@ -6088,6 +6139,7 @@ void editor::ProjectWindow::createAsset(AssetCreateKind kind, const fs::path& di
         case AssetCreateKind::Palette: assetsCreatePalette(directory); break;
         case AssetCreateKind::NoiseGraph: assetsCreateNoiseGraph(std::string(), directory); break;
         case AssetCreateKind::Tileset: assetsCreateTileset(directory); break;
+        case AssetCreateKind::TileRules: assetsCreateTileRules(directory); break;
         default: break;
     }
 }

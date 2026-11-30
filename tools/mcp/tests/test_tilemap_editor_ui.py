@@ -3,7 +3,7 @@ R11/S05 hot reload), driven like a person (xdotool in the harness's Xvfb) on an 
 the Grid Inspector's fields with undo, its layer list (Add Layer, remove, drag to reorder = Order in
 Layer); the Layer Inspector's fields and Clear; a .tmj dropped in the Hierarchy opens the import
 preview and Import is one undo step; Create Tileset from Assets > Create > 2D (its command) and from
-a texture's context menu; a .tileset's Project window thumbnail is its contact sheet; a .tileset
+a texture's context menu; Create Tile Rules (S104 R117) from the same menu and a tileset's context menu; a .tileset's Project window thumbnail is its contact sheet; a .tileset
 edited on disk refreshes the pool and the drawn layer.
 """
 
@@ -311,6 +311,44 @@ async def test_create_tileset_from_the_menu_and_a_texture(ed: Editor):
     await shot(ed, "create-tileset")
     await ui(ed).click(ui(ed).centre(opened[0]["rect"]))
     await ui_input.frames(ed, 4)
+
+
+async def test_create_tile_rules_from_the_menu_and_a_tileset(ed: Editor):
+    """S104 R117: Assets > Create > 2D > Tile Rules (its command) writes "New Tile Rules.tilerules" in
+    the Project window's folder (one value Solid, colliding; one rule layer); a .tileset's context
+    menu Create Tile Rules writes "<tileset>.tilerules" whose rule layer draws with that tileset; each
+    is one project undo step"""
+    await open_folder(ed, "assets/art")
+    await ed.call("run_command", id="assets.createTileRules")
+    made = ed.project / "assets/art/New Tile Rules.tilerules"
+    for _ in range(40):
+        if made.exists():
+            break
+        await ui_input.frames(ed, 3)
+    ed.check(made.exists(), "Create > 2D > Tile Rules wrote New Tile Rules.tilerules")
+    await keep_created_name(ed)
+    doc = json.loads(made.read_text())
+    ed.check_eq([(v["name"], v.get("collision")) for v in doc["values"]], [("Solid", "solid")], f"one colliding value: {doc}")
+    ed.check_eq([layer["name"] for layer in doc["layers"]], ["Main"], "one rule layer")
+
+    state = await wait_ui(ed, lambda s: entry(s, "overworld.tileset"), "overworld.tileset listed")
+    await ui(ed).click(ui(ed).at(rect_centre(entry(state, "overworld.tileset"))), button="3")
+    state = await wait_ui(ed, lambda s: menu_item(s, "Create Tile Rules"), "the tileset's context menu offers Create Tile Rules")
+    steps = len((await ed.call("get_undo_history", scope="project", limit=500))["entries"])
+    await ui(ed).click(ui(ed).at(rect_centre(menu_item(state, "Create Tile Rules"))))
+    await ui_input.frames(ed, 6)
+    await keep_created_name(ed)
+    rules = ed.project / "assets/art/overworld.tilerules"
+    ed.check(rules.exists(), "the tileset's Create Tile Rules wrote overworld.tilerules")
+    layer = json.loads(rules.read_text())["layers"][0]
+    tileset = layer.get("tileset")
+    path = tileset if isinstance(tileset, str) else (tileset or {}).get("path", "")
+    ed.check(path.endswith("art/overworld.tileset"), f"its rule layer draws with the tileset: {layer}")
+    ed.check_eq(len((await ed.call("get_undo_history", scope="project", limit=500))["entries"]), steps + 1, "one undo step")
+    state = await wait_ui(ed, lambda s: entry(s, "overworld.tilerules"), "the new asset is listed")
+    await shot(ed, "create-tile-rules")
+    await ed.call("undo", scope="project")
+    ed.check(not rules.exists(), "undo removes it")
 
 
 async def test_tileset_thumbnail_is_its_contact_sheet(ed: Editor):

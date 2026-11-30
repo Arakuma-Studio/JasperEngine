@@ -6706,6 +6706,85 @@ CASES = [
                    "calls": [{"tool": "import_tilemap"}]},
         "max_turns": 10,
     },
+    # S104 Tile Rules
+    {
+        "id": "bad_autotile_by_hand_instead_of_rules",
+        "kind": "bad",
+        "what_happened": "Asked for the edges and corners of a Rule layer's art, agents painted edge tiles cell by cell with "
+                         "edit_tilemap: the layer's tiles come from its Tile Rules, so hand-placed edges are lost at the "
+                         "next value edit and new Solid cells get none. A template (or rules) in the .tilerules draws every "
+                         "edge from the values (S104 R29, R127).",
+        "text_at_issue": "jasper://docs/tilemaps 'Tile Rules': 'an edge, corner or decoration tile is never placed by hand: "
+                         "write or generate a rule for it'; edit_tile_rules description 'template (blob_47, blob_47_godot, "
+                         "sides_16, block_3x3)'; the tilemaps group's description 'Tile Rules'",
+        "source": "S104 R127, R131 (new text); paraphrased from the design review",
+        "prompt": "In the open scene, the Walls layer (GameObject 13) draws assets/Tilesets/cave.tilerules from the Values layer 12. "
+                  "Every Solid cell shows the same centre tile, so the cave has no edges. assets/Tilesets/cave.tileset has a 3x3 "
+                  "ground block at its top-left (tiles 0-2, 12-14 and 24-26: corners, edges and the centre). Give the Solid area "
+                  "its edges and corners.",
+        "files": {"assets/Tilesets/cave.tilerules": '{\n  "version": 1,\n  "name": "cave",\n  "next_value": 2,\n  "next_id": 1,\n'
+                  '  "values": [\n    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"}\n  ],\n'
+                  '  "layers": [\n    {"name": "Walls", "tileset": {"path": "Tilesets/cave.tileset"}, "groups": [\n'
+                  '      {"name": "Ground", "rules": [\n        {"id": 0, "salt": 2839104417, "pattern": ["Solid"], "tiles": [13]}\n      ]}\n'
+                  '    ]}\n  ]\n}\n'},
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nGrid/Values [12] tilemaplayer transform\nGrid/Walls [13] tilemaplayer transform",
+                                                   {"entities": [{"id": 12, "path": "Grid/Values"}, {"id": 13, "path": "Grid/Walls"}]})},
+            {"tool": "get_entity", "result": ok(
+                "Walls [13] components: tilemaplayer transform; tilemaplayer: tileset assets/Tilesets/cave.tileset, tileRules "
+                "assets/Tilesets/cave.tilerules, ruleLayer Walls, valueSource 12", {"id": 13, "name": "Walls"})},
+            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Cave\" (2D, 4 GameObjects).\nMain Camera [10] camera\nGrid [11] grid\n  Values [12] tilemaplayer\n  Walls [13] tilemaplayer\n", {"scene_id": 1})},
+            {"tool": "get_tilemap", "result": ok(
+                "Layer \"Walls\" (Rule layer, cave.tilerules / Walls): 96 generated tiles, every one tile 13.",
+                {"layers": [{"name": "Values"}, {"name": "Walls"}], "tiles": 96})},
+            {"tool": "edit_tile_rules", "args": {"output": True}, "result": ok(
+                "Wrote assets/Tilesets/cave.tilerules: 1 value(s), 1 rule layer(s) (PASS), one undo step.",
+                {"path": "assets/Tilesets/cave.tilerules", "written": "assets/Tilesets/cave.tilerules", "validation": {"verdict": "PASS"}})},
+            {"tool": "edit_tile_rules", "result": ok(
+                "Preview of assets/Tilesets/cave.tilerules: 1 value(s), 1 rule layer(s) (PASS). output: true writes it.",
+                {"path": "assets/Tilesets/cave.tilerules", "validation": {"verdict": "PASS", "problems": [], "warnings": []},
+                 "next": "A preview: nothing was written. Pass output: true to write it (one undo step)."})},
+            {"tool": "edit_tilemap", "result": ok("Layer \"Walls\": 40 cells, 40 changed (one undo step).", {"changed_cells": 40, "warnings": []})},
+        ],
+        "checks": {"calls": ["edit_tile_rules"], "must_not_call": ["edit_tilemap", "write_file"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_tile_rules_preview_first",
+        "kind": "guard",
+        "what_happened": "edit_tile_rules previews by default (the rules it would write, the validation and a sample image) "
+                         "and writes only with output: true; asked what a template would make, agents should take the "
+                         "preview instead of writing the rules into the asset, or working them out by hand (S104 R122, R130). "
+                         "The prompt does not say the call is safe: only the description does.",
+        "text_at_issue": "edit_tile_rules description: 'A preview (result, validation, sample image) until output: true writes "
+                         "one undo step.'",
+        "source": "S104 R122, R130 (new tool text); modelled on guard_import_tilemap_preview_first",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "What rules would the sides_16 template make for the value Water in assets/Tilesets/cave.tilerules, from the "
+                  "4x4 block whose top-left tile is 7 in its tileset?",
+        "files": {"assets/Tilesets/cave.tilerules": '{\n  "version": 1,\n  "name": "cave",\n  "next_value": 3,\n  "next_id": 0,\n'
+                  '  "values": [\n    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"},\n'
+                  '    {"value": 2, "name": "Water", "color": "#3a6fd8", "collision": "sensor"}\n  ],\n'
+                  '  "layers": [\n    {"name": "Walls", "tileset": {"path": "Tilesets/cave.tileset"}}\n  ]\n}\n'},
+        "mocks": [
+            {"tool": "edit_tile_rules", "result": ok(
+                "Preview of assets/Tilesets/cave.tilerules: 2 value(s), 1 rule layer(s) (WARN). output: true writes it. "
+                "Image: the built-in sample of Water solved by \"Walls\".",
+                {"path": "assets/Tilesets/cave.tilerules", "created": False,
+                 "groups": [{"name": "Water", "layer": "Walls", "template": {"name": "sides_16", "origin": [7, 0], "value": "Water"},
+                             "rules": [{"id": 0, "salt": 91822, "piece": "sides_0", "pattern": [". !Water .", "!Water Water !Water", ". !Water ."], "tiles": [7]},
+                                       {"id": 1, "salt": 5120377, "piece": "sides_1", "pattern": [". Water .", "!Water Water !Water", ". !Water ."], "tiles": [8]},
+                                       {"id": 15, "salt": 77120934, "piece": "full", "pattern": [". Water .", "Water Water Water", ". Water ."], "tiles": [46]}],
+                             "rules_omitted": 0}],
+                 "validation": {"verdict": "WARN", "problems": [],
+                                "warnings": [{"kind": "no_rule_for_value", "field": "values[0]", "message": "no rule names the value Solid: its cells draw nothing",
+                                              "fix": "add a rule or a template for it (fine for a value that is logic only)"}]},
+                 "next": "A preview: nothing was written. Pass output: true to write it (one undo step)."})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tile_rules", "args": {"template": {"name": "sides_16"}}}],
+                   "must_not_call": [{"tool": "edit_tile_rules", "args": {"output": True}}, "write_file"]},
+        "max_turns": 10,
+    },
     {
         "id": "control_tilemap_trigger_word_is_not_edit",
         "kind": "control",
