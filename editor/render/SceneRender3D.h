@@ -70,6 +70,8 @@ namespace jasperengine::editor{
         GizmoLineBatch fogVolumeLines;
         // a selected Fog Zone's shape and, fainter, its blend shell (docs/specs/S101-vapor.md R27)
         GizmoLineBatch fogZoneLines;
+        // a selected Decal Projector's box and the direction it projects (docs/specs/decal-projector.md)
+        GizmoLineBatch decalLines;
         GizmoLineBatch controllerLines;
         GizmoLineBatch waterVolumeLines;
         GizmoLineBatch waterExcluderLines;
@@ -109,6 +111,7 @@ namespace jasperengine::editor{
         void createOrUpdateReflectionProbeLines(Entity entity, const Transform& transform, const ReflectionProbeComponent& probe, bool visible);
         void createOrUpdateFogVolumeLines(Entity entity, const Transform& transform, const LocalVolumetricFogComponent& volume, bool visible);
         void createOrUpdateFogZoneLines(Entity entity, const Transform& transform, const FogZoneComponent& zone, bool visible);
+        void createOrUpdateDecalLines(Entity entity, const Transform& transform, const DecalProjectorComponent& projector, bool visible);
         void createOrUpdateWaterVolumeLines(Entity entity, const Transform& transform, const WaterVolumeComponent& volume, bool visible, bool highlighted);
         void createOrUpdateWaterExcluderLines(Entity entity, const Transform& transform, const WaterExcluderComponent& excluder, bool visible, bool highlighted);
         void createOrUpdateWaterWakeLines(Entity entity, const Transform& transform, const WaterWakeComponent& wake, bool visible);

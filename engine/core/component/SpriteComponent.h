@@ -90,11 +90,21 @@ namespace jasperengine{
 
         unsigned int width = 0;
         unsigned int height = 0;
+        // runtime (#549): the size a legacy sprite at 0 x 0 took from the frame it shows (0: none).
+        // While width and height are still these they follow each frame and save as 0
+        unsigned int autoWidth = 0;
+        unsigned int autoHeight = 0;
+        bool isAutoSized() const { return sheet.empty() && autoWidth != 0 && width == autoWidth && height == autoHeight; }
 
+        // the image's orientation: set from its camera while automaticFlipY (true on a world
+        // camera, false on a UI one), else as stored
         bool automaticFlipY = true;
         bool flipY = false;
         // Unity's Flip X (S94 F29): the quad mirrored about the pivot, in every draw mode
         bool flipX = false;
+        // Unity's Flip Y (#371): the image drawn upside down against its camera's orientation
+        // (applied while automaticFlipY)
+        bool mirrorY = false;
 
         float textureScaleFactor = 0.0;
 

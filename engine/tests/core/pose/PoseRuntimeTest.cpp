@@ -92,6 +92,25 @@ TEST(PoseRuntime, SamplingBetweenFrames){
     EXPECT_LT(poseRuntimeMaxDifference(out, wrapped), 1e-4);
 }
 
+// #117 (pose-hand-shapes AC3): only an animation with a hand shape drives the fingers, and playback
+// interpolates the shape between frames
+TEST(PoseRuntime, HandShapesOnlyWhenTheAnimationHasOne){
+    auto runtime = loaded(armsAnimation(true), tposeRig());
+    EXPECT_FALSE(runtime->handsUsed);
+    PoseAnimationData data = armsAnimation(true);
+    const size_t fist = (size_t)handValueIndex(BodySide::Left, HandValue::Middle);
+    data.poses[1].body.hands[fist] = 1.0f;
+    runtime = loaded(data, tposeRig());
+    EXPECT_TRUE(runtime->handsUsed);
+    const size_t last = runtime->frames().size() - 1;
+    const float frameTime = runtime->length / (float)last;
+    HumanPose out;
+    runtime->samplePlayback(3.25f * frameTime, out);
+    const HumanPose& a = runtime->frames()[3];
+    const HumanPose& b = runtime->frames()[4];
+    EXPECT_NEAR(out.hands[fist], a.hands[fist] + (b.hands[fist] - a.hands[fist]) * 0.25f, 1e-5);
+}
+
 TEST(PoseRuntime, SteppedPlaybackShowsThePreviousFrame){
     PoseAnimationData data = armsAnimation(true);
     data.settings.stepRate = 12;

@@ -132,6 +132,15 @@ namespace jasperengine::editor{
 
     // What closing a scene with unsaved changes does, the Unsaved Changes dialog's answer
     // given up front (Project's non-interactive APIs): Cancel fails and closes nothing
+    // What a refresh does to a stored script property value that equals the property's old
+    // default when the script declares a new one (Project Settings > Scripting > Changed Property
+    // Defaults): Keep leaves every stored value as it is (Unity: a serialized value never follows
+    // a code default); Follow moves it to the new default and logs it
+    enum class ChangedPropertyDefaults {
+        Follow,
+        Keep
+    };
+
     enum class UnsavedChoice {
         Cancel,
         Save,
@@ -1107,6 +1116,7 @@ namespace jasperengine::editor{
         std::filesystem::path luaDir;
         std::vector<std::filesystem::path> scriptDirs;  // extra C++ include and source roots
         int cxxStandard;  // C++ standard for Play and exported builds
+        ChangedPropertyDefaults changedPropertyDefaults = ChangedPropertyDefaults::Follow;
         bool physics2DEnabled;  // Box2D in exported builds; Play always has it
         bool physics3DEnabled;  // Jolt in exported builds; Play always has it
         bool runtimeShadersEnabled;  // exported builds compile the shader variants they lack
@@ -1845,6 +1855,9 @@ namespace jasperengine::editor{
         static constexpr PbrTier defaultMobilePbrTier = PbrTier::REDUCED;
         static constexpr LightMode defaultLightMode = LightMode::AUTOMATIC;
         static constexpr int defaultCxxStandard = cxxStandards[0];
+        // a project file without the key is older and keeps following defaults; a project made now keeps stored values
+        static constexpr ChangedPropertyDefaults defaultChangedPropertyDefaults = ChangedPropertyDefaults::Follow;
+        static constexpr ChangedPropertyDefaults newProjectChangedPropertyDefaults = ChangedPropertyDefaults::Keep;
 
         Project();
         ~Project();
@@ -2132,6 +2145,10 @@ namespace jasperengine::editor{
 
         void setCxxStandard(int standard);
         int getCxxStandard() const;
+
+        void setChangedPropertyDefaults(ChangedPropertyDefaults mode) { changedPropertyDefaults = mode; }
+        ChangedPropertyDefaults getChangedPropertyDefaults() const { return changedPropertyDefaults; }
+        bool followsPropertyDefaults() const { return changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
 
         void setPhysics2DEnabled(bool enabled);
         bool isPhysics2DEnabled() const;

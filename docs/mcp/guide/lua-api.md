@@ -185,6 +185,9 @@ label, defaults to `name`), `type` (string, case-insensitive; default `float` if
 | any other string = a wrapper class name (see list below) | an instance of that wrapper class for the referenced entity; `nil` if unassigned | none |
 | any other string = a Lua script class name (e.g. `"Enemy"`) | that GameObject's `Enemy` script instance table (its `self`) | none |
 
+A changed `default` reaches values the scenes store only under `scripting.changed_property_defaults` = `follow`
+(older projects); `keep` (new projects) leaves them. A property the stored scene lacks starts at its default at runtime.
+
 A data class name wins over a script of the same name. The Inspector shows a list as rows with Add (+),
 reorder and Remove, and a Data Asset field as a picker of the class's assets.
 
@@ -1148,7 +1151,7 @@ count. A tag the project does not define logs "Tag: X is not defined." and finds
 
 | Name | Kind |
 |---|---|
-| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional) |
+| `PrefabAsset.load(nameOrPathOrGuid)` / `PrefabAsset.load(id)` | static fn, e.g. `PrefabAsset.load("enemies/Enemy")` (".prefab" optional; the path from the project or from `assets/`, or the file name of a prefab no other shares) |
 | `PrefabAsset()` | empty constructor |
 | `id`, `valid`, `guid`, `path`, `name` | ro properties |
 | `isValid()` | method |
@@ -1267,7 +1270,9 @@ An engine overlay that covers the screen in an ink colour and reveals it again: 
 loads and covers the HUD's layer scenes and the loading scene (`jasper://docs/pixel-fx` has every
 kind and option). Kinds are names or `TransitionKind` values (`IRIS`, `BLINDS`, `SLASH`,
 `PIXEL_DISSOLVE`, `CRT_OFF`, `BURN_AWAY`, `FADE`); a left-out kind, duration or option comes from
-Project Settings > Graphics > Screen Transitions. Unscaled time.
+Project Settings > Graphics > Screen Transitions (the rim then takes the project's ramp, or the
+built-in orange ember ramp: give `opts.rampColors = {"#1a1a2e", "#ffffff"}`, 1-16 colours inner to
+outer, or `palette` and `ramp` for a matching rim). Unscaled time.
 
 | Member | |
 |---|---|
@@ -1321,6 +1326,7 @@ Entities are plain integers (`0` = none).
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
 | `isEntityCreated(e)` | |
+| `hasComponent(e, className)` | whether entity `e` has the component of that wrapper (`"Mesh"`, `"Camera"`...) |
 | `setEntityActive(e, b)`, `isEntityActive(e)`, `isEntityActiveInHierarchy(e)` | |
 | `setEntityTag(e, tag)` (tag must be defined in project), `getEntityTag(e)` | |
 | `setEntityLayer(e, n)`, `getEntityLayer(e)` | |
@@ -1332,12 +1338,13 @@ Entities are plain integers (`0` = none).
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |
+| `sceneTime` (number, rw), `sceneTimePaused` (bool, rw) | the scene clock game-time shaders animate on (`Water.getTime(scene)`): seconds the scene has run, scaled by `Time.timeScale`; set it to jump the animation, pause it to hold it while the game runs (it already holds while the game is paused) |
 | `fixedTimestep` (number, rw) | the fixed step (seconds) while this is the main scene, 0 = the project's (default); the scene setting `fixed_timestep`. A load into this scene applies it before its scripts' `init`; a load into a scene without one after it brings the project's back. Setting it at runtime takes effect at the next load: change the running step with `Time.fixedDeltaTime` |
 | `physics2DSubSteps` (integer, rw) | Box2D sub-steps of each fixed step, 1-16 (default 4); the scene setting `physics_2d_sub_steps` |
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
 | `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -2113,7 +2120,7 @@ assert(Vector2(0, 0):moveTowards(Vector2(3, 4), 2.5) == Vector2(1.5, 2))
 | `Quaternion()` | identity (w=1); same as `Quaternion.IDENTITY` |
 | `Quaternion(w, x, y, z)` | raw components (w first) |
 | `Quaternion(xDeg, yDeg, zDeg)` | Euler angles in default units (degrees), ZYX order |
-| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)` |
+| `Quaternion.euler(x, y, z [, order])` | Euler angles with an order (`RotationOrder.*`, default ZYX, as `Quaternion(x, y, z)`); four numbers to the constructor are always `(w, x, y, z)`: `Quaternion(x, y, z, RotationOrder.YXZ)` is not Euler angles (`check --lua` and `check_script` warn on it) |
 | `Quaternion(angle, axisVector3)` | angle-axis (a unit axis); `Quaternion.angleAxis(angle, axis)` normalizes the axis (Unity's `AngleAxis`) |
 | `Quaternion(Matrix3)`, `Quaternion(Matrix4)`, `Quaternion(xAxis, yAxis, zAxis)` | |
 | `Quaternion.IDENTITY` | static |
@@ -2234,8 +2241,9 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 | `getScriptInChildren(className [, includeInactive])` | method: this GameObject first, then its descendants (pre-order); inactive GameObjects only with `includeInactive` |
 | `getScriptsInChildren(className [, includeInactive])` | method: list |
 | `getScriptInParent(className [, includeInactive])` | method: this GameObject, then its parents upward |
+| `hasComponent(className)`, `getComponent(className)` | methods: by a component wrapper's name (`"Mesh"`, `"Camera"`, `"Rigidbody2D"`): whether it has that component; that wrapper, or nil without it (Unity's `GetComponent<T>()`). An unknown name errors |
 
-Script instances (`self`) have the same five methods for their own GameObject:
+Script instances (`self`) have the same seven methods for their own GameObject:
 `self:getScript("Weapon")`. Lua scripts only (C++ scripts are not reachable from Lua); a
 non-string `className` errors. Annotate the result for LuaLS: `local enemy = go:getScript("Enemy") ---@type Enemy`.
 
@@ -2289,8 +2297,10 @@ GameObject.destroy(holder)
 GameObject.destroy(arm)
 ```
 
-There is no `getComponent`: wrap the same entity with the class you need
-(`Sprite(self.scene, self.entity)`).
+`go:getComponent("Sprite")` gives the wrapper of a component the GameObject has, nil without it
+(`go:hasComponent("Sprite")` asks); wrapping the entity yourself (`Sprite(self.scene, self.entity)`)
+works too, but a member of a wrapper over a missing component raises
+`Retrieving non-existent component SpriteComponent: entity <id>`.
 
 **2D draw order.** A 2D or UI scene's camera draws without a depth test, in Hierarchy order: a
 parent before its children, and among siblings the later one on top (a GameObject created at
@@ -2319,9 +2329,15 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
+| `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
 | `setShaderUniform(name, float/Vector2/3/4)`, `getShaderUniform(name)`, `removeShaderUniform(name)` | methods: a value under its materials' parameters (a material setting the same name wins, and a warning says so): to win over the material use a `MaterialPropertyBlock` |
 | instancing: `createInstancedMesh()`, `addInstance(...)`, `updateInstance(i, ...)`, `removeInstance(i)`, `getNumInstances()`, `clearInstances()` | methods |
 
+`Material.load(path)` returns a copy of a `.material` asset's material ("assets/" optional), as a mesh
+of the running scenes uses it: `mesh:setMaterial(Material.load("Models/Coin/Coin.material"))` gives a
+runtime mesh the asset's look, edits of the asset included. Only materials of the build: one no mesh of a
+running scene uses gives nil and an error naming the fix (put it on a mesh of the scene; a hidden
+template works). A walk of the scene's meshes: load once, not every frame.
 `Material` (rw): `baseColorFactor`, `metallicFactor`, `roughnessFactor`, `alphaMode`,
 `alphaCutoff`, `emissiveFactor`, `baseColorTexture`, `emissiveTexture`,
 `metallicRoughnessTexture`, `occlusionTexture`, `normalTexture`, `lighting`
@@ -2452,14 +2468,19 @@ segments quads, 1..255, for `library:water` WAVES), `createWall(w, h [, tiles])`
 `(baseR, topR, h)` / `(r, h, slices, stacks)` / `(baseR, topR, h, slices, stacks)`,
 `createCapsule(...)` (same overload shapes as cylinder), `createTorus(r, ringR [, sides, rings])`.
 Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)`.
+Axes (local space, every shape centred on the origin): `createPlane` and `createGrid` lie in XZ facing +Y
+(width along X, depth along Z, uv (0, 0) at -X -Z); `createWall` stands in XY facing +Z, the way a camera
+looks at it from +Z (width along X, height along Y, uv (0, 0) at the top left); `createBox` spans width
+on X, height on Y, depth on Z; `createSphere`, `createCylinder` and `createCapsule` stand along Y (a
+capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ around Y.
 
 ### 4.5 Sprite (Mesh)
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points) |
+| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
 | `setSize(w, h)` | method |
-| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot |
+| `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
@@ -2475,6 +2496,7 @@ Color/texture via Mesh: `Primitive(self.scene, self.entity):setColor(1, 0, 0, 1)
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
 | sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
 | `playTag(name, speed)`, `stopTag()`; `tag` (name or nil), `isTagPlaying` | tags at the sheet's durations, direction and repeat (no clip events) |
@@ -2564,7 +2586,7 @@ player, its states are `"Wave"` and `"Wave 2"`.
 
 ### 4.8.1 PoseAnimator (EntityHandle)
 
-Plays a pose animation (`.poseanim`, path relative to the assets folder) live on a humanoid
+Plays a pose animation (`.poseanim`, project-relative path: `"assets/anim/walk.poseanim"`) live on a humanoid
 Model; it lives on the Model's GameObject. `PoseAnimator(scene, entity)` adds the component when
 missing, `model:getPoseAnimator()` does the same. It runs in play mode and in games, not in the
 editor's edit mode. Models load asynchronously: until `isLoaded()` the animator waits (calls made
@@ -2874,19 +2896,27 @@ end
 ### 4.9 Camera (GameObject) - partial
 
 rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `rightClip`,
-`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`,
+`bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`
+(the vertical field of view in degrees, the default angle unit; MCP's and the scene's `camera.yfov` is radians:
+0.75 there is 43 here),
 `target` (Vector3), `useTarget`, `up` (Vector3), `autoResize`, `orthographicSize` (Unity's Size: half the view's
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
 `oitWeightScale` (`jasper://docs/lighting`).
-Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfov, aspect, near,
+Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
 `getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
+top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
+units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
+is its inverse. Both, and `screenToRay`, use the camera's pose now: a move of the camera or its rig
+earlier in the frame is included. The three matrix getters are the last update's (what the last frame
+drew): a projection with them in `onUpdate` / `onPostUpdate` after a move lags one frame.
 `Camera(scene)` starts in target mode (`useTarget` true): the view is a look-at of `target` (the
 origin until set) and the rotation is ignored. Set `cam.useTarget = false` (`disableTarget()`) to aim
 it with the GameObject's rotation, as Unity and the editor's GameObject > Camera do: forward is
@@ -2987,6 +3017,26 @@ outline.color = Vector4(1, 0.8, 0, 1)
 outline.width = 3
 assert(outline.widthUnits == OutlineWidthUnits.PIXELS)
 outline.enabled = false
+```
+
+### 4.9.5 DecalProjector
+
+A mesh decal from the surfaces in its box (`jasper://docs/materials`, Decal Projector).
+
+- `DecalProjector(scene, entity)`: the GameObject's Decal Projector, added when it has none, with
+  the Mesh it draws (the built-in Lit, alpha blended) when it has no Mesh. rw `enabled`, `size`
+  (`Vector3`: width, height, projection depth; each above 0), `maxAngle` (0-90 degrees),
+  `surfaceOffset`, `depthBias` (0 or more; a bad value logs an error and changes nothing);
+  read-only `triangles` (as last built); `setTexture(path)` (the Mesh's main texture);
+  `rebuild()` (after moving a surface in the box).
+
+```lua run
+local holder = GameObject(scene)
+local decal = DecalProjector(scene, holder.entity)
+decal.size = Vector3(1, 0.5, 0.2)
+decal.maxAngle = 60
+decal:rebuild()
+assert(decal.enabled)
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
@@ -3243,8 +3293,10 @@ further ones are not in `childCount`, `getChild`, `getChildren`, `findChild` or 
 | `movePosition(v2)`, `moveRotation(angle)`, `movePositionAndRotation(v2, angle)` | methods | Unity `MovePosition` / `MoveRotation` / `Move`: there at the end of the next fixed step, drawn interpolated; kinematic: by velocity (pushes, stops there), dynamic / static: placed before the step, velocity kept |
 | `attachToParentBody` | rw bool | its colliders join the nearest parent's Rigidbody 2D (compound body); no body of its own |
 | `attachedRigidbody` | ro `Rigidbody2D` or nil | the body its colliders joined |
-| `linearVelocity` | rw `Vector2` | points per second |
-| `angularVelocity` | rw | |
+| `linearVelocity` | rw `Vector2` | points per second: the centre of mass' velocity |
+| `angularVelocity` | rw number | radians per second (Box2D's unit), counter-clockwise; not the degrees of `angle` |
+| `worldCenterOfMass` | ro `Vector2` | the centre of mass in world points (Unity's `worldCenterOfMass`) |
+| `getPointVelocity(worldPointV2)` | method | points per second of the body's point now at that world point: `linearVelocity` plus the spin about `worldCenterOfMass` (Unity's `GetPointVelocity`) |
 | `linearDamping`, `angularDamping`, `gravityScale` | rw | saved fields too (Unity drag, gravity scale) |
 | `type` | rw | `BodyType.STATIC`, `BodyType.KINEMATIC`, `BodyType.DYNAMIC` |
 | `fixedRotation`, `bullet`, `awake`, `enableSleep`, `enabled` | rw bool | `bullet` = `collisionDetection` CONTINUOUS, `enableSleep` false = NEVER_SLEEP |
@@ -3879,6 +3931,9 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
+  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
+  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,

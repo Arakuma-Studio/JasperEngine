@@ -7,11 +7,31 @@
 #include "util/Angle.h"
 #include "Engine.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TransformPropagation.h"
+#include "component/CameraComponent.h"
+#include "component/PixelPerfectCameraComponent.h"
 #include "component/Transform.h"
 #include "Log.h"
 #include "Scene.h"
 
 using namespace jasperengine;
+
+namespace {
+
+    // whether the Transform of `entity` or one of its parents moved since the last transform pass
+    bool cameraTransformChanged(Scene& scene, Entity entity){
+        const Transform* transform = scene.findComponent<Transform>(entity);
+        while (transform){
+            if (transform->needUpdate)
+                return true;
+            if (transform->parent == NULL_ENTITY)
+                break;
+            transform = scene.findComponent<Transform>(transform->parent);
+        }
+        return false;
+    }
+
+}
 
 Camera::Camera(Scene* scene): GameObject(scene){
     addComponent<CameraComponent>();
@@ -706,8 +726,78 @@ uint32_t Camera::getCullingMask() const{
     return getComponent<CameraComponent>().cullingMask;
 }
 
+void Camera::getCurrentMatrices(Matrix4& view, Matrix4& projection) const{
+    CameraComponent& camera = getComponent<CameraComponent>();
+    Transform& transform = getComponent<Transform>();
+
+    // unchanged since its update: what was drawn (a Pixel Perfect Camera's snap included)
+    if (!camera.needUpdate && !cameraTransformChanged(*scene, entity)){
+        view = camera.viewMatrix;
+        projection = camera.projectionMatrix;
+        return;
+    }
+
+    // RenderSystem::updateCameraView sizes an Orthographic Size's clips before it composes,
+    // unless a Pixel Perfect Camera drives them
+    float clips[4] = {camera.leftClip, camera.rightClip, camera.bottomClip, camera.topClip};
+    if (RenderSystem::usesOrthographicSize(camera) && !scene->findComponent<PixelPerfectCameraComponent>(entity)){
+        const float aspect = (std::isfinite(camera.aspect) && camera.aspect > 0.0f) ? camera.aspect : 1.0f;
+        clips[0] = -camera.orthographicSize * aspect;
+        clips[1] = camera.orthographicSize * aspect;
+        clips[2] = -camera.orthographicSize;
+        clips[3] = camera.orthographicSize;
+    }
+    RenderSystem::CameraMatrices matrices;
+    RenderSystem::composeCameraMatrices(camera, transform, computeWorldPose(*scene, entity), matrices, clips);
+    view = matrices.view;
+    projection = matrices.projection;
+}
+
+Vector3 Camera::worldToScreenPoint(Vector3 world) const{
+    Matrix4 view;
+    Matrix4 projection;
+    getCurrentMatrices(view, projection);
+
+    const Vector3 eye = view * world;
+    const Vector4 clip = projection * Vector4(eye.x, eye.y, eye.z, 1.0f);
+    float x = 0.0f;
+    float y = 0.0f;
+    if (clip.w != 0.0f){
+        // NDC to canvas pixels from the top-left, as screenToRay reads them
+        x = (clip.x / clip.w + 1.0f) * 0.5f * Engine::getCanvasWidth();
+        y = (1.0f - clip.y / clip.w) * 0.5f * Engine::getCanvasHeight();
+    }
+    // the distance in front of the camera along its view (Unity's z): negative behind it
+    return Vector3(x, y, -eye.z);
+}
+
+Vector3 Camera::screenToWorldPoint(Vector3 screen) const{
+    Matrix4 view;
+    Matrix4 projection;
+    getCurrentMatrices(view, projection);
+
+    const float ndcX = (2.0f * screen.x) / Engine::getCanvasWidth() - 1.0f;
+    const float ndcY = 1.0f - (2.0f * screen.y) / Engine::getCanvasHeight();
+    // the pixel's line in view space, from the near plane to the far one; the point on it at
+    // distance screen.z in front of the camera
+    const Matrix4 inverseProjection = projection.inverse();
+    Vector4 nearPoint = inverseProjection * Vector4(ndcX, ndcY, -1.0f, 1.0f);
+    Vector4 farPoint = inverseProjection * Vector4(ndcX, ndcY, 1.0f, 1.0f);
+    nearPoint.divideByW();
+    farPoint.divideByW();
+    const Vector3 nearEye(nearPoint.x, nearPoint.y, nearPoint.z);
+    const Vector3 farEye(farPoint.x, farPoint.y, farPoint.z);
+    const float span = nearEye.z - farEye.z;
+    const float t = span != 0.0f ? (screen.z + nearEye.z) / span : 0.0f;
+    const Vector3 eye = nearEye + (farEye - nearEye) * t;
+    return view.inverse() * eye;
+}
+
 Ray Camera::screenToRay(float x, float y){
     CameraComponent& camera = getComponent<CameraComponent>();
+    Matrix4 view;
+    Matrix4 projection;
+    getCurrentMatrices(view, projection);
 
     // Calculate normalized screen coordinates [-1, 1]
     float normalized_x = ((2.0f * x) / Engine::getCanvasWidth()) - 1.0f;
@@ -718,7 +808,7 @@ Ray Camera::screenToRay(float x, float y){
     Vector4 far_point_ndc = {normalized_x, normalized_y, 1.0f, 1.0f};
 
     // Transform from NDC to world space using inverse view-projection matrix
-    Matrix4 inverseViewProjection = camera.viewProjectionMatrix.inverse();
+    Matrix4 inverseViewProjection = (projection * view).inverse();
     Vector4 near_point_world = inverseViewProjection * near_point_ndc;
     Vector4 far_point_world = inverseViewProjection * far_point_ndc;
 

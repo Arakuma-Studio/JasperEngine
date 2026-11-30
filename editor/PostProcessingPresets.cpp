@@ -364,6 +364,7 @@ const char* getLutInputEncodingName(LutInputEncoding encoding) {
         case LutInputEncoding::ACESCCT: return "ACEScct";
         case LutInputEncoding::CINEON: return "Cineon";
         case LutInputEncoding::DAVINCI_INTERMEDIATE: return "DaVinci Intermediate";
+        case LutInputEncoding::GAMMA22: return "Gamma 2.2";
     }
     return "Auto";
 }
@@ -441,9 +442,10 @@ PostProcessingCost estimatePostProcessingCost(const PostProcessingSettings& sett
     const bool bloom = (tiers.uberFeatures & UBER_BLOOM) != 0;
     const bool blur = (tiers.uberFeatures & UBER_BLUR) != 0;
     const bool halation = (tiers.uberFeatures & UBER_HALATION) != 0;
+    const bool depthOfField = tiers.depthOfField;
     cost.inShader = tiers.tailColor;
     cost.uber = tiers.uber;
-    cost.chain = bloom || blur || halation;
+    cost.chain = bloom || blur || halation || depthOfField;
     cost.sceneShading = area;
 
     // the enabled user passes and their resolution scales (PostProcessPass::getAppliedScale)
@@ -485,6 +487,10 @@ PostProcessingCost estimatePostProcessingCost(const PostProcessingSettings& sett
     if (msaaBlit) engine.passes.push_back({"MSAA resolve blit to the screen", 1, 1.0f, true});
     if (bloom) addChain(engine, "bloom", area);
     if (blur) addChain(engine, "blur", area, RenderSystem::getBlurLevels(settings.blurRadius));
+    if (depthOfField) {
+        addChain(engine, "depth of field", area, RenderSystem::getBlurLevels(settings.depthOfFieldRadius));
+        engine.passes.push_back({"depth of field composite", 1, area, !scaled && !fixedResolution});
+    }
     // halation without bloom: its threshold prefilter to 1/4 and one level down to 1/8 (with
     // bloom it reads bloom's levels)
     if (tiers.halationChain) {
@@ -523,6 +529,9 @@ PostProcessingCost estimatePostProcessingCost(const PostProcessingSettings& sett
     custom(UBER_VHS, "VHS");
     custom(UBER_FILM_DAMAGE, "film damage");
     custom(UBER_HALATION, "halation");
+    if (depthOfField) {
+        urp.passes.push_back({"depth of field (Gaussian: half resolution, separable)", 5, 0.75f * area, false});
+    }
     if (cavity) {
         urp.passes.push_back({"cavity (renderer feature)", 1, area, !scaled});
         cost.urpCustom.push_back("cavity");
@@ -536,6 +545,11 @@ PostProcessingCost estimatePostProcessingCost(const PostProcessingSettings& sett
     // ---- remarks
     if (!cost.inShader && !cost.uber && userPasses == 0 && !cavity) {
         cost.notes.push_back("Nothing is on: no pass and no shader work.");
+    }
+    if (depthOfField) {
+        cost.notes.push_back("Depth of field: its blur chain from a quarter of the resolution. When nothing else needs the depth "
+                             "pre-pass (SSR, SSAO, volumetric fog, contact shadows, a depth-reading shader), it adds that "
+                             "geometry pass: every opaque mesh drawn once more for depth.");
     }
     if (cavity) {
         cost.notes.push_back("Cavity: one full-screen draw in the scene pass (counted in screens, not passes). When nothing else "

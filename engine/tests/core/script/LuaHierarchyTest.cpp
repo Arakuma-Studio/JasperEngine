@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -383,6 +384,120 @@ TEST(LuaHierarchy, CameraUseTargetSwitchesToRotation){
     )"), "");
     camera.updateCamera();
     EXPECT_EQ(camera.getViewMatrix(), Matrix4::lookAtMatrix(transform.worldPosition, Vector3(1, 2, 3), Vector3(0, 1, 0)));
+}
+
+// #400, #411: Unity's WorldToScreenPoint / ScreenToWorldPoint from the camera's pose now: after
+// the camera or its rig moved in the frame (its matrices still the last update's), the projection
+// and screenToRay follow the move, in C++ and Lua
+TEST(LuaHierarchy, CameraWorldToScreenPointUsesTheCurrentPose){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    if (Engine::getCanvasWidth() <= 0 || Engine::getCanvasHeight() <= 0){
+        Engine::setCanvasSize(640, 360);
+    }
+    const float width = (float)Engine::getCanvasWidth();
+    const float height = (float)Engine::getCanvasHeight();
+
+    Scene scene;
+    const Entity rig = named(scene, "Rig");
+    Camera camera(&scene);
+    camera.setUseTarget(false);
+    camera.setAspect(width / height);
+    camera.setPosition(0.0f, 0.0f, 5.0f);
+    updateWorld(scene);
+    camera.updateCamera();
+    scene.getComponent<CameraComponent>(camera.getEntity()).needUpdate = false;
+    scene.getComponent<Transform>(camera.getEntity()).needUpdate = false;
+
+    // straight ahead: the canvas centre, 5 units in front; a point projects and comes back
+    Vector3 screen = camera.worldToScreenPoint(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(screen.x, width * 0.5f, 1e-3f);
+    EXPECT_NEAR(screen.y, height * 0.5f, 1e-3f);
+    EXPECT_NEAR(screen.z, 5.0f, 1e-4f);
+    const Vector3 point(1.0f, 0.5f, -2.0f);
+    screen = camera.worldToScreenPoint(point);
+    EXPECT_GT(screen.x, width * 0.5f);
+    EXPECT_LT(screen.y, height * 0.5f) << "y grows down the canvas";
+    const Vector3 back = camera.screenToWorldPoint(screen);
+    EXPECT_NEAR(back.x, point.x, 1e-3f);
+    EXPECT_NEAR(back.y, point.y, 1e-3f);
+    EXPECT_NEAR(back.z, point.z, 1e-3f);
+    EXPECT_LT(camera.worldToScreenPoint(Vector3(0.0f, 0.0f, 9.0f)).z, 0.0f) << "behind the camera";
+
+    // moved this frame: the stored matrices are the last update's, the projection is not
+    camera.setPosition(2.0f, 0.0f, 5.0f);
+    const Vector4 stale = camera.getViewProjectionMatrix() * Vector4(2.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_GT(std::fabs(stale.x / stale.w), 0.1f) << "the stored matrices are last frame's";
+    screen = camera.worldToScreenPoint(Vector3(2.0f, 0.0f, 0.0f));
+    EXPECT_NEAR(screen.x, width * 0.5f, 1e-3f);
+    EXPECT_NEAR(screen.y, height * 0.5f, 1e-3f);
+    const Ray ray = camera.screenToRay(width * 0.5f, height * 0.5f);
+    EXPECT_NEAR(ray.getOrigin().x, 2.0f, 1e-3f);
+    EXPECT_NEAR(ray.getDirection().normalize().z, -1.0f, 1e-4f);
+
+    // a parent moved: the world pose now
+    GameObject rigObject(&scene, rig);
+    camera.setParent(&rigObject, false);
+    scene.getComponent<Transform>(rig).position = Vector3(0.0f, 3.0f, 0.0f);
+    scene.getComponent<Transform>(rig).needUpdate = true;
+    screen = camera.worldToScreenPoint(Vector3(2.0f, 3.0f, 0.0f));
+    EXPECT_NEAR(screen.x, width * 0.5f, 1e-3f);
+    EXPECT_NEAR(screen.y, height * 0.5f, 1e-3f);
+
+    luabridge::setGlobal(L, &scene, "projectionScene");
+    lua_pushinteger(L, camera.getEntity()); lua_setglobal(L, "PROJECTION_CAMERA");
+    lua_pushnumber(L, width); lua_setglobal(L, "CANVAS_W");
+    lua_pushnumber(L, height); lua_setglobal(L, "CANVAS_H");
+    EXPECT_EQ(runHierarchyLua(L, R"(
+        local camera = Camera(projectionScene, PROJECTION_CAMERA)
+        local p = camera:worldToScreenPoint(Vector3(2, 3, -1))
+        assert(math.abs(p.x - CANVAS_W / 2) < 1e-3 and math.abs(p.y - CANVAS_H / 2) < 1e-3, p.x .. " " .. p.y)
+        assert(math.abs(p.z - 6) < 1e-3, "6 units in front: " .. p.z)
+        local w = camera:screenToWorldPoint(p)
+        assert(math.abs(w.x - 2) < 1e-3 and math.abs(w.y - 3) < 1e-3 and math.abs(w.z + 1) < 1e-3)
+        projectionScene = nil; PROJECTION_CAMERA = nil; CANVAS_W = nil; CANVAS_H = nil
+    )"), "");
+}
+
+// #409: Unity's GetComponent<T>() by a wrapper's name: whether a GameObject has a component, its
+// wrapper or nil (no error on first use), Scene:hasComponent for a bare entity; an unknown name is an
+// error naming the fix, and the error of a wrapper over a missing component names the component
+TEST(LuaHierarchy, HasComponentAndGetComponent){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity plain = named(scene, "Plain");
+    const Entity viewer = named(scene, "Viewer");
+    scene.addComponent<CameraComponent>(viewer, {});
+    luabridge::setGlobal(L, &scene, "componentScene");
+    lua_pushinteger(L, plain); lua_setglobal(L, "PLAIN");
+    lua_pushinteger(L, viewer); lua_setglobal(L, "VIEWER");
+    EXPECT_EQ(runHierarchyLua(L, R"(
+        local plain = GameObject(componentScene, PLAIN)
+        local viewer = GameObject(componentScene, VIEWER)
+        assert(viewer:hasComponent("Camera") == true and viewer:hasComponent("Mesh") == false)
+        assert(plain:hasComponent("Camera") == false)
+        assert(plain:getComponent("Camera") == nil, "nil, not an error, without the component")
+        local camera = viewer:getComponent("Camera")
+        assert(camera ~= nil and camera.entity == VIEWER and camera.yfov > 0, "the Camera wrapper")
+        assert(componentScene:hasComponent(VIEWER, "Camera") == true)
+        assert(componentScene:hasComponent(PLAIN, "Camera") == false)
+        assert(componentScene:hasComponent(0, "Camera") == false, "the null entity has none")
+    )"), "");
+
+    std::string error = runHierarchyLua(L, "GameObject(componentScene, VIEWER):hasComponent('camera')");
+    EXPECT_NE(error.find("did you mean \"Camera\""), std::string::npos) << error;
+    error = runHierarchyLua(L, "componentScene:hasComponent(VIEWER, 'Enemy')");
+    EXPECT_NE(error.find("'Enemy' is not a component type"), std::string::npos) << error;
+    EXPECT_NE(error.find("getScript"), std::string::npos) << error;
+
+    // the engine error of a wrapper over an entity without its component names both
+    error = runHierarchyLua(L, "local fov = Camera(componentScene, PLAIN).yfov");
+    EXPECT_NE(error.find("CameraComponent"), std::string::npos) << error;
+    EXPECT_NE(error.find("entity " + std::to_string(plain)), std::string::npos) << error;
+
+    ASSERT_EQ(runHierarchyLua(L, "componentScene = nil; PLAIN = nil; VIEWER = nil"), "");
 }
 
 // main.lua runs before the game's init sets a scene, so Engine.getScene() is nil there: an object

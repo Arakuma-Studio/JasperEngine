@@ -1108,6 +1108,23 @@ float Rigidbody2D::getAngularVelocity() const{
     return b2Body_GetAngularVelocity(body.body);
 }
 
+Vector2 Rigidbody2D::getWorldCenterOfMass() const{
+    Rigidbody2DComponent& body = getComponent<Rigidbody2DComponent>();
+
+    checkBody(body);
+    const b2Vec2 center = b2Body_GetWorldCenterOfMass(body.body);
+    const float pointsToMeterScale = getPointsToMeterScale();
+    return Vector2(center.x * pointsToMeterScale, center.y * pointsToMeterScale);
+}
+
+Vector2 Rigidbody2D::getPointVelocity(Vector2 worldPoint) const{
+    // from the getters, so a body frozen by Simulation Culling gives the velocity it thaws with
+    const Vector2 linear = getLinearVelocity();
+    const float angular = getAngularVelocity();
+    const Vector2 arm = worldPoint - getWorldCenterOfMass();
+    return Vector2(linear.x - angular * arm.y, linear.y + angular * arm.x);
+}
+
 float Rigidbody2D::getLinearDamping() const{
     Rigidbody2DComponent& body = getComponent<Rigidbody2DComponent>();
 

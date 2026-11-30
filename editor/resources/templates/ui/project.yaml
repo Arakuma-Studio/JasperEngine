@@ -28,11 +28,12 @@ windowHeight: 720
 windowResizable: true
 assetsDir: assets
 luaDir: scripts
+changedPropertyDefaults: keep
 versionControl:
   lfs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 1786302292
+startSceneId: 1642562003
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -42,4 +43,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 099969e867182cb8de1d308701f07804
+    filepathGuid: 486a59340f530580c8f8047f2b2b7180

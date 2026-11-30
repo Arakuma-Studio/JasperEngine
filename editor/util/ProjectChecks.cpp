@@ -254,6 +254,61 @@ editor::ProjectChecks::LuaSyntax editor::ProjectChecks::checkLuaSyntax(const std
     return result;
 }
 
+std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::luaScriptWarnings(const std::string& code, const std::string& path) {
+    std::vector<Finding> warnings;
+    // the code without comments and strings, offsets kept (blanked), so a call's arguments split
+    // at their top-level commas
+    std::string text = code;
+    for (size_t i = 0; i < text.size();) {
+        if (text.compare(i, 2, "--") == 0) {
+            size_t end = text.find('\n', i);
+            if (text.compare(i + 2, 2, "[[") == 0) end = text.find("]]", i);
+            end = end == std::string::npos ? text.size() : end;
+            for (size_t j = i; j < end; j++) if (text[j] != '\n') text[j] = ' ';
+            i = end;
+        } else if (text[i] == '"' || text[i] == '\'') {
+            const char quote = text[i];
+            size_t j = i + 1;
+            while (j < text.size() && text[j] != quote && text[j] != '\n') j += text[j] == '\\' ? 2 : 1;
+            for (size_t k = i + 1; k < j && k < text.size(); k++) text[k] = ' ';
+            i = j + 1;
+        } else {
+            i++;
+        }
+    }
+    auto isNameChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    const std::string callee = "Quaternion";
+    for (size_t at = text.find(callee); at != std::string::npos; at = text.find(callee, at + callee.size())) {
+        // the constructor itself: not Quaternion.euler(...), not a longer name, not a member call
+        if (at > 0 && (isNameChar(text[at - 1]) || text[at - 1] == '.' || text[at - 1] == ':')) continue;
+        size_t open = at + callee.size();
+        while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open]))) open++;
+        if (open >= text.size() || text[open] != '(') continue;
+        std::vector<std::string> args(1);
+        int depth = 0;
+        size_t close = std::string::npos;
+        for (size_t i = open + 1; i < text.size(); i++) {
+            const char c = text[i];
+            if (c == '(' || c == '{' || c == '[') depth++;
+            else if ((c == ')' || c == '}' || c == ']') && depth > 0) depth--;
+            else if (c == ')') { close = i; break; }
+            if (c == ',' && depth == 0) args.emplace_back();
+            else args.back() += c;
+        }
+        if (close == std::string::npos || args.size() != 4) continue;
+        std::string last = args.back();
+        last.erase(std::remove_if(last.begin(), last.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); }), last.end());
+        static const std::string order = "RotationOrder.";
+        if (last.compare(0, order.size(), order) != 0) continue;
+        const int line = 1 + (int)std::count(text.begin(), text.begin() + (std::ptrdiff_t)at, '\n');
+        warnings.push_back({"lua", path, line, 0, "warning",
+                            "Quaternion(x, y, z, " + last + ") is Quaternion(w, x, y, z): a RotationOrder is a number to the constructor, "
+                            "so these are not Euler angles",
+                            "", "Quaternion.euler(x, y, z, " + last + ")"});
+    }
+    return warnings;
+}
+
 editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(const std::string& code, const std::string& path, lua_State* L) {
     LuaScriptCheck check;
     const LuaSyntax syntax = checkLuaSyntax(code, path);
@@ -262,6 +317,7 @@ editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(cons
         check.findings.push_back({"lua", path, syntax.line, 0, "error", syntax.message});
         return check;
     }
+    check.warnings = luaScriptWarnings(code, path);
     if (!L) return check;
 
     ScriptEntry probe;

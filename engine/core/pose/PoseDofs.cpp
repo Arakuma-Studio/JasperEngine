@@ -49,7 +49,9 @@ namespace jasperengine::pose {
             set(B::Head,       centre("bend", "twist", -40, 45, -35, 35, -55, 55));
 
             const BoneDofInfo shoulder{Vector3(1, 0, 0), {
-                {"raise", A::F, 1.0f, -15, 35},
+                // a Mixamo-style clavicle (from the spine's centre) sits 25-40 degrees below
+                // the neutral's horizontal in a relaxed stance (#114)
+                {"raise", A::F, 1.0f, -40, 35},
                 {"forward", A::U, -1.0f, -20, 25},
                 {"twist", A::L, 1.0f, -10, 10}}};
             const BoneDofInfo upperArm{Vector3(0, -1, 0), {

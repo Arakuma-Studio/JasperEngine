@@ -64,6 +64,7 @@ namespace jasperengine::editor::poseview{
     constexpr float RING_RADIUS_PX = 64.0f;          // the three axis rings
     constexpr float FREE_RING_RADIUS_PX = 78.0f;     // the outer ring
     constexpr float RING_PICK_PX = 6.0f;             // ring hit tolerance
+    constexpr float PICK_CENTRE_TIE = 0.25f;         // pickHandle: centring (fraction of a size) within which the nearer handle wins
     constexpr int RING_SEGMENTS = 64;
 
     Vector4 color(uint32_t rgb, float alpha = 1.0f);
@@ -100,7 +101,10 @@ namespace jasperengine::editor::poseview{
     // the same for a cube turned by `orientation` about its centre
     float rayOrientedBox(const Vector3& origin, const Vector3& direction, const Vector3& center, const Quaternion& orientation,
                          float halfSize);
-    // the handle the ray hits nearest to the camera, -1 for none (`distance`: along the ray)
+    // the handle the ray hits that the click is most centred on (the ray's distance from its centre
+    // over its size), so a handle behind another one (the far hand in a side view) is picked where
+    // its own centre shows; nearly as centred (within PICK_CENTRE_TIE) the nearer one wins. -1 for
+    // none (`distance`: along the ray)
     int pickHandle(const Vector3& origin, const Vector3& direction, const std::vector<Handle>& handles, float* distance = nullptr);
 
     // ---- input routing ----
@@ -153,6 +157,10 @@ namespace jasperengine::editor::poseview{
     // with the height kept when the ray is nearly parallel to it. False when the ray misses.
     bool dragPoint(const Vector3& origin, const Vector3& direction, const Vector3& start, const Vector3& offset,
                    const Vector3& viewDirection, bool horizontal, const Vector3& up, Vector3& out);
+    // Whether a handle drag moves on the horizontal plane (dragPoint's `horizontal`): a foot does
+    // by default (it slides along the floor at its height) and Shift lifts it on the camera plane;
+    // hands and the hips move on the camera plane, Shift keeps them horizontal (#118)
+    bool horizontalDrag(HandleKind kind, bool shift);
     // the grab offset of a drag starting at `point` (handle centre minus the ray's hit on its plane)
     Vector3 grabOffset(const Vector3& origin, const Vector3& direction, const Vector3& point, const Vector3& viewDirection);
 

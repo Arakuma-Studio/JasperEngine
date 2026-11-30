@@ -8,6 +8,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "System.h"
+#include "asset/AssetMeta.h"
 #include "component/Light2DComponent.h"
 #include "component/MeshComponent.h"
 #include "command/type/WriteFilesCmd.h"
@@ -20,7 +21,9 @@
 #include "sprite/SpriteSheetSources.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "texsynth/SynthesisSession.h"
+#include "texture/TextureImportSettings.h"
 #include "util/Ambient2D.h"
+#include "util/AssetDatabase.h"
 #include "util/EntityPath.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
@@ -819,6 +822,54 @@ namespace jasperengine::editor::spritenormals {
             return fs::path();
         }
 
+        // #93: the normal map's meta, written in the same step as the PNG so it imports as a normal
+        // map (type normal, linear) and not as the colour texture inference makes of an image
+        // nothing references yet. A meta there keeps its GUID and other sections; an import type
+        // set by hand stays (false: nothing to write, or a meta that does not parse is left alone).
+        bool normalMapMeta(const fs::path& assetsDir, const fs::path& png, std::string& bytes) {
+            fs::path metaFile = png;
+            metaFile += ".meta";
+            AssetMeta meta;
+            std::error_code ec;
+            if (fs::exists(metaFile, ec)) {
+                std::ifstream in(metaFile, std::ios::binary);
+                const std::string existing((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (!in.good() && !in.eof()) return false;
+                if (!AssetMeta::parse(existing, meta)) return false;
+            } else {
+                // derived from the path, as the database gives a file without a meta (and the same
+                // run writes the same bytes)
+                meta.guid = Guid::parse(AssetDatabase::legacyGuid(png.lexically_relative(assetsDir)));
+            }
+            YAML::Node import(YAML::NodeType::Map);
+            if (meta.hasSection("import")) {
+                try {
+                    const YAML::Node parsed = YAML::Load(meta.getSection("import"));
+                    if (parsed.IsMap()) import = YAML::Clone(parsed);
+                } catch (const std::exception&) {
+                    return false;
+                }
+            }
+            TextureImportSettings settings;
+            if (const YAML::Node stored = import["textureImporter"]; stored && stored.IsMap()) {
+                if (!TextureImportSettings::parse(stored, settings)) return false;
+                if (settings.type && settings.inferredFrom.empty()) return false;
+            }
+            if (settings.type == TextureImportType::Normal && settings.srgb == false && settings.inferredFrom.empty()) return false;
+            settings.type = TextureImportType::Normal;
+            settings.srgb = false;
+            settings.inferredFrom.clear();
+            import["textureImporter"] = settings.serialize();
+            // the section's value as written after "import:", as SetAssetMetaCmd writes it
+            YAML::Node wrapped(YAML::NodeType::Map);
+            wrapped["import"] = import;
+            YAML::Emitter out;
+            out << wrapped;
+            meta.setSection("import", std::string(out.c_str()).substr(std::string("import").size() + 1));
+            bytes = meta.serialize();
+            return true;
+        }
+
         int distinct(const std::vector<Cell>& cells, bool columns) {
             std::set<int> values;
             for (const Cell& c : cells) values.insert(columns ? c.x : c.y);
@@ -923,6 +974,24 @@ namespace jasperengine::editor::spritenormals {
         return true;
     }
 
+    std::vector<OutputFile> normalMapMetas(const fs::path& projectDir, const std::vector<OutputFile>& files) {
+        std::vector<OutputFile> metas;
+        if (projectDir.empty()) return metas;
+        const fs::path assets = assetsRoot(projectDir);
+        for (const OutputFile& file : files) {
+            std::string bytes;
+            if (file.role != "normal" || !isAtOrBelow(file.absolute, assets) || !normalMapMeta(assets, file.absolute, bytes)) continue;
+            OutputFile meta;
+            meta.role = "meta";
+            meta.absolute = file.absolute;
+            meta.absolute += ".meta";
+            meta.path = projectRelative(projectDir, meta.absolute);
+            meta.bytes = std::move(bytes);
+            metas.push_back(std::move(meta));
+        }
+        return metas;
+    }
+
     bool outputsContained(Project* project, const std::vector<OutputFile>& files, Problem& problem) {
         if (!project || project->getProjectPath().empty()) return true;
         const fs::path root = project->getProjectPath();
@@ -962,6 +1031,11 @@ namespace jasperengine::editor::spritenormals {
         // applied; a refused redo or undo leaves the history where it is)
         std::vector<OutputFile> where;   // the paths only, not the bytes (the step keeps those)
         for (const OutputFile& file : files) where.push_back({file.role, file.path, file.absolute, std::string()});
+        // the normal maps' metas in the same step: one undo takes both back (#93)
+        for (const OutputFile& meta : normalMapMetas(project->getProjectPath(), files)) {
+            items.push_back({meta.absolute, meta.bytes});
+            where.push_back({meta.role, meta.path, meta.absolute, std::string()});
+        }
         auto guard = [project, where](std::string& why) {
             Problem p;
             if (outputsContained(project, where, p)) return true;

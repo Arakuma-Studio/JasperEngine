@@ -1300,6 +1300,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerPixelArtClasses(L);
     registerSortingClasses(L);
     registerOutlineClasses(L);
+    registerDecalProjectorClasses(L);
     registerSpriteSkinClasses(L);
     // after the GameObject classes: Mesh reopened for its Property Overrides
     registerMaterialPropertyBlockClasses(L);
@@ -1815,6 +1816,8 @@ void LuaBinding::pushScriptInstanceBase(lua_State* L) {
         {"getScriptInChildren", luaGetScriptInChildren},
         {"getScriptsInChildren", luaGetScriptsInChildren},
         {"getScriptInParent", luaGetScriptInParent},
+        {"hasComponent", luaHasComponent},
+        {"getComponent", luaGetComponent},
         {nullptr, nullptr}
     };
     luaL_setfuncs(L, methods, 0);

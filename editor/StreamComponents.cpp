@@ -447,12 +447,16 @@ void editor::Stream::decodeSortingFields(const YAML::Node& node, int32_t& sortin
 YAML::Node editor::Stream::encodeSpriteComponent(const SpriteComponent& sprite) {
     YAML::Node node;
     node["enabled"] = YamlNumbers::text(sprite.enabled);
-    node["width"] = YamlNumbers::integerText(sprite.width);
-    node["height"] = YamlNumbers::integerText(sprite.height);
+    // #549: a size taken from the frame shown stays 0, so the sprite follows its frames once loaded
+    const bool sizedByFrame = sprite.isAutoSized();
+    node["width"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.width);
+    node["height"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.height);
     node["automaticFlipY"] = YamlNumbers::text(sprite.automaticFlipY);
     node["flipY"] = YamlNumbers::text(sprite.flipY);
     // S94: written only when set (a scene of before is unchanged)
     if (sprite.flipX) node["flipX"] = YamlNumbers::text(sprite.flipX);
+    // #371: Unity's Flip Y, written only when set
+    if (sprite.mirrorY) node["mirrorY"] = YamlNumbers::text(sprite.mirrorY);
     node["textureScaleFactor"] = YamlNumbers::text(sprite.textureScaleFactor);
     node["pivotPreset"] = pivotPresetToString(sprite.pivotPreset);
     if (sprite.size.x != 0.0f || sprite.size.y != 0.0f) node["size"] = encodeVector2(sprite.size);
@@ -504,6 +508,7 @@ SpriteComponent editor::Stream::decodeSpriteComponent(const YAML::Node& node, co
     if (node["automaticFlipY"]) sprite.automaticFlipY = YamlNumbers::as<bool>(node["automaticFlipY"]);
     if (node["flipY"]) sprite.flipY = YamlNumbers::as<bool>(node["flipY"]);
     sprite.flipX = node["flipX"] ? YamlNumbers::as<bool>(node["flipX"]) : false;
+    sprite.mirrorY = node["mirrorY"] ? YamlNumbers::as<bool>(node["mirrorY"]) : false;
     if (node["size"]){
         const Vector2 size = decodeVector2(node["size"]);
         sprite.size = Vector2(std::isfinite(size.x) ? std::max(0.0f, size.x) : 0.0f, std::isfinite(size.y) ? std::max(0.0f, size.y) : 0.0f);

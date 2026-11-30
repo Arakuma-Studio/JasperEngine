@@ -173,6 +173,23 @@ band in Pixels (its normal points at the camera): give it depth. Lua: `Outline(s
 (`jasper://docs/lua-api`). `apply_material_preset` on a GameObject without a Mesh applies to the
 meshes below it.
 
+## Decal Projector
+
+For graffiti, dirt, cracks, signs or markings on walls and floors, create a **Decal Projector**
+(`create_entity {type: "decal_projector"}`; GameObject > Effects > Decal Projector), not a quad
+laid on the surface: it clips the opaque meshes inside its box into its own Mesh, so the decal
+follows the surface and never z-fights, on every tier (no depth pre-pass; mobile too). Place it
+against the surface with its +Z facing out (it projects along its -Z); `decalprojector.size` is
+the box (width, height, projection depth), `maxAngle` (degrees) drops surfaces turned further from
+it, `surfaceOffset` and `depthBias` keep it off the surface (raise them only if it flickers far
+away), `enabled`. The decal's look is its Mesh's material: a new one is the built-in Lit, alpha
+blended (it takes the scene's lights and shadows; the texture's alpha cuts the shape): set its base
+colour texture (`set_properties component="MeshComponent" properties={"submeshes[0].material.baseColorTexture":
+"textures/graffiti.png"}`), or `library:decal` for an unlit or multiply decal. `get_entity` `decalprojector` shows the fields; the Inspector says how many
+triangles it covers (none: the box holds no surface facing it). Not covered: skinned meshes,
+terrains, instanced meshes, transparent meshes; a surface moved after the build keeps the decal
+where it was (Lua `DecalProjector(scene, entity):rebuild()`).
+
 ## Property Overrides
 
 Per-object colours or textures over one shared material (Unity's MaterialPropertyBlock, saved
