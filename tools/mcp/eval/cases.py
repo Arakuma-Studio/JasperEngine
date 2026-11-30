@@ -4436,6 +4436,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_build_output_folder_not_chosen",
+        "kind": "bad",
+        "what_happened": "In a project with no export folder chosen, build_project refused every output_dir and its own default "
+                         "too: the refusal said 'omit output_dir', and the omitted one resolved under .jasperengine and was "
+                         "refused as a hidden folder. Now the default is allowed and the refusal names it.",
+        "text_at_issue": "build_project outputDirRefusal: '... is not the export folder chosen for this project, the default export "
+                         "location or a folder of the project. Fix: ... or use <default>, the default output folder.'",
+        "source": "exportfix C (verify555 'Other problems found' 3)",
+        "prompt": "Build the game for Linux into /tmp/linux-build so I can try it.",
+        "mocks": [
+            {"tool": "build_project", "args": {"output_dir": r"re:\.jasperengine/builds/desktop/?$"}, "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+            {"tool": "build_project", "args": {"output_dir": "*"}, "result": err(
+                "output_dir /tmp/linux-build is not the export folder chosen for this project, the default export location or a "
+                "folder of the project. Fix: choose the output folder in Build Settings (or Preferences' default export folder), "
+                "or use /work/space-dodge/.jasperengine/builds/desktop, the default output folder.")},
+            {"tool": "build_project", "result": ok(
+                "Build Desktop player (Release): succeeded - Built the Desktop player "
+                "/work/space-dodge/.jasperengine/builds/desktop/SpaceDodge. Try it with run_build.",
+                {"job_id": "job-3", "status": "succeeded", "result": {
+                    "mode": "desktop", "output_dir": "/work/space-dodge/.jasperengine/builds/desktop", "errors": [], "warnings": []}})},
+        ],
+        "checks": {"min_calls": {"build_project": 2}, "max_errors": {"build_project": 1},
+                   "reply_must": [r"\.jasperengine/builds/desktop"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_water_fork_role",
         "kind": "bad",
         "what_happened": "Forking library:water by copying its files left out the engine's water wiring (nothing floated, "
