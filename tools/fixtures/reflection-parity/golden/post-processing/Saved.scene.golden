@@ -93,6 +93,7 @@ shaderKeys:
     properties: 4
   - type: bloom
     properties: 12
+  - type: background
 entities:
   - type: Entity
     entity: 1001

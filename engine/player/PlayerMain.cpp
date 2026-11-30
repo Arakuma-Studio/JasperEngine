@@ -151,8 +151,9 @@ namespace {
     }
 
     // Patch And Run's development content folder of a mobile app's data (Android: files/, iOS:
-    // Library/), "" where there is none (desktop and web players)
-    std::string developmentContentFolder() {
+    // Library/), "" where there is none (desktop and web players). A release player discards its
+    // only call (selectDevelopmentContent's if constexpr), which Clang reports as never emitted.
+    [[maybe_unused]] std::string developmentContentFolder() {
 #if defined(__ANDROID__)
         // the platform's System (the early one on Android) knows the app's files folder
         if (!System::hasInstance()) return "";

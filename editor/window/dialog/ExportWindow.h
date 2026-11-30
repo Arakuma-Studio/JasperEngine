@@ -7,9 +7,11 @@
 #include "Exporter.h"
 #include "ScenesWindow.h"
 #include "BuildProfilesPane.h"
+#include "export/EngineLibrary.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"
 #include "publish/Publishing.h"
+#include "toolchains/Toolchains.h"
 #include "imgui.h"
 
 #include <atomic>
@@ -156,6 +158,19 @@ namespace jasperengine::editor {
         std::string m_playerRuntimeId;
         std::string m_playerRuntimeError;
         std::vector<std::string> m_androidMissing;    // the SDK tools a prebuilt Android build lacks
+        // an Android Compile build's managed tools (S103 R14: the checklist, Installed or Install)
+        std::vector<toolchains::Probe> m_androidToolProbes;
+        // the template route's Android SDKs (S103 R12, R14): the cached template's state, and Rebuild
+        // Android Template for the next build
+        std::string m_androidTemplateFingerprint;
+        bool m_androidTemplateCached = false;
+        bool m_androidTemplateAny = false;
+        std::vector<std::string> m_androidTemplateChanged;
+        std::map<std::string, std::string> m_androidTemplateMoved;   // R10: setting -> the SDK rule that moved it
+        std::string m_androidTemplateError;
+        bool m_rebuildAndroidTemplate = false;
+        // an Install of that checklist runs (toolchains::ToolchainInstallTask): probed again once it ends
+        bool m_androidToolsInstallStarted = false;
         std::string m_iosXcodeMissing;                // why this computer cannot build the Xcode project
         // the installed Android runtime's native libraries per selected ABI (the package sizes shown)
         std::vector<std::pair<std::string, uint64_t>> m_androidLibrarySizes;
@@ -178,6 +193,30 @@ namespace jasperengine::editor {
         std::unique_ptr<RuntimeDownload> m_download;
         void startRuntimeDownload(const std::string& id);
         void drawRuntimeDownload();
+        void drawAndroidTemplateRow();
+
+        // S102 R11, R21: a compiled build's Engine Library row, and its one fix at a time off the UI
+        // thread (the download, a pinned toolchain's install, Update or Install Visual Studio, the
+        // Command Line Tools)
+        EngineLibrarySelection m_engineLibrary;
+        bool m_engineLibraryShown = false;
+        bool m_engineLibraryInstallStarted = false;
+        struct EngineLibraryTask {
+            std::thread thread;
+            std::atomic<bool> running{false};
+            std::atomic<bool> cancel{false};
+            std::atomic<uint64_t> done{0};
+            std::atomic<uint64_t> total{0};
+            bool cancellable = true;
+            std::string label;
+            std::mutex mutex;
+            std::string message;
+            bool failed = false;
+        };
+        std::unique_ptr<EngineLibraryTask> m_engineLibraryTask;
+        void drawEngineLibraryRow();
+        void startEngineLibraryTask(const std::string& label, bool cancellable, std::function<bool(EngineLibraryTask&, std::string&)> work);
+        void setEngineLibraryMode(const char* mode);
         void finishBackgroundWork();
 
         // ---- Build And Run on a device (docs/specs/build-and-run-on-device.md R18) ----

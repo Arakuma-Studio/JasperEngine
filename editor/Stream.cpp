@@ -3208,6 +3208,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             root["export"] = exportNode;
         }
     }
+    // S102 R15: optional, written only when it is not auto
+    if (project->getEngineLibrary() != "auto") root["build"]["engineLibrary"] = project->getEngineLibrary();
 
     {
         // Player > Resolution and Presentation (non-defaults only)
@@ -3452,10 +3454,22 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
+        encodeStringList(androidNode, "gradlePlugins", android.gradlePlugins);
         encodeStringList(androidNode, "extraPermissions", android.extraPermissions);
         if (!android.manifestXml.empty()) androidNode["manifestXml"] = android.manifestXml;
         if (!android.manifestApplicationXml.empty()) androidNode["manifestApplicationXml"] = android.manifestApplicationXml;
         if (androidNode.size()) root["android"] = androidNode;
+    }
+
+    // the drop-in native plugins' per-project values (S103 R21): written only when there are some
+    if (!project->getNativePluginValues().empty()) {
+        YAML::Node pluginsNode;
+        for (const auto& [plugin, values] : project->getNativePluginValues()) {
+            YAML::Node valuesNode;
+            for (const auto& [name, value] : values) valuesNode[name] = value;
+            if (valuesNode.size()) pluginsNode[plugin] = valuesNode;
+        }
+        if (pluginsNode.size()) root["nativePlugins"] = pluginsNode;
     }
 
     if (project->getStartSceneId() != NULL_PROJECT_SCENE) {
@@ -3682,6 +3696,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
 
     return root;
+}
+
+bool editor::Stream::decodeNativePlistValue(const YAML::Node& node, NativePlistValue& out) {
+    return decodePlistValue(node, out);
 }
 
 void editor::Stream::decodeProject(Project* project, const YAML::Node& node, const Workspace& workspace) {
@@ -4304,6 +4322,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setTargetPlatforms(targets);
     }
 
+    if (node["build"] && node["build"].IsMap() && node["build"]["engineLibrary"] && node["build"]["engineLibrary"].IsScalar()) {
+        const std::string mode = node["build"]["engineLibrary"].as<std::string>();
+        project->setEngineLibrary(mode == "prebuilt" || mode == "local" ? mode : "auto");
+    }
+
     if (node["export"] && node["export"].IsMap()) {
         const YAML::Node& exportNode = node["export"];
 
@@ -4632,9 +4655,24 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);
+        android.gradlePlugins = decodeStringList(androidNode["gradlePlugins"]);
         android.extraPermissions = decodeStringList(androidNode["extraPermissions"]);
         if (androidNode["manifestXml"]) android.manifestXml = androidNode["manifestXml"].as<std::string>();
         if (androidNode["manifestApplicationXml"]) android.manifestApplicationXml = androidNode["manifestApplicationXml"].as<std::string>();
+    }
+
+    {
+        std::map<std::string, std::map<std::string, std::string>> pluginValues;
+        if (node["nativePlugins"] && node["nativePlugins"].IsMap()) {
+            for (const auto& pluginEntry : node["nativePlugins"]) {
+                if (!pluginEntry.second.IsMap()) continue;
+                std::map<std::string, std::string>& values = pluginValues[pluginEntry.first.as<std::string>()];
+                for (const auto& valueEntry : pluginEntry.second) {
+                    if (valueEntry.second.IsScalar()) values[valueEntry.first.as<std::string>()] = valueEntry.second.as<std::string>();
+                }
+            }
+        }
+        project->setNativePluginValues(pluginValues);
     }
 
     if (node["startSceneId"]) {

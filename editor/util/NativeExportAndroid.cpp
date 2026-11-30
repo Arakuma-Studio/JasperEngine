@@ -4,6 +4,7 @@
 #include "NativeExportAndroid.h"
 
 #include "util/FileUtils.h"
+#include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
 
 #include <algorithm>
@@ -310,8 +311,60 @@ std::string NativeExportAndroid::withGradleProperties(const std::string& text, c
     return result;
 }
 
+std::string NativeExportAndroid::gradlePluginLine(const std::string& entry){
+    std::string text = entry;
+    text.erase(0, text.find_first_not_of(" \t"));
+    text.erase(text.find_last_not_of(" \t") + 1);
+    const size_t colon = text.rfind(':');
+    const std::string id = colon == std::string::npos ? text : text.substr(0, colon);
+    const std::string version = colon == std::string::npos ? std::string() : text.substr(colon + 1);
+    auto plain = [](const std::string& part) {
+        return !part.empty() && std::all_of(part.begin(), part.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == '+'; });
+    };
+    if (!plain(id) || id.find('.') == std::string::npos || (!version.empty() && !plain(version))) return std::string();
+    return "id '" + id + "'" + (version.empty() ? std::string() : " version '" + version + "'") + " apply false";
+}
+
+namespace {
+
+    // the module of a plugin folder's Android side: plugins/native/<name>/android as a library
+    std::string pluginModuleGradle(const std::string& name, const std::string& compileSdk, const std::string& minSdk, bool manifest, bool res,
+                                   bool libs){
+        std::string ns = name;
+        for (char& c : ns) c = std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
+        std::string g;
+        g += "// Written by the export from plugins/native/" + name + " (its plugin.yaml and android/ folder)\n";
+        g += "apply plugin: 'com.android.library'\n\n";
+        g += "def pluginsRoot = \"../../../project/plugins/native/" + gradleString(name) + "/android\"\n";
+        g += "def pluginsRootAbs = file(pluginsRoot).toString()\n\n";
+        g += "android {\n";
+        g += "    compileSdk " + compileSdk + "\n";
+        g += "    defaultConfig {\n";
+        g += "        minSdkVersion " + minSdk + "\n";
+        g += "        consumerProguardFiles 'generated/consumer-rules.pro'\n";
+        g += "    }\n\n";
+        g += "    sourceSets {\n";
+        g += "        main {\n";
+        g += "            java.srcDirs = [pluginsRootAbs]\n";
+        g += "            kotlin.srcDirs = [pluginsRootAbs]\n";
+        if (res) g += "            res.srcDirs = [pluginsRootAbs+'/res']\n";
+        g += manifest ? "            manifest.srcFile pluginsRootAbs+'/AndroidManifest.xml'\n" : "            manifest.srcFile 'generated/AndroidManifest.xml'\n";
+        g += "        }\n";
+        g += "    }\n\n";
+        g += "    namespace = 'com.jaspergameengine.nativeplugins.np_" + ns + "'\n";
+        g += "}\n\n";
+        g += "dependencies {\n";
+        // the bridge and every SDK the merged settings list (the nativeplugins module's api)
+        g += "    api project(':nativeplugins')\n";
+        if (libs) g += "    compileOnly fileTree(dir: pluginsRootAbs+'/libs', include: ['*.jar', '*.aar'])\n";
+        g += "}\n";
+        return g;
+    }
+
+}
+
 bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& exportProjectRoot, const AndroidProjectSettings& settings,
-                                std::string& appGradle, Result& result, std::string& error){
+                                std::string& appGradle, Result& result, std::string& error, const PluginFolders& plugins){
     result = Result();
     const std::string compileSdk = std::to_string(settings.targetSdk);
     const std::string minSdk = std::to_string(settings.minSdk);
@@ -335,7 +388,24 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
     std::vector<PluginClass> classes;
     if (hasPlugins && !collectClasses(pluginsDir, classes, error)) return false;
     const bool hasLibs = hasPlugins && fs::is_directory(pluginsDir / "libs", ec);
-    const bool module = hasPlugins || !settings.gradleDependencies.empty();
+    // the registry spans every folder (the plugin folders' classes are reached by reflection too)
+    std::vector<PluginClass> registry = classes;
+    std::map<std::string, std::vector<PluginClass>> folderClasses;
+    for (const std::string& name : plugins.modules){
+        const fs::path dir = exportProjectRoot / NativePlugins::relativeRoot() / FileUtils::pathFromUtf8(name) / "android";
+        std::vector<PluginClass>& found = folderClasses[name];
+        if (fs::is_directory(dir, ec) && !collectClasses(dir, found, error)) return false;
+        for (const PluginClass& cls : found){
+            if (std::any_of(registry.begin(), registry.end(), [&](const PluginClass& other) { return other.simpleName == cls.simpleName; })){
+                error = "Two native plugin classes are named " + cls.simpleName + " (one in plugins/native/" + name + "/android/" + cls.file +
+                        "). Lua calls a plugin by that name: rename one class";
+                return false;
+            }
+            registry.push_back(cls);
+        }
+    }
+    std::sort(registry.begin(), registry.end(), [](const PluginClass& a, const PluginClass& b) { return a.simpleName < b.simpleName; });
+    const bool module = hasPlugins || !settings.gradleDependencies.empty() || !plugins.modules.empty();
     // from a module folder (workspaces/androidstudio/<module>) to the exported plugins
     const std::string pluginsRelative = "../../../project/plugins/native/android";
 
@@ -347,7 +417,7 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
         const bool pluginManifest = hasPlugins && fs::is_regular_file(pluginsDir / "AndroidManifest.xml", ec);
         const bool hasRes = hasPlugins && fs::is_directory(pluginsDir / "res", ec);
 
-        FileUtils::writeIfChanged(generated / "com" / "jaspergameengine" / "nativeplugins" / "JasperNativeRegistry.java", registrySource(classes));
+        FileUtils::writeIfChanged(generated / "com" / "jaspergameengine" / "nativeplugins" / "JasperNativeRegistry.java", registrySource(registry));
         FileUtils::writeIfChanged(generated / "consumer-rules.pro", keepRules(classes, userRules));
         if (!pluginManifest){
             FileUtils::writeIfChanged(generated / "AndroidManifest.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n");
@@ -400,7 +470,33 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
         if (settingsGradle.find("include ':nativeplugins'") == std::string::npos){
             replaceFirst(settingsGradle, "include ':jasperbridge'", "include ':jasperbridge'\ninclude ':nativeplugins'");
         }
+        // one library module per plugin folder (S103 R22), so Gradle and the manifest merger name it
+        std::string includes;
+        for (const std::string& name : plugins.modules){
+            const std::string line = "include ':" + NativePluginMerge::androidModuleName(name) + "'";
+            if (settingsGradle.find(line + "\n") == std::string::npos) includes += "\n" + line;
+        }
+        if (!includes.empty()) replaceFirst(settingsGradle, "include ':nativeplugins'", "include ':nativeplugins'" + includes);
+        if (!settings.gradlePlugins.empty() && settingsGradle.find("        google()\n        gradlePluginPortal()") == std::string::npos){
+            // Gradle plugins such as google-services are published to Google's Maven repository
+            replaceFirst(settingsGradle, "    repositories {\n        gradlePluginPortal()", "    repositories {\n        google()\n        gradlePluginPortal()");
+        }
         FileUtils::writeIfChanged(settingsPath, settingsGradle);
+
+        for (const std::string& name : plugins.modules){
+            const fs::path androidDir = exportProjectRoot / NativePlugins::relativeRoot() / FileUtils::pathFromUtf8(name) / "android";
+            const fs::path pluginModule = workspaceDir / NativePluginMerge::androidModuleName(name);
+            const bool manifest = fs::is_regular_file(androidDir / "AndroidManifest.xml", ec);
+            const bool res = fs::is_directory(androidDir / "res", ec);
+            const bool libs = fs::is_directory(androidDir / "libs", ec);
+            std::string rules;
+            readText(androidDir / "proguard-rules.pro", rules);
+            std::string keep = keepRules(folderClasses[name], rules);
+            replaceFirst(keep, "# plugins/native/android/proguard-rules.pro", "# plugins/native/" + name + "/android/proguard-rules.pro");
+            FileUtils::writeIfChanged(pluginModule / "generated" / "consumer-rules.pro", keep);
+            if (!manifest) FileUtils::writeIfChanged(pluginModule / "generated" / "AndroidManifest.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n");
+            FileUtils::writeIfChanged(pluginModule / "build.gradle", pluginModuleGradle(name, compileSdk, minSdk, manifest, res, libs));
+        }
 
         const std::string bridgeLine = "    implementation project(':jasperbridge')\n";
         if (appGradle.find(bridgeLine) == std::string::npos){
@@ -410,7 +506,64 @@ bool NativeExportAndroid::write(const fs::path& workspaceDir, const fs::path& ex
         std::string lines = bridgeLine + "    // the native plugins (plugins/native/android, Project Settings > Native Plugins)\n"
                                          "    implementation project(':nativeplugins')\n";
         if (hasLibs) lines += "    implementation fileTree(dir: file(\"" + pluginsRelative + "/libs\").toString(), include: ['*.jar', '*.aar'])\n";
+        for (const std::string& name : plugins.modules){
+            lines += "    implementation project(':" + NativePluginMerge::androidModuleName(name) + "')\n";
+            const fs::path libsDir = exportProjectRoot / NativePlugins::relativeRoot() / FileUtils::pathFromUtf8(name) / "android" / "libs";
+            if (fs::is_directory(libsDir, ec)){
+                lines += "    implementation fileTree(dir: file(\"../../../project/plugins/native/" + gradleString(name) +
+                         "/android/libs\").toString(), include: ['*.jar', '*.aar'])\n";
+            }
+        }
         replaceFirst(appGradle, bridgeLine, lines);
+    }
+
+    // Gradle plugins (android.gradle_plugins): declared at the root, applied to the app module
+    std::vector<std::string> pluginLines, applyLines;
+    for (const std::string& entry : settings.gradlePlugins){
+        if (entry.find_first_not_of(" \t") == std::string::npos) continue;
+        const std::string line = gradlePluginLine(entry);
+        if (line.empty()){
+            error = "android.gradle_plugins: \"" + entry + "\" is not a Gradle plugin (plugin.id:version)";
+            return false;
+        }
+        pluginLines.push_back("    " + line + "\n");
+        applyLines.push_back("apply plugin: '" + line.substr(4, line.find('\'', 4) - 4) + "'\n");
+    }
+    if (!pluginLines.empty()){
+        const fs::path rootGradlePath = workspaceDir / "build.gradle";
+        std::string rootGradle;
+        const std::string marker = "\n\nallprojects {\n";
+        if (!readText(rootGradlePath, rootGradle) || rootGradle.find(marker) == std::string::npos){
+            error = "Incompatible Android Gradle export template: build.gradle has no allprojects block";
+            return false;
+        }
+        std::string block = "\n\n// the Gradle plugins of Project Settings > Native Plugins (android.gradle_plugins)\nplugins {\n";
+        for (const std::string& line : pluginLines) block += line;
+        replaceFirst(rootGradle, marker, block + "}" + marker);
+        FileUtils::writeIfChanged(rootGradlePath, rootGradle);
+        const std::string first = "apply plugin: 'com.android.application'\n";
+        if (appGradle.compare(0, first.size(), first) != 0){
+            error = "Incompatible Android Gradle export template: app/build.gradle does not start with apply plugin: 'com.android.application'";
+            return false;
+        }
+        std::string applied;
+        for (const std::string& line : applyLines) applied += line;
+        appGradle.insert(first.size(), applied);
+    }
+    // their config files (google-services.json) in the app module, where the plugins look
+    for (const auto& [file, folder] : plugins.configFiles){
+        const fs::path from = exportProjectRoot / NativePlugins::relativeRoot() / FileUtils::pathFromUtf8(folder) / FileUtils::pathFromUtf8(file);
+        std::string text;
+        if (!readText(from, text)){
+            error = "Cannot read the Gradle plugin config file plugins/native/" + folder + "/" + file;
+            return false;
+        }
+        std::error_code copyError;
+        fs::copy_file(from, workspaceDir / "app" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, copyError);
+        if (copyError){
+            error = "Cannot copy plugins/native/" + folder + "/" + file + " into the app module: " + copyError.message();
+            return false;
+        }
     }
 
     // Maven repositories of the SDKs

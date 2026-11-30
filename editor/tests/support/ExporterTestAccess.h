@@ -32,6 +32,15 @@ namespace jasperengine::editor {
             error = exporter.getProgress().errorMessage;
             return ok;
         }
+
+        // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
+        static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.prebuiltModules = modules;
+            return exporter.getSharedBuildCacheDir();
+        }
     };
 
 }

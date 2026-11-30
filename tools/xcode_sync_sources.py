@@ -32,6 +32,12 @@
 # titleart module and links its stub, core/subsystem/TitleArtRuntimeNone.cpp (S81 R51), and defines
 # no JASPERENGINE_TITLE_ART, which the engine reads as 0. The export (editor/Exporter.cpp) excludes
 # a module's files from this template with EXCLUDED_SOURCE_FILE_NAMES, so the template has them all.
+#
+# The export's second mode of the iOS app, the engine from the prebuilt engine library's xcframework
+# (docs/specs/S102-prebuilt-engine-library.md R9, Exporter::applyXcodeEngineLibrary), is checked too: the app must
+# depend on jasperengine-ios and link libjasperengine-ios.a once (what it swaps), compile none of CMake's iOS
+# engine library sources (the archive holds them), and each per-game unit (JASPERENGINE_PER_GAME_SRCS) must be
+# one of them (the export compiles those in the app). These are reported, never synced.
 
 import hashlib
 import os
@@ -56,7 +62,10 @@ APPLE = {"APPLE": "1", "UNIX": "1", "EMSCRIPTEN": None, "WIN32": None, "ANDROID"
          "JASPERENGINE_HTMLUI_TESTS": "OFF", "JASPERENGINE_NOISE_ALL_BACKENDS": "OFF",
          "EMSCRIPTEN_THREAD_SUPPORT": None, "JASPERENGINE_EDITOR_VERSION": None,
          # the project test runner ships in Development players only (project-test-runner.md R32)
-         "JASPERENGINE_TEST_RUNNER": "OFF"}
+         "JASPERENGINE_TEST_RUNNER": "OFF",
+         # a player tree's definitions of its one unit (S102 R6): the template is no player build
+         "JASPERENGINE_PLAYER_DEFINITIONS": None, "JASPERENGINE_PLAYER": "OFF",
+         "JASPERENGINE_PREBUILT_ENGINE": None}
 # the optional modules: the editor engine's set (docs/specs/S34-player-size.md R1), but Title Art,
 # and V-HACD, which only the editor's desktop engine decomposes with (the project defines no
 # JASPERENGINE_CONVEX_DECOMPOSITION)
@@ -1124,6 +1133,57 @@ def sync(text, project_dir, source_dir, results):
     return editor.result()
 
 
+APP_IOS = "JasperEngine iOS"
+
+
+def per_game_units(engine_dir):
+    """engine/CMakeLists.txt's JASPERENGINE_PER_GAME_SRCS (S102 R6), engine-relative"""
+    path = os.path.join(engine_dir, "CMakeLists.txt")
+    with open(path, encoding="utf-8") as f:
+        commands = cmake_commands(f.read(), path)
+    for name, args, _ in commands:
+        if name == "set" and args and args[0].text == "JASPERENGINE_PER_GAME_SRCS":
+            return [a.text for a in args[1:]]
+    raise SyncError("%s: no set(JASPERENGINE_PER_GAME_SRCS ...)" % path)
+
+
+def prebuilt_mode_errors(root, project_dir, engine_dir, ios_sources):
+    """what keeps the export's "engine from the xcframework" mode of the iOS app (S102 R9,
+    Exporter::applyXcodeEngineLibrary) from linking: the app depends on jasperengine-ios and links
+    libjasperengine-ios.a once (what the export swaps for the archive); the app compiles none of CMake's
+    engine library sources (the archive holds them: twice defined); each per-game unit is an engine
+    source CMake compiles for iOS (the export compiles it in the app)"""
+    objects = root["objects"]
+    errors = []
+    apps = [o for o in objects.values() if isinstance(o, dict) and o.get("isa") == "PBXNativeTarget" and o.get("name") == APP_IOS]
+    if len(apps) != 1:
+        return ["project.pbxproj has %d targets named %s" % (len(apps), APP_IOS)]
+    app = apps[0]
+    engine = [d for d in app.get("dependencies", [])
+              if objects.get(objects.get(d, {}).get("target"), {}).get("name") == "jasperengine-ios"]
+    if len(engine) != 1:
+        errors.append("%s depends on jasperengine-ios %d times, not once (the prebuilt mode replaces that dependency)" % (APP_IOS, len(engine)))
+    links = 0
+    for phase in app.get("buildPhases", []):
+        if objects[phase].get("isa") != "PBXFrameworksBuildPhase":
+            continue
+        for build in objects[phase].get("files", []):
+            ref = objects.get(objects[build].get("fileRef"), {})
+            if ref.get("path") == "libjasperengine-ios.a":
+                links += 1
+    if links != 1:
+        errors.append("%s links libjasperengine-ios.a %d times, not once (the prebuilt mode replaces that link)" % (APP_IOS, links))
+    _, app_sources = target_sources(root, project_dir, engine_dir, APP_IOS)
+    library = set(ios_sources)
+    for rel, _, _ in app_sources:
+        if rel in library:
+            errors.append("%s: compiled by %s and in CMake's iOS engine library: linking the prebuilt engine library would define it twice" % (rel, APP_IOS))
+    for unit in per_game_units(engine_dir):
+        if unit not in library:
+            errors.append("%s: a per-game unit (JASPERENGINE_PER_GAME_SRCS) CMake does not compile for iOS" % unit)
+    return errors
+
+
 DIFF_LABELS = [("missing", "not compiled by %s (CMake compiles it)"),
                ("extra", "compiled by %s, not by CMake"),
                ("duplicate", "listed twice in %s"),
@@ -1158,8 +1218,15 @@ def main(argv):
         return 1
     try:
         gaps = header_path_gaps(root, TARGETS)
+        ios_sources = next(sources for target, _, sources, _, _, _ in results if target == "jasperengine-ios")
+        prebuilt = prebuilt_mode_errors(root, project_dir, ENGINE, ios_sources)
     except SyncError as e:
         print("xcode_sync_sources: %s" % e)
+        return 1
+    if prebuilt:
+        # (the sync does not fix these: the template or CMake's lists need a decision)
+        print("the iOS app's prebuilt engine library mode (S102 R9) would not link:")
+        print("\n".join("  " + e for e in prebuilt))
         return 1
     differences = report(results) + header_report(gaps)
     counts = ", ".join("%s %d" % (target, len(sources)) for target, _, sources, _, _, _ in results)

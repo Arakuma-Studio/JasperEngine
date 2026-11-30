@@ -7755,6 +7755,14 @@
    "group": "",
    "kind": "Bool",
    "label": "Flip Y",
+   "path": "mirrorY",
+   "read_only": false
+  },
+  {
+   "component": "sprite",
+   "group": "",
+   "kind": "Bool",
+   "label": "Texture Flip Y",
    "path": "flipY",
    "read_only": false
   },
