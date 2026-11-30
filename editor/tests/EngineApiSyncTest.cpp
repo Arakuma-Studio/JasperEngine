@@ -104,7 +104,9 @@ TEST_F(EngineApiSync, WithoutTheManifestEveryFileIsReadAndNoneRewritten) {
     EXPECT_EQ(stats.read, 3);
     EXPECT_EQ(stats.updated, 0);
     // the same contents: the copy keeps its time, so a game's C++ does not rebuild
-    EXPECT_EQ(fs::last_write_time(dest / "core" / "Engine.h"), stamp);
+    // compared as counts: gtest printing a time_point needs std::format, missing at the macOS deployment target
+    EXPECT_EQ(static_cast<long long>(fs::last_write_time(dest / "core" / "Engine.h").time_since_epoch().count()),
+              static_cast<long long>(stamp.time_since_epoch().count()));
 }
 
 }  // namespace EngineApiSyncTest_cpp
