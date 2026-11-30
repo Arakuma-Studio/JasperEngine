@@ -1338,6 +1338,11 @@ void TilemapSceneTool::drawOverlay(SceneRender& render, ImDrawList& list) {
     if (hoverValid) {
         drawCellOutline(context, render, list, display ? hoverDisplay : hoverCell, accent, 2.0f, display);
     }
+    if (UIProbe::enabled() && !statusText.empty()) {
+        // the UI tests read the status pill's text (S104 R104) by its probe name
+        const ImVec2 corner = list.GetClipRectMin();
+        UIProbe::rect("tilemap.status." + statusText, corner.x + 1.0f, corner.y + 1.0f, corner.x + 2.0f, corner.y + 2.0f);
+    }
 }
 
 }  // namespace jasperengine::editor::tilemap
