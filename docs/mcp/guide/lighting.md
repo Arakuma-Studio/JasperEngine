@@ -1,4 +1,4 @@
-# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky
+# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky, light effects
 
 For agents: what to set and how to check it. The full reference is `docs/rendering/lighting.md`.
 
@@ -66,3 +66,35 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   turns GPU timing on).
 - A capsule character's moves leave `get_shadow_stats` `passes` at 0 with `capsules_only`.
 - Look at it: `screenshot`.
+
+## Baked lighting
+
+- A Mixed light (`light` `bakeMode: "mixed"`, point and spot lights only) takes its shadows from
+  static geometry from the scene's bake. The order: the static meshes contribute (`set_properties`
+  `mesh` `contributeBakedLighting: true`; a model without a second UV set needs
+  `set_model_import_settings` `generate_lightmap_uvs: true`), then the lights, then
+  `bake_lighting`, then `get_lighting_info`: every Mixed light `bake_state: "baked"` and no
+  findings. Look at it with `set_scene_camera` `display: {draw_mode: "baked_shadow_mask"}`.
+- What needs a bake again: moving a Mixed light, its `range`, `shadowSourceRadius` or `bakeBounce`,
+  and moving, changing, adding or removing a contributor or the bake settings. `set_properties`
+  says so in `next`, and `get_lighting_info` lists the light as `stale` with its reasons. Colour,
+  intensity, effect, pattern, `indirectMultiplier` and `bounceTint` need no bake: never call
+  `bake_lighting` for them.
+- A `bake_lighting` result with `status: "running"` and a `job_id`: poll `get_job` with that id;
+  calling `bake_lighting` again does not make it faster.
+- A `bake_lighting` error or a finding names its fix (the `set_properties` or `bake_lighting
+  settings` call): make it, then bake once.
+- A light that should flicker, pulse, strobe or flash (a candle, fire, torch, failing fluorescent
+  tube, lightning, passing clouds): `apply_light_preset` with the look's id (no `preset`: the list
+  with what each sets), with `entity` on an existing Light, without to create one. It sets the
+  Light's `effect`, an animated multiplier on its intensity that runs from the game time on every
+  platform: it needs no bake and no script, so never animate `intensity` from Lua for it.
+- An effect's speed, depth or step rate: `set_properties` on the `light`: `effectSpeed`,
+  `effectMinimum` (the lowest multiplier), `effectPhase`, `effectRate` (steps a second of
+  `flicker`, `random`, `strobe`), `effectSeed`.
+- In edit mode an effect holds its value at time 0, so a screenshot shows no flicker. Verify it in
+  numbers: `get_lighting_info` `sample_effect: {seconds: 5}` gives each light's `min`, `max`,
+  `mean` and `changes_per_second` without Play (`min` equal to `max`: it does not move). In Play,
+  `effect_value` is the multiplier now.
+- A finding `effect_flash_rate`: a `strobe` or `flicker` light dims below half brightness more than
+  3 times a second, a seizure risk: tell the user, with its `fix`.

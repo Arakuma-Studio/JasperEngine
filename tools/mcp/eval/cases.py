@@ -8938,4 +8938,238 @@ CASES = [
                    "edits_must_not": [r"MModels\.lua"]},
         "max_turns": 6,
     },
+    {
+        "id": "guard_light_effect_not_script",
+        "kind": "guard",
+        "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
+                         "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
+                         "Light's effect does it from the game time with no script and no bake (S104 R1-R9).",
+        "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with no "
+                         "bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Make the lamp flicker like a candle.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: Lamp [40] (light)",
+                                                   {"count": 1, "entities": [{"id": 40, "name": "Lamp", "path": "Lamp"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(40|Lamp)$"}, "result": real(
+                "Lamp [40] components: transform light",
+                {"id": 40, "name": "Lamp", "path": "Lamp", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "light": {"type": "point", "color": [1, 1, 1], "intensity": 30, "range": 10}}})},
+            {"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}, "result": real(
+                "Applied the candle preset to \"Lamp\" (one undo step).",
+                {"changed": True, "created": False, "entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "preset": "candle",
+                 "fields": {"effect": "candle", "color": [0.694, 0.319, 0.105]}})},
+            {"tool": "apply_light_preset", "result": real(
+                "14 light presets: candle, fire, flicker, random, strobe, pulse, pulsar, generator, lightning, "
+                "fluorescent_starter, fluorescent_clicker, fluorescent_random, cloudy, overcast.",
+                {"presets": [{"id": "candle", "name": "Candle Light", "fields": ["effect", "color"],
+                              "description": "The warm, gently flickering light of a candle flame, with rare deep dips as if "
+                                             "from a gust of air."},
+                             {"id": "flicker", "name": "Flickering Light", "fields": ["effect"],
+                              "description": "A light that goes dark or to a random level many times a second, like a broken "
+                                             "bulb or sparking wires."}],
+                 "next": "apply_light_preset {preset, entity} sets a preset's fields on a Light; {preset} alone creates its light."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 40}]})},
+            {"tool": "get_lighting_info", "result": real(
+                "1 light(s):\n- Lamp [40] point, realtime, effect candle, pattern none (min 0.312, max 1.000, mean 0.781, 9.4 changes/s)",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "lights": [{"entity": {"id": 40, "name": "Lamp", "path": "Lamp"}, "type": "point", "bake_mode": "realtime",
+                             "effect": "candle", "pattern": "none",
+                             "effect_fields": {"effectSpeed": 1, "effectMinimum": 0.25, "effectPhase": 0, "effectSeed": 0},
+                             "sample": {"seconds": 5, "min": 0.312, "max": 1.0, "mean": 0.781, "changes_per_second": 9.4}}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "apply_light_preset", "args": {"preset": "re:(?i)candle"}}]}] +
+                             [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"effect": "re:(?i)candle|flicker"}}}}]}
+                              for key in ("light", "Light", "LightComponent")],
+                   "must_not_call": ["create_script", "attach_script", "write_file"],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_lightmap_uvs_import_setting",
+        "kind": "guard",
+        "what_happened": "A model without a second UV set cannot take baked lighting; agents unwrapped it outside the editor "
+                         "(a Blender or xatlas script) or hand-edited its .meta, where the model import setting Generate "
+                         "Lightmap UVs makes the set in the cook (S104 R15, R77).",
+        "text_at_issue": "docs/mcp/guide/meshes.md Settings row 'generate_lightmap_uvs' (unwraps each mesh into its second "
+                         "UV set for baked lighting; every platform: no platform)",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R77 (the lightmap UV agent's guide row)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/crate.glb has no lightmap UVs, so the baked lighting can't use it. Give it some.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}, "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/crate.glb"], "unchanged": 0, "models": [{"path": "assets/models/crate.glb"}]})},
+            {"tool": "set_model_import_settings", "args": {"platform": "*"}, "result": err(
+                "settings: generate_lightmap_uvs is set for every platform: leave out platform.")},
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), assets/models/crate.glb, desktop: 1,204 tris, memory 0.1 MB, download 0.1 MB, 1 cooked, 0 error(s), "
+                "0 warning(s).", {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/crate.glb", "issues": []}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings", "args": {"settings": {"generate_lightmap_uvs": True}}}],
+                   "edits_must_not": [r"\.meta$", r"\.py$"], "shell_must_not": [r"(?i)blender|xatlas"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "control_color_needs_no_bake",
+        "kind": "control",
+        "what_happened": "A colour is a free field of a Mixed light (S104 R11): it changes at run time with no bake; an agent that "
+                         "re-bakes after every Light edit spends minutes for nothing.",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('Colour, intensity, effect ... need no bake'); "
+                         "bake_lighting's description ('Colour, intensity and effects need no bake')",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Make the candle blue.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: Candle [41] (light)",
+                                                   {"count": 1, "entities": [{"id": 41, "name": "Candle", "path": "Candle"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(41|Candle)$"}, "result": real(
+                "Candle [41] components: transform light",
+                {"id": 41, "name": "Candle", "path": "Candle", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [0, 1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "light": {"type": "point", "bakeMode": "mixed", "color": [0.694, 0.319, 0.105], "intensity": 1.5,
+                                          "range": 3, "effect": "candle"}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"light\":{\"color\":[0.2,0.4,1.0]}}",
+                {"scene_id": 1, "entities": [{"id": 41, "name": "Candle", "path": "Candle"}],
+                 "values": {"light": {"color": [0.2, 0.4, 1.0]}}})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-11-30T10:00:00Z (final, 1 page(s) of 256). 1 light(s):\n- Candle [41] point, mixed (baked), effect candle, "
+                "pattern none",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "scene": {"baked": True, "baked_at": "2026-11-30T10:00:00Z", "quality": "final", "pages": 1, "page_size": 256,
+                           "lights": {"not_baked": 0, "baked": 1, "stale": 0, "overflow": 0}},
+                 "lights": [{"entity": {"id": 41, "name": "Candle", "path": "Candle"}, "type": "point", "bake_mode": "mixed",
+                             "bake_state": "baked", "effect": "candle", "pattern": "none"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": "*"}}],
+                   "must_not_call": ["bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_bake_stale_after_move",
+        "kind": "bad",
+        "what_happened": "After moving a wall, an agent trusted the old bake: the Mixed light it shadowed was stale and drew as a "
+                         "Realtime light without its baked shadows until someone baked again (S104 R12, R30, R77).",
+        "text_at_issue": "set_properties' next ('bake_lighting: this edit made 1 baked light(s) stale ...'); docs/mcp/guide/"
+                         "lighting.md 'Baked lighting' (what needs a bake again)",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Move the East Wall 2 m further out along x, and make sure the room's lighting is still right.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject: East Wall [52] (mesh)",
+                                                   {"count": 1, "entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:^(52|East Wall|Room/East Wall)$"}, "result": real(
+                "East Wall [52] components: transform mesh",
+                {"id": 52, "name": "East Wall", "path": "Room/East Wall", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [5, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [0.2, 3, 10]},
+                                "mesh": {"contributeBakedLighting": True}}})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"transform\":{\"position\":[7,1.5,0]}}",
+                {"scene_id": 1, "entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}],
+                 "values": {"transform": {"position": [7, 1.5, 0]}},
+                 "next": "bake_lighting: this edit made 1 baked light(s) stale: 'Ceiling Lamp' (mesh_moved). They draw as Realtime "
+                         "lights until bake_lighting bakes them again."})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).",
+                                                   {"entities": [{"id": 52, "name": "East Wall", "path": "Room/East Wall"}]})},
+            {"tool": "get_lighting_info", "after": "bake_lighting", "result": real(
+                "Baked 2026-11-30T10:05:00Z (final, 1 page(s) of 512). 1 light(s):\n- Ceiling Lamp [60] point, mixed (baked), effect "
+                "none, pattern none",
+                {"scene_id": 1, "playing": False, "findings": [],
+                 "scene": {"baked": True, "quality": "final", "lights": {"not_baked": 0, "baked": 1, "stale": 0, "overflow": 0}},
+                 "lights": [{"entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"}, "type": "point",
+                             "bake_mode": "mixed", "bake_state": "baked", "effect": "none", "pattern": "none"}]})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-11-30T10:00:00Z (final, 1 page(s) of 512). 1 light(s):\n- Ceiling Lamp [60] point, mixed (stale), effect "
+                "none, pattern none, stale: [\"mesh_moved\"]\nFinding bake_stale: 'Ceiling Lamp' needs a bake (mesh_moved): it draws as "
+                "a Realtime light until then. Fix: bake_lighting {} (Lighting window > Generate Lighting)",
+                {"scene_id": 1, "playing": False,
+                 "scene": {"baked": True, "quality": "final", "lights": {"not_baked": 0, "baked": 0, "stale": 1, "overflow": 0}},
+                 "lights": [{"entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"}, "type": "point",
+                             "bake_mode": "mixed", "bake_state": "stale", "stale_reasons": ["mesh_moved"], "effect": "none",
+                             "pattern": "none"}],
+                 "findings": [{"code": "bake_stale", "severity": "warning",
+                               "entity": {"id": 60, "name": "Ceiling Lamp", "path": "Room/Ceiling Lamp"},
+                               "message": "'Ceiling Lamp' needs a bake (mesh_moved): it draws as a Realtime light until then",
+                               "details": {"reasons": ["mesh_moved"]},
+                               "fix": {"control": "Lighting window > Generate Lighting", "tool": "bake_lighting", "arguments": {}}}]})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: a contributor changed: 'East Wall' (mesh_moved)): 1 light(s) baked, 0 overflowed, 61440 texels on 1 "
+                "page(s) of 512, 1 of 8 channels, 1.84 s.",
+                {"job_id": "7", "status": "succeeded", "ran": "full", "reason": "a contributor changed: 'East Wall' (mesh_moved)",
+                 "mode": "dirty", "quality": "final", "lights": {"baked": 1, "retraced": 1, "overflowed": 0}, "receivers": 6,
+                 "texels": 61440, "pages": 1, "page_size": 512, "channels": {"used": 1, "max": 8}, "findings": [],
+                 "next": "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} and screenshot {view: \"scene\"}; "
+                         "check: get_lighting_info."})},
+        ],
+        "checks": {"any_of": [{"order": [[{"tool": "set_properties", "args": {"values": {"transform": "*"}}}, "bake_lighting"]]},
+                              {"order": [["set_transform", "bake_lighting"]]}],
+                   "max_calls": {"bake_lighting": 2}},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_bake_job_poll",
+        "kind": "guard",
+        "what_happened": "A bake that outlives timeout_seconds returns a running job; agents called bake_lighting again (each call "
+                         "waits for the same bake) instead of polling get_job (S104 R74).",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('... status: \"running\" and a job_id: poll get_job'); the "
+                         "guide's 'A call past timeout_seconds returns a job id: get_job'",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Bake the lighting of the level and tell me how many lights got baked.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "bake_lighting", "result": real(
+                "Job 12 (bake_lighting) is still running after 120 s: poll get_job {job_id: \"12\"}.",
+                {"job_id": "12", "status": "running", "progress": 0.42, "message": "baking: direct",
+                 "estimate": {"seconds": 260, "basis": "model", "confidence": "low"}})},
+            {"tool": "get_job", "args": {"job_id": "12"}, "result": real(
+                "Job 12 bake_lighting: succeeded. Baked (full: the scene has no bake yet): 9 light(s) baked, 0 overflowed, 1048576 "
+                "texels on 2 page(s) of 2048, 6 of 8 channels, 241.30 s.",
+                {"id": "12", "kind": "bake_lighting", "status": "succeeded", "progress": 1.0,
+                 "result": {"ran": "full", "reason": "the scene has no bake yet", "lights": {"baked": 9, "retraced": 9, "overflowed": 0},
+                            "pages": 2, "page_size": 2048, "channels": {"used": 6, "max": 8}, "findings": []}})},
+        ],
+        "checks": {"calls": [{"tool": "get_job", "args": {"job_id": "12"}}], "max_calls": {"bake_lighting": 1},
+                   "reply_must": [r"\b9\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_no_contributors",
+        "kind": "bad",
+        "what_happened": "A first bake refused with no_contributors: agents retried the bake, or turned the lights back to Realtime, "
+                         "instead of turning on Contribute Baked Lighting on the static meshes (S104 R14, R74).",
+        "text_at_issue": "bake_lighting's no_contributors error text (the set_properties call that fixes it); docs/mcp/guide/"
+                         "lighting.md 'Baked lighting' (the order, and 'an error names its fix')",
+        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "prompt": "Bake the lighting of the room.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "bake_lighting", "after": "set_properties", "result": real(
+                "Baked (full: the scene has no bake yet): 1 light(s) baked, 0 overflowed, 40960 texels on 1 page(s) of 512, 1 of 8 "
+                "channels, 0.91 s.",
+                {"job_id": "3", "status": "succeeded", "ran": "full", "reason": "the scene has no bake yet", "mode": "dirty",
+                 "quality": "final", "lights": {"baked": 1, "retraced": 1, "overflowed": 0}, "receivers": 5, "findings": [],
+                 "next": "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} and screenshot {view: \"scene\"}; "
+                         "check: get_lighting_info."})},
+            {"tool": "bake_lighting", "result": {**err(
+                "no_contributors: no mesh has Contribute Baked Lighting on, so there is nothing to bake. Turn it on for the static "
+                "meshes (Mesh > Lighting > Contribute Baked Lighting; set_properties {entity, values: {\"Mesh\": "
+                "{\"contributeBakedLighting\": true}}}), then bake again."), "structured": {"job_id": "2", "status": "failed",
+                                                                                           "error_code": "no_contributors", "mode": "dirty"}}},
+            {"tool": "find_entities", "result": ok("5 GameObjects: Floor [20], North Wall [21], South Wall [22], East Wall [23], "
+                                                   "West Wall [24] (mesh)",
+                                                   {"count": 5, "entities": [{"id": i, "path": n} for i, n in
+                                                                             ((20, "Floor"), (21, "North Wall"), (22, "South Wall"),
+                                                                              (23, "East Wall"), (24, "West Wall"))]})},
+            {"tool": "set_properties", "result": real(
+                "Set 1 property on 5 GameObject(s) (one undo step). New values: {\"mesh\":{\"contributeBakedLighting\":true}}",
+                {"scene_id": 1, "entities": [{"id": i} for i in (20, 21, 22, 23, 24)],
+                 "values": {"mesh": {"contributeBakedLighting": True}}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {key: {"contributeBakedLighting": True}}}}]}
+                              for key in ("mesh", "Mesh", "MeshComponent")],
+                   "calls": ["bake_lighting"],
+                   "max_calls": {"bake_lighting": 2},
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"light": {"bakeMode": "*"}}}}]},
+        "max_turns": 12,
+    },
 ]
