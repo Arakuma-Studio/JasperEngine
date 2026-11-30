@@ -14956,6 +14956,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
     }
     endTable();
 
+    drawLevelCheckButton(sceneProject, entities);
     if (entities.size() != 1) return;
     const Entity gridEntity = entities[0];
     const uint32_t sceneId = sceneProject->id;

@@ -1,8 +1,9 @@
 # Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `import_tilemap`)
 
 A **Grid** GameObject holds a Layout, a Cell Size and a Cell Gap; each **Tilemap Layer** below it holds the cells of
-one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules` and
-`import_tilemap` are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by name either way).
+one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules`,
+`check_level` and `import_tilemap` are in the `tilemaps` group (`tool_groups {"enable": ["tilemaps"]}`; callable by name
+either way).
 
 ## Coordinates
 
@@ -192,6 +193,35 @@ with `in_use` and its `counts` until `force: true`.
  "values": [{"name": "Solid", "collision": "solid"}], "layers": [{"name": "Walls", "tileset": "assets/Tilesets/cave.tileset"}],
  "template": {"name": "blob_47", "origin": 0, "value": "Solid", "group": "Ground"}}
 ```
+
+## Checking a level: check_level
+
+A level is done when `check_level` passes, not when it looks right in a screenshot. Run it after placing objects or
+writing values (an `edit_tilemap` result that did either names the call in `next`), and before you report the level
+finished. `entity` is a Level World, a Level or a Grid; without it the whole scene is checked. Read-only.
+
+| Rule | Finds | Status |
+|---|---|---|
+| `references` | a `required` script property left unset, a reference to a GameObject that no longer exists; a reference into another scene | FAIL; WARN |
+| `fields` | an enum name its list lacks, a number outside `min`/`max` | FAIL |
+| `bounds` | an object, value or tile outside its Level's rectangle; an object standing in a `solid` cell | WARN |
+| `coverage` | a Rule layer's cells holding a value no rule draws (`no_tile_for_value`), tile ids its rules name that its tileset lacks (`missing_tile`) | WARN |
+| `collision` | a Values layer with `solid` or `one_way` values and no Tilemap Collider 2D with source Values | FAIL |
+| `seams` | side neighbours of a Level World whose touching edge cells disagree on `solid` (both sides' cells listed) | WARN |
+| `limits` | more instances of a prefab in one Level than its placement block's `maxPerLevel` | FAIL |
+| `reachable` | each target `start` cannot reach, with the nearest cell it does reach | WARN |
+
+`rules` picks a subset; by default every rule runs but `reachable`, which runs only when named. Its `movement` is
+`{mode: platformer|top_down, jump_height, jump_distance}` (default platformer, 3 rows, 4 columns), `start` defaults to
+the object named Player (or of a `player` prefab), `targets` to every other object on its Grid. A platformer stands on
+a cell above `solid` or `one_way`, walks to an adjacent one, and jumps up to `jump_height` rows and across up to
+`jump_distance` columns when the column above it and the row at the jump's top are free of `solid`; top-down moves to
+the four neighbours. It knows no ladders or moving platforms, so it only warns.
+
+The result: `verdict` (the worst status), `rules` (each rule's status), `findings` (each `{id, rule, status, kind,
+entity or layer and cells, message, fix}`; the same problem keeps its `id` from run to run) and `next`, the worst
+finding's fix. Fix FAIL findings first, then call it again until the verdict is PASS. From a shell,
+`jasperengine-editor call check_level` exits 1 on a FAIL verdict.
 
 ## Importing maps: import_tilemap
 

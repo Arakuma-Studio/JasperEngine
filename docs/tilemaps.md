@@ -347,3 +347,22 @@ world.neighbourSteps = 2
 print(world.layout == LevelLayout.GRID, world.cellSize, world.spacing, world.confineCamera, level.world)
 world:removeFocus(player)
 ```
+
+## Checking
+
+**Check Level** on the Inspector of a Level, a Level World or a Grid looks for what usually breaks a
+level and lists each finding in the Console as PASS, WARN or FAIL with its fix; click a line to
+select the GameObject it names, or frame the cells it lists in the Scene view:
+
+- a script property marked `required` left unset, or a reference to a GameObject that is gone
+  (FAIL), or into another scene (WARN);
+- an enum name its list no longer has, a number outside its `min` and `max` (FAIL);
+- an object, value or tile outside its Level's rectangle, an object standing in a solid cell (WARN);
+- cells of a Rule layer whose value no rule draws, tiles the rules name that the tileset lacks (WARN);
+- a Values layer with solid or one-way values and no Tilemap Collider 2D with Source Values (FAIL);
+- neighbouring Levels whose touching edge cells disagree on solid (WARN);
+- more instances of a prefab in a Level than its placement block's Max Per Level (FAIL).
+
+Agents run the same checks with `check_level`, which can also test whether a player can reach each
+object (`reachable`: platformer jumps or top-down moves over the solid cells, a warning only). From
+a shell, `jasperengine-editor call check_level` exits 1 when a check fails.

@@ -23,6 +23,7 @@ using namespace jasperengine;
 
 void editor::InspectorWindow::drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
     drawDefaultComponent(cpType, sceneProject, entities);
+    drawLevelCheckButton(sceneProject, entities);
     if (entities.size() != 1) return;
     Scene* scene = sceneProject->scene;
     const Entity level = entities[0];
@@ -51,6 +52,7 @@ void editor::InspectorWindow::drawLevelComponent(ComponentType cpType, SceneProj
 
 void editor::InspectorWindow::drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
     drawDefaultComponent(cpType, sceneProject, entities);
+    drawLevelCheckButton(sceneProject, entities);
     if (entities.size() != 1) return;
     const Entity world = entities[0];
     const size_t count = levels::levelsOf(sceneProject->scene, world).size();
