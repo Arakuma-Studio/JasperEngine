@@ -1194,3 +1194,8 @@ Each milestone is one PR that leaves `main` shippable.
   icon, with the status line as its tooltip; the marks of an effect, a pattern and bounce are drawn in the Scene view only, where a
   row's name does not cover them. The badges do not show in Play, where staleness (the edited scene's) does not apply; there the Light
   Inspector's status line says only whether the runtime demoted the light (R35).
+- **The bench scene is `tools/fixtures/lighting/bench/bench.scene`**, a project of its own beside `tools/fixtures/lighting/room`
+  (the Performance section's `tools/fixtures/lighting/bench.scene` would make `tools/fixtures/lighting` a project holding the room's).
+  Both are written by `tools/fixtures/make_lighting_fixtures.py` through the feature's MCP tools; the bench's bake is not committed
+  (tens of MB): `tools/performance/baked_lighting_bench.py` makes it. Its 10 skinned characters are copies of the 7 KB
+  `skinned_column.gltf` other fixtures already carry.
