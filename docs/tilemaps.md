@@ -164,6 +164,8 @@ list it in **Enabled Groups**, for example plants on some levels only. Copy (`Ct
 and duplicate (`Ctrl+D`) work on the selected rule or group. A copy has its own random choices, so the
 original's art does not change.
 
+![The Tile Rules window: the value table, a rule layer, a group with its rules' thumbnails, and the selected rule's pattern grid, palette and tile picker](img/tilemaps/tile-rules-window.png)
+
 **The pattern grid.** The selected rule's pattern is centred on the cell being tiled, with a faint
 ring of empty cells around it so it can grow to 9 × 9. Choose a value, a group, Any or Empty in the
 list beside the grid. Then:
@@ -178,6 +180,8 @@ the sheet: click tiles to add them as alternatives, each with a weight, or switc
 drag a rectangle to add a stamp, then click one of its tiles to make it the anchor. The rest of the
 editor holds **Stop**, **Mirror**, **Rotate**, **Chance**, **Every** with its offset, **Checker**,
 **Noise**, **Offset**, **Jitter**, **Alpha** and the rule's own **Outside**.
+
+![New Group from Template: the rules a Block 3x3 would write and the sample drawn with them](img/tilemaps/tile-rules-template.png)
 
 **Templates.** **New Group from Template...** writes a group from a block of tiles whose top-left tile
 is the **Origin Tile**. The choices are Blob 47 (cr31's 7×7 sheet or Godot's 12×4), Sides 16 and
