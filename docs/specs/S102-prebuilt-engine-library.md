@@ -751,3 +751,11 @@ with measurements.
   - **R13's relink budget holds without LTO** (3.5 s, against 30 s). Its ThinLTO-cache clause no longer applies to
     prebuilt builds. The players keep their ThinLTO for their own size, but a prebuilt game no longer shares their
     LTO code.
+- **(n) AC6 compares the archive with a shared tree built alike.** `tools/ci/enginelib_link.py --compare-local` builds the
+  shared-tree game with the modules of the archive variant the prebuilt build linked (Strip Engine Code off in its copy:
+  only the full variant can be compared so) and, for a machine-code archive, without LTO (`JASPERENGINE_RELEASE_LTO=OFF`).
+  A machine-code release link through lld folds identical code (`--icf=safe`) as the ThinLTO one does, and packaging
+  keeps each object's `.llvm_addrsig` table valid through the strip. The Android leg is not like with like yet:
+  `JASPERENGINE_ANDROID_THINLTO` takes no default from the environment, so Android's shared-tree build still links with
+  ThinLTO against the machine-code archive. It needs that switch, as `JASPERENGINE_RELEASE_LTO` has, before its
+  sections can compare within 1 %.
