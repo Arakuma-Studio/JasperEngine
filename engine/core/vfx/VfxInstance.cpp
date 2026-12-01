@@ -176,6 +176,8 @@ namespace {
         std::unique_ptr<vfx::SurfaceLayerGpu> surface;     // Mesh, Occluder, Media, Lettering
         std::unique_ptr<vfx::RibbonLayerGpu> ribbon;
         std::unique_ptr<VfxiEmitter> emitter;
+        // the asset's emitter the layer was bound from: a hot reload of its .particles replaces it
+        std::shared_ptr<const particles::CompiledEffect> emitterSource;
         vfx::SurfaceDraw surfaceDraw;
         vfx::RibbonDraw ribbonDraw;
         vfx::CardDraw cardDraw;
@@ -194,8 +196,9 @@ namespace {
         Mode mode = Mode::None;
         Vector3 from;
         Vector3 to;
-        spline::SplineData spline;      // world space, as given
-        spline::SplineData work;        // in the effect's space
+        // Spline: the given spline's table, world space (built once per setPathSpline, so moving
+        // the instance only maps it again into storage the table already has)
+        vfx::CompiledPath world;
         vfx::CompiledPath table;
         bool dirty = true;
         Matrix4 builtWith;
@@ -397,7 +400,7 @@ namespace {
             if (!binding)
                 return false;
             binding->mode = VfxiBinding::Mode::Spline;
-            binding->spline = world;
+            vfx::buildPathTable(world, binding->world);
             binding->dirty = true;
             return true;
         }
@@ -405,16 +408,21 @@ namespace {
         bool clearPath(std::string_view pathId) override{
             if (!data || data->compiled().findPath(pathId) < 0)
                 return false;
-            for (auto it = bindings.begin(); it != bindings.end(); ++it){
-                if (it->id == pathId){
-                    bindings.erase(it);
-                    break;
+            // kept with no mode: a recycled spawn or a moving spline binds the same id again into
+            // the storage it already has
+            for (VfxiBinding& binding : bindings){
+                if (binding.id == pathId){
+                    binding.mode = VfxiBinding::Mode::None;
+                    binding.dirty = true;
                 }
             }
             return true;
         }
 
         void update(const vfx::VfxUpdate& step) override{
+            // last update's starts go back to the spares with their curve and string storage
+            for (vfx::VfxShakeStart& done : shakeStarts)
+                shakeSpare.push_back(std::move(done));
             shakeStarts.clear();
             markerEvents.clear();
             anyPrepared = false;
@@ -477,6 +485,9 @@ namespace {
                 const bool shown = !layer.hidden && (soloLayer < 0 || soloLayer == (int32_t)i) && !shared[i].skipped;
                 switch (source.type){
                     case vfx::LayerType::Particles:
+                        // refreshEmitters() replaced the layer's emitter (its .particles changed)
+                        if (shared[i].emitter != layer.emitterSource)
+                            bindEmitter(i);
                         // a Baked instance plays the sheet: its emitters are in it
                         if (!bakedNow)
                             driveEmitter(i, f, seeked, shown && step.visible);
@@ -579,11 +590,13 @@ namespace {
         }
 
         void drawVfx(vfx::VfxDrawContext& context) override{
-            if (!data || !anyPrepared)
+            // a document replaced since update() (an editor commit, a hot reload) has other
+            // layers than the prepared ones: nothing draws until the next update rebinds
+            if (!data || !anyPrepared || data->revision() != boundRevision)
                 return;
             data->prepareDraw();
             const std::vector<vfx::VfxLayerShared>& shared = data->layers();
-            vfx::RampTexture* ramp = ownRamp ? ownRamp.get() : &data->rampTexture();
+            vfx::RampTexture* ramp = useOwnRamp ? ownRamp.get() : &data->rampTexture();
 
             if (bakedNow && bakedLayer.geometry){
                 bakedDraw.texture = data->bakedTexture();
@@ -675,6 +688,7 @@ namespace {
             ribbonScratch.resize(compiled.maxRibbonVertices);
             stripScratch.reserve(compiled.maxRibbonVertices);
             shakeStarts.reserve(compiled.layers.size());
+            shakeSpare.reserve(compiled.layers.size());
             markerEvents.reserve(std::min(compiled.markers.size(), kVfxiMaxMarkers));
 
             // the overrides set by name before this revision, where it still has them
@@ -734,9 +748,9 @@ namespace {
             if (!data)
                 return;
             const vfx::CompiledEffect& compiled = data->compiled();
-            if (namedGradients.empty()){
-                ownRamp.reset();
-            }else{
+            // the own atlas is kept when unused: a recycled spawn given a gradient again reuses it
+            useOwnRamp = !namedGradients.empty();
+            if (useOwnRamp){
                 ownPixels = data->rampPixels();
                 for (const VfxiNamedGradient& named : namedGradients){
                     const int32_t index = compiled.findExposed(named.name);
@@ -765,6 +779,7 @@ namespace {
             VfxiLayer& layer = layerStates[index];
             const vfx::CompiledLayer& source = data->compiled().layers[index];
             const Gradient* role = roleOverride(source.particles.colorRoleIndex);
+            layer.emitterSource = data->layers()[index].emitter;
             std::shared_ptr<const particles::CompiledEffect> compiled = data->compileEmitter(index, role);
             if (!compiled){
                 layer.emitter.reset();
@@ -783,7 +798,9 @@ namespace {
             resetEmitter(layer);
         }
 
-        // back to before its start: the next update runs it to the layer's emitter time
+        // back to before its start: the next update runs it to the layer's emitter time. Its
+        // particles go but the runtime is not reset here: driveEmitter's start resets it once
+        // with the seed it then has (a reset rebuilds an Analytic program)
         void resetEmitter(VfxiLayer& layer){
             if (!layer.emitter)
                 return;
@@ -791,7 +808,8 @@ namespace {
             e.clock = -1.0;
             e.carry = 0.0;
             e.stopped = false;
-            e.state.runtime.stop(true);
+            e.state.runtime.stop(false);
+            e.state.runtime.clear();
         }
 
         uint32_t emitterSeed(const vfx::CompiledLayer& layer) const{
@@ -858,9 +876,16 @@ namespace {
             }
             bool run = exact;
             if (e.clock < 0.0 || target < e.clock - 1e-6){
-                // started, or a backward seek: from zero (R26: a Simulated emitter re-simulates)
-                runtime.reset(input.seed);
-                runtime.play();
+                // started, or a backward seek: from zero (R26: a Simulated emitter re-simulates).
+                // One reset: play() resets a stopped runtime itself, and a stop first makes play()
+                // start the emission again (and its prewarm) on a runtime that was emitting
+                if (runtime.state() == particles::PlayState::Stopped && runtime.seedValue() == input.seed){
+                    runtime.play();
+                }else{
+                    runtime.stop(false);
+                    runtime.reset(input.seed);
+                    runtime.play();
+                }
                 e.clock = 0.0;
                 e.carry = 0.0;
                 e.stopped = false;
@@ -948,7 +973,12 @@ namespace {
             if (shaking && !layer.shakeLive && forward){
                 const vfx::CompiledEffect& compiled = data->compiled();
                 const vfx::CompiledLayer& source = compiled.layers[index];
-                vfx::VfxShakeStart start;
+                // a spare's curve and string storage take the copies (no allocation once warm)
+                if (shakeSpare.empty())
+                    shakeSpare.emplace_back();
+                shakeStarts.push_back(std::move(shakeSpare.back()));
+                shakeSpare.pop_back();
+                vfx::VfxShakeStart& start = shakeStarts.back();
                 start.layer = (uint32_t)index;
                 start.amplitude = f.shake.amplitude;
                 start.frequency = f.shake.frequency;
@@ -956,9 +986,9 @@ namespace {
                 start.radius = f.shake.radius;
                 start.position = vfxiColumn(worldTransform, 3);
                 start.envelope = source.screen.shakeCurve;
+                start.preset.clear();
                 if (f.shake.presetIndex >= 0 && (size_t)f.shake.presetIndex < compiled.assets.size())
                     start.preset = compiled.assets[(size_t)f.shake.presetIndex];
-                shakeStarts.push_back(std::move(start));
             }
             layer.shakeLive = shaking;
         }
@@ -1146,6 +1176,8 @@ namespace {
             const Matrix4 local = layer.letteringWorld * roll * Matrix4::scaleMatrix(Vector3(title.aspect * title.scale.x, title.scale.y, 1.0f));
             vfx::CardDraw& card = layer.cardDraw;
             card = vfx::CardDraw();
+            // the variant the layer loads with (Hides Effects Behind It), as a Media card's
+            card.features = s.features;
             card.texture = title.texture;
             card.uvRect = title.uvRect;
             card.opacity = opacity;
@@ -1203,18 +1235,28 @@ namespace {
         void buildBinding(VfxiBinding& binding, const vfx::CompiledPath& authored){
             const Matrix4 toEffect = worldTransform.inverse();
             if (binding.mode == VfxiBinding::Mode::Spline){
-                // a world-space spline, brought into the effect's space (the evaluator applies the
-                // instance transform to every path)
-                binding.work = binding.spline;
-                for (spline::SplineKnot& knot : binding.work.editableKnots()){
-                    const Vector3 p = knot.position;
-                    knot.position = toEffect.transformAffine(p);
-                    knot.tangentIn = toEffect.transformAffine(p + knot.tangentIn) - knot.position;
-                    knot.tangentOut = toEffect.transformAffine(p + knot.tangentOut) - knot.position;
+                // the world-space table brought into the effect's space (the evaluator applies the
+                // instance transform to every path), sample by sample into the table's storage
+                const vfx::CompiledPath& world = binding.world;
+                vfx::CompiledPath& table = binding.table;
+                table.id = authored.id;
+                table.closed = world.closed;
+                table.length = world.length * vfxiMeanScale(toEffect);
+                table.positions.resize(world.positions.size());
+                table.tangents.resize(world.positions.size());
+                table.normals.resize(world.positions.size());
+                for (size_t i = 0; i < world.positions.size(); i++){
+                    const Vector3& p = world.positions[i];
+                    table.positions[i] = toEffect.transformAffine(p);
+                    table.tangents[i] = vfxiNormalized(toEffect.transformAffine(p + world.tangents[i]) - table.positions[i], Vector3(0.0f, 1.0f, 0.0f));
+                    table.normals[i] = vfxiNormalized(toEffect.transformAffine(p + world.normals[i]) - table.positions[i], Vector3(0.0f, 1.0f, 0.0f));
                 }
-                binding.work.markDirty();
-                vfx::buildPathTable(binding.work, binding.table);
-                binding.table.id = authored.id;
+                table.boundsMin = table.positions.empty() ? Vector3(0.0f, 0.0f, 0.0f) : table.positions[0];
+                table.boundsMax = table.boundsMin;
+                for (const Vector3& p : table.positions){
+                    table.boundsMin.makeFloor(p);
+                    table.boundsMax.makeCeil(p);
+                }
                 return;
             }
             // Endpoints: the authored path moved, turned and scaled uniformly so its ends land on
@@ -1276,6 +1318,7 @@ namespace {
         std::vector<VfxiNamedGradient> namedGradients;
         std::vector<vfx::ExposedOverride> overrides;
         std::unique_ptr<vfx::RampTexture> ownRamp;
+        bool useOwnRamp = false;
         vfx::RampAtlas ownPixels;
         std::vector<VfxiBinding> bindings;
         std::vector<const vfx::CompiledPath*> pathTable;
@@ -1289,6 +1332,7 @@ namespace {
         std::vector<LineRibbonVertex> stripScratch;
         std::array<uint32_t, kVfxiMaxMarkers> markerScratch{};
         std::vector<vfx::VfxShakeStart> shakeStarts;
+        std::vector<vfx::VfxShakeStart> shakeSpare;
         std::vector<vfx::VfxMarkerEvent> markerEvents;
 
         vfx::SurfaceLayerGpu bakedLayer;
