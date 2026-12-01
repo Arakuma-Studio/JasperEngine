@@ -11,13 +11,18 @@
 // on a fixed time step (R20, R49), and a Looping emitter with no seam across the loop's wrap
 // (AC47). VfxLayersGpu (AC22): each Overlay kind as a layer, several overlays in one screen draw
 // and an Impact Frame in one frame copy, Reduce Flashing 0 removing an Impact Frame, a Lettering
-// layer facing the camera. The built-in patterns are stood in for by a generated tileable
-// noise under their paths. Named to run after VfxRenderGpuTest.cpp, whose first test needs no
-// Visual Effect variant requested before it in the process. Goldens: glcore, matched on Vulkan.
+// layer facing the camera. VfxLooksGpu (AC23): the sixteen Looks on the reference blast, read
+// from the cooked settings the editor test PostProcessingPresets.LookFixturesAreTheShippedLooks
+// writes (the Looks' reader is editor code). The built-in patterns are stood in for by a
+// generated tileable noise under their paths. Named to run after VfxRenderGpuTest.cpp, whose
+// first test needs no Visual Effect variant requested before it in the process. Goldens: glcore,
+// matched on Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
 #include "object/Camera.h"
+#include "serialization/CookStream.h"
+#include "serialization/SceneSettingsCodec.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
@@ -44,6 +49,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -377,6 +383,56 @@ namespace {
             }, 600);
         }
     };
+
+    // AC23: the sixteen Looks on the reference blast
+    class VfxLooksGpu : public VfxInstanceGpu {};
+
+    const char* const kVfxLookSlugs[] = {"anime_glow", "cel_shade", "ink_and_paper", "ink_negative", "manga_tone", "pixel_art",
+                                         "game_boy", "neon_night", "pastel_dream", "comic_pop", "noir", "retro_tape",
+                                         "hologram", "ember_gold", "frost", "blueprint"};
+
+    // FNV-1a of a frame's pixels
+    uint64_t vfxFrameHash(const std::vector<uint8_t>& rgba){
+        uint64_t hash = 1469598103934665603ull;
+        for (uint8_t byte : rgba){
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
+    // A Look's resolved settings and passes as the editor writes them (PostProcessingPresets.
+    // LookFixturesAreTheShippedLooks): its strings, then a cooked scene settings record. False with
+    // `error` when the file is missing or does not read.
+    bool vfxApplyLookFixture(const char* slug, Scene& scene, std::string& error){
+        const fs::path path = fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/core/fixtures/vfx_looks" / (std::string(slug) + ".settings");
+        std::ifstream in(path, std::ios::binary);
+        if (!in){
+            error = path.generic_string() + " is missing: the editor test writes it (JASPER_TEST_UPDATE_FIXTURES=1)";
+            return false;
+        }
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<std::string> noStrings;
+        cook::Reader file(std::span<const uint8_t>(bytes.data(), bytes.size()), noStrings, [](uint32_t){ return NULL_ENTITY; });
+        const uint64_t count = file.varint();
+        std::vector<std::string> strings;
+        for (uint64_t i = 0; i < count && !file.failed(); i++){
+            const std::span<const uint8_t> text = file.blob();
+            strings.emplace_back(reinterpret_cast<const char*>(text.data()), text.size());
+        }
+        const std::span<const uint8_t> record = file.blob();
+        if (file.failed()){
+            error = path.generic_string() + ": " + file.error();
+            return false;
+        }
+        cook::Reader settings(record, strings, [](uint32_t){ return NULL_ENTITY; });
+        cook::readSceneSettings(settings, scene);
+        if (settings.failed()){
+            error = path.generic_string() + ": " + settings.error();
+            return false;
+        }
+        return true;
+    }
 
 }
 
@@ -937,5 +993,32 @@ TEST_F(VfxLayersGpu, LetteringFacesTheCamera){
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 #endif
+
+// R39, R40, AC23: each of the sixteen Looks (its settings and passes as resolvePostProcessingLook
+// gives a scene, through the editor's fixture) restyles the reference blast at its peak, against
+// its golden; none leaves the frame as it was
+TEST_F(VfxLooksGpu, EachLookOnTheReferenceBlast){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    perspective(Vector3(4.8f, 5.2f, 8.7f), Vector3(0.0f, 1.4f, 0.0f));
+    play(readFixture("reference_blast.vfx"), 0.4);
+    ASSERT_TRUE(settle(1));
+    const uint64_t plain = vfxFrameHash(readTarget());
+    for (const char* slug : kVfxLookSlugs){
+        SCOPED_TRACE(slug);
+        std::string error;
+        ASSERT_TRUE(vfxApplyLookFixture(slug, scene, error)) << error;
+        // the record carries the editor scene's background: the blast's own black instead
+        scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+        ASSERT_TRUE(settle(1));
+        GpuEnvironment::drawFrames(1);
+        const std::vector<uint8_t> styled = readTarget();
+        EXPECT_NE(vfxFrameHash(styled), plain) << "the Look changes the frame";
+        EXPECT_GOLDEN(std::string("vfx_look_") + slug);
+    }
+    scene.setPostProcessing(PostProcessingSettings());
+    scene.setPostProcessPasses({});
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
 
 }  // namespace VfxRenderInstanceGpuTest_cpp

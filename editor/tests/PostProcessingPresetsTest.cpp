@@ -19,6 +19,8 @@
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "serialization/CookStream.h"
+#include "serialization/SceneSettingsCodec.h"
 #include "shader/ShaderManifest.h"
 #include "util/Color.h"
 #include "util/CubeLut.h"
@@ -668,6 +670,63 @@ TEST(PostProcessingPresets, ApplyingALookIsOneUndoStep) {
     ASSERT_TRUE(applyPostProcessingPresetToScene(*project, sceneId, *findPostProcessingPreset("film"), error)) << error;
     EXPECT_TRUE(scene->getPostProcessing() == findPostProcessingPreset("film")->settings);
     EXPECT_EQ(scene->getPostProcessPasses().size(), comic->passes.size()) << "a preset without passes leaves them";
+}
+
+namespace {
+
+    fs::path lookFixturesDir() {
+        return fs::path(JASPER_TEST_REPO_DIR) / "engine" / "tests" / "core" / "fixtures" / "vfx_looks";
+    }
+
+    // A Look as a scene gets it (resolvePostProcessingLook), in the cooked scene settings record
+    // the engine reads (cook::readSceneSettings): its strings, then the record, each a blob
+    std::vector<uint8_t> lookFixtureBytes(const std::string& slug) {
+        PostProcessingSettings settings;
+        std::vector<PostProcessPass> passes;
+        EXPECT_TRUE(resolvePostProcessingLook(slug, settings, passes)) << slug;
+        Scene scene;
+        scene.setPostProcessing(settings);
+        scene.setPostProcessPasses(passes);
+        cook::StringTable strings;
+        cook::Writer record(strings, [](Entity) { return 0u; });
+        cook::writeSceneSettings(record, scene);
+        cook::StringTable none;
+        cook::Writer file(none, [](Entity) { return 0u; });
+        file.varint(strings.strings().size());
+        for (const std::string& text : strings.strings()) file.blob(text.data(), text.size());
+        file.blob(record.data().data(), record.data().size());
+        return file.data();
+    }
+
+}
+
+// VFX AC23: the resolved Looks the GPU suite renders (engine/tests/core/render/VfxLooksGpuTest.cpp,
+// whose tree has no editor) are the shipped ones. JASPER_TEST_UPDATE_FIXTURES=1 writes them;
+// otherwise every Look has its file, holding what resolvePostProcessingLook gives now.
+TEST(PostProcessingPresets, LookFixturesAreTheShippedLooks) {
+    const bool update = std::getenv("JASPER_TEST_UPDATE_FIXTURES") && std::string(std::getenv("JASPER_TEST_UPDATE_FIXTURES")) == "1";
+    std::error_code ec;
+    if (update) fs::create_directories(lookFixturesDir(), ec);
+    std::set<std::string> expected;
+    for (const char* slug : kLookSlugs) {
+        SCOPED_TRACE(slug);
+        const std::string name = std::string(slug) + ".settings";
+        expected.insert(name);
+        const fs::path path = lookFixturesDir() / name;
+        const std::vector<uint8_t> bytes = lookFixtureBytes(slug);
+        ASSERT_FALSE(bytes.empty());
+        if (update) {
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
+            continue;
+        }
+        ASSERT_TRUE(fs::exists(path)) << path << " is missing: JASPER_TEST_UPDATE_FIXTURES=1 writes it";
+        const std::string text = presetsTestRead(path);
+        EXPECT_TRUE(std::vector<uint8_t>(text.begin(), text.end()) == bytes)
+            << slug << " changed: JASPER_TEST_UPDATE_FIXTURES=1 writes it again";
+    }
+    std::set<std::string> present;
+    for (const fs::directory_entry& entry : fs::directory_iterator(lookFixturesDir(), ec)) present.insert(entry.path().filename().string());
+    EXPECT_EQ(present, expected) << "one file per Look, no other";
 }
 
 }  // namespace PostProcessingPresetsTest_cpp
