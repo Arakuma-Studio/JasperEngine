@@ -196,6 +196,12 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
     // (e) forced
     if (cfg.method == BuildMethod::Compile) choice.reasons.push_back("Compile chosen in Build Settings");
     choice.method = choice.reasons.empty() ? BuildMethod::Prebuilt : BuildMethod::Compile;
+    // S103 R2: an Android Compile build is made in the editor, on the template route when any
+    // reason needs Gradle, else on the fast route (the native library, then the player template)
+    if (cfg.platform == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
+        choice.androidTemplateReasons = native.androidTemplateReasons;
+        choice.androidRoute = choice.androidTemplateReasons.empty() ? AndroidRoute::Repack : AndroidRoute::Template;
+    }
     return choice;
 }
 
@@ -307,13 +313,17 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
 
+    // S103: Android native code is compiled in the editor, whatever needs it
+    if (choice.method == BuildMethod::Compile && config.platform == BuildPlatform::Android) {
+        runAndroidCompile(choice);
+        return;
+    }
     if (choice.method == BuildMethod::Compile) {
         const bool hostDesktop = config.platform == hostBuildPlatform();
         if (!hostDesktop && config.platform != BuildPlatform::Web) {
             setError(std::string("needs to compile native code (") + choice.reasons.front() + "): a " + buildPlatformName(config.platform) +
                      " build with native code is made from the source project (File > Build Settings > Export source, then " +
-                     (config.platform == BuildPlatform::Android ? "Android Studio"
-                      : config.platform == BuildPlatform::IOS ? "Xcode"
+                     (config.platform == BuildPlatform::IOS ? "Xcode"
                       // Objective-C and Swift plugins build in the Xcode project
                       : config.platform == BuildPlatform::MacOS ? "Xcode on a Mac" : "CMake") + ")");
             return;
@@ -829,7 +839,7 @@ bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     // a release build's link split them off (JASPERENGINE_SPLIT_SYMBOLS); a Debug build keeps
     // its own in the binary
     buildSymbolsDir.clear();
-    const fs::path built = config.targetDir / "build" / "symbols";
+    const fs::path built = buildTreeDir() / "symbols";
     std::error_code ec;
     if (!fs::is_directory(built, ec) || !fs::is_regular_file(executable, ec)) return true;
     // under the executable's hash: a later build cannot replace the symbols a release of this one
@@ -1164,12 +1174,20 @@ bool editor::Exporter::finalizeWeb() {
     }
     // the native plugins (plugins/native/web/*.js, web.script_urls), as the Compile build has them:
     // copied to plugins/ next to the page
-    const std::vector<std::string> nativeFiles = webNativePluginFiles(NativePlugins::root(project->getProjectPath()) / "web");
+    // (the flat web/ folder's, then each drop-in plugin folder's as <Name>/x.js, S103 R22)
+    std::vector<std::string> nativeFiles = webNativePluginFiles(NativePlugins::root(project->getProjectPath()) / "web");
+    const size_t flatCount = nativeFiles.size();
+    for (const std::string& file : webNativeFolderFiles(NativePlugins::root(project->getProjectPath()))) nativeFiles.push_back(file);
     if (!nativeFiles.empty()) {
-        fs::create_directories(stagingDir / "plugins", ec);
-        for (const std::string& file : nativeFiles) {
-            fs::copy_file(NativePlugins::root(project->getProjectPath()) / "web" / FileUtils::pathFromUtf8(file), stagingDir / "plugins" / FileUtils::pathFromUtf8(file),
-                          fs::copy_options::overwrite_existing, ec);
+        for (size_t i = 0; i < nativeFiles.size(); i++) {
+            const std::string& file = nativeFiles[i];
+            const bool flat = i < flatCount;
+            const size_t slash = file.find('/');
+            const fs::path from = flat ? NativePlugins::root(project->getProjectPath()) / "web" / FileUtils::pathFromUtf8(file)
+                                       : NativePlugins::root(project->getProjectPath()) / FileUtils::pathFromUtf8(file.substr(0, slash)) / "web" /
+                                             FileUtils::pathFromUtf8(file.substr(slash + 1));
+            fs::create_directories((stagingDir / "plugins" / FileUtils::pathFromUtf8(file)).parent_path(), ec);
+            fs::copy_file(from, stagingDir / "plugins" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, ec);
             if (ec) {
                 setError("Cannot copy the web native plugin " + file + ": " + ec.message());
                 return false;
@@ -1239,6 +1257,13 @@ bool editor::Exporter::finalizeAndroid() {
     package.keystoreAlias = android.keystoreAlias;
     package.keystorePassword = config.keystorePassword;
     package.keyPassword = config.keyPassword;
+    // an Android Compile build (S103 R6): the player template with the editor-built libraries,
+    // the content at the assets root its library reads, a release bundle's debug metadata
+    if (!androidLibraries.empty()) {
+        package.nativeLibraries = androidLibraries;
+        package.contentFolder.clear();
+        package.bundleMetadata = androidDebugMetadata;
+    }
     // an App Bundle (Google Play serves each device its ABI), one APK per selected ABI, or the
     // universal APK of every selected ABI (Project Settings > Android > Package Format)
     std::vector<std::vector<std::string>> packages;

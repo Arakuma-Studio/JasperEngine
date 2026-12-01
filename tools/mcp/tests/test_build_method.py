@@ -217,15 +217,49 @@ async def test_native_code_compiles(ed: Editor):
                         output_dir=str(ed.scratch.root / "never"), timeout_seconds=300, expect_error=True)
     ed.check_in("cannot use a prebuilt player", msg)
     ed.check_in("C++ scripts", msg)
-    # a platform this computer cannot compile for says how to build it instead
+    # S103 R2, R15: Android native code compiles in the editor, on the fast route (before S103 the
+    # error sent the user to "Export source, then Android Studio"); here the managed NDK or the
+    # Android player template is missing, and the error names what installs it
+    android = info["platforms"]["android"]
+    ed.check_eq(android["method"], "compile")
+    ed.check_eq(android["android_route"], "repack")
+    ed.check_eq(info["platforms"]["linux"]["android_route"], "")
     msg = await ed.call("build_project", mode="player", platform="android", output_dir=str(ed.scratch.root / "never-android"),
                         timeout_seconds=300, expect_error=True)
-    ed.check_in("needs to compile native code", msg)
-    ed.check_in("Export source, then Android Studio", msg)
+    ed.check("Android Studio" not in msg and "Export source" not in msg, msg)
+    ed.check("jasperengine-editor toolchains install android" in msg or "player runtime's template" in msg, msg)
     (ed.project / "cpp" / "Mover.cpp").unlink()
     await ed.call("set_project_settings", values={"scripting.script_dirs": []})
     info = await ed.call("get_build_info")
     ed.check_eq(info["platforms"]["linux"]["method"], "prebuilt")
+
+
+async def test_engine_library_reasons(ed: Editor):
+    """S102 AC8 through MCP: a compiled build that must link a prebuilt engine library (player.engine_library
+    prebuilt) fails before compiling and lists every R5 reason; this development editor has no archives."""
+    (ed.project / "cpp").mkdir(exist_ok=True)
+    (ed.project / "cpp" / "Mover.cpp").write_text("int mover() { return 1; }\n")
+    (ed.project / "ProjectBuild.cmake").write_text("# the user's build file\n")
+    await ed.call("set_project_settings", values={"scripting.script_dirs": ["cpp"], "player.engine_library": "prebuilt"})
+    try:
+        settings = await ed.call("get_project_settings", keys=["player.engine_library"])
+        ed.check_in("prebuilt", json.dumps(settings))
+        msg = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "never-enginelib"),
+                            timeout_seconds=600, expect_error=True)
+        ed.check_in("cannot use a prebuilt engine library", msg)
+        ed.check_in("development editor", msg)
+        ed.check_in("ProjectBuild.cmake (it can change how anything compiles)", msg)
+        msg = await ed.call("build_project", mode="desktop", build_type="Debug", output_dir=str(ed.scratch.root / "never-enginelib-debug"),
+                            timeout_seconds=600, expect_error=True)
+        ed.check_in("build type Debug", msg)
+        last = (await ed.call("get_build_info"))["last_build"]
+        result = last.get("result") or {}
+        ed.check_eq(result.get("engine_library"), "local", f"{last}")
+        ed.check(any("build type Debug" in r for r in result.get("engine_library_reasons", [])), f"{last}")
+    finally:
+        (ed.project / "cpp" / "Mover.cpp").unlink()
+        (ed.project / "ProjectBuild.cmake").unlink()
+        await ed.call("set_project_settings", values={"scripting.script_dirs": [], "player.engine_library": "auto"})
 
 
 # a full runtime's modules: the mixer test leaves the project a clip with a Load Type, which needs the sound layer

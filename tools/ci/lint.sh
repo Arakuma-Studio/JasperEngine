@@ -58,6 +58,7 @@ check python3 tools/check_unity_scope.py
 check python3 tools/unity_wrap.py --self-test
 check cmake -P tools/tests/check_toolchain_floor.cmake
 check cmake -P tools/tests/cxx-standard-check/run.cmake
+check cmake -P tools/tests/enginelib-fingerprint/run.cmake
 # data safety (docs/data-safety.md)
 check python3 tools/check_raw_writes.py --self-test
 check python3 tools/check_raw_writes.py
@@ -82,6 +83,9 @@ check python3 -I tools/mcp/test_build_cache.py
 check python3 -I tools/mcp/test_call_profile.py
 check python3 -I tools/mcp/eval/test_grade.py
 check python3 -I tools/players/test_write_hashes.py
+check python3 -I tools/players/test_package_enginelib.py
+# the pinned Linux toolchain's build, source offer, install and CMake toolchain file (S102 R18, AC4)
+check python3 -I tools/toolchains/test_linux_toolchain.py
 # S90's node importer and the Lua API tools (S23 AC19): no other lane runs them
 check python3 -I tools/procmat/test_import_mm_nodes.py
 check bash -c 'cd tools && python3 -m unittest discover -s lua_api/tests -t .'

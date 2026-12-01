@@ -7,6 +7,7 @@
 // in the user's cache folder, retried and resumed when the network fails, and never kept when the
 // bytes are not the pinned ones.
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -22,6 +23,8 @@ namespace jasperengine::editor::platform {
         int attemptSeconds = 600;
         int attempts = 4;
         int retryDelayMs = 1000;          // before the second attempt, doubled for each later one
+        // the bytes of the file so far (a resumed download counts what it already had), from the download's thread
+        std::function<void(uint64_t bytes)> progress;
     };
 
     // The cached file when it has the pinned hash (one that does not is removed), else false

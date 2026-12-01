@@ -76,6 +76,14 @@ shaderKeys:
   - type: particles
     properties: 2568
   - type: particles
+    properties: 16392
+  - type: particles
+    properties: 16904
+  - type: particles
+    properties: 18440
+  - type: particles
+    properties: 18952
+  - type: particles
     properties: 8
     customShader: library:particles#BLEND_ALPHA
   - type: particles
@@ -86,6 +94,18 @@ shaderKeys:
     customShader: library:particles#BLEND_ALPHA
   - type: particles
     properties: 2568
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 16392
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 16904
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 18440
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 18952
     customShader: library:particles#BLEND_ALPHA
   - type: mesh
     properties: 3075
