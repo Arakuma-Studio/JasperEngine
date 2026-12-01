@@ -1691,6 +1691,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/VfxTiming.cpp
     ${EDITOR_DIR}/vfx/VfxReport.cpp
     ${EDITOR_DIR}/vfx/VfxChecks.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewMath.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewScene.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewRender.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewStage.cpp
+    ${EDITOR_DIR}/vfx/VfxThumbnails.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp

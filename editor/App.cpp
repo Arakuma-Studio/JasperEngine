@@ -207,6 +207,7 @@
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitlePreviewQueue.h"
 #include "particles/ParticleEffectPreview.h"
+#include "vfx/VfxPreviewStage.h"
 #include "pixelart/fx/EffectCapture.h"
 #include "procmat/ProceduralRun.h"
 #include "util/FileUtils.h"
@@ -2794,6 +2795,8 @@ void editor::App::setup() {
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
+    // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need
+    vfxedit::installVfxPreviews(&project, [this]() { requestRedraw(); });
 
     // Title Art (S80 R6, R34, R50): a changed document (commit, undo, redo, outside edit, a font
     // or image it reads) rebakes with Auto Bake and its thumbnail is drawn again
@@ -4512,8 +4515,8 @@ void editor::App::engineRender(){
     // a frame that began drawing (EditorFrame: frameReady): PoseRender::renderNow may draw
     // from here on, main-thread tasks included, until the end of this function
     struct PoseFrameScope {
-        PoseFrameScope() { PoseRender::setInEditorFrame(true); ParticleEffectPreview::setInEditorFrame(true); }
-        ~PoseFrameScope() { PoseRender::setInEditorFrame(false); ParticleEffectPreview::setInEditorFrame(false); }
+        PoseFrameScope() { PoseRender::setInEditorFrame(true); ParticleEffectPreview::setInEditorFrame(true); vfxedit::setVfxPreviewInEditorFrame(true); }
+        ~PoseFrameScope() { PoseRender::setInEditorFrame(false); ParticleEffectPreview::setInEditorFrame(false); vfxedit::setVfxPreviewInEditorFrame(false); }
     } poseFrameScope;
 
     processMainThreadTasks();
@@ -4864,6 +4867,8 @@ void editor::App::engineRender(){
     }
     // the Title Designer's canvas (a private scene; it draws only on change, S82 R66)
     editor::titledesigner::TitleCanvasView::processFrame();
+    // the Visual Effect stages (they draw only while playing or changed) and thumbnails
+    vfxedit::processVfxPreviewFrame();
     // Title Art: every preview of the editor within one budget (S80 R45), then Auto Bake's slice
     // (the budget is Preferences > Title Designer > Preview Budget, S82 R67)
     TitlePreviewQueue::editor().runFrame(titleDesignerWindow->previewBudgetMs());
@@ -5784,6 +5789,7 @@ void editor::App::shutdownBackgroundWork() {
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
+    vfxedit::uninstallVfxPreviews();
 }
 
 void editor::App::engineViewDestroyed(){
@@ -5798,6 +5804,7 @@ void editor::App::engineViewDestroyed(){
     PoseRender::releaseGpu();
     VatPreviewView::releaseGpu();
     editor::titledesigner::TitleCanvasView::releaseGpu();
+    vfxedit::releaseVfxPreviewGpu();
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     procmat::ProceduralRun::releaseGpu();

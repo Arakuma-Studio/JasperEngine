@@ -31,11 +31,16 @@
 #include <unordered_map>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 
 #include "imgui.h"
 #include "render/preview/MaterialRender.h"
 
 namespace fs = std::filesystem;
+
+namespace jasperengine::editor::vfxedit {
+    class VfxThumbnails;
+}
 
 namespace jasperengine::editor {
 
@@ -403,6 +408,11 @@ namespace jasperengine::editor {
         TitleArtThumbnailer titleArtThumbnailer{0x50524f4a};
         std::queue<ThumbnailRequest> titleArtThumbnailQueue;
         void processTitleArtThumbnails();
+        // .vfx thumbnails: the busiest frame through the Visual Effect preview renderer (main thread,
+        // its renders in App::engineRender); made on the first request
+        std::unique_ptr<vfxedit::VfxThumbnails> vfxThumbnails;
+        std::queue<ThumbnailRequest> vfxThumbnailQueue;
+        void processVfxThumbnails();
         // The prefab files each prefab depends on, read again when its own file changes
         struct PrefabDependencies {
             std::filesystem::file_time_type writeTime{};
