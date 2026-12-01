@@ -120,7 +120,11 @@ namespace jasperengine::editor::tilemapimport {
         } else {
             summary = std::to_string(report.grids.size()) + " Grid(s)";
         }
-        summary += ", " + std::to_string(report.tilesets.size()) + " tileset(s), " + std::to_string(report.ruleAssets.size()) + " Tile Rules, " +
+        // every kind the import makes is counted (R82), the layers too
+        size_t layers = 0;
+        for (const MapImportReport::Level& level : report.levels) layers += level.layers.size();
+        for (const ImportReport::Grid& grid : report.grids) layers += grid.layers.size();
+        summary += ", " + std::to_string(layers) + " layer(s), " + std::to_string(report.tilesets.size()) + " tileset(s), " + std::to_string(report.ruleAssets.size()) + " Tile Rules, " +
                    std::to_string(report.objects) + " object(s), " + std::to_string(report.tiles) + " tile(s), " + std::to_string(report.values) + " value cell(s), " +
                    std::to_string(report.bakedTiles) + " baked tile(s); " + std::to_string(report.notImported.size()) + " item(s) not imported";
         EditorModal::message(summary);
