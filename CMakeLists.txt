@@ -1131,6 +1131,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/PaletteTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilemapGridTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilesetTools.cpp
+    ${EDITOR_DIR}/mcp/tools/VfxTools.cpp
+    ${EDITOR_DIR}/mcp/tools/VfxToolsRender.cpp
 
     ${EDITOR_DIR}/util/ShaderHeaderBuilder.cpp
     ${EDITOR_DIR}/util/BidiText.cpp

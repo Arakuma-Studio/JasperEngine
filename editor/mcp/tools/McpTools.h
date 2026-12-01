@@ -143,6 +143,8 @@ namespace jasperengine::editor::mcp {
     // project-test-runner: run_tests (group testing)
     void registerTestTools(McpRegistry& registry);
     void registerTitleArtTools(McpRegistry& registry);
+    // VFX R90-R99: the vfx group (VfxTools.cpp, VfxToolsRender.cpp)
+    void registerVfxTools(McpRegistry& registry);
     void registerHubTools(McpRegistry& registry);
 
     void registerPoseTools(McpRegistry& registry);
