@@ -334,6 +334,37 @@ TEST_F(VisualEffectDocumentTest, RuntimeCopyHotReloads) {
     vfx::VfxEffectAsset::collect();
 }
 
+// R84, R107: Save To Library in the Project scope writes inside the project (EditorSettings/
+// VfxLibrary) as one undo step, whose undo removes the file and whose redo puts it back
+TEST_F(VisualEffectDocumentTest, ProjectLibrarySaveIsOneUndoStep) {
+    const std::string dir = vfxFolder("library");
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxCreate(dir + "/saved.vfx");
+    ASSERT_TRUE(document);
+    vfxedit::VfxLibrary library;
+    library.setProject(vfxRoot());
+    vfxedit::VfxLibrarySaveRequest request;
+    request.kind = vfxedit::VfxLibraryKind::Starter;
+    request.scope = vfxedit::VfxLibraryScope::Project;
+    request.slug = "undo_starter";
+    request.nameEn = "Undo Starter";
+    request.overwrite = true;
+    const vfxedit::VfxLibraryWriteResult saved = library.save(document->doc(), request);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    ASSERT_EQ(saved.writes.size(), 1u);
+    const fs::path file = saved.writes[0].path;
+    fs::remove(file);
+
+    const size_t position = vfxHistory()->position();
+    std::string error;
+    ASSERT_TRUE(vfxedit::writeVfxLibraryFiles(vfxProject(), request.scope, saved.writes, "Save To Library " + saved.id, error)) << error;
+    EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
+    EXPECT_EQ(vfxHistory()->position(), position + 1) << "one undo step";
+    ASSERT_TRUE(vfxHistory()->undo());
+    EXPECT_FALSE(fs::exists(file)) << "the undo removes the saved item";
+    ASSERT_TRUE(vfxHistory()->redo());
+    EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
+}
+
 TEST_F(VisualEffectDocumentTest, IndexFindsEveryAssetFieldKind) {
     const std::string dir = vfxFolder("refs");
     vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
