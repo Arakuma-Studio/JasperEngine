@@ -912,7 +912,10 @@ entry (S80's), extended with the files above.
   (types into the property search), `library` (`{tab, family, query}`), `preview_as`, `background`,
   `device` (`{profile, orientation, display_height}`), `zoom` (number or `"fit"`). The result adds
   `state`: `{path, selection, panel, zoom, preview_as, busy, staged, preview_active, last_render_ms,
-  rect}`.
+  rect}`. `busy` is true while the canvas will change without an edit: a render running, the view
+  not settled (R29), an Auto draft waiting for its full render (R68), or the view still drawing a
+  finished image (`canvas.settling`: its settle frames, more while its scene loads); `canvas.title_drawn`
+  is true once a complete draw showed the image (#646).
 - **R79. `screenshot`** (core) gains the view `"title_designer"`: the editor framebuffer cropped to
   the window's rect (fronting its tab, as `focus`), so an agent sees exactly what a person sees; the
   title alone at full resolution stays `render_title`'s.
