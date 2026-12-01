@@ -17,8 +17,8 @@ points per game second. record_game:
 - a movie whose name exists is named "<name> (2)" with a fallback and a `next` saying so, and
   overwrite replaces it (#84);
 - a Lua file saved during a blocking take reloads in it, with no other call to pick it up (#85);
-- Play started with auto_pause, running or paused: every frame asked for, named from frame_0000;
-  a paused Play warns (#86);
+- every Play state a take starts in (auto_pause, running, paused, after a step, resumed, the same batch, a start frame):
+  the frames asked for, the game clock drawn by the scene one step a frame (frozen and said when paused) (#86);
 - get_job's progress counts the frames, and MCP calls during a take change no frame (#87);
 - a take Play ends early (a script error) fails naming the error; an error that leaves Play running is named in
   the text and `next` (#88);
@@ -448,31 +448,118 @@ async def test_script_saved_during_a_take_reloads_in_it(ed: Editor):
 
 # ---- the Play states a take starts in (#86)
 
-async def test_running_paused_and_auto_paused_play(ed: Editor):
-    s = await setup(ed)
+# A clock drawn by the scene: the square sits COUNTER_STEP points further right for each 1/30 s of game time
+# (it wraps every COUNTER_PERIOD steps), so frame k of a take at 30 fps is told apart from k +- 1 by its pixels
+COUNTER_STEP = 2
+COUNTER_PERIOD = 280
+COUNTER = """---@class GameClock : ScriptInstance
+local GameClock = { properties = {} }
+
+function GameClock:init()
+    self.go = GameObject(self.scene, self.entity)
+    self.time = 0
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function GameClock:onUpdate()
+    local steps = math.floor(self.time * 30 + 0.5) % PERIOD
+    self.go.position = Vector3(20 + steps * STEP, 180, 0)
+    self.time = self.time + Engine.deltatime
+end
+
+return GameClock
+""".replace("PERIOD", str(COUNTER_PERIOD)).replace("STEP", str(COUNTER_STEP))
+
+
+def clock_steps(ed: Editor, files: list, label: str) -> list:
+    """Each frame's step of the drawn clock (the view is half the canvas: 1 px a step)"""
+    steps = []
+    for path in files:
+        centre, _, _ = red_centre(Path(path).read_bytes())
+        ed.check(centre >= 0, f"{label}: {Path(path).name} shows the clock")
+        steps.append(round((centre * 2 - 20 - 16) / COUNTER_STEP))
+    return steps
+
+
+def check_frame_exact(ed: Editor, r: dict, frames: int, label: str, first: int = 0, frozen: bool = False) -> None:
+    """N distinct files named from frame_<first>, in order, the clock one 1/30 s step further in each (or the same in
+    each: a frozen game)"""
+    names = [Path(p).name for p in r["files"]]
+    ed.check_eq(names, [f"frame_{k:04d}.png" for k in range(first, first + frames)], f"{label}: the frames asked for, in order")
+    steps = clock_steps(ed, r["files"], label)
+    deltas = [(b - a) % COUNTER_PERIOD for a, b in zip(steps, steps[1:])]
+    expected = 0 if frozen else 1
+    wrong = [(k + 1, d) for k, d in enumerate(deltas) if d != expected]
+    ed.check_eq(wrong, [], f"{label}: the game clock moves {expected} step(s) between recorded frames (frame, steps): {steps[:6]}...")
+
+
+async def test_play_states_frame_exact(ed: Editor):
+    """#86, every Play state a take can start in (exit_play false), as the issue drove them: auto_pause with a
+    fixed_fps, running, paused (frozen, said), paused after a step, resumed, Play started in the same batch, a start
+    frame, a movie; each take N distinct frames with the game clock one step a frame"""
+    await setup(ed)
+    scene, _ = await script_scene(ed, "GameClock", COUNTER)
+    await ed.call("save_scene", scene=scene)
+    n = 120   # the issue's frames:120
+    args = {"frames": n, "fps": 30, "format": "png", "width": 320, "height": 180, "exit_play": False, "timeout_seconds": 300}
+
+    async def take(label: str, **extra) -> dict:
+        r = await ed.call("record_game", output=str(ed.scratch.root / f"rec-state-{label}"), **{**args, **extra})
+        ed.check_eq(r["frames"], extra.get("frames", n), f"{label}: {json.dumps(r)[:400]}")
+        return r
+
+    async def stop() -> None:
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+
     try:
-        for label, start, pause in (("auto_pause", {"auto_pause": True, "fixed_fps": 60}, False), ("running", {}, False), ("paused", {}, True)):
-            await ed.call("play", action="start", scene=s["scene"], **start)
-            await ed.call("wait", frames=3)
-            if pause:
-                await ed.call("play", action="pause")
-            out = ed.scratch.root / f"rec-{label}"
-            r = await ed.call("record_game", frames=20, fps=30, format="png", width=320, height=180, output=str(out), exit_play=False,
-                              timeout_seconds=120)
-            names = sorted(Path(p).name for p in r["files"])
-            ed.check_eq(names, [f"frame_{k:04d}.png" for k in range(20)], f"{label}: every frame asked for, from frame_0000")
-            first, last = (red_centre(Path(r["files"][k]).read_bytes())[0] for k in (0, 19))
-            paused_warned = any("Play is paused" in w for w in r["warnings"])
-            if pause:
-                ed.check(paused_warned, f"a paused Play is said: {r['warnings']}")
-                ed.check(abs(last - first) <= 0.5, f"{label}: the game is frozen ({first} -> {last})")
-            else:
-                ed.check(not paused_warned, f"{label}: {r['warnings']}")
-                # 60 points per game second at 30 fps, the view at half the points
-                ed.check(abs((last - first) - 19 * SPEED / 30 / 2) <= 1.0, f"{label}: one game frame per recorded frame ({first} -> {last})")
-            await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        # 1. play {auto_pause, fixed_fps: 60}, as the issue, then a take
+        await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)
+        r = await take("auto-pause")
+        check_frame_exact(ed, r, n, "auto_pause")
+        ed.check((await ed.call("get_play_state"))["time"]["held"], "auto_pause holds the game again after the take")
+        # ... and the frames after a wait advanced it
+        await ed.call("wait", frames=7)
+        check_frame_exact(ed, await take("auto-pause-after-wait", frames=30), 30, "auto_pause after wait")
+        await stop()
+
+        # 2. running (play start)
+        await ed.call("play", action="start", scene=scene)
+        await ed.call("wait", frames=5)
+        r = await take("running")
+        check_frame_exact(ed, r, n, "running")
+        ed.check(not any("paused" in w for w in r["warnings"]), f"running: {r['warnings']}")
+        # a start frame on a running Play: frames [10, 39]
+        check_frame_exact(ed, await take("running-start-frame", frames=30, start_frame=10), 30, "running, start_frame 10", first=10)
+
+        # 3. paused: the game frozen, its UI going on, and said
+        await ed.call("play", action="pause")
+        r = await take("paused", frames=30)
+        check_frame_exact(ed, r, 30, "paused", frozen=True)
+        ed.check(any("Play is paused" in w for w in r["warnings"]), f"paused: said: {r['warnings']}")
+        ed.check("paused" in r.get("next", ""), f"paused: next says it: {r.get('next')}")
+
+        # 4. paused after a step, still frozen
+        await ed.call("play", action="step", frames=3)
+        check_frame_exact(ed, await take("paused-after-step", frames=30), 30, "paused after step", frozen=True)
+
+        # 5. resumed: running again, every frame a step
+        await ed.call("play", action="resume")
+        check_frame_exact(ed, await take("resumed", frames=30), 30, "resumed")
+        await stop()
+
+        # 6. Play started in the same batch as the take
+        batch = await ed.call("batch", calls=[
+            {"tool": "play", "arguments": {"action": "start", "scene": scene}},
+            {"tool": "record_game", "arguments": {**args, "frames": 30, "output": str(ed.scratch.root / "rec-state-batch")}}], timeout=600)
+        ed.check(batch["succeeded"] == 2, f"batch: {json.dumps(batch)[:600]}")
+        check_frame_exact(ed, batch["results"][1]["structured"], 30, "Play started in the same batch")
+        await stop()
+
+        # 7. the take starts Play itself (the issue's workaround)
+        check_frame_exact(ed, await take("starts-play", frames=30), 30, "record_game starts Play")
+        await stop()
     finally:
-        await back_to(ed, s["scene"])
+        await back_to(ed, (await setup(ed))["scene"])
 
 
 # ---- progress, and MCP calls during a take (#87)
