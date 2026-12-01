@@ -23,7 +23,7 @@ if(NOT JASPERENGINE_TITLE_ART)
 endif()
 # Visual Effects' runtime tests need the `vfx` module (R58); the document's build in every tree
 if(NOT JASPERENGINE_VFX)
-    list(FILTER CORE_TEST_SOURCES EXCLUDE REGEX "/vfx/Vfx(Evaluator|Geometry|Instance|Ramp|System)Test[.]cpp$|/render/Vfx[A-Za-z]*GpuTest[.]cpp$")
+    list(FILTER CORE_TEST_SOURCES EXCLUDE REGEX "/vfx/Vfx(Evaluator|Geometry|Instance|Ramp|System|PreviewSceneGpu)Test[.]cpp$|/render/Vfx[A-Za-z]*GpuTest[.]cpp$")
 endif()
 # 3D titles' tests (titleart/three_d/) need its sub-options (S86)
 if(NOT JASPERENGINE_TITLE_ART_3D OR NOT JASPERENGINE_TITLE_ART_MESHER)
@@ -161,12 +161,16 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/
 # VFX D11: the Visual Effect preview's private scene and its maths are the editor's, but their GPU
 # suite (vfx/VfxPreviewSceneGpuTest.cpp) needs the headless device only this tree has. They use the
 # engine and nothing of the editor.
-set(CORE_TEST_VFX_PREVIEW_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewMath.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewScene.cpp)
-jasperengine_skip_unity_build(
-    REASON "the editor's own sources: its unity units do not hold them"
-    SOURCES ${CORE_TEST_VFX_PREVIEW_SOURCES})
+# Without the `vfx` module they are left out with their test (the filter above).
+set(CORE_TEST_VFX_PREVIEW_SOURCES)
+if(JASPERENGINE_VFX)
+    set(CORE_TEST_VFX_PREVIEW_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewMath.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewScene.cpp)
+    jasperengine_skip_unity_build(
+        REASON "the editor's own sources: its unity units do not hold them"
+        SOURCES ${CORE_TEST_VFX_PREVIEW_SOURCES})
+endif()
 
 jasperengine_add_test_target(jasperengine-core-tests
     SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_VFX_PREVIEW_SOURCES}
