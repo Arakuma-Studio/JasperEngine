@@ -1201,6 +1201,7 @@ namespace jasperengine::editor{
         ParticleQaSettings particleQa;
         procmat::ProcMatQaSettings procMatQa;
         vfxedit::VfxQaSettings vfxQa;
+        float vfxReduceFlashing = 1.0f;
         ShaderCreationProjectSettings shaderCreationSettings;
         SaveGameSettings saveGameSettings;
         AudioSettings audioSettings;
@@ -2450,6 +2451,12 @@ namespace jasperengine::editor{
         // Project Settings > Graphics > Visual Effect Checks (VFX R96)
         const vfxedit::VfxQaSettings& getVfxQaSettings() const { return vfxQa; }
         void setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { vfxQa = settings; }
+        // Project Settings > Graphics > Visual Effects > Reduce Flashing (VFX R35): what a game's
+        // VisualEffect.reduceFlashing starts from (0 to 1, scales every Flash and Impact Frame);
+        // Play starts from it, a script's value is the run-time override
+        static constexpr float defaultVfxReduceFlashing = 1.0f;
+        float getVfxReduceFlashing() const { return vfxReduceFlashing; }
+        void setVfxReduceFlashing(float scale);
 
         const ThreadingProjectSettings& getThreadingSettings() const;
         // Stores them and applies what applies live (the reserve, the web pump budget) to

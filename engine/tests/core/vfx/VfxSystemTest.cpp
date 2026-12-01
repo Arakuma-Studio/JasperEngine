@@ -16,7 +16,9 @@
 #include "component/VisualEffectComponent.h"
 #include "math/AABB.h"
 #include "math/Plane.h"
+#include "object/VisualEffect.h"
 #include "pixelart/HitStop.h"
+#include "player/PlayerConfig.h"
 #include "subsystem/VfxSystem.h"
 #include "support/AllocationCounter.h"
 
@@ -439,6 +441,31 @@ TEST_F(VfxSystem, ReduceFlashing) {
     EXPECT_FLOAT_EQ(fake->last.flashScale, 0.5f);
     VfxSys::setReduceFlashing(4.0f);
     EXPECT_FLOAT_EQ(VfxSys::getReduceFlashing(), 1.0f) << "clamped to 0..1";
+}
+
+// R35: the project's Reduce Flashing reaches a game through game.json (PlayerConfig) and
+// applySettings' VisualEffect::setReduceFlashing: 0 removes every flash
+TEST_F(VfxSystem, ReduceFlashingProjectSetting) {
+    player::PlayerConfig config;
+    std::string error;
+    player::PlayerConfig unset;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(config.toJson(), unset, error)) << error;
+    EXPECT_FALSE(config.toJson().contains("vfx")) << "a game at the default keeps its file";
+    EXPECT_FLOAT_EQ(unset.vfxReduceFlashing, 1.0f);
+    config.vfxReduceFlashing = 0.0f;
+    player::PlayerConfig read;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(config.toJson(), read, error)) << error;
+    EXPECT_FLOAT_EQ(read.vfxReduceFlashing, 0.0f);
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    const Entity entity = addVisualEffect(scene, slash());
+    VisualEffect::setReduceFlashing(read.vfxReduceFlashing);
+    system.update(kFrame);
+    FakeInstance* fake = fakeOf(scene, entity);
+    ASSERT_NE(fake, nullptr);
+    EXPECT_FLOAT_EQ(fake->last.flashScale, 0.0f);
+    EXPECT_FLOAT_EQ(VisualEffect::getReduceFlashing(), 0.0f) << "what Lua's VisualEffect.reduceFlashing reads, and may override";
 }
 
 // AC12: a spawn that ended gives its instance to the next spawn of that effect: no new instance,

@@ -20,6 +20,7 @@
 #include "native/NativeBridge.h"
 #include "navigation/NavTypes.h"
 #include "net/Http.h"
+#include "object/VisualEffect.h"
 #include "particles/ParticleWorld.h"
 #include "pixelart/BitmapTextCache.h"
 #include "pixelart/ScreenTransition.h"
@@ -228,6 +229,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setFoliageQualityDefaults(game.foliageQuality[0], game.foliageQuality[1], game.foliageQuality[2], game.foliageQualityUncapped);
     Engine::setFoliageDistanceScaleDefaults(game.foliageDistanceScale[0], game.foliageDistanceScale[1], game.foliageDistanceScale[2]);
     if (game.inputDeadzone != 0.15f) InputActions::setDefaultDeadzone(game.inputDeadzone);
+    // Visual Effects > Reduce Flashing (VFX R35); a script's VisualEffect.reduceFlashing overrides it
+    if (game.vfxReduceFlashing != 1.0f) VisualEffect::setReduceFlashing(game.vfxReduceFlashing);
     // Project Settings > Time and Input > Simulate Touch From Mouse, before the first scene's init (S95 REQ-12, REQ-13)
     Engine::setProjectUpdateTime(game.fixedTimestep);
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));

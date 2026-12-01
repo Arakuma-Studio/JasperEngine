@@ -8,7 +8,8 @@
 // commit; an outside change reloads the open document and reaches its listeners and the
 // observers; the dependency index finds what each asset field kind of a .vfx names. The built-in
 // images an effect names (R55, D7) come into the project with the commit that names them; a
-// rename of what an effect names rewrites its paths in the same step (R105).
+// rename of what an effect names rewrites its paths in the same step (R105). Reduce Flashing is a
+// project setting project.yaml keeps (R35).
 
 #include <gtest/gtest.h>
 
@@ -17,6 +18,8 @@
 #include "AppSettings.h"
 #include "JasperEngine.h"
 #include "Project.h"
+#include "Stream.h"
+#include "Workspace.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetMeta.h"
 #include "asset/AssetTypes.h"
@@ -510,6 +513,27 @@ TEST_F(VisualEffectDocumentTest, RenameRewritesThePathsItHolds) {
     ASSERT_TRUE(fs::exists(vfxRoot() / dir / "tex" / "noise.png"));
     EXPECT_EQ(vfxReadAll(file), before) << "undo names the old folder again";
     EXPECT_EQ(pathsOf(document->doc())[0], "relink/tex/noise.png");
+}
+
+// R35: project.yaml's visualEffects.reduceFlashing round-trips, is written only below 1, and an
+// older project reads as 1 (flashes as authored)
+TEST(VfxReduceFlashingSetting, RoundTripsInProjectYaml) {
+    Project project;
+    project.setVfxReduceFlashing(0.25f);
+    const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
+    ASSERT_TRUE(encoded["visualEffects"]["reduceFlashing"].IsDefined());
+    EXPECT_FLOAT_EQ(encoded["visualEffects"]["reduceFlashing"].as<float>(), 0.25f);
+    Project loaded;
+    Stream::decodeProject(&loaded, encoded, Workspace());
+    EXPECT_FLOAT_EQ(loaded.getVfxReduceFlashing(), 0.25f);
+
+    Project older;
+    older.setVfxReduceFlashing(0.5f);
+    Stream::decodeProject(&older, YAML::Load("vsync: true\n"), Workspace());
+    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f);
+    EXPECT_FALSE(Stream::encodeProject(&older)["visualEffects"].IsDefined()) << "the default is not written";
+    older.setVfxReduceFlashing(7.0f);
+    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f) << "clamped to 0..1";
 }
 
 }  // namespace VisualEffectDocumentTest_cpp

@@ -3383,6 +3383,21 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        {
+            Setting s;
+            s.key = "vfx.reduce_flashing";
+            s.type = "number";
+            s.description = "Scales every Visual Effect Flash and Impact Frame in Play and in builds (0 removes them, 1 as authored); "
+                            "a script's VisualEffect.reduceFlashing overrides it at run time.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getVfxReduceFlashing()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 0.0, 1.0, v, error)) return false;
+                if (apply) ctx.project()->setVfxReduceFlashing(static_cast<float>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
         // ---- physics
         add(boolSetting("physics.enabled", "3D physics (Jolt). Off leaves Rigidbodies and joints out of builds.",
                         [](Project& p) { return p.isPhysics3DEnabled(); }, [](Project& p, bool v) { p.setPhysics3DEnabled(v); }));
@@ -5077,6 +5092,7 @@ const Placement placements[] = {
     {"materials.qa.roughness_min_range", "Graphics", "Material Checks", "Roughness Min Range", "procedural material check roughness flat"},
     {"materials.qa.metallic_mid_percent", "Graphics", "Material Checks", "Metallic Mid (%)", "procedural material check metal"},
     {"materials.qa.fix_rounds", "Graphics", "Material Checks", "Fix Rounds", "procedural material check agent"},
+    {"vfx.reduce_flashing", "Graphics", "Visual Effects", "Reduce Flashing", "visual effect vfx flash photosensitive epilepsy impact frame accessibility"},
     {"vfx.qa.overdraw_mobile", "Graphics", "Visual Effect Checks", "Overdraw Layers Mobile", "visual effect vfx check overdraw fill rate"},
     {"vfx.qa.overdraw_web", "Graphics", "Visual Effect Checks", "Overdraw Layers Web", "visual effect vfx check overdraw fill rate"},
     {"vfx.qa.overdraw_desktop", "Graphics", "Visual Effect Checks", "Overdraw Layers Desktop", "visual effect vfx check overdraw fill rate"},

@@ -3554,6 +3554,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             }
             if (qaNode.size()) root["vfxQa"] = qaNode;
         }
+        // Project Settings > Graphics > Visual Effects (VFX R35), written when not the default
+        if (project->getVfxReduceFlashing() != Project::defaultVfxReduceFlashing) {
+            root["visualEffects"]["reduceFlashing"] = project->getVfxReduceFlashing();
+        }
         // Shader Creation (spec S32): the values away from their defaults, by its reflection table
         const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
@@ -4772,6 +4776,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             }
         }
         project->setVfxQaSettings(vfxQa);
+        const bool vfxSettings = node["visualEffects"] && node["visualEffects"].IsMap() && node["visualEffects"]["reduceFlashing"];
+        project->setVfxReduceFlashing(vfxSettings ? YamlNumbers::as<float>(node["visualEffects"]["reduceFlashing"]) : Project::defaultVfxReduceFlashing);
     }
 
     {
