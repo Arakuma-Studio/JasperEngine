@@ -350,6 +350,12 @@ uint64_t RmlRenderer::signatureOf(size_t first, size_t end, Rml::Vector2i origin
             h = frameMix(h, (uint64_t)(uint32_t)c.i[2] | ((uint64_t)(uint32_t)c.i[3] << 32));
             h = frameMix(h, frameOffset(c.x, c.y, dx, dy));
             break;
+        case CommandType::COLOUR_SCALE: {
+            uint32_t bits;
+            std::memcpy(&bits, &c.x, sizeof(bits));
+            h = frameMix(h, bits);
+            break;
+        }
         }
     }
     return h;

@@ -300,6 +300,9 @@ uint64_t RmlRenderer::scopeSignature(size_t first, size_t end, Rml::Vector2i ori
         case CommandType::SAVE_TEXTURE:
             h = layerCacheMix(h, textureSignature(reinterpret_cast<const HtmlUITexture*>(c.a), live));
             break;
+        case CommandType::COLOUR_SCALE:
+            h = layerCacheMix(h, layerCacheFloat(c.x));
+            break;
         default:
             break;
         }

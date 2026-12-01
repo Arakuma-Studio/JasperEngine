@@ -88,6 +88,13 @@ private:
 	// Fork (S92-F2): the mask is a rounded shape the element is clipped by (RenderManager::PushShapeClip) instead of a
 	// mask layer, decided at Enter (ShapeClips).
 	bool shape_clipped = false;
+	// Fork (#268): the filters are a colour scale the render interface applies to the element's draws (RenderManager::
+	// SetColourScale) instead of a layer, decided at Enter (ColourScale).
+	bool colour_scaled = false;
+	// The product of the filters when they all only scale the colour channels (brightness()), darkening, on an element
+	// without children whose every draw takes the scale: no decorator, replaced content or background image drawn through a
+	// layer. False otherwise.
+	bool ColourScale(float& scale) const;
 	// The clips of a mask that is one rounded shape (ElementBackgroundLayers::GetClipShapes), when nothing else of the
 	// element and its subtree draws through a layer; false otherwise.
 	bool ShapeClips(ClipMaskGeometryList& out);

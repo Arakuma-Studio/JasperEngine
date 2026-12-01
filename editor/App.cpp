@@ -6480,7 +6480,10 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      particleAlphaClip in includes/particles_fs.glsl, called by particles.frag and library:particles).
     // v77: depth of field (docs/specs/depth-of-field.md; after #666's v76): the bloom chain's four-channel down and up
     //      passes (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v77";
+    // v78: u_fs_htmluiClip's map and colour scale (includes/htmlui_sdf.glsl; after #661's v77): the analytic clip of
+    //      content under a transform of its own (#263), a brightness() folded into the draws (#268); HTMLUI_PRIM's
+    //      box opacity (#273).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v78";
 }
 
 void editor::App::pushTabNotificationStyle(){

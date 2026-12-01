@@ -68,15 +68,18 @@ div { display: block; }
         const char* filter;
         // the filtered element's colour inside the clip (premultiplied, opaque)
         int r, g, b;
+        // drawn through a layer: a darkening brightness() is folded into the element's draws
+        // instead (#268), clipped and antialiased as any unfiltered child
+        bool layered;
     };
 
     // a blur and a drop shadow (post-process passes reading outside the element) and colour
     // filters (one pass over the layer)
     const FilterCase kFilters[] = {
-        {"blur(2px)", 0xe0, 0x40, 0x20},
-        {"drop-shadow(#000000 3px 3px 2px)", 0xe0, 0x40, 0x20},
-        {"brightness(0.5)", 0x70, 0x20, 0x10},
-        {"grayscale(1)", 0x60, 0x60, 0x60},
+        {"blur(2px)", 0xe0, 0x40, 0x20, true},
+        {"drop-shadow(#000000 3px 3px 2px)", 0xe0, 0x40, 0x20, true},
+        {"brightness(0.5)", 0x70, 0x20, 0x10, false},
+        {"grayscale(1)", 0x60, 0x60, 0x60, true},
     };
 
     // pixels with any coverage
@@ -126,7 +129,7 @@ div { display: block; }
         EXPECT_TRUE(probe.is(14, 49, filter.r, filter.g, filter.b, 255, 4)) << "near the bottom-left corner's arc";
         EXPECT_TRUE(probe.is(61, 49, filter.r, filter.g, filter.b, 255, 4)) << "near the bottom-right corner's arc";
         // one sample: the clip is the stencil's, every pixel is in or out; nothing fades
-        if (samples == 1) {
+        if (samples == 1 && filter.layered) {
             EXPECT_EQ(partialPixels(rgba), 0u) << "pixels partly covered: the filter's result faded at the clip";
         }
         // inside the rounded box: the filtered element (layer 0 is premultiplied, the colours are opaque)
@@ -319,7 +322,7 @@ div { display: block; }
                 const int outside[][2] = {{16, 8}, {63, 8}, {16, 55}, {63, 55}, {12, 31}, {68, 31}, {40, 5}, {40, 58}};
                 for (const auto& p : outside)
                     EXPECT_EQ(int(probe.at(p[0], p[1])[3]), 0) << "drawn at (" << p[0] << ", " << p[1] << "), outside the clip";
-                if (samples == 1) {
+                if (samples == 1 && filter.layered) {
                     EXPECT_EQ(partialPixels(rgba), 0u) << "pixels partly covered: the filter's result faded at the clip";
                 }
             }

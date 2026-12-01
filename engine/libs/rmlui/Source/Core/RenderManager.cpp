@@ -243,6 +243,11 @@ void RenderManager::RenderPrimitives(Span<const BoxPrimitive> primitives, Vector
 		render_interface->RenderPrimitives(primitives, translation.Round());
 }
 
+bool RenderManager::SetColourScale(float scale)
+{
+	return render_interface->SetColourScale(scale);
+}
+
 bool RenderManager::SupportsGradientPrimitive(const CompiledShader& shader, CompiledShaderHandle& handle)
 {
 	handle = {};
