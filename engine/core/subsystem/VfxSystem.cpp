@@ -35,9 +35,16 @@ namespace {
     float vfxReduceFlashing = 1.0f;
 
     void vfxDefaultShake(Scene*, const vfx::VfxShakeStart& shake){
-        const ShakeSource source = shake.preset.empty()
-            ? ShakeSource(camera::makeEnvelopeShakePreset(shake.amplitude, shake.frequency, shake.duration, shake.envelope))
-            : ShakeSource(shake.preset);
+        // reused (main thread): a shake's start copies no name or preset once their storage fits
+        static ShakeSource source;
+        if (shake.preset.empty()){
+            source.name = "(table)";
+            source.inlinePreset = true;
+            source.preset = camera::makeEnvelopeShakePreset(shake.amplitude, shake.frequency, shake.duration, shake.envelope);
+        }else{
+            source.name = shake.preset;
+            source.inlinePreset = false;
+        }
         // R34: Radius scales the shake by the shaker camera's distance to the instance
         if (shake.radius > 0.0f) CameraShake::shakeAt(shake.position, shake.radius, source);
         else CameraShake::shake(source);
