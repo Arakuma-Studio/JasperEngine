@@ -87,6 +87,10 @@ namespace jasperengine::editor {
         }
         static bool hasCanvas(W& w) { return w.canvas != nullptr; }
         static titledesigner::TitleCanvasView* canvas(W& w) { return w.canvas.get(); }
+        static void notice(W& w, const std::string& text, double seconds) {
+            w.notice = text;
+            w.noticeUntil = w.now() + seconds;
+        }
         static bool hasThumbnails(W& w) { return w.thumbnails != nullptr; }
         static bool hasFontCatalog(W& w) { return w.fontCatalog != nullptr; }
         static titledesigner::TitleTextEdit* textEdit(W& w) { return w.textEdit.get(); }
@@ -643,8 +647,9 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
 // view draws again by itself, so focus_window's state says busy and title_drawn waits for that draw
 // (test_title_designer_window screenshotted a canvas without its title under load while the state
 // said not busy and title_drawn). The frames are driven one by one, no clock: no GPU here, so the
-// view never draws and its settle frames run out. Red control: busy from the job and the view
-// change only reads false on the first frame after the image was presented.
+// view never draws and its settle frames run out (Preview As Baked asks for no render: without a
+// device every render fails and rebuilds). Red control: busy from the job and the view change only
+// reads false on the first frame after the image was presented.
 TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
     IN_EDITOR("busydraws", {
         TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
@@ -655,9 +660,11 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
             DesignerAccess::drawFrame(*window);
             titledesigner::TitleCanvasView::processFrame();
         };
-        for (int i = 0; i < titledesigner::TitleCanvasView::SETTLE_FRAMES + 4; i++) frame();
+        ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
         titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
         ASSERT_TRUE(canvas);
+        canvas->clear();
+        for (int i = 0; i < titledesigner::TitleCanvasView::SETTLE_FRAMES + 4; i++) frame();
         ASSERT_FALSE(canvas->info().settling) << "the opened window's view settles: " << window->state().dump();
         titledesigner::TitleCanvasViewTestAccess::justPresented(*canvas);
         frame();
@@ -676,6 +683,29 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         EXPECT_FALSE(canvas->info().settling);
         EXPECT_FALSE(window->state().value("busy", true));
         EXPECT_EQ(canvas->drawCount(), draws) << "an idle canvas draws nothing";
+    });
+}
+
+// #646: a timed status-bar message (the software renderer's notice, an agent edit's chip, a toast,
+// an error) clears by itself, so the window changes without an edit until it does: the state says
+// for how long (test_title_designer_window's idle screenshots differed when the notice cleared
+// between them on a loaded host). The window's clock is set, no wait.
+TEST(TitleDesignerWindowDeathTest, StateSaysWhenATimedMessageClears) {
+    IN_EDITOR("timedmessages", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "timedmessages");
+        ASSERT_TRUE(window->open(file, nullptr));
+        double t = 100.0;
+        DesignerAccess::setClock(*window, [&t]() { return t; });
+        DesignerAccess::drawFrame(*window);
+        EXPECT_EQ(window->state().value("messages_until", -1.0), 0.0);
+        DesignerAccess::notice(*window, "Software renderer: previews at Draft quality", 8.0);
+        t += 3.0;
+        DesignerAccess::drawFrame(*window);
+        EXPECT_NEAR(window->state().value("messages_until", 0.0), 5.0, 1e-6) << "the notice clears in 5 s";
+        t += 5.5;
+        DesignerAccess::drawFrame(*window);
+        EXPECT_EQ(window->state().value("messages_until", -1.0), 0.0) << "cleared";
     });
 }
 

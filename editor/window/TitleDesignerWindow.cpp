@@ -324,7 +324,7 @@ void TitleDesignerWindow::commitNamed(const ta::Json& ops, const std::string& na
 bool TitleDesignerWindow::needsFrames() const {
     if (!windowOpen || !canvas) return false;
     const titledesigner::CanvasRenderInfo& info = canvas->info();
-    return info.busy || info.rebuilding || info.settling || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
+    return info.busy || info.rebuilding || info.settling || timedMessagesLeft() > 0.0 || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
            (libraryTiles && libraryTiles->pendingCount() > 0) ||
            textEditing() || drag != Drag::None || !livePreviews.empty() || titledesigner::engineFramesWanted();
 }
@@ -600,6 +600,7 @@ ta::Json TitleDesignerWindow::state() const {
     ta::Json notices = ta::Json::array();
     if (cjkNoticeShown) notices.push_back("cjk_font_missing");
     out["notices"] = notices;
+    out["messages_until"] = timedMessagesLeft();
     if (rectValid) out["rect"] = ta::Json::array({rectMin.x, rectMin.y, rectMax.x - rectMin.x, rectMax.y - rectMin.y});
     return out;
 }
@@ -1483,6 +1484,16 @@ void TitleDesignerWindow::regionFocus(int region) {
         const ImVec2 max(min.x + ImGui::GetWindowWidth(), min.y + ImGui::GetWindowHeight());
         ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x + 1.0f, min.y + 1.0f), ImVec2(max.x - 1.0f, max.y - 1.0f), ImGui::GetColorU32(ImGuiCol_NavCursor), 3.0f, 0, 2.0f);
     }
+}
+
+double TitleDesignerWindow::timedMessagesLeft() const {
+    const double t = now();
+    double until = 0.0;
+    if (!notice.empty()) until = std::max(until, noticeUntil);
+    if (!chipText.empty()) until = std::max(until, chipUntil);
+    if (!toasts.empty()) until = std::max(until, toastUntil);
+    if (!errorText.empty()) until = std::max(until, errorUntil);
+    return std::max(0.0, until - t);
 }
 
 void TitleDesignerWindow::drawNotices() {

@@ -181,8 +181,16 @@ async def test_canvas_shows_edits(ed: Editor):
     path = "assets/designer/canvas.titleart"
     await create(ed, path, text="CANVAS")
     await focus(ed, path=path, zoom="fit", background="black")
-    # idle: a canvas render still running (a cold compile on llvmpipe is seconds of passes) is not
-    await settled_state(ed)
+    # idle: a canvas render still running (a cold compile on llvmpipe is seconds of passes) is not,
+    # nor a status-bar message that clears by itself (the software renderer's notice, the chip of
+    # the agent edit that created the document)
+    state = await settled_state(ed)
+    for _ in range(30):
+        if not state.get("messages_until"):
+            break
+        await asyncio.sleep(min(1.0, state["messages_until"] + 0.05))
+        state = (await focus(ed))["state"]
+    ed.check_eq(state.get("messages_until"), 0, "the timed status messages cleared")
     first = await ed.screenshot("title_designer", max_width=600)
     again = await ed.screenshot("title_designer", max_width=600)
     ed.check_eq(first, again, "an idle canvas gives the same image")
