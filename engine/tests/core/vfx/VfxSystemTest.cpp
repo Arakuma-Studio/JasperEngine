@@ -20,6 +20,7 @@
 #include "pixelart/HitStop.h"
 #include "player/PlayerConfig.h"
 #include "subsystem/VfxSystem.h"
+#include "vfx/VfxLayerFields.h"
 #include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
@@ -65,6 +66,7 @@ struct FakeWorld {
     int destroyed = 0;
     std::vector<vfx::VfxShakeStart> shakes;
     std::vector<std::pair<std::string, Vector3>> sounds;
+    int warmUpRequests = 0;
 };
 FakeWorld world;
 
@@ -188,6 +190,10 @@ std::shared_ptr<vfx::VfxEffectAsset> loadFake(const std::string& path, std::stri
 }
 
 size_t warmNothing(const std::set<ShaderKey>&) { return 0; }
+size_t countWarmUp(const std::set<ShaderKey>&) {
+    world.warmUpRequests++;
+    return 0;
+}
 void recordShake(Scene*, const vfx::VfxShakeStart& shake) { world.shakes.push_back(shake); }
 void recordSound(Scene*, const std::string& sound, const Vector3& position) { world.sounds.emplace_back(sound, position); }
 
@@ -635,6 +641,38 @@ TEST_F(VfxSystem, SimulationCullingFreezesWithoutHiding) {
     system.update(0.2);
     EXPECT_NEAR(fake->t, 0.3, 1e-9) << "Full resumes where it froze";
     EXPECT_EQ(world.sounds.size(), 1u);
+}
+
+// R56, R105: a hot reload replaces the shared effect's document (its revision bumps): the system
+// requests the new revision's variants and sees its new Impact Frame without loading it again
+TEST_F(VfxSystem, ReloadedEffectIsWarmedAndScannedAgain) {
+    VfxSys::Services services = VfxSys::getServices();
+    services.warmUp = &countWarmUp;
+    VfxSys::setServices(services);
+    std::shared_ptr<FakeEffect> effect = world.effects["Effects/slash.vfx"];
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    addVisualEffect(scene, slash());
+    system.update(kFrame);
+    system.update(kFrame);
+    EXPECT_FALSE(system.mayDrawImpactFrames());
+    const int warmedBefore = world.warmUpRequests;
+
+    vfx::VfxDocument next = effect->doc;
+    vfx::Layer overlay;
+    overlay.id = "impact";
+    overlay.name = "impact";
+    overlay.type = vfx::LayerType::Overlay;
+    overlay.duration = vfx::layerDefaultDuration(vfx::LayerType::Overlay);
+    ASSERT_TRUE(vfx::setValue(overlay, "kind", vfx::tokenValue("impactFrame")).ok);
+    next.layers.set("impact", overlay);
+    // what VfxEffectAsset::reload does to the asset every holder shares
+    effect->setDocument(next);
+    system.update(kFrame);
+    EXPECT_TRUE(system.mayDrawImpactFrames()) << "the reloaded revision has an Impact Frame";
+    EXPECT_GT(world.warmUpRequests, warmedBefore) << "the reloaded revision's variants are requested";
+    EXPECT_EQ(world.loads, 1) << "the shared asset changed: nothing loads again";
 }
 
 // AC49: overrides and exposed values reach the instance as values: the effect is never replaced

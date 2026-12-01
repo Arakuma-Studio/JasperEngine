@@ -245,14 +245,30 @@ std::shared_ptr<vfx::VfxEffectAsset> VfxSystem::loadEffect(const std::string& pa
         return nullptr;
     }
     // R56: its first load requests its shader variants, so its first play does not wait on them
-    if (warmedEffects.insert(path).second){
-        PendingWarmUp pending;
-        vfx::collectShaderKeys(effect->document(), false, pending.keys, effect->hasCurrentBake());
-        vfx::collectShaderKeys(effect->document(), true, pending.keys, effect->hasCurrentBake());
-        if (!pending.keys.empty()) warmUps[path] = std::move(pending);
-    }
-    if (vfx::documentScreenFeatures(effect->document()) & vfx::ScreenFeature_Impact) impactFrames = true;
+    auto known = knownEffects.find(path);
+    if (known == knownEffects.end()) known = knownEffects.emplace(path, KnownEffect()).first;
+    if (known->second.effect.lock() != effect || known->second.revision != effect->revision()) noteEffect(path, effect, known->second);
     return effect;
+}
+
+void VfxSystem::noteEffect(const std::string& path, const std::shared_ptr<vfx::VfxEffectAsset>& effect, KnownEffect& known){
+    known.effect = effect;
+    known.revision = effect->revision();
+    PendingWarmUp pending;
+    vfx::collectShaderKeys(effect->document(), false, pending.keys, effect->hasCurrentBake());
+    vfx::collectShaderKeys(effect->document(), true, pending.keys, effect->hasCurrentBake());
+    if (!pending.keys.empty()) warmUps[path] = std::move(pending);
+    known.impactFrames = (vfx::documentScreenFeatures(effect->document()) & vfx::ScreenFeature_Impact) != 0;
+    impactFrames = false;
+    for (const auto& entry : knownEffects) impactFrames = impactFrames || entry.second.impactFrames;
+}
+
+void VfxSystem::refreshKnownEffects(){
+    // a revision compare per effect a frame; the work only when one changed (a hot reload)
+    for (auto& entry : knownEffects){
+        std::shared_ptr<vfx::VfxEffectAsset> effect = entry.second.effect.lock();
+        if (effect && effect->revision() != entry.second.revision) noteEffect(entry.first, effect, entry.second);
+    }
 }
 
 void VfxSystem::runWarmUps(){
@@ -836,6 +852,7 @@ void VfxSystem::update(double dt){
         setRegistered(false);
         return;
     }
+    refreshKnownEffects();
     runWarmUps();
 
     vfx::VfxUpdate frame;
