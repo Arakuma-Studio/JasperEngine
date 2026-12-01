@@ -242,8 +242,13 @@ namespace {
 
     std::vector<FieldDesc> lfParticles(){
         std::vector<FieldDesc> t;
-        lfAdd(t, "Particles", lfTip(lfToken("path", "Path", FieldType::PathRef),
-                                    "The path the emitter's Path shape and Follow Path module read"));
+        // A Particles layer has two paths. This field (key `path`, label Emitter Path) is the one
+        // its emitter reads: where the Path shape spawns and what Follow Path moves along. The
+        // placement's `path` (Placement > Path) is where the emitter itself sits: none (fixed at
+        // Position), pinned at At, or travelling. Neither replaces the other.
+        lfAdd(t, "Particles", lfTip(lfToken("path", "Emitter Path", FieldType::PathRef),
+                                    "The path the emitter's Path shape spawns along and its Follow Path module moves particles on "
+                                    "(Placement > Path moves the emitter itself)"));
         lfAdd(t, "Particles", lfTip(lfToken("colorRole", "Color Role", FieldType::RoleRef),
                                     "A gradient role that replaces the emitter's Color over Lifetime"));
         return t;
@@ -441,7 +446,9 @@ namespace {
         const char* g = "Placement";
         lfAdd(t, g, lfVector3("position", "Position", Vector3(0.0f, 0.0f, 0.0f), -1.0e6f, 1.0e6f, -10.0f, 10.0f));
         lfAdd(t, g, lfVector3("rotation", "Rotation", Vector3(0.0f, 0.0f, 0.0f), -3600.0f, 3600.0f, -180.0f, 180.0f, 0.0f, FieldFlag_Degrees));
-        lfAdd(t, g, lfToken("path", "Path", FieldType::PathRef));
+        // where the layer sits or travels; a Particles layer's emitter reads its own Emitter Path
+        lfAdd(t, g, lfTip(lfToken("path", "Path", FieldType::PathRef),
+                          "The path the layer follows or is pinned on (a Particles layer's emitter shape reads its Emitter Path)"));
         lfAdd(t, g, lfTip(lfUnit("at", "At", 0.0f), "Pins the layer at this point of the path (0 start, 1 end)"));
         lfAdd(t, g, lfNumber("from", "From", 0.0f, 0.0f, 4.0f, 0.0f, 1.0f));
         lfAdd(t, g, lfNumber("to", "To", 1.0f, 0.0f, 4.0f, 0.0f, 1.0f));

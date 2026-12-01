@@ -155,6 +155,15 @@ TEST(VfxTiming, ParticlesLayerHasEmissionWindowAndTail){
     }
 }
 
+// R43, R59: one whole run, what a still, a hover strip and a bake's default range cover: a
+// one-shot plays its particles' tail out past the duration; a loop is its duration
+TEST(VfxTiming, RunEndIncludesAOneShotsTail){
+    vx::VfxDocument doc = timingParticlesDoc(timingEmitter(false, 100.0f, -1.0f, 1.0f), 0.25f, false, 1.0f);
+    EXPECT_NEAR(jasperengine::editor::vfxedit::vfxRunEnd(VfxTimingTable::compute(doc)), 3.25, 1e-5);
+    doc.loop = true;
+    EXPECT_NEAR(jasperengine::editor::vfxedit::vfxRunEnd(VfxTimingTable::compute(doc)), 2.0, 1e-5);
+}
+
 TEST(VfxTiming, LoopingEmitterEmitsForEverWithAFiniteTail){
     const VfxTiming timing = VfxTimingTable::compute(timingParticlesDoc(timingEmitter(true, 50.0f, -1.0f, 0.8f), 0.0f, false, 1.0f));
     const VfxTimingRow& row = timing.rows[0];

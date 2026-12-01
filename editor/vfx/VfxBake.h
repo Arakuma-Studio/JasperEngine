@@ -13,7 +13,9 @@
 //   Nothing is written before commit(): a caller can show the sheet first (R89).
 // - Outputs: "" (the sheet image only), sprite_sheet, sequence, still, baked, video (R44, R46).
 // - Staleness (R44): a Baked index records the recipe hash of the document it was made from
-//   (vfx::bakeRecipeHash); vfxBakeStatus compares it with the document's.
+//   (vfx::bakeRecipeHash); vfxBakeStatus compares it with the document's. The bake's options (fps,
+//   view, cell size, an Included Look) are recorded apart, in the index's `options`: a bake made
+//   with other options is current all the same, only a changed document makes it stale.
 // - Thread-safety: main thread; the encoder's thread only touches its own shared state.
 
 #pragma once

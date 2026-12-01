@@ -104,6 +104,7 @@ namespace jasperengine::editor::vfxedit {
         float worldSize = 1.0f;
         bool additive = false;          // every baked layer was fully additive
         std::string recipe;             // vfx::bakeRecipeHash of the document
+        std::string look;               // the Look applied to the frames ("" without Include Look)
         // layers left out (Screen, Overlay, Screen-space Lettering) and features dropped (Soft
         // Intersection), in words, for the result and the checks (R45)
         std::vector<std::string> warnings;

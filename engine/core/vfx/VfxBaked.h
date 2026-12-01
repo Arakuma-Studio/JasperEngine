@@ -52,7 +52,10 @@ namespace jasperengine::vfx{
         float pivotX = 0.5f, pivotY = 0.5f; // the effect's origin in a cell, 0..1 from its top-left (may lie outside)
         float worldSize = 1.0f;             // world units an untrimmed frame's width spans
         bool additive = false;              // every baked layer added light
-        std::string recipe;                 // the hash of what was baked (stale when the document's differs)
+        // vfx::bakeRecipeHash of the document baked (stale when the document's differs); the
+        // index's `options` (fps, view, cell, look: how it was baked) are not read, and never
+        // make it stale
+        std::string recipe;
         std::vector<std::array<int, 4>> cells;  // x, y, width, height in the PNG's pixels
         std::vector<int> frames;            // per frame, its index into `cells`
 

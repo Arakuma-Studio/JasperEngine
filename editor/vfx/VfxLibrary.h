@@ -19,8 +19,9 @@
 // - Scans: a scope's folder is listed again on each call and re-read when its listing (names,
 //   sizes, times) changed; built-ins are parsed once. A file that does not read is left out and
 //   listed in problems(); a built-in must also read without a warning.
-// - Writes: none. save() and deleteToTrash() return the files to write (and remove) for the
-//   caller's undoable command; every write goes through io::writeFileAtomic or WriteFilesCmd.
+// - Writes: none. save() and deleteToTrash() return the files to write (and remove);
+//   writeVfxLibraryFiles writes them: a Project-scope save as one undo step (WriteFilesCmd), the
+//   rest atomically now (io::writeFileAtomic).
 // - Search: every word of the query (ASCII folded to lower case) must be in the id, a name (en,
 //   ja), a tag, a synonym or the family; ranked names first (a name starting with the query
 //   first), then by name.
@@ -47,6 +48,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace jasperengine::editor {
+    class Project;
+}
 
 namespace jasperengine::editor::vfxedit {
 
@@ -250,5 +255,14 @@ namespace jasperengine::editor::vfxedit {
         static VfxLibraryPrefs fromJson(const vfx::Json& json);
     };
     inline constexpr size_t VFX_LIBRARY_RECENTS = 8;
+
+    // Writes what save() or deleteToTrash() returned (R84, R107). A Project-scope save lives inside
+    // the project (EditorSettings/VfxLibrary): it is one undo step named `stepName` on the
+    // project's history, whose undo removes the files (as the Title Library's project items). A
+    // User-scope item lives outside every project, and a delete moves a file to its scope's
+    // trash: those are written now, each file atomically (io::writeFileAtomic), with no undo
+    // step. False with `error` naming the file (nothing is written for a refused undo step).
+    bool writeVfxLibraryFiles(Project* project, VfxLibraryScope scope, const std::vector<VfxLibraryWrite>& writes, const std::string& stepName,
+                              std::string& error);
 
 }

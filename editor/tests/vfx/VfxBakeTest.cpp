@@ -9,8 +9,10 @@
 
 #include "vfx/VfxBake.h"
 
+#include "json.hpp"
 #include "titleart/anim/TitleFlipbookBaker.h"
 #include "vfx/VfxCodec.h"
+#include "vfx/VfxTiming.h"
 #include "vfx/VfxEffectAsset.h"
 
 #include <gtest/gtest.h>
@@ -183,6 +185,34 @@ TEST(VfxBake, CapturedFramesMakeEachOutputsFiles){
     EXPECT_NE(error.find("Nothing was written"), std::string::npos) << error;
 }
 
+// R43: a bake's default range is the whole run: a one-shot's particles outliving its duration
+// are in it, and `frames` spreads over it
+TEST(VfxBake, DefaultRangeIsTheWholeRun){
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    vfx::Layer sparks;
+    sparks.id = "sparks";
+    sparks.name = "Sparks";
+    sparks.type = vfx::LayerType::Particles;
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "duration": 1, "looping": false, "maxParticles": 64,
+        "simulationMode": "analytic", "modules": [{"type": "main", "startLifetime": 0.5, "startSpeed": 0, "startSize": 0.1},
+        {"type": "emission", "rateOverTime": 10}]})");
+    doc.layers.set(sparks.id, sparks);
+    const double runEnd = ev::vfxRunEnd(ev::VfxTimingTable::compute(doc));
+    EXPECT_GT(runEnd, 1.4) << "the tail of the last particles";
+
+    ev::VfxBakeSettings settings;
+    settings.output = "sequence";
+    settings.hasFrames = true;
+    settings.frames = 12;
+    ev::VfxBakePlan plan;
+    std::string error;
+    ASSERT_TRUE(ev::planVfxBake(doc, "assets/fx/sparks.vfx", settings, plan, error)) << error;
+    EXPECT_NEAR(plan.capture.end, runEnd, 1e-6);
+    EXPECT_NEAR(plan.capture.fps, 12.0 / runEnd, 1e-6);
+}
+
 TEST(VfxBake, ABakeIsStaleOnceTheDocumentChanges){
     vfx::VfxDocument doc = vfxBakeDoc();
     EXPECT_EQ(ev::vfxBakeStatus(doc, false, ""), ev::VfxBakeStatus::None);
@@ -201,6 +231,30 @@ TEST(VfxBake, ABakeIsStaleOnceTheDocumentChanges){
     EXPECT_EQ(ev::vfxBakeStatus(doc, true, index), ev::VfxBakeStatus::Current);
     doc.duration = 3.0f;
     EXPECT_EQ(ev::vfxBakeStatus(doc, true, index), ev::VfxBakeStatus::Stale);
+
+    // R44: a bake with a Look, another view and another cell size is current all the same; the
+    // index says how it was made in `options`, apart from the recipe
+    ev::VfxBakeSettings looked;
+    looked.output = "baked";
+    looked.includeLook = true;
+    looked.view = "side";
+    looked.cellWidth = 128;
+    looked.cellHeight = 64;
+    looked.fps = 24.0;
+    ev::VfxCapture lookCapture = vfxBakeCapture(4);
+    lookCapture.look = "look/noir";
+    ev::VfxBakeOutputFiles lookOut;
+    ASSERT_TRUE(ev::vfxBakeFiles(vfxBakePlan(looked), lookCapture, TitleFlipbookBudget(), lookOut, error)) << error;
+    ASSERT_EQ(lookOut.files.size(), 2u);
+    const std::string lookIndex = lookOut.files[1].content;
+    EXPECT_EQ(ev::vfxBakeStatus(vfxBakeDoc(), true, lookIndex), ev::VfxBakeStatus::Current) << lookIndex;
+    const nlohmann::json written = nlohmann::json::parse(lookIndex);
+    EXPECT_EQ(written.value("recipe", ""), vfx::bakeRecipeHash(vfxBakeDoc()));
+    ASSERT_TRUE(written.contains("options")) << lookIndex;
+    EXPECT_EQ(written["options"].value("look", ""), "look/noir");
+    EXPECT_EQ(written["options"].value("view", ""), "side");
+    EXPECT_EQ(written["options"]["cell"], nlohmann::json::array({128, 64}));
+    EXPECT_DOUBLE_EQ(written["options"].value("fps", 0.0), 24.0);
 
     EXPECT_EQ(std::string(ev::vfxBakeStepName("video")), "Record Visual Effect Video");
     EXPECT_EQ(std::string(ev::vfxBakeStepName("baked")), "Bake Visual Effect");

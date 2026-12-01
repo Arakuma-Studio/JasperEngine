@@ -239,6 +239,12 @@ std::string VfxSheetWriter::bakedIndexJson(const VfxBakedPacking& packing, const
     json["world_size"] = titleanim::roundToFloat(info.worldSize);
     json["additive"] = info.additive;
     json["recipe"] = info.recipe;
+    Ordered options = Ordered::object();
+    options["fps"] = titleanim::roundToFloat(info.fps);
+    options["view"] = info.view;
+    options["cell"] = Ordered::array({info.cellWidth, info.cellHeight});
+    options["look"] = info.look;
+    json["options"] = std::move(options);
     json["cells"] = std::move(cells);
     json["frames"] = packing.frames;
     return json.dump(1, ' ') + "\n";

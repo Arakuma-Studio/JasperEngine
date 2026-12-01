@@ -237,6 +237,24 @@ TEST(VfxChecks, OneShotEnd){
     EXPECT_EQ(retime["op"]["layer"], "s1");
     EXPECT_NEAR(retime["op"].value("duration", 0.0), 1.5, 1e-6);
 
+    // R96 judges layers, not their particles' tails: an emitter that stops emitting by the
+    // duration passes though its last particles live on (a one-shot plays the tail out)
+    vx::Json stops = checksEmitter(20.0f, 1.0f, 1000, true);
+    stops["duration"] = 1.5;
+    const VfxRunInputs tail = checksInputs(checksParticlesDoc(stops));
+    const ChecksRun tailRun = checksRun(tail);
+    EXPECT_EQ(checksRow(tailRun, "one_shot_end").value("status", ""), "PASS") << checksRow(tailRun, "one_shot_end").dump();
+    EXPECT_FALSE(checksFix(tailRun, "one_shot_end").is_object());
+    // ... and a last frame that shows only that tail is no cut either, when the layers are measured
+    VfxRunInputs tailEnd = tail;
+    tailEnd.times = {1.0, 2.0};
+    tailEnd.stats = {checksFrame(1.0, 20.0), checksFrame(2.0, 5.0)};
+    VfxLayerStats sparks;
+    sparks.layer = "s1";
+    sparks.coveragePixels = 500;
+    tailEnd.stats[1].layers.push_back(sparks);
+    EXPECT_EQ(checksStatus(tailEnd, "one_shot_end"), "PASS");
+
     // the pixel half: the last sample, at the duration, still covers the view
     VfxRunInputs end = checksInputs(checksRingDoc());
     end.times = {0.5, 1.0};

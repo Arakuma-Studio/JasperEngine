@@ -27,6 +27,10 @@ demand. Enable the group with `tool_groups {enable: ["vfx"]}`. Five tools:
   layer attached to it.
 - A Particles layer holds one emitter (`inline`, the `.particles` form, or `effect`, a file);
   without a `duration` its emitter decides when it ends, and it lives until its last particle dies.
+  It has two paths: its `path` field (Emitter Path) is what the emitter's Path shape and Follow
+  Path read; `placement.path` is where the emitter itself sits (pinned at `at`, or travelling).
+  A new Particles layer, and a path drawn for one, set its Emitter Path to the active path; its
+  placement moves onto that path only when it already sits on a path.
 - Kinds: `particles`, `ribbon` (a strip along a path between a head and a tail), `mesh` (ring,
   disc, sphere, spikes...), `screen` (flash and shake), `lettering` (a `.titleart` word), `overlay`
   (focus, speed lines, sunburst, screentone, impact frame), `occluder`, `media`.

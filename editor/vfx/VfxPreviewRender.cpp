@@ -602,7 +602,9 @@ bool renderVfxStill(Project* project, const VfxPreviewRequest& request, double t
         return false;
     double at = time;
     if (at < 0.0){
-        // the busiest time: the most live layers, then the most particles (R59)
+        // the busiest time of the whole run (a one-shot's particle tail too): the most live layers,
+        // then the most particles (R59)
+        inputs.sampleEnd = vfxRunEnd(VfxTimingTable::compute(inputs.document, inputs.resolve));
         const VfxEstimates estimates = estimateVfx(inputs);
         std::vector<VfxBusySample> samples;
         for (const VfxSample& sample : estimates.samples)
@@ -766,14 +768,8 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
     // the range: the effect's duration, and a one-shot's last particles (R43)
     const double start = std::max(0.0, request.start);
     double end = request.end;
-    if (end < 0.0){
-        end = document.duration;
-        if (!document.loop){
-            const VfxTiming timing = VfxTimingTable::compute(document, inputs.resolve);
-            if (std::isfinite(timing.span))
-                end = std::max(end, (double)timing.span);
-        }
-    }
+    if (end < 0.0)
+        end = vfxRunEnd(VfxTimingTable::compute(document, inputs.resolve));
     if (!(end > start)){
         error = "The range is empty: end is after start. Nothing was captured.";
         return false;
@@ -857,6 +853,7 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
     }
     out.additive = baked && additive;
     out.recipe = vfx::bakeRecipeHash(document);
+    out.look = request.opaque ? std::string() : look;
 
     for (double t : times){
         scene.seek(t);

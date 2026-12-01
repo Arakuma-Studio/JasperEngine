@@ -174,5 +174,14 @@ namespace jasperengine::editor::vfxedit {
     std::string uniqueLayerName(const vfx::VfxDocument& doc, const std::string& base);
     // a Surface Style on a Ribbon or Mesh layer (see VfxLibrary.h's formats); false for another kind
     bool applySurfaceStyle(vfx::Layer& layer, const VfxSurfaceStyle& style);
+    // R70, R74: the one rule that attaches a layer to the path `pathId` (add_layer's smart default
+    // and the Designer's Draw Path). A Particles layer has two paths: its Emitter Path (the `path`
+    // field, what its Path shape and Follow Path read) becomes `pathId`, and its placement (where
+    // the emitter sits) moves onto `pathId` only when it already sits on a path, pinned or
+    // travelling as its preset said, keeping its `at`; an emitter placed without a path stays
+    // where it is. Every other kind that follows a path (Ribbon, Mesh, Lettering, Media, Occluder)
+    // follows `pathId` through its placement. False, with the layer untouched, for a kind that
+    // takes no path (Screen, Overlay).
+    bool attachLayerToPath(vfx::Layer& layer, const std::string& pathId);
 
 }

@@ -741,9 +741,11 @@ namespace {
             if (layer.hasPlacement && !layer.placement.path.empty() && !doc.paths.contains(layer.placement.path))
                 layer.placement.path = active;
             if (type == vfx::LayerType::Particles){
+                // its Emitter Path reads the active path; its placement follows only where the
+                // preset put the emitter on a path (attachLayerToPath, as Draw Path does)
                 const std::string current = vfx::tokenOf(layer, "path");
                 if (current.empty() || !doc.paths.contains(current)){
-                    if (!active.empty()) vfx::setValue(layer, "path", vfx::tokenValue(active));
+                    if (!active.empty()) attachLayerToPath(layer, active);
                     else vfx::resetValue(layer, "path");
                 }
             }
@@ -1683,6 +1685,18 @@ bool applySurfaceStyle(vfx::Layer& layer, const VfxSurfaceStyle& style){
         if (it != style.values.end()) vfx::setValue(layer, key, it->second);
         else vfx::resetValue(layer, key);
     }
+    return true;
+}
+
+bool attachLayerToPath(vfx::Layer& layer, const std::string& pathId){
+    if (!layer.known() || !vfx::layerTakesPlacement(layer.type) || layer.type == vfx::LayerType::Overlay) return false;
+    if (layer.type == vfx::LayerType::Particles){
+        if (!vfx::setValue(layer, "path", vfx::tokenValue(pathId)).ok) return false;
+        if (layer.hasPlacement && !layer.placement.path.empty()) layer.placement.path = pathId;
+        return true;
+    }
+    layer.hasPlacement = true;
+    layer.placement.path = pathId;
     return true;
 }
 

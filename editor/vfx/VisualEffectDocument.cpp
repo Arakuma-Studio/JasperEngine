@@ -15,6 +15,7 @@
 #include "util/Util.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxEffectAsset.h"
 #include "vfx/VfxPaths.h"
 
 #include <system_error>
@@ -132,6 +133,7 @@ namespace {
             TitleArtDocument::notifyChanged(titles);
         }
         vfxedit::VisualEffectDocuments::filesChanged(changed);
+        if (reg.project) vfxedit::reloadVfxRuntimeAssets(*reg.project, changed);
         if (vfxDocRegistry().filesWrittenHook) vfxDocRegistry().filesWrittenHook(changed);
     }
 
@@ -244,6 +246,13 @@ std::shared_ptr<vfxedit::VisualEffectDocument> vfxedit::VisualEffectDocuments::c
 std::shared_ptr<vfxedit::VisualEffectDocument> vfxedit::VisualEffectDocuments::find(const fs::path& absolute) {
     auto it = vfxDocRegistry().documents.find(vfxDocKey(absolute));
     return it != vfxDocRegistry().documents.end() ? it->second.lock() : nullptr;
+}
+
+void vfxedit::reloadVfxRuntimeAssets(Project& project, const std::vector<fs::path>& paths) {
+    for (const fs::path& path : paths) {
+        if (!Util::isVfxFile(FileUtils::pathToUtf8(path))) continue;
+        vfx::VfxEffectAsset::reload(FileUtils::pathToGenericUtf8(project.normalizeToAssetsRelative(path)));
+    }
 }
 
 void vfxedit::VisualEffectDocuments::filesChanged(const std::vector<fs::path>& paths, VfxChangeOrigin origin) {

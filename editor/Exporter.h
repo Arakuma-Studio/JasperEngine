@@ -737,10 +737,13 @@ namespace jasperengine::editor {
         bool shipsFluidEffect() const;
         static const char* postFxLicensePath();
         static const char* openEngineLicensePath();
-        // licenses/vfx-lab-LICENSE.txt when the shaders hold a Visual Effect program (a library:vfx_*
-        // custom shader or the vfx_screen pass: VFX AC44, maths ported from VFX.LAB)
+        // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
+        // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
+        // the library:halftone pass among the shaders, or a built-in pattern or sprite image
+        // (assets/vfx/patterns, assets/vfx/sprites) among the copied assets
         static const char* vfxLicensePath();
         bool shipsVfxShaders() const;
+        bool shipsVfxBuiltinImages() const;
         // that notice written or removed (writeEffectLicense's part for it)
         bool writeVfxLicense();
 

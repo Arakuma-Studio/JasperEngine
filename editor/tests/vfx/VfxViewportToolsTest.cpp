@@ -124,7 +124,7 @@ TEST(VfxViewportTools, StrokeAttachesToTheSelectedLayer){
     EXPECT_EQ(doc.layers.find("blade")->placement.path, "stroke1");
     EXPECT_EQ(ev::vfxDrawnPathMessage(ribbon), "Blade now follows stroke1");
 
-    // a Particles layer by its Path field, never by a travelling placement
+    // a Particles layer by its Emitter Path (the `path` field); its placement, on no path, stays
     const ev::VfxDrawnPath particles = ev::vfxApplyDrawnPath(doc, stroke, "sparks");
     ASSERT_TRUE(particles.ok) << particles.error;
     EXPECT_EQ(particles.path, "stroke2");

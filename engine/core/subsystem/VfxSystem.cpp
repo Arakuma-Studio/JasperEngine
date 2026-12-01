@@ -245,14 +245,30 @@ std::shared_ptr<vfx::VfxEffectAsset> VfxSystem::loadEffect(const std::string& pa
         return nullptr;
     }
     // R56: its first load requests its shader variants, so its first play does not wait on them
-    if (warmedEffects.insert(path).second){
-        PendingWarmUp pending;
-        vfx::collectShaderKeys(effect->document(), false, pending.keys, effect->hasCurrentBake());
-        vfx::collectShaderKeys(effect->document(), true, pending.keys, effect->hasCurrentBake());
-        if (!pending.keys.empty()) warmUps[path] = std::move(pending);
-    }
-    if (vfx::documentScreenFeatures(effect->document()) & vfx::ScreenFeature_Impact) impactFrames = true;
+    auto known = knownEffects.find(path);
+    if (known == knownEffects.end()) known = knownEffects.emplace(path, KnownEffect()).first;
+    if (known->second.effect.lock() != effect || known->second.revision != effect->revision()) noteEffect(path, effect, known->second);
     return effect;
+}
+
+void VfxSystem::noteEffect(const std::string& path, const std::shared_ptr<vfx::VfxEffectAsset>& effect, KnownEffect& known){
+    known.effect = effect;
+    known.revision = effect->revision();
+    PendingWarmUp pending;
+    vfx::collectShaderKeys(effect->document(), false, pending.keys, effect->hasCurrentBake());
+    vfx::collectShaderKeys(effect->document(), true, pending.keys, effect->hasCurrentBake());
+    if (!pending.keys.empty()) warmUps[path] = std::move(pending);
+    known.impactFrames = (vfx::documentScreenFeatures(effect->document()) & vfx::ScreenFeature_Impact) != 0;
+    impactFrames = false;
+    for (const auto& entry : knownEffects) impactFrames = impactFrames || entry.second.impactFrames;
+}
+
+void VfxSystem::refreshKnownEffects(){
+    // a revision compare per effect a frame; the work only when one changed (a hot reload)
+    for (auto& entry : knownEffects){
+        std::shared_ptr<vfx::VfxEffectAsset> effect = entry.second.effect.lock();
+        if (effect && effect->revision() != entry.second.revision) noteEffect(entry.first, effect, entry.second);
+    }
 }
 
 void VfxSystem::runWarmUps(){
@@ -654,8 +670,10 @@ bool VfxSystem::anyCameraSees(const vfx::VfxInstance& instance){
 }
 
 bool VfxSystem::simulationFrozen(Entity entity) const{
-    // R36: the nearest Simulation Culling above (or on) the GameObject; Culled freezes it as it
-    // freezes an Animator
+    // R36: the nearest Simulation Culling above (or on) the GameObject. Culled freezes it as it
+    // freezes an Animator (Cull Completely: no time, markers or shakes advance, the frozen frame
+    // still draws where a camera sees it); Reduced only thins scripts (culling spec R15), so it
+    // plays at the full rate as an Animator and a Particle System do
     if (!scene->isComponentRegistered<SimulationCullingComponent>()) return false;
     Entity current = entity;
     for (int depth = 0; current != NULL_ENTITY && depth < 256; depth++){
@@ -766,7 +784,7 @@ void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component,
     u.dt = step;
     // R36: outside every camera it advances and fires markers, but prepares nothing; the
     // editor's Scene view is no scene camera, so Edit mode never culls
-    u.visible = !frozen && (editMode || anyCameraSees(*instance));
+    u.visible = editMode || anyCameraSees(*instance);
     u.screenEffects = component.screenEffects;
     instance->update(u);
 
@@ -834,6 +852,7 @@ void VfxSystem::update(double dt){
         setRegistered(false);
         return;
     }
+    refreshKnownEffects();
     runWarmUps();
 
     vfx::VfxUpdate frame;

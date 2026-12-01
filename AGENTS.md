@@ -79,6 +79,8 @@ Run the generator and commit its output:
 | `engine/core/htmlui/effects/BuiltinEffectManifests.gen.cpp` | `tools/htmlui/gen_effect_manifests.py` |
 | `engine/core/render/BlueNoise64.h` | `tools/gen_blue_noise.py` |
 | `editor/resources/vfx/patterns/`, `editor/resources/vfx/sprites/` | `python3 -I tools/vfx/gen_patterns.py` |
+| `editor/resources/vfx/thumbnails/*.png` | `tools/with-xvfb.sh jasperengine-editor vfx-library bake-thumbnails` |
+| `editor/resources/titleart/templates/sfx/*.titletemplate` | `jasperengine-editor title-library build-templates --recipes tools/titleart/templates/sfx.json` |
 | `editor/toolchains/ToolchainHashes.gen.h` | `python3 -I tools/toolchains/gen_toolchain_hashes.py` (from `tools/toolchains/*.json`; `--resolve --cache <dir>` refreshes them from the official sources) |
 | `engine/core/localization/PluralRules.gen.inc`, `engine/core/localization/LICENSE.cldr.txt`, `engine/tests/core/localization/PluralSamples.gen.inc` | `python3 tools/l10n/gen_plural_rules.py` |
 | `engine/core/render/LtcLut.h` | `python3 -I tools/gen_ltc_lut.py --source <clone of selfshadow/ltc_code at its recorded commit>` |

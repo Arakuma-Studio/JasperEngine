@@ -49,8 +49,9 @@ namespace jasperengine { namespace vfx {
     // R44: the recipe a bake of `document` records (BakedSheet::recipe) and that makes a bake
     // current. The FNV-1a 64 of the canonical text (VfxCodec::write) of the document without its
     // `preview` and `library` members, which an export strips (R105) and which never change a
-    // baked pixel, as 16 lower-case hex digits. A bake that includes a Look appends it to this
-    // itself. The bake writer and VfxEffectData both call this.
+    // baked pixel, as 16 lower-case hex digits. Only the document: the bake's options (fps, view,
+    // cell size, an Included Look) sit apart in the index's `options` and never make it stale. The
+    // bake writer, VfxEffectData, stale_bake and the export all compare this.
     JASPERENGINE_API std::string bakeRecipeHash(const VfxDocument& document);
     // "Effects/blast.vfx" -> "Effects/blast.vfxbake.json" (R44's `<name>.vfxbake.json`)
     JASPERENGINE_API std::string bakeIndexPath(const std::string& vfxPath);

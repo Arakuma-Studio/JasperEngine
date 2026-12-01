@@ -67,6 +67,7 @@
 #include "vat/VatDocument.h"
 #include "titleart/TitleArtBaker.h"
 #include "titleart/TitleArtDocument.h"
+#include "vfx/VfxBake.h"
 #include "vfx/VisualEffectDocument.h"
 #include "animation/ModelSubClips.h"
 #include "pose/PoseAnimationDocument.h"
@@ -5091,9 +5092,12 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
             if (!vfx::VfxCodec::read(text, document, issues)) {
                 continue;
             }
-            vfx::collectShaderKeys(document, postColor, keys);
+            // a current bake ships with the effect (R105): Render Mode Baked or Auto may draw its quad (R37)
+            const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(this), document, FileUtils::pathToGenericUtf8(effect)) ==
+                                     vfxedit::VfxBakeStatus::Current;
+            vfx::collectShaderKeys(document, postColor, keys, currentBake);
             if (scriptsPost) {
-                vfx::collectShaderKeys(document, !postColor, keys);
+                vfx::collectShaderKeys(document, !postColor, keys, currentBake);
             }
             // its Particles layers draw through the particle programs (not in collectShaderKeys)
             std::vector<bool> particlePostColor{postColor};

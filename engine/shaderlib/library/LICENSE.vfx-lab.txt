@@ -1,7 +1,11 @@
-Notice of the Visual Effects shaders (engine/shaderlib/library/vfx_surface.glsl, vfx_surface.frag,
-vfx_surface.vert, vfx_ribbon.frag, vfx_card.frag and engine/shaderlib/vfx_screen.frag): their surface,
-ribbon, mesh, card, key, manga overlay and impact frame maths are ported from VFX.LAB
-(js/engine.js, commit 336b3a5). A game whose shaders include them ships this file.
+Notice of the Visual Effects code ported from VFX.LAB (https://github.com/spellbound-labs/vfx.lab,
+commit 336b3a5, js/engine.js and js/presets.js): the surface, ribbon, mesh, card and key maths of
+engine/shaderlib/library/vfx_surface.glsl, vfx_surface.frag, vfx_surface.vert, vfx_ribbon.frag and
+vfx_card.frag; the manga overlay and impact frame maths of engine/shaderlib/vfx_screen.frag; the
+grid constants of engine/shaderlib/library/halftone.frag; and the shape functions of the built-in
+pattern and sprite images (editor/resources/vfx/patterns/*.png, editor/resources/vfx/sprites/*.png,
+written by tools/vfx/gen_patterns.py). NOTICE.md, "Visual Effects", lists every ported file. A game
+whose shaders include a Visual Effect program ships this file.
 
 MIT License
 

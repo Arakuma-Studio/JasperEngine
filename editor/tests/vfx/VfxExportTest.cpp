@@ -183,7 +183,7 @@ TEST(VfxExport, ShipsStrippedEffectsTheirPatternsAndCurrentBakes) {
     fs::remove_all(root);
 }
 
-// AC44
+// AC44: the notice ships with a Visual Effect shader, the Halftone pass or a built-in pattern or sprite image
 TEST(VfxExport, ShaderNoticeShipsOnlyWithVfxShaders) {
     const fs::path target = scratch("notice");
     writeAll(target / "shaderlib" / "library" / "LICENSE.vfx-lab.txt", "MIT notice\n");
@@ -201,9 +201,29 @@ TEST(VfxExport, ShaderNoticeShipsOnlyWithVfxShaders) {
     ASSERT_TRUE(ExporterTestAccess::writeVfxLicense(surface, {ShaderPool::getShaderKey(ShaderType::MESH, 0, custom)}, target, error)) << error;
     EXPECT_TRUE(fs::exists(notice)) << "a library:vfx_* variant ships it too";
 
+    // the Halftone pass's grid constants are ported: a Look's or a hand-listed pass ships it
+    Exporter halftone;
+    const uint16_t halftoneId = ShaderPool::registerCustomShader("library:halftone");
+    ASSERT_NE(halftoneId, 0u);
+    fs::remove(notice);
+    ASSERT_TRUE(ExporterTestAccess::writeVfxLicense(halftone, {ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, halftoneId)}, target, error))
+        << error;
+    EXPECT_TRUE(fs::exists(notice)) << "the library:halftone pass ships it";
+
     Exporter without;
     ASSERT_TRUE(ExporterTestAccess::writeVfxLicense(without, {ShaderPool::getShaderKey(ShaderType::MESH, 0)}, target, error)) << error;
     EXPECT_FALSE(fs::exists(notice)) << "a build without a Visual Effect shader has no notice";
+
+    // a built-in pattern or sprite among the exported assets ships it with no Visual Effect shader
+    // (an effect of Particles layers only)
+    for (const char* image : {"project/assets/vfx/patterns/clouds.png", "project/assets/vfx/sprites/star.png"}) {
+        writeAll(target / image, "png");
+        Exporter images;
+        ASSERT_TRUE(ExporterTestAccess::writeVfxLicense(images, {ShaderPool::getShaderKey(ShaderType::MESH, 0)}, target, error)) << error;
+        EXPECT_TRUE(fs::exists(notice)) << image << " ships it";
+        fs::remove(target / image);
+        fs::remove(notice);
+    }
     fs::remove_all(target);
 }
 

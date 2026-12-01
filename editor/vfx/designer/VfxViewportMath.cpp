@@ -142,15 +142,11 @@ VfxDrawnPath vfxApplyDrawnPath(vfx::VfxDocument& doc, std::span<const Vector3> p
 
     vfx::Layer* layer = layerId.empty() ? nullptr : next.layers.find(layerId);
     if (layer && vfxLayerTakesDrawnPath(*layer)){
-        if (layer->type == vfx::LayerType::Particles){
-            // its Path shape and Follow Path read the `path` field; a Particles layer never travels
-            if (!vfx::setValue(*layer, "path", vfx::tokenValue(out.path)).ok){
-                out.error = "The layer \"" + layer->name + "\" did not take the path.";
-                return out;
-            }
-        }else{
-            layer->placement.path = out.path;
-            layer->hasPlacement = true;
+        // the one attach rule add_layer uses too (a Particles layer's Emitter Path, and its
+        // placement only when that already sits on a path)
+        if (!attachLayerToPath(*layer, out.path)){
+            out.error = "The layer \"" + layer->name + "\" did not take the path.";
+            return out;
         }
         out.layer = layer->id;
         out.layerName = layer->name;

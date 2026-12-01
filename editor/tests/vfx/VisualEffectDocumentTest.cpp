@@ -29,6 +29,7 @@
 #include "util/AssetDatabase.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxEffectAsset.h"
 #include "vfx/VfxLayerFields.h"
 #include "players/ModuleUsage.h"
 #include "util/QaChecks.h"
@@ -297,6 +298,71 @@ TEST_F(VisualEffectDocumentTest, OutsideChangeReloadsAndNotifies) {
     EXPECT_EQ(observed[2], closed.lexically_normal()) << "only .vfx files";
     vfxedit::VisualEffectDocuments::removeObserver(observer);
     document->removeListener(listener);
+}
+
+// R105: the runtime's shared copy of an effect (what a scene's playing Visual Effects hold, by
+// assets-relative path) takes a commit, its undo and an outside edit: its revision rises and it
+// holds the new document
+TEST_F(VisualEffectDocumentTest, RuntimeCopyHotReloads) {
+    const std::string dir = vfxFolder("runtime");
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxCreate(dir + "/a.vfx");
+    ASSERT_TRUE(document);
+    std::string error;
+    std::shared_ptr<vfx::VfxEffectAsset> asset = vfx::VfxEffectAsset::acquire("runtime/a.vfx", &error);
+    ASSERT_TRUE(asset) << error;
+    const uint32_t seed = asset->document().seed;
+    uint32_t revision = asset->revision();
+
+    vfx::VfxDocument next = document->doc();
+    next.seed = seed + 5;
+    ASSERT_TRUE(document->commit(next, "Change Seed").ok);
+    EXPECT_GT(asset->revision(), revision) << "a commit reaches the playing copy";
+    EXPECT_EQ(asset->document().seed, seed + 5);
+    revision = asset->revision();
+
+    ASSERT_TRUE(vfxHistory()->undo());
+    EXPECT_GT(asset->revision(), revision) << "so does its undo";
+    EXPECT_EQ(asset->document().seed, seed);
+    revision = asset->revision();
+
+    next.seed = seed + 9;
+    vfxWriteAll(document->absolutePath(), vfx::VfxCodec::write(next));
+    vfxedit::reloadVfxRuntimeAssets(*vfxProject(), {document->absolutePath()});
+    EXPECT_GT(asset->revision(), revision) << "and an outside edit's hot reload";
+    EXPECT_EQ(asset->document().seed, seed + 9);
+    asset.reset();
+    vfx::VfxEffectAsset::collect();
+}
+
+// R84, R107: Save To Library in the Project scope writes inside the project (EditorSettings/
+// VfxLibrary) as one undo step, whose undo removes the file and whose redo puts it back
+TEST_F(VisualEffectDocumentTest, ProjectLibrarySaveIsOneUndoStep) {
+    const std::string dir = vfxFolder("library");
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxCreate(dir + "/saved.vfx");
+    ASSERT_TRUE(document);
+    vfxedit::VfxLibrary library;
+    library.setProject(vfxRoot());
+    vfxedit::VfxLibrarySaveRequest request;
+    request.kind = vfxedit::VfxLibraryKind::Starter;
+    request.scope = vfxedit::VfxLibraryScope::Project;
+    request.slug = "undo_starter";
+    request.nameEn = "Undo Starter";
+    request.overwrite = true;
+    const vfxedit::VfxLibraryWriteResult saved = library.save(document->doc(), request);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    ASSERT_EQ(saved.writes.size(), 1u);
+    const fs::path file = saved.writes[0].path;
+    fs::remove(file);
+
+    const size_t position = vfxHistory()->position();
+    std::string error;
+    ASSERT_TRUE(vfxedit::writeVfxLibraryFiles(vfxProject(), request.scope, saved.writes, "Save To Library " + saved.id, error)) << error;
+    EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
+    EXPECT_EQ(vfxHistory()->position(), position + 1) << "one undo step";
+    ASSERT_TRUE(vfxHistory()->undo());
+    EXPECT_FALSE(fs::exists(file)) << "the undo removes the saved item";
+    ASSERT_TRUE(vfxHistory()->redo());
+    EXPECT_EQ(vfxReadAll(file), saved.writes[0].content);
 }
 
 TEST_F(VisualEffectDocumentTest, IndexFindsEveryAssetFieldKind) {

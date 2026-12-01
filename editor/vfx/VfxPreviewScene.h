@@ -198,6 +198,7 @@ namespace jasperengine::editor::vfxedit {
         std::set<ShaderKey> warmKeys;
         uint32_t warmRevision = UINT32_MAX;
         const vfx::VfxEffectAsset* warmEffect = nullptr;
+        bool warmBake = false;
 
         VfxCameraSetup camera;
         VfxSceneBackground background = VfxSceneBackground::Dark;

@@ -14,13 +14,18 @@
 #include "component/SplineComponent.h"
 #include "component/Transform.h"
 #include "component/VisualEffectComponent.h"
+#include "device/DeviceTypes.h"
+#include "device/QualityResolver.h"
 #include "math/AABB.h"
 #include "math/Plane.h"
 #include "object/VisualEffect.h"
 #include "pixelart/HitStop.h"
 #include "player/PlayerConfig.h"
 #include "subsystem/VfxSystem.h"
+#include "vfx/VfxLayerFields.h"
 #include "support/AllocationCounter.h"
+#include "texture/Texture.h"
+#include "vfx/VfxEffectAsset.h"
 
 #include <gtest/gtest.h>
 
@@ -65,6 +70,7 @@ struct FakeWorld {
     int destroyed = 0;
     std::vector<vfx::VfxShakeStart> shakes;
     std::vector<std::pair<std::string, Vector3>> sounds;
+    int warmUpRequests = 0;
 };
 FakeWorld world;
 
@@ -188,6 +194,10 @@ std::shared_ptr<vfx::VfxEffectAsset> loadFake(const std::string& path, std::stri
 }
 
 size_t warmNothing(const std::set<ShaderKey>&) { return 0; }
+size_t countWarmUp(const std::set<ShaderKey>&) {
+    world.warmUpRequests++;
+    return 0;
+}
 void recordShake(Scene*, const vfx::VfxShakeStart& shake) { world.shakes.push_back(shake); }
 void recordSound(Scene*, const std::string& sound, const Vector3& position) { world.sounds.emplace_back(sound, position); }
 
@@ -601,6 +611,74 @@ TEST_F(VfxSystem, CulledAdvancesTimeOnly) {
     EXPECT_NEAR(fake->t, 0.1, 1e-9) << "a culled simulation freezes it";
 }
 
+// R36: Simulation Culling acts as it does on an Animator: Reduced plays at the full rate and
+// draws; Culled freezes the clock (no marker fires) but the frozen frame still draws; Full resumes
+TEST_F(VfxSystem, SimulationCullingFreezesWithoutHiding) {
+    std::shared_ptr<FakeEffect> effect = world.effects["Effects/slash.vfx"];
+    vfx::Marker impact;
+    impact.time = 0.25f;
+    impact.sound = "Sounds/hit.soundevent";
+    effect->doc.markers.set("impact", impact);
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    const Entity entity = addVisualEffect(scene, slash());
+    SimulationCullingComponent culling;
+    culling.state = SimulationState::Reduced;
+    scene.addComponent<SimulationCullingComponent>(entity, culling);
+    system.update(0.0);
+    system.update(0.1);
+    FakeInstance* fake = fakeOf(scene, entity);
+    ASSERT_NE(fake, nullptr);
+    EXPECT_NEAR(fake->t, 0.1, 1e-9) << "Reduced plays every frame at the full rate";
+    EXPECT_TRUE(fake->last.visible);
+    EXPECT_EQ(system.vfxQueueItems().size(), 1u);
+
+    scene.getComponent<SimulationCullingComponent>(entity).state = SimulationState::Culled;
+    system.update(0.2);
+    EXPECT_NEAR(fake->t, 0.1, 1e-9) << "Culled freezes the clock";
+    EXPECT_TRUE(world.sounds.empty()) << "a frozen effect crosses no marker";
+    EXPECT_TRUE(fake->last.visible) << "the frozen frame still draws";
+    EXPECT_EQ(system.vfxQueueItems().size(), 1u);
+
+    scene.getComponent<SimulationCullingComponent>(entity).state = SimulationState::Full;
+    system.update(0.2);
+    EXPECT_NEAR(fake->t, 0.3, 1e-9) << "Full resumes where it froze";
+    EXPECT_EQ(world.sounds.size(), 1u);
+}
+
+// R56, R105: a hot reload replaces the shared effect's document (its revision bumps): the system
+// requests the new revision's variants and sees its new Impact Frame without loading it again
+TEST_F(VfxSystem, ReloadedEffectIsWarmedAndScannedAgain) {
+    VfxSys::Services services = VfxSys::getServices();
+    services.warmUp = &countWarmUp;
+    VfxSys::setServices(services);
+    std::shared_ptr<FakeEffect> effect = world.effects["Effects/slash.vfx"];
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    addVisualEffect(scene, slash());
+    system.update(kFrame);
+    system.update(kFrame);
+    EXPECT_FALSE(system.mayDrawImpactFrames());
+    const int warmedBefore = world.warmUpRequests;
+
+    vfx::VfxDocument next = effect->doc;
+    vfx::Layer overlay;
+    overlay.id = "impact";
+    overlay.name = "impact";
+    overlay.type = vfx::LayerType::Overlay;
+    overlay.duration = vfx::layerDefaultDuration(vfx::LayerType::Overlay);
+    ASSERT_TRUE(vfx::setValue(overlay, "kind", vfx::tokenValue("impactFrame")).ok);
+    next.layers.set("impact", overlay);
+    // what VfxEffectAsset::reload does to the asset every holder shares
+    effect->setDocument(next);
+    system.update(kFrame);
+    EXPECT_TRUE(system.mayDrawImpactFrames()) << "the reloaded revision has an Impact Frame";
+    EXPECT_GT(world.warmUpRequests, warmedBefore) << "the reloaded revision's variants are requested";
+    EXPECT_EQ(world.loads, 1) << "the shared asset changed: nothing loads again";
+}
+
 // AC49: overrides and exposed values reach the instance as values: the effect is never replaced
 TEST_F(VfxSystem, ExposedValuesRebuildNothing) {
     Scene scene;
@@ -634,6 +712,105 @@ TEST_F(VfxSystem, ExposedValuesRebuildNothing) {
     EXPECT_FLOAT_EQ(fake->floats["speed"], 9.0f);
     EXPECT_EQ(fake->setEffectCalls, 1) << "the effect was bound once";
     EXPECT_EQ(world.loads, 1);
+}
+
+// real effects for AutoRenderMode, by path: one with a current bake held in memory, one without
+std::map<std::string, std::shared_ptr<vfx::VfxEffectAsset>> autoModeEffects;
+
+std::shared_ptr<vfx::VfxEffectAsset> loadAutoModeEffect(const std::string& path, std::string* error) {
+    auto it = autoModeEffects.find(path);
+    if (it == autoModeEffects.end()) {
+        if (error) *error = "no such file";
+        return nullptr;
+    }
+    return it->second;
+}
+
+std::shared_ptr<vfx::VfxEffectAsset> autoModeEffect(bool baked) {
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    vfx::Layer mesh;
+    mesh.id = "m";
+    mesh.name = "m";
+    mesh.type = vfx::LayerType::Mesh;
+    mesh.order = 0;
+    mesh.start.seconds = 0.0f;
+    mesh.duration = 1.0f;
+    doc.layers.set("m", mesh);
+    std::shared_ptr<vfx::VfxEffectAsset> asset = vfx::VfxEffectAsset::fromDocument(doc);
+    if (baked) {
+        vfx::BakedSheet sheet;
+        sheet.image = "auto-mode-baked.png";
+        sheet.width = 64;
+        sheet.height = 64;
+        sheet.cellWidth = 64;
+        sheet.cellHeight = 64;
+        sheet.sourceWidth = 64;
+        sheet.sourceHeight = 64;
+        sheet.cells.push_back({0, 0, 64, 64});
+        sheet.frames.push_back(0);
+        vfx::VfxEffectData* data = dynamic_cast<vfx::VfxEffectData*>(asset.get());
+        if (data) data->setBakedSheet(sheet, std::make_shared<Texture>(std::string("auto-mode-baked.png")));
+    }
+    return asset;
+}
+
+// AC26 (R37): the real instance behind the system; a component's Render Mode Auto plays Baked only
+// on the Low device tier with a current bake, Live on any other tier, with no tier applied (the
+// editor without a simulated device) and without a bake; Live and Baked are what they say
+TEST_F(VfxSystem, AutoRenderMode) {
+    QualityResolver::reset();
+    autoModeEffects.clear();
+    autoModeEffects["Effects/baked.vfx"] = autoModeEffect(true);
+    autoModeEffects["Effects/live.vfx"] = autoModeEffect(false);
+    ASSERT_TRUE(autoModeEffects["Effects/baked.vfx"]->hasCurrentBake());
+    ASSERT_FALSE(autoModeEffects["Effects/live.vfx"]->hasCurrentBake());
+    VfxSys::Services services = VfxSys::getServices();
+    services.createInstance = &vfx::VfxInstance::create;
+    services.loadEffect = &loadAutoModeEffect;
+    VfxSys::setServices(services);
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    VisualEffectComponent withBake;
+    withBake.effect = "Effects/baked.vfx";
+    withBake.renderMode = VisualEffectRenderMode::Auto;
+    VisualEffectComponent withoutBake = withBake;
+    withoutBake.effect = "Effects/live.vfx";
+    const Entity baked = addVisualEffect(scene, withBake);
+    const Entity unbaked = addVisualEffect(scene, withoutBake);
+    system.update(kFrame);
+    vfx::VfxInstance* bakedInstance = system.getInstance(baked);
+    vfx::VfxInstance* unbakedInstance = system.getInstance(unbaked);
+    ASSERT_NE(bakedInstance, nullptr);
+    ASSERT_NE(unbakedInstance, nullptr);
+
+    EXPECT_EQ(bakedInstance->resolvedRenderMode(), vfx::RenderMode::Live) << "no tier applied";
+    const struct { DeviceTier tier; vfx::RenderMode expected; const char* name; } tiers[] = {
+        {DeviceTier::Low, vfx::RenderMode::Baked, "Low"},
+        {DeviceTier::Medium, vfx::RenderMode::Live, "Medium"},
+        {DeviceTier::High, vfx::RenderMode::Live, "High"},
+        {DeviceTier::Ultra, vfx::RenderMode::Live, "Ultra"},
+    };
+    for (const auto& tier : tiers) {
+        SCOPED_TRACE(tier.name);
+        QualityResolver::setTier(tier.tier);
+        system.update(kFrame);
+        EXPECT_EQ(bakedInstance->resolvedRenderMode(), tier.expected);
+        EXPECT_EQ(unbakedInstance->resolvedRenderMode(), vfx::RenderMode::Live) << "no current bake: Live";
+    }
+
+    // the component's own modes on the Low tier
+    QualityResolver::setTier(DeviceTier::Low);
+    scene.getComponent<VisualEffectComponent>(baked).renderMode = VisualEffectRenderMode::Live;
+    system.update(kFrame);
+    EXPECT_EQ(bakedInstance->resolvedRenderMode(), vfx::RenderMode::Live) << "Live stays Live";
+    QualityResolver::setTier(DeviceTier::High);
+    scene.getComponent<VisualEffectComponent>(baked).renderMode = VisualEffectRenderMode::Baked;
+    system.update(kFrame);
+    EXPECT_EQ(bakedInstance->resolvedRenderMode(), vfx::RenderMode::Baked) << "Baked plays its bake on any tier";
+
+    QualityResolver::reset();
 }
 
 }  // namespace VfxSystemTest_cpp

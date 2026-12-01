@@ -66,7 +66,12 @@ namespace jasperengine::editor::vfxedit {
         float originX = 0.0f, originY = 0.0f;
         float worldSize = 1.0f;     // world units an untrimmed frame's width spans
         bool additive = false;      // every baked layer is additive
-        std::string recipe;         // the hash of what was baked
+        std::string recipe;         // vfx::bakeRecipeHash of the document: what makes the bake stale
+        // R44: the options it was made with, written as the index's `options`; none of them makes
+        // the bake stale
+        std::string view = "front";
+        int cellWidth = 0, cellHeight = 0;
+        std::string look;           // the Look baked in ("" without Include Look)
     };
 
     // the Baked sheet: one page, its cells and the frame order

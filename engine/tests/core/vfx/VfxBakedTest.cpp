@@ -25,6 +25,7 @@ namespace {
  "format": "jasperengine.vfxbake", "version": 1, "image": "spark.vfxbake.png", "size": [64, 32],
  "fps": 10, "frame_count": 4, "cell_size": [16, 16], "source_size": [40, 40], "pivot": [0.25, 0.75],
  "world_size": 2.5, "additive": true, "recipe": "abc",
+ "options": {"fps": 10, "view": "side", "cell": [16, 16], "look": "look/noir"},
  "cells": [[0, 0, 16, 16], [20, 0, 16, 16], [40, 0, 16, 16]],
  "frames": [0, 1, 2, 1]
 })";
@@ -62,7 +63,7 @@ TEST(VfxBaked, ReadsTheIndex){
     EXPECT_FLOAT_EQ(sheet.pivotY, 0.75f);
     EXPECT_FLOAT_EQ(sheet.worldSize, 2.5f);
     EXPECT_TRUE(sheet.additive);
-    EXPECT_EQ(sheet.recipe, "abc");
+    EXPECT_EQ(sheet.recipe, "abc") << "the options beside it are not part of the recipe";
     ASSERT_EQ(sheet.cells.size(), 3u);
     EXPECT_EQ(sheet.frames, (std::vector<int>{0, 1, 2, 1}));
     EXPECT_EQ(sheet.frameCount(), 4);

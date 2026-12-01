@@ -766,33 +766,33 @@ Group `vfx` about 5,700 of 15,000 and 5 of 12 tools. Core +0: the Looks are not 
 | AC4 | Every path template expands to the expected knots, and `SplineData` JSON round-trips | `SplineJson.RoundTrip`, `VfxPaths.TemplatesExpand` |
 | AC5 | Layers that are functions of time give the same evaluation for the same time whatever was evaluated before | `VfxEvaluator.IsAFunctionOfTime` |
 | AC6 | Changing one layer's count or adding a layer leaves every other layer's random values unchanged | `VfxEvaluator.LayersDoNotShareRandomness` |
-| AC7 | Goldens of the reference slash and blast at three times each | `VfxGpu`, created on glcore and matched on Vulkan |
+| AC7 | Goldens of the reference slash and blast at three times each | `VfxInstanceGpu.ReferenceEffectsAtThreeTimes`, created on glcore and matched on Vulkan |
 | AC8 | Additive 0, 0.5 and 1 draw with one pipeline state | `VfxGpu.AdditiveIsOneBlendState` |
 | AC9 | Path shape and Follow Path draw the same particles in Simulated and Analytic modes | `ParticlesPixelGpu.PathAnalyticMatchesCpu` |
-| AC10 | Every file in `tools/fixtures/particles` loads and hashes as on `main` | Fixture test; the red control is a build with the enums reordered |
+| AC10 | Every file in `tools/fixtures/particles` loads and hashes as on `main` | `ParticleEase.EveryEffectOfTheRepositoryStillLoads`; the red control is a build with the enums reordered |
 | AC11 | A project without `.vfx` compiles no `vfx_*` variant, generates no pattern texture and runs no system work | `VfxGpu.UnusedCostsNothing` |
 | AC12 | A frame's evaluation allocates nothing; repeated spawns allocate nothing after warm-up | `VfxEvaluator.NoAllocationPerFrame`, `VfxSystem.SpawnsAreRecycled` |
 | AC13 | `vfx_ref_20` is recorded on desktop, web and Android; particle budgets and the web particle check still pass | `tools/perf/`, `check_web_particles.py` |
-| AC14 | A scene with a Visual Effect saves, loads, clones as a prefab and plays in a prebuilt and a compiled player | `VisualEffectReflect` parity, `SMOKE_METHOD=compile tools/smoke-test.sh` on `tools/fixtures/vfx` |
+| AC14 | A scene with a Visual Effect saves, loads, clones as a prefab and plays in a prebuilt and a compiled player | `VisualEffectReflect`, `SMOKE_METHOD=compile tools/smoke-test.sh` on `tools/fixtures/vfx/smoke` (`tools/fixtures/make_vfx_smoke_fixture.py`) |
 | AC15 | A clip keying `visualeffect.time` scrubs an instance in Edit mode | `VfxSystem.KeyedTimeSeeks`, MCP test |
 | AC16 | Hit-stop freezes an instance; an exempt one keeps playing | `VfxSystem.HonoursHitStop` |
 | AC17 | Endpoints binding lands a path's ends on two points; a Spline binding follows the Spline | `VfxSystem.PathBindings` |
 | AC18 | A marker fires its Lua handler and Sound Event once when crossed forward, and never on a seek | `VfxSystem.MarkersFireForwardOnly`, Lua doc test |
 | AC19 | A Flash draws in the screen pass under the UI and does not interrupt a running Transition; the larger of two flashes wins; Radius scales a shake by distance; with nothing live the frame has no extra pass | `VfxGpu.FlashCostsOnlyWhenLive`, `VfxSystem.ScreenRouting`, `get_gpu_passes` in an MCP test |
 | AC20 | Reduce Flashing at 0 removes every Flash; Screen Effects off drops an instance's Screen layers | `VfxSystem.ReduceFlashing` |
-| AC21 | Old `.shake` files and the ten existing post-processing presets give the same result as on `main` | `ShakePreset` fixture test, preset golden |
-| AC22 | Goldens of each Overlay kind, a Lettering layer facing the camera, an Occluder hiding a ribbon, and a chroma-keyed card; several overlays cost one draw and an Impact Frame one copy; Reduce Flashing at 0 removes an Impact Frame | `VfxLayersGpu` |
-| AC23 | Each of the 16 Looks renders on the reference blast; `halftone` and `duotone` cost nothing when unlisted; applying a Look to a scene is one undo step; `preview.look` and a Look hover change no scene | `VfxLooksGpu`, pass count test, `test_vfx.py` |
+| AC21 | Old `.shake` files and the ten existing post-processing presets give the same result as on `main` | `ShakeFile.UnitsAndTickRoundTripAndOldFilesStayByteIdentical`, `PostProcessingPresets.BuiltInPresetsAreFrozen` |
+| AC22 | Goldens of each Overlay kind, a Lettering layer facing the camera, an Occluder hiding a ribbon, and a chroma-keyed card; several overlays cost one draw and an Impact Frame one copy; Reduce Flashing at 0 removes an Impact Frame | `VfxLayersGpu`, `VfxGpu.OverlayKindsDrawInTheirInk`, `VfxGpu.CardKeysCutTheirTexels`, `VfxGpu.FlashCostsOnlyWhenLive`, `VfxInstanceGpu.OccluderHidesARibbon` |
+| AC23 | Each of the 16 Looks renders on the reference blast; `halftone` and `duotone` cost nothing when unlisted; applying a Look to a scene is one undo step; `preview.look` and a Look hover change no scene | `VfxLooksGpu` (its Looks from `PostProcessingPresets.LookFixturesAreTheShippedLooks`), `LookPassesGpu.UnlistedPassesCostNothing`, `PostProcessingPresets.ApplyingALookIsOneUndoStep`, `test_vfx.py` |
 | AC24 | A bake's alpha matches an independent oracle on a test effect; the Sprite Sheet slices by its name; the Baked sheet's gutters hold and identical frames are stored once; no Screen or Overlay layer is in a sheet; Soft Intersection is dropped with a warning | MCP test with a Python oracle |
 | AC25 | A bake is one undo step and undo removes its files; editing the document marks the bake stale; a video holds fps times duration frames, and without FFmpeg the refusal names it | `test_vfx.py` |
-| AC26 | Baked mode draws one quad and matches the Live frame within a stated tolerance; Auto picks Baked on the Low tier with a current bake and Live otherwise | `VfxGpu.BakedMatchesLive`, `VfxSystem.AutoRenderMode` |
+| AC26 | Baked mode draws one quad and matches the Live frame within a stated tolerance; Auto picks Baked on the Low tier with a current bake and Live otherwise | `VfxInstanceGpu.BakedMatchesLive`, `VfxSystem.AutoRenderMode` |
 | AC27 | The group is hidden by default; a misspelled field is refused with the nearest name and the file is unchanged; a stale `expect_rev` is refused | `tools/mcp/tests/test_vfx.py`, with a red control |
 | AC28 | One `edit_vfx` call is one undo step, and undo restores every written file byte for byte, including a `.titleart` it created | `test_vfx.py`, `editor/tests/command/VfxDocumentCmdTest.cpp` |
 | AC29 | The same `preview_vfx` request gives the same filmstrip bytes twice, as does a `list_vfx_library` sheet; `invisible` fails on an empty effect; `one_shot_end` fails on a layer that outlives `duration` | `test_vfx.py` |
 | AC30 | `preview_vfx` leaves the live scene and the undo stack unchanged, also with `mode: scene` | `test_vfx.py` |
 | AC31 | Applying a Color Scheme twice equals applying it once, and never changes a lightness | `VfxColorScheme.IsIdempotent` |
 | AC32 | `randomize` with one seed gives one result; it changes no colour, time, path or locked field | `VfxVariations.AreSeededAndBounded` |
-| AC33 | Every built-in Starter, Kit, Layer Preset, Surface Style and element gradient loads, passes the checks at default thresholds on desktop, and has a current thumbnail; each `sfx` template makes a title that passes `check_title` | `bake-thumbnails --check`, `VfxLibrary.EveryEntryIsClean` |
+| AC33 | Every built-in Starter, Kit, Layer Preset, Surface Style and element gradient loads, passes the checks at default thresholds on desktop, and has a current thumbnail; each `sfx` template makes a title that passes `check_title` | `vfx-library bake-thumbnails --check`, `VfxLibrary.EveryEntryIsClean`, `VfxLibrary.BuiltinsReadClean` |
 | AC34 | No library entry name or tag matches the denied terms, and each has `provenance` | `VfxLibrary.ProvenanceAndDeniedTerms` |
 | AC35 | The Designer's Checks, the Inspector, `check --vfx` and `preview_vfx` match on one effect | Editor test calling the four paths |
 | AC36 | Each eval case fails without its text: `preview_vfx` over `screenshot` and Play; a `fixes` op; a starter picked by sheet; `apply_color_scheme` over per-gradient edits; `VisualEffect.spawn` for a one-shot; never claiming an effect "runs on mobile" | `tools/mcp/eval/cases.py` |
@@ -806,18 +806,18 @@ Group `vfx` about 5,700 of 15,000 and 5 of 12 tools. Core +0: the Looks are not 
 | AC44 | Exporting a game that uses the shaders ships `LICENSE.vfx-lab.txt`; one that does not, does not | Export test, `tools/ci/check-notices.py` |
 | AC45 | Web and Android builds pass; `tools/check_raw_writes.py` passes; player size with and without the `vfx` module is recorded | `tools/build.sh web`, `android`; S34 size check |
 | AC46 | Screenshots of the Designer, each Library tab, the Inspector pages and all 26 Starters as filmstrips | An isolated editor on a scratch project, attached to the PR |
-| AC47 | With `loop` on, layers wrap at `duration`, and a Looping emitter shows no seam across the wrap | `VfxEvaluator.LoopWraps`, `VfxGpu.LoopHasNoSeam` |
+| AC47 | With `loop` on, layers wrap at `duration`, and a Looping emitter shows no seam across the wrap | `VfxEvaluator.LoopWraps`, `VfxInstanceGpu.LoopHasNoSeam` |
 | AC48 | Fixed, pinned and travelling placements with each Align put a Mesh where expected; a Particles layer refuses a travelling placement and names the fix | `VfxEvaluator.Placements` |
-| AC49 | Setting an exposed float or colour every frame rebuilds nothing; a component override beats the document default and survives as a prefab override | `VfxSystem.ExposedValuesRebuildNothing`, prefab test |
-| AC50 | The transform applies to world layers; a backward seek re-simulates a Simulated emitter to the same state; Auto Random Seed differs per play and a fixed Seed repeats; a culled instance fires markers and prepares no draws | `VfxSystem.TransformApplies`, `BackwardSeekResimulates`, `SeedsPerPlay`, `CulledAdvancesTimeOnly` |
+| AC49 | Setting an exposed float or colour every frame rebuilds nothing; a component override beats the document default and survives as a prefab override | `VfxSystem.ExposedValuesRebuildNothing`, `VisualEffectReflect.KeyedOverridesArePrefabOverrides` |
+| AC50 | The transform applies to world layers; a backward seek re-simulates a Simulated emitter to the same state; Auto Random Seed differs per play and a fixed Seed repeats; a culled instance fires markers and prepares no draws | `VfxSystem.TransformApplies`, `VfxInstance.BackwardSeekResimulates`, `VfxSystem.SeedsPerPlay`, `VfxSystem.CulledAdvancesTimeOnly` |
 | AC51 | A spawned instance ends with its scene and with its parent, and follows scene-wide hit-stop unless exempt | `VfxSystem.SpawnOwnership` |
-| AC52 | In a player without `titleart`, `video` or `soundlayer` the layer or sound is skipped with one log line, and `module_off` reports it in the editor | Unit test with the module flags off, `test_vfx.py` |
+| AC52 | In a player without `titleart`, `video` or `soundlayer` the layer or sound is skipped with one log line, and `module_off` reports it in the editor | `VfxModulesOff`, `VfxChecks.ModuleOff`, `test_vfx.py` |
 | AC53 | An exported game's `.vfx` has no `preview` or `library` member and ships only the patterns it uses; `get_build_info` lists its shader variants | Export test |
-| AC54 | Draw and texture counts per layer kind match R50 on the reference effects; a Ribbon over 8,192 vertices is refused naming Strands | `VfxGpu.DrawCounts`, `VfxCodec.RibbonVertexCap` |
+| AC54 | Draw and texture counts per layer kind match R50 on the reference effects; a Ribbon over 8,192 vertices is refused naming Strands | `VfxInstanceGpu.DrawCounts`, `VfxCodec.RibbonVertexCap` |
 | AC55 | Create, the thumbnail, double-click opening the Designer, the asset page's scrub and Reroll, and the component page's test strip | `test_vfx_inspector.py` (`ui_probe`) |
 | AC56 | Properties search, reset, a field hidden when it does not apply and a warning naming its fix; Add Layer makes a layer that is visible at once; a curve chip sets the curve; the transport frame-steps | `test_vfx_designer.py` |
 | AC57 | Open in Particle Effect on an inline emitter commits through the Visual Effect's document as one undo step | `test_vfx_designer.py` |
-| AC58 | `video_not_exact` warns for a video card when the platform is web | `test_vfx.py` |
+| AC58 | `video_not_exact` warns for a video card when the platform is web | `VfxChecks.VideoNotExactOnTheWeb`, `test_vfx.py` |
 
 ## 8. Dependencies and conflicts
 
@@ -931,3 +931,103 @@ are where the look is judged.
   catalogue commands, so the window's `PanelClaims` claim owns every edit verb it answers.
 - **Reopening.** Whether the window was open, and on which effect, is per project in
   `.jasperengine/user/visual-effect-designer.yaml`, not in the editor's panel visibility settings.
+
+### Built-in images (R55, D7, Risk 7)
+
+- **Patterns are pre-generated.** `tools/vfx/gen_patterns.py` writes the seven patterns as committed
+  256 x 256 PNGs (`editor/resources/vfx/patterns/`), embedded in the editor. The editor never generates
+  one from `engine/core/noise`: when an effect names a pattern, its commit writes the image into the
+  project as an ordinary texture (`vfx/patterns/<name>.png`), and an export ships it as one. A project
+  without a `.vfx` gets none, so R57 holds; Risk 7's unpatterned draw while a pattern generates never
+  happens.
+- **Built-in particle sprites, not in the spec.** Eleven sprites (`editor/resources/vfx/sprites/`:
+  cross, diamond, drop, glow, heart, ring, shard, smoke, star, streak, vein), from the same script and
+  copied into a project the same way, because the starters' particle layers need shaped sprites to
+  read as the reference effects do.
+
+### Fields and library data (R12 to R18, R82)
+
+- **Fields beyond R12 to R18**, from the reference's own defaults: Ribbon gains Mode (Travel, or Full,
+  which shows the whole path and hides Travel, Tail Delay and Path Ease), Edge Power, Edge Bias and a
+  Visibility Curve; Mesh gains Wobble Tiling, Wobble Speed and Fresnel Power; the Surface group gains
+  Skew, Edge Width and Pattern Texture (the asset a Pattern of `texture` reads). Ribbon also gains
+  Segments (8 to 512, default 160), the strip's length resolution that R51's cap counts.
+- **Lettering stores Text and Template.** R17's inputs are layer fields, so an edit or a paste keeps
+  what the title was made from.
+- **Overlay's Scroll is keyed `scrollSpeed`**, not `scroll`, its display name's camelCase.
+- **Kits have no `slots` member.** A built-in Kit's slots are its first marker, path and role in file
+  order. A saved Kit may name them in `library.slots`; the codec warns about that member, and a
+  built-in must read without a warning.
+- **Particle layers are all Analytic.** All 90 particle emitters of the Starters, Kits and Layer
+  Presets are Analytic. The reference's flicker, halo, dissolve and turbulence have no Analytic module
+  and are left out, rather than moved to Simulated emitters as Risk 4's default would; no built-in
+  carries the `simulated_layer` warning.
+- **The Title Library's `sfx` family** holds R17's six templates and no Looks, unlike S84 R23's
+  families, and raises S84's template count from 73 to 79.
+
+### Agent tools (R90 to R93)
+
+- **`list_vfx_library` lists `gradients`** (R86's element gradients) as a tenth kind, and `set_gradient`
+  takes a `preset`.
+- **`add_path`'s `id` is optional**; a fresh one is made.
+- **`compare: rev:<n>` covers this editor session's revisions only.** Earlier revisions are not kept
+  on disk.
+- **No overdraw map.** `preview_vfx` accepts `overdraw_map` and renders no map, and the Designer has
+  no Overdraw view toggle (R62). The report's overdraw is analytic: each live layer's bounds on a
+  64 x 64 grid over the run's framing.
+- **`mode: scene` draws a private copy.** The instance renders in the private preview scene through a
+  copy of the scene's main camera, its post-processing and its sky, without the scene's objects, so
+  level geometry does not hide it. A Spline path binding draws the authored path there.
+- **The preview functions return `not_ready:`** while shaders, textures or pipelines load, instead of
+  blocking; the Designer, the Inspector, thumbnails, `preview_vfx`'s job and the bake retry on a later
+  frame.
+
+### Designer and editor (R75, R79, R84, R105, R107)
+
+- **In Context plays in the Scene view.** It drives the selected GameObject's own instance through
+  `PreviewOwner` on the Designer's clock; the Designer's viewport keeps its private stage.
+- **Save To Library writes without an undo step**, through `io::writeFileAtomic`, and saves no
+  thumbnail: a project or user item's tile renders through the thumbnail queue.
+- **Built-in thumbnails are staged beside the editor binary** (`vfx/thumbnails/`, on macOS in
+  `Contents/Resources/`), from `editor/resources/vfx/thumbnails/`, not embedded.
+- **A moved or renamed asset's paths inside `.vfx` files** are rewritten by `io::writeFileAtomic`
+  inside the move command, not as `WriteFilesCmd` items; the undo's move back rewrites them again.
+
+### Runtime (R16, R34, R38, Risk 6)
+
+- **Lettering draws a title's bake or flipbook, else a Realtime render** at the title's own
+  resolution. It has no Glyph Atlas path.
+- **Impact Frame reads the frame before the last output pass (Risk 6).** `vfx_screen` draws inside the
+  pass that writes the view (the uber pass, the post-process chain's or SSR's composite), after its draw
+  and under the HTML UI documents. An Impact Frame reads that pass's input, so its image lacks that
+  last pass's effect. A multisampled camera pass that writes the view itself draws no Impact Frame;
+  the lines and flashes still draw.
+- **`ModuleUsage` counts what `.vfx` files need.** A compiled game that has Lettering, marker sounds or
+  video Media in an effect keeps `titleart`, `soundlayer` or `video`, so R38's skip only happens in a
+  player built without them.
+
+### Acceptance tests named differently
+
+- AC7, AC26's Baked check and AC54's draw counts are `VfxInstanceGpu.ReferenceEffectsAtThreeTimes`,
+  `VfxInstanceGpu.BakedMatchesLive` and `VfxInstanceGpu.DrawCounts`.
+- AC22's `VfxLayersGpu` is `VfxGpu.OverlayKindsDrawInTheirInk`, `VfxGpu.CardKeysCutTheirTexels`,
+  `VfxGpu.OccluderHidesTheSurfaceBehindIt`, `VfxInstanceGpu.OccluderHidesARibbon` and
+  `VfxInstanceGpu.RealtimeLetteringFollowsItsAnimation`.
+- AC23's `VfxLooksGpu` is `LookPassesGpu` (the two passes, and nothing when unlisted) with
+  `PostProcessingPresets.ShippedLooksParse` and `PostProcessingPresets.ApplyingALookIsOneUndoStep`.
+- AC52's unit test is `VfxModulesOff`.
+
+### Follow-up decisions (reviewers' open items)
+
+- **R36.** Simulation Culling acts on a Visual Effect as on an Animator: Culled freezes it (no time,
+  marker or shake advances) and its frozen frame still draws where a camera sees it; Reduced, which
+  only thins scripts, plays it at the full rate.
+- **R44.** A Baked index's `recipe` is the document's hash alone; the options it was baked with
+  (fps, view, cell size, an Included Look) are recorded apart in `options` and never make it stale.
+- **R96, AC29.** `one_shot_end` judges layers, not their particles' tails: a Particles layer
+  outlives the clip only while it still emits, since a one-shot plays its last particles out.
+  Stills, hover strips and a bake's default range cover the whole run, tails included.
+- **R10.** A Particles layer's `path` field is labelled Emitter Path (what its Path shape and
+  Follow Path read); its placement's path is where the emitter sits. The JSON keys are unchanged.
+- **AC44.** The notice also ships with the `library:halftone` pass or a built-in pattern or sprite
+  image among the exported assets, all ported material.

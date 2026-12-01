@@ -202,7 +202,10 @@ TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
     kit.layers = {"blade"};
     const ev::VfxLibraryWriteResult kitSaved = lib.save(doc, kit);
     ASSERT_TRUE(kitSaved.ok) << kitSaved.error;
-    vfxLibCommit(tmp, kitSaved.writes);
+    // a User-scope item lives outside every project: written now, atomically, with no undo step
+    std::string written;
+    ASSERT_TRUE(ev::writeVfxLibraryFiles(nullptr, kit.scope, kitSaved.writes, "Save To Library " + kitSaved.id, written)) << written;
+    EXPECT_TRUE(tmp.exists("user/kits/edge.vfx"));
     const ev::VfxLibraryEntry* kitEntry = lib.find(ev::VfxLibraryKind::Kit, "user/edge");
     ASSERT_NE(kitEntry, nullptr);
     vfx::VfxDocument kitDoc;

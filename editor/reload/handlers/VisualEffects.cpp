@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 //
 // .vfx Visual Effects (docs/specs/VFX-visual-effects.md R105, AC43): a changed file reloads its
-// open VisualEffectDocument (the Designer, the Inspector and MCP see it), and the document
-// observers (previews, live instances) hear about it whether it is open or not. A file that does
+// open VisualEffectDocument (the Designer, the Inspector and MCP see it), the document observers
+// (previews) hear about it whether it is open or not, and the runtime's shared copy reads it again
+// (the scenes' playing instances rebind on its new revision). A file that does
 // not read is a problem {path, message} and the last good version stays loaded; what the read
 // warns about is a warning.
 
@@ -45,5 +46,10 @@ void reload::reloadVisualEffects(Context& ctx, const std::vector<fs::path>& file
         changed.push_back(path);
         ctx.service.recordDone("vfx", path, 0.0, ok, ok ? std::string() : firstError);
     }
-    if (!changed.empty()) vfxedit::VisualEffectDocuments::filesChanged(changed, vfxedit::VfxChangeOrigin::Disk);
+    if (changed.empty()) return;
+    vfxedit::VisualEffectDocuments::filesChanged(changed, vfxedit::VfxChangeOrigin::Disk);
+    vfxedit::reloadVfxRuntimeAssets(ctx.project, changed);
+    for (SceneProject* sceneProject : ctx.project.getScenesAndPrefabStages()) {
+        if (sceneProject->scene) sceneProject->needUpdateRender = true;
+    }
 }
