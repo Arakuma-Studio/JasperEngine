@@ -7,7 +7,8 @@
 // run and an invalid document write nothing; a newer version opens read-only and refuses every
 // commit; an outside change reloads the open document and reaches its listeners and the
 // observers; the dependency index finds what each asset field kind of a .vfx names. The built-in
-// images an effect names (R55, D7) come into the project with the commit that names them.
+// images an effect names (R55, D7) come into the project with the commit that names them; a
+// rename of what an effect names rewrites its paths in the same step (R105).
 
 #include <gtest/gtest.h>
 
@@ -20,6 +21,7 @@
 #include "asset/AssetMeta.h"
 #include "asset/AssetTypes.h"
 #include "command/CommandHistory.h"
+#include "command/type/RenameFileCmd.h"
 #include "util/AssetDatabase.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
@@ -454,6 +456,60 @@ TEST_F(VisualEffectDocumentTest, CommitBringsTheBuiltinImagesItNames) {
     std::string error;
     ASSERT_TRUE(vfxedit::VisualEffectDocuments::create(vfxProject(), dir + "/starter.vfx", &starter, "", &error)) << error;
     EXPECT_TRUE(fs::exists(vfxRoot() / "assets" / "vfx" / "patterns" / "flames.png"));
+}
+
+// R105: renaming a folder an effect's texture is in rewrites the path in its field, its inline
+// emitter and its overrides, in the rename's undo step; the open document follows
+TEST_F(VisualEffectDocumentTest, RenameRewritesThePathsItHolds) {
+    const std::string dir = vfxFolder("relink");
+    vfxWriteAll(vfxRoot() / dir / "tex" / "noise.png", "not really an image");
+    vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
+    vfx::Layer shell = vfxLayer("shell", vfx::LayerType::Mesh, 0);
+    shell.values["pattern"] = vfx::tokenValue("texture");
+    shell.values["patternTexture"] = vfx::tokenValue("relink/tex/noise.png");
+    doc.layers.set(shell.id, shell);
+    vfx::Layer sparks = vfxLayer("sparks", vfx::LayerType::Particles, 1);
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "modules": [{"type": "renderer", "texture": "relink/tex/noise.png"}]})");
+    sparks.overrides = vfx::Json::parse(R"({"modules": {"renderer": {"texture": "relink/tex/noise.png"}}})");
+    doc.layers.set(sparks.id, sparks);
+    vfx::Layer card = vfxLayer("card", vfx::LayerType::Media, 2);
+    card.values["source"] = vfx::tokenValue("relink/other.png");
+    doc.layers.set(card.id, card);
+    doc.guid = AssetDatabase::generateGuid();
+    const fs::path file = vfxRoot() / dir / "fx.vfx";
+    vfxWriteAll(file, vfx::VfxCodec::write(doc));
+    vfxProject()->refreshAssetDatabase(true);
+    vfxProject()->getAssetIndex().waitUntilReady();
+    vfxProject()->getAssetIndex().updateReferrer(dir + "/fx.vfx");
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(vfxProject(), dir + "/fx.vfx");
+    ASSERT_TRUE(document);
+    const std::string before = vfxReadAll(file);
+
+    auto pathsOf = [](const vfx::VfxDocument& d) {
+        const vfx::Layer* s = d.layers.find("shell");
+        const vfx::Layer* p = d.layers.find("sparks");
+        const vfx::Layer* c = d.layers.find("card");
+        return std::vector<std::string>{s ? vfx::tokenOf(*s, "patternTexture") : std::string(),
+                                        p ? p->inlineEmitter["modules"][0].value("texture", std::string()) : std::string(),
+                                        p ? p->overrides["modules"]["renderer"].value("texture", std::string()) : std::string(),
+                                        c ? vfx::tokenOf(*c, "source") : std::string()};
+    };
+    const size_t position = vfxHistory()->position();
+    ASSERT_TRUE(vfxHistory()->addCommand(new RenameFileCmd(vfxProject(), "tex", "maps", (vfxRoot() / dir).string())));
+    EXPECT_EQ(vfxHistory()->position(), position + 1) << "the rename and the rewrite are one step";
+    ASSERT_TRUE(fs::exists(vfxRoot() / dir / "maps" / "noise.png"));
+    vfx::VfxDocument moved;
+    std::vector<vfx::Issue> issues;
+    ASSERT_TRUE(vfx::VfxCodec::read(vfxReadAll(file), moved, issues));
+    const std::vector<std::string> expected = {"relink/maps/noise.png", "relink/maps/noise.png", "relink/maps/noise.png", "relink/other.png"};
+    EXPECT_EQ(pathsOf(moved), expected) << "every path under the folder follows; the others stay";
+    EXPECT_EQ(pathsOf(document->doc()), expected) << "the open document reloads";
+
+    ASSERT_TRUE(vfxHistory()->undo());
+    ASSERT_TRUE(fs::exists(vfxRoot() / dir / "tex" / "noise.png"));
+    EXPECT_EQ(vfxReadAll(file), before) << "undo names the old folder again";
+    EXPECT_EQ(pathsOf(document->doc())[0], "relink/tex/noise.png");
 }
 
 }  // namespace VisualEffectDocumentTest_cpp
