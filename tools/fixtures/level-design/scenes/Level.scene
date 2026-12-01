@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: c9cf3b77a9d42c442d6b06a8ed4bfb2f
-id: 2278279968
+guid: c98efdbf601ef43f7b194301e870761c
+id: 2886585923
 name: Level
 scene:
   backgroundColor: [0.231, 0.298, 0.475, 1]
@@ -49,7 +49,7 @@ shaderKeys:
     properties: 4096
 prefabs:
   - path: prefabs/Crate.prefab
-    guid: 9dd4093806dfdeb8665bb9cd572bc73a
+    guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
 entities:
   - type: Entity
     entity: 1001
@@ -499,7 +499,7 @@ entities:
                       prefab:
                         name: Crate
                         path: prefabs/Crate.prefab
-                        guid: 9dd4093806dfdeb8665bb9cd572bc73a
+                        guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
                     prefabInstance:
                       version: 11
                   - type: Entity
@@ -570,7 +570,7 @@ entities:
                       prefab:
                         name: Crate
                         path: prefabs/Crate.prefab
-                        guid: 9dd4093806dfdeb8665bb9cd572bc73a
+                        guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
                     prefabInstance:
                       version: 11
       - type: Entity

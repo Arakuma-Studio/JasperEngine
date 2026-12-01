@@ -20,7 +20,8 @@ cooked and the Values collider is built from the cooked value table (R138). Leve
 layer re-tiled there (only with Runtime Rules on, which tools/mcp/tests/test_tilemap_export.py turns on);
 CrateCheck.lua logs that each crate rests on the Values collider. smoke-expect.txt lists those
 lines; smoke-golden.json the image the game's own frame must match: the editor's Game view of the
-start scene (record_game: no editor overlays).
+start scene (record_game: no editor overlays). Every device tier keeps Render Scale 1: the tiles are
+pixel art at their size.
 
     uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/fixtures/make_level_design_fixture.py
     SMOKE_METHOD=compile SMOKE_PLAY=1 tools/smoke-test.sh tools/fixtures/level-design
@@ -203,6 +204,10 @@ async def make_project(ed: Editor) -> None:
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": WIDTH, "graphics.canvas_height": HEIGHT,
         "player.window_width": WIDTH, "player.window_height": HEIGHT})
+    # pixel art at its size: no tier renders it at a lower scale (Low's 0.5 and Medium's 0.85 blur
+    # the one-pixel tile borders the golden compares; the editor's Game view applies no tier)
+    await ed.call("set_project_settings", values={f"quality.device_tiers.{family}.{tier}": {"render_scale": 1}
+                                                  for family in ("desktop", "mobile", "web") for tier in ("low", "medium")})
     (ed.project / SHEET).parent.mkdir(parents=True, exist_ok=True)
     (ed.project / SHEET).write_bytes(sheet_png())
     await ed.call("edit_tileset", path=TILESET, output=True, sources=[{"texture": SHEET, "tile_size": [CELL, CELL], "skip_empty": False}])

@@ -10,6 +10,23 @@ foliageQuality:
   mobile: low
   web: low
 htmlUiMsaaSamples: 0
+device:
+  tiers:
+    desktop:
+      low:
+        render_scale: 1.0
+      medium:
+        render_scale: 1.0
+    mobile:
+      low:
+        render_scale: 1.0
+      medium:
+        render_scale: 1.0
+    web:
+      low:
+        render_scale: 1.0
+      medium:
+        render_scale: 1.0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
@@ -29,7 +46,7 @@ windowResizable: true
 luaDir: .
 versionControl:
   lfs: true
-startSceneId: 2278279968
+startSceneId: 2886585923
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -39,6 +56,6 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: New Scene.scene
-    filepathGuid: d9e1d457ffb3c5d80dc135b12c85eafc
+    filepathGuid: 60c4557639546bcffc01f73edb171fd9
   - filepath: scenes/Level.scene
-    filepathGuid: c9cf3b77a9d42c442d6b06a8ed4bfb2f
+    filepathGuid: c98efdbf601ef43f7b194301e870761c
