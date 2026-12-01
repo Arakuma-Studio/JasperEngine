@@ -494,6 +494,11 @@ void UIDocumentSystem::reloadDocumentsForPlay(){
     }
     for (Entity entity : stale)
         reloadDocument(entity, false, UIReloadMode::REBUILD);
+    // the reload stands for the scene's load: its onUnload/onLoad fire now, before the scripts' init, as
+    // scriptLoadDocuments fires a loaded scene's. Left pending, the first script's UIDocument:load would fire
+    // them in the middle of its init, into the handlers other scripts' init registered.
+    if (!stale.empty())
+        getScriptState().fireNotifications();
 }
 
 void UIDocumentSystem::reloadDocument(Entity entity, bool preserveState, UIReloadMode mode){

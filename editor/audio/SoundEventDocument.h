@@ -45,6 +45,17 @@ namespace jasperengine::editor {
         static std::vector<std::string> problems(Project* project, const SoundEventDef& def);
         // A clip by its path or GUID as a reference: its assets-relative path and its GUID ("" with error: an unknown GUID)
         static AssetRef clipRef(Project* project, const std::string& pathOrGuid, std::string* error);
+
+        // A Sound Event used as a clip of another (a nested container): its key (GUID, else its
+        // assets-relative path, as SoundEventAsset::key) and its def, its clips' paths by GUID
+        struct Nested {
+            std::string key;
+            SoundEventDef def;
+        };
+        // The events nested in a def, followed down to SoundEventLibrary::MAX_NESTING, by
+        // SoundEventLibrary::nestedName; `problems` (may be null) gets one that loops back, one nested
+        // deeper, one that does not read, as a game would skip them
+        static std::map<std::string, Nested> nested(const Project& project, const SoundEventDef& def, std::vector<std::string>* problems);
     };
 
 }

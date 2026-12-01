@@ -131,3 +131,38 @@ async def test_audition_equals_the_next_play_picks(ed: Editor):
         ed.check_eq(line["variation"], 0, f"the new mode's first: {line}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_a_sound_event_nests_another_and_a_loop_back_is_a_problem(ed: Editor):
+    # #596: a layer of a fixed body and a random pool of extras, auditioned and played as one event
+    await ed.call("edit_sound_event", path="events/extras.soundevent", create=True, values={
+        "mode": "random", "clips": ["sounds/mid.wav", "sounds/loud.wav"], "volume_db": [-6, -6]})
+    splash = await ed.call("edit_sound_event", path="events/splash.soundevent", create=True, audition=3, values={
+        "mode": "layer", "clips": ["sounds/quiet.wav", "events/extras.soundevent"]})
+    ed.check_eq(splash["problems"], [], "a nested event is a clip like any other")
+    for rendition in splash["renditions"]:
+        clips = [p["clip"] for p in rendition["picks"]]
+        ed.check_eq(len(clips), 2, f"the body and one extra: {rendition}")
+        ed.check(clips[0] == "sounds/quiet.wav" and clips[1] in ("sounds/mid.wav", "sounds/loud.wav"), f"{rendition}")
+        ed.check(all("error" not in p for p in rendition["picks"]), f"every voice loads: {rendition}")
+        ed.check_eq(rendition["picks"][1]["volume_db"], -6, "the nested event's draw is added")
+
+    scene = (await ed.call("create_scene", name="N", type="3D", path="scenes/N.scene"))["scene"]["id"]
+    await ed.call("save_scene", scene=scene)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=2)
+        await ed.console_since(limit=500)
+        await ed.call("eval_lua", code="return Audio.play('events/splash.soundevent').voiceCount")
+        await ed.call("wait", frames=1)
+        starts = [l for l in voice_lines(await ed.console_since(limit=500)) if l["type"] == "voice_start"]
+        ed.check_eq(len(starts), 2, f"two voices of one play: {starts}")
+        ed.check(starts[1]["clip"] in ("sounds/mid.wav", "sounds/loud.wav"), f"the extra plays its clip: {starts}")
+        ed.check_eq(starts[0].get("instance"), starts[1].get("instance"), "one instance")
+    finally:
+        await ed.call("play", action="stop")
+
+    await ed.call("edit_sound_event", path="events/ping.soundevent", create=True, values={"clips": ["sounds/mid.wav"]})
+    await ed.call("edit_sound_event", path="events/pong.soundevent", create=True, values={"clips": ["events/ping.soundevent"]})
+    looped = await ed.call("edit_sound_event", path="events/ping.soundevent", values={"clips": ["events/pong.soundevent", "sounds/mid.wav"]})
+    ed.check(any("loops back" in p for p in looped["problems"]), f"a loop back is a problem: {looped['problems']}")

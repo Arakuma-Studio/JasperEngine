@@ -581,6 +581,14 @@
    "label": "Doppler",
    "path": "dopplerFactor",
    "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
+   "read_only": false
   }
  ],
  "audio_source_3d#1": [
@@ -806,6 +814,14 @@
    "kind": "FloatPositive",
    "label": "Doppler",
    "path": "dopplerFactor",
+   "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
    "read_only": false
   }
  ],

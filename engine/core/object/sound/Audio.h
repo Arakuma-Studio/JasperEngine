@@ -17,6 +17,7 @@ namespace jasperengine {
 
     class EntityHandle;
     class Scene;
+    enum class AudioSourceAttenuation;
 
     // Audio::play's options (docs/specs/S37-sound-events.md R13)
     struct JASPERENGINE_API PlayOptions {
@@ -39,6 +40,15 @@ namespace jasperengine {
         bool unscaled = false;
         // a clip's voice loops until stopped (S97 REQ-22); a Sound Event keeps its own loop setting
         bool loop = false;
+        // A 3D voice's distance model, each value replacing that one of the event's spatial, else of
+        // the default (inverse distance from 1 to 1000 units, rolloff 1), as AudioSource's 3D settings
+        std::optional<float> minDistance;
+        std::optional<float> maxDistance;
+        std::optional<float> rolloff;
+        std::optional<AudioSourceAttenuation> attenuation;
+        // 0 plays 2D, 1 through the 3D panner; between them a 2D voice attenuated and panned by that
+        // share of its 3D gain and pan, as AudioSource.spatialBlend. Only with target or position.
+        float spatialBlend = 1.0f;
 
         PlayOptions& following(const EntityHandle& gameObject);
     };
@@ -95,6 +105,14 @@ namespace jasperengine {
         // a clip or event on the next "now", "beat" or "bar" of the music, owned by the music: a
         // scene load does not cut it. Without music or tempo it plays now, warned once.
         static SoundHandle playStinger(const std::string& eventOrClip, const std::string& sync = "beat");
+        // The music's own volume (linear) and pitch (relative speed, which moves its beats with it), on
+        // the playing track and every one after it, reached linearly over `seconds` of unscaled time.
+        // 1 and 1 at each Play's start. A negative or non-finite value is refused with one warning.
+        static void setMusicVolume(float volume, float seconds = 0.0f);
+        static void setMusicPitch(float pitch, float seconds = 0.0f);
+        // where they are now (on their way during a ramp)
+        static float getMusicVolume();
+        static float getMusicPitch();
         // the track playing (the incoming one during a crossfade), "" without music
         static std::string getMusic();
         // seconds of the track played so far, all sections

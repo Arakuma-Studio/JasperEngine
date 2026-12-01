@@ -97,6 +97,16 @@ void AudioSource::play(){
     audio.startTrigger = true;
     audio.pauseTrigger = false;
     audio.stopTrigger = false;
+    audio.scheduledDspTime = -1.0;
+}
+
+void AudioSource::playScheduled(double dspTime){
+    if (!std::isfinite(dspTime)) {
+        Log::warn("AudioSource.playScheduled: the DSP time is not a number; nothing plays");
+        return;
+    }
+    play();
+    getComponent<AudioSourceComponent>().scheduledDspTime = std::max(0.0, dspTime);
 }
 
 void AudioSource::pause(){
@@ -113,12 +123,14 @@ void AudioSource::stop(){
     audio.startTrigger = false;
     audio.pauseTrigger = false;
     audio.stopTrigger = true;
+    audio.scheduledDspTime = -1.0;
 }
 
 void AudioSource::seek(double time){
     AudioSourceComponent& audio = getComponent<AudioSourceComponent>();
 
-    scene->getSystem<AudioSystem>()->seekSound(audio, time);
+    // the position is the sought one from now: no start delay left in it
+    if (scene->getSystem<AudioSystem>()->seekSound(audio, time)) audio.mainDelayStream = 0.0;
 }
 
 double AudioSource::getLength(){
@@ -136,6 +148,20 @@ double AudioSource::getPlayingTime(){
     AudioSourceComponent& audio = getComponent<AudioSourceComponent>();
 
     return audio.playingTime;
+}
+
+double AudioSource::getPlaybackTime(){
+    AudioSourceComponent& audio = getComponent<AudioSourceComponent>();
+    if (audio.handle == 0 || !AudioSystem::isInited()) return 0.0;
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    if (!soloud.isValidVoiceHandle(audio.handle)) return audio.playingTime;
+    // the mixed position now, less its start delay and what the output still holds of it
+    const double speed = (double)soloud.getRelativePlaySpeed(audio.handle);
+    double heard = soloud.getStreamPosition(audio.handle) - audio.mainDelayStream - AudioSystem::getOutputLatency() * speed;
+    // just past a loop's wrap the speaker still plays the end of the loop
+    const double loopPoint = soloud.getLoopPoint(audio.handle);
+    if (heard < loopPoint && soloud.getLoopCount(audio.handle) > 0 && audio.length > loopPoint) heard += audio.length - loopPoint;
+    return std::max(0.0, heard);
 }
 
 bool AudioSource::isPlaying(){

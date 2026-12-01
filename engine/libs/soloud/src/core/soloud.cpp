@@ -597,6 +597,9 @@ namespace SoLoud
 		mChannels = aChannels;
 		mSamplerate = aSamplerate;
 		mBufferSize = aBufferSize;
+		// JasperEngine local patch: the mix count and the backend's latency start again with each init
+		mMixedFrames = 0;
+		mBackendLatencyFrames = 0;
 		mScratchSize = (aBufferSize + 15) & (~0xf); // round to the next div by 16
 		if (mScratchSize < SAMPLE_GRANULARITY * 2) mScratchSize = SAMPLE_GRANULARITY * 2;
 		if (mScratchSize < 4096) mScratchSize = 4096;
@@ -2178,6 +2181,8 @@ namespace SoLoud
 		// wrote it outside the mutex, so setGlobalVolume, setPostClipScaler and a change of mFlags on
 		// another thread raced the mixer thread. The critical section gains only this bookkeeping.
 		lockAudioMutex_internal();
+		// JasperEngine local patch: the DSP clock (mMixedFrames), under the mutex its readers take
+		mMixedFrames += aSamples;
 		const unsigned int flags = mFlags;
 		const float postClipScaler = mPostClipScaler;
 		DenormalFlushScope denormalFlush(!(flags & NO_FPU_REGISTER_CHANGE));

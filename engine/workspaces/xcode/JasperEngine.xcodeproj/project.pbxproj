@@ -5315,6 +5315,8 @@
 		4A534E47C54733D540FE869C /* DecalProjectorComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */; };
 		4A534E47FC43E78D2AA91DFF /* DecalProjector.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479A560927BF0EE51D /* DecalProjector.h */; };
 		4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */; };
+		4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4784B18038FE957BED /* AudioListenerComponent.h */; };
+		4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10141,6 +10143,8 @@
 		4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalProjectorComponent.h; sourceTree = "<group>"; };
 		4A534E479A560927BF0EE51D /* DecalProjector.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalProjector.h; sourceTree = "<group>"; };
 		4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalGeometry.h; sourceTree = "<group>"; };
+		4A534E4784B18038FE957BED /* AudioListenerComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioListenerComponent.h; sourceTree = "<group>"; };
+		4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioReverbZoneComponent.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12794,6 +12798,8 @@
 				4A534E4796E2C3866F22D77C /* SimulationCullingComponent.h */,
 				4A534E4728AA92CD285C8E28 /* FogZoneComponent.h */,
 				4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */,
+				4A534E4784B18038FE957BED /* AudioListenerComponent.h */,
+				4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -17893,6 +17899,8 @@
 				4A534E47C54733D540FE869C /* DecalProjectorComponent.h in Headers */,
 				4A534E47FC43E78D2AA91DFF /* DecalProjector.h in Headers */,
 				4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */,
+				4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */,
+				4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
