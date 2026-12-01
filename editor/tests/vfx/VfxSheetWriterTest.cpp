@@ -35,7 +35,7 @@ namespace VfxSheetWriterTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
-namespace ev = jasperengine::editor::vfx;
+namespace ev = jasperengine::editor::vfxedit;
 namespace rv = jasperengine::vfx;
 namespace fs = std::filesystem;
 

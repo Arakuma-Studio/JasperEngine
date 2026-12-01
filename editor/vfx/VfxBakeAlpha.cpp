@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-namespace jasperengine::editor::vfx {
+namespace jasperengine::editor::vfxedit {
 
 PoseColor vfxDeriveAlphaPixel(PoseColor onBlack, PoseColor onWhite, VfxAlphaMode mode){
     const PoseColor& b = onBlack;

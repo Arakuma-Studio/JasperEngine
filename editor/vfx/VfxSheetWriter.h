@@ -35,7 +35,7 @@ namespace jasperengine::editor {
     struct TitleFlipbookBudget;
 }
 
-namespace jasperengine::editor::vfx {
+namespace jasperengine::editor::vfxedit {
 
     // a file of a bake: project-relative path (forward slashes) and its bytes
     struct VfxBakeFile {

@@ -16,7 +16,7 @@
 
 #include <string>
 
-namespace jasperengine::editor::vfx {
+namespace jasperengine::editor::vfxedit {
 
     enum class VfxAlphaMode {
         Straight,       // colour divided by alpha (PNG, the Sprite Sheet and the Baked data)

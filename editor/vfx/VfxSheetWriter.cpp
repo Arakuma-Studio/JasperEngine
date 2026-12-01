@@ -19,7 +19,7 @@
 #include <cstring>
 #include <filesystem>
 
-namespace jasperengine::editor::vfx {
+namespace jasperengine::editor::vfxedit {
 
 namespace {
 

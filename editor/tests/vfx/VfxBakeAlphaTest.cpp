@@ -16,7 +16,7 @@ namespace VfxBakeAlphaTest_cpp {
 
 using jasperengine::editor::PoseColor;
 using jasperengine::editor::PoseImage;
-namespace ev = jasperengine::editor::vfx;
+namespace ev = jasperengine::editor::vfxedit;
 
 namespace {
 
