@@ -604,7 +604,7 @@ void VisualEffectDesignerWindow::drawPropertyRow(const VfxPropertyRow& row) {
             UIProbe::item(probe);
             finish(r, {json(vfx::curveValue(curve))});
             // R69: the shape chips, each one undo step
-            const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
             bool first = true;
             for (const CurvePreset& preset : curvepresets::visualEffects().presets) {
                 if (!first) {

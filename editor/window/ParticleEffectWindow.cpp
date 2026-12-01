@@ -643,7 +643,11 @@ bool ParticleEffectWindow::editSelected(const std::function<bool(particles::Part
     if (!readSelected(document)) return false;
     particles::ParticleEffectDocument edited = document;
     if (!edit(edited) || particles::ParticleEffectCodec::write(edited) == particles::ParticleEffectCodec::write(document)) {
-        if (commit) pushEdit(nullptr, nullptr, true);
+        if (commit) {
+            pushEdit(nullptr, nullptr, true);
+            // a Visual Effect emitter's next gesture is a step of its own
+            vfxEditSerial++;
+        }
         return false;
     }
     const Node& n = nodes[(size_t)selected];
@@ -1139,6 +1143,7 @@ void ParticleEffectWindow::drawInspector() {
         }, ui.commit);
     } else if (ui.commit) {
         pushEdit(nullptr, nullptr, true);
+        vfxEditSerial++;
     }
 }
 
