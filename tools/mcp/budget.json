@@ -96,7 +96,7 @@
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S104's edit_tile_rules and check_level (S104 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3586 measured on the S104 gate (s104/gateb), up to the next 500, room for the import options the S104 importer adds to import_tilemap (about 60)"
+            "spec": "S50's edit_tileset and import_tilemap, S104's edit_tile_rules and check_level (S104 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S104 gate (s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
