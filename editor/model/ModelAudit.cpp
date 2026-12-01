@@ -271,6 +271,7 @@ Json ModelAudit::resolvedJson(const ResolvedModelSettings& r){
             {"smoothness_source", smoothnessSourceName(r.smoothnessSource)}, {"tangents", modelTangentsName(r.tangents)},
             {"generate_lods", generateLodsName(r.generateLods)},
             {"lod_count", r.lodCount}, {"lod_reduction", lodReductionName(r.lodReduction)}, {"ship_source", r.shipSource},
+            {"generate_lightmap_uvs", r.generateLightmapUVs},
             {"scale_factor", r.scaleFactor}};
 }
 

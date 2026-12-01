@@ -376,7 +376,7 @@ void RenderSystem::fillLightOcclusion(const Rect& colorViewport, unsigned int ta
 
 //-----Per draw-----
 
-void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData){
+void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData, bool standIn){
     submesh.slotFSLightOcclusion = shaderData.getUniformBlockIndexByName("u_fs_lightOcclusion");
     shaderData.getUniformBlockMembers("u_fs_lightOcclusion", submesh.sizeFSLightOcclusion);
     submesh.sizeFSLightOcclusion = std::min(submesh.sizeFSLightOcclusion, (unsigned int)sizeof(light_occlusion_t));
@@ -385,8 +385,12 @@ void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shader
     // the lights' records form (includes/lights.glsl): a float texture until the frame's is bound
     submesh.slotLightRecords = shaderData.getTextureIndexByName("u_lightRecords");
     submesh.lightDataTail = resolveLightDataTail(shaderData);
-    // what its build left out to stay within the bind limits, said once a variant (in players too)
-    const std::string leftOut = describeLeftOutLighting(submesh.shaderProperties, shaderData);
+    // S105: a baked receiver's array texture (none in a variant built without it: getBakedLightingFallbacks)
+    submesh.slotBakedLighting = shaderData.getTextureIndexByName("u_bakedLighting");
+    submesh.slotBakedDepth = shaderData.getTextureIndexByName("u_bakedDepth");
+    // what its build left out to stay within the bind limits, said once a variant (in players too);
+    // not of a stand-in, which lacks what the variant drops first (getFallbackProperties) by design
+    const std::string leftOut = standIn ? std::string() : describeLeftOutLighting(submesh.shaderProperties, shaderData);
     if (!leftOut.empty() && reportedLeftOutLighting.insert(ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId)).second)
         Log::warn("Shader %s: %s", ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId).c_str(), leftOut.c_str());
     if (submesh.slotLightRecords.first != -1 && ensureLightRecords(1))
@@ -403,6 +407,12 @@ std::string RenderSystem::describeLeftOutLighting(uint64_t properties, ShaderDat
     if ((properties & shaderPropertyBit(23)) && shaderData.getTextureIndexByName("u_shadow2DAtlas").first == -1 &&
             shaderData.getTextureIndexByName("u_lightRecords").first != -1)
         return "no 2D light shadows: its lights' records leave no texture unit for them, so 2D lights light it unshadowed";
+    // (a baked receiver variant without its array texture: ShaderVariantCompiler's last fallback, S105 R55)
+    const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(properties);
+    if (((baked >= ShaderPool::BakedLighting::MASKS && shaderData.getTextureIndexByName("u_bakedLighting").first == -1) ||
+         (baked == ShaderPool::BakedLighting::DEPTH_TILES && shaderData.getTextureIndexByName("u_bakedDepth").first == -1)) &&
+            shaderData.getUniformBlockIndexByName("u_fs_objectLights") != -1)
+        return "no baked lighting: it would take the variant past the texture units, so its Mixed lights light it without their baked shadows";
     return "";
 }
 
@@ -412,6 +422,7 @@ LightDataTail RenderSystem::resolveLightDataTail(ShaderData& shaderData){
     const std::vector<ShaderUniform>* members = shaderData.getUniformBlockMembers("u_fs_objectLights", size);
     if (!members)
         return tail;
+    tail.size = (uint16_t)std::min(size, 65535u);
     for (const ShaderUniform& member : *members){
         // (reflected as "objectLights.<member>")
         const size_t dot = member.name.rfind('.');
@@ -422,6 +433,12 @@ LightDataTail RenderSystem::resolveLightDataTail(ShaderData& shaderData){
             tail.occlusion = (int16_t)member.offset;
         else if (name == "lights2DAmbient")
             tail.lights2D = (int16_t)member.offset;
+        else if (name == "bakedPlacement")
+            tail.baked = (int16_t)member.offset;
+        else if (name == "bakedLights" || name.rfind("bakedLights[", 0) == 0)
+            tail.bakedLights = (int16_t)member.offset;
+        else if (name == "bakedLights2" || name.rfind("bakedLights2[", 0) == 0)
+            tail.bakedLights2 = (int16_t)member.offset;
     }
     return tail;
 }
@@ -461,7 +478,7 @@ void RenderSystem::writeLightDataTail(const LightDataTail& tail, const MeshCompo
 
 void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned int sizeVS, int slotFS, unsigned int sizeFS,
                                      std::pair<int, int> slotLightRecords, const LightDataTail& tail, const MeshComponent& mesh,
-                                     uint64_t properties, uint32_t& builtLightBits){
+                                     uint64_t properties, uint32_t& builtLightBits, Entity entity, unsigned int submesh){
     const bool tiled = (properties & lightingBit(ShaderPool::LightingFeature::TILED_LIGHTS)) != 0;
     // the records form (includes/lights.glsl, LIGHTS_FS_RECORDS; the Tiled form takes precedence)
     const bool records = !tiled && slotLightRecords.first != -1;
@@ -506,7 +523,19 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
         builtLightBits = lightBits;
     }
     render.applyUniformBlock(slotVS, sizeVS, &objectLightsBlock);
-    if (tail.bases >= 0 || tail.occlusion >= 0 || tail.lights2D >= 0){
+    if (tail.baked >= 0){
+        // a baked receiver (S105): whichever form, its block with the receiver's members after it
+        // (and the frame's capsules and 2D lights with the records form)
+        unsigned char* block = reinterpret_cast<unsigned char*>(lightBlockScratch);
+        const size_t size = std::min((size_t)tail.size, sizeof(lightBlockScratch));
+        const void* base = records ? (const void*)&lightRecordsBlock : (tiled ? (const void*)&tiledObjectLightsBlock : (const void*)&objectLightsBlock);
+        const size_t baseSize = records ? sizeof(object_light_records_t) : (tiled ? sizeof(tiled_object_lights_t) : sizeof(object_lights_t));
+        std::memset(block, 0, size);
+        std::memcpy(block, base, std::min(size, baseSize));
+        writeLightDataTail(tail, mesh, properties, block, size);
+        writeBakedLightingTail(tail, entity, submesh, mesh, properties, records, block, size);
+        render.applyUniformBlock(slotFS, (unsigned int)size, block);
+    }else if (tail.bases >= 0 || tail.occlusion >= 0 || tail.lights2D >= 0){
         // the records or Tiled form with the frame's capsules and 2D lights after it
         unsigned char* block = reinterpret_cast<unsigned char*>(lightBlockScratch);
         const size_t size = std::min((size_t)sizeFS, sizeof(lightBlockScratch));
@@ -525,6 +554,8 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
 
 void RenderSystem::applyLightingFeatures(Submesh& submesh, ObjectRender& render, const MeshComponent& mesh){
     const uint64_t properties = submesh.shaderProperties;
+    // S105: a baked receiver's array texture
+    applyBakedLighting(submesh, render);
 
     if ((properties & lightingBit(ShaderPool::LightingFeature::TILED_LIGHTS)) && submesh.slotTiledLights.first != -1){
         const TiledLightsView* tiles = ps().tiledLights.get();
@@ -635,12 +666,17 @@ void RenderSystem::beginTiledLights(CameraShadows& target, const CameraComponent
         entry.range = light.direction_range.w;
         entry.global = light.position_type.w == 0.0f || light.direction_range.w <= 0.0f;
         entry.sceneIndex = i;
+        // S105 R56: its baked vectors, in rows after the tiles while some light samples the bake or
+        // has a pattern
+        entry.baked[0] = light.baked;
+        entry.baked[1] = light.baked2;
         tiles.lights.push_back(entry);
     }
+    tiles.bakedRows = bakedLightRows;
 
     TiledLightsView* view_ = &tiles;
     tiles.job = jobs::submit([view_](){
-        view_->builder.build(view_->view, view_->lights, view_->texels, view_->stats);
+        view_->builder.build(view_->view, view_->lights, view_->texels, view_->stats, view_->bakedRows);
     }, {jobs::Lane::High, jobs::GateClass::Default, "tiled-lights"});
     tiles.building = true;
 }
@@ -656,7 +692,7 @@ void RenderSystem::finishTiledLights(CameraShadows& target){
     if (tiles.texels.empty())
         return;
 
-    const int rows = TiledLights::textureRows(tiles.view.grid);
+    const int rows = TiledLights::textureRows(tiles.view.grid, tiles.bakedRows);
     if (!tiles.texture.isCreated() || rows != tiles.textureRows){
         tiles.texture.destroyTexture();
         JE_GPU_ALLOC_SCOPE(Uniforms, "Tiled lights");

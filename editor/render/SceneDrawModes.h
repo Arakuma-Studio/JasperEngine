@@ -34,13 +34,15 @@ namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
 
-    constexpr int SCENE_DRAW_MODE_COUNT = 6;
+    constexpr int SCENE_DRAW_MODE_COUNT = 9;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
 
-    // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color" (saved, MCP)
+    // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color",
+    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce" (saved, MCP)
     const char* drawModeKey(ViewDrawMode mode);
     bool drawModeFromKey(std::string_view key, ViewDrawMode& mode);
-    // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color" (the toolbar)
+    // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color", "Baked
+    // Shadow Mask", "Lightmap Texel Density", "Baked Bounce" (the toolbar)
     const char* drawModeLabel(ViewDrawMode mode);
     bool drawModeHasWires(ViewDrawMode mode);
     // the Vertex Color mode's channel (V1 R102): "rgb", "r", "g", "b", "a" (saved, MCP) and
