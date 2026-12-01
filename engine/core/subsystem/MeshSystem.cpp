@@ -3946,7 +3946,9 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 
     for (size_t i = 0; i < model.gltfModel->nodes.size(); i++) {
         const tinygltf::Node& node = model.gltfModel->nodes[i];
-        Entity nodeEntity = scene->createEntity();
+        // a model's entities are the file's content: user ids whatever the scene's default pool (S98 D9);
+        // an editor preview's scene of the system pool would run out of its 1000 ids on a large file
+        Entity nodeEntity = scene->createUserEntity();
         if (nodeEntity == NULL_ENTITY) {
             clearMeshNodeMapping(model);
             return false;
@@ -4064,7 +4066,7 @@ Entity MeshSystem::generateSketetalStructure(Entity entity, ModelComponent& mode
 
     // User pool (not System): model-generated entities must not draw from the capped [1..1000]
     // System range. They stay out of serialization via the editor's entity list, like mesh nodes.
-    bone = scene->createEntity();
+    bone = scene->createUserEntity();
     if (bone == NULL_ENTITY) {
         return NULL_ENTITY;
     }
@@ -6182,7 +6184,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                 meshEntity = existing->second; // reuse deserialized child (skipEntities reload)
             }
             if (meshEntity == NULL_ENTITY) {
-                meshEntity = scene->createEntity();
+                meshEntity = scene->createUserEntity();   // content: user ids (the nodes' rule above)
                 if (meshEntity == NULL_ENTITY) {
                     continue;
                 }
@@ -6903,7 +6905,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
 
             Entity anim;
 
-            anim = scene->createEntity();
+            anim = scene->createUserEntity();   // content: user ids (the nodes' rule above)
             if (anim == NULL_ENTITY) {
                 continue;
             }
@@ -7004,7 +7006,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
 
                     Entity track;
 
-                    track = scene->createEntity();
+                    track = scene->createUserEntity();
                     if (track == NULL_ENTITY) {
                         continue;
                     }
