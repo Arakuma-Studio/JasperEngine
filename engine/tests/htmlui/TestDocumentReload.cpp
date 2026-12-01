@@ -428,6 +428,43 @@ TEST_F(UIDocumentReloadTest, ReloadFiresUnloadFirst){
     EXPECT_EQ(errors(), 0u);
 }
 
+// Play's reload of the documents with CSS animations (#65) stands for the scene's load: its onUnload/onLoad
+// fire before the scripts' init. Left pending, a script's UIDocument:load in its init fired them, running
+// another script's onLoad handler in the middle of that init (the arcade port's C.scene).
+TEST_F(UIDocumentReloadTest, PlayReloadFiresItsEventsBeforeTheScripts){
+    write("anim.rml",
+          "<html>\n<head>\n    <title>anim</title>\n    <style>\n"
+          "        body { display: block; width: 100%; height: 100%; margin: 0px; }\n"
+          "        #bar { display: block; width: 10px; height: 10px; animation: 1s slide; }\n"
+          "        @keyframes slide { from { width: 10px; } to { width: 90px; } }\n"
+          "    </style>\n</head>\n<body><div id=\"bar\"></div></body>\n</html>\n");
+    SceneFixture fixture;
+    Scene& scene = fixture.getScene();
+    UIDocument animated = fixture.addDocument(path("anim.rml"));
+    UIDocument other = fixture.addDocument(path("reload.rml"));
+    updateDocuments(scene);
+    ASSERT_TRUE(animated.isLoaded());
+    ASSERT_TRUE(other.isLoaded());
+
+    documentSystem(scene).reloadDocumentsForPlay();
+    ASSERT_EQ(documentSystem(scene).getLoadCount(animated.getEntity()), 2u);
+    EXPECT_EQ(documentSystem(scene).getLoadCount(other.getEntity()), 1u);
+
+    // the scripts' init: one registers its document's handlers, another loads its own document
+    int loads = 0;
+    int unloads = 0;
+    UIDocumentComponent& component = animated.getComponent<UIDocumentComponent>();
+    component.onLoad.add("test_load", std::function<void()>([&loads](){ loads++; }));
+    component.onUnload.add("test_unload", std::function<void()>([&unloads](){ unloads++; }));
+    ASSERT_TRUE(other.load(path("reload.rml")));
+    EXPECT_EQ(loads, 0);
+    EXPECT_EQ(unloads, 0);
+    updateDocuments(scene);
+    EXPECT_EQ(loads, 0);
+    EXPECT_EQ(unloads, 0);
+    EXPECT_EQ(errors(), 0u);
+}
+
 TEST_F(UIDocumentReloadTest, ReloadDocumentWithoutStateAndBeforeLoad){
     SceneFixture fixture;
     Scene& scene = fixture.getScene();
