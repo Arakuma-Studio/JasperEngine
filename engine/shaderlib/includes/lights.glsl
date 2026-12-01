@@ -44,7 +44,7 @@
 // scene order; pixelLightCount() is the tile's count. The vertex stage keeps the object's own
 // vertex lights. A shader written against the functions above needs no change.
 //
-// Baked lighting (S104, BAKED_LIGHTING_MASKS: includes/baked_lighting.glsl): on a baked receiver
+// Baked lighting (S105, BAKED_LIGHTING_MASKS: includes/baked_lighting.glsl): on a baked receiver
 // a Mixed light's shadow from static geometry comes from the scene's bake, through lightShadow with
 // USE_SHADOWS and through getLight without it.
 //
@@ -122,7 +122,7 @@ uniform u_vs_objectLights {
     #endif
 #endif
 
-// S104 (includes/baked_lighting.glsl): a baked receiver's masks (BAKED_LIGHTING_MASKS: LIGHTS_BAKED),
+// S105 (includes/baked_lighting.glsl): a baked receiver's masks (BAKED_LIGHTING_MASKS: LIGHTS_BAKED),
 // another lit mesh's depth tiles (BAKED_DEPTH_TILES: LIGHTS_BAKED_DEPTH) and the light patterns
 // (LIGHT_PATTERNS: LIGHTS_PATTERNS, includes/light_patterns.glsl) read the lights' per-light
 // vectors: three members at the end of whichever form the fragment block takes and, in the block
@@ -440,7 +440,7 @@ LightSample getLight(int index, vec3 worldPosition){
     #else
         lightSample.attenuation = getLightConeAttenuation(light, pointToLight);
     #endif
-    // S104 R33, R38: a Mixed light's baked term, which lightShadow applies where there is one
+    // S105 R33, R38: a Mixed light's baked term, which lightShadow applies where there is one
     // (USE_SHADOWS); R43: its pattern
     #if defined(LIGHTS_BAKED_SHADOW) && !defined(USE_SHADOWS)
         lightSample.attenuation *= lightBakedShadow(index, worldPosition, lightSample.direction);
@@ -526,7 +526,7 @@ vec3 vertexDiffuse(vec3 worldPosition, vec3 worldNormal){
 #if defined(LIGHTS_FS_DECLARED) && defined(USE_SHADOWS)
 // the shadow map's term: 1 = lit, 0 = in shadow; a pixel light without a shadow map is always lit.
 // dpdx and dpdy are the receiver plane's derivatives (dFdx/dFdy of worldPosition), taken in
-// uniform control flow. On a baked receiver (S104 R33) a Mixed light's term is the minimum of its
+// uniform control flow. On a baked receiver (S105 R33) a Mixed light's term is the minimum of its
 // baked term and its shadow map's, the baked term alone without a shadow map
 #ifndef LIGHTS_BAKED_SHADOW
 float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
@@ -549,7 +549,7 @@ float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx
 }
 #else
 // (the same with a baked term: a variant without one keeps the function above as it was, so its
-// program is the one it had before S104: ShaderZeroCost.DefaultVariantsUnchanged)
+// program is the one it had before S105: ShaderZeroCost.DefaultVariantsUnchanged)
 float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
     Light light = getLightData(index);
     if (!light.shadows){

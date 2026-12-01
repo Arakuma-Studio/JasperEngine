@@ -545,7 +545,7 @@ namespace jasperengine{
         Vector3 ambientEquatorColor = Vector3(0.0083731f, 0.0103978f, 0.0118813f);   // sRGB (29, 32, 34)
         Vector3 ambientGroundColor = Vector3(0.0012017f, 0.0009924f, 0.0006382f);    // sRGB (12, 11, 9)
 
-        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md R83): the scene's
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R83): the scene's
         // .lightbake (empty: none) and the settings its next bake runs with. Every key is
         // optional in a scene file and omitted at its default.
         AssetRef bakedLighting;

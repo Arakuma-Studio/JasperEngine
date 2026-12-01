@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKECOLLECTOR_H
 #define LIGHTBAKECOLLECTOR_H
 
-// The main thread's side of a bake (docs/specs/S104-baked-dynamic-lighting.md R18, R30): what of a
+// The main thread's side of a bake (docs/specs/S105-baked-dynamic-lighting.md R18, R30): what of a
 // scene is a bake input, read into the baker's immutable LightBakeInput, and the hashes R30's
 // staleness compares. Main thread only (it reads the ECS and the meshes' CPU geometry).
 //

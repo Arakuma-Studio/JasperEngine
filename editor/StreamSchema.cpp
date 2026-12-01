@@ -67,7 +67,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "canvasScaler", "physics2DSubSteps",
             // S95: the scene's Fixed Timestep override
             "fixedTimestep",
-            // S104 R83: baked lighting's reference and bake settings, written away from their defaults
+            // S105 R83: baked lighting's reference and bake settings, written away from their defaults
             "bakedLighting", "bakedLightingGuid", "bakeTexelsPerMeter", "bakeMaxAtlasSize", "bakeMaskChannels", "bakeBounceChannels",
             "bakeBounceSamples", "bakeDepthTileSize"}},
         // prefabInstance and the keys written before it (prefabOverrides...), and the keys of

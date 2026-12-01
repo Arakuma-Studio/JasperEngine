@@ -525,7 +525,7 @@ namespace {
                 std::move(entities));
     }
 
-    // S104 R77: a Mixed light the frame shows (its range reaches the view) that is stale, not baked
+    // S105 R77: a Mixed light the frame shows (its range reaches the view) that is stale, not baked
     // or found no channel draws as a Realtime light, not with its baked shadows. A scene without a
     // Mixed light asks for no staleness.
     void checkBakedLighting(Run& run){

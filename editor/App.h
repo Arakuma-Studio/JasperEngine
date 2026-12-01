@@ -322,7 +322,7 @@ namespace jasperengine::editor{
         InputActionsWindow* inputActionsWindow;
         // Window > AI > Navigation (S19)
         NavigationWindow* navigationWindow;
-        // Window > Rendering > Lighting (S104 R66)
+        // Window > Rendering > Lighting (S105 R66)
         LightingWindow* lightingWindow;
         VoxelEditWindow* voxelEditWindow;
         VoxelSliceView* voxelSliceView;

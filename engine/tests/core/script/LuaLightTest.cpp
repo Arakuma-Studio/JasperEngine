@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Baked dynamic lighting in Lua (docs/specs/S104-baked-dynamic-lighting.md R79, AC22): a Light's
+// Baked dynamic lighting in Lua (docs/specs/S105-baked-dynamic-lighting.md R79, AC22): a Light's
 // Mode, effect, pattern and bounce fields round-trip (clamped to their ranges), effectValue and
 // bakeBounce read only, applyPreset, the four enum namespaces (LightBakeState.OVERFLOW is C++'s
 // OVERFLOWED), a Mesh's read-only contributeBakedLighting and lightmapScale, and Light.bakeState

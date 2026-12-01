@@ -256,7 +256,7 @@ namespace {
         JE_FIELD(MeshComponent, lodFadeTransitionWidth, .min = 0.0f, .max = 1.0f, .label = "Fade Transition Width"),
         JE_FIELD(MeshComponent, lodCullBelow, .min = 0.0f, .max = 1.0f, .label = "Cull Below Screen Height"),
         JE_FIELD(MeshComponent, renderInReflectionProbes, .updateFlags = UpdateFlags_Reflection_Probe_Recapture_All),
-        // S104 R14 (docs/specs/S104-baked-dynamic-lighting.md): the Lighting group, written only away
+        // S105 R14 (docs/specs/S105-baked-dynamic-lighting.md): the Lighting group, written only away
         // from its defaults. A primitive that contributes has a lightmap UV set (R16): it rebuilds
         JE_FIELD(MeshComponent, contributeBakedLighting, .flags = OmitIfDefault, .updateFlags = kMeshReload,
                  .tooltip = "Take part in the scene's baked lighting: it occludes Mixed lights in the bake with Cast Shadows on, and "

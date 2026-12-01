@@ -26,7 +26,7 @@ namespace {
         return mask;
     }
 
-    // MESH: Lpt Bk1 Bk2 (S104: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
+    // MESH: Lpt Bk1 Bk2 (S105: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
     // reads the same block) Wwk Wex Dlo (draw-perf: the general Lit draws a directional-only scene the
     // same) Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     const uint64_t meshDroppable = shaderFallbackBits({62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1});

@@ -1032,7 +1032,7 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
             const float distance = (lt->worldPosition - center).length();
             if (distance > range + 0.5f * Vector3(state.boundsMax[0] - state.boundsMin[0], state.boundsMax[1] - state.boundsMin[1], state.boundsMax[2] - state.boundsMin[2]).length())
                 continue;
-            Near n{distance, Vector4(lt->worldPosition, range), Vector4(light.resolvedColor * (light.resolvedIntensity * light.effectValue), 1.0f)};  // S104 R5: the light effect
+            Near n{distance, Vector4(lt->worldPosition, range), Vector4(light.resolvedColor * (light.resolvedIntensity * light.effectValue), 1.0f)};  // S105 R5: the light effect
             int slot = found < MAX_PARTICLE_LIGHTS ? found++ : -1;
             if (slot < 0){
                 int far = 0;

@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Light effects (docs/specs/S104-baked-dynamic-lighting.md AC1, AC2): LightEffects::evaluate is a
+// Light effects (docs/specs/S105-baked-dynamic-lighting.md AC1, AC2): LightEffects::evaluate is a
 // pure function in [minimum, 1] whatever the order of the times, the stepped effects hold a step,
 // seed 0 comes from the entity and a negative speed never gets through; the effect step sets
 // effectValue on the scene's clock (the time scale, pauses, edit mode) and writes nothing else.

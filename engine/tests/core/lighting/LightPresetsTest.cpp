@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Light presets (docs/specs/S104-baked-dynamic-lighting.md AC3, engine part): the 23 ids of R7,
+// Light presets (docs/specs/S105-baked-dynamic-lighting.md AC3, engine part): the 23 ids of R7,
 // each setting only the fields it lists on an existing light (R8), what a created light gets (R9),
 // and an unknown id's error listing the ids. The editor's one undo step is LightPresetsTest.OneUndoStep
 // in the editor suite.

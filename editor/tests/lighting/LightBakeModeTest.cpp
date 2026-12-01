@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// A Light's Mode and Pattern follow its type (docs/specs/S104-baked-dynamic-lighting.md R10, R44,
+// A Light's Mode and Pattern follow its type (docs/specs/S105-baked-dynamic-lighting.md R10, R44,
 // AC4, AC15) where set_properties writes them (McpValues::appendChangeCommands, on a headless Project
 // copied from tools/fixtures/prefab-runtime): Mixed is refused on Directional and Area lights with
 // an error naming Point and Spot, Discoball is refused on a Spot light with an error naming a Point

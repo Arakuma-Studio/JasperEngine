@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKESTALENESS_H
 #define LIGHTBAKESTALENESS_H
 
-// Which Mixed lights still match the scene's bake, and why not (docs/specs/S104-baked-dynamic-lighting.md
+// Which Mixed lights still match the scene's bake, and why not (docs/specs/S105-baked-dynamic-lighting.md
 // R11, R12, R30). A light is compared with the bake inputs the file stores by R11's rule (a position
 // within 1 cm and a range at or under the baked one count as unchanged; with bake bounce, a spot
 // light's direction and outer cone are inputs too); contributors by R30's hashes, a changed, added or

@@ -48,7 +48,7 @@ namespace jasperengine {
         // UI documents' render mode and MSAA samples (S92); 10: Environment Lighting's ambientMode and
         // gradient (S99); 11: BUILD_PROFILE_MINOR's (below); 12: script list properties (a value kind) and,
         // after a Script component's scripts, their element types (S95 REQ-20); 13: the scene's Fixed
-        // Timestep (S95 REQ-13); 14: the scene's baked lighting reference and bake settings (S104 R83)
+        // Timestep (S95 REQ-13); 14: the scene's baked lighting reference and bake settings (S105 R83)
         constexpr uint16_t FORMAT_MINOR = 14;
         // Content minors past the cooked files' layout: what a build's game.json uses. A build stamps one
         // only when it uses it, so a build that does not stays playable by every runtime of FORMAT_MINOR.

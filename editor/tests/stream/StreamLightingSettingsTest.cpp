@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// docs/specs/S104-baked-dynamic-lighting.md R82, R83 (AC24): the scene's baked lighting reference
+// docs/specs/S105-baked-dynamic-lighting.md R82, R83 (AC24): the scene's baked lighting reference
 // and bake settings in a scene file, written only away from their defaults, with no version bump,
 // and edited through the scene property command (undoable)
 
@@ -89,12 +89,12 @@ TEST(StreamLightingTest, SceneSettingsRoundTrip) {
     EXPECT_FLOAT_EQ(read.getBakeTexelsPerMeter(), 256.0f);
 }
 
-// R82: a scene saved before S104 has none of the keys: it loads at the defaults, even into a scene
+// R82: a scene saved before S105 has none of the keys: it loads at the defaults, even into a scene
 // that held other values (Play's restore reuses one), and saves back as it was
 TEST(StreamLightingTest, OldSceneLoadsUnchanged) {
     Scene plain;
     const std::string before = dumpScene(&plain);
-    EXPECT_EQ(before.find("bake"), std::string::npos) << "the settings of a scene from before S104";
+    EXPECT_EQ(before.find("bake"), std::string::npos) << "the settings of a scene from before S105";
 
     Scene reused;
     setEverySetting(reused);

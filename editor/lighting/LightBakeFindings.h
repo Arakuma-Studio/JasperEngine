@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKEFINDINGS_H
 #define LIGHTBAKEFINDINGS_H
 
-// The one source of baked lighting's findings (docs/specs/S104-baked-dynamic-lighting.md R50-R52): the
+// The one source of baked lighting's findings (docs/specs/S105-baked-dynamic-lighting.md R50-R52): the
 // Lighting window, the Inspector's help boxes, get_lighting_info, the bake report and the screenshot
 // finding all read computeLightBakeFindings. Computed when asked (a window is open, a tool is
 // called), never per frame, and only in the editor: a player has no findings. Each finding's fix

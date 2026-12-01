@@ -4,7 +4,7 @@
 #pragma once
 
 // The rules every editor writer of a Light's baked lighting fields follows
-// (docs/specs/S104-baked-dynamic-lighting.md R2, R10, R42, R44): which types take Mixed and which
+// (docs/specs/S105-baked-dynamic-lighting.md R2, R10, R42, R44): which types take Mixed and which
 // patterns, what a type change resets in the same undo step, the rows each effect and pattern reads
 // (the reflection table's visibility and the Inspector's), and the errors a refused write gives.
 // MCP's set_properties (McpValues) and the Inspector's Type, Mode and Pattern rows apply them; a

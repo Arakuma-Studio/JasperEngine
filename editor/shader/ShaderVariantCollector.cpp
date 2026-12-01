@@ -110,13 +110,13 @@ namespace {
         // S99: an Area Light, a spot or point light with an IES Profile (RenderSystem::checkLightsAndShadow)
         FACT_AREA_LIGHTS     = 1u << 18,
         FACT_IES_PROFILES    = 1u << 19,
-        // S104: a point or spot Light with a pattern ('Lpt'), the scene's bake holding depth tiles
+        // S105: a point or spot Light with a pattern ('Lpt'), the scene's bake holding depth tiles
         // (MESH field 1 on the lit meshes that are not baked receivers, the fog's baked variants)
         FACT_LIGHT_PATTERNS  = 1u << 20,
         FACT_BAKED_DEPTH_TILES = 1u << 21,
     };
 
-    // S104 R87: the scene's bake, as the editor holds it or from its file (a scene the editor has
+    // S105 R87: the scene's bake, as the editor holds it or from its file (a scene the editor has
     // not drawn), so a build lists the variants of its receivers and depth tiles
     std::shared_ptr<const BakedLightingData> sceneBakeData(Scene* scene){
         if (const BakedLightingRuntime* runtime = scene->findBakedLightingRuntime()){
@@ -689,7 +689,7 @@ namespace {
                   const fs::path& projectRoot, std::shared_ptr<const BakedLightingData> bake = nullptr):
             scene(scene), environments(environments), postColor(postColor), keys(keys), projectRoot(projectRoot), bake(std::move(bake)) {}
 
-        // S104: the variant field a submesh of the scene asks for as a baked receiver
+        // S105: the variant field a submesh of the scene asks for as a baked receiver
         // (RenderSystem::bakedLightingInput: 2 masks, 3 with bounce light)
         uint8_t receiverField(EntityRegistry* registry, Entity entity, unsigned int submesh) const{
             if (!bake || registry != scene || bake->maskLayersPerPage <= 0)
@@ -879,7 +879,7 @@ namespace {
         std::set<ShaderKey>& keys;
         // where a Title Art Renderer's document is read (its animations' variants)
         const fs::path& projectRoot;
-        // S104: the scene's bake, and the receiver field of the submesh being collected (receiverField)
+        // S105: the scene's bake, and the receiver field of the submesh being collected (receiverField)
         std::shared_ptr<const BakedLightingData> bake;
         uint8_t bakedInput = 0;
 
@@ -1705,7 +1705,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                                                            bool scriptsSetLight2D, bool scriptsAddOutlines){
     const std::vector<bool> postColor = postColorStates(scene, scriptsSetPostProcessing);
 
-    // S104: the scene's bake (its receivers and depth tiles decide variants of their own)
+    // S105: the scene's bake (its receivers and depth tiles decide variants of their own)
     const std::shared_ptr<const BakedLightingData> bake = sceneBakeData(scene);
     const bool bakedDepthTiles = bake && bake->depthAtlasSize > 0 && bake->depthTileSize > 0 && !bake->depth.empty();
     const uint32_t sceneFacts = collectFacts(sceneContent, scene) | (bakedDepthTiles ? (uint32_t)FACT_BAKED_DEPTH_TILES : 0u);
@@ -1895,7 +1895,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     if ((allFacts & FACT_VOLUMETRIC_FOG) && (allFacts & FACT_SHADOW_LIGHTS)){
         keys.insert(ShaderPool::getShaderKey(ShaderType::VOLUMETRIC_FOG, 1));
     }
-    // S104 R40: a BAKED fog light with a depth tile scatters through the fog's 'Btl' variants (with
+    // S105 R40: a BAKED fog light with a depth tile scatters through the fog's 'Btl' variants (with
     // 'Pnt' too while a point light's shadow map is also selected)
     if ((allFacts & FACT_VOLUMETRIC_FOG) && (allFacts & FACT_BAKED_DEPTH_TILES)){
         keys.insert(ShaderPool::getShaderKey(ShaderType::VOLUMETRIC_FOG, 2));

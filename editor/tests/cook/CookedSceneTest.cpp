@@ -766,7 +766,7 @@ namespace {
         return tail.data().size();
     }
 
-    // the bytes format 1.14 appends after them (S104: the scene's .lightbake and bake settings)
+    // the bytes format 1.14 appends after them (S105: the scene's .lightbake and bake settings)
     size_t bakedLightingTailBytes(const Scene& scene) {
         jasperengine::cook::StringTable none;
         jasperengine::cook::Writer tail(none, [](Entity e) { return static_cast<uint32_t>(e); });
@@ -1021,7 +1021,7 @@ TEST(CookedScene, SceneSettingsKeepWaterWakes) {
     EXPECT_FLOAT_EQ(old.getWaterWakeFade(), defaults.waterWakeFade);
 }
 
-// S104 R83, R86: the scene's .lightbake reference and its bake settings survive a cook (format
+// S105 R83, R86: the scene's .lightbake reference and its bake settings survive a cook (format
 // 1.14, after the Fixed Timestep), so a player finds the bake; a 1.13 record has none
 TEST(CookedScene, SceneSettingsKeepBakedLighting) {
     DecodedScene source = emptyScene();

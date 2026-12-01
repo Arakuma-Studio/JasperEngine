@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The .lightbake file (docs/specs/S104-baked-dynamic-lighting.md §6.3, R24, R83-R86): explicit
+// The .lightbake file (docs/specs/S105-baked-dynamic-lighting.md §6.3, R24, R83-R86): explicit
 // little-endian bytes, never a struct dump, so every target reads the same file. A reader trusts
 // nothing: every count is bounded by the bytes left, every index by what it indexes, and the
 // payload's size by the atlas the header describes, before anything is allocated or decoded.

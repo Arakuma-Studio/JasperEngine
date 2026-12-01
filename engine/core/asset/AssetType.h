@@ -58,7 +58,7 @@ namespace jasperengine {
         DataAsset = 39,             // a .dataasset Data Asset (S95 REQ-21; its GUID in its .meta)
         VertexColors = 40,          // a .vcolors file of one object's vertex colors (V1 R1; its GUID in its .meta)
         FogProfile = 41,            // a .fogprofile Fog Profile (docs/specs/S101-vapor.md R1; its GUID in its .meta)
-        LightBake = 42              // a scene's baked .lightbake (docs/specs/S104-baked-dynamic-lighting.md R84; its GUID in its .meta)
+        LightBake = 42              // a scene's baked .lightbake (docs/specs/S105-baked-dynamic-lighting.md R84; its GUID in its .meta)
     };
     // the highest value present (a sibling's reserved value below it may still be missing)
     inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::LightBake);

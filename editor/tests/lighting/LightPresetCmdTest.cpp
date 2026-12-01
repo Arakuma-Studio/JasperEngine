@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Light presets as editor edits (docs/specs/S104-baked-dynamic-lighting.md R9, R71, R75, AC3) on a
+// Light presets as editor edits (docs/specs/S105-baked-dynamic-lighting.md R9, R71, R75, AC3) on a
 // headless Project copied from tools/fixtures/prefab-runtime: applied to a light or creating one,
 // a preset is one undo step (LightPresetCmd, the command GameObject > Light > Presets and MCP
 // apply_light_preset run); the presets whose milestone has landed are offered; and an

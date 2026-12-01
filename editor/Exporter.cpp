@@ -2775,7 +2775,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
 
-            // S104 R86: the .lightbake each shipped scene still references, and its lights that ship
+            // S105 R86: the .lightbake each shipped scene still references, and its lights that ship
             // with their data
             lightBakePlan.clear();
             {
@@ -4403,7 +4403,7 @@ bool editor::Exporter::copyAssets() {
         std::error_code typeError;
         if (!entry.is_regular_file(typeError) || isCppSourceFile(entry.path())) return TreeStep::Skip;
 
-        // S104 R86: a .lightbake ships while a shipped scene references it, in the player form and
+        // S105 R86: a .lightbake ships while a shipped scene references it, in the player form and
         // without the data of the lights that are not BAKED now
         if (cook::isLightBakeFile(entry.path())) {
             const auto shipment = lightBakePlan.find(relPath.generic_string());
@@ -8084,7 +8084,7 @@ bool editor::Exporter::writeEffectLicense() {
         return false;
     }
     // every game links the light effects and presets (core/lighting), adapted from Dynamic
-    // Lighting (NOTICE.md, S104 R88)
+    // Lighting (NOTICE.md, S105 R88)
     if (!writeNotice(true, config.targetDir, dynamicLightingLicensePath(), engineSourceDir() / "core" / "lighting" / "LICENSE.dynamiclighting.txt", error)) {
         setError("The Dynamic Lighting notice: " + error);
         return false;

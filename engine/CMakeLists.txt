@@ -1640,7 +1640,7 @@ set(JASPERENGINE_SRCS
     core/pixelart/BitmapTextRaster.cpp
     core/pixelart/BuiltinPixelFont.cpp
     core/pixelart/FontPixelReport.cpp
-    # baked dynamic lighting (S104): light effects and light presets, the bake at run time
+    # baked dynamic lighting (S105): light effects and light presets, the bake at run time
     core/lighting/BakedLightingRuntime.cpp
     core/lighting/LightEffects.cpp
     core/lighting/LightPatterns.cpp
@@ -2691,7 +2691,7 @@ jasperengine_skip_unity_build(
 jasperengine_skip_unity_build(
     REASON "the noise kernels build with their own floating-point flags"
     SOURCES ${JASPERENGINE_NOISE_SRCS} ${JASPERENGINE_NOISE_COMPAT_SRCS})
-# the light effects (S104 R3) give the same value on every CPU only without floating-point
+# the light effects (S105 R3) give the same value on every CPU only without floating-point
 # contraction: a fused multiply-add could tip a step or a threshold
 if(MSVC)
     set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")

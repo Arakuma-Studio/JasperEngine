@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The logic behind the human UI of baked lighting (docs/specs/S104-baked-dynamic-lighting.md AC26, R65-R67),
+// The logic behind the human UI of baked lighting (docs/specs/S105-baked-dynamic-lighting.md AC26, R65-R67),
 // run without a window on a copy of a fixture project: the Lighting window's Fix and Settings are one
 // undo step each, the Mesh Inspector's Fix turns on Generate Lightmap UVs of the model as one step of
 // the project's history, and the Light Inspector's status line says each state in words.

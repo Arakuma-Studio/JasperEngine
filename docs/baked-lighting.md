@@ -7,7 +7,7 @@ geometry, and the game multiplies that stored answer into the light it still sha
 baked light can change colour, dim, flicker, strobe or sweep a patterned beam every frame, with correct
 shadows and no rebake, and the one bounce of light it stores follows it.
 
-The design and acceptance record is `docs/specs/S104-baked-dynamic-lighting.md`; the agent reference
+The design and acceptance record is `docs/specs/S105-baked-dynamic-lighting.md`; the agent reference
 is the Baked lighting section of `docs/mcp/guide/lighting.md` (`jasper://docs/lighting`). The idea,
 the effect set, the pattern shapes and the presets come from Dynamic Lighting by Henry de Jongh (MIT,
 credited in `NOTICE.md`).

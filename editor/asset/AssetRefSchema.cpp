@@ -319,7 +319,7 @@ namespace {
         row(Scope::SceneSettings, "postProcessing.lutTexture", Shape::Asset, AssetType::Texture, Base::Assets, Kind::SceneSettings);
         // Palette Quantize's palette (S43)
         row(Scope::SceneSettings, "postProcessing.palette", Shape::Asset, AssetType::Palette, Base::Assets, Kind::SceneSettings);
-        // the scene's baked lighting (S104 R83)
+        // the scene's baked lighting (S105 R83)
         row(Scope::SceneSettings, "bakedLighting", Shape::Asset, AssetType::LightBake, Base::Assets, Kind::SceneSettings);
 
         row(Scope::SceneFile, "prefabs[]", Shape::PrefabRef, AssetType::Prefab, Base::Project, Kind::ScenePrefabList);

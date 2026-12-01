@@ -188,7 +188,7 @@ void writeSceneSettings(Writer& w, const Scene& scene) {
     write(w, scene.getAmbientGroundColor());
     // format 1.13 (S95): the Fixed Timestep override
     w.f32(scene.getFixedTimestep());
-    // format 1.14 (S104 R83, R86): the scene's .lightbake and the settings it was asked to bake with
+    // format 1.14 (S105 R83, R86): the scene's .lightbake and the settings it was asked to bake with
     write(w, scene.getBakedLighting());
     w.f32(scene.getBakeTexelsPerMeter());
     w.svarint(scene.getBakeMaxAtlasSize());

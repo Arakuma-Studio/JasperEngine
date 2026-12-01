@@ -5,7 +5,7 @@ undo step and a cook job (wait false returns a job id); bad settings name the va
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
 with the offenders when a budget is exceeded, passes within it, and refuses without a budget; a
 model that requires an extension the engine cannot read reports the loader's error (S53 R5);
-generate_lightmap_uvs (docs/specs/S104-baked-dynamic-lighting.md R77) is one value for every platform, and the
+generate_lightmap_uvs (docs/specs/S105-baked-dynamic-lighting.md R77) is one value for every platform, and the
 fix get_lighting_info gives a model without lightmap UVs runs verbatim (MCP and the CLI) and gives it a second set.
 
 The project is a copy of tools/fixtures/textures with a generated grid model added (a pure
@@ -156,7 +156,7 @@ async def test_job_and_refused_while_playing(ed: Editor):
 
 
 async def test_generate_lightmap_uvs(ed: Editor):
-    """S104 R68, R77: generate_lightmap_uvs is a settings key of every platform at once, and cooks."""
+    """S105 R68, R77: generate_lightmap_uvs is a settings key of every platform at once, and cooks."""
     ed.require_tools(*TOOLS)
     await add_grid(ed)
     message = await ed.call("set_model_import_settings", paths=[GRID], platform="mobile",
@@ -184,7 +184,7 @@ def cooked_attributes(ed: Editor, model: dict) -> list:
 
 
 async def test_lightmap_uv_finding_fix_works_verbatim(ed: Editor):
-    """S104 R67, R77: the fix get_lighting_info gives a model receiver without lightmap UVs runs as it is, from
+    """S105 R67, R77: the fix get_lighting_info gives a model receiver without lightmap UVs runs as it is, from
     MCP and through the CLI's schema check, and the recooked model has a second UV set"""
     ed.require_tools(*TOOLS)
     model = "assets/models/panel.gltf"

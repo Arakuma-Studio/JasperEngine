@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// docs/specs/S104-baked-dynamic-lighting.md §6.3, R24, R83, R85, R86 (AC24): the .lightbake file,
+// docs/specs/S105-baked-dynamic-lighting.md §6.3, R24, R83, R85, R86 (AC24): the .lightbake file,
 // the cook's player form, entity remapping and the settings' allowed values
 
 #include "TempDir.h"

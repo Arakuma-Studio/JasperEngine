@@ -4,7 +4,7 @@
 #ifndef LIGHTINGTYPES_H
 #define LIGHTINGTYPES_H
 
-// The enums of baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md): what a Light,
+// The enums of baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md): what a Light,
 // the baker, the runtime, the reflection tables and the Lua bindings share. The effect names and
 // the pattern names follow Dynamic Lighting by Henry de Jongh (MIT; see NOTICE.md).
 
@@ -12,13 +12,13 @@
 
 namespace jasperengine {
 
-    // Light > Mode (S104 R10). Stored as ints: append only.
+    // Light > Mode (S105 R10). Stored as ints: append only.
     enum class LightBakeMode : int {
-        REALTIME,  // lit and shadowed at run time, as every light was before S104
+        REALTIME,  // lit and shadowed at run time, as every light was before S105
         MIXED      // lit at run time; its shadows from static geometry come from the scene's bake
     };
 
-    // Where a light stands against the scene's bake (S104 R12). Runtime only, never saved in a
+    // Where a light stands against the scene's bake (S105 R12). Runtime only, never saved in a
     // scene; a .lightbake keeps BAKED or OVERFLOWED per light. Stored as ints there: append only.
     // (The spec's OVERFLOW is OVERFLOWED here: OVERFLOW is a macro of MSVC's <math.h>.)
     enum class LightBakeState : int {
@@ -29,7 +29,7 @@ namespace jasperengine {
         OVERFLOWED  // Mixed, and the bake found no free shadow mask channel for it
     };
 
-    // Light > Effect (S104 R2): an animated multiplier on the light's intensity. Stored as ints:
+    // Light > Effect (S105 R2): an animated multiplier on the light's intensity. Stored as ints:
     // append only.
     enum class LightEffect : int {
         NONE,
@@ -50,7 +50,7 @@ namespace jasperengine {
     };
     inline constexpr int LIGHT_EFFECT_COUNT = static_cast<int>(LightEffect::OVERCAST) + 1;
 
-    // Light > Pattern (S104 R42): a per-pixel animated shape on a point or spot light's radiance.
+    // Light > Pattern (S105 R42): a per-pixel animated shape on a point or spot light's radiance.
     // Stored as ints: append only.
     enum class LightPattern : int {
         NONE,
@@ -65,13 +65,13 @@ namespace jasperengine {
     };
     inline constexpr int LIGHT_PATTERN_COUNT = static_cast<int>(LightPattern::FIRE_SHIMMER) + 1;
 
-    // The quality of a bake (S104 R26)
+    // The quality of a bake (S105 R26)
     enum class LightBakeQuality : uint8_t {
         PREVIEW,  // 1 sample a texel, no bounce light
         FINAL     // 16 samples a texel, bounce light
     };
 
-    // The limits of the scene's bake settings (S104 R83; SceneSettings holds the values)
+    // The limits of the scene's bake settings (S105 R83; SceneSettings holds the values)
     namespace bakedlighting {
         inline constexpr float MIN_TEXELS_PER_METER = 1.0f;
         inline constexpr float MAX_TEXELS_PER_METER = 256.0f;

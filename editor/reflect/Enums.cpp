@@ -556,7 +556,7 @@ namespace {
         {v(AreaLightShape::DISC), "disc", "Disc", "AreaLightShape::DISC"},
     };
 
-    // S104 (docs/specs/S104-baked-dynamic-lighting.md R10, R2, R42): stored as ints, append only
+    // S105 (docs/specs/S105-baked-dynamic-lighting.md R10, R2, R42): stored as ints, append only
     constexpr EnumItem kLightBakeModeItems[] = {
         {v(LightBakeMode::REALTIME), "realtime", "Realtime", "LightBakeMode::REALTIME"},
         {v(LightBakeMode::MIXED), "mixed", "Mixed", "LightBakeMode::MIXED"},

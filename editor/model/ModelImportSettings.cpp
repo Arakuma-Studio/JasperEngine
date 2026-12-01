@@ -64,7 +64,7 @@ namespace {
         {MaterialCreationMode::Import, "import", "Import"}, {MaterialCreationMode::None, "none", "None"}};
     // a model-level key, outside R8's per-platform settings
     const char* const materialModeKey = "materialCreationMode";
-    // S104 R15: one value for every platform, as the bake reads one lightmap UV set
+    // S105 R15: one value for every platform, as the bake reads one lightmap UV set
     const char* const lightmapUvsKey = "generateLightmapUvs";
 
     template<class E, size_t N>

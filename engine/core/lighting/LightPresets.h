@@ -9,7 +9,7 @@
 #ifndef LIGHTPRESETS_H
 #define LIGHTPRESETS_H
 
-// Light presets (docs/specs/S104-baked-dynamic-lighting.md R7-R9): built-in looks that set a few
+// Light presets (docs/specs/S105-baked-dynamic-lighting.md R7-R9): built-in looks that set a few
 // Light fields in one step. Applied to a light, a preset sets only the fields it lists; a light a
 // preset creates also gets its type, name, range and intensity (and, for two, its rotation and
 // cone). The editor wraps both in one undo step (its command, menu and MCP tool).

@@ -580,7 +580,7 @@ bool editor::HierarchyWindow::isOpen() const{
     return windowOpen;
 }
 
-// GameObject > Light > Presets (docs/specs/S104-baked-dynamic-lighting.md R71): one row per light
+// GameObject > Light > Presets (docs/specs/S105-baked-dynamic-lighting.md R71): one row per light
 // preset LightPresetCmd lists, after the Light rows, labelled and named as the light it creates
 static std::vector<editor::CreateMenuEntry> withLightPresetEntries(std::vector<editor::CreateMenuEntry> entries){
     auto after = std::find_if(entries.begin(), entries.end(),
@@ -887,7 +887,7 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
     }
 }
 
-// GameObject > Light > Presets > <preset> (S104 R71): the preset's light, placed on the surface under
+// GameObject > Light > Presets > <preset> (S105 R71): the preset's light, placed on the surface under
 // the Scene view's centre (else 10 m ahead), as one Create step: the command MCP apply_light_preset runs
 void editor::HierarchyWindow::createLightPreset(const CreateMenuEntry& entry, Entity parent, bool addToPrefab){
     SceneProject* sceneProject = project->getSelectedScene();
@@ -2117,7 +2117,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (!renamingNode) {
         drawPrefabRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-        // S104 R70: a Mixed light's bake state on its icon
+        // S105 R70: a Mixed light's bake state on its icon
         if (nodeSceneProject && !node.isScene && !node.isChildScene)
             LightingWindow::drawHierarchyBadge(project, *nodeSceneProject, node.id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                                ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing(), node.icon);

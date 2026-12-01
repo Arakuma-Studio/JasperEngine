@@ -194,7 +194,7 @@ namespace jasperengine{
         // and their mask
         static uint64_t getVertexColorViewProperties(int channel);
         static uint64_t getVertexColorViewMask();
-        // MESH's baked lighting bits (S104 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
+        // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
         // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
         // light) and bit 62 ('Lpt') for light patterns; their mask. Bit 63 stays free.
         enum class BakedLighting { NONE, DEPTH_TILES, MASKS, MASKS_AND_BOUNCE };

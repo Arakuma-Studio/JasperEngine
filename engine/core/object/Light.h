@@ -166,7 +166,7 @@ namespace jasperengine{
         void setContactShadowSampleCount(int samples);
         int getContactShadowSampleCount() const;
 
-        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md). Values out of their
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md). Values out of their
         // range are clamped.
         // Mode (R10): MIXED only on a point or spot light (an error otherwise, the mode kept)
         void setBakeMode(LightBakeMode mode);

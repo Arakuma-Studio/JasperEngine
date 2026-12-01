@@ -60,7 +60,7 @@ namespace jasperengine::editor::reflect {
         Dialogue,       // a .dialogue (dialogue-graphs.md R13)
         VertexColors,   // a .vcolors (V1's Vertex Colors)
         FogProfile,     // a .fogprofile (docs/specs/S101-vapor.md R1)
-        LightBake       // a .lightbake (docs/specs/S104-baked-dynamic-lighting.md R84)
+        LightBake       // a .lightbake (docs/specs/S105-baked-dynamic-lighting.md R84)
     };
 
     // How a field holds an asset reference (editor/asset/AssetRefSchema generates its table from the

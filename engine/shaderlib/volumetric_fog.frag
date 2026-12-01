@@ -51,7 +51,7 @@ uniform u_fs_volumetricFog {
     vec4 volumeScroll[MAX_FOG_VOLUMES];    // xyz noise offset (m)
     vec4 lightPosition[MAX_FOG_LIGHTS];    // xyz world position, w 1 point / 2 spot
     vec4 lightColor[MAX_FOG_LIGHTS];       // rgb colour * intensity * volumetric intensity (linear), w range (0 unlimited)
-    vec4 lightSpot[MAX_FOG_LIGHTS];        // xyz spot direction, w a BAKED light's depth tile + 1 + 2048 * the tile's side (0: none; S104 R40)
+    vec4 lightSpot[MAX_FOG_LIGHTS];        // xyz spot direction, w a BAKED light's depth tile + 1 + 2048 * the tile's side (0: none; S105 R40)
     vec4 lightCone[MAX_FOG_LIGHTS];        // x inner cone cos, y outer cone cos, z shadow slot (spot: projective, point: first face; -1 none), w the tile's baked range
 } volFog;
 
@@ -64,7 +64,7 @@ uniform u_fs_volumetricFog {
 #include "includes/shadow_sampling.glsl"
 
 #ifdef FOG_BAKED_DEPTH
-// S104 R40 ('Btl'): the BAKED lights' depth tiles (BakedLightingData.h), one compare a step at the
+// S105 R40 ('Btl'): the BAKED lights' depth tiles (BakedLightingData.h), one compare a step at the
 // nearest texel; bound only while such a light is selected
 // @image_sample_type u_bakedDepth unfilterable_float
 uniform texture2D u_bakedDepth;

@@ -70,7 +70,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             if (LightComponent* other = scene->findComponent<LightComponent>(entity))
                 mixed = mixed || other->getShadowType() != current;
         }
-        // S104 R65: a Mixed light's static shadows come from the bake, these are its moving objects'
+        // S105 R65: a Mixed light's static shadows come from the bake, these are its moving objects'
         const bool baked = lightmode::isMixed(light);
         propertyHeader(baked ? "Dynamic Shadows" : "Shadow Type");
         ImGui::SetNextItemWidth(baked ? -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
@@ -96,7 +96,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
     }
 
     if (!light.shadows){
-        // S104 R65: the bake reads a Mixed light's Soft Shadows and Source Radius with Dynamic Shadows off too
+        // S105 R65: the bake reads a Mixed light's Soft Shadows and Source Radius with Dynamic Shadows off too
         if (lightmode::isMixed(light)){
             RowSettings settingsSoft;
             settingsSoft.help = "Soft or hard baked shadows from static geometry. A bake input of this Mixed light (needs a bake).";

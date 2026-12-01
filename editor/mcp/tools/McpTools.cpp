@@ -71,7 +71,7 @@ const ToolModule TOOL_MODULES[] = {
     {registerEcsTools, "ECS: statistics, system schedule and queries", "diagnostics"},   // S07
     {registerDiagnosticsTools, "Crash and hang diagnostics", "diagnostics"},   // S28
     {registerAtmosphereTools, "Atmosphere: fog and clouds", "rendering_fx"},   // S12
-    {registerLightingTools, "Lighting: light presets, effects and baked lighting", "lighting"},   // S104
+    {registerLightingTools, "Lighting: light presets, effects and baked lighting", "lighting"},   // S105
     {registerProfilerTools, "Profiling and render diagnostics", "profiling"},   // S15
     {registerMeshLodTools, "Meshes: import, cook and detail levels", "meshes"},   // S53, S54
     {registerMeshColorTools, "Meshes: vertex colors", "meshes"},   // V1

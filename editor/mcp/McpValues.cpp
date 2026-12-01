@@ -4287,7 +4287,7 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
     return true;
 }
 
-// A Light's Mode and Pattern follow its type (docs/specs/S104-baked-dynamic-lighting.md R10, R44): a
+// A Light's Mode and Pattern follow its type (docs/specs/S105-baked-dynamic-lighting.md R10, R44): a
 // write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
 // change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
 // A call that writes none of the three leaves an odd value a file holds as it is.

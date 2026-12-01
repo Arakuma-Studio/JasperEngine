@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # (c) Eduardo Doria and contributors
 # SPDX-License-Identifier: MIT
-"""Writes the baked lighting fixtures of docs/specs/S104-baked-dynamic-lighting.md, each an editor-made
+"""Writes the baked lighting fixtures of docs/specs/S105-baked-dynamic-lighting.md, each an editor-made
 project built only through the feature's own MCP tools (create_entity, set_properties,
 apply_light_preset, bake_lighting, save_scene; tools/mcp/harness.py), so making them is an end-to-end
 run of the feature too:
@@ -241,7 +241,7 @@ async def make_room() -> None:
         {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.002,
          "about": "the editor's frame of the start scene (record_game) at Device Tier Low, the tier the software-rendered game "
                   "detects; the game's own frame (SMOKE_PLAY=1) must match it: the game loads the cooked bake and its two Mixed "
-                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance, and the ball behind the pillar, lit, would be more than 0.2 %)"},
+                  "lights shade as in the editor (S105 AC27; measured 0.00 % over the tolerance, and the ball behind the pillar, lit, would be more than 0.2 %)"},
         indent=1) + "\n")
     print(f"[fixture] wrote {target}: {sorted(str(p.relative_to(target)) for p in target.rglob('*') if p.is_file())}")
 

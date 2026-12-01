@@ -18,7 +18,7 @@ namespace jasperengine::editor {
     class CreateEntityCmd;
     struct SceneProject;
 
-    // Where a light a preset creates goes (docs/specs/S104-baked-dynamic-lighting.md R71), in world space
+    // Where a light a preset creates goes (docs/specs/S105-baked-dynamic-lighting.md R71), in world space
     struct LightPresetPlacement {
         Vector3 position = Vector3::ZERO;
         // the normal of the surface it stands off (facing the view), else the world's up
@@ -26,7 +26,7 @@ namespace jasperengine::editor {
         bool onSurface = false;
     };
 
-    // Light presets as undoable edits (S104 R9, R71, R76): applied to a light, one step of property
+    // Light presets as undoable edits (S105 R9, R71, R76): applied to a light, one step of property
     // edits of the fields the preset lists; creating, one Create step whose redo brings the light
     // back with them. GameObject > Light > Presets and MCP apply_light_preset use it.
     class LightPresetCmd {

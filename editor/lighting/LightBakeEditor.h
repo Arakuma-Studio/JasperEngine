@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKEEDITOR_H
 #define LIGHTBAKEEDITOR_H
 
-// The editor's side of a scene's bake (docs/specs/S104-baked-dynamic-lighting.md R18, R25-R30, R72,
+// The editor's side of a scene's bake (docs/specs/S105-baked-dynamic-lighting.md R18, R25-R30, R72,
 // R86), modelled on the NavMesh bake (NavigationEditor):
 // - start() refuses up front what cannot bake (Play, no contributor, a light without a range, a full
 //   atlas), snapshots the scene on the main thread (LightBakeCollector) and bakes on the Background

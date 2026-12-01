@@ -1,4 +1,4 @@
-# Editor only: the model cook's Generate Lightmap UVs (docs/specs/S104-baked-dynamic-lighting.md
+# Editor only: the model cook's Generate Lightmap UVs (docs/specs/S105-baked-dynamic-lighting.md
 # R15). Exported games load the UV set it wrote, never xatlas.
 add_library(xatlas STATIC xatlas.cpp)
 

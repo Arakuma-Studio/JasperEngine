@@ -86,7 +86,7 @@ namespace {
             {{AssetType::VertexColors, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".vcolors"}},
             // Fog Profiles (docs/specs/S101-vapor.md R1): the file holds no GUID, its .meta does
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
-            // a scene's baked lighting (S104 R84): a binary file, its GUID in its .meta
+            // a scene's baked lighting (S105 R84): a binary file, its GUID in its .meta
             {{AssetType::LightBake, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".lightbake"}},
         };
         return table;

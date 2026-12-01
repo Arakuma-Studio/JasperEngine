@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The baked dynamic lighting fields of the Light and the Mesh in scene files
-// (docs/specs/S104-baked-dynamic-lighting.md R82, AC24): each is written only away from its default,
+// (docs/specs/S105-baked-dynamic-lighting.md R82, AC24): each is written only away from its default,
 // so a scene without them writes the keys it always wrote, an older scene's Light and Mesh read the
 // defaults and write back unchanged, and every field round-trips.
 
@@ -112,7 +112,7 @@ TEST(StreamLightingTest, NewFieldsOmitIfDefault) {
 }
 
 TEST(StreamLightingTest, OldLightAndMeshReadTheDefaultsAndWriteBackUnchanged) {
-    // a Light and a Mesh as an editor before S104 wrote them, decoded over a Mixed, patterned one: the
+    // a Light and a Mesh as an editor before S105 wrote them, decoded over a Mixed, patterned one: the
     // absent keys are the defaults, not the values decoded over
     LightComponent old;
     old.type = LightType::SPOT;

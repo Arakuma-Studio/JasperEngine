@@ -1,4 +1,4 @@
-"""S104 baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md), AC21's M1 part: the lighting
+"""S105 baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md), AC21's M1 part: the lighting
 group is hidden until tool_groups enables it; apply_light_preset lists the presets (the effects' only
 until the patterns land), creates a preset's light on the surface under the Scene view's centre (R71)
 and applies one to a light, each one undo step, and an unknown id lists the ids; get_lighting_info's

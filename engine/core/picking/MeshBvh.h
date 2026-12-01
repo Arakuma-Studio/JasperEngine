@@ -57,7 +57,7 @@ namespace jasperengine {
     };
 
     // A candidate hit of MeshBvh::raycastAny: true keeps it and the ray stops, false lets the ray
-    // pass on (S104 R19: an alpha-tested material where the base colour is clear). u and v are
+    // pass on (S105 R19: an alpha-tested material where the base colour is clear). u and v are
     // the barycentrics of corners 1 and 2.
     struct MeshBvhAnyHitFilter {
         bool (*accept)(const void* context, uint32_t triangle, float u, float v) = nullptr;

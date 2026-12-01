@@ -1062,7 +1062,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     // the Draw Mode the same way (spec S54 R11)
     scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : displaySettings.drawMode, displaySettings.vertexColorChannel);
     // the Baked Shadow Mask mode shows the selected light's coverage alone when the selection is one
-    // BAKED light, else every light's (S104 R69)
+    // BAKED light, else every light's (S105 R69)
     Entity bakedViewLight = NULL_ENTITY;
     if (selEntities.size() == 1 && scene->findComponent<LightComponent>(selEntities[0])){
         const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();

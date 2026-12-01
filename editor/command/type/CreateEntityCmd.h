@@ -149,7 +149,7 @@ namespace jasperengine::editor{
         // (1 x 1, upright, facing +Z)
         CONE,
         QUAD,
-        // GameObject > Light > Presets > <preset> (docs/specs/S104-baked-dynamic-lighting.md R71): the
+        // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
         // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
         LIGHT_PRESET
     };

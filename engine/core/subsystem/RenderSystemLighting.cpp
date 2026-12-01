@@ -385,7 +385,7 @@ void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shader
     // the lights' records form (includes/lights.glsl): a float texture until the frame's is bound
     submesh.slotLightRecords = shaderData.getTextureIndexByName("u_lightRecords");
     submesh.lightDataTail = resolveLightDataTail(shaderData);
-    // S104: a baked receiver's array texture (none in a variant built without it: getBakedLightingFallbacks)
+    // S105: a baked receiver's array texture (none in a variant built without it: getBakedLightingFallbacks)
     submesh.slotBakedLighting = shaderData.getTextureIndexByName("u_bakedLighting");
     submesh.slotBakedDepth = shaderData.getTextureIndexByName("u_bakedDepth");
     // what its build left out to stay within the bind limits, said once a variant (in players too);
@@ -407,7 +407,7 @@ std::string RenderSystem::describeLeftOutLighting(uint64_t properties, ShaderDat
     if ((properties & shaderPropertyBit(23)) && shaderData.getTextureIndexByName("u_shadow2DAtlas").first == -1 &&
             shaderData.getTextureIndexByName("u_lightRecords").first != -1)
         return "no 2D light shadows: its lights' records leave no texture unit for them, so 2D lights light it unshadowed";
-    // (a baked receiver variant without its array texture: ShaderVariantCompiler's last fallback, S104 R55)
+    // (a baked receiver variant without its array texture: ShaderVariantCompiler's last fallback, S105 R55)
     const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(properties);
     if (((baked >= ShaderPool::BakedLighting::MASKS && shaderData.getTextureIndexByName("u_bakedLighting").first == -1) ||
          (baked == ShaderPool::BakedLighting::DEPTH_TILES && shaderData.getTextureIndexByName("u_bakedDepth").first == -1)) &&
@@ -524,7 +524,7 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
     }
     render.applyUniformBlock(slotVS, sizeVS, &objectLightsBlock);
     if (tail.baked >= 0){
-        // a baked receiver (S104): whichever form, its block with the receiver's members after it
+        // a baked receiver (S105): whichever form, its block with the receiver's members after it
         // (and the frame's capsules and 2D lights with the records form)
         unsigned char* block = reinterpret_cast<unsigned char*>(lightBlockScratch);
         const size_t size = std::min((size_t)tail.size, sizeof(lightBlockScratch));
@@ -554,7 +554,7 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
 
 void RenderSystem::applyLightingFeatures(Submesh& submesh, ObjectRender& render, const MeshComponent& mesh){
     const uint64_t properties = submesh.shaderProperties;
-    // S104: a baked receiver's array texture
+    // S105: a baked receiver's array texture
     applyBakedLighting(submesh, render);
 
     if ((properties & lightingBit(ShaderPool::LightingFeature::TILED_LIGHTS)) && submesh.slotTiledLights.first != -1){
@@ -666,7 +666,7 @@ void RenderSystem::beginTiledLights(CameraShadows& target, const CameraComponent
         entry.range = light.direction_range.w;
         entry.global = light.position_type.w == 0.0f || light.direction_range.w <= 0.0f;
         entry.sceneIndex = i;
-        // S104 R56: its baked vectors, in rows after the tiles while some light samples the bake or
+        // S105 R56: its baked vectors, in rows after the tiles while some light samples the bake or
         // has a pattern
         entry.baked[0] = light.baked;
         entry.baked[1] = light.baked2;

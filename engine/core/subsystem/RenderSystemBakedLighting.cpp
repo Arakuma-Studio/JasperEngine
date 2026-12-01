@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's baked lighting in the renderer (docs/specs/S104-baked-dynamic-lighting.md R31-R36, R49,
+// S105's baked lighting in the renderer (docs/specs/S105-baked-dynamic-lighting.md R31-R36, R49,
 // R53-R58, R69): the scene's array texture, each light's per-light vector, a baked receiver's
 // members of its lights' block, and the Scene view's baked Draw Modes. Hooked from RenderSystem.cpp
 // and RenderSystemLighting.cpp; a scene that never had baked data (Scene::findBakedLightingRuntime null)

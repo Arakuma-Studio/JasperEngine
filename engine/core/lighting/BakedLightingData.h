@@ -4,7 +4,7 @@
 #ifndef BAKEDLIGHTINGDATA_H
 #define BAKEDLIGHTINGDATA_H
 
-// What a scene's bake holds (docs/specs/S104-baked-dynamic-lighting.md §6.3): the plain data the
+// What a scene's bake holds (docs/specs/S105-baked-dynamic-lighting.md §6.3): the plain data the
 // editor's baker writes, a .lightbake file stores, and the runtime and the renderer read. This
 // header also fixes the conventions the baker (CPU) and the shaders (GLSL) must agree on: where
 // a receiver's texels are, which layer and component a channel is, how a bounce factor is
@@ -50,7 +50,7 @@
 
 namespace jasperengine {
 
-    // The settings a bake ran with (SceneSettings keeps the scene's; S104 R83)
+    // The settings a bake ran with (SceneSettings keeps the scene's; S105 R83)
     struct BakedLightingSettings {
         float texelsPerMeter = 32.0f;   // 1..256
         int maxAtlasSize = 2048;        // 512, 1024, 2048 or 4096

@@ -37,7 +37,7 @@ uniform u_fs_objectLights {
     #ifdef LIGHT_DATA_TAIL
         LIGHT_DATA_TAIL
     #endif
-    // (S104's: includes/lights.glsl, LIGHTS_BAKED_DATA)
+    // (S105's: includes/lights.glsl, LIGHTS_BAKED_DATA)
     LIGHT_DATA_BAKED
 } objectLights;
 

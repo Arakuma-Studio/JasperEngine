@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's baked lighting at run time without a device (docs/specs/S104-baked-dynamic-lighting.md
+// S105's baked lighting at run time without a device (docs/specs/S105-baked-dynamic-lighting.md
 // AC4, AC12, AC13): the runtime's entity resolution (R85), its states (R12, R13), R35's guards run
 // on change only, the receivers' light lists the selection reads (R23, R32), what the renderer
 // packs for each light (R56), the batching rule (R34) and the lightmap coordinate (R34). The bake

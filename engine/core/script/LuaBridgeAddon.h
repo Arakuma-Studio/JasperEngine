@@ -285,7 +285,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::AmbientMode> : EnumWrapper<jasperengine::AmbientMode>{};
     template<> struct Stack<jasperengine::LightUnit> : EnumWrapper<jasperengine::LightUnit>{};
     template<> struct Stack<jasperengine::AreaLightShape> : EnumWrapper<jasperengine::AreaLightShape>{};
-    // baked dynamic lighting (S104)
+    // baked dynamic lighting (S105)
     template<> struct Stack<jasperengine::LightBakeMode> : EnumWrapper<jasperengine::LightBakeMode>{};
     template<> struct Stack<jasperengine::LightBakeState> : EnumWrapper<jasperengine::LightBakeState>{};
     template<> struct Stack<jasperengine::LightEffect> : EnumWrapper<jasperengine::LightEffect>{};

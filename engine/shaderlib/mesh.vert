@@ -95,7 +95,7 @@ in vec3 a_position;
 #if defined(HAS_UV_SET2) || (defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL))
     in vec2 a_texcoord2;
 #endif
-// S104 R34: a baked receiver's lightmap coordinate, its second UV set as the bake read it (no
+// S105 R34: a baked receiver's lightmap coordinate, its second UV set as the bake read it (no
 // sprite or instance rect: includes/baked_lighting.glsl places it in the atlas)
 #if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
     out vec2 v_lightmapUV;

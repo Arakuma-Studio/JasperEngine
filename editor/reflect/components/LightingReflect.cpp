@@ -29,7 +29,7 @@ namespace {
 
     bool lightNotPoint(const void* light) { return static_cast<const LightComponent*>(light)->type != LightType::POINT; }
     bool lightNotDirectional(const void* light) { return static_cast<const LightComponent*>(light)->type != LightType::DIRECTIONAL; }
-    // S104 R42: a Discoball pattern reads a point light's inner and outer cone (one per beam)
+    // S105 R42: a Discoball pattern reads a point light's inner and outer cone (one per beam)
     bool lightDiscoball(const LightComponent* l) {
         return l->type == LightType::POINT && l->pattern == LightPattern::DISCOBALL;
     }
@@ -64,7 +64,7 @@ namespace {
         return type == LightType::SPOT || type == LightType::POINT;
     }
 
-    // S104: the Mode row is enabled on the types that take Mixed (R10), the Effect and Pattern
+    // S105: the Mode row is enabled on the types that take Mixed (R10), the Effect and Pattern
     // groups show the rows their value reads (R2, R42), the Bounce group a Mixed light's (R45)
     bool lightTakesMixed(const void* light) { return lightmode::takesMixed(static_cast<const LightComponent*>(light)->type); }
     bool lightTakesPatterns(const void* light) { return lightmode::takesPatterns(static_cast<const LightComponent*>(light)->type); }
@@ -179,7 +179,7 @@ namespace {
                  .tooltip = "An .ies photometric file shaping the light, turned with it (vertical angle 0 along its forward axis). "
                             "Intensity stays the profile's peak.",
                  .visibleIf = &lightTakesIesProfile),
-        // S104 (docs/specs/S104-baked-dynamic-lighting.md R1, R10, R41, R45): Mode, the Effect, Pattern and
+        // S105 (docs/specs/S105-baked-dynamic-lighting.md R1, R10, R41, R45): Mode, the Effect, Pattern and
         // Bounce groups, written only away from their defaults. effectValue is the frame's multiplier,
         // never a property
         JE_FIELD(LightComponent, bakeMode, .enumDesc = &enums::kLightBakeMode, .flags = OmitIfDefault,

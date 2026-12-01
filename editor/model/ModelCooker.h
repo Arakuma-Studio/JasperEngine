@@ -13,7 +13,7 @@
 //     with other users keeps its vertex order (both are reported); a primitive painted with vertex
 //     colors keeps both and is welded nowhere, so its paint's order is every family's.
 //   - Normals Calculate: area-weighted, with the Smoothing Angle as the crease.
-//   - Generate Lightmap UVs (S104 R15): each mesh's LOD 0 unwrapped by xatlas (LightmapUnwrap)
+//   - Generate Lightmap UVs (S105 R15): each mesh's LOD 0 unwrapped by xatlas (LightmapUnwrap)
 //     into TEXCOORD_1, before every other pass and from the source alone, so every family gets the
 //     same set; stored as 16-bit normalized values at every level (R17). Refused when a material
 //     reads the second set.
@@ -97,7 +97,7 @@ namespace jasperengine::editor {
         struct QuantizationBits { int position = 0, uv = 0, normal = 0, color = 0; };
         static QuantizationBits quantizationBits(MeshCompression compression);
 
-        // S104 R17: the quantisation levels (steps across [0,1]) of a mesh's second UV set. A float
+        // S105 R17: the quantisation levels (steps across [0,1]) of a mesh's second UV set. A float
         // set counts as 2^24; a generated one is 16 bits (65535) in every family and level.
         static constexpr uint32_t kFloatUvLevels = 1u << 24;
         // a family's, from a record's secondUvLevels entry and that family's Mesh Compression

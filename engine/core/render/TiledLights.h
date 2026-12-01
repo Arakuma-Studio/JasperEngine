@@ -26,7 +26,7 @@ namespace jasperengine {
     //                             per vertex (LightShading::VERTEX)
     //   then one tile after another, TILE_TEXELS each: x the tile's count, then its view-local
     //                             light indices, four a texel, ascending (scene order)
-    //   then, only when built with bakedRows (S104 R56: some light samples the scene's bake), the
+    //   then, only when built with bakedRows (S105 R56: some light samples the scene's bake), the
     //                             view's lights' baked vectors, BAKED_TEXELS each (view-local index k
     //                             at k * BAKED_TEXELS): includes/baked_lighting.glsl
     //
@@ -51,7 +51,7 @@ namespace jasperengine {
         // One light of the scene as the tiles take it
         struct Light {
             Vector4 record[LIGHT_RECORD_TEXELS];
-            Vector4 baked[BAKED_TEXELS];   // its baked vectors (S104), written with bakedRows
+            Vector4 baked[BAKED_TEXELS];   // its baked vectors (S105), written with bakedRows
             Vector3 position;
             float range = 0.0f;   // the sphere's radius; global ignores it
             bool global = false;  // directional, or a point or spot of unlimited range: every tile

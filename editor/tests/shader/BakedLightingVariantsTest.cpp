@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104 in the variants a build ships (docs/specs/S104-baked-dynamic-lighting.md R87, AC24): the scene's
+// S105 in the variants a build ships (docs/specs/S105-baked-dynamic-lighting.md R87, AC24): the scene's
 // .lightbake decides its receivers' mask variants, the other lit meshes' depth tile variants and the
 // fog's baked variants, also when the editor has not loaded that bake (a closed scene); a patterned
 // light brings 'Lpt'; a scene without either ships none of them (R58).

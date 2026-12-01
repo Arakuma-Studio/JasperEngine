@@ -3,7 +3,7 @@
 
 #pragma once
 
-// A scene's .lightbake in the editor and in a build (docs/specs/S104-baked-dynamic-lighting.md R29,
+// A scene's .lightbake in the editor and in a build (docs/specs/S105-baked-dynamic-lighting.md R29,
 // R86): the editor's writer (zstd at a fixed level, so the same bake gives the same bytes on every
 // machine), and the cook. A .lightbake ships only while a shipped scene references it; it ships in
 // the player form (no hashes, no statistics), the same file on every target, and without the

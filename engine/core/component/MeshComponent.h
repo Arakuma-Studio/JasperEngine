@@ -155,7 +155,7 @@ namespace jasperengine{
         int16_t bases = -1;       // lightDataBases
         int16_t occlusion = -1;   // contactViewport, contactParams, capsuleParams
         int16_t lights2D = -1;    // lights2DAmbient, lights2DAtlasInfo
-        // S104's baked receiver members (includes/lights.glsl LIGHT_DATA_BAKED): bakedPlacement,
+        // S105's baked receiver members (includes/lights.glsl LIGHT_DATA_BAKED): bakedPlacement,
         // bakedLayers, bakedParams; the block form's bakedLights and bakedLights2; the block's whole size
         int16_t baked = -1;
         int16_t bakedLights = -1;
@@ -356,9 +356,9 @@ namespace jasperengine{
         // the records form's tail in its lights' block
         std::pair<int, int> slotLightRecords = {-1, -1};
         LightDataTail lightDataTail;
-        // u_bakedLighting of a baked receiver variant (S104, includes/baked_lighting.glsl)
+        // u_bakedLighting of a baked receiver variant (S105, includes/baked_lighting.glsl)
         std::pair<int, int> slotBakedLighting = {-1, -1};
-        // u_bakedDepth of a depth tile variant (S104 R38)
+        // u_bakedDepth of a depth tile variant (S105 R38)
         std::pair<int, int> slotBakedDepth = {-1, -1};
 
         int slotVSDepthParams = -1;
@@ -692,14 +692,14 @@ namespace jasperengine{
         // transform, a mesh reload, a buffer or depth texture update): the shadow cache's input
         uint32_t shadowCasterRevision = 0;
         bool renderInReflectionProbes = true; // when false the mesh is skipped by probe captures
-        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md R14): a contributor
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R14): a contributor
         // occludes in the scene's bake when castShadows is on, and receives the baked shadow
         // masks when receiveShadows is on and it has a valid lightmap UV set (its second UV set)
         bool contributeBakedLighting = false;
         // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
         float lightmapScale = 1.0f;
         // runtime (editor): the contributeBakedLighting a built-in primitive's lightmap UV set was
-        // last matched to; MeshSystem builds the primitive again when they differ (S104 R16)
+        // last matched to; MeshSystem builds the primitive again when they differ (S105 R16)
         bool primitiveLightmapMatched = false;
 
         // authored (saved): transparent drawn when autoTransparency is off

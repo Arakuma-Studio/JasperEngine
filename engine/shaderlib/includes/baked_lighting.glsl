@@ -1,4 +1,4 @@
-// S104's baked lighting (docs/specs/S104-baked-dynamic-lighting.md R31-R40, R43, R49, R69), included
+// S105's baked lighting (docs/specs/S105-baked-dynamic-lighting.md R31-R40, R43, R49, R69), included
 // by includes/lights.glsl in a fragment stage that reads the lights' per-light vectors: a lightmapped
 // receiver's shadow masks (MESH 'Bk2': BAKED_LIGHTING_MASKS, LIGHTS_BAKED; with 'Bk1' its bounce
 // light, BAKED_LIGHTING_BOUNCE), another lit mesh's depth tiles ('Bk1' alone: BAKED_DEPTH_TILES,

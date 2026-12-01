@@ -167,7 +167,7 @@ namespace jasperengine{
         // 0: none). The sun's share of the fog is the Fog's directional inscattering.
         float volumetricIntensity = 1.0f;
 
-        // Baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md). Every field below is
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md). Every field below is
         // optional in a scene file and omitted at its default.
 
         // Mode (R10): Mixed on a point or spot light takes its shadows from static geometry out

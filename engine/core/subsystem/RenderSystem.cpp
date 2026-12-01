@@ -2187,7 +2187,7 @@ void RenderSystem::updateSceneLights(){
         // an Area Light ranks and folds as what it gives far away in front: luminance x area, in
         // its front hemisphere (cone cos 1 .. 0)
         const float areaSize = area ? light.getAreaSize() : 1.0f;
-        // the light effect's multiplier (S104 R5) after the photometric resolve: pixel, vertex
+        // the light effect's multiplier (S105 R5) after the photometric resolve: pixel, vertex
         // and SH-folded lights all read these two (active stays on the authored intensity)
         const float drawnIntensity = light.resolvedIntensity * light.effectValue;
         sceneLight.color_intensity = Vector4(light.resolvedColor.x, light.resolvedColor.y, light.resolvedColor.z, drawnIntensity * areaSize);
@@ -2227,7 +2227,7 @@ void RenderSystem::updateSceneLights(){
         sceneLight.baked = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
         sceneLight.baked2 = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
         sceneLight.bakedSampling = false;
-        // S104 R43: a pattern (on a point or spot light, enabled or not: the variants keep 'Lpt')
+        // S105 R43: a pattern (on a point or spot light, enabled or not: the variants keep 'Lpt')
         if (light.pattern != LightPattern::NONE && (light.type == LightType::POINT || light.type == LightType::SPOT))
             scenePatterns = true;
 
@@ -2236,7 +2236,7 @@ void RenderSystem::updateSceneLights(){
         }
     }
 
-    // S104: the scene's bake (its guards and each light's vector), when it has one
+    // S105: the scene's bake (its guards and each light's vector), when it has one
     updateBakedLighting(restructured);
 
     // what every mesh's pick depends on
@@ -2284,7 +2284,7 @@ namespace {
 }
 
 void RenderSystem::updateObjectLights(){
-    // the light selection's own cost, which S104's bench reads (tools/performance/baked_lighting_bench.py)
+    // the light selection's own cost, which S105's bench reads (tools/performance/baked_lighting_bench.py)
     JE_PROFILE_SCOPE("Lighting.ObjectLights");
     // a directional light that only changed direction (a turning sun)
     auto onlyTurned = [this](int index){
@@ -2412,7 +2412,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
 
     picked.foldedDirectional = false;
 
-    // S104 R32: on a baked receiver that samples, a light sampling the bake reaches the mesh only
+    // S105 R32: on a baked receiver that samples, a light sampling the bake reaches the mesh only
     // when the bake lists it, by direct light or bounce (its mean coverage over the mesh, 0 for a
     // light listed for its bounce alone)
     const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
@@ -2673,7 +2673,7 @@ void RenderSystem::syncLightRecords(){
     const int lightsPerRow = LIGHT_RECORDS_WIDTH / 4;
     const int capsules = (reads & LIGHT_RECORDS_CAPSULES) ? (int)lighting.capsules.size() : 0;
     const int lights2D = (reads & LIGHT_RECORDS_2D) ? std::clamp(numLights2D, 0, MAX_LIGHTS_2D) : 0;
-    // S104 R56: the lights' baked vectors, a record a scene light after the others, only in a frame
+    // S105 R56: the lights' baked vectors, a record a scene light after the others, only in a frame
     // where some light samples the bake
     const bool bakedRecords = (reads & LIGHT_RECORDS_BAKED) && bakedLightRows;
     lightDataCapsuleBase = (int)sceneLights.size();
@@ -3794,7 +3794,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.directionalLightsOnly = directionalLightsOnly;
     environment.areaLights = areaLightSeen;
     environment.iesProfiles = iesProfileSeen;
-    // S104: patterns since load(), the bake's depth tiles
+    // S105: patterns since load(), the bake's depth tiles
     environment.lightPatterns = patternLightSeen;
     const BakedLightingRuntime* bakedRuntime = scene->findBakedLightingRuntime();
     environment.bakedDepthTiles = bakedRuntime && bakedRuntime->hasDepthTiles();
@@ -4046,7 +4046,7 @@ SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderIn
     inputs.features = inputs.manifest ? ShaderReference::getEnabledFeatures(pass.shader, pass.shaderFeatures) : std::vector<std::string>();
     // the pass has no lighting field: its shader's default mode
     inputs.lighting = MaterialLighting::AUTO;
-    // and no baked lighting (S104): its Mixed lights light it as Realtime ones
+    // and no baked lighting (S105): its Mixed lights light it as Realtime ones
     inputs.bakedLighting = 0;
     // it is in no shadow, depth or G-buffer pass
     inputs.depthProgram = false;
@@ -4212,7 +4212,7 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
 }
 
 void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys){
-    // S104 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
+    // S105 R87: the scene's bake decides its receivers' variants, also before a frame loaded it
     if (!scene->getBakedLighting().path.empty())
         syncBakedLightingFile(true);
     auto addKey = [&keys](ShaderKey key){
@@ -4267,7 +4267,7 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
 
                 SubmeshShaderInputs inputs = getSubmeshShaderInputs(*mesh, submesh, terrain, instmesh, mirror, sceneMeshShader);
                 inputs.pixelArt = isPixelArtDrawable(entity);
-                // the receivers of the scene's bake (S104 R87: so an exported player builds none at run time)
+                // the receivers of the scene's bake (S105 R87: so an exported player builds none at run time)
                 inputs.bakedLighting = bakedLightingInput(entity, s);
                 const SubmeshShaderVariant variant = getSubmeshShaderVariant(environment, inputs);
                 // the shader of each submesh (its material's, the mesh's, the scene's), see loadMesh
@@ -4877,7 +4877,7 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         variant.properties |= ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::SNAP_PIVOT);
     if (inputs.tileClamp && inputs.instanced)
         variant.properties |= ShaderPool::getTileClampProperty();
-    // S104 R34, R57: a baked receiver's shadow masks (and bounce light) on a pixel-lit variant whose
+    // S105 R34, R57: a baked receiver's shadow masks (and bounce light) on a pixel-lit variant whose
     // vertex stage writes the lightmap coordinate (ShaderVariantCompiler drops them for one made
     // before it); never on a terrain, an instanced or a deformed mesh, which take the moving-object path
     const bool bakedReceiver = inputs.bakedLighting >= (uint8_t)ShaderPool::BakedLighting::MASKS && p_punctual && inputs.texCoord2 &&
@@ -5346,7 +5346,7 @@ void RenderSystem::fillFrameBlock(frame_t& frame, const CameraComponent& camera,
         Vector3 towardsLight = Vector3(-light.worldDirection.x, -light.worldDirection.y, -light.worldDirection.z);
         if (towardsLight.length() > 0.0f)
             towardsLight.normalize();
-        frame.mainLightDirection = Vector4(towardsLight, light.resolvedIntensity * light.effectValue);  // S104 R5
+        frame.mainLightDirection = Vector4(towardsLight, light.resolvedIntensity * light.effectValue);  // S105 R5
         frame.mainLightColor = Vector4(light.resolvedColor, 1.0f);
     }
 
@@ -7830,7 +7830,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         submeshLoads[i].meshStandIn = submeshLoads[i].meshStandIn ||
             ShaderPool::isBuildStandIn(ShaderType::MESH, mesh.submeshes[i].shaderProperties, mesh.submeshes[i].customShaderId);
         loadLightingFeatureSlots(mesh.submeshes[i], shaderData, submeshLoads[i].meshStandIn);
-        // S104 R55: a baked receiver whose variant left the bake out, for the
+        // S105 R55: a baked receiver whose variant left the bake out, for the
         // variant_without_baked_lighting finding (a stand-in says nothing of its variant: the
         // mesh loads again with that one)
         if (!submeshLoads[i].meshStandIn){
@@ -9399,7 +9399,7 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
     // reading them ('Wex', 'Wwk': only while the scene has the component) draws alone
     if (variant.properties & (ShaderPool::getWaterExclusionProperty() | ShaderPool::getWaterWakeProperty()))
         return batch;
-    // a baked receiver's place in the atlas is per draw (S104 R34): no instance vector is left for it
+    // a baked receiver's place in the atlas is per draw (S105 R34): no instance vector is left for it
     // (the depth tiles and patterns read only per-light and per-frame values)
     if (ShaderPool::getBakedLighting(variant.properties) >= ShaderPool::BakedLighting::MASKS)
         return batch;
@@ -11521,7 +11521,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             bool on;
         } overdrawScope(drawMode == ViewDrawMode::OVERDRAW && !isDrawModeExempt(entity));
         const bool tintLevels = drawMode == ViewDrawMode::LOD_LEVEL && !isDrawModeExempt(entity);
-        // S104 R69: the baked Draw Modes draw a baked receiver by its bake (includes/baked_lighting.glsl)
+        // S105 R69: the baked Draw Modes draw a baked receiver by its bake (includes/baked_lighting.glsl)
         // and every other mesh in a flat slate
         const bool bakedMode = (drawMode == ViewDrawMode::BAKED_SHADOW_MASK || drawMode == ViewDrawMode::LIGHTMAP_TEXEL_DENSITY ||
                                 drawMode == ViewDrawMode::BAKED_BOUNCE) && !isDrawModeExempt(entity);
@@ -16613,7 +16613,7 @@ void RenderSystem::updateTransform(Transform& transform, Entity entity){
     if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)){
         mesh->shadowCasterRevision++;
     }
-    // a baked receiver checks it is still where the bake saw it (S104 R35)
+    // a baked receiver checks it is still where the bake saw it (S105 R35)
     if (BakedLightingRuntime* baked = scene->findBakedLightingRuntime())
         baked->transformChanged(entity);
 }
@@ -19879,7 +19879,7 @@ void RenderSystem::update(double dt){
     }
 
     resolveLights();
-    // S104 light effects (lighting/LightEffects.h): each light's effectValue for this frame, read
+    // S105 light effects (lighting/LightEffects.h): each light's effectValue for this frame, read
     // where the intensity is uploaded (updateSceneLights, the main light, the fog, particles); a
     // scene without an effect evaluates nothing
     LightEffects::update(*scene);

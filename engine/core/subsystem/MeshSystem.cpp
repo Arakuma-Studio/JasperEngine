@@ -4969,7 +4969,7 @@ bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& pos
     return true;
 }
 
-// S104 R16: a primitive whose mesh contributes to baked lighting gets a lightmap UV set (TEXCOORD2,
+// S105 R16: a primitive whose mesh contributes to baked lighting gets a lightmap UV set (TEXCOORD2,
 // glTF's TEXCOORD_1) of analytic charts inside [0,1]², kPrimitiveLightmapGap apart: 2 texels at
 // the smallest square the bake gives a receiver (64 texels). Without it the primitive keeps the
 // layout and the bytes it always had.
@@ -8893,7 +8893,7 @@ void MeshSystem::update(double dt){
         }
 
 #ifdef JASPERENGINE_EDITOR
-        // S104 R16: Contribute Baked Lighting turned on or off builds a built-in primitive again
+        // S105 R16: Contribute Baked Lighting turned on or off builds a built-in primitive again
         // with or without its lightmap UV set (a game bakes nothing, so only the editor does)
         if (mesh.primitiveLightmapMatched != mesh.contributeBakedLighting){
             mesh.primitiveLightmapMatched = mesh.contributeBakedLighting;

@@ -227,7 +227,7 @@ async def test_export_without_effects_has_no_notice(ed: Editor):
     project = copy_project(ed.project)
     out = project.parent / "export-plain"
     cli_export(ed, project, out, "--shader", "mesh", "--shader", "htmlui")
-    # every game ships S18's OpenEngine notice (the spline module) and S104's Dynamic
+    # every game ships S18's OpenEngine notice (the spline module) and S105's Dynamic
     # Lighting one (the light effects and presets): nothing else
     shipped = sorted(p.name for p in (out / "licenses").iterdir()) if (out / "licenses").is_dir() else []
     ed.check(shipped == ["OpenEngine-LICENSE.txt", "dynamiclighting-LICENSE.txt"], f"no UI effect: no notice of its own: {shipped}")

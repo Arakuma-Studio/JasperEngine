@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The light baker (docs/specs/S104-baked-dynamic-lighting.md AC6-AC9, AC16, the baker's part of
+// The light baker (docs/specs/S105-baked-dynamic-lighting.md AC6-AC9, AC16, the baker's part of
 // AC10, R37's depth tiles): occlusion, packing, coverage, channels, receiver lists, determinism,
 // dirty re-traces, depth tiles and bounce, each on a small input built by hand.
 

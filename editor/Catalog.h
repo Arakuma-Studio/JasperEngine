@@ -817,7 +817,7 @@ namespace jasperengine::editor{
             else if (propertyName == "water_wake_fade") {
                 if constexpr (std::is_same_v<T, float>) return scene->getWaterWakeFade();
             }
-            // baked lighting (S104 R83): the scene's .lightbake and its bake settings
+            // baked lighting (S105 R83): the scene's .lightbake and its bake settings
             else if (propertyName == "baked_lighting") {
                 if constexpr (std::is_same_v<T, AssetRef>) return scene->getBakedLighting();
             }

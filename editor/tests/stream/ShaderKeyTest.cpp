@@ -76,7 +76,7 @@ namespace {
     // S52's pixel-art batching inputs ('Sfx', 'Sfr', 'Spv'), bits 49-51, T5's foliage ('Cin', 'Wnd',
     // 'Dth'), bit 52, T3's terrain holes ('Thl'), bit 53, T4's Terrain World ('Twd'), bit 54, S50's
     // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, V1's Vertex Color
-    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), and bits 60-62, S104's baked lighting field and
+    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), and bits 60-62, S105's baked lighting field and
     // light patterns ('Bk1', 'Bk2', 'Lpt')
     const uint64_t meshValidMask = 0x7FFFFFFFFFFFFFFFULL;
     // every MESH bit but 5: the valid mask before Stochastic Tiling
@@ -208,7 +208,7 @@ TEST(ShaderKey, SpecsTakeSixtyFourBitMasks) {
 // ---- (b) normalization
 
 TEST(ShaderKeyNormalize, StripsUnnamedBitsKeepsTheRest) {
-    // MESH: every bit past 62 (S104's 'Lpt') goes; bit 5 (Stochastic Tiling) stays: a stale
+    // MESH: every bit past 62 (S105's 'Lpt') goes; bit 5 (Stochastic Tiling) stays: a stale
     // 'Pcf' of an old file is cleared where files are read (Stream), not here
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ~0ULL)),
               ShaderPool::getShaderKey(ShaderType::MESH, meshValidMask));
@@ -564,7 +564,7 @@ TEST(ShaderKey, TerrainWorldBitIsPinned) {
     }
 }
 
-// S104 R57: the baked lighting field ('Bk1', 'Bk2') and the light patterns ('Lpt') are MESH 60-62, in
+// S105 R57: the baked lighting field ('Bk1', 'Bk2') and the light patterns ('Lpt') are MESH 60-62, in
 // the names and in a build's list: a receiver's variant is not the plain variant's file, and the build
 // ships it (normalizeKey keeps them)
 TEST(ShaderKey, BakedLightingBitsArePinned) {

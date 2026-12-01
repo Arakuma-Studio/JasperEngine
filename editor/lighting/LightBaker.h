@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKER_H
 #define LIGHTBAKER_H
 
-// The light baker (docs/specs/S104-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48): a pure,
+// The light baker (docs/specs/S105-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48): a pure,
 // deterministic CPU function from a LightBakeInput to a BakedLightingData, with a report and the
 // data the findings are made from. It reads no ECS, GPU, clock or file, so it runs in a job and in
 // a unit test alike; the work runs on the job system's Background lane.

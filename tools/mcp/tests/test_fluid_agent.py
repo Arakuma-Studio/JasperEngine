@@ -275,7 +275,7 @@ async def test_export_ships_the_notice(ed: Editor):
     plain = project.parent / "export-plain"
     try:
         cli_export(ed, project, plain, "--shader", "mesh")
-        # every game ships S18's OpenEngine notice (the spline module) and S104's Dynamic
+        # every game ships S18's OpenEngine notice (the spline module) and S105's Dynamic
         # Lighting one (the light effects and presets): nothing else
         shipped = sorted(p.name for p in (plain / "licenses").iterdir()) if (plain / "licenses").is_dir() else []
         ed.check(shipped == ["OpenEngine-LICENSE.txt", "dynamiclighting-LICENSE.txt"], f"no fluid variant: no notice of its own: {shipped}")

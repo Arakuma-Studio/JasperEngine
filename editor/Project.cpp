@@ -1770,7 +1770,7 @@ editor::SceneRender* editor::Project::createSceneRender(SceneType type, Scene* s
     }
 
     pauseEngineScene(scene, true);
-    // a scene being edited holds its light effects at time 0 (S104 R4) until Play
+    // a scene being edited holds its light effects at time 0 (S105 R4) until Play
     scene->setLightEffectsEditMode(true);
 
     SceneRender* sceneRender = nullptr;
@@ -5281,7 +5281,7 @@ void editor::Project::prepareRuntimeScene(PlayRuntimeScene& entry) {
     // the scene clock (the water's waves) starts at 0, as in an exported game: the edit-mode
     // clock ran on while the scene was stopped
     runtime->scene->setSceneTime(0.0);
-    // and its light effects run on that clock (S104 R4)
+    // and its light effects run on that clock (S105 R4)
     runtime->scene->setLightEffectsEditMode(false);
 
     runtime->scene->getSystem<ActionSystem>()->resetRunningActions();
@@ -7639,7 +7639,7 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
         FogScene::resetRuntime(sceneProject->scene);
 
         sceneProject->playState = ScenePlayState::STOPPED;
-        // edited again: its light effects back at time 0 (S104 R4)
+        // edited again: its light effects back at time 0 (S105 R4)
         sceneProject->scene->setLightEffectsEditMode(true);
         if (!entry.ownedRuntime) {
             // the edit-time scene itself played (runtime copies have no history)
@@ -9742,7 +9742,7 @@ void editor::Project::updateSceneRender(uint32_t sceneId){
                     childScene->scene->advanceSceneTime(delta, true);
             }
         }
-        // the Lighting window's Preview Effects (S104 R66) has its own clock, whatever Always Refresh says
+        // the Lighting window's Preview Effects (S105 R66) has its own clock, whatever Always Refresh says
         if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene && delta > 0.0)
             sceneProject->scene->advanceLightEffectsPreview(delta);
     }

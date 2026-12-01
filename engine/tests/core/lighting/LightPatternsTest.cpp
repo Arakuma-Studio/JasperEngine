@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's light patterns (docs/specs/S104-baked-dynamic-lighting.md R41-R44, AC15): the CPU reference
+// S105's light patterns (docs/specs/S105-baked-dynamic-lighting.md R41-R44, AC15): the CPU reference
 // of every pattern stays in [0,1] and moves over space and time, and only the pixel lights of a
 // patterned variant read a pattern: never the vertex lights, the SH fold, the fog or the bounce light.
 

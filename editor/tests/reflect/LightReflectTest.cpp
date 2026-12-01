@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Light's reflected baked lighting rows (docs/specs/S104-baked-dynamic-lighting.md R65, AC26):
+// The Light's reflected baked lighting rows (docs/specs/S105-baked-dynamic-lighting.md R65, AC26):
 // the Effect group shows the rows R2's table says each effect reads, the Pattern group those of
 // R42's table, the Bounce group only a Mixed light's, and the Mode row is disabled on Directional and
 // Area lights. The expected rows are the spec's tables, written out here, not the rules header's.

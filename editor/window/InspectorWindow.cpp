@@ -274,7 +274,7 @@ static std::vector<editor::EnumEntry>& entriesAreaLightShape = *editor::Inspecto
 static std::vector<editor::EnumEntry>& entriesLightBakeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightBakeMode);
 static std::vector<editor::EnumEntry>& entriesLightEffect = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightEffect);
 static std::vector<editor::EnumEntry>& entriesLightPattern = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightPattern);
-// a Spot light's patterns: all but Discoball, whose beams need a Point light (S104 R44)
+// a Spot light's patterns: all but Discoball, whose beams need a Point light (S105 R44)
 static std::vector<editor::EnumEntry> entriesSpotLightPattern = [](){
     std::vector<editor::EnumEntry> entries;
     for (const editor::EnumEntry& entry : entriesLightPattern){
@@ -6546,7 +6546,7 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
         }
         cmd = multi;
     }
-    // S104 R10, R44: a light's type that cannot keep its Mixed mode or Discoball pattern resets them in
+    // S105 R10, R44: a light's type that cannot keep its Mixed mode or Discoball pattern resets them in
     // the same undo step (as set_properties does)
     if (cpType == ComponentType::LightComponent && cmd && id == "type"){
         std::vector<std::pair<Entity, std::vector<float>>> types;
@@ -8565,7 +8565,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 
     endTable();
 
-    // S104 R14, R67: the mesh's part in the scene's baked lighting
+    // S105 R14, R67: the mesh's part in the scene's baked lighting
     separatorText("Lighting");
     beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
     RowSettings contributeSettings;
@@ -11514,13 +11514,13 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     RowSettings settingsLightType;
     settingsLightType.enumEntries = &entriesLightType;
 
-    // S104: a Mixed light's bake inputs say so (R11, R65)
+    // S105: a Mixed light's bake inputs say so (R11, R65)
     const bool mixed = lightmode::isMixed(light);
     const char* const needsBake = " A bake input of this Mixed light (needs a bake).";
 
     beginTable(cpType, std::max(getLabelSize("Volumetric Intensity"), getLabelSize("Culling Mask")));
     propertyRow(RowPropertyType::Enum, cpType, "type", "Type", sceneProject, entities, settingsLightType);
-    // S104 R10: Point and Spot lights only; drawn disabled on the others
+    // S105 R10: Point and Spot lights only; drawn disabled on the others
     {
         const bool takesMixed = lightmode::takesMixed(light.type);
         RowSettings settingsMode;
@@ -11602,7 +11602,7 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     propertyRow(RowPropertyType::Enum, cpType, "shading", "Shading", sceneProject, entities, settingsShading);
     endTable();
 
-    // S104 R65: the Effect group, then only the rows the effect reads (R2)
+    // S105 R65: the Effect group, then only the rows the effect reads (R2)
     separatorText("Effect");
     beginTable(cpType, getLabelSize("Minimum"), "light_effect");
     RowSettings settingsEffect;
@@ -11642,7 +11642,7 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     }
     endTable();
 
-    // S104 R65: the Pattern group of a Point or Spot light, then only the rows the pattern reads (R42)
+    // S105 R65: the Pattern group of a Point or Spot light, then only the rows the pattern reads (R42)
     if (lightmode::takesPatterns(light.type)){
         separatorText("Pattern");
         beginTable(cpType, getLabelSize("Disco Vertical Speed"), "light_pattern");
@@ -11697,7 +11697,7 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
         endTable();
     }
 
-    // S104 R65: the Bounce group of a Mixed light (R45)
+    // S105 R65: the Bounce group of a Mixed light (R45)
     if (mixed){
         separatorText("Bounce");
         beginTable(cpType, getLabelSize("Indirect Multiplier"), "light_bounce");

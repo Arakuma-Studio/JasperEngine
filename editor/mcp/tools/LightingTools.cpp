@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Baked lighting, light presets and light effect checks (docs/specs/S104-baked-dynamic-lighting.md
+// Baked lighting, light presets and light effect checks (docs/specs/S105-baked-dynamic-lighting.md
 // R73-R76): apply_light_preset (LightPresetCmd, shared with GameObject > Light > Presets) and
 // get_lighting_info. The Light's fields themselves are set_properties' (reflection).
 #include "McpTools.h"

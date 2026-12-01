@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Light effects on the headless device (docs/specs/S104-baked-dynamic-lighting.md AC2): a strobing
+// Light effects on the headless device (docs/specs/S105-baked-dynamic-lighting.md AC2): a strobing
 // shadowed point light at two pinned times against the goldens light_effect_strobe_on and _off
 // (JASPER_TEST_UPDATE_GOLDEN=1 rewrites them on glcore; Vulkan matches them), the multiplier
 // applied after the photometric resolve, no shadow pass while it strobes, and the effect on the

@@ -82,7 +82,7 @@ namespace jasperengine::editor {
     };
 
     // A light a .lightbake ships without the data of, because it was not BAKED as the build ran
-    // (docs/specs/S104-baked-dynamic-lighting.md R86): the game draws it as a Realtime light
+    // (docs/specs/S105-baked-dynamic-lighting.md R86): the game draws it as a Realtime light
     struct BuildReportUnbakedLight {
         std::string bake;           // the .lightbake, relative to the assets root
         std::string scene;          // the shipped scene(s) referencing it
@@ -111,7 +111,7 @@ namespace jasperengine::editor {
         std::vector<BuildReportBudget> budgets;
         // S98 REQ-10: the assets Asset Stripping and Exclude From Build left out, in path order
         std::vector<BuildReportStripped> stripped;
-        // S104 R86 (absent when empty: a build without baked lighting writes the report it did)
+        // S105 R86 (absent when empty: a build without baked lighting writes the report it did)
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds
         uint64_t downloadBytesGzip = 0;

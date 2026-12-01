@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's baked receivers on the headless device (docs/specs/S104-baked-dynamic-lighting.md AC12,
+// S105's baked receivers on the headless device (docs/specs/S105-baked-dynamic-lighting.md AC12,
 // AC16, AC19): Mixed lights shadowed by a shadow mask the test bakes by hand (BakedLightingData.h's
 // conventions: what the baker writes), with and without shadow-casting lights, eight at once, two
 // receivers of one mesh, a receiver at LOD 1, the bounce light, and a scene without a bake drawing

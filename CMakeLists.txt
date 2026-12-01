@@ -816,7 +816,7 @@ set_source_files_properties(${JASPERENGINE_SPRITENORMALS_NO_FMA_SOURCES} PROPERT
 set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/model/GltfDocument.cpp
     ${EDITOR_DIR}/model/LightmapUnwrap.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
-# and the charts of Generate Lightmap UVs (S104 R15)
+# and the charts of Generate Lightmap UVs (S105 R15)
 target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
@@ -1312,7 +1312,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     # S99 W7: the sun of an HDR sky (Remove Sun Disc in the cook, Extract Sun)
     ${EDITOR_DIR}/lighting/HdriSun.cpp
     ${EDITOR_DIR}/lighting/ExtractSun.cpp
-    # S104 R15: whether a mesh's second UV set can hold baked lighting
+    # S105 R15: whether a mesh's second UV set can hold baked lighting
     ${EDITOR_DIR}/lighting/LightmapUvCheck.cpp
     ${EDITOR_DIR}/texture/TextureEncoders.cpp
     ${EDITOR_DIR}/texture/TextureExport.cpp
@@ -1712,7 +1712,7 @@ endif()
 
 # navigation (S19): its own list, so the streams adding editor files do not meet here
 include(${EDITOR_DIR}/navigation/NavigationEditorSources.cmake)
-# baked dynamic lighting (S104): its own list, so the streams adding editor files do not meet here
+# baked dynamic lighting (S105): its own list, so the streams adding editor files do not meet here
 include(${EDITOR_DIR}/lighting/LightingEditorSources.cmake)
 # the Voxel Volume's human editor (T6 R59-R65)
 include(${EDITOR_DIR}/voxel/VoxelEditorSources.cmake)

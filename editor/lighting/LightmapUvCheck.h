@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Whether a mesh's second UV set can hold baked lighting (docs/specs/S104-baked-dynamic-lighting.md
+// Whether a mesh's second UV set can hold baked lighting (docs/specs/S105-baked-dynamic-lighting.md
 // R15): it is valid when every triangle lies inside [0,1]² and no two triangles overlap. The bake
 // gives each receiver its own square, so the set is checked as one square per mesh, over every
 // triangle submesh. Triangles with no area in UV space cover no texel and are left out.

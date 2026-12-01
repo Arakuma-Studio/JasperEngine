@@ -86,7 +86,7 @@ namespace jasperengine::editor {
         std::vector<std::string> transcoded;
         int authoredLodPrimitives = 0;                  // primitives whose levels are MSFT_lod's (R4)
         // per mesh, the quantisation levels of its second UV set as the source holds it, before
-        // Mesh Compression (S104 R17): 65535 for a generated set, ModelCooker::kFloatUvLevels for
+        // Mesh Compression (S105 R17): 65535 for a generated set, ModelCooker::kFloatUvLevels for
         // floats, 0 when a primitive has none. ModelCooker::secondUvLevels gives a family's.
         std::vector<uint32_t> secondUvLevels;
         // the Model Audit's surface checks of the source's triangles (ModelCooker::measureSurface),

@@ -151,7 +151,7 @@ TEST(MeshBvh, SimdPathsBitIdentical){
     }
 }
 
-// S104 AC6: the shadow-ray query stops at the first hit, and says "hit" exactly when the closest
+// S105 AC6: the shadow-ray query stops at the first hit, and says "hit" exactly when the closest
 // hit does, on every SIMD path, with face culling, a tMax and the brute-force small meshes; with
 // a filter it hits when some accepted triangle lies on the ray
 TEST(MeshBvhTest, AnyHitAgreesWithClosestHit){

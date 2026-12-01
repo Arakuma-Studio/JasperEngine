@@ -532,7 +532,7 @@ void main() {
         #endif
 
         #if defined(LIGHTS_BAKED) && defined(BAKED_LIGHTING_BOUNCE)
-            // S104 R49: the Mixed lights' baked bounce, indirect light that the occlusions below
+            // S105 R49: the Mixed lights' baked bounce, indirect light that the occlusions below
             // darken as they darken the environment's
             f_diffuse += bakedBounceLight() * materialInfo.albedoColor;
         #endif
@@ -587,7 +587,7 @@ void main() {
                 vec3 shadowDpdy = dFdy(v_position);
             #endif
             #ifdef LIGHTS_BAKED
-                // S104 R33: the receiver's shadow masks, once for every light
+                // S105 R33: the receiver's shadow masks, once for every light
                 bakedLightingBegin();
             #endif
             for (int i = 0; i < LIGHT_CAPACITY; ++i){

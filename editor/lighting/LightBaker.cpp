@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The light baker (docs/specs/S104-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48). Every
+// The light baker (docs/specs/S105-baked-dynamic-lighting.md R19-R26, R28, R37, R46-R48). Every
 // value written is a function of its texel, light and the input alone: samples come from hashes
 // seeded by the receiver's entity, submesh, texel and the light's entity, sums are of integers or
 // run in a fixed order inside one unit of work, so the bytes do not depend on the worker count.

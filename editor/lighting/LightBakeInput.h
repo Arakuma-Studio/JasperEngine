@@ -4,7 +4,7 @@
 #ifndef LIGHTBAKEINPUT_H
 #define LIGHTBAKEINPUT_H
 
-// What the light baker reads (docs/specs/S104-baked-dynamic-lighting.md R18): a plain, immutable
+// What the light baker reads (docs/specs/S105-baked-dynamic-lighting.md R18): a plain, immutable
 // snapshot the main thread fills from the scene before the bake runs on the Background lane. It
 // holds no ECS, GPU or editor type, so LightBaker::bake is a pure function of it and a unit test
 // can build one by hand. Everything is in world space unless a field says otherwise; entity

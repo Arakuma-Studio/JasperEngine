@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Window > Rendering > Lighting (docs/specs/S104-baked-dynamic-lighting.md R66) for the selected scene:
+// Window > Rendering > Lighting (docs/specs/S105-baked-dynamic-lighting.md R66) for the selected scene:
 // Generate Lighting (a dirty final bake) with Bake Preview, Bake Everything and Clear Baked Data, the
 // running bake's phase, progress and Cancel; the scene's bake Settings (undo steps); the Status of its
 // bake; the Findings of R52 with their one-step Fix; and Preview Effects (editor-only, not saved).

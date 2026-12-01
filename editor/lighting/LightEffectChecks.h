@@ -3,7 +3,7 @@
 
 #pragma once
 
-// A light effect checked in numbers without Play (docs/specs/S104-baked-dynamic-lighting.md R75's
+// A light effect checked in numbers without Play (docs/specs/S105-baked-dynamic-lighting.md R75's
 // sample_effect): effects are closed-form (LightEffects::evaluate), so the editor samples the
 // multiplier Play would give over any span from time 0. (R52's effect_flash_rate is one of
 // LightBakeFindings' codes.)

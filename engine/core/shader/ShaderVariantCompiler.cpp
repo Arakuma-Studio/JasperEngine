@@ -446,7 +446,7 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
             channel = ((prop & shaderPropertyBit(58)) ? 1 : 0) + ((prop & shaderPropertyBit(59)) ? 2 : 0);
         defs.push_back({"VERTEX_COLOR_VIEW_CHANNEL", std::to_string(channel)});
     }
-    // S104 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
+    // S105 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
     // drops both for a vertex stage without the lightmap coordinate), the moving objects' depth tiles
     // ('Bk1' alone), the light patterns ('Lpt')
     const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(prop);
@@ -804,7 +804,7 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         args.vert_file = "fullscreen.vert";
         args.frag_file = "volumetric_fog.frag";
         if (properties & (1 << 0)) args.defines.push_back({"SHADOW_DATA_POINT", "1"});   // 'Pnt'
-        if (properties & (1 << 1)) args.defines.push_back({"FOG_BAKED_DEPTH", "1"});     // 'Btl' (S104 R40)
+        if (properties & (1 << 1)) args.defines.push_back({"FOG_BAKED_DEPTH", "1"});     // 'Btl' (S105 R40)
     }else if (shaderType == ShaderType::ATMOSPHERE_DENOISE){
         args.vert_file = "fullscreen.vert";
         args.frag_file = "atmosphere_denoise.frag";
@@ -1378,7 +1378,7 @@ bool vertexWritesDepthNormal(const std::unordered_map<std::string, std::string>&
     return vertexWritesVarying(files, vertFile, "v_depthNormal");
 }
 
-// S104: a variant without its baked lighting (the vertex stage of a fork made before it, which has no
+// S105: a variant without its baked lighting (the vertex stage of a fork made before it, which has no
 // lightmap coordinate, or the last fallback past the bind limits) builds as the variant without the bits
 void dropBakedLightingDefines(std::vector<shadercompiler::define_t>& defines){
     defines.erase(std::remove_if(defines.begin(), defines.end(), [](const shadercompiler::define_t& define){
@@ -1533,7 +1533,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
         }
     }
 
-    // S104: the masks read the lightmap coordinate (v_lightmapUV) mesh.vert and surface_vs.glsl
+    // S105: the masks read the lightmap coordinate (v_lightmapUV) mesh.vert and surface_vs.glsl
     // write; a vertex stage made before them has none, and draws its Mixed lights as Realtime ones
     if (shaderType == ShaderType::MESH && (properties & ShaderPool::getBakedLightingMask()) &&
             !vertexWritesVarying(args.fileBuffers, args.vert_file, "v_lightmapUV"))
@@ -1979,7 +1979,7 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
         taken.lightProfilesOff = true;
         failure = build(taken);
     }
-    // and last, without S104's baked lighting (R55): its one array texture and sampler; its Mixed
+    // and last, without S105's baked lighting (R55): its one array texture and sampler; its Mixed
     // lights then light it unshadowed by the bake, and the renderer names the material
     // (RenderSystem::getBakedLightingFallbacks)
     if (failure.empty() && isOverBindLimits(out) &&

@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Generate Lightmap UVs (docs/specs/S104-baked-dynamic-lighting.md R15): one mesh's triangles
+// Generate Lightmap UVs (docs/specs/S105-baked-dynamic-lighting.md R15): one mesh's triangles
 // unwrapped by xatlas into one square of charts, the set the bake writes its texels for. The
 // only user of xatlas (libs/xatlas, editor only).
 //   - Every triangle lies inside [0,1]² and no two overlap.

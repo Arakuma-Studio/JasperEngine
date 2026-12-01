@@ -43,7 +43,7 @@ void Light::setType(LightType type){
         lightcomp.type = type;
         // a unit the new type cannot take: its neighbour, the same number (lux is candela at 1 m)
         lightcomp.intensityUnit = LightPhotometry::validUnit(lightcomp.intensityUnit, type);
-        // only point and spot lights can be Mixed (S104 R10)
+        // only point and spot lights can be Mixed (S105 R10)
         if (type != LightType::POINT && type != LightType::SPOT)
             lightcomp.bakeMode = LightBakeMode::REALTIME;
 
@@ -647,7 +647,7 @@ LightEffect Light::getEffect() const{
 }
 
 void Light::setEffectSpeed(float speed){
-    // negative is refused (S104 R1): it counts as stopped
+    // negative is refused (S105 R1): it counts as stopped
     getComponent<LightComponent>().effectSpeed = (std::isfinite(speed) && speed > 0.0f) ? speed : 0.0f;
 }
 

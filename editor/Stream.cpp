@@ -5504,7 +5504,7 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
         sceneNode["waterWakeArea"] = scene->getWaterWakeArea();
     if (scene->getWaterWakeFade() != SceneSettings().waterWakeFade)
         sceneNode["waterWakeFade"] = scene->getWaterWakeFade();
-    // baked lighting (S104 R82, R83): written only away from its defaults (old scenes re-save unchanged)
+    // baked lighting (S105 R82, R83): written only away from its defaults (old scenes re-save unchanged)
     {
         const SceneSettings defaults;
         if (scene->getBakedLighting().isSet())

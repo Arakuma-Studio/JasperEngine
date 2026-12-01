@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The light baker's geometry (docs/specs/S104-baked-dynamic-lighting.md R15, R17, R19-R21): the
+// The light baker's geometry (docs/specs/S105-baked-dynamic-lighting.md R15, R17, R19-R21): the
 // occluder tree with its alpha test, the receivers' squares, their texels and charts, and the
 // atlas packing. Everything here is deterministic: input order, row order and fixed tie rules.
 

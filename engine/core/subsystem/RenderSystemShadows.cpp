@@ -238,7 +238,7 @@ void RenderSystem::planShadowSlots(int numLights){
         shadowDynamicSeen = shadowFrame;
     const bool staticAndDynamic = shadowCasters.getStaticBounds().valid && shadowDynamicSeen > 0 &&
                                   shadowFrame - shadowDynamicSeen <= STATIC_CACHE_KEEP_UPDATES;
-    // S104 R39: a BAKED light with a depth tile asks for a slot only while a caster its bake does not
+    // S105 R39: a BAKED light with a depth tile asks for a slot only while a caster its bake does not
     // hold (not a contributor) reaches its range; that slot draws those alone, with no static layer
     const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
     std::unordered_set<Entity> slotLights;
@@ -601,7 +601,7 @@ void RenderSystem::updateShadowCasters(){
         state.layerBit = 1u << scene->getEntityLayer(entity);
         state.isStatic = mesh.staticShadowCaster;
         state.contributor = mesh.contributeBakedLighting;
-        // S104 R39: what the BAKED lights' slots may need to draw (planShadowSlots' reach test)
+        // S105 R39: what the BAKED lights' slots may need to draw (planShadowSlots' reach test)
         if (!mesh.contributeBakedLighting)
             nonContributorCasters.push_back(mesh.worldAABB);
 
@@ -1798,7 +1798,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     // view, point faces draw everything
     auto drawShadowCasters = [&](LightComponent& light, int lightIndex, int cameraIndex, int instanceView, int casters){
         const LightCamera& shadowCamera = lightCamera(lightIndex, light, cameraIndex);
-        // S104 R39: a BAKED light's slot draws only the casters its bake does not hold
+        // S105 R39: a BAKED light's slot draws only the casters its bake does not hold
         const bool nonContributorsOnly = !bakedSlotLights.empty() && bakedSlotLights.count(lights->getEntity(lightIndex)) > 0;
         const LodView shadowLod = (instanceView >= 0) ? shadowLodView(light, lightIndex, cameraIndex, instanceView - 1) : pointFaceLodView(light, lightIndex, cameraIndex);
         const LodView* lodView = &shadowLod;

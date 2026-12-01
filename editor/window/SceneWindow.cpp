@@ -3583,7 +3583,7 @@ void editor::SceneWindow::show() {
                                           ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y), sceneProject.sceneRender->getFramebuffer());
                     particleOverlay.draw(project, &sceneProject, canvasMin, canvasAvail);
                     drawNavigationHud(sceneProject, canvasMin, canvasAvail);
-                    // S104 R70: the bake state of the Mixed lights over their icons
+                    // S105 R70: the bake state of the Mixed lights over their icons
                     if (sceneProject.sceneRender) {
                         const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
                         SceneRender* lightRender = sceneProject.sceneRender;

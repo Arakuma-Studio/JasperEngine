@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The editor's side of a bake (docs/specs/S104-baked-dynamic-lighting.md AC10, AC11, AC17, R86): modes
+// The editor's side of a bake (docs/specs/S105-baked-dynamic-lighting.md AC10, AC11, AC17, R86): modes
 // and safety on a copy of a fixture project, driven through LightBakeEditor without a window;
 // staleness by R11's and R30's rules; the findings of R52 on small scenes built by hand; and a build
 // that ships a stale light without its baked data, from the editor's own staleness.

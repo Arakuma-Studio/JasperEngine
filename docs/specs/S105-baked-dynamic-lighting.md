@@ -1,4 +1,4 @@
-# S104 — Baked dynamic lighting: light effects, Mixed lights, light patterns and bounce light
+# S105 — Baked dynamic lighting: light effects, Mixed lights, light patterns and bounce light
 
 **Wave / Depends on.** Rendering (spec-first). It builds on S10 (shadow slots, the static cache),
 S57 (the light records, `lightShadowD`), S53 (the model cook), S06 (jobs), S04 (asset identity),
@@ -618,7 +618,7 @@ triangles, and 10 skinned characters.
   - A scene without a `.lightbake`, a Mixed light, an effect or a pattern draws the same passes,
     binds the same textures, uploads the same uniforms and compiles the same variants as on
     `main`. Every existing golden is unchanged.
-  - An export of such a project contains no S104 variant, texture or file.
+  - An export of such a project contains no S105 variant, texture or file.
   - The effect step does not run when no light has an effect.
 - **R59** Memory. The bake reports the array texture and the depth atlas in bytes per platform
   family, and raises `memory_over_budget` over 16 MB on Android and iOS, 32 MB on the web and
@@ -989,7 +989,7 @@ change. Goldens are written on glcore and must match on Vulkan.
   (`tools/build.sh web-gate`) and an Android build load and draw
   `tools/fixtures/lighting/room`.
 - **AC19** Zero cost (R58). `BakedLightingGpu.NoBakeSamePassesAndBindings` over the S15
-  pass list; every existing golden unchanged; `ExportTest.NoBakeNoS104VariantOrFile`.
+  pass list; every existing golden unchanged; `ExportTest.NoBakeNoS105VariantOrFile`.
 - **AC20** Budgets (R59-R63). `tools/performance/baked_lighting_bench.py` on the bench scene
   prints each row of R60 to R63 with the machine it ran on. Rows that cannot be measured on a
   reference machine are listed under Deviations with what was measured instead.

@@ -3,7 +3,7 @@
 
 #pragma once
 
-// What the buttons of baked lighting's human UI do (docs/specs/S104-baked-dynamic-lighting.md R65-R67,
+// What the buttons of baked lighting's human UI do (docs/specs/S105-baked-dynamic-lighting.md R65-R67,
 // R72), apart from their windows so a test runs them without one: the Light Inspector's status line,
 // the Lighting window's settings, Fix and bake buttons, and the Mesh Inspector's Generate Lightmap
 // UVs. Every edit is one undo step through the command the Inspector and MCP use: a scene setting

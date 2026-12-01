@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Lightmap UV sets (docs/specs/S104-baked-dynamic-lighting.md R15-R17, AC5): the built-in
+// Lightmap UV sets (docs/specs/S105-baked-dynamic-lighting.md R15-R17, AC5): the built-in
 // primitives' analytic set when Contribute Baked Lighting is on (valid, 2 texels between charts
 // at 64², rebuilt when the flag changes) and today's layout when it is off; Generate Lightmap UVs
 // in the model cook (valid, padded, every other stream consistent, deterministic, refused for a

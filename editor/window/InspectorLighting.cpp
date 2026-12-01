@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Inspector's rows of baked lighting that reflection cannot draw (docs/specs/S104-baked-dynamic-lighting.md
+// The Inspector's rows of baked lighting that reflection cannot draw (docs/specs/S105-baked-dynamic-lighting.md
 // R65, R67): a Mixed light's status line from the bake job's staleness, with Bake (a dirty bake), and a
 // contributor's help box when the findings say its lightmap UV set cannot be used, with Fix (Generate
 // Lightmap UVs of its model, one undo step) when the mesh comes from a model. The buttons' logic is

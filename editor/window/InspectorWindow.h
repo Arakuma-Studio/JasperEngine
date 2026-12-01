@@ -1059,7 +1059,7 @@ namespace jasperengine::editor{
         void drawLightComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the light's Shadows section (InspectorShadows.cpp), and its pieces
         void drawLightShadows(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        // S104 (InspectorLighting.cpp): a Mixed light's bake status line and its Bake button (R65), and a
+        // S105 (InspectorLighting.cpp): a Mixed light's bake status line and its Bake button (R65), and a
         // contributor's lightmap UV help box with its Fix (R67)
         void drawLightBakeStatus(SceneProject* sceneProject, Entity entity);
         void drawMeshLightmapHelp(SceneProject* sceneProject, Entity entity);

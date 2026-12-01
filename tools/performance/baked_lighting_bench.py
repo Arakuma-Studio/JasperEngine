@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baked lighting's performance rows (docs/specs/S104-baked-dynamic-lighting.md R60-R63, AC20).
+"""Baked lighting's performance rows (docs/specs/S105-baked-dynamic-lighting.md R60-R63, AC20).
 
     uv run --no-project --with-requirements tools/mcp/requirements.txt \\
         python tools/performance/baked_lighting_bench.py [--frames 60] [--json out.json] [--skip-gpu]

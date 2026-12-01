@@ -9,7 +9,7 @@
 #ifndef LIGHTEFFECTS_H
 #define LIGHTEFFECTS_H
 
-// Light effects (docs/specs/S104-baked-dynamic-lighting.md R1-R6): an animated multiplier on a
+// Light effects (docs/specs/S105-baked-dynamic-lighting.md R1-R6): an animated multiplier on a
 // light's intensity. An effect is a pure function of the time and a seed, so it keeps no frame
 // history, any time can be evaluated in any order, and every platform gives the same value to
 // within 1e-4 (no libm sin, cos or pow: only +, -, *, / and floor).

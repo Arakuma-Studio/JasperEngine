@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// docs/specs/S104-baked-dynamic-lighting.md R86 (AC24): what a build ships of a scene's .lightbake:
+// docs/specs/S105-baked-dynamic-lighting.md R86 (AC24): what a build ships of a scene's .lightbake:
 // only a referenced one, in the player form, without the lights that are not BAKED, which the
 // build report lists
 
@@ -76,7 +76,7 @@ namespace light_bake_export_test {
 using namespace light_bake_export_test;
 
 // A .lightbake ships only while a scene the build ships references it; a build of scenes without
-// baked lighting has no S104 file to ship
+// baked lighting has no S105 file to ship
 TEST(ExportTest, UnreferencedLightBakeNotShipped) {
     Scene lit;
     addLight(lit, "Lamp", LightType::POINT, LightBakeMode::MIXED);

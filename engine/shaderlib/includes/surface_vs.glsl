@@ -248,7 +248,7 @@ in vec3 a_position;
 #ifdef SURFACE_COLOR
     out vec4 v_color;
 #endif
-// S104 R34: a baked receiver's lightmap coordinate (includes/baked_lighting.glsl), the second UV
+// S105 R34: a baked receiver's lightmap coordinate (includes/baked_lighting.glsl), the second UV
 // set before any rect
 #if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
     out vec2 v_lightmapUV;

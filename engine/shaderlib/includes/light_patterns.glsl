@@ -1,4 +1,4 @@
-// S104's light patterns (docs/specs/S104-baked-dynamic-lighting.md R41-R44), included by
+// S105's light patterns (docs/specs/S105-baked-dynamic-lighting.md R41-R44), included by
 // includes/lights.glsl in a fragment stage of the 'Lpt' variants (LIGHT_PATTERNS): a factor in [0,1]
 // on a point or spot light's radiance at a pixel, from the pixel's position relative to the light,
 // the light's rotation and the values the CPU packs in its second per-light vector

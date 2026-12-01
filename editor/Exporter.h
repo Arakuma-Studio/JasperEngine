@@ -325,7 +325,7 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
-        // assets-relative: the .lightbake files shipped scenes reference (S104 R86), taken while they are
+        // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
@@ -655,7 +655,7 @@ namespace jasperengine::editor {
         bool shipsFluidEffect() const;
         static const char* postFxLicensePath();
         static const char* openEngineLicensePath();
-        // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S104 R88)
+        // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
 
         // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:

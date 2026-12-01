@@ -1600,7 +1600,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addVariable("VERTEX", LightShading::VERTEX)
         .endNamespace();
 
-    // baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md): a Light's Mode, its
+    // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md): a Light's Mode, its
     // state against the scene's bake, its effect and its pattern
     luabridge::getGlobalNamespace(L)
         .beginNamespace("LightBakeMode")
@@ -2494,7 +2494,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("contactShadowLength", &Light::getContactShadowLength, &Light::setContactShadowLength)
         .addProperty("contactShadowThickness", &Light::getContactShadowThickness, &Light::setContactShadowThickness)
         .addProperty("contactShadowSampleCount", &Light::getContactShadowSampleCount, &Light::setContactShadowSampleCount)
-        // baked dynamic lighting (docs/specs/S104-baked-dynamic-lighting.md R79): Mode, the
+        // baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R79): Mode, the
         // effect (effectValue: this frame's multiplier), the pattern and bounce light
         .addProperty("bakeMode", &Light::getBakeMode, &Light::setBakeMode)
         .addProperty("effect", &Light::getEffect, &Light::setEffect)
@@ -2803,7 +2803,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("castShadows", &Mesh::isCastShadows, &Mesh::setCastShadows)
         .addProperty("staticShadowCaster", &Mesh::isStaticShadowCaster, &Mesh::setStaticShadowCaster)
         .addProperty("receiveShadows", &Mesh::isReceiveShadows, &Mesh::setReceiveShadows)
-        // baked dynamic lighting (S104 R14), set in the editor
+        // baked dynamic lighting (S105 R14), set in the editor
         .addProperty("contributeBakedLighting", &Mesh::isContributeBakedLighting)
         .addProperty("lightmapScale", &Mesh::getLightmapScale)
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)

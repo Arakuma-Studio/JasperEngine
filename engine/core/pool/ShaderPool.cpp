@@ -737,7 +737,7 @@ uint64_t ShaderPool::getVertexColorViewMask(){
     return shaderPropertyBit(56) | shaderPropertyBit(57) | shaderPropertyBit(58) | shaderPropertyBit(59);
 }
 
-// MESH 60-62, after V1's 59 (S104 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
+// MESH 60-62, after V1's 59 (S105 R57): 'Bk1' and 'Bk2' a field (ShaderPool::BakedLighting), 'Lpt'
 uint64_t ShaderPool::getBakedLightingProperty(BakedLighting field){
     return (uint64_t)((int)field & 3) << 60;
 }
@@ -855,7 +855,7 @@ uint64_t ShaderPool::getPostColorProperty(ShaderType shaderType){
 // case in getShaderPropertyName, the count raised to cover it)
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
     switch (shaderType) {
-        // (through S104's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
+        // (through S105's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
         // names of their own)
         case ShaderType::MESH:   return 63;
         case ShaderType::DEPTH:  return 27;
@@ -883,7 +883,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::FLUID:  return 2;
         case ShaderType::SHADOW_CACHE: return 1;
         // 'Pnt': the point lights' shadows (a shadowed point fog light, docs/specs/S101-vapor.md R14);
-        // 'Btl': the BAKED lights' depth tiles (S104 R40)
+        // 'Btl': the BAKED lights' depth tiles (S105 R40)
         case ShaderType::VOLUMETRIC_FOG: return 2;
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
@@ -1007,7 +1007,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 57: return shortName ? "Vcs" : "Vertex Color View Channel";
             case 58: return shortName ? "Vk1" : "Vertex Color View Channel Bit 1";
             case 59: return shortName ? "Vk2" : "Vertex Color View Channel Bit 2";
-            // S104 R57 (getBakedLightingProperty): the baked lighting field, then light patterns
+            // S105 R57 (getBakedLightingProperty): the baked lighting field, then light patterns
             case 60: return shortName ? "Bk1" : "Baked Lighting Bit 1";
             case 61: return shortName ? "Bk2" : "Baked Lighting Bit 2";
             case 62: return shortName ? "Lpt" : "Light Patterns";
@@ -1505,7 +1505,7 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
     // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
-    // reads the same block. S104's baked lighting first of all: its texture and its members of the
+    // reads the same block. S105's baked lighting first of all: its texture and its members of the
     // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
     // 'Bk1' before 'Bk2', so the masks go after the bounce light)
     static const int meshBits[] = {62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1

@@ -122,9 +122,9 @@ namespace jasperengine::editor::mcp {
     void registerEcsTools(McpRegistry& registry);
     void registerDiagnosticsTools(McpRegistry& registry);
     void registerAtmosphereTools(McpRegistry& registry);
-    void registerLightingTools(McpRegistry& registry);   // S104 (LightingTools.cpp): bake_lighting, apply_light_preset, get_lighting_info
+    void registerLightingTools(McpRegistry& registry);   // S105 (LightingTools.cpp): bake_lighting, apply_light_preset, get_lighting_info
 
-    // set_properties' next after an edit that made a baked light stale (S104 R77, LightingTools.cpp):
+    // set_properties' next after an edit that made a baked light stale (S105 R77, LightingTools.cpp):
     // the scene's staleness before the edit, compared after it, so free fields (colour, intensity,
     // effect) never earn one. A scene without a bake takes no snapshot.
     namespace lightingtools {

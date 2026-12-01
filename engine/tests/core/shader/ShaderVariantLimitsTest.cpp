@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's baked receiver variants against GLES3/WebGL2's guarantees (docs/specs/S104-baked-dynamic-
+// S105's baked receiver variants against GLES3/WebGL2's guarantees (docs/specs/S105-baked-dynamic-
 // lighting.md AC18, R53-R57): the baked lighting takes one fragment texture and one sampler (R54)
 // and its per-light vectors keep the heaviest Lit within 224 fragment uniform vectors (R56), for
 // every combination a scene gives a lit mesh (ShaderVariantLimitsSlow); a variant still past the

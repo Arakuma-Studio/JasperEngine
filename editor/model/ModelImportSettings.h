@@ -112,7 +112,7 @@ namespace jasperengine::editor {
         std::optional<int> lodCount;               // levels after LOD 0, 1-3
         std::optional<LodReduction> lodReduction;
         std::optional<bool> shipSource;
-        // Generate Lightmap UVs (S104 R15): the cook unwraps each mesh into TEXCOORD_1. One value
+        // Generate Lightmap UVs (S105 R15): the cook unwraps each mesh into TEXCOORD_1. One value
         // for every platform (the bake reads one set): the model's or the project's, never a
         // platform block's. Meta key generateLightmapUvs (its snake form is generate_lightmap_uvs)
         std::optional<bool> generateLightmapUVs;
@@ -180,7 +180,7 @@ namespace jasperengine::editor {
         FbxSubmeshOrder fbxSubmeshOrder = FbxSubmeshOrder::MaterialSlots;
         // the Material Creation Mode of FBX models that do not set their own (S98 REQ-44)
         MaterialCreationMode materialCreationMode = MaterialCreationMode::Import;
-        // Generate Lightmap UVs of models that do not set their own (S104 R68)
+        // Generate Lightmap UVs of models that do not set their own (S105 R68)
         bool generateLightmapUVs = false;
 
         bool operator==(const ModelProjectSettings&) const = default;

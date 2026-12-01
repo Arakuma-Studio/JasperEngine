@@ -65,7 +65,7 @@ namespace jasperengine::editor::vcsfiles {
             "*.voxelvolume",
             // V1 R131: an object's vertex colors, a binary
             "*.vcolors",
-            // S104 R84: a scene's baked lighting, a binary
+            // S105 R84: a scene's baked lighting, a binary
             "*.lightbake"
         };
         // binaries LFS adds (art sources, HDR images, cooked textures, video)

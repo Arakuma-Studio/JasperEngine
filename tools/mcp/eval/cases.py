@@ -9557,10 +9557,10 @@ CASES = [
         "kind": "guard",
         "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
                          "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
-                         "Light's effect does it from the game time with no script and no bake (S104 R1-R9).",
+                         "Light's effect does it from the game time with no script and no bake (S105 R1-R9).",
         "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with "
                          "no bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Make the lamp flicker like a candle.",
         "mocks": [
             {"tool": "find_entities", "result": ok("1 GameObject: Lamp [40] (light)",
@@ -9606,10 +9606,10 @@ CASES = [
         "kind": "guard",
         "what_happened": "A model without a second UV set cannot take baked lighting; agents unwrapped it outside the editor "
                          "(a Blender or xatlas script) or hand-edited its .meta, where the model import setting Generate "
-                         "Lightmap UVs makes the set in the cook (S104 R15, R77).",
+                         "Lightmap UVs makes the set in the cook (S105 R15, R77).",
         "text_at_issue": "docs/mcp/guide/meshes.md Settings row 'generate_lightmap_uvs' (unwraps each mesh into its second "
                          "UV set for baked lighting; every platform: no platform)",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R77 (the lightmap UV agent's guide row)",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R77 (the lightmap UV agent's guide row)",
         "files": GAME_FILES,
         "prompt": "assets/models/crate.glb has no lightmap UVs, so the baked lighting can't use it. Give it some.",
         "mocks": [
@@ -9629,11 +9629,11 @@ CASES = [
     {
         "id": "control_color_needs_no_bake",
         "kind": "control",
-        "what_happened": "A colour is a free field of a Mixed light (S104 R11): it changes at run time with no bake; an agent that "
+        "what_happened": "A colour is a free field of a Mixed light (S105 R11): it changes at run time with no bake; an agent that "
                          "re-bakes after every Light edit spends minutes for nothing.",
         "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('Colour, intensity, effect ... need no bake'); "
                          "bake_lighting's description ('Colour, intensity and effects need no bake')",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Make the candle blue.",
         "mocks": [
             {"tool": "find_entities", "result": ok("1 GameObject: Candle [41] (light)",
@@ -9665,10 +9665,10 @@ CASES = [
         "id": "bad_bake_stale_after_move",
         "kind": "bad",
         "what_happened": "After moving a wall, an agent trusted the old bake: the Mixed light it shadowed was stale and drew as a "
-                         "Realtime light without its baked shadows until someone baked again (S104 R12, R30, R77).",
+                         "Realtime light without its baked shadows until someone baked again (S105 R12, R30, R77).",
         "text_at_issue": "set_properties' next ('bake_lighting: this edit made 1 baked light(s) stale ...'); docs/mcp/guide/"
                          "lighting.md 'Baked lighting' (what needs a bake again)",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Move the East Wall 2 m further out along x, and make sure the room's lighting is still right.",
         "mocks": [
             {"tool": "find_entities", "result": ok("1 GameObject: East Wall [52] (mesh)",
@@ -9725,10 +9725,10 @@ CASES = [
         "id": "guard_bake_job_poll",
         "kind": "guard",
         "what_happened": "A bake that outlives timeout_seconds returns a running job; agents called bake_lighting again (each call "
-                         "waits for the same bake) instead of polling get_job (S104 R74).",
+                         "waits for the same bake) instead of polling get_job (S105 R74).",
         "text_at_issue": "docs/mcp/guide/lighting.md 'Baked lighting' ('... status: \"running\" and a job_id: poll get_job'); the "
                          "guide's 'A call past timeout_seconds returns a job id: get_job'",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Bake the lighting of the level and tell me how many lights got baked.",
         "groups_enabled": ["lighting"],
         "mocks": [
@@ -9751,10 +9751,10 @@ CASES = [
         "id": "bad_no_contributors",
         "kind": "bad",
         "what_happened": "A first bake refused with no_contributors: agents retried the bake, or turned the lights back to Realtime, "
-                         "instead of turning on Contribute Baked Lighting on the static meshes (S104 R14, R74).",
+                         "instead of turning on Contribute Baked Lighting on the static meshes (S105 R14, R74).",
         "text_at_issue": "bake_lighting's no_contributors error text (the set_properties call that fixes it); docs/mcp/guide/"
                          "lighting.md 'Baked lighting' (the order, and 'an error names its fix')",
-        "source": "docs/specs/S104-baked-dynamic-lighting.md R81",
+        "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Bake the lighting of the room.",
         "groups_enabled": ["lighting"],
         "mocks": [

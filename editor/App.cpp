@@ -2031,7 +2031,7 @@ void editor::App::showFooter(){
                           mcp::formatJobDuration(elapsed) + " elapsed";
             jobBars.push_back(std::move(bar));
         }
-        // S104 R72: a light bake the Lighting window or the Inspector started, like a job with an
+        // S105 R72: a light bake the Lighting window or the Inspector started, like a job with an
         // estimate; one bake_lighting started is an MCP job already, shown above
         LightBakeEditor& lightBakes = LightBakeEditor::get();
         bool mcpLightBake = false;
@@ -4546,9 +4546,9 @@ void editor::App::engineRender(){
     ScriptReloadService::get().update();
     // navigation bakes of the stopped scenes: landed and saved (.navmesh) as they finish
     NavigationEditor::get().update(&project);
-    // light bakes of the stopped scenes: landed and saved (.lightbake), and their staleness (S104 R18, R30)
+    // light bakes of the stopped scenes: landed and saved (.lightbake), and their staleness (S105 R18, R30)
     LightBakeEditor::get().update(&project);
-    // Preview Effects (S104 R66): the Scene view redraws while a scene runs its effects in edit mode
+    // Preview Effects (S105 R66): the Scene view redraws while a scene runs its effects in edit mode
     for (const SceneProject& sceneProject : project.getScenes()) {
         if (sceneProject.scene && sceneProject.scene->isLightEffectsPreview()) {
             requestFrame();

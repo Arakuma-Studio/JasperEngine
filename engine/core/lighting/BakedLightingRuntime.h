@@ -4,7 +4,7 @@
 #ifndef BAKEDLIGHTINGRUNTIME_H
 #define BAKEDLIGHTINGRUNTIME_H
 
-// A scene's baked lighting at run time (docs/specs/S104-baked-dynamic-lighting.md R12, R13,
+// A scene's baked lighting at run time (docs/specs/S105-baked-dynamic-lighting.md R12, R13,
 // R31-R36, R85): it owns the scene's BakedLightingData, resolves its entity numbers against the
 // scene, keeps the run-time state of each light and receiver, and answers the renderer. One per
 // Scene (Scene::getBakedLightingRuntime); a scene that never had baked data never makes one

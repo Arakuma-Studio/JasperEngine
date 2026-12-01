@@ -60,7 +60,7 @@ namespace {
         ShaderType::VOLUMETRIC_FOG, ShaderType::VOLUMETRIC_FOG, ShaderType::VOLUMETRIC_FOG
     };
     // and its properties: the fog's 'Pnt' variant samples the point lights' shadows, its 'Btl' one
-    // the BAKED lights' depth tiles (S104 R40)
+    // the BAKED lights' depth tiles (S105 R40)
     const uint64_t PROGRAM_PROPERTIES[] = {0, 0, 0, 0, 0, 0, 1, 2, 3};
 
     std::unordered_map<std::string, IBLEnvironment::HorizonRing>& horizonRings(){
@@ -717,7 +717,7 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
         selectFogLights(candidates, camera.frustumPlanes, camera.farClip, cameraTransform.worldPosition, fog->volumetricDistance,
                         std::min(tier.fogLocalLights, ATMOSPHERE_MAX_FOG_LIGHTS), chosen, considered);
 
-        // S104 R40: a BAKED light with a depth tile takes its shadow in the fog from the tile whenever
+        // S105 R40: a BAKED light with a depth tile takes its shadow in the fog from the tile whenever
         // light shafts are on (Dynamic Shadows on or off); the atlas binds only while one is chosen
         const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
         const BakedLightingData* bakeData = baked ? baked->getData() : nullptr;
@@ -764,7 +764,7 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
             considered[c].shadowed = shadowed || tileCode > 0.0f;
 
             block.lightPosition[lightCount] = Vector4(candidates[c].position, point ? 1.0f : 2.0f);
-            // the light effect's multiplier (S104 R5) scales the fog's share too (the choice
+            // the light effect's multiplier (S105 R5) scales the fog's share too (the choice
             // above keeps the authored intensity)
             block.lightColor[lightCount] = Vector4(light.color * (light.intensity * light.effectValue * light.volumetricIntensity), light.range);
             block.lightSpot[lightCount] = Vector4(light.worldDirection, tileCode);
@@ -803,7 +803,7 @@ void AtmosphereRenderer::renderFog(const CameraComponent& camera, const Transfor
     passRender.setClearColor(Vector4(0.0f, 0.0f, 0.0f, 1.0f));
     passRender.setLabel(PASS_LABELS[1]);
     // the point shadows' variant only when a selected point light casts them (R20); the depth tiles'
-    // only when a selected BAKED light reads its tile (S104 R40: until both are made, the point
+    // only when a selected BAKED light reads its tile (S105 R40: until both are made, the point
     // light scatters unshadowed)
     if (bakedTiles && pointShadows && !loadProgram(PROGRAM_FOG_POINT_BAKED))
         pointShadows = false;

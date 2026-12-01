@@ -312,7 +312,7 @@ namespace {
         std::vector<uint8_t> encoded;   // the filter's encoding (the codec's input) when filtered
         bool quantized = false;         // a lossy level changed its values
         bool newAccessor = false;       // made by the cook (Normals and Tangents Calculate, Generate Lightmap UVs)
-        bool lightmap = false;          // Generate Lightmap UVs' TEXCOORD_1: 16 bits at every level (S104 R17)
+        bool lightmap = false;          // Generate Lightmap UVs' TEXCOORD_1: 16 bits at every level (S105 R17)
     };
 
     // Generate Lightmap UVs' set of a primitive, per corner of its lists as the source has them
@@ -421,7 +421,7 @@ namespace {
                              const std::string& semantic, const std::vector<float>& values, int components);
         // what makes a material of the model read the second UV set, as an error ("" when none does)
         std::string secondSetClaim() const;
-        // Generate Lightmap UVs (S104 R15): each mesh's LOD 0 unwrapped into one square
+        // Generate Lightmap UVs (S105 R15): each mesh's LOD 0 unwrapped into one square
         bool unwrapLightmaps(std::string& error);
         // the group's TEXCOORD_1 from its unwrapped corners (every stream split where it seams)
         void applyLightmap(Group& group, std::vector<std::vector<uint32_t>>& lists, std::vector<std::vector<uint32_t>*>& listRefs,
@@ -1242,7 +1242,7 @@ namespace {
         std::vector<std::vector<uint32_t>*> listRefs;
         for (std::vector<uint32_t>& list : lists)
             listRefs.push_back(&list);
-        // Generate Lightmap UVs first: every pass below sees its seams (S104 R15)
+        // Generate Lightmap UVs first: every pass below sees its seams (S105 R15)
         applyLightmap(group, lists, listRefs, levelOf);
         auto combined = [&](){
             std::vector<uint32_t> all;
@@ -2461,7 +2461,7 @@ namespace {
                 return false;
             dropUnwanted(group);
         }
-        // each mesh's lightmap UVs from its source triangles, the same in every family (S104 R17)
+        // each mesh's lightmap UVs from its source triangles, the same in every family (S105 R17)
         if (!unwrapLightmaps(error))
             return false;
         recordSecondUvLevels();

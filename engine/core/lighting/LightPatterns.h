@@ -4,7 +4,7 @@
 #ifndef LIGHTPATTERNS_H
 #define LIGHTPATTERNS_H
 
-// S104's light patterns on the CPU (docs/specs/S104-baked-dynamic-lighting.md R41-R44): the values a
+// S105's light patterns on the CPU (docs/specs/S105-baked-dynamic-lighting.md R41-R44): the values a
 // patterned light hands the shaders in its second per-light vector, and the reference of what
 // includes/light_patterns.glsl draws with them (a factor in [0,1] on the light's radiance at a
 // point). The two must stay in step: LightPatternsTest checks this side.
