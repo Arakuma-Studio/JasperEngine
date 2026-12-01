@@ -6492,7 +6492,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     // v78: u_fs_htmluiClip's map and colour scale (includes/htmlui_sdf.glsl; after #661's v77): the analytic clip of
     //      content under a transform of its own (#263), a brightness() folded into the draws (#268); HTMLUI_PRIM's
     //      box opacity (#273).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v78";
+    // v79: shaderpass (#377, #382; after #685's v78): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH
+    //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v79";
 }
 
 void editor::App::pushTabNotificationStyle(){

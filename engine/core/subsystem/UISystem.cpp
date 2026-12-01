@@ -273,8 +273,9 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
         if (!std::isfinite(extent))
             extent = 0.0f;
         int padding = (int)std::ceil(extent * options.rasterScale) + 2;
-        // steps of 4 pixels, so dragging a width does not make an atlas per value
-        padding = std::clamp(((padding + 3) / 4) * 4, 4, 64);
+        // steps of 4 pixels, so dragging a width does not make an atlas per value; at most 128
+        // (an atlas of 32 px glyphs grows 4 x 4 times there): a softer or wider one stops at it
+        padding = std::clamp(((padding + 3) / 4) * 4, 4, 128);
         options.sdfPadding = padding;
     }else if (rasterSize != fontSize){
         options.rasterScale = rasterSize / fontSize;

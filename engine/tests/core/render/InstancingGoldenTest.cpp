@@ -285,6 +285,41 @@ TEST_F(InstancingGoldenGpu, BatchedFrameMatchesUnbatched){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// #361, #370: transparent copies of a small glTF mesh (a model's own buffers: dynamic batching
+// cannot take it) next to each other in the sorted transparent queue draw instanced, in their
+// order: the frame is the one GPU Instancing off draws
+TEST_F(InstancingGoldenGpu, TransparentNeighboursInstanceInOrder){
+    JASPER_REQUIRE_GPU();
+    Primitive& floor = add();
+    floor.createPlane(14.0f, 14.0f);
+    floor.setColor(0.7f, 0.7f, 0.65f);
+    for (int i = 0; i < 8; i++){
+        models.push_back(std::make_unique<Model>(&scene));
+        Model& patch = *models.back();
+        ASSERT_TRUE(patch.loadModel("gltf/plain.gltf"));
+        patch.setColor(0.2f, 0.6f, 0.9f, 0.5f);
+        patch.setTransparent(true);
+        patch.setScale(1.6f);
+        // overlapping: a wrong order would show
+        patch.setPosition(-4.0f + 0.9f * (float)i, 0.3f, 2.0f + 0.25f * (float)i);
+    }
+
+    Engine::setGpuInstancingEnabled(false);
+    ASSERT_TRUE(render()) << "the scene never finished loading";
+    const std::vector<uint8_t> unbatched = readInstancingTarget();
+    EXPECT_EQ(SystemRender::getDrawBatchStats().instancedDraws, 0u);
+
+    Engine::setGpuInstancingEnabled(true);
+    ASSERT_TRUE(render()) << "the batch variants never finished loading";
+    const std::vector<uint8_t> batched = readInstancingTarget();
+    const DrawBatchStats stats = SystemRender::getDrawBatchStats();
+    EXPECT_GT(stats.instancedDraws, 0u) << "the transparent patches drew one by one";
+    EXPECT_GE(stats.batchedInstances, 8u);
+    ASSERT_EQ(batched.size(), unbatched.size());
+    expectSameFrame(unbatched, batched, "pixels that differ with GPU Instancing on");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // A runtime clone of an instanced mesh holds none of the original's batch variants (their
 // pipelines and shaders, which the clone's load and destroy let go of): it loads its own, and
 // once it is destroyed the original still draws instanced, and the frame is the one before the

@@ -278,6 +278,10 @@ namespace {
         JE_FIELD(SplineProfilePoint, position, .yamlKey = "p", .unit = Unit::Meters, .tooltip = "Across (right of travel) and up."),
         JE_FIELD(SplineProfilePoint, hard, .flags = kOmit, .tooltip = "A crease: its two faces keep their own normals."),
         JE_FIELD(SplineProfilePoint, grounded, .flags = kOmit, .tooltip = "Follows the ground (a wall's base)."),
+        JE_FIELD(SplineProfilePoint, v, .ops = &ops::FiniteFloat, .flags = kOmitFloat,
+                 .tooltip = "Its V as given (a texture atlas across the section); below 0: from the perimeter."),
+        JE_FIELD(SplineProfilePoint, materialIndex, .yamlKey = "material", .flags = kOmit, .min = 0.0f, .max = 7.0f,
+                 .tooltip = "The material (the Mesh's submesh) of the face from this point to the next."),
     };
 
 }
@@ -326,6 +330,7 @@ namespace {
         JE_FIELD(SplineExtrudeComponent, flowSpeed, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f, .max = 1.0f),
         JE_FIELD(SplineExtrudeComponent, tilesPerMetreU, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f),
         JE_FIELD(SplineExtrudeComponent, tilesPerMetreV, .ops = &ops::FiniteFloat, .flags = kOmitFloat, .min = 0.0f),
+        JE_FIELD(SplineExtrudeComponent, uvOffset, .flags = kOmit, .label = "UV Offset", .tooltip = "Added to U and V after the tiling."),
         JE_FIELD(SplineExtrudeComponent, levelCourseV, .flags = kOmit, .label = "Level Courses", .tooltip = "Walls: V from world height."),
         JE_FIELD(SplineExtrudeComponent, corners, .enumDesc = &enums::kSplineCornerStyle, .flags = kOmit, .tooltip = "At the knots of a Linear spline."),
         JE_FIELD(SplineExtrudeComponent, endCaps, .flags = kOmit),

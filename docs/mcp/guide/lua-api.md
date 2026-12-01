@@ -2331,6 +2331,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
 | `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights`, `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
+| `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
 | `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
@@ -2413,7 +2414,9 @@ factors) with `blendOpAlpha` for the alpha channel: Unity's `Blend DstColor SrcC
 `extraPass` (`MaterialPass`, edited in place on the copy, then `setMaterial`): one more draw
 of the submesh after its mesh's main draws (`order = MaterialPassOrder.BEFORE`: ahead of
 them; on a mesh of several submeshes every After pass draws after all of its submeshes and
-every Before pass ahead of all of them, in submesh order) with its own
+every Before pass ahead of all of them, in submesh order; `TRANSPARENT`: in the transparent
+queue, sorted at the object's distance by the material's `sortPriority`, after every opaque
+draw) with its own
 `shader` (`""`: none), the same state fields as the material plus `stencil` and `colorWrite`,
 and the same parameter/texture/feature methods (`setShaderCubeTexture` included), resolved
 against its own shader; e.g.
@@ -4117,7 +4120,7 @@ a:setOnComplete(function() Log.print("arrived") end)   -- Once only
 | `getLength()`, `evaluate(t)` (t 0-1), `evaluateAtDistance(d)`, `getPosition(t)`, `tToDistance(t)`, `distanceToT(d)` | |
 | `getClosestPoint(v)`, `getClosestPointXZ(x, z)`, `getSignedDistance(v)` (to the tube: < 0 inside), `getSignedDistanceXZ(x, z)` (a closed spline's inside is < 0), `getSignedDistanceBandXZ(x, z)` (a ring, never a disc) | |
 | `sampleUniform(n)` (frames), `resample(spacing)`, `simplify(tolerance)` (knots removed) | |
-| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
+| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `uvOffset` (Vector2, added after the tiling), `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
 | SplineInstantiate `mode` (`SplineInstantiateMode`), `spacing`, `fit` (`SplineSpacingFit`), `postPitch`, `spanMaxStretch`, `fenceGrade`, `crestPitch`, `lateralOffset`, `verticalOffset`, `spacingJitter`, `yawJitter`, `lateralJitter`, `scaleRange` (Vector2), `dropout`, `seed`, `endTrim`, `plantMode` (`SplinePlantMode`), `maxTilt`, `conform`, `slopeBlend`, `stationSpacing` | rw; `addItem(path, weight)`, `clearItems()`, `itemCount`, `instanceCount`, `pending`, `rebuild()` |
 | SplineAnimate `spline` (the GameObject with the Spline), `method` (`SplineAnimateMethod`), `duration`, `speed`, `loop` (`SplineLoop`), `easing` (`SplineEasing`), `alignment` (`SplineAlignment`), `startOffset` (0-1), `lateralOffset`, `verticalOffset`, `playOnAwake` | rw |
 | `play()`, `pause()`, `restart()`, `playing`, `completed`, `normalizedTime`, `distance` (rw: moves the follower) | constant world speed along the curve; a 2D spline turns the follower about Z |
@@ -4288,7 +4291,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialCullMode` | `AUTO`, `BACK`, `FRONT`, `OFF` |
 | `MaterialDepthWrite` | `AUTO`, `ENABLED`, `DISABLED` |
 | `MaterialDepthTest` | `AUTO`, `LESS`, `LESS_EQUAL`, `EQUAL`, `GREATER_EQUAL`, `GREATER`, `NOT_EQUAL`, `ALWAYS` |
-| `MaterialPassOrder` | `AFTER`, `BEFORE` |
+| `MaterialPassOrder` | `AFTER`, `BEFORE`, `TRANSPARENT` |
 | `MaterialStencilCompare` | `AUTO`, `DISABLED`, `NEVER`, `LESS`, `EQUAL`, `LESS_EQUAL`, `GREATER`, `NOT_EQUAL`, `GREATER_EQUAL`, `ALWAYS` |
 | `MaterialStencilOp` | `KEEP`, `ZERO`, `REPLACE`, `INCR_CLAMP`, `DECR_CLAMP`, `INVERT`, `INCR_WRAP`, `DECR_WRAP` |
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |

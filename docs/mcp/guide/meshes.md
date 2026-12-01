@@ -174,19 +174,27 @@ cross-fade with a dither for `mesh_lod_cross_fade_duration` seconds (0.5) when
 
 - **GPU Instancing** (project setting `graphics.gpu_instancing`, on by default; Project Settings >
   Graphics): opaque Mesh draws of the same mesh, material and shader become one instanced draw,
-  in the camera pass, the depth pre-passes, the shadow maps and the reflection probes. The image
-  is the same as with it off. Off submits every draw alone.
+  in the camera pass, the depth pre-passes, the shadow maps and the reflection probes; so do
+  transparent ones that are next to each other in the sorted transparent queue (their order is
+  kept: one drawn between them splits the run). The image is the same as with it off. Off
+  submits every draw alone.
 - A Mesh opts out with `set_properties` `{"mesh": {"allowGpuInstancing": false}}` (Inspector:
   Allow GPU Instancing; Lua `Mesh.allowGpuInstancing`).
-- What never instances: skinned, morphing, lattice and Vertex Animation meshes, transparent
-  submeshes, extra passes, sprites and tilemaps, terrains, InstancedMeshes, mirrors, forked
-  shaders, and meshes of up to 64 vertices with the built-in shader (dynamic batching's).
+- What never instances: skinned, morphing, lattice and Vertex Animation meshes, extra passes,
+  Render On Top meshes, sprites and tilemaps, terrains, InstancedMeshes, mirrors, forked
+  shaders, and single-submesh meshes of up to 64 vertices of their own geometry with the
+  built-in shader (dynamic batching's; a small glTF mesh instances).
   A per-object difference (its own colour, lights or reflection probe) splits a batch.
 - Shadow maps, point light faces, reflection probes and render-to-texture cameras take their detail
   levels with `quality.shadow_lod_bias` (S56: below 1 coarser) when the scene's Mesh Detail (LOD)
   is on.
 - A terrain with `staticShadowCaster: true` keeps its shadow in the static shadow cache while the
   camera moves.
+- Render On Top (`set_properties` `{"mesh": {"renderOnTop": true}}`, Inspector: Render On Top, Lua
+  `Mesh.renderOnTop`): the Mesh draws over the world (a held item, a face brought to the lens)
+  while its own faces still hide each other: its colour draws use the front 1 % of the depth
+  range. Shadows, the depth pre-pass, SSAO, SSR and the scene depth see it where it is. For
+  opaque meshes; it draws alone (no batching or instancing).
 
 ## Checking the cost
 

@@ -409,6 +409,7 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     }
     propertyRow(RowPropertyType::FloatPositive, cpType, "tilesPerMetreU", "Tiles Per Metre U", sceneProject, entities, settings);
     propertyRow(RowPropertyType::FloatPositive, cpType, "tilesPerMetreV", "Tiles Per Metre V", sceneProject, entities, settings);
+    propertyRow(RowPropertyType::Vector2, cpType, "uvOffset", "UV Offset", sceneProject, entities);
     if (swept){
         propertyRow(RowPropertyType::Enum, cpType, "corners", "Corners", sceneProject, entities, settingsCorners);
         propertyRow(RowPropertyType::Bool, cpType, "endCaps", "End Caps", sceneProject, entities);
@@ -452,8 +453,20 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
             changed |= ImGui::Checkbox("Hard", &point.hard);
             ImGui::SameLine();
             changed |= ImGui::Checkbox("Grounded", &point.grounded);
+            // its own V (an atlas column; below 0: from the perimeter) and its face's material slot
+            ImGui::SetNextItemWidth(4.0f * ImGui::GetFontSize());
+            changed |= ImGui::DragFloat("V##v", &point.v, 0.005f, -1.0f, 64.0f, point.v < 0.0f ? "auto" : "%.3f");
+            const bool vDone = ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(3.0f * ImGui::GetFontSize());
+            int material = point.materialIndex;
+            if (ImGui::DragInt("Material##m", &material, 0.1f, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1)){
+                point.materialIndex = std::clamp(material, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1);
+                changed = true;
+            }
+            const bool materialDone = ImGui::IsItemDeactivatedAfterEdit();
             points[i] = point;
-            if ((changed && !ImGui::IsItemActive()) || done){
+            if ((changed && !ImGui::IsItemActive()) || done || vDone || materialDone){
                 setPoints(points);
             }
             ImGui::SameLine();

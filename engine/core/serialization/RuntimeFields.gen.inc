@@ -940,6 +940,8 @@ const FieldEntry kStruct_SplineProfilePoint_fields[] = {
     JE_RF(SplineProfilePoint, position, 0x2c603753u, Vector2),
     JE_RF(SplineProfilePoint, hard, 0x624475f0u, Bool),
     JE_RF(SplineProfilePoint, grounded, 0x20a281f3u, Bool),
+    JE_RF(SplineProfilePoint, v, 0x326040c5u, Float),
+    JE_RF(SplineProfilePoint, materialIndex, 0x878a205cu, Int),
 };
 const StructTable kStruct_SplineProfilePoint{"SplineProfilePoint", kStruct_SplineProfilePoint_fields, std::size(kStruct_SplineProfilePoint_fields)};
 void Codec<SplineProfilePoint>::write(Writer& w, const SplineProfilePoint& value) { writeStruct(w, kStruct_SplineProfilePoint, &value); }
@@ -1136,6 +1138,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodEnabled, 0xe14c9cceu, Bool),
     JE_RF(MeshComponent, lodBias, 0xa7883134u, Float),
     JE_RF(MeshComponent, allowGpuInstancing, 0x6e2e5003u, Bool),
+    JE_RF(MeshComponent, renderOnTop, 0x3804b44au, Bool),
     JE_RF(MeshComponent, sortingLayer, 0x3b86e957u, Int),
     JE_RF(MeshComponent, sortingOrder, 0x0084eb92u, Int),
     JE_RF(MeshComponent, lodFadeMode, 0xb8aa480cu, Enum),
@@ -2445,6 +2448,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, flowSpeed, 0xc4e52d08u, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreU, 0xfa795b8bu, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreV, 0xfb795d1eu, Float),
+    JE_RF(SplineExtrudeComponent, uvOffset, 0x0ff4a6cdu, Vector2),
     JE_RF(SplineExtrudeComponent, levelCourseV, 0xa18ff17au, Bool),
     JE_RF(SplineExtrudeComponent, corners, 0x94c91f51u, Enum),
     JE_RF(SplineExtrudeComponent, endCaps, 0x0dbae8e3u, Bool),

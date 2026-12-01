@@ -39,6 +39,11 @@ namespace jasperengine{ namespace spline{
         uint8_t hard = 0;
         // stands on the ground: the station's groundOffset moves it and no other point
         uint8_t grounded = 0;
+        // its V as given (an atlas column across the section), not from the perimeter; < 0: from
+        // the perimeter (a Custom profile's points only)
+        float v = -1.0f;
+        // the material (the Mesh's submesh) of the face from it to the next point
+        uint8_t material = 0;
     };
 
     // POINT ORDER IS LOAD-BEARING, one rule for open and closed profiles: the outward normal of an

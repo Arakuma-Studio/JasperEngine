@@ -24,7 +24,8 @@ change it while it runs with `Engine.dynamicBatching` (Lua) or `Engine::setDynam
 
 Two objects join one draw when they come one after the other in the pass's order (the hierarchy
 order in 2D, the sorted queues in 3D) and share: the shader variant and render state, every
-texture and sampler, the clip rect, the 4,096-unit origin cell of their positions (centred on the world origin), and the values
+texture and sampler, the clip rect, the 4,096-unit origin cell of their positions (cells laid around the main camera, moved when it
+goes more than 1,024 units from their lattice's origin, so a view rarely spans two), and the values
 the draw does not take from their vertices (below).
 
 What a draw takes from each object's vertices, so it never breaks a batch:
@@ -41,7 +42,10 @@ ambient), the colour of a Text without a Text Effect.
 
 **2D cameras reorder.** An orthographic camera looking along Z (every 2D and UI camera) lets a draw
 join an earlier batch when its bounds touch nothing drawn in between: `coin, enemy, coin, enemy`
-of two textures that do not overlap is two draws, not four. Overlapping draws keep their order.
+of two textures that do not overlap is two draws, not four. Overlapping draws keep their order. A
+perspective camera looking along Z does the same for a draw lying in one Z plane, past draws in
+that same plane (a flat 2D scene under a perspective camera); a draw with depth, or one of another
+plane in between, keeps the order.
 
 **Pixel art** (S52): Sprites under a Pixel Perfect Camera batch, rotated ones too (a batch holds
 one snap rule: corners or pivot); `library:sprite` batches, its FLASH amount and Palette Swap row

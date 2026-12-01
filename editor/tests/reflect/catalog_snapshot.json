@@ -203,6 +203,7 @@
     "receiveLights",
     "receiveShadows",
     "renderInReflectionProbes",
+    "renderOnTop",
     "shaderUniforms",
     "shadowsBillboard",
     "sortingLayer",
@@ -361,6 +362,11 @@
      17179869184,
      true
     ],
+    "renderOnTop": [
+     0,
+     0,
+     true
+    ],
     "shaderUniforms": [
      15,
      68719476736,
@@ -496,6 +502,11 @@
     "renderInReflectionProbes": [
      0,
      17179869184,
+     true
+    ],
+    "renderOnTop": [
+     0,
+     0,
      true
     ],
     "shaderUniforms": [
@@ -17857,6 +17868,7 @@
     "tilesPerMetreU",
     "tilesPerMetreV",
     "tubeSides",
+    "uvOffset",
     "verticalOffset",
     "waterEdgeDrop",
     "width",
@@ -18019,6 +18031,11 @@
      0,
      true
     ],
+    "uvOffset": [
+     4,
+     0,
+     true
+    ],
     "verticalOffset": [
      2,
      0,
@@ -18091,8 +18108,18 @@
      0,
      true
     ],
+    "customProfile[].materialIndex": [
+     8,
+     0,
+     true
+    ],
     "customProfile[].position": [
      4,
+     0,
+     true
+    ],
+    "customProfile[].v": [
+     2,
      0,
      true
     ],
@@ -18213,6 +18240,11 @@
     ],
     "tubeSides": [
      9,
+     0,
+     true
+    ],
+    "uvOffset": [
+     4,
      0,
      true
     ],
@@ -30137,6 +30169,11 @@
     17179869184,
     true
    ],
+   "renderOnTop": [
+    0,
+    0,
+    true
+   ],
    "shaderUniforms": [
     15,
     68719476736,
@@ -33419,8 +33456,18 @@
     0,
     true
    ],
+   "customProfile[N].materialIndex": [
+    8,
+    0,
+    true
+   ],
    "customProfile[N].position": [
     4,
+    0,
+    true
+   ],
+   "customProfile[N].v": [
+    2,
     0,
     true
    ],
@@ -33541,6 +33588,11 @@
    ],
    "tubeSides": [
     9,
+    0,
+    true
+   ],
+   "uvOffset": [
+    4,
     0,
     true
    ],
@@ -36568,7 +36620,8 @@
    "fallback": "AFTER",
    "names": [
     "BEFORE",
-    "AFTER"
+    "AFTER",
+    "TRANSPARENT"
    ]
   },
   "MaterialStencilCompare": {

@@ -402,6 +402,7 @@ namespace{
     void resetMesh(SplineStripMesh& mesh){
         mesh.vertices.clear();
         mesh.indices.clear();
+        mesh.materials.clear();
         mesh.bounds = AABB();
         mesh.ringVertexCount = 0;
         mesh.ringCount = 0;
@@ -452,6 +453,9 @@ namespace{
         const float verticalOffset = std::isfinite(params.verticalOffset) ? params.verticalOffset : 0.0f;
 
         const std::vector<uint32_t> raised = raisedPoints(profile);
+        // per-triangle materials only for a profile that names one
+        const bool materials = std::any_of(profile.points.begin(), profile.points.end(),
+                                           [](const SplineProfilePoint& p){ return p.material != 0; });
         const bool caps = capsProfile(profile);
         uint32_t risers = 0;
         if (!raised.empty()){
@@ -571,7 +575,8 @@ namespace{
                                                    : tilesPerMetreU;
                     faceU = (station.distance - originDistance + lateral * faceTurn + projected) * density;
                 }
-                vertex.uv = Vector2(faceU, v * tilesPerMetreV);
+                // a point's own V (an atlas column) is taken as given
+                vertex.uv = Vector2(faceU, (point.v >= 0.0f && !(heightV && sideFace)) ? point.v : v * tilesPerMetreV);
                 vertex.tangent = Vector4(forward.x, forward.y, forward.z, handedness);
                 vertex.color = color;
             }
@@ -588,6 +593,9 @@ namespace{
             const uint32_t next = (r + 1u) * ringVertexCount;
             for (const auto& [slotA, slotB] : topo.quads){
                 appendBandQuad(mesh.indices, mesh.vertices, base + slotA, base + slotB, next + slotB, next + slotA);
+                // (the triangles it kept: degenerate ones are not emitted)
+                if (materials)
+                    mesh.materials.resize(mesh.indices.size() / 3u, profile.points[topo.slots[slotA].pointIndex].material);
             }
         }
 
@@ -660,6 +668,16 @@ namespace{
             if (caps && capBack){
                 emitCap(ringCount - 1u, false);
             }
+        }
+
+        // risers and caps: the first material
+        if (materials)
+            mesh.materials.resize(mesh.indices.size() / 3u, 0);
+        if (params.uvOffsetU != 0.0f || params.uvOffsetV != 0.0f){
+            const Vector2 offset(std::isfinite(params.uvOffsetU) ? params.uvOffsetU : 0.0f,
+                                 std::isfinite(params.uvOffsetV) ? params.uvOffsetV : 0.0f);
+            for (SplineVertex& vertex : mesh.vertices)
+                vertex.uv = vertex.uv + offset;
         }
 
         Vector3 minimum = mesh.vertices.front().position;
