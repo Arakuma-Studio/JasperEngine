@@ -66,27 +66,6 @@ namespace {
         ImGui::PopStyleColor();
     }
 
-    // a run and whether it writes its files once they are made
-    struct VfxBakepRun {
-        std::shared_ptr<VfxBakeRun> run;
-        bool write = false;
-        bool overwrite = false;
-    };
-
-    // steps the run on the main thread's tasks, one per editor frame, until it stops; a run that
-    // writes commits there, so it finishes even while the panel is not drawn
-    void vfxBakepSchedule(std::weak_ptr<VfxBakepRun> weak) {
-        getEditorHost().enqueueMainThreadTask([weak]() {
-            std::shared_ptr<VfxBakepRun> s = weak.lock();
-            if (!s) return;
-            if (!s->run->step()) {
-                vfxBakepSchedule(weak);
-                return;
-            }
-            if (s->write && s->run->state() == VfxBakeRun::State::Ready) s->run->commit(s->overwrite);
-        });
-    }
-
     const char* vfxBakepStatusText(VfxBakeStatus status) {
         switch (status) {
             case VfxBakeStatus::None:
@@ -104,6 +83,27 @@ namespace {
 }
 
 struct VfxBakePanel::Impl {
+    // a run and whether it writes its files once they are made
+    struct Run {
+        std::shared_ptr<VfxBakeRun> run;
+        bool write = false;
+        bool overwrite = false;
+    };
+
+    // steps the run on the main thread's tasks, one per editor frame, until it stops; a run that
+    // writes commits there, so it finishes even while the panel is not drawn
+    static void schedule(std::weak_ptr<Run> weak) {
+        getEditorHost().enqueueMainThreadTask([weak]() {
+            std::shared_ptr<Run> s = weak.lock();
+            if (!s) return;
+            if (!s->run->step()) {
+                schedule(weak);
+                return;
+            }
+            if (s->write && s->run->state() == VfxBakeRun::State::Ready) s->run->commit(s->overwrite);
+        });
+    }
+
     bool open = false;
     Kind kind = Kind::Bake;
     std::string forPath;            // the effect the rows below were filled for
@@ -128,7 +128,7 @@ struct VfxBakePanel::Impl {
     std::string look;               // "": the effect's preview Look; "none": no Look
     bool mov = false;
 
-    std::shared_ptr<VfxBakepRun> current;
+    std::shared_ptr<Run> current;
     VfxPanelImage sheet;
     bool sheetShown = false;
     std::string error;
@@ -197,12 +197,12 @@ struct VfxBakePanel::Impl {
             error = vfxVideoRefusal(plan.settings.mov);
             if (!error.empty()) return;
         }
-        auto s = std::make_shared<VfxBakepRun>();
+        auto s = std::make_shared<Run>();
         s->run = std::make_shared<VfxBakeRun>(c.project, plan);
         s->write = write;
         s->overwrite = overwrite;
         current = s;
-        vfxBakepSchedule(s);
+        schedule(s);
     }
 
     void drawBakeRows(const VfxDesignerContext& c);

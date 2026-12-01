@@ -53,8 +53,6 @@ namespace jasperengine::editor::vfxedit {
 
 namespace {
 
-    enum class VfxLibpTab : uint8_t { Starters, Kits, LayerPresets, ColorSchemes, Looks, Paths };
-
     // a tile's live thumbnail side, and a Variation's still
     constexpr int VFX_LIBP_TILE_SIDE = 128;
     constexpr int VFX_LIBP_VARIANT_SIDE = 160;
@@ -201,6 +199,8 @@ namespace {
 // ==================================================================== state
 
 struct VfxLibraryPanel::Impl {
+    enum class Tab : uint8_t { Starters, Kits, LayerPresets, ColorSchemes, Looks, Paths };
+
     // one library kind's tab: its tiles (relisted now and then) and its grid
     struct KindTab {
         VfxLibraryKind kind = VfxLibraryKind::Starter;
@@ -251,7 +251,7 @@ struct VfxLibraryPanel::Impl {
     };
 
     Project* project = nullptr;
-    VfxLibpTab tab = VfxLibpTab::Starters;
+    Tab tab = Tab::Starters;
     int scope = 0;                  // 0 every scope, then Built-in, Project, User
     KindTab starters, kits, presets;
     std::unique_ptr<VfxThumbnails> thumbnails;
@@ -1251,29 +1251,29 @@ void VfxLibraryPanel::draw(const VfxDesignerContext& context, ImVec2 size) {
 
         if (ImGui::BeginTabBar("##vfxLibraryTabs")) {
             const struct {
-                VfxLibpTab tab;
+                Impl::Tab tab;
                 const char* label;
-            } tabs[] = {{VfxLibpTab::Starters, "Starters"}, {VfxLibpTab::Kits, "Kits"}, {VfxLibpTab::LayerPresets, "Layer Presets"},
-                        {VfxLibpTab::ColorSchemes, "Color Schemes"}, {VfxLibpTab::Looks, "Looks"}, {VfxLibpTab::Paths, "Paths"}};
+            } tabs[] = {{Impl::Tab::Starters, "Starters"}, {Impl::Tab::Kits, "Kits"}, {Impl::Tab::LayerPresets, "Layer Presets"},
+                        {Impl::Tab::ColorSchemes, "Color Schemes"}, {Impl::Tab::Looks, "Looks"}, {Impl::Tab::Paths, "Paths"}};
             for (const auto& t : tabs) {
                 if (!ImGui::BeginTabItem(t.label)) continue;
                 if (s.tab != t.tab) {
                     s.tab = t.tab;
                     s.endHover(context);
                 }
-                const bool libraryKind = t.tab == VfxLibpTab::Starters || t.tab == VfxLibpTab::Kits || t.tab == VfxLibpTab::LayerPresets;
+                const bool libraryKind = t.tab == Impl::Tab::Starters || t.tab == Impl::Tab::Kits || t.tab == Impl::Tab::LayerPresets;
                 if (libraryKind) {
                     const char* scopes[] = {"All Scopes", "Built-in", "Project", "User"};
                     ImGui::SetNextItemWidth(Theme::dpi(110.0f));
                     ImGui::Combo("##scope", &s.scope, scopes, 4);
                 }
-                if (t.tab == VfxLibpTab::LayerPresets) s.drawSurfaceStyles(context, hovered, hoveredOps);
+                if (t.tab == Impl::Tab::LayerPresets) s.drawSurfaceStyles(context, hovered, hoveredOps);
                 const ImVec2 rest = ImGui::GetContentRegionAvail();
-                if (t.tab == VfxLibpTab::Starters) s.drawKindTab(context, s.starters, rest);
-                else if (t.tab == VfxLibpTab::Kits) s.drawKindTab(context, s.kits, rest);
-                else if (t.tab == VfxLibpTab::LayerPresets) s.drawKindTab(context, s.presets, rest);
-                else if (t.tab == VfxLibpTab::ColorSchemes) s.drawColorSchemes(context, hovered, hoveredOps);
-                else if (t.tab == VfxLibpTab::Looks) s.drawLooks(context, hovered, hoveredOps);
+                if (t.tab == Impl::Tab::Starters) s.drawKindTab(context, s.starters, rest);
+                else if (t.tab == Impl::Tab::Kits) s.drawKindTab(context, s.kits, rest);
+                else if (t.tab == Impl::Tab::LayerPresets) s.drawKindTab(context, s.presets, rest);
+                else if (t.tab == Impl::Tab::ColorSchemes) s.drawColorSchemes(context, hovered, hoveredOps);
+                else if (t.tab == Impl::Tab::Looks) s.drawLooks(context, hovered, hoveredOps);
                 else s.drawPaths(context);
                 ImGui::EndTabItem();
             }
