@@ -5090,6 +5090,10 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
             if (scriptsPost) {
                 vfx::collectShaderKeys(document, !postColor, keys);
             }
+            // its Particles layers draw through the particle programs (not in collectShaderKeys)
+            std::vector<bool> particlePostColor{postColor};
+            if (scriptsPost) particlePostColor.push_back(!postColor);
+            ShaderVariantCollector::addVfxParticleKeys(document, particlePostColor, keys);
         }
     }
 }
