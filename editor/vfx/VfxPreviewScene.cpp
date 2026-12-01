@@ -301,6 +301,9 @@ void VfxPreviewScene::setPlates(const std::string& backdrop, const std::string& 
 }
 
 void VfxPreviewScene::setLook(const PostProcessingSettings* settings, const std::vector<PostProcessPass>* passes){
+    // off and off again: the scene's post-processing is not set again
+    if (!settings && !lookOn)
+        return;
     lookOn = settings != nullptr;
     lookSettings = settings ? *settings : PostProcessingSettings();
     lookPasses = passes ? *passes : std::vector<PostProcessPass>();
