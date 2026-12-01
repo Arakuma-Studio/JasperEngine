@@ -893,6 +893,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/ShippingCommands.cpp
     ${EDITOR_DIR}/cli/ToolchainsCommand.cpp
     ${EDITOR_DIR}/cli/TitleArtCli.cpp
+    ${EDITOR_DIR}/cli/VfxLibraryCli.cpp
     ${EDITOR_DIR}/cook/RuntimeFieldsEmitter.cpp
     ${EDITOR_DIR}/cook/GameConfig.cpp
     ${EDITOR_DIR}/cook/SceneCooker.cpp
@@ -1714,6 +1715,12 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/VfxScenePathTool.cpp
     ${EDITOR_DIR}/vfx/designer/VfxViewportMath.cpp
     ${EDITOR_DIR}/vfx/designer/VfxViewportTools.cpp
+    ${EDITOR_DIR}/vfx/VfxBake.cpp
+    ${EDITOR_DIR}/vfx/VfxLibraryVerify.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanelLogic.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxBakePanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxPanelImage.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
@@ -2236,6 +2243,19 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails ${JASPERENGINE_EDITOR_TITLEART_DIR}/thumbnails
         VERBATIM)
 endif()
+# The Visual Effects library's pre-rendered thumbnails (VFX R79, `vfx-library bake-thumbnails`) beside
+# the editor, read in place (vfxedit::vfxThumbnailsDir) like Title Art's; a tile whose thumbnail is
+# missing or stale renders live
+if(APPLE)
+    set(JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR $<TARGET_BUNDLE_CONTENT_DIR:jasperengine-editor>/Resources/vfx/thumbnails)
+else()
+    set(JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR $<TARGET_FILE_DIR:jasperengine-editor>/vfx/thumbnails)
+endif()
+if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails)
+    add_custom_command(TARGET jasperengine-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails ${JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR}
+        VERBATIM)
+endif()
 
 set(JASPERENGINE_EDITOR_INSTALL_TARGETS jasperengine-editor)
 
@@ -2405,6 +2425,14 @@ endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/titleart/fonts DESTINATION ${JASPERENGINE_TITLEART_INSTALL_DIR})
 if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails)
     install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails DESTINATION ${JASPERENGINE_TITLEART_INSTALL_DIR})
+endif()
+# The Visual Effects library's thumbnails beside the editor (VFX R79)
+if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails)
+    if(APPLE)
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails DESTINATION bin/${JASPERENGINE_BUNDLE_NAME}.app/Contents/Resources/vfx)
+    else()
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails DESTINATION bin/vfx)
+    endif()
 endif()
 
 # The starter library beside the editor: the editor reads it in place (FileUtils::getSoundLibraryDir),

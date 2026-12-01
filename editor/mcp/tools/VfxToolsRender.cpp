@@ -3,7 +3,8 @@
 
 // The `vfx` group's renders (docs/specs/VFX-visual-effects.md R43-R46, R90, R92-R97): preview_vfx
 // (the filmstrip, the effect report and its checks, `try` and `compare` rows, scene mode),
-// bake_vfx (the four outputs through VfxSheetWriter as one undo step, and a video through FFmpeg),
+// bake_vfx (the one bake of vfx/VfxBake.h the Designer's Bake panel runs: the four outputs as one undo
+// step, and a video through FFmpeg),
 // list_vfx_library's sheet and edit_vfx's preview. Every image comes from the one preview renderer
 // (vfx/VfxPreviewRender.h) and every report from the one request builder (vfx/VfxReport.h), so the
 // Designer, the Inspector and `check --vfx` show the same numbers. Renders run as jobs on the main
@@ -17,35 +18,25 @@
 #include "Project.h"
 #include "PostProcessingPresets.h"
 #include "command/UndoOrigin.h"
-#include "htmlui/VideoImporter.h"
 #include "io/watch/FileWatchService.h"
 #include "mcp/McpContext.h"
 #include "mcp/McpJobs.h"
 #include "mcp/McpRefs.h"
-#include "recorder/RecorderSession.h"
-#include "recorder/RecorderSettings.h"
-#include "titleart/anim/TitleFlipbookBaker.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
 #include "util/NearestName.h"
 #include "util/QaChecks.h"
 #include "util/SafeWrite.h"
-#include "vcs/ProcessExec.h"
-#include "vfx/VfxBaked.h"
+#include "vfx/VfxBake.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxPreviewRender.h"
 #include "vfx/VfxSheetWriter.h"
 #include "vfx/VisualEffectDocument.h"
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
 #include <optional>
-#include <thread>
 
 namespace jasperengine::editor::mcp::vfxtools {
 
@@ -236,11 +227,6 @@ namespace {
         out["state_hash"] = report.value("state_hash", "");
         out["fails"] = fails;
         return out;
-    }
-
-    std::string vfxpFfmpegMissing(const std::string& why) {
-        return "Movie needs FFmpeg with an H.264 encoder (" + why + "): set it in Preferences > External Tools > FFmpeg, or bake a sequence. "
-               "Nothing was written.";
     }
 
     Json vfxpSizeJson(const std::vector<vfxedit::VfxBakeSizeRow>& rows) {
@@ -616,74 +602,6 @@ void replyWithPreview(const CallPtr& call, const std::string& relative, const vf
 
 // ==================================================================== bake_vfx
 
-namespace {
-
-    struct VfxpVideo {
-        std::atomic<bool> done{false};
-        bool ok = false;
-        std::string error;
-        std::string bytes;
-    };
-
-    // The opaque frames into a movie through the user's FFmpeg, as the Recorder encodes (its encoder
-    // pick and command line), on a thread of its own: runProcess never runs on the main thread
-    void vfxpEncode(std::shared_ptr<VfxpVideo> video, std::string raw, int width, int height, int fps, bool mov) {
-        std::thread([video, raw = std::move(raw), width, height, fps, mov]() mutable {
-            std::string why;
-            const std::string ffmpeg = htmlui::VideoImporter::findFfmpeg(&why);
-            if (ffmpeg.empty()) {
-                video->error = vfxpFfmpegMissing(why);
-                video->done = true;
-                return;
-            }
-            vcs::ProcessSpec probe;
-            probe.exe = FileUtils::pathFromUtf8(ffmpeg);
-            probe.args = {"-hide_banner", "-encoders"};
-            probe.timeoutMs = 20000;
-            const std::vector<std::string> encoders = recorder::parseEncoders(vcs::runProcess(probe).out);
-            const std::string encoder = mov ? (recorder::hasProRes(encoders) ? std::string("prores_ks") : std::string()) : recorder::pickH264(encoders);
-            if (encoder.empty()) {
-                video->error = mov ? std::string("MOV (ProRes 422 HQ) needs FFmpeg with prores_ks. Nothing was written.")
-                                   : vfxpFfmpegMissing("this FFmpeg has no H.264 encoder (libx264, h264_videotoolbox, h264_mf, h264_nvenc, ...)");
-                video->done = true;
-                return;
-            }
-            std::error_code ec;
-            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            // FFmpeg writes outside the project; the bytes enter it through the bake's undo step
-            const fs::path temp = fs::temp_directory_path(ec) / ("jasperengine-vfx-" + std::to_string(stamp) + (mov ? ".mov" : ".mp4"));
-            vcs::ProcessSpec spec;
-            spec.exe = FileUtils::pathFromUtf8(ffmpeg);
-            spec.args = recorder::movieArguments(encoder, mov ? recorder::Format::Mov : recorder::Format::Mp4, recorder::Quality::High, width, height,
-                                                 fps, temp);
-            spec.stdinData = std::move(raw);
-            spec.timeoutMs = 600000;
-            const vcs::ProcessResult ran = vcs::runProcess(spec);
-            if (!ran.ok()) {
-                video->error = "FFmpeg failed: " + ran.message() + " Nothing was written.";
-            } else {
-                std::ifstream in(temp, std::ios::binary);
-                video->bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-                video->ok = !video->bytes.empty();
-                if (!video->ok) video->error = "FFmpeg wrote no movie. Nothing was written.";
-            }
-            fs::remove(temp, ec);
-            video->done = true;
-        }).detach();
-    }
-
-    TitleFlipbookBudget vfxpBudget(Project* project) {
-        TitleFlipbookBudget budget;
-        const vfxedit::VfxQaSettings& qa = project->getVfxQaSettings();
-        budget.desktop = qa.bakeMibDesktop;
-        budget.mobile = qa.bakeMibMobile;
-        budget.androidEtc2 = qa.bakeMibMobile;
-        budget.web = qa.bakeMibWeb;
-        return budget;
-    }
-
-} // namespace
-
 void bakeVfxTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -698,91 +616,31 @@ void bakeVfxTool(const CallPtr& call) {
         call->fail(relative + ": " + error);
         return;
     }
-    const std::string output = args.value("output", std::string());
-    if (!output.empty() && output != "sprite_sheet" && output != "sequence" && output != "still" && output != "baked" && output != "video") {
-        call->fail("output is sprite_sheet, sequence, still, baked or video (none: the sheet image, nothing written).");
+    // the one bake (vfx/VfxBake.h), as the Designer's Bake and Record panels run it
+    vfxedit::VfxBakeSettings settings;
+    settings.output = args.value("output", std::string());
+    settings.start = args.value("start", 0.0);
+    settings.end = args.value("end", -1.0);
+    settings.fps = args.value("fps", 30.0);
+    settings.hasFrames = args.contains("frames");
+    settings.frames = args.value("frames", 1);
+    settings.cellWidth = settings.cellHeight = args.value("cell", 256);
+    settings.view = args.value("view", std::string("front"));
+    settings.includeLook = args.value("include_look", false);
+    settings.name = args.value("name", absolute.stem().string());
+    settings.hasFolder = args.contains("folder");
+    settings.folder = args.value("folder", std::string());
+    settings.overwrite = args.value("overwrite", false);
+    vfxedit::VfxBakePlan plan;
+    if (!vfxedit::planVfxBake(document->doc(), relative, settings, plan, error)) {
+        call->fail(error);
         return;
     }
-    vfxedit::VfxCaptureRequest capture;
-    capture.path = relative;
-    capture.hasDocument = true;
-    capture.document = document->doc();
-    capture.start = args.value("start", 0.0);
-    capture.end = args.value("end", -1.0);
-    double fps = args.value("fps", 30.0);
-    const double duration = capture.document.duration;
-    if (!(capture.start >= 0.0) || (capture.end >= 0.0 && capture.end <= capture.start)) {
-        call->fail("start and end are seconds of the clip, end after start.");
-        return;
-    }
-    const double span = (capture.end >= 0.0 ? capture.end : duration) - capture.start;
-    if (args.contains("frames")) {
-        const int frames = args.value("frames", 1);
-        if (frames < 1 || frames > VfxSheetWriter::MAX_FRAMES || !(span > 0.0)) {
-            call->fail("frames is 1 to 256 over a range after start.");
-            return;
-        }
-        fps = frames / span;
-        capture.end = capture.start + span;
-    }
-    if (!(fps > 0.0) || fps > 60.0) {
-        call->fail("fps is 1 to 60.");
-        return;
-    }
-    if (output == "still") capture.end = capture.start + 1.0 / fps;
-    capture.fps = fps;
-    if (output != "still" && span * fps > VfxSheetWriter::MAX_FRAMES + 0.5) {
-        call->fail("That is " + std::to_string(static_cast<int>(std::ceil(span * fps))) + " frames; a bake holds at most 256: lower fps, give "
-                   "frames, or bake a shorter range (start, end).");
-        return;
-    }
-    int cell = args.value("cell", 256);
-    if (cell < 16 || cell > 1024) {
-        call->fail("cell is 16 to 1024 pixels.");
-        return;
-    }
-    // a movie's 4:2:0 colour needs even sides
-    if (output == "video" && cell % 2) cell++;
-    capture.cellWidth = capture.cellHeight = cell;
-    capture.view = args.value("view", std::string("front"));
-    if (capture.view != "front" && capture.view != "three_quarter" && capture.view != "side" && capture.view != "top") {
-        call->fail("view is front, three_quarter, side or top.");
-        return;
-    }
-    capture.includeLook = args.value("include_look", false);
-    capture.background = capture.document.preview.background;
-    capture.opaque = output == "video";
-
-    std::string name = args.value("name", absolute.stem().string());
-    bool mov = false;
+    const std::string output = plan.settings.output;
     if (output == "video") {
-        for (const char* extension : {".mp4", ".mov"}) {
-            const std::string ext = extension;
-            if (name.size() > ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
-                mov = ext == ".mov";
-                name.resize(name.size() - ext.size());
-            }
-        }
-    }
-    error = VfxSheetWriter::validateName(name);
-    if (!error.empty()) {
-        call->fail("name: " + error);
-        return;
-    }
-    const std::string folder = args.value("folder", fs::path(relative).parent_path().generic_string());
-    const bool overwrite = args.value("overwrite", false);
-    Json notes = Json::array();
-    if (output == "baked" && (name != absolute.stem().string() || folder != fs::path(relative).parent_path().generic_string()))
-        notes.push_back("The Baked render mode and stale_bake read " + absolute.stem().string() + vfx::VFX_BAKE_JSON_SUFFIX +
-                        " beside the effect; this bake is elsewhere.");
-    if (output == "video") {
-        const recorder::FfmpegInfo& info = recorder::RecorderSession::get().ffmpeg();
-        if (info.probed && (info.path.empty() || (!mov && info.h264.empty()))) {
-            call->fail(vfxpFfmpegMissing(info.why));
-            return;
-        }
-        if (mov && info.probed && !info.proRes) {
-            call->fail("MOV (ProRes 422 HQ) needs FFmpeg with prores_ks. Nothing was written.");
+        error = vfxedit::vfxVideoRefusal(plan.settings.mov);
+        if (!error.empty()) {
+            call->fail(error);
             return;
         }
     }
@@ -790,159 +648,70 @@ void bakeVfxTool(const CallPtr& call) {
     McpContext* ctx = &call->ctx();
     const fs::path root = project->getProjectPath();
     const std::string title = (output.empty() ? "Preview Bake " : "Bake Visual Effect ") + relative;
-    const TitleFlipbookBudget budget = vfxpBudget(project);
-
-    if (output == "video") {
-        auto video = std::make_shared<VfxpVideo>();
-        auto started = std::make_shared<bool>(false);
-        auto frameCount = std::make_shared<int>(0);
-        runVfxTicks(call, "bake_vfx", title, [=](VfxTaskResult& result) {
-            if (!vfxpSameProject(ctx, project, root)) {
-                result.ok = false;
-                result.text = "Another project was opened while " + relative + " baked; nothing was written.";
-                return true;
-            }
-            if (!*started) {
-                vfxedit::VfxCapture captured;
-                std::string why;
-                if (!vfxedit::captureVfxFrames(project, capture, captured, why) || captured.frames.empty()) {
-                    result.ok = false;
-                    result.text = "The capture of " + relative + " failed: " + (why.empty() ? std::string("no frames") : why) + " Nothing was written.";
-                    return true;
-                }
-                const int width = captured.frames.front().getWidth(), height = captured.frames.front().getHeight();
-                const uint64_t bytes = static_cast<uint64_t>(width) * height * 4 * captured.frames.size();
-                if (bytes > (uint64_t(512) << 20)) {
-                    result.ok = false;
-                    result.text = "That is " + std::to_string(bytes >> 20) + " MiB of frames: lower fps, frames or cell. Nothing was written.";
-                    return true;
-                }
-                std::string raw;
-                raw.reserve(static_cast<size_t>(bytes));
-                for (const PoseImage& frame : captured.frames) raw.append(reinterpret_cast<const char*>(frame.data()), frame.getPixels().size());
-                *frameCount = static_cast<int>(captured.frames.size());
-                vfxpEncode(video, std::move(raw), width, height, static_cast<int>(std::lround(fps)), mov);
-                *started = true;
-                return false;
-            }
-            if (!video->done) return false;
-            if (!video->ok) {
-                result.ok = false;
-                result.text = video->error;
-                return true;
-            }
-            const std::string file = (folder.empty() ? std::string() : folder + "/") + name + (mov ? ".mov" : ".mp4");
-            std::string why;
-            const std::vector<vfxedit::VfxBakeFile> files = {vfxedit::VfxBakeFile{file, video->bytes}};
-            if (!VfxSheetWriter::commit(project, files, overwrite, "Record Visual Effect Video", why)) {
-                result.ok = false;
-                result.text = "Nothing was written: " + why;
-                return true;
-            }
-            result.text = relative + ": " + std::to_string(*frameCount) + " frames at " + std::to_string(static_cast<int>(std::lround(fps))) +
-                          " fps, opaque, written to " + file + " as one undo step.";
-            result.structured = {{"written", Json::array({file})}, {"frames", *frameCount}, {"fps", std::lround(fps)}, {"undo", {{"scope", "project"}}},
-                                 {"next", "A Video Player plays it; the effect itself plays live through a Visual Effect."}};
-            return true;
-        });
-        return;
-    }
-
-    runVfxTask(call, "bake_vfx", title, [=]() {
-        VfxTaskResult result;
+    auto run = std::make_shared<vfxedit::VfxBakeRun>(project, plan);
+    runVfxTicks(call, "bake_vfx", title, [=](VfxTaskResult& result) {
         if (!vfxpSameProject(ctx, project, root)) {
+            run->cancel();
             result.ok = false;
             result.text = "Another project was opened while " + relative + " baked; nothing was written.";
-            return result;
+            return true;
         }
-        vfxedit::VfxCapture captured;
-        std::string why;
-        if (!vfxedit::captureVfxFrames(project, capture, captured, why) || captured.frames.empty()) {
+        if (!run->step()) return false;
+        if (run->state() == vfxedit::VfxBakeRun::State::Failed) {
             result.ok = false;
-            result.text = "The capture of " + relative + " failed: " + (why.empty() ? std::string("no frames") : why) + " Nothing was written.";
-            return result;
+            result.text = run->error();
+            return true;
         }
-        const int frames = static_cast<int>(captured.frames.size());
-        const int width = captured.frames.front().getWidth(), height = captured.frames.front().getHeight();
-        Json warnings = notes;
-        for (const std::string& w : captured.warnings) warnings.push_back(w);
-
-        // the picture of the run: every frame on one grid (one frame for a still)
-        PoseImage sheet;
-        vfxedit::VfxSpriteSheetLayout layout;
-        if (output == "still") {
-            sheet = captured.frames.front();
-            layout.columns = layout.rows = 1;
-            layout.cellWidth = width;
-            layout.cellHeight = height;
-        } else if (!VfxSheetWriter::composeSpriteSheet(captured.frames, sheet, layout, why)) {
+        const vfxedit::VfxBakeOutputFiles& made = run->output();
+        if (!output.empty() && !run->commit(plan.settings.overwrite)) {
             result.ok = false;
-            result.text = why + " Nothing was written.";
-            return result;
+            result.text = run->error();
+            return true;
         }
-        Json structured = {{"frames", frames}, {"fps", vfxpRound(capture.fps)}, {"cell", {width, height}},
-                           {"sheet", {{"width", layout.width()}, {"height", layout.height()}, {"columns", layout.columns}, {"rows", layout.rows}}},
+        const double fps = plan.capture.fps;
+        if (output == "video") {
+            const std::string& file = made.files.front().path;
+            result.text = relative + ": " + std::to_string(made.frames) + " frames at " + std::to_string(static_cast<int>(std::lround(fps))) +
+                          " fps, opaque, written to " + file + " as one undo step.";
+            result.structured = {{"written", Json::array({file})}, {"frames", made.frames}, {"fps", std::lround(fps)}, {"undo", {{"scope", "project"}}},
+                                 {"next", "A Video Player plays it; the effect itself plays live through a Visual Effect."}};
+            return true;
+        }
+        Json structured = {{"frames", made.frames}, {"fps", vfxpRound(fps)}, {"cell", {made.width, made.height}},
+                           {"sheet", {{"width", made.layout.width()}, {"height", made.layout.height()}, {"columns", made.layout.columns}, {"rows", made.layout.rows}}},
                            {"alpha", "straight, from a draw on black and one on white: additive light keeps its glow"}};
-        int sizedWidth = layout.width(), sizedHeight = layout.height();
-        std::string text = relative + ": " + std::to_string(frames) + " frame(s) of " + std::to_string(width) + "x" + std::to_string(height) + " px at " +
-                           std::to_string(static_cast<int>(std::lround(capture.fps))) + " fps, straight alpha.";
+        std::string text = relative + ": " + std::to_string(made.frames) + " frame(s) of " + std::to_string(made.width) + "x" + std::to_string(made.height) +
+                           " px at " + std::to_string(static_cast<int>(std::lround(fps))) + " fps, straight alpha.";
         if (output.empty()) {
             structured["next"] = "The same arguments plus output (sprite_sheet, sequence, still, baked or video) write files as one undo step.";
             text += " Nothing written (no output).";
         } else {
-            std::vector<vfxedit::VfxBakeFile> files;
-            std::vector<std::string> sheetWarnings;
-            bool made = false;
-            if (output == "sprite_sheet") {
-                made = VfxSheetWriter::spriteSheetFiles(folder, name, captured.frames, files, sheetWarnings, why);
-            } else if (output == "sequence") {
-                made = VfxSheetWriter::sequenceFiles(folder, name, captured.frames, files, why);
-            } else if (output == "still") {
-                made = VfxSheetWriter::stillFiles(folder, name, captured.frames.front(), files, why);
-            } else {
-                vfxedit::VfxBakedInfo info;
-                info.fps = capture.fps;
-                info.originX = captured.originX;
-                info.originY = captured.originY;
-                info.worldSize = captured.worldSize;
-                info.additive = captured.additive;
-                info.recipe = captured.recipe;
-                vfxedit::VfxBakedPacking packing;
-                made = VfxSheetWriter::bakedFiles(folder, name, captured.frames, info, files, &packing, why);
-                if (made) {
-                    sizedWidth = packing.image.getWidth();
-                    sizedHeight = packing.image.getHeight();
-                    structured["baked"] = {{"width", sizedWidth}, {"height", sizedHeight}, {"distinct_frames", packing.cells.size()}};
-                }
-            }
-            if (!made || !VfxSheetWriter::commit(project, files, overwrite, "Bake Visual Effect", why)) {
-                result.ok = false;
-                result.text = "Nothing was written: " + why;
-                return result;
-            }
-            for (const std::string& w : sheetWarnings) warnings.push_back(w);
+            if (made.baked)
+                structured["baked"] = {{"width", made.bakedWidth}, {"height", made.bakedHeight}, {"distinct_frames", made.distinctFrames}};
             Json written = Json::array();
-            for (const vfxedit::VfxBakeFile& f : files) written.push_back(f.path);
+            for (const vfxedit::VfxBakeFile& f : made.files) written.push_back(f.path);
             structured["written"] = written;
             structured["undo"] = {{"scope", "project"}};
             structured["next"] = output == "baked" ? "A Visual Effect with Render Mode Baked (or Auto on the Low tier) plays it; editing the effect makes it stale (stale_bake)."
                                                    : "Undo with scope project removes these files.";
-            text += " Wrote " + std::to_string(files.size()) + " file(s) as one undo step \"Bake Visual Effect\".";
+            text += " Wrote " + std::to_string(made.files.size()) + " file(s) as one undo step \"Bake Visual Effect\".";
         }
         if (output != "sequence") {
-            const Json sizes = vfxpSizeJson(VfxSheetWriter::sizeReport(sizedWidth, sizedHeight, budget));
+            const Json sizes = vfxpSizeJson(made.sizes);
             structured["size"] = sizes;
             for (const Json& s : sizes) {
                 if (s.value("over", false)) text += " Over the " + s.value("family", "") + " budget (" + Json(s["mib"]).dump() + " MiB).";
             }
         }
+        Json warnings = Json::array();
+        for (const std::string& w : made.warnings) warnings.push_back(w);
         structured["warnings"] = warnings;
         if (!warnings.empty()) text += " " + std::to_string(warnings.size()) + " warning(s), first: " + warnings.front().get<std::string>();
         ToolImage image;
-        if (pngImage(sheet, image)) result.images.push_back(image);
+        if (pngImage(made.sheet, image)) result.images.push_back(image);
         result.text = text;
         result.structured = std::move(structured);
-        return result;
+        return true;
     });
 }
 
