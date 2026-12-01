@@ -1105,10 +1105,11 @@ def overlaps(a: dict, b: dict) -> bool:
 
 
 async def dock_rules_window(ed: Editor, sid: int) -> None:
-    """The floating Tile Rules window dragged by its title bar onto the middle of the Project panel:
-    docked there as a tab, it no longer covers the Scene view"""
+    """The floating Tile Rules window dragged by its title bar onto the middle of the Inspector's panel
+    (the tallest; in the short bottom panel the window's lists would be clipped): docked there as a
+    tab, it no longer covers the Scene view"""
     view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
-    panel = (await ed.call("focus_window", window="project"))["rect"]
+    panel = (await ed.call("focus_window", window="inspector"))["rect"]
     await ui_input.frames(ed, 4)
     close = await ui(ed).find("#CLOSE", RULES_WINDOW)
     ed.check(close is not None, "the floating Tile Rules window's title bar")
@@ -1120,6 +1121,23 @@ async def dock_rules_window(ed: Editor, sid: int) -> None:
     await ui_input.frames(ed, 8)
     docked = (await ui(ed).find("##coverageActive", RULES_WINDOW))["window_rect"]
     ed.check(not overlaps(docked, view), f"docked, the window {docked} leaves the Scene view {view} free")
+
+
+async def close_rules_window(ed: Editor) -> None:
+    """The Tile Rules window closed by its close button: the title bar's when it floats, its dock tab's
+    when docked (on the tab bar at the top of its panel)"""
+    await close_window(ed, RULES_WINDOW)
+    root = await ui(ed).find("##coverageActive", RULES_WINDOW, frames=8)
+    if root is None:
+        return
+    panel = root["window_rect"]
+    buttons = [i["rect"] for i in (await ed.call("find_ui_item", label="#CLOSE")).get("items", []) if i.get("visible", True)]
+    on_tabs = [b for b in buttons if panel["x"] <= b["x"] + b["width"] / 2 <= panel["x"] + panel["width"]
+               and panel["y"] - 40 <= b["y"] + b["height"] / 2 <= panel["y"] + 40]
+    ed.check(bool(on_tabs), f"the docked Tile Rules tab's close button near {panel}: {buttons}")
+    await ui(ed).click(ui(ed).centre(min(on_tabs, key=lambda b: abs(b["y"] - panel["y"]))))
+    await ui_input.frames(ed, 4)
+    ed.check(await ui(ed).find("##coverageActive", RULES_WINDOW, frames=8) is None, "the Tile Rules window closed")
 
 
 async def tile_rules_in_a_scene(ed: Editor) -> None:
@@ -1181,7 +1199,7 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     rect = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
     # the cell is brought to a corner of the view outside the Tile Rules window (docked, it covers
     # none; floating, it would cover part)
-    win = (await ui(ed).find("##addValue", RULES_WINDOW))["window_rect"]
+    win = (await ui(ed).find("##coverageActive", RULES_WINDOW))["window_rect"]
     spot = None
     for fx, fy in ((0.12, 0.15), (0.88, 0.15), (0.12, 0.85), (0.88, 0.85), (0.5, 0.15), (0.5, 0.85)):
         px, py = rect["x"] + rect["width"] * fx, rect["y"] + rect["height"] * fy
@@ -1284,9 +1302,8 @@ async def test_tile_rules_window(ed: Editor):
     grid's ring grows the pattern, a second click flips a cell to "not" and a right click clears it
     (stored trimmed), a tile picked; each a project undo step, and undo restores the file and the
     window; Ctrl+D duplicates with a new id and salt; a drag reorders rules; an unused value deletes at
-    once, a used one asks with its counts in a modal an agent answers; a template dialog writes a group;
-    then, with the window docked, the scene parts (tile_rules_in_a_scene) and the terrain-set and remap
-    dialogs"""
+    once, a used one asks with its counts in a modal an agent answers; the template, terrain-set and remap
+    dialogs write groups; then, with the window docked, the scene parts (tile_rules_in_a_scene)"""
     rows: list = []
     try:
         made = await ed.call("edit_tile_rules", path=RULES, output=True, values=[{"name": "Solid", "collision": "solid"}],
@@ -1413,11 +1430,11 @@ async def test_tile_rules_window(ed: Editor):
         await ui_input.frames(ed, 8)
         await rules_shot(ed, "window")
         rows = walls_groups(ed)
-        await tile_rules_in_a_scene(ed)
         await terrain_set_and_remap_dialogs(ed)
+        await tile_rules_in_a_scene(ed)
     finally:
         await ui(ed).release_all()
-        await close_window(ed, RULES_WINDOW)
+        await close_rules_window(ed)
     ed.check(len(rows) == 2, f"two groups at the end: {[g['name'] for g in rows]}")
 # ---- S104 M7, objects on the grid (docs/specs/S104-level-design.md R96, R98 to R100, R112; the
 # objects part of AC26): an Object Layer made from the menu and from the palette, the Objects tab,
@@ -1969,6 +1986,7 @@ async def test_layer_inspector_rows(ed: Editor):
     await ui(ed).click_revealed("Edit Rules", "Inspector")
     await editing("ground@16x16.tilerules|Main")
     await vshot(ed, "values-edit-rules")
+    await close_rules_window(ed)
     await ed.call("undo", scope="project")
     ed.check_eq([layer["name"] for layer in json.loads((ed.project / rules).read_text())["layers"]], ["Main"], "undo took Shadow back")
     await ed.call("select_entities", scene=sid, entities=[V["values"]])
