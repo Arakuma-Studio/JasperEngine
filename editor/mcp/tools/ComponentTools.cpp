@@ -222,6 +222,8 @@ void getEntityTool(const CallPtr& call) {
             {"scale", McpValues::toJson(transform->worldScale)}
         };
     }
+    // the size of what it draws (an imported model's, to choose its scale): its meshes and its children's
+    if (Json bounds = McpValues::meshBoundsJson(registry, entity); !bounds.is_null()) data["bounds"] = std::move(bounds);
 
     // prefab instance membership and overrides
     Prefab::ObjectOverrides overrides;

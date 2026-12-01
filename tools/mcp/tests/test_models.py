@@ -143,6 +143,27 @@ async def test_new_project_preserves_hierarchy(ed: Editor):
     ed.check(harness.find_key(info["mesh_nodes"][0]["drawn_by"], "id", "entity_id") != box, "... and the layout")
 
 
+async def test_model_bounds_in_edit_mode(ed: Editor):
+    """#510: get_model_info and get_entity give the size of a model's meshes in edit mode, in its own
+    space (local) and in the scene (world, its scale and position applied); the box is 1 x 1 x 1."""
+    box = (await ed.call("create_entity", type="model", name="SizedBox", model="assets/models/box.gltf"))["entity_id"]
+    await model_info(ed, box)
+    await ed.call("set_transform", entity=box, position=[10, 0, 0], scale=[2, 3, 4])
+
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    info = await ed.call("get_model_info", entity=box)
+    bounds = info.get("bounds")
+    ed.check(isinstance(bounds, dict), f"get_model_info has bounds: {info!r}")
+    near(bounds["local"]["size"], [1, 1, 1], "local size")
+    near(bounds["world"]["size"], [2, 3, 4], "world size")
+    near(bounds["world"]["center"], [10, 0, 0], "world centre")
+    entity = await ed.call("get_entity", entity=box, detail="summary")
+    near(entity["bounds"]["world"]["size"], [2, 3, 4], "get_entity's world size")
+    await ed.call("delete_entities", entities=[box])
+
+
 async def test_node_material_error_names_root(ed: Editor):
     shark = (await ed.call("create_entity", type="model", name="Shark", model="assets/models/shark.fbx",
                            values={"model": {"preserveHierarchy": False}}))["entity_id"]

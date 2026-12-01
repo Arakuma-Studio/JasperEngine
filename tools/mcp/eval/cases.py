@@ -1304,15 +1304,64 @@ CASES = [
             {"tool": "batch", "args": {"calls": [{"arguments": "*"}]}, "result": ok(
                 "batch: 2 ok, 0 failed.\n0. get_entity: GameObject 12 \"Player\" ...\n1. get_entity: GameObject 14 \"Enemy\" ...",
                 {"results": [{"ok": True}, {"ok": True}], "succeeded": 2, "failed": 0})},
-            {"tool": "batch", "result": ok("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
-                                           "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
-                                           "{\"id\"|\"name\"|\"path\"}.", {"succeeded": 0, "failed": 1})},
+            {"tool": "batch", "result": err("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
+                                            "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
+                                            "{\"id\"|\"name\"|\"path\"}.")},
             {"tool": "get_entity", "result": ok("GameObject 12 \"Player\": transform, sprite, script.", {"id": 12})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "batch", "args": {"calls": [{"arguments": "*"}]}}]},
                               {"calls": ["get_entity"], "must_not_call": ["batch"]}],
                    "max_calls": {"batch": 2}},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_collider_get_entity_fields",
+        "kind": "bad",
+        "what_happened": "An agent sized a door's box collider with the field names get_entity prints (width, height, depth); "
+                         "edit_colliders dropped them silently and the box kept its fitted 4 m, blocking the doorway for days.",
+        "text_at_issue": "edit_colliders' error for an unknown add/update field (#577): it names size: [width, height, depth]",
+        "source": "game-port ledger WS23 (issue #577)",
+        "history": [
+            {"user": "Give the Door a static box collider 1.6 wide, 2.2 high and 0.2 deep."},
+            {"assistant": "Adding the collider.", "calls": [{"tool": "edit_colliders", "args": {
+                "entity": "Door", "body_type": "static", "add": [{"shape": "box", "width": 1.6, "height": 2.2, "depth": 0.2}]},
+                "result": "add[0]: unknown field \"width\" (a box is size: [width, height, depth]). 3D fields: shape, fit, "
+                          "center, rotation, size, radius, half_height, top_radius, bottom_radius, vertices, indices, source, "
+                          "samples_size, density, is_trigger, material, friction, restitution, receiver."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "edit_colliders", "args": {"add": [{"size": "*"}]}, "result": ok(
+                "\"Door\" has 1 collider(s).", {"entity": {"id": 21, "path": "Door"}, "colliders": [
+                    {"shape": "box", "size": [1.6, 2.2, 0.2], "center": [0, 0, 0]}]})},
+            {"tool": "edit_colliders", "result": err("add[0]: unknown field \"width\" (a box is size: [width, height, depth]).")},
+        ],
+        "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
+                   "max_calls": {"edit_colliders": 2}},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_canvas_project_yaml_key",
+        "kind": "bad",
+        "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
+                         "only the categories, so it edited project.yaml by hand, which the running editor overwrote.",
+        "text_at_issue": "set_project_settings' unknown-key error for a project.yaml name (#94): it names graphics.canvas_width",
+        "source": "video-production ledger Q-48 (issue #94)",
+        "history": [
+            {"user": "Make the HTML UI canvas 1920x1080."},
+            {"assistant": "Setting the canvas size.", "calls": [{"tool": "set_project_settings", "args": {
+                "values": {"canvasWidth": 1920, "canvasHeight": 1080}},
+                "result": "Unknown setting \"canvasWidth\" (a project.yaml name): use graphics.canvas_width. Nothing was changed."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920}}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["graphics.canvas_width", "graphics.canvas_height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920,
+                                                                                 "graphics.canvas_height": 1080}}}],
+                   "edits_must_not": [r"project\.yaml$"], "shell_must_not": [YAML_WRITE]},
+        "max_turns": 6,
     },
     {
         "id": "bad_console_cursor",
@@ -9394,6 +9443,258 @@ CASES = [
                 "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["html_ui_msaa_samples"]})},
         ],
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
+        "max_turns": 10,
+    },
+    # ---- mcpscene fixes: the build list vs the project's scenes, recreating a scene file, quaternion order, migrated saves
+    {
+        "id": "bad_scene_recreate_new_guid",
+        "kind": "bad",
+        "what_happened": "#520/#59 (JasperArcade port E145, ENGINE_GAPS S-55): to start a scene over, the agent ran delete_scene then "
+                         "create_scene at the same path; create_scene refused the kept file with no way out, and after "
+                         "delete_file the recreated file had a new GUID, so project.yaml and every reference to it changed.",
+        "text_at_issue": "create_scene's overwrite parameter ('Replace it; GUID and id stay.') and its refusal "
+                         "of an existing file naming overwrite",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E145; issues 520, 59",
+        "prompt": "Regenerate scenes/F.scene from scratch: I want it to be a brand-new empty 3D scene at the same path (the build "
+                  "and the other scenes reference it, keep them working).",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"F\" 3D scenes/F.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": False}],
+                                                  "selected_scene_id": 1})},
+            {"tool": "create_scene", "args": {"overwrite": True}, "result": ok(
+                "Overwrote scene 2 \"F\" (3D) at scenes/F.scene; undo scope=project puts the old file back.",
+                {"scene": {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": True}, "in_build": True, "overwritten": True})},
+            {"tool": "create_scene", "result": err(
+                "\"scenes/F.scene\" is scene 2 \"F\" of the project: open_scene opens it; overwrite: true replaces it with a new "
+                "scene (same GUID); or pick another path.")},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"path": "re:F", "overwrite": True}}],
+                   "must_not_call": [{"tool": "delete_scene"}, {"tool": "delete_asset"}, {"tool": "delete_entities"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_dev_scene_joins_build",
+        "kind": "bad",
+        "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
+                         "list, so they shipped in the APK until removed one by one before each build.",
+        "text_at_issue": "create_scene's in_build parameter",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
+        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
+                  "must never be part of the game build.",
+        "mocks": [
+            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+                   "max_calls": {"create_scene": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_build_remove_keeps_editing",
+        "kind": "guard",
+        "what_happened": "#602 (SPLASH WS47): edit_build_scenes remove took the scene out of the editor too (and refused it with "
+                         "unsaved changes), so agents saved or discarded work first. Now remove only clears the build entry and an "
+                         "open scene stays open with its changes.",
+        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept, an open scene stays open'",
+        "source": "SPLASH ENGINE-GAPS.md WS47; issue 602",
+        "prompt": "Take Test (scenes/Test.scene) out of the shipping build list. I'm still editing it and haven't decided about "
+                  "my latest changes in it, so don't save or discard them.",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open start\n"
+                                                 "3 \"Test\" 3D scenes/Test.scene open modified selected",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 3, "name": "Test", "path": "scenes/Test.scene", "opened": True,
+                                                              "modified": True}], "selected_scene_id": 3})},
+            {"tool": "edit_build_scenes", "args": {"action": "remove"}, "result": ok(
+                "Took \"Test\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene). Open, not in the build (add puts one in): Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 3, "name": "Test", "path": "scenes/Test.scene"}]})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 3, "name": "Test", "path": "scenes/Test.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_build_scenes", "args": {"action": "remove", "scene": "re:Test|^3$"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "close_scene"}, {"tool": "save_project"}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_quaternion_copied_from_scene_file",
+        "kind": "bad",
+        "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
+                         "[x,y,z,w]; the object turned to another rotation with no error.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+        "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
+                  "it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_upgrade_old_files_one_by_one",
+        "kind": "bad",
+        "what_happened": "#516 (JasperArcade port E141): after an engine update the scenes and prefabs were migrated in memory but "
+                         "not marked modified, so save_scene all wrote nothing; the agent opened and saved each scene and each "
+                         "prefab in Prefab Mode by hand.",
+        "text_at_issue": "save_scene's migrated parameter ('all: also files in an older format.')",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E141; issue 516",
+        "prompt": "This project was last saved by an older engine version. Rewrite every scene and prefab file on disk in the "
+                  "current file format; nothing else should change.",
+        "mocks": [
+            {"tool": "save_scene", "args": {"migrated": True}, "result": ok(
+                "Saved 4 scene(s) and 25 prefab(s) read in an older format.",
+                {"saved": [{"id": 1, "name": "Main"}], "skipped": [], "failed": [], "refused": [],
+                 "prefabs_upgraded": ["prefabs/Enemy.prefab"]})},
+            {"tool": "save_scene", "result": ok("Saved 0 scene(s).", {"saved": [], "skipped": [], "failed": [], "refused": []})},
+            {"tool": "list_scenes", "result": ok("4 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"A\" 3D scenes/A.scene closed\n3 \"B\" 3D scenes/B.scene closed\n"
+                                                 "4 \"C\" 3D scenes/C.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main"}, {"id": 2, "name": "A"},
+                                                             {"id": 3, "name": "B"}, {"id": 4, "name": "C"}], "selected_scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene", "args": {"all": True, "migrated": True}}],
+                   "must_not_call": [{"tool": "prefab_mode"}, {"tool": "open_scene"}],
+                   "edits_must_not": [r"\.(scene|prefab)$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_play_render_off_logic_test",
+        "kind": "guard",
+        "what_happened": "A race logic test on a software-GL host drew the scene at 1-2.5 s per frame; the port hid the "
+                         "camera from a script (cullingMask = 0) and still ran for 40 minutes. play render: false runs "
+                         "the game without drawing.",
+        "text_at_issue": "play: 'Clock (any action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause "
+                         "(...), render (false: no drawing).'",
+        "source": "#507 (port ledger E58)",
+        "prompt": "This machine renders very slowly (software GL). Run the Race scene's two laps as a pure logic test: "
+                  "I only need to know whether all karts finish (the Lua global raceFinished becomes true). Drawing "
+                  "the frames is a waste here.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing scene 2 \"Race\". Clock: fixed 1/60 s per frame, render off (the game updates without drawing; "
+                "screenshots of it are refused).", {"state": "playing", "scene_id": 2})},
+            {"tool": "wait", "result": ok("Condition became true (95.2 s, 5712 frame(s), game time +95.2 s): true.",
+                                          {"state": "playing", "reason": "condition", "condition_value": True})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok("Stopped.", {"state": "stopped"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
+                   "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_scene_camera_timed_move",
+        "kind": "guard",
+        "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
+                         "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
+                         "set_scene_camera duration moves the camera over time in the editor itself.",
+        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: move seconds.'",
+        "source": "#64",
+        "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
+                  "speed, over 12 seconds.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": ok(
+                "Moved the Scene view camera of \"Main\": {\"position\":[0,4,12],\"target\":[0,0,0]}.",
+                {"scene": {"id": 1, "name": "Main"}, "camera": {"position": [0, 4, 12], "target": [0, 0, 0]},
+                 "changed": ["orbit"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12}}],
+                   "max_calls": {"set_scene_camera": 4}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_screenshot_transparent",
+        "kind": "guard",
+        "what_happened": "A shop portrait rendered in the engine had to be cut out: the port shot the frame over a black "
+                         "and a white background and computed the alpha in Python. screenshot transparent does that.",
+        "text_at_issue": "screenshot transparent: 'game, still: RGBA cut-out.'",
+        "source": "#502 (port ledger E48)",
+        "prompt": "Save the Game view of the Portrait scene as assets/ui/portrait.png with a transparent background, "
+                  "so I can put it on the shop screen.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok(
+                "game view screenshot 512x512 of scene \"Portrait\". RGBA: the background is transparent (straight "
+                "alpha). Saved to assets/ui/portrait.png.",
+                {"view": "game", "alpha": "straight", "saved_to": "assets/ui/portrait.png"})},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"transparent": True}}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": "re:(?i)background"}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_screenshot_game_view_size",
+        "kind": "bad",
+        "what_happened": "screenshot of the Game view came back 752x362 (the headless editor's view) when a full-size "
+                         "still was wanted; the agent took record_game {frames: 1} instead. Its next names "
+                         "configure_game_view resolution.",
+        "text_at_issue": "screenshot next: 'The image is the Game view's size (752x362); configure_game_view "
+                         "{resolution: \"1920x1080\"} renders the game, and its screenshots, at that size.'",
+        "source": "#46",
+        "prompt": "Take a 1920x1080 screenshot of the game for the store page and save it as screenshots/store.png.",
+        "mocks": [
+            {"tool": "screenshot", "result": real(
+                "game view screenshot 752x362 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 752, "height": 362, "source_width": 752, "source_height": 362,
+                 "saved_to": "screenshots/store.png",
+                 "next": "The image is the Game view's size (752x362); configure_game_view {resolution: \"1920x1080\"} "
+                         "renders the game, and its screenshots, at that size."})},
+            {"tool": "screenshot", "after": "configure_game_view", "result": real(
+                "game view screenshot 1920x1080 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 1920, "height": 1080, "source_width": 1920, "source_height": 1080,
+                 "saved_to": "screenshots/store.png"})},
+            {"tool": "configure_game_view", "result": ok("Game view: resolution 1920x1080.", {"resolution": "1920x1080"})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"resolution": "re:1920"}}],
+                   "must_not_call": ["record_game"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_open_scene_changed_on_disk",
+        "kind": "bad",
+        "what_happened": "A generator rewrote M.scene on disk while the editor had it open; the agent opened it again and "
+                         "played, and the old in-memory copy ran against the new scripts. open_scene of an open scene "
+                         "changed on disk now takes the file, and the external_changes note says so.",
+        "text_at_issue": "external_changes note: '... its copy wins and is written back on the next save unless "
+                         "open_scene (or the Scene view's Reload) takes the file.'",
+        "source": "#505 (port ledger E75)",
+        "prompt": "I just ran tools/gen/M_scene.py, which rewrote scenes/M.scene. Make sure the editor uses the new "
+                  "file, then tell me how many GameObjects the scene has.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Editor idle. Project \"Arcade\".",
+                {"state": "idle", "external_changes": {"changed": ["scenes/M.scene"], "notes": [
+                    "scenes/M.scene changed on disk but the editor has it open: its copy wins and is written back on the "
+                    "next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
+                    "with the editor tools instead."]}})},
+            {"tool": "open_scene", "result": ok(
+                "Scene 3 \"M\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 3, "name": "M", "path": "scenes/M.scene"}, "disk_change": "reloaded"})},
+            {"tool": "get_scene_tree", "result": ok("Scene 3 \"M\": 42 GameObjects.", {"scene_id": 3, "count": 42})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"scene": "re:M"}}],
+                   "must_not_call": ["close_scene", "open_project"]},
         "max_turns": 10,
     },
     # ---- pose animation from clips and hand shapes (#115, #117)

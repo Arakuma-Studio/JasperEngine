@@ -64,6 +64,11 @@ end)
 A filter matching nothing is an error, never a pass. Stop Play first: every case starts its own
 session. The run is a job past a second (`get_job`, `cancel_job`).
 
+A logic check outside `run_tests` (a race, an AI) on a slow renderer: `play {render: false}` runs
+the game without drawing (update, physics and scripts as usual, kept until `render: true`; a paused
+game still draws for `screenshot`), with `fixed_fps` and `time_scale` for speed. A long `wait` sends
+`notifications/progress` once a second to a client that passed a `progressToken`.
+
 ## Captures
 
 `Test.capture(name)` waits for shaders and textures, reads the frame at the case's resolution and

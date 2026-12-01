@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
+#include "util/ProjectFileWrites.h"
 #include "component/VertexAnimatorComponent.h"
 #include "pool/VertexAnimationPool.h"
 #include "util/FileUtils.h"
@@ -467,8 +468,7 @@ bool VatDocument::writeUndoable(const std::string& newText, const std::string& m
     const bool written = project->getProjectCommandHistory()->addCommand(command);
     committing = wasCommitting;
     if (!written){
-        return fail(error, "writing '" + relativePath + "' failed (" +
-                    (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ")");
+        return fail(error, "writing '" + relativePath + "' failed (" + ProjectFileWrites::writeFailureReason(*failure) + ")");
     }
     return true;
 }

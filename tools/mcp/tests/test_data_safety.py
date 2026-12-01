@@ -6,8 +6,8 @@
 - test_refused_editor_opens_nothing: that refusal exits with 3 without opening the temporary
   project every editor shares, whether another editor holds that project's lock (it used to
   segfault, the Inspector drawing a frame with no scene) or it does not exist (not made).
-- test_no_project_open_keeps_drawing: a project that does not open and a temporary project another
-  editor holds: no project, no scene, and an editor that stays up and answers.
+- test_no_project_open_keeps_drawing: a last project that does not open and a temporary project
+  another editor holds: no project, no scene, and an editor that stays up and answers.
 - test_crash_recovery (AC11): an edit, the Auto Save backup it makes (JE_AUTOSAVE_INTERVAL_TEST=1:
   every 2 s), kill -9, a new editor: open_scene says a backup is there and keeps it; recovery=restore
   brings the edit back, modified; save_scene deletes the backup. A second crash with
@@ -169,15 +169,16 @@ async def test_no_project_open_keeps_drawing():
         # a busy temporary project only moves this editor to the next free one (Doriax 41a2ed0d5,
         # one per editor): a file where it goes leaves no temporary project to open
         (temp_dir / TEMP_PROJECT).write_text("not a folder\n")
-        async with Editor(project=broken, env={"TMPDIR": str(temp_dir)}) as ed:
+        # the last project, not --project: an `mcp --project` that does not open exits (project_unavailable)
+        async with Editor(project=broken, open_last=True, env={"TMPDIR": str(temp_dir)}) as ed:
             # each answer is after frames with the Inspector and the other windows drawn
             for _ in range(5):
                 await ed.call("editor_status")
-                await ed.call("wait", frames=2)
-            summary = await ed.call("get_project_summary")
-            check(not summary.get("scenes"), f"no scene is open: {summary}")
-            stderr = ed.stderr_text()
-            check("no project is open" in stderr, "stderr says no project is open:\n" + stderr[-2000:])
+            refused = await ed.call("wait", frames=2, expect_error=True)
+            check("No project is open" in refused, f"no project, no scene: {refused}")
+            log = ed.scratch.root / "editor.log"
+            await wait_for(lambda: log.exists() and "did not load" in log.read_text(errors="replace"), 30,
+                           "editor.log saying the last project did not load")
             await ed.call("editor_status")
     finally:
         shutil.rmtree(work, ignore_errors=True)

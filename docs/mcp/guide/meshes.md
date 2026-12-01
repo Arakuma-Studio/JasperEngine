@@ -123,7 +123,12 @@ warned about, and every submesh draws with the default material.
 Budgets are project settings: `quality.render_budgets.<platform>.triangles`, `.draw_calls`,
 `.mesh_memory_mb`, `.download_mb` (0 is no limit). `check_render_budgets` measures the scene's
 geometry at LOD 0 with every object drawn, an upper bound of its main view, and the cooked sizes of
-its models for that platform. No budget for a platform is an error, never a pass.
+its models for that platform. `draw_calls` counts the draws GPU Instancing merges (copies of one mesh
+and material, as the editor has loaded them) once; `draw_calls_without_instancing` counts every
+submesh. A mobile or web project with no budget of its own is held to a default one, 300,000
+triangles and 150 draw calls (`budget_source: "default"`); no desktop budget is an error, never a
+pass. `get_render_stats` with `samples` reads draws over several frames (min, average, max): one
+frame swings after a camera move.
 
 ### Read/Write
 
