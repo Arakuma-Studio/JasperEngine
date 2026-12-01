@@ -50,6 +50,7 @@ std::vector<ToolGroupInfo> buildGroups() {
         {"pixel_art", "Pixel art: checks, lints, cleanup, palettes, fonts, effect contact sheets (jasper://docs/pixel-art)."},
         {"title_art", "Title Art documents (.titleart): library, edit, render, check, export."},
         {"localization", "String Tables: keys, translations, coverage, Play misses, CSV/XLIFF (jasper://docs/localization)."},
+        {"vfx", "Visual Effects (.vfx): the library, read, edit with ops, preview with checks, bake (jasper://docs/vfx)."},
     };
     if (selftestGroupMode() > 0) {
         groups.push_back({"selftest", "Test-only group of the MCP tests (JASPER_MCP_SELFTEST_GROUP)."});
