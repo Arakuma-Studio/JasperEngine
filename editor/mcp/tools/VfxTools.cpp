@@ -365,7 +365,7 @@ namespace {
             } else {
                 vfx::Json file = vfx::Json::parse(entry->text, nullptr, false);
                 if (file.is_object()) {
-                    for (const char* key : {"format", "version", "library"}) file.erase(key);
+                    for (const char* key : {"format", "version", "library"}) file.erase(std::string(key));
                     out["values"] = fromOrdered(file);
                 }
             }
