@@ -719,6 +719,7 @@ bool applyPostProcessingPresetToScene(Project& project, uint32_t sceneId, const 
 }
 
 bool readPostProcessingPreset(const std::string& text, PostProcessingPreset& preset, std::string& error) {
+    preset = PostProcessingPreset();
     const nlohmann::json root = nlohmann::json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
         error = "not a JSON object";
@@ -731,7 +732,7 @@ bool readPostProcessingPreset(const std::string& text, PostProcessingPreset& pre
             return false;
         }
     }
-    if (!root.contains("format") || root["format"] != kPresetFormat) {
+    if (!root.contains("format") || !root["format"].is_string() || root["format"].get<std::string>() != kPresetFormat) {
         error = std::string("format must be \"") + kPresetFormat + "\"";
         return false;
     }
