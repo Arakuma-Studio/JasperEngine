@@ -986,10 +986,10 @@ void VfxLibraryPanel::Impl::drawPaths(const VfxDesignerContext& c) {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(at, ImVec2(at.x + side, at.y + side), ImGui::GetColorU32(hot ? ImGuiCol_ButtonHovered : ImGuiCol_FrameBg), Theme::dpi(4.0f));
         // the template's knots seen from three quarters, fitted into the tile
-        const spline::SplineData spline = vfx::buildSpline(vfx::makeTemplatePath(t.key));
+        const spline::SplineData shape = vfx::buildSpline(vfx::makeTemplatePath(t.key));
         std::vector<ImVec2> points;
         float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
-        for (const spline::SplineKnot& k : spline.knots()) {
+        for (const spline::SplineKnot& k : shape.knots()) {
             const ImVec2 p(k.position.x + 0.45f * k.position.z, -(k.position.y + 0.3f * k.position.z));
             minX = std::min(minX, p.x);
             minY = std::min(minY, p.y);
