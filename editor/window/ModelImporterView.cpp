@@ -361,6 +361,11 @@ void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
                         "normals and the first UV set, as normal maps are baked. None writes none.");
     form.boolField("Ship Source File", prefix + "shipSource", r.shipSource,
                    "Exports keep the source model next to its cook (code that reads the file itself).");
+    // one value for every platform (the bake reads one set): the Default tab only
+    if (tab == 0)
+        form.boolField("Generate Lightmap UVs", "generateLightmapUvs", r.generateLightmapUVs,
+                       "Unwraps each mesh into its second UV set, replacing one the file has, for baked lighting. Refused "
+                       "when a material samples the second UV set.");
 }
 
 void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
