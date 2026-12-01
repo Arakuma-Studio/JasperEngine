@@ -20,14 +20,23 @@ namespace {
         AudioEffectType type;
         const AudioSourceEffectDef* def;
         size_t index;
+        // the occlusion's cap on this Low Pass's cutoff (S104 R5); 0: none
+        float cutoffCap = 0.0f;
     };
 
     std::vector<SourceEffectSlot> sourceEffectSlots(const AudioSourceComponent& audio) {
         std::vector<SourceEffectSlot> slots;
         const size_t count = std::min(audio.effects.size(), (size_t)AudioSourceComponent::maxEffects);
+        bool capped = false;
         for (size_t i = 0; i < count; i++) {
             if (const AudioEffectInfo* info = AudioEffects::findPerSource(audio.effects[i].type)) {
-                slots.push_back({info->type, &audio.effects[i], i});
+                SourceEffectSlot slot{info->type, &audio.effects[i], i};
+                // occlusion lowers the first Low Pass that is on
+                if (audio.occlusion && !capped && info->type == AudioEffectType::LowPass && !audio.effects[i].bypass) {
+                    slot.cutoffCap = audio.occlusionLowpass;
+                    capped = true;
+                }
+                slots.push_back(slot);
             }
         }
         return slots;
@@ -40,7 +49,10 @@ namespace {
     }
 
     EffectFilters::ParamValue sourceEffectValues(const SourceEffectSlot& slot) {
-        return [slot](const AudioEffectParamInfo& param) { return SourceEffects::paramValue(*slot.def, slot.type, param); };
+        return [slot](const AudioEffectParamInfo& param) {
+            const float value = SourceEffects::paramValue(*slot.def, slot.type, param);
+            return slot.cutoffCap > 0.0f && std::string(param.name) == "cutoff" ? std::min(value, slot.cutoffCap) : value;
+        };
     }
 
     std::vector<float> sourceEffectAttributes(const SourceEffectSlot& slot, float sampleRate) {
@@ -205,6 +217,8 @@ float SourceEffects::paramValue(const AudioSourceEffectDef& effect, AudioEffectT
 
 bool SourceEffects::isActive(const AudioSourceComponent& audio, float sampleRate){
     for (const SourceEffectSlot& slot : sourceEffectSlots(audio)) {
+        // a Low Pass occlusion drives stays on the voices, open or not, so its cutoff can fall while they play
+        if (slot.cutoffCap > 0.0f) return true;
         if (!slot.def->bypass && !EffectFilters::atOffValue(slot.type, sourceEffectValues(slot), sampleRate)) return true;
     }
     return false;
@@ -287,6 +301,10 @@ void SourceEffects::update(AudioSourceComponent& audio, double scaledDt, double 
     }
 
     const std::vector<SourceEffectSlot> slots = sourceEffectSlots(audio);
+    // the occlusion's cutoff glides over the frame
+    for (const SourceEffectSlot& slot : slots) {
+        if (slot.cutoffCap > 0.0f && slot.index < moving.size()) moving[slot.index] = true;
+    }
     retireSourceEffectChain(runtime, sourceEffectTypes(slots));
     for (auto it = runtime.retired.begin(); it != runtime.retired.end();) {
         pruneSourceEffectChain(**it);

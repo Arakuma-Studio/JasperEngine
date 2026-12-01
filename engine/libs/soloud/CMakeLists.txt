@@ -29,6 +29,10 @@
 # (src/filter/soloud_biquadresonantfilter.cpp: the buffer may alias the members, so the loop reloaded
 # and stored them every sample; the arithmetic and its order are unchanged): a low-pass on each of
 # many source voices (S97 REQ-36).
+# Soloud::mMixedFrames counts the frames mix_internal mixed since the backend's init, under the audio mutex,
+# and Soloud::mBackendLatencyFrames holds the miniaudio device's period x periods (include/soloud.h,
+# src/core/soloud.cpp postinit_internal and mix_internal, src/backend/miniaudio/soloud_miniaudio.cpp):
+# AudioSystem::getDspTime and getOutputLatency, a rhythm game's clock.
 # The mix reads its global state (mFlags, the post-clip scaler, the global volume and its fader, the stream
 # time) under the audio mutex it already takes, and clips with that snapshot after the unlock; setGlobalVolume
 # and setPostClipScaler take the mutex (src/core/soloud.cpp mix_internal and clip_internal, include/soloud.h,

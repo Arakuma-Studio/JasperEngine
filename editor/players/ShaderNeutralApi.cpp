@@ -83,16 +83,18 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshRaycast", 0x6b033ad7u},
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
-        {"Audio", 0xff36e463u},
+        {"Audio", 0xac3bc887u},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an
         // Audio Source only)
         // (and AudioSource.channels reviewed: the clip's channel count, nothing drawn)
-        {"AudioSource", 0x85c30be0u},
+        // (the music's volume and pitch, the DSP clock, playScheduled, getPlaybackTime and the occlusion
+        // fields reviewed: what a voice plays and when, nothing drawn)
+        {"AudioSource", 0x574cf163u},
         {"AudioSourceEffect", 0xf5f832f0u},
-        {"AudioSystem", 0x821d0b1au},
-        {"AudioSourceComponent", 0x5f38e3ddu},
+        {"AudioSystem", 0x96434a93u},
+        {"AudioSourceComponent", 0x04442df2u},
         {"NavMeshQueryFilter", 0xda689962u},
         {"GridCell", 0xa297eb80u},
         {"NavigationSystem", 0x0b2f5764u},

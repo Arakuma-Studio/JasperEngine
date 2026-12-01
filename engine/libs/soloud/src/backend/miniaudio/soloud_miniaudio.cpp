@@ -119,6 +119,8 @@ namespace SoLoud
         }
 
         aSoloud->postinit_internal(gDevice.sampleRate, gDevice.playback.internalPeriodSizeInFrames, aFlags, gDevice.playback.channels);
+        // JasperEngine patch: what the device buffers between a mix and the speaker (AudioSystem::getOutputLatency)
+        aSoloud->mBackendLatencyFrames = gDevice.playback.internalPeriodSizeInFrames * gDevice.playback.internalPeriods;
 
         aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
 

@@ -38,12 +38,19 @@ namespace jasperengine {
         GameObject getGameObject() const;
 
         void play();
+        // Unity's PlayScheduled: plays with its first sample mixed at DSP time `dspTime`
+        // (AudioSystem::getDspTime); a time passed plays at once. Sample-accurate on the
+        // deterministic driver, within one mix block of a device's.
+        void playScheduled(double dspTime);
         void pause();
         void stop();
         void seek(double time);
 
         double getLength();
         double getPlayingTime();
+        // where the speaker is in the clip now (a rhythm game's clock): the mixed position, read
+        // live, less its start delay and AudioSystem::getOutputLatency at its pitch
+        double getPlaybackTime();
         // the loaded clip's channels as it plays (1 under Force To Mono), 0 with no clip loaded
         int getChannels() const;
 

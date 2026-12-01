@@ -1380,14 +1380,24 @@ bus holds, as in the app pause but apart from it; a source a script paused stays
 `unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
-`getVoiceCount()`.
+`getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
+driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
+its backend reports it; 0 without a device but that path).
+
+```lua run
+assert(AudioSystem.getDspTime() >= 0)
+assert(AudioSystem.getOutputLatency() >= 0)
+```
 
 `Audio` (static, free voices with no AudioSource): `Audio.play(eventOrClip [, opts])` -> `SoundHandle`
 (a Sound Event by GUID or `.soundevent` path, or a clip path; `opts = {target = GameObject (3D, follows
 it, stops when it is destroyed), position = Vector3 (3D, fixed), scene = Scene (the owner: it holds
 and stops with it; default the target's, else the main scene), volume = 1, pitch = 1, group = "SFX"
 (default the event's, else Master), delay = 0 (s), unscaled = false (the delay's time), loop = false
-(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop)}`; an unknown
+(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop), and for a voice with
+`target` or `position` its distance model as an AudioSource's: minDistance = 1, maxDistance = 1000, rolloff = 1,
+attenuation = `AudioSourceAttenuation.INVERSE_DISTANCE` (each replaces that value of the event's `spatial`),
+spatialBlend = 1 (0 plays 2D; between them a 2D voice with that share of its 3D gain and pan)}`; an unknown
 name gives an invalid handle and one warning per name per Play), `Audio.stopAll([group])` -> integer
 (the voices of `Audio.play`, triggers and one-shots, all or those on `group` or below it;
 `AudioSystem.stopAll()` also stops the sources' main voices). Inside a physics callback they run at
@@ -1409,7 +1419,10 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.onMusicBeat` (bar, beat) and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+`Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
+later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
+`getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
 `Audio.onMusicSection` (section, clip) are called in the frame whose mix holds them: frame-accurate; a stinger or a
 synced switch is the sample-exact way. A time that is negative or not a number, or an unknown `sync`, is refused
 with one warning.
@@ -1418,6 +1431,9 @@ with one warning.
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
 assert(Audio.advanceMusic() == false)
+Audio.setMusicPitch(0.82)
+assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
+Audio.setMusicPitch(1)
 Audio.onMusicBeat:add("doc", function(bar, beat) end)
 Audio.onMusicBeat:remove("doc")
 ```
@@ -1444,7 +1460,12 @@ Audio.stopAll("SFX")
 ```
 
 `AudioListener` (static, Unity's): `pause` (rw: every source but the `ignoreListenerPause` ones
-holds; a pause menu), `volume` (rw, 0..1, everything).
+holds; a pause menu), `volume` (rw, 0..1, everything). Where sounds are heard from is a component:
+`go:addAudioListener()` / `getAudioListener()` / `removeAudioListener()` (an `AudioListenerComponent`, `enabled`);
+without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZone()` / `removeAudioReverbZone()`
+(an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
+`width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
+0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
@@ -3245,8 +3266,11 @@ Clips that vary (footsteps, hits: no repeats, random pitch and volume) need no s
 
 Methods: `play()`, `pause()`, `stop()`, `seek(t)`, `loadSound(path)` (the old clip stays cached, so
 switching back decodes nothing), `destroySound()` (stops it and frees its clip when nothing else holds
-it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`,
-`getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
+it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`
+(the mixed position, read once a frame), `getPlaybackTime()` (where the speaker is now: read live, less the start
+delay and `AudioSystem.getOutputLatency()` at its pitch; a rhythm game's clock), `playScheduled(dspTime)` (Unity's
+PlayScheduled: its first sample at that `AudioSystem.getDspTime()`; sample-accurate on the deterministic driver, within
+a mix block on a device; two stems scheduled at one time start together), `getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
 `getAudioSourceComponent()`. `AudioSource(scene)` makes a 2D source on a new GameObject,
 `AudioSource(scene, true)` a 3D one; `getGameObject()` always works (an entity without a Transform
 gets one and stays 2D).
