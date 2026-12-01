@@ -2819,8 +2819,9 @@ namespace jasperengine{
 		uint64_t lightRecordUploads = 0;
 		const TextureRender& getLightRecordsTexture() const { return lightRecords; }
 	private:
-		// a submesh variant's S57 blocks and textures: resolved at load, bound per draw
-		void loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData);
+		// a submesh variant's S57 blocks and textures: resolved at load, bound per draw (standIn: the
+		// shader is another variant's, drawing until the submesh's own is ready)
+		void loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData, bool standIn);
 		void applyLightingFeatures(Submesh& submesh, ObjectRender& render, const MeshComponent& mesh);
 		// the Hair shading model's values into a lobe variant's u_fs_pbrParams
 		void writePbrHairBlock(const Submesh& submesh, unsigned char* block, size_t size) const;

@@ -7474,6 +7474,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         SubmeshShaderVariant variant;
         std::string meshShaderSrc;
         std::string depthShaderSrc;
+        // its mesh shader is the nearest ready variant's (readyStandIn), not its own
+        bool meshStandIn = false;
     };
     std::vector<SubmeshLoad> submeshLoads(mesh.numSubmeshes);
     bool shadersReady = true;
@@ -7618,6 +7620,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (nearest){
                     mesh.submeshes[i].shader = nearest;
                     standIn = true;
+                    submeshLoads[i].meshStandIn = true;
                 }
             }
             if (!mesh.submeshes[i].shader->isCreated()){
@@ -7823,10 +7826,11 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 mesh.submeshes[i].slotFSPointShadowData = shaderData.getUniformBlockIndexByName("u_fs_point_shadow_data");
             }
         }
-        loadLightingFeatureSlots(mesh.submeshes[i], shaderData);
+        loadLightingFeatureSlots(mesh.submeshes[i], shaderData, submeshLoads[i].meshStandIn);
         // S104 R55: a baked receiver whose variant left the bake out, for the
-        // variant_without_baked_lighting finding
-        {
+        // variant_without_baked_lighting finding (a stand-in says nothing of its variant: the
+        // mesh loads again with that one)
+        if (!submeshLoads[i].meshStandIn){
             std::lock_guard<std::mutex> lock(bakedLightingFallbacksMutex);
             const ShaderPool::BakedLighting bakedField = ShaderPool::getBakedLighting(meshProperties);
             if ((bakedField >= ShaderPool::BakedLighting::MASKS && mesh.submeshes[i].slotBakedLighting.first == -1) ||

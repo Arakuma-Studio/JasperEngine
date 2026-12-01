@@ -20,6 +20,7 @@
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
 #include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/AtmosphereRenderer.h"
@@ -34,6 +35,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -606,6 +608,53 @@ TEST_F(BakedLightingGpu, NoShadowAtlasBoundWithoutShadowCasters){
     EXPECT_EQ(data.getTextureIndex(TextureShaderType::SHADOWATLAS).first, -1);
     EXPECT_EQ(data.getTextureIndex(TextureShaderType::SHADOWPOINTATLAS).first, -1);
     EXPECT_NE(data.getTextureIndexByName("u_bakedLighting").first, -1);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R55: a receiver drawing a stand-in while its baked variant builds (the plain variant, which lacks
+// the bake by design: ShaderPool::getFallbackProperties) is no fallback: no "no baked lighting"
+// warning and no variant_without_baked_lighting entry, before or after its own variant comes. The
+// builder holds the baked variants "building" (the ShaderPool hook LightingGpu's OIT test uses)
+TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
+    JASPER_REQUIRE_GPU();
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Light light(&scene);
+    roomLight(light, false);
+    ASSERT_TRUE(render());
+    ASSERT_EQ(meshOf(floor).submeshes[0].shaderProperties & ShaderPool::getBakedLightingMask(), 0u);
+
+    std::atomic<bool> held{true};
+    std::atomic<int> heldAsks{0};
+    ShaderPool::setShaderBuilder([&held, &heldAsks](ShaderKey key){
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH &&
+                (ShaderPool::getPropertiesFromKey(key) & ShaderPool::getBakedLightingMask()) && held.load()){
+            heldAsks.fetch_add(1);
+            return ShaderBuildResult({}, ResourceLoadState::Loading);
+        }
+        return RuntimeShaderCompiler::request(key);
+    });
+    struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
+
+    LogCapture log;
+    HandBake bake(ROOM_PAGE, 1, 0);
+    bake.light(light, 0);
+    bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
+    scene.getBakedLightingRuntime().setData(bake.data);
+    GpuEnvironment::drawFrames(10);
+    ASSERT_GT(heldAsks.load(), 0) << "the baked variant was never asked for";
+    const Submesh& standIn = meshOf(floor).submeshes[0];
+    ASSERT_EQ(ShaderPool::getBakedLighting(standIn.shaderProperties), ShaderPool::BakedLighting::MASKS);
+    ASSERT_TRUE(standIn.shader && standIn.shader->isCreated()) << "the floor draws nothing while its variant builds";
+    ASSERT_EQ(standIn.shader->shaderData.getTextureIndexByName("u_bakedLighting").first, -1) << "not the stand-in";
+    EXPECT_EQ(log.count(D_LOG_WARN, "no baked lighting"), 0u);
+    EXPECT_TRUE(renderSystem().getBakedLightingFallbacks().empty());
+
+    held.store(false);
+    ASSERT_TRUE(render()) << "the scene never finished loading once the baked variant could build";
+    EXPECT_NE(meshOf(floor).submeshes[0].shader->shaderData.getTextureIndexByName("u_bakedLighting").first, -1);
+    EXPECT_EQ(log.count(D_LOG_WARN, "no baked lighting"), 0u);
+    EXPECT_TRUE(renderSystem().getBakedLightingFallbacks().empty());
     EXPECT_NO_ENGINE_ERRORS();
 }
 
