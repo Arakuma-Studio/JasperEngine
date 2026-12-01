@@ -21,6 +21,7 @@ namespace jasperengine {
 namespace jasperengine::editor {
 
     class CodeEditor;
+    class Project;
     class ProjectWindow;
     class ImageViewerWindow;
     class InspectorWindow;
@@ -134,6 +135,11 @@ namespace jasperengine::editor {
         // GameObject's subtree (Open in Particle Effect)
         virtual void openParticleEffect(const std::string& assetPath);
         virtual void openParticleEffectSubtree(uint32_t sceneId, uint32_t root);
+        // Opens a .vfx (absolute path) for editing: the Project window's double-click and the
+        // Inspector's Open in Visual Effect Designer (VFX R59, R60). Until the Visual Effect
+        // Designer window is there, this base version makes it the inspected asset, so the
+        // Inspector's asset page shows it; the App overrides it with the window.
+        virtual void openVisualEffect(Project* project, const std::filesystem::path& absolutePath);
         // Window > Analysis > Build Report with an export's build-report.json (S53 R21)
         virtual void openBuildReport(const std::filesystem::path& report);
         // Window > Analysis > Mesh Optimization Audit (S53 R20)

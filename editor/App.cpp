@@ -1527,6 +1527,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         case AppMenuCommand::AssetsCreateTitleArt:
             projectWindow->createAsset(AssetCreateKind::TitleArt, projectWindow->createTargetDirectory());
             break;
+        case AppMenuCommand::AssetsCreateVisualEffect:
+            projectWindow->createAsset(AssetCreateKind::VisualEffect, projectWindow->createTargetDirectory());
+            break;
         case AppMenuCommand::AddCameraShakerToMainCamera: {
             SceneProject* scene = project.getSelectedScene();
             const Entity mainCamera = scene ? project.getGameCamera(scene->id) : NULL_ENTITY;

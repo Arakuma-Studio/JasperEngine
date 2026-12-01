@@ -59,7 +59,8 @@ namespace jasperengine::editor::reflect {
         IesProfile,     // an .ies light profile (S99)
         Dialogue,       // a .dialogue (dialogue-graphs.md R13)
         VertexColors,   // a .vcolors (V1's Vertex Colors)
-        FogProfile      // a .fogprofile (docs/specs/S101-vapor.md R1)
+        FogProfile,     // a .fogprofile (docs/specs/S101-vapor.md R1)
+        VisualEffect    // a .vfx (docs/specs/VFX-visual-effects.md R24)
     };
 
     // How a field holds an asset reference (editor/asset/AssetRefSchema generates its table from the
