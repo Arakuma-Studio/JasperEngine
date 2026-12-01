@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Tile Rules documents as the editor makes and changes them (docs/specs/S104-level-design.md R107,
+// Tile Rules documents as the editor makes and changes them (docs/specs/S106-level-design.md R107,
 // R108, R117, R122, R139): the colour a new value takes, a new asset, its undoable file write, the
 // use counts a delete reports, and the preview image edit_tile_rules returns. The Tile Rules window
 // shares them.

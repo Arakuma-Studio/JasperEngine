@@ -206,7 +206,7 @@ struct SceneViewSettings {
     bool previewParticles = true; // animation edit previews (Animator, Animation windows) seek the Particle Systems under them
     // T1 R56: Alt+LMB paints the armed terrain or voxel brush's alternate instead of orbiting (Terrain3D's grammar)
     bool altAlternates = false;
-    // S104 R98: with a tile tool up in a 2D view, a right drag erases (a right click keeps the menus)
+    // S106 R98: with a tile tool up in a 2D view, a right drag erases (a right click keeps the menus)
     bool rightDragErases = true;
 
     bool operator==(const SceneViewSettings& other) const {

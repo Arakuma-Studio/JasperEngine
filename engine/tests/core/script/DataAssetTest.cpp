@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The runtime's Data Asset reader (an exported game's, docs/specs/S95-lua-runtime-gaps.md REQ-20 to
-// REQ-24) and S104 R43 to R45 (AC11): it reads every attribute key of a data class's `properties` as
+// REQ-24) and S106 R43 to R45 (AC11): it reads every attribute key of a data class's `properties` as
 // the editor does, enums by inline options and by ---@enum module (named through the export's index,
 // or by path); a stored value out of range or an enum name the list lacks is kept and warned about.
 

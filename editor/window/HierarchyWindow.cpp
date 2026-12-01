@@ -621,7 +621,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"2D Object", "Lattice", ICON_FA_BORDER_NONE, T::LATTICE, "Lattice", CREATE_IN_2D, true},
         // a Sprite showing a .titleart (S81 R6)
         {"2D Object", "Title Art", ICON_FA_WAND_MAGIC_SPARKLES, T::TITLE_ART_SPRITE, "Title Art", CREATE_IN_WORLD, true},
-        // S104 R117 (leveledit): a Level in the selected Level World or beside the selected Level, a
+        // S106 R117 (leveledit): a Level in the selected Level World or beside the selected Level, a
         // Level World with its first Level, an Object Layer under the selected Grid (else a new one)
         {"2D Object", "Level", ICON_FA_SQUARE_FULL, T::LEVEL, "Level", CREATE_IN_WORLD},
         {"2D Object", "Level World", ICON_FA_MAP, T::LEVEL_WORLD, "Level World", CREATE_IN_WORLD},
@@ -815,7 +815,7 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
     }
     if (entry.type == EntityCreationType::LEVEL || entry.type == EntityCreationType::LEVEL_WORLD ||
             entry.type == EntityCreationType::OBJECT_LAYER) {
-        // each one undo step, placed by the Level World's layout rule (S104 R65, R117); from the
+        // each one undo step, placed by the Level World's layout rule (S106 R65, R117); from the
         // GameObject menu a Level and an Object Layer go by the selection (a World, a Level, a Grid)
         const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
         const Entity target = parent != NULL_ENTITY ? parent : (selected.size() == 1 ? selected[0] : NULL_ENTITY);
@@ -1576,7 +1576,7 @@ void editor::HierarchyWindow::createTilemapGrid(const CreateMenuEntry& entry, En
     }
     auto* createLayer = new CreateEntityCmd(project, sceneProject->id, "Tilemap", EntityCreationType::TILEMAP_LAYER, grid, addToPrefab);
     history->addCommandNoMerge(createLayer);
-    // S104 R102: the first layer paints with the project's only tileset, or asks which of several
+    // S106 R102: the first layer paints with the project's only tileset, or asks which of several
     const std::vector<std::string> tilesets = tilemap::projectTilesets(*project);
     if (tilesets.size() == 1) {
         history->addCommandNoMerge(new PropertyCmd<AssetRef>(project, sceneProject->id, createLayer->getEntity(), ComponentType::TilemapLayerComponent,
@@ -1598,7 +1598,7 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             if (!project->isInsideAssetsPath(path)) {
                 Backend::getApp().registerOutsideAssetsAlert(filePath);
             } else {
-                // S104 R117: the import dialog (options, mapping, report)
+                // S106 R117: the import dialog (options, mapping, report)
                 tilemapimport::MapImportDialog::get().open(project, project->getSelectedSceneId(), filePath, parent);
             }
             continue;
@@ -1628,7 +1628,7 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             continue;
         }
 
-        // S104 R94: a tile sheet, a .tileset or a .tilerules opens Create Tilemap
+        // S106 R94: a tile sheet, a .tileset or a .tilerules opens Create Tilemap
         if (Util::isTilesetFile(filePath) || Util::isTileRulesFile(filePath) || Util::isImageFile(filePath)) {
             if (!project->isInsideAssetsPath(path)) {
                 Backend::getApp().registerOutsideAssetsAlert(filePath);

@@ -5,7 +5,7 @@
 // one SceneTool per tool mode, sharing TilemapTools, the state the Tile Palette window edits (the
 // active layer, the brush, Random, Keep Terrain, Focus On). A stroke writes through a BrushEdit, so
 // the map shows it live; Esc reverts it (TileCellPatch::revert) and the release pushes one
-// TilemapCellsCmd with R70's undo name. S104 adds a right drag that erases in 2D (R98, D10), Alt+click
+// TilemapCellsCmd with R70's undo name. S106 adds a right drag that erases in 2D (R98, D10), Alt+click
 // picking across the Grid's layers (R99), the pick lock honoured (R100) and a brush per layer (R101).
 // On a Values layer (R96, R104) the same tools and gestures paint, erase and pick its values through
 // ValueBrush.h, inside the layer's Level bounds (R4, drawn while the tool is up); on a layer with baked
@@ -50,7 +50,7 @@ namespace jasperengine::editor::tilemap {
         bool terrainOn = false;              // a terrain chosen: the tools paint terrain
         int terrain = NO_TERRAIN;            // the tileset-global terrain painted
         bool keepTerrain = false;            // the Keep Terrain toggle (R26)
-        // S104 R96: the value painted on a Values layer (0: the eraser row; -1: none chosen yet)
+        // S106 R96: the value painted on a Values layer (0: the eraser row; -1: none chosen yet)
         int value = -1;
     };
 
@@ -199,7 +199,7 @@ namespace jasperengine::editor::tilemap {
         CellRect moveSource;                 // the selection a Move drags (strokeLast moves it)
         uint64_t strokeCounter = 0;
         bool exitRequested = false;          // Esc with nothing to cancel left the tool
-        bool strokeValues = false;           // S104: the stroke paints a Values layer's values
+        bool strokeValues = false;           // S106: the stroke paints a Values layer's values
 
         // `forEdit`: a linked Grid or a locked layer refuses, with its status
         bool targetFor(TileLayerContext& context, bool forEdit);
@@ -219,7 +219,7 @@ namespace jasperengine::editor::tilemap {
         void drawCellOutline(const TileLayerContext& context, SceneRender& render, ImDrawList& list, CellCoord cell, ImU32 color, float thickness, bool display);
         void drawGhost(const TileLayerContext& context, SceneRender& render, ImDrawList& list);
         void drawTileGhost(const TileLayerContext& context, SceneRender& render, ImDrawList& list, CellCoord cell, int32_t tile, uint32_t flags);
-        // S104: a value stroke's shapes, a value pick, the bounds outline and the value under the pointer
+        // S106: a value stroke's shapes, a value pick, the bounds outline and the value under the pointer
         void paintValues(const TileLayerContext& context, CellCoord from, CellCoord to);
         void drawBounds(const TileLayerContext& context, SceneRender& render, ImDrawList& list);
         void revertStroke(const TileLayerContext& context);

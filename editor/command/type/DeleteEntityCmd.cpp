@@ -904,7 +904,7 @@ void editor::DeleteEntityCmd::undo(){
     }
 
     sortTracked();
-    // S104 R53: the references come back (to the GameObjects' old ids: the remap below follows a
+    // S106 R53: the references come back (to the GameObjects' old ids: the remap below follows a
     // GameObject that came back under another id, as for every surviving reference)
     for (auto it = unsetReferences.rbegin(); it != unsetReferences.rend(); ++it) {
         (*it)->undo();

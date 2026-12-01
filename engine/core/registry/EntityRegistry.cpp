@@ -267,7 +267,7 @@ EntityRegistry::EntityRegistry() {
     registerComponent<VertexColorsComponent>(ComponentOrder::Insertion, "VertexColorsComponent");
     // docs/specs/S101-vapor.md R40: appended, so no ComponentType moves
     registerComponent<FogZoneComponent>(ComponentOrder::Insertion, "FogZoneComponent");
-    // S104 R55, R56, R48, D12: appended, so no ComponentType moves
+    // S106 R55, R56, R48, D12: appended, so no ComponentType moves
     registerComponent<LevelComponent>(ComponentOrder::Insertion, "LevelComponent");
     registerComponent<LevelWorldComponent>(ComponentOrder::Insertion, "LevelWorldComponent");
     registerComponent<ObjectLayerComponent>(ComponentOrder::Insertion, "ObjectLayerComponent");

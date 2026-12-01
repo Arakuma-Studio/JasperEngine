@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// LDtk's IntGrid values and auto-layer rules as a Tile Rules document (docs/specs/S104-level-design.md
+// LDtk's IntGrid values and auto-layer rules as a Tile Rules document (docs/specs/S106-level-design.md
 // R70, R71, §6.2). LDtk evaluates groups and rules in list order, the first on top, and a matching
 // "break on match" rule ends a cell, which is R16; so groups and rules keep their order.
 //

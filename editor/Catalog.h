@@ -268,7 +268,7 @@ namespace jasperengine::editor{
         VertexColorsComponent,
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R40)
         FogZoneComponent,
-        // S104 levels: a rectangle of the world with content, the parent laying Levels out and
+        // S106 levels: a rectangle of the world with content, the parent laying Levels out and
         // streaming them, where placed objects live, and where an imported map came from
         LevelComponent,
         LevelWorldComponent,

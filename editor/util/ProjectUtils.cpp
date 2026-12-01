@@ -1676,7 +1676,7 @@ editor::ProjectUtils::LuaPropertiesResult editor::ProjectUtils::runLuaScriptProp
         } else if (!parseLuaPropertiesTableProtected(L, entry, &result.message)) {
             result.status = LuaPropertiesResult::PropertyError;
         }
-        // what the file declares besides types and defaults, for the GameObjects using it (S104 R43)
+        // what the file declares besides types and defaults, for the GameObjects using it (S106 R43)
         if (result.status == LuaPropertiesResult::Ok && (result.noPropertiesField || result.propertiesTable)) {
             ScriptFieldInfo::record(std::filesystem::path(chunkName), entry.properties);
         }
@@ -1726,7 +1726,7 @@ static void readLuaPropertyType(const std::string& typeName, ScriptPropertyType&
     ptrTypeName = typeName;
 }
 
-// ---- S104 R43 to R45: property attributes and enums ----
+// ---- S106 R43 to R45: property attributes and enums ----
 
 // `enum = "<written>"`: a file of the Lua directory ("enums/Kind.lua"), else an enum module found by
 // name as data classes are (a Lua file whose first line is ---@enum)
@@ -1786,7 +1786,7 @@ static void checkLuaPropertyDefault(lua_State* L, ScriptProperty& prop) {
     prop.value = prop.defaultValue;
 }
 
-// ---- end of S104 R43 to R45 ----
+// ---- end of S106 R43 to R45 ----
 
 static void parseLuaPropertiesTable(lua_State* L, ScriptEntry& entry) {
 

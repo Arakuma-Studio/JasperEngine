@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// edit_tilemap's Level ops and get_tilemap's Level overview (docs/specs/S104-level-design.md R65,
+// edit_tilemap's Level ops and get_tilemap's Level overview (docs/specs/S106-level-design.md R65,
 // R119, R121, R124, R129). The ops go through the editor's Level edits (editor/tilemap/LevelEdit.h),
 // so an agent's Level lands where the Scene view's "+" or a drag would put it; the overview and its
 // image are editor/tilemap/LevelOverview.h's.

@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_RULES_H
 #define TILEMAP_TILE_RULES_H
 
-// The Tile Rules asset (docs/specs/S104-level-design.md R1, R10-R15, R18, R20, R21, R32, R139,
+// The Tile Rules asset (docs/specs/S106-level-design.md R1, R10-R15, R18, R20, R21, R32, R139,
 // §6.2): a .tilerules JSON document (version 1; its GUID is in the .meta sidecar, S04) holding a
 // value table and one or more rule layers. Parsed, written and validated here for the runtime,
 // the cook step and the editor alike. Pure: no file access except saveFile (AtomicFile), no

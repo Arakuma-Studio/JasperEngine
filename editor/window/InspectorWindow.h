@@ -199,7 +199,7 @@ namespace jasperengine::editor{
         // What a number typed into the row's fields is in (25cm on a Meters field), S23 R25
         NumericUnit unit = NumericUnit::None;
         // Asset rows: why `asset` may not be assigned to `entity` now ("" when it may); a refused
-        // assignment writes nothing and logs the reason with its fix (S104 R134's Tile Rules)
+        // assignment writes nothing and logs the reason with its fix (S106 R134's Tile Rules)
         std::function<std::string(Entity entity, const AssetRef& asset)> assetRefusal = nullptr;
     };
 
@@ -1020,7 +1020,7 @@ namespace jasperengine::editor{
         void drawSortingRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void drawSortingGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawSpriteBatchComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        // S104 R123 (InspectorLevelCheck.cpp): the Check Level button of the Level, Level World and
+        // S106 R123 (InspectorLevelCheck.cpp): the Check Level button of the Level, Level World and
         // Grid Inspectors (the default rules, findings in the Console)
         void drawLevelCheckButton(SceneProject* sceneProject, const std::vector<Entity>& entities);
         std::vector<std::string> sortingLayerNames;
@@ -1052,14 +1052,14 @@ namespace jasperengine::editor{
         // grid tilemaps (S50), at the end of InspectorWindow.cpp: a unit of their own would include the Mesh component once more
         void drawGridComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        // S104 R111 (InspectorTilemapRules.cpp): Tile Rules, Rule Layer, Value Source, Enabled Groups,
+        // S106 R111 (InspectorTilemapRules.cpp): Tile Rules, Rule Layer, Value Source, Enabled Groups,
         // Runtime Rules and Generated Tiles, the rows that apply to the layer's kind, in its table;
         // then (one layer) the Edit Rules and Refresh buttons
         void drawTilemapLayerRulesRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities, const RowSettings& base);
         void drawTilemapLayerRulesButtons(SceneProject* sceneProject, Entity layer);
         void drawTilemapConvertSection(SceneProject* sceneProject, Entity entity);
         void drawTerrainComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
-        // S104 Levels (InspectorLevels.cpp): the reflected rows, then the neighbours and Create Level
+        // S106 Levels (InspectorLevels.cpp): the reflected rows, then the neighbours and Create Level
         void drawLevelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawLevelWorldComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // T6 R65 (InspectorVoxels.cpp)
@@ -1105,7 +1105,7 @@ namespace jasperengine::editor{
         Command* fogProfileEditCmd = nullptr;
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
-        // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S104 R115)
+        // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S106 R115)
         std::string propertyLabelTooltip;
         // the atmosphere's diagnostics about entity (docs/specs/S101-vapor.md R28), as help boxes;
         // volumeSetup adds the scene's and the Fog's reasons a Local Volumetric Fog does not show;

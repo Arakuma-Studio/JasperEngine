@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_RULES_POOL_H
 #define TILEMAP_TILE_RULES_POOL_H
 
-// Tile Rules assets loaded for use (docs/specs/S104-level-design.md R10, R33, R136): a .tilerules
+// Tile Rules assets loaded for use (docs/specs/S106-level-design.md R10, R33, R136): a .tilerules
 // loads by path (or by an AssetRef: its GUID first, then its path hint) and is cached; tile names
 // in its rules are resolved to ids against each rule layer's tileset (TilesetPool) as it loads, so
 // the solver only ever sees ids. The editor invalidates an entry when the file changes on disk

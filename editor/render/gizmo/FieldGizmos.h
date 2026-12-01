@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Scene view's script-field gizmos (docs/specs/S104-level-design.md R45, R46, R91, R92, R113,
+// The Scene view's script-field gizmos (docs/specs/S106-level-design.md R45, R46, R91, R92, R113,
 // D9): what each property's declared `gizmo` hint draws, gathered from the declared attributes and the
 // stored values only (no game Lua runs in Edit mode), batched by kind, then projected to the view's
 // pixels. FieldGizmoView draws a projected set over the Scene view and drags the selected object's

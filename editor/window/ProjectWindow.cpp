@@ -313,7 +313,7 @@ static void makeTilesetFileIcon(int size, std::vector<uint8_t>& rgba) {
     rgba = image.getPixels();
 }
 
-// The .tilerules icon (S104 R117): a 3 x 3 value pattern on the left, the tiles it draws on the right
+// The .tilerules icon (S106 R117): a 3 x 3 value pattern on the left, the tiles it draws on the right
 static void makeTileRulesFileIcon(int size, std::vector<uint8_t>& rgba) {
     editor::PoseImage image(size, size);
     const float s = static_cast<float>(size) / 64.0f;
@@ -2513,7 +2513,7 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                         }
                     }
                 }
-                // S104 R117: a value table and one rule layer drawing with this tileset
+                // S106 R117: a value table and one rule layer drawing with this tileset
                 if (!file.isDirectory && file.type == FileType::TILESET && project->isInsideAssetsPath(currentPath / file.name)) {
                     const bool createRules = ImGui::MenuItem(ICON_FA_TABLE_CELLS " Create Tile Rules");
                     uiBuilding.contextMenu.push_back({"Create Tile Rules", lastItemRect()});

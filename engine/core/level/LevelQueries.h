@@ -4,7 +4,7 @@
 #ifndef LEVEL_QUERIES_H
 #define LEVEL_QUERIES_H
 
-// Levels in a scene (docs/specs/S104-level-design.md R55, R56, R63, R66, R108): which GameObjects
+// Levels in a scene (docs/specs/S106-level-design.md R55, R56, R63, R66, R108): which GameObjects
 // are the Levels of a Level World, their rectangles, the Level at a point, a Level's neighbours
 // and its rectangle in the cells of a Grid. Reads Transforms' world positions, so a scene whose
 // transforms were never updated reads its Levels at the origin. Main thread (ECS).

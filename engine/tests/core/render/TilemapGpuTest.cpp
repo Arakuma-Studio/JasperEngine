@@ -4,7 +4,7 @@
 // Tilemap Layers on the GPU (docs/specs/S50-grid-tilemap.md AC5, R31-R36): chunks drawn through
 // S52's instance batches. Each test renders a small map and reads pixels back; the expected picture
 // comes from the spec's placement rules, computed here independently of the chunk builder.
-// glcore and Vulkan (lavapipe). S104 AC6 (R35-R39, R83, R89): a Rule layer's generated tiles drawn
+// glcore and Vulkan (lavapipe). S106 AC6 (R35-R39, R83, R89): a Rule layer's generated tiles drawn
 // with their stacks, offsets, alpha and a turned stamp, its draw count, and an animated generated
 // tile re-uploading only its chunk.
 

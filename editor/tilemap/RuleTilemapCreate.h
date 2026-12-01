@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// A tilemap made from a Tile Rules asset (docs/specs/S104-level-design.md R94, R119, D2): a Grid, a
+// A tilemap made from a Tile Rules asset (docs/specs/S106-level-design.md R94, R119, D2): a Grid, a
 // Values layer reading the asset's value table, one Rule layer per rule layer of the asset (named
 // after it, drawing with its tileset, its Value Source the Values layer) and, when a value collides,
 // a Rigidbody2D and a Tilemap Collider 2D with source Values on the Values layer. The one creation

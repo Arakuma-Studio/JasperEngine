@@ -4,7 +4,7 @@
 #ifndef SUBSYSTEM_TILEMAP_VALUES_H
 #define SUBSYSTEM_TILEMAP_VALUES_H
 
-// Values layers in a scene (docs/specs/S104-level-design.md R2, R4, R5, R9, R134, R136): a Tilemap
+// Values layers in a scene (docs/specs/S106-level-design.md R2, R4, R5, R9, R134, R136): a Tilemap
 // Layer with tileRules set and ruleLayer empty, whose terrain plane holds values of its Tile Rules
 // asset's table (D1). Here: what kind a layer is, the ONE function that gives a layer's bounds
 // (R4), the value table a layer reads (the cooked one, else the asset's), and the value writes every

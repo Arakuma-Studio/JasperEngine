@@ -1730,13 +1730,13 @@ include(${EDITOR_DIR}/pixelart/PixelArtEditorSources.cmake)
 
 # grid tilemaps (S50): tileset editing, brushes, importers, the Tile Palette and Tileset Editor
 include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
-# levels (S104): the Level components' reflection and the Level edits
+# levels (S106): the Level components' reflection and the Level edits
 include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
-# objects on the grid (S104): the placement block, the place operation and tool, the place op
+# objects on the grid (S106): the placement block, the place operation and tool, the place op
 include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
-# values and Tile Rules (S104): value brushes, the values overlay, tilemaps from Tile Rules, the values op
+# values and Tile Rules (S106): value brushes, the values overlay, tilemaps from Tile Rules, the values op
 include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
-# level checks (S104): the check library, check_level and the Inspectors' Check Level button
+# level checks (S106): the check library, check_level and the Inspectors' Check Level button
 include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the

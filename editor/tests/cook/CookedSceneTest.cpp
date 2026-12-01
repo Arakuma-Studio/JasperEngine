@@ -1519,7 +1519,7 @@ TEST(CookedScene, SceneResourcesKeepEveryList) {
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// S104 AC28 (R84, R91, R138): the cook solves a Rule layer into its cooked bakedTiles and gives a
+// S106 AC28 (R84, R91, R138): the cook solves a Rule layer into its cooked bakedTiles and gives a
 // Values layer its value table, neither written into the scene itself; the loaded scene draws the
 // same entries and builds its Values collider with no .tilerules to load; and a build ships a
 // .tilerules only for a Values layer with Runtime Rules on

@@ -619,7 +619,7 @@ namespace {
     // "scripts[N].enabled", "scripts[N].<property>" and "scripts[N].<property>.sceneId" of an
     // entity reference: a FieldSet provider over each script's declared properties (R29). The
     // script may also be named by its class ("scripts[Enemy].speed"), as prefab overrides do
-    // (ScriptOverrideNames, S104 R47)
+    // (ScriptOverrideNames, S106 R47)
     PropertyData scriptExtraProperty(void* comp, const std::string& path) {
         ScriptComponent& script = *static_cast<ScriptComponent*>(comp);
         std::string scriptId;

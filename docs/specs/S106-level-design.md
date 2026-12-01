@@ -1,4 +1,4 @@
-# S104 — Level design: fast painting, Value Layers and Tile Rules, objects on the grid, Levels and Level Worlds, the LDtk bridge
+# S106 — Level design: fast painting, Value Layers and Tile Rules, objects on the grid, Levels and Level Worlds, the LDtk bridge
 
 Level-design stream, spec-first. One spec with ten milestones (see Milestones); it has no ledger of its
 own. It builds on S50 (Grid, Tilemap Layers, tilesets, terrains, Tile Palette, importers), S52 (sprite
@@ -20,7 +20,7 @@ gameplay objects on the grid as prefab instances whose script fields are typed, 
 the Scene view; and arranges many small levels in a world where each level knows its neighbours. Today
 the engine has the tile half of this (S50) and drops the rest: there are no pattern rules, no decoration
 by rule, no grid placement of objects, no drawn fields, no level or world concept, and the LDtk importer
-brings tiles and IntGrid values only. S104 adds those pieces on prefabs, script properties, the terrain
+brings tiles and IntGrid values only. S106 adds those pieces on prefabs, script properties, the terrain
 plane and GameObjects that already exist, so nothing is built twice.
 
 Outcomes, each measured by an acceptance criterion:
@@ -226,7 +226,7 @@ neither goes into this repository, its templates or its fixtures.
 ### Functional — the Tile Rules asset and the solver
 
 - **R10 Asset.** `TileRules` (`.tilerules`, JSON, `version: 1`, GUID in its `.meta`) is
-  `AssetType::TileRules = 42`. It holds the value table (R1) and one or more *rule layers* (R11). It is
+  `AssetType::TileRules = 43`. It holds the value table (R1) and one or more *rule layers* (R11). It is
   written deterministically (§6.2).
 - **R11 Rule layer.** A named, ordered list of rule groups with a default `tileset`. A Tilemap Layer
   with `tileRules` set and `ruleLayer` naming one is a Rule layer: it shows that rule layer's output for
@@ -693,7 +693,7 @@ neither goes into this repository, its templates or its fixtures.
 - **R142 Generated files.** `docs/mcp/TOOLS.md`, `engine/core/serialization/RuntimeFields.gen.inc`,
   `docs/editor/keyboard-shortcuts.md` and the Lua stub fragments are regenerated and committed with the
   change that needs them.
-- **R143 Map files are assets.** `.ldtk`, `.tmj` and `.tmx` files become `AssetType::MapSource = 43`
+- **R143 Map files are assets.** `.ldtk`, `.tmj` and `.tmx` files become `AssetType::MapSource = 44`
   with a `.meta` sidecar: a GUID, and an `import:` section (as textures and models have) holding the
   prefab mapping of R74 and the last import's options. A map file without a `.meta` gets one when the
   project is scanned; nothing else about it changes. `.ldtkl`, `.tsj` and `.tsx` stay dependencies of
@@ -1085,7 +1085,7 @@ warns.
   `editor/tilemap/import/*`, `editor/util/ProjectUtils.cpp` (property parsing),
   `editor/window/ScriptValueEditor.cpp`, the prefab override code under `editor/project/`,
   `engine/core/subsystem/TilemapSystem.cpp`, `TilemapColliders.cpp`, `NavigationSystem.cpp`,
-  `engine/core/tilemap/TilemapChunkBuilder.cpp`, `engine/core/asset/AssetType.h` (`TileRules = 42`, `MapSource = 43`;
+  `engine/core/tilemap/TilemapChunkBuilder.cpp`, `engine/core/asset/AssetType.h` (`TileRules = 43`, `MapSource = 44`;
   reserve both when the first milestone lands), `editor/asset/AssetTypes.cpp`,
   `editor/mcp/tools/TilemapGridTools.cpp`, `TilesetTools.cpp` and `WorldTools.cpp` (which registers
   `edit_tilemap` and `get_tilemap`), `engine/core/script/DataAsset.cpp`, `editor/mcp/McpToolGroups.cpp`,

@@ -10,7 +10,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/import/TiledImporter.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapFromAseprite.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapImportApply.cpp
-    # S104 M9: the map import's level-design apply, its generated scripts and its dialog
+    # S106 M9: the map import's level-design apply, its generated scripts and its dialog
     ${EDITOR_DIR}/tilemap/import/LevelImportApply.cpp
     ${EDITOR_DIR}/tilemap/import/LevelImportScripts.cpp
     ${EDITOR_DIR}/tilemap/import/MapImportDialog.cpp
@@ -20,7 +20,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/TileLayerList.cpp
     ${EDITOR_DIR}/tilemap/TilePaletteWindow.cpp
     ${EDITOR_DIR}/tilemap/TilesetEditorWindow.cpp
-    # S104 R105-R110: the Tile Rules window and its logic
+    # S106 R105-R110: the Tile Rules window and its logic
     ${EDITOR_DIR}/tilemap/TileRulesWindow.cpp
     ${EDITOR_DIR}/tilemap/TileRulesWindowLogic.cpp
     ${EDITOR_DIR}/tilemap/TileRulesSceneLink.cpp
@@ -32,7 +32,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/TilemapConvert.cpp
     ${EDITOR_DIR}/tilemap/TilesetEdit.cpp
     ${EDITOR_DIR}/tilemap/TileRulesRefresh.cpp
-    # S104: Tile Rules templates, documents and previews
+    # S106: Tile Rules templates, documents and previews
     ${EDITOR_DIR}/tilemap/TileRuleTemplates.cpp
     ${EDITOR_DIR}/tilemap/TileRulesEdit.cpp
 )

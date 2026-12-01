@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Per-property prefab overrides of script fields (S104 R47, AC12; editor/project/PREFABS.md,
+// Per-property prefab overrides of script fields (S106 R47, AC12; editor/project/PREFABS.md,
 // section 7 "Script properties"): changing one script property of an instance overrides that
 // property alone, named by its script's class (scripts[mover].speed), so the instance keeps
 // following the prefab for every other property of every script, also when the prefab
@@ -497,7 +497,7 @@ TEST_F(PrefabScriptOverride, OlderOverridesLoadBehaveAndSaveUnchanged) {
     ASSERT_NE(index, NULL_ENTITY);
     scene()->setEntityName(list, "List");
     scene()->setEntityName(index, "Index");
-    // as an editor before S104 recorded them (recordPropertyOverride takes names as given)
+    // as an editor before S106 recorded them (recordPropertyOverride takes names as given)
     for (Entity entity : {whole, list, index}) {
         findProp(scene()->getComponent<ScriptComponent>(entity), "mover", "speed")->valueRef<float>() = 5.0f;
     }

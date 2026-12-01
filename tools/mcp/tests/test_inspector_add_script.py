@@ -1,7 +1,7 @@
 """The Inspector's Add Script and script drops, driven like a human with xdotool in the harness's
 Xvfb (scripting catch-up, Doriax 9844a94a7): Add Script lists the project's scripts and attaches the
 one picked (a Lua one too: it used to add an empty C++ entry), one undo step; a script dragged
-from the Project window onto a GameObject in the Hierarchy is attached to it. S104 R115: a script's
+from the Project window onto a GameObject in the Hierarchy is attached to it. S106 R115: a script's
 property attributes in the Inspector (a range's slider, an enum's dropdown, the header, the multiline
 box, R45's error marks); the screenshots go to build/test-output/script-fields."""
 
@@ -181,7 +181,7 @@ async def test_inspector_draws_property_attributes(ed: Editor):
     await fields_shot(ed, "inspector-fields-edited")
 
 
-# ---- S104 R45, R46, R113, R114 (AC26's gizmo part): the Scene view's field gizmos, a path's point
+# ---- S106 R45, R46, R113, R114 (AC26's gizmo part): the Scene view's field gizmos, a path's point
 # handles with snapping, Pick in Scene. Positions come from the UI probe (the handles, the rings and
 # the error marks name themselves), so the view's zoom and layout do not matter.
 

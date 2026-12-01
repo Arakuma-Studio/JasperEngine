@@ -3,7 +3,7 @@
 
 // The LDtk importer (docs/specs/S50-grid-tilemap.md AC8, R45, D11): Tiles, AutoLayer and IntGrid
 // layers, external levels, the skipped items and malformed files. Goldens are hand-derived.
-// S104's level-design view of the same files (docs/specs/S104-level-design.md AC16, AC17, AC21,
+// S106's level-design view of the same files (docs/specs/S106-level-design.md AC16, AC17, AC21,
 // R67 to R82): levels and world layouts, values, baked tiles, objects and fields, definitions,
 // enums, rules as a Tile Rules document, and the report, on the fixtures gen_fixtures.py writes.
 
@@ -299,7 +299,7 @@ TEST(LdtkImporterTest, MalformedProjectsGiveParseErrorsWithPaths) {
     EXPECT_EQ(problems[0].field, "levels[0].externalRelPath");
 }
 
-// ---- S104: the level-design view
+// ---- S106: the level-design view
 
 TEST(LdtkImporterTest, JsonVersionOlderThanOneIsRefusedAndNewerMajorWarned) {
     const ImportProblem old = ldtkFailure(withVersion("0.9.3"));

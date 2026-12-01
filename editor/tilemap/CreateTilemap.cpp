@@ -376,7 +376,7 @@ void CreateTilemapDialog::open(Project* target, uint32_t scene, const std::strin
     error.clear();
     rulesSummary.clear();
     if (Util::isTileRulesFile(source)) {
-        // S104 R94: the asset's own tilemap; the cell from its first rule layer's tileset
+        // S106 R94: the asset's own tilemap; the cell from its first rule layer's tileset
         request.kind = TilemapSourceKind::TileRules;
         sizeFrom = "the default";
         RuleTilemapRequest probe;
@@ -485,7 +485,7 @@ bool CreateTilemapDialog::showCreate() {
     if (!EditorModal::begin(createtilemap::kCreateTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
     drawSource();
     drawTileSize();
-    // S104 R94: the Tile Rules the tilemap is made from
+    // S106 R94: the Tile Rules the tilemap is made from
     if (request.kind == TilemapSourceKind::TileRules) {
         if (!rulesSummary.empty()) ImGui::TextDisabled("%s", rulesSummary.c_str());
         ImGui::TextDisabled("Makes a Grid, a Values layer and a Rule layer per rule layer");

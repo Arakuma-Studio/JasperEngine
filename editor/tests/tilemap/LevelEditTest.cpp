@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The editor's Level edits (docs/specs/S104-level-design.md R56, R59, R64, R65, R108, R117, D11; the
+// The editor's Level edits (docs/specs/S106-level-design.md R56, R59, R64, R65, R108, R117, D11; the
 // prefab part of AC14): a new Level at a corner or beside another, placed by the Level World's rule
 // with the Levels the rule moves, a Level's rectangle set by the rule (Grid snaps, Horizontal
 // reorders), each one undo step that undoes exactly; only rectangles change, never what a Level

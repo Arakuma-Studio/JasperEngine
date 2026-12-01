@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Levels in the Scene view and for agents (docs/specs/S104-level-design.md R92, R116, R121): the
+// Levels in the Scene view and for agents (docs/specs/S106-level-design.md R92, R116, R121): the
 // frames' hit-testing ("+" marks and handles before insides, the smallest inside first), Free
 // snapping to cells and to other Levels' edges, resizing that never passes the opposite side; the
 // thumbnail drawn from a Level's layers, made stale by exactly the changes that alter it, within its

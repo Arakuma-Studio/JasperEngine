@@ -4,7 +4,7 @@
 #ifndef LEVEL_WORLD_SYSTEM_H
 #define LEVEL_WORLD_SYSTEM_H
 
-// Level Worlds in Play (docs/specs/S104-level-design.md R60-R62, R91, R93).
+// Level Worlds in Play (docs/specs/S106-level-design.md R60-R62, R91, R93).
 // - Each frame, a Level World that follows its focuses (streaming Neighbours, confineCamera on, or
 //   a subscriber to one of its events) finds the Level holding each focus: the Level the focus is
 //   a descendant of, else the one its position lies in. While no focus changes Level that is all

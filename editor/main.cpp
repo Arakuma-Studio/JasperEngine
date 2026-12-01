@@ -304,7 +304,7 @@ int main(int argc, char* argv[]) {
     editor::Out::startLogging();
     // every mode loads fonts (the HTML UI's @font-face): .woff / .woff2 open in the editor too
     editor::titlefonts::installWebFontDecoder();
-    // every mode solves Tile Rules or exports tilesets: tile opacity from the page pixels (S104 R140)
+    // every mode solves Tile Rules or exports tilesets: tile opacity from the page pixels (S106 R140)
     editor::tilemap::installTileOpacityProvider();
     std::vector<char*> args(argv, argv + argc);
     takeAllowDebugCrashFlag(args);

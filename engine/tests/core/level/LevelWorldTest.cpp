@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Levels and Level Worlds (docs/specs/S104-level-design.md AC14: R55-R59, R63-R66, R108): the pure
+// Levels and Level Worlds (docs/specs/S106-level-design.md AC14: R55-R59, R63-R66, R108): the pure
 // rules of level/LevelLayout.h (neighbours with sides, spans, corners, overlap and depth; the Grid,
 // Horizontal and Vertical layouts, a move that reorders, a new Level placed at a corner or beside
 // another, the palette) and the scene queries of level/LevelQueries.h (the Levels of a World in

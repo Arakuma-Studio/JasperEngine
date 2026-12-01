@@ -700,7 +700,7 @@ YAML::Node editor::Project::encodePrefabStage(PrefabStage& stage) {
     if (prefab && !prefab->followMaterialFiles) {
         node["followMaterialFiles"] = false;
     }
-    // the asset's placement block (S104 R49) is no GameObject's: Prefab Mode keeps it
+    // the asset's placement block (S106 R49) is no GameObject's: Prefab Mode keeps it
     if (prefab && prefab->placement) {
         node[prefabplacement::KEY] = prefabplacement::encode(*prefab->placement);
     }

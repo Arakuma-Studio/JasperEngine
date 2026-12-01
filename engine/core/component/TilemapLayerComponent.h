@@ -27,7 +27,7 @@ namespace jasperengine{
     // the instances of its GameObject's MeshComponent, which holds its material and its Sorting
     // Layer and Order in Layer, as a Sprite's does. The cells are saved per chunk ("chunks").
     //
-    // Tile Rules (docs/specs/S104-level-design.md R2, R11, §6.3): with tileRules set and ruleLayer
+    // Tile Rules (docs/specs/S106-level-design.md R2, R11, §6.3): with tileRules set and ruleLayer
     // empty the layer is a Values layer (its terrain plane holds values of the asset's table, it
     // holds no tiles and draws nothing); with ruleLayer naming one of the asset's rule layers it is
     // a Rule layer, drawing that rule layer's output for the Values layer valueSource names.
@@ -36,7 +36,7 @@ namespace jasperengine{
         // the cell encoding's version (R85): a later change bumps it with a migration
         int version = 1;
         AssetRef tileset;
-        // ---- Tile Rules (S104): a .tilerules (AssetKind::TileRules)
+        // ---- Tile Rules (S106): a .tilerules (AssetKind::TileRules)
         AssetRef tileRules;
         // a Rule layer's rule layer in tileRules; empty: a Values layer
         std::string ruleLayer;

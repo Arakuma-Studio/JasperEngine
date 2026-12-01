@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Values layers and Rule layers in a scene (docs/specs/S104-level-design.md AC1: R1-R5, R8, R134;
+// Values layers and Rule layers in a scene (docs/specs/S106-level-design.md AC1: R1-R5, R8, R134;
 // and R9, R26, R36, R37, R40, R42, R88 at the runtime's layer): values written and read through the
 // terrain plane with a Tile Rules table; two Rule layers reading one Values layer, a reader under
 // another Grid refused; tile and terrain writes refused on a Values layer; bounds (a real Level's,

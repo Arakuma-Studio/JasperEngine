@@ -182,7 +182,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::LatticeTracksComponent, "Lattice point keyframes"},
             {ComponentType::BoneComponent, "Skeleton bone of a model"},
         }},
-        // S104 R55, R56, R48, D12
+        // S106 R55, R56, R48, D12
         {"Level Design", ICON_FA_MAP, {
             {ComponentType::LevelComponent, "Makes this GameObject a level: a rectangle of the world holding its children"},
             {ComponentType::LevelWorldComponent, "Lays out the Levels below it and, in Play, keeps active only those around the player"},

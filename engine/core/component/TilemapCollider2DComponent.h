@@ -18,7 +18,7 @@ namespace jasperengine{
 
     // tiles: the tiles' collision shapes; terrain: full logical cells of the solid terrains (dual
     // grid and LDtk IntGrid layers); values: a Values layer's cells by their value's collision
-    // (docs/specs/S104-level-design.md R6: solid cells merged, one-way facing edges, sensors)
+    // (docs/specs/S106-level-design.md R6: solid cells merged, one-way facing edges, sensors)
     enum class TileColliderSource { Tiles, Terrain, Values };
     // outlines: chains (no area); polygons: convex pieces
     enum class TileColliderGeometry { Outlines, Polygons };

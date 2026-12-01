@@ -350,7 +350,7 @@ namespace {
         const TileCells& cells = layer.cells.read();
         const CellCoord cell = tilegrid::shownCellAt(spec, point, shift);
         bool found = cells.getTile(cell) != NO_TILE;
-        // S104 R42: a generated or baked tile is found by its anchor cell
+        // S106 R42: a generated or baked tile is found by its anchor cell
         if (!found){
             const TileEntries* entries = TilemapSystem::drawnEntries(layer);
             found = entries && !entries->at(cell).empty();

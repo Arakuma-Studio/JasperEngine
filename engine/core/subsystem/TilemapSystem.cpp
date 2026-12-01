@@ -29,7 +29,7 @@ namespace{
     constexpr size_t kMaxSerialChunkBuilds = 4;
     // R33: a chunk nobody saw for this long gives its GPU buffers back
     constexpr float kChunkResidencySeconds = 2.0f;
-    // S104 R85: Edit mode's full solve spends at most this much of a frame (the chunks nearest
+    // S106 R85: Edit mode's full solve spends at most this much of a frame (the chunks nearest
     // the camera first); a game solves a scene's Rule layers whole at its first update
     constexpr double kEditSolveBudgetMs = 4.0;
     // solve pieces handed to jobs at once (one piece is at most one chunk)
@@ -303,7 +303,7 @@ void TilemapSystem::updateAnimations(Entity entity, TilemapLayerComponent& layer
 }
 
 void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, double dt){
-    // S104 R2, R8: a Values layer draws nothing; updateValuesLayer did its work
+    // S106 R2, R8: a Values layer draws nothing; updateValuesLayer did its work
     if (tilemapvalues::isValuesLayer(layer))
         return;
     if (!layer.enabled){
@@ -345,7 +345,7 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
         allDirty = true;
     }
 
-    // ---- the cells (S104: a layer drawing entries takes its chunk size even with no cell painted,
+    // ---- the cells (S106: a layer drawing entries takes its chunk size even with no cell painted,
     // as its entries share the cells' chunks)
     const bool drawsEntries = tilemapvalues::isRuleLayer(layer) || layer.bakedTiles.isSet();
     if ((layer.cells.isSet() || drawsEntries) && layer.chunkSize != layer.cells.read().getChunkSize() && TileCells::isValidChunkSize(layer.chunkSize))
@@ -354,7 +354,7 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
     layer.cellCount = (uint32_t)cells.cellCount();
     layer.chunkCount = (uint32_t)cells.chunkCount();
 
-    // ---- S104: a Rule layer's generated entries, a layer's baked ones; both in the cells' chunks
+    // ---- S106: a Rule layer's generated entries, a layer's baked ones; both in the cells' chunks
     if (tilemapvalues::isRuleLayer(layer)){
         updateRuleLayer(entity, layer);
     }else if (state.generated.isSet() || state.ruleReady){
@@ -457,7 +457,7 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
     // wrote) is compared chunk by chunk too
     bool listChanged = overhangMoved;
     std::vector<ChunkCoord> changed;
-    // (the chunks of the cells and of the entries drawn with them, S104: a Rule layer's cells are
+    // (the chunks of the cells and of the entries drawn with them, S106: a Rule layer's cells are
     // mostly empty and its chunks are its generated entries')
     if (state.tileset && (allDirty || &cells != state.store || cells.getRevision() != state.storeRevision || entriesMoved)){
         for (auto it = state.chunks.begin(); it != state.chunks.end();){
@@ -598,7 +598,7 @@ void TilemapSystem::updateColliders(){
             continue;
         }
         if (collider.source == TileColliderSource::Values){
-            // S104 R6, R8: a Values layer's cells by their value's collision, without a tileset;
+            // S106 R6, R8: a Values layer's cells by their value's collision, without a tileset;
             // R136: no table (a missing .tilerules), no shapes
             if (!layer->state || !tilemapvalues::isValuesLayer(*layer))
                 continue;
@@ -618,7 +618,7 @@ void TilemapSystem::update(double dt){
     auto layers = scene->getComponentArray<TilemapLayerComponent>();
     if (layers->size() == 0)
         return;
-    // S104: what every Values layer's values changed this frame, before the Rule layers read it
+    // S106: what every Values layer's values changed this frame, before the Rule layers read it
     for (size_t i = 0; i < layers->size(); i++){
         TilemapLayerComponent& layer = layers->getComponentFromIndex(i);
         if (tilemapvalues::isValuesLayer(layer))
@@ -629,7 +629,7 @@ void TilemapSystem::update(double dt){
     updateColliders();
 }
 
-// ---- S104 Tile Rules
+// ---- S106 Tile Rules
 
 const TileEntries* TilemapSystem::drawnEntries(const TilemapLayerComponent& layer){
     if (tilemapvalues::isRuleLayer(layer))

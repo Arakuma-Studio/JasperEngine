@@ -44,7 +44,7 @@ namespace jasperengine{
         // the collider itself replaces them all: needUpdate)
         JASPERENGINE_API void markAll(TilemapCollider2DComponent& collider);
         // rebuilds what is dirty and writes the results to the entity's Rigidbody2D; `tileset`
-        // may be null while it loads (nothing is generated from a null one). Source values (S104
+        // may be null while it loads (nothing is generated from a null one). Source values (S106
         // R6): `values` is the Values layer's table and `bounds` its R4 bounds
         JASPERENGINE_API void update(Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                                      TilemapCollider2DComponent& collider, const TileGridSpec& grid,

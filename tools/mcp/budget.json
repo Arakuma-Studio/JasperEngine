@@ -96,7 +96,7 @@
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S104's edit_tile_rules and check_level (S104 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S104 gate (s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
@@ -202,7 +202,7 @@
         },
         "check_level": {
             "limit": 900,
-            "reason": "S104 §6.1's cap for check_level; 860 measured on the S104 gate (s104/gateb)"
+            "reason": "S106 §6.1's cap for check_level; 860 measured on the S106 gate (branch s104/gateb)"
         }
     },
     "core_trades": []

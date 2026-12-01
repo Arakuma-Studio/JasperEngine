@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Level World in Play (docs/specs/S104-level-design.md AC15: R60-R62, R91, R93): a focus
+// The Level World in Play (docs/specs/S106-level-design.md AC15: R60-R62, R91, R93): a focus
 // crossing three Levels of a row keeps active its Level and the neighbours within neighbourSteps
 // at each step; a Level saved inactive stays inactive; a Level holding the focus as a descendant
 // stays active wherever the focus stands; the events fire once each; Camera Follow's bounds follow

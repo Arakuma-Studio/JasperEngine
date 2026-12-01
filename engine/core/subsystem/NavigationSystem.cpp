@@ -2345,7 +2345,7 @@ namespace {
             } else if (const TilemapLayerComponent* layer = scene->findComponent<TilemapLayerComponent>(source)) {
                 hasher.string(layer->tileset.path);
                 if (tilemapvalues::isValuesLayer(*layer)) {
-                    // S104 R7: a Values layer's areas come from its table and its bounds (R4)
+                    // S106 R7: a Values layer's areas come from its table and its bounds (R4)
                     hasher.string(layer->tileRules.path);
                     hasher.u64(layer->valueTable.isSet() ? 0 : TileRulesPool::revision());
                     const TileLayerBounds bounds = tilemapvalues::layerBounds(scene, source);
@@ -2423,7 +2423,7 @@ bool NavigationSystem::rebuildGrid(Entity grid, std::string& error) {
         for (const NavGridTileArea& row : component->tileAreas)
             areas[row.rect] = (uint8_t)std::clamp(row.area, 0, nav::AREA_COUNT - 1);
         if (tileLayer && tilemapvalues::isValuesLayer(*tileLayer)) {
-            // a Values layer (S104 R7): a value's nav_area; a solid value without one is not
+            // a Values layer (S106 R7): a value's nav_area; a solid value without one is not
             // walkable; any other cell (empty, outside the layer's bounds: R4) the default area
             const TileValueTableRef table = tilemapvalues::tableOf(*tileLayer);
             if (!table.known()) {

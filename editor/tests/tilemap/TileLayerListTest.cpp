@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The Tile Palette's layers list and the choices made from it (docs/specs/S104-level-design.md R95,
+// The Tile Palette's layers list and the choices made from it (docs/specs/S106-level-design.md R95,
 // R99): the draw order rows are listed in, the Order in Layer a drag gives, the Alt+click choice of
 // the topmost visible, unlocked layer with something under the pointer; and Create Tilemap's
 // prefilled tile size (R94).

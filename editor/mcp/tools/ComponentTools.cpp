@@ -82,7 +82,7 @@ Json playerWrapNames() {
 
 using namespace schema;
 
-// S104 R80: a property a linked map owns is refused (locked_linked) until the import is unlinked
+// S106 R80: a property a linked map owns is refused (locked_linked) until the import is unlinked
 bool refuseMapOwned(const CallPtr& call, Project* project, SceneProject* scene, const std::vector<Entity>& entities, ComponentType component,
                     const std::string& property) {
     for (Entity entity : entities) {

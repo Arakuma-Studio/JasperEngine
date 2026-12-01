@@ -3,7 +3,7 @@
 
 #pragma once
 
-// check_level (docs/specs/S104-level-design.md R123, R124, R126, R128, R129, §6.7; group tilemaps;
+// check_level (docs/specs/S106-level-design.md R123, R124, R126, R128, R129, §6.7; group tilemaps;
 // agent guide docs/mcp/guide/tilemaps.md "Checking a level"): the MCP face of tilemap/LevelCheck.h,
 // and the hint other tools owe it (R127).
 

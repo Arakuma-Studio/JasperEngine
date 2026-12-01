@@ -3333,7 +3333,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
     } rowTint{rowRecorded};
     if (rowRecorded) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImLerp(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), rowAnimated ? 0.55f : 0.78f));
 
-    // S104 R80: what a linked map owns (a Level's or an object's place, the fields' script
+    // S106 R80: what a linked map owns (a Level's or an object's place, the fields' script
     // properties) is read-only here; MCP refuses it with locked_linked
     const bool mapOwned = (cpType == ComponentType::Transform || cpType == ComponentType::LevelComponent || cpType == ComponentType::ScriptComponent) &&
         std::any_of(entities.begin(), entities.end(), [&](Entity entity){ return tilemapimport::fileOwned(project, sceneProject, entity, cpType, id); });
@@ -6330,7 +6330,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
         float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x;
         ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
-        // S104 R114: room for Pick in Scene
+        // S106 R114: room for Pick in Scene
         inputSize.x -= ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
 
         // Tint button color to differentiate ExternalEntity from LocalEntity
@@ -6414,7 +6414,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             ImGui::PopStyleColor();
         }
 
-        // S104 R114: Pick in Scene rings the GameObjects the reference takes, a click assigns one
+        // S106 R114: Pick in Scene rings the GameObjects the reference takes, a click assigns one
         if (!propName.empty()) {
             ImGui::SameLine();
             drawPickInSceneButton(project, sceneProject, entities, static_cast<uint32_t>(scriptIdx), propName, -1);
@@ -12983,14 +12983,14 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
     ScriptPropertyValue value;
     switch (prop.type) {
         case ScriptPropertyType::List: value = *static_cast<ScriptPropertyList*>(data.ref); break;
-        // S104 R115: a ranged number, a multiline string, an enum
+        // S106 R115: a ranged number, a multiline string, an enum
         case ScriptPropertyType::Int: value = *static_cast<int*>(data.ref); break;
         case ScriptPropertyType::Float: value = *static_cast<float*>(data.ref); break;
         case ScriptPropertyType::String:
         case ScriptPropertyType::Enum: value = *static_cast<std::string*>(data.ref); break;
         default: value = *static_cast<AssetRef*>(data.ref); break;
     }
-    // S104 R114: a list of GameObject references picks each element in the Scene view
+    // S106 R114: a list of GameObject references picks each element in the Scene view
     ScriptValuePick pick;
     pick.referrers = entities;
     pick.scriptIndex = static_cast<uint32_t>(scriptIdx);
@@ -13021,7 +13021,7 @@ static void drawScriptValueProperty(editor::Project* project, editor::SceneProje
     }
 }
 
-// S104 R115: a script property's declared header (a row above it), its tooltip on the label and R45's
+// S106 R115: a script property's declared header (a row above it), its tooltip on the label and R45's
 // error mark before the label, which no setting hides
 void editor::InspectorWindow::drawScriptPropertyAttributes(const ScriptProperty& prop){
     const ScriptPropertyAttributes& a = prop.attributes;
@@ -13624,12 +13624,12 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                 beginTable(cpType, maxPropLabelSize, "script_properties_" + std::to_string(scriptIdx));
 
                 for (size_t propIdx = 0; propIdx < script.properties.size(); propIdx++) {
-                    // what the script declares besides the type (S104 R43 to R45), read from the script
+                    // what the script declares besides the type (S106 R43 to R45), read from the script
                     const ScriptProperty prop = ScriptFieldInfo::withAttributes(project, script, script.properties[propIdx]);
 
                     std::string propertyId = "scripts[" + std::to_string(scriptIdx) + "]." + prop.name;
                     std::string displayName = prop.displayName.empty() ? prop.name : prop.displayName;
-                    // S104 R80: a field of a linked map, read-only (its own drawers too)
+                    // S106 R80: a field of a linked map, read-only (its own drawers too)
                     const bool mapOwnedField = std::any_of(entities.begin(), entities.end(), [&](Entity entity){
                         return tilemapimport::fileOwned(project, sceneProject, entity, cpType, propertyId);
                     });
@@ -14353,7 +14353,7 @@ void editor::InspectorWindow::show(){
             drawRemovedPrefabComponents(sceneProject, entities, isRuntimeSelection);
         }
 
-        // S104 R53: the script properties referencing this GameObject (not in Play: runtime objects)
+        // S106 R53: the script properties referencing this GameObject (not in Play: runtime objects)
         if (entities.size() == 1 && !isRuntimeSelection) {
             drawReferencedBy(project, sceneProject, entities[0]);
         }
@@ -15002,7 +15002,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         const std::string name = scene->getEntityName(layer);
         const std::string label = std::string(ICON_FA_GRIP_LINES " ") + name + "  (Order " + std::to_string(tilemapmesh::sortingOrder(scene, layer)) + ")";
         // the row spans the width: overlap lets its x button, drawn over it, take the click; a click
-        // makes it the Tile Palette's active layer (S104 R95)
+        // makes it the Tile Palette's active layer (S106 R95)
         tilemap::TilemapTools& tileTools = tilemap::TilemapTools::get();
         const bool activeLayer = tileTools.activeScene() == sceneId && tileTools.activeLayer() == layer;
         if (ImGui::Selectable(label.c_str(), activeLayer, ImGuiSelectableFlags_AllowOverlap)) {
@@ -15035,7 +15035,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
         bool any = false;
         std::vector<std::string> tilesets;
         if (!layers.empty()) {
-            // the next Order in Layer (R3), the active layer's tileset, else the top layer's (S104 R102)
+            // the next Order in Layer (R3), the active layer's tileset, else the top layer's (S106 R102)
             if (tilemapmesh::hasMesh(scene, layers.back())) {
                 properties->addPropertyCmd<int>(project, sceneId, entity, ComponentType::MeshComponent, "sortingOrder",
                                                 (int)tilemapmesh::sortingOrder(scene, layers.back()) + 1);
@@ -15107,7 +15107,7 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
     }
     ImGui::EndDisabled();
     if (grid.importSource.empty()) ImGui::SetItemTooltip("This Grid was not imported from a Tiled or LDtk map");
-    // S104 R81: an earlier import keeps S50's mapping until it is upgraded (one undo step)
+    // S106 R81: an earlier import keeps S50's mapping until it is upgraded (one undo step)
     if (tilemapimport::isEarlierImport(scene, gridEntity)) {
         ImGui::SameLine();
         if (ImGui::Button("Upgrade Import")) {
@@ -15182,7 +15182,7 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
             edit.patch.setValue(store, cell, 0);
             edit.patch.setTerrainValue(store, cell, TERRAIN_NONE_VALUE);
         }
-        // S104 R40: an import's baked tiles go with the cells
+        // S106 R40: an import's baked tiles go with the cells
         if (layer.tileRules.empty() && layer.bakedTiles.isSet() && !layer.bakedTiles.read().empty()) {
             TileEntries& baked = layer.bakedTiles.edit();
             for (const TileCellEntry& entry : baked.all()) {

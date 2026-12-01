@@ -83,7 +83,7 @@ namespace jasperengine::editor{
         std::vector<PrefabInstanceSnapshot> prefabInstanceSnapshots;
         // Buttons whose label was deleted without them (button, label): undo gives the label back
         std::vector<std::pair<Entity, Entity>> detachedLabels;
-        // S104 R53: the script properties of surviving GameObjects that referenced a deleted one,
+        // S106 R53: the script properties of surviving GameObjects that referenced a deleted one,
         // set to None by this delete (one command per property), put back by undo; and how many
         // references (a list counts each element) they held
         std::vector<std::unique_ptr<Command>> unsetReferences;

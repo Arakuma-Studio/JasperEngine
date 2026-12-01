@@ -107,7 +107,7 @@ void Scene::init(){
     // after Render too (this frame's world transforms): the Water Excluders the water draws test and
     // the Water Wakes' map it uploads
     registerSystem<WaterInteractionSystem>();
-    // S104 R60: after Render's world transforms (the focuses'), before the tilemaps and physics,
+    // S106 R60: after Render's world transforms (the focuses'), before the tilemaps and physics,
     // which skip a Level it deactivates in the same frame
     registerSystem<LevelWorldSystem>();
     // before physics: agents set their bodies' velocities before the world steps (S19 D2)

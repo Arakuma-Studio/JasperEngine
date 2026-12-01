@@ -1,4 +1,4 @@
-# Level checks' editor code (docs/specs/S104-level-design.md R123, R126 to R129, §6.7): the check
+# Level checks' editor code (docs/specs/S106-level-design.md R123, R126 to R129, §6.7): the check
 # library, the check_level tool and the Check Level button of the Level, Level World and Grid
 # Inspectors.
 

@@ -56,7 +56,7 @@ namespace jasperengine{
         TileGridSpec gridSpec() const;
         TilesetHandle getTileset() const;
 
-        // false, writing nothing, on a Values layer (S104 R2: tilemapvalues::valuesLayerError)
+        // false, writing nothing, on a Values layer (S106 R2: tilemapvalues::valuesLayerError)
         bool setCell(int x, int y, int tile, uint32_t flags = 0);
         bool eraseCell(int x, int y);
         int getTile(int x, int y, uint32_t* flags = nullptr) const;
@@ -75,7 +75,7 @@ namespace jasperengine{
         // a cell's anchor in world space
         Vector3 cellToWorld(int x, int y) const;
         // the shown tile at a world point: false outside any tile. A cell without a painted tile
-        // shows its top generated or baked tile, found by its anchor cell (S104 R42)
+        // shows its top generated or baked tile, found by its anchor cell (S106 R42)
         bool getCellAt(const Vector3& world, int& tile, CellCoord& cell) const;
 
         // terrain (R23-R25): "" and false with `error` on a bad name or mode; the tile cells around
@@ -84,7 +84,7 @@ namespace jasperengine{
         int getTerrain(int x, int y) const;
         bool refreshAutotile(const CellRect& rect, std::string& error);
 
-        // ---- Values layers and Rule layers (docs/specs/S104-level-design.md R2, R5, R9, R125, §6.4)
+        // ---- Values layers and Rule layers (docs/specs/S106-level-design.md R2, R5, R9, R125, §6.4)
         bool isValuesLayer() const;
         bool isRuleLayer() const;
         // R134: sets tileRules (an empty ref clears it); false with `error` on a layer whose

@@ -211,9 +211,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # S42's Fix All and Apply Pixel Art Preset: 78; T1's Create Terrain and its three Terrain Settings
     # dialogs, T4's three Terrain World dialogs, T5's Remove Tree Prototype and Mass Place Trees, T6's
     # Create Voxel Volume: 88; S82's Expose as Parameter and Replace the whole title: 90; S50's Apply
-    # Terrain Template and the map import dialog (S104 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
+    # Terrain Template and the map import dialog (S106 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
-    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99; S104's Create
+    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99; S106's Create
     # Tilemap and Choose Tileset, and the Tile Rules window's four: 105
     ed.check_eq(sum(found.values()), 105, "the 105 sites")
     for site, how in SITES.items():

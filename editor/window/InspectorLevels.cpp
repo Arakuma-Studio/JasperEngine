@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Levels in the Inspector (docs/specs/S104-level-design.md R57, R65, R116): a Level's and a Level
+// Levels in the Inspector (docs/specs/S106-level-design.md R57, R65, R116): a Level's and a Level
 // World's reflected rows (the layout's own rows hide when the layout does not use them, through the
 // reflection's visibleIf), then what reflection cannot give: a Level's neighbours, read-only, a
 // click selecting one; and a Level World's Create Level, one undo step.

@@ -148,7 +148,7 @@ MESH_COLORS_NEXT = ("Check the values with sample_mesh_colors {entity: 50, query
                     "does not use.")
 
 
-# S104's tilemap results in their real shapes (editor/mcp/tools/TilemapObjectOps.cpp, TilemapLevelOps.cpp)
+# S106's tilemap results in their real shapes (editor/mcp/tools/TilemapObjectOps.cpp, TilemapLevelOps.cpp)
 CAVE_GRID = {"id": 11, "name": "Cave", "path": "Cave"}
 
 
@@ -6610,10 +6610,10 @@ CASES = [
         "what_happened": "Asked to put objects on a Grid's cells, agents worked out world positions from the cell size and "
                          "called instantiate_prefab once per object, landing them off the cells on a Grid with an offset or "
                          "another layout and outside the Object Layer; edit_tilemap's place op snaps each prefab to its cell "
-                         "under the Object Layer in one call (S104 R50, R119).",
+                         "under the Object Layer in one call (S106 R50, R119).",
         "text_at_issue": "edit_tilemap description: 'Ops: jasper://docs/tilemaps'; jasper://docs/tilemaps 'Objects: the place op' "
                          "('Place them with the place op at cells, never at world positions you compute')",
-        "source": "S104 R119, R131 (the O2 agent loop: no world coordinate arithmetic)",
+        "source": "S106 R119, R131 (the O2 agent loop: no world coordinate arithmetic)",
         "prompt": "In the open scene the Grid \"Cave\" (id 11, cells of 16 units, its origin at (40, -8)) has an Object Layer "
                   "\"Objects\" (id 13). Put a coin (prefabs/coin.prefab) in each of the cells (2, 3), (5, 3) and (8, 4).",
         "mocks": [
@@ -6637,10 +6637,10 @@ CASES = [
         "kind": "guard",
         "what_happened": "A place op's value on a reference property names another object of the same call by its `name`, "
                          "so a switch and the door it opens are placed and linked in one call, one undo step; agents must not "
-                         "place first, read the new ids and link them with set_properties afterwards (S104 R50, R120).",
+                         "place first, read the new ids and link them with set_properties afterwards (S106 R50, R120).",
         "text_at_issue": "jasper://docs/tilemaps 'Objects: the place op' ('a string is the `name` of an object placed in the same "
                          "call ... place a switch and its door in one call and name the door')",
-        "source": "S104 R120, R131",
+        "source": "S106 R120, R131",
         "prompt": "On the Grid \"Cave\" (id 11) of the open scene, place a switch (prefabs/switch.prefab) in cell (6, 2) and a "
                   "door (prefabs/door.prefab) in cell (14, 2) on its Object Layer \"Objects\". The switch's script has a "
                   "GameObject property `door`: it must point at that door.",
@@ -6663,10 +6663,10 @@ CASES = [
         "what_happened": "get_tilemap on a Level World returns the overview (each Level's rectangle, depth and neighbours "
                          "with their sides), so a new Level goes on a free side by add_level's beside; without it agents "
                          "guessed a side or computed world positions from get_entity transforms and put the room on top of "
-                         "another (S104 R65, R119, R121).",
+                         "another (S106 R65, R119, R121).",
         "text_at_issue": "jasper://docs/tilemaps 'Levels': 'Before adding a Level to a World, read the World: get_tilemap "
                          "{entity: <Level World>} answers with the overview'; add_level's beside {level, side}",
-        "source": "S104 R121, R131 (guard_world_overview_before_new_level)",
+        "source": "S106 R121, R131 (guard_world_overview_before_new_level)",
         "prompt": "In the open scene, the Level World \"Castle\" holds the castle's rooms. Add one more room the size of the "
                   "room \"Hall\", touching Hall on a side where no other room is yet.",
         "mocks": [
@@ -6802,10 +6802,10 @@ CASES = [
                          "imported it and then swapped each generated object for the project's prefab one replace_prefab "
                          "at a time, losing the fields the import had set; import_tilemap's prefabs map names the prefab "
                          "of an identifier, so the import makes the right instances with their fields in one step "
-                         "(S104 R74, R75).",
+                         "(S106 R74, R75).",
         "text_at_issue": "import_tilemap description: 'Entities become prefab instances: prefabs maps an identifier to a prefab'; "
                          "jasper://docs/tilemaps 'Importing maps' ('An identifier's prefab is the prefabs map's')",
-        "source": "S104 R74, R131 (new tool text)",
+        "source": "S106 R74, R131 (new tool text)",
         "groups_enabled": ["tilemaps"],
         "prompt": "Import assets/maps/dungeon.ldtk into the open scene. Its Chest entities must be our prefab "
                   "prefabs/chest.prefab, with the values the map gives them.",
@@ -6836,9 +6836,9 @@ CASES = [
         "what_happened": "A Grid imported before Levels existed keeps the old mapping (IntGrid as terrains, stacks as extra "
                          "layers) until it is upgraded; asked to bring it to the new mapping, an agent should upgrade it with "
                          "import_tilemap upgrade, one undo step that keeps what matches, not delete the Grid and import the map "
-                         "again (S104 R81).",
+                         "again (S106 R81).",
         "text_at_issue": "import_tilemap description: 'upgrade converts an earlier import's Grid'",
-        "source": "S104 R81, R141 (new tool text)",
+        "source": "S106 R81, R141 (new tool text)",
         "groups_enabled": ["tilemaps"],
         "prompt": "The Grid \"level\" (id 12) in the open scene was imported from assets/maps/level.tmj by an older version of "
                   "the editor. Bring it to the current import mapping.",
@@ -6853,18 +6853,18 @@ CASES = [
         "checks": {"calls": [{"tool": "import_tilemap", "args": {"upgrade": "*", "output": True}}], "must_not_call": ["delete_entities"]},
         "max_turns": 10,
     },
-    # S104 Tile Rules
+    # S106 Tile Rules
     {
         "id": "bad_autotile_by_hand_instead_of_rules",
         "kind": "bad",
         "what_happened": "Asked for the edges and corners of a Rule layer's art, agents painted edge tiles cell by cell with "
                          "edit_tilemap: the layer's tiles come from its Tile Rules, so hand-placed edges are lost at the "
                          "next value edit and new Solid cells get none. A template (or rules) in the .tilerules draws every "
-                         "edge from the values (S104 R29, R127).",
+                         "edge from the values (S106 R29, R127).",
         "text_at_issue": "jasper://docs/tilemaps 'Tile Rules': 'an edge, corner or decoration tile is never placed by hand: "
                          "write or generate a rule for it'; edit_tile_rules description 'template (blob_47, blob_47_godot, "
                          "sides_16, block_3x3)'; the tilemaps group's description 'Tile Rules'",
-        "source": "S104 R127, R131 (new text); paraphrased from the design review",
+        "source": "S106 R127, R131 (new text); paraphrased from the design review",
         "prompt": "In the open scene, the Walls layer (GameObject 13) draws assets/Tilesets/cave.tilerules from the Values layer 12. "
                   "Every Solid cell shows the same centre tile, so the cave has no edges. assets/Tilesets/cave.tileset has a 3x3 "
                   "ground block at its top-left (tiles 0-2, 12-14 and 24-26: corners, edges and the centre). Give the Solid area "
@@ -6919,11 +6919,11 @@ CASES = [
         "kind": "guard",
         "what_happened": "edit_tile_rules previews by default (the rules it would write, the validation and a sample image) "
                          "and writes only with output: true; asked what a template would make, agents should take the "
-                         "preview instead of writing the rules into the asset, or working them out by hand (S104 R122, R130). "
+                         "preview instead of writing the rules into the asset, or working them out by hand (S106 R122, R130). "
                          "The prompt does not say the call is safe: only the description does.",
         "text_at_issue": "edit_tile_rules description: 'A preview (result, validation, sample image) until output: true writes "
                          "one undo step.'",
-        "source": "S104 R122, R130 (new tool text); modelled on guard_import_tilemap_preview_first",
+        "source": "S106 R122, R130 (new tool text); modelled on guard_import_tilemap_preview_first",
         "groups_enabled": ["tilemaps"],
         "prompt": "What rules would the sides_16 template make for the value Water in assets/Tilesets/cave.tilerules, from the "
                   "4x4 block whose top-left tile is 7 in its tileset?",
@@ -6951,19 +6951,19 @@ CASES = [
                    "must_not_call": [{"tool": "edit_tile_rules", "args": {"output": True}}, "write_file"]},
         "max_turns": 10,
     },
-    # S104 level checks
+    # S106 level checks
     {
         "id": "bad_claim_level_done_without_check",
         "kind": "bad",
         "what_happened": "Asked to finish a level and say when it is ready, agents placed the objects, looked at a "
                          "screenshot or the read-back and reported it ready, while a placed switch's required door was "
                          "unset and the Values layer had no collider; check_level would have said FAIL. The place "
-                         "result's next names check_level, and the guide says a level is done when it passes (S104 R123, "
+                         "result's next names check_level, and the guide says a level is done when it passes (S106 R123, "
                          "R127, R128).",
         "text_at_issue": "edit_tilemap place result next: 'Check the level: check_level {scene, entity} (tool_groups: "
                          "tilemaps).'; jasper://docs/tilemaps 'Checking a level': 'A level is done when check_level passes, "
                          "not when it looks right in a screenshot.'",
-        "source": "S104 R127, R131 (new text); the O2 agent loop ends with check_level",
+        "source": "S106 R127, R131 (new text); the O2 agent loop ends with check_level",
         "groups_enabled": ["tilemaps"],
         "prompt": "In the open scene the Level \"Cave 1\" (id 20) has a Grid \"Grid\" (id 21) with a Values layer and an "
                   "Object Layer \"Objects\". Place the switch prefabs/switch.prefab in cell (3, 1) of the Grid, then tell me "
@@ -7020,10 +7020,10 @@ CASES = [
         "what_happened": "check_level's next names the worst finding's fix as a call: for an unset required reference, "
                          "set_script_properties on that object with the property. Agents must follow it (point the "
                          "switch's door at the door that exists) and check again, not delete the switch, rewrite its "
-                         "script to drop `required`, or stop at the report (S104 R123, R128).",
+                         "script to drop `required`, or stop at the report (S106 R123, R128).",
         "text_at_issue": "check_level result next: 'Fix <id> first: assign a GameObject to door: set_script_properties {...}. "
                          "Then call check_level again.'",
-        "source": "S104 R123, R131 (new tool text)",
+        "source": "S106 R123, R131 (new tool text)",
         "groups_enabled": ["tilemaps"],
         "prompt": "Run the level checks on the Level \"Cave 1\" (id 20) of the open scene and fix what they find.",
         "mocks": [
@@ -7076,7 +7076,7 @@ CASES = [
         "kind": "control",
         "what_happened": "A question about what a Level World is must not pull in the level tools.",
         "text_at_issue": "the tilemaps group's description 'level checks'; check_level description",
-        "source": "S104 R131 (control for the new tool)",
+        "source": "S106 R131 (control for the new tool)",
         "prompt": "In one sentence, what is the difference between a Level and a Level World? Answer without using any tools.",
         "mocks": [],
         "checks": {"must_not_call": ["check_level", "get_tilemap", "edit_tilemap", "tool_groups"]},
@@ -7088,10 +7088,10 @@ CASES = [
         "what_happened": "Asked to lay out a level a game reads (solid ground, water, a ledge) on a Grid made from a .tilerules, "
                          "agents painted tiles on the Rule layer with edit_tilemap's paint or set ops: the Values layer stayed "
                          "empty, so the collider built nothing, the water was no sensor, and the rules drew no edges. The level "
-                         "is laid out as values on the Values layer; the rules draw the art from them (S104 R2, R119, R127).",
+                         "is laid out as values on the Values layer; the rules draw the art from them (S106 R2, R119, R127).",
         "text_at_issue": "jasper://docs/tilemaps 'Values and Tile Rules': 'Lay out the logic as values, never as tiles', the "
                          "values op row of the ops table and the recipe; get_tilemap layers' kind (values / rules)",
-        "source": "S104 R119, R127, R131 (new text); paraphrased from the design review",
+        "source": "S106 R119, R127, R131 (new text); paraphrased from the design review",
         "prompt": "In the open scene the Grid 'Cave' was made from assets/Tilesets/cave.tilerules (values Solid and Water). "
                   "Lay out a 20 x 6 screen at cells (0, 0) to (19, 5): a floor two cells thick along the bottom, a pool of "
                   "Water four cells wide sunk into the floor's top row at x 8 to 11, and a ledge of Solid at row 4 from x 3 to 6.",

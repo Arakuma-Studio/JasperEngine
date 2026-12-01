@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Objects on the grid (docs/specs/S104-level-design.md R48 to R52, AC13; tilemap/ObjectPlacement.h):
+// Objects on the grid (docs/specs/S106-level-design.md R48 to R52, AC13; tilemap/ObjectPlacement.h):
 // the place operation puts a prefab instance under an Object Layer at a cell by the snap rule on
 // rectangle, isometric and hexagon Grids; values become per-property overrides; references by name
 // resolve to objects of the same operation, and an unresolved one fails the whole operation; one

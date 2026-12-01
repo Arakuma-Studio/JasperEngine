@@ -3,7 +3,7 @@
 
 #pragma once
 
-// A prefab's placement block (docs/specs/S104-level-design.md R49, §6.3; editor/project/PREFABS.md
+// A prefab's placement block (docs/specs/S106-level-design.md R49, §6.3; editor/project/PREFABS.md
 // "Placement block"): what the Tile Palette's Objects tab and the place operation need to put the
 // prefab on a Grid. Editor-only data of the prefab asset: the file's optional top-level
 // `placement:` key, next to the header. A file without it is a prefab no palette lists, and nothing

@@ -793,7 +793,7 @@ namespace jasperengine::editor{
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }
-        // S104 R105, R110: the Tile Rules window ("Edit Rules", the selected rule, the coverage panel)
+        // S106 R105, R110: the Tile Rules window ("Edit Rules", the selected rule, the coverage panel)
         tilemap::TileRulesWindow* getTileRulesWindow() const { return tileRulesWindow; }
         ApplyPaletteDialog* getApplyPaletteDialog() const { return applyPaletteDialog; }
         void openVertexAnimationBaker(const std::filesystem::path& path, bool bakeNow) override;

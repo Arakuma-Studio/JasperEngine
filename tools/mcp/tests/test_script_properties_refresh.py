@@ -86,7 +86,7 @@ async def test_prefab_saved_before_a_field_gives_it(ed: Editor):
     ed.check_eq(jump["value"], 4)
 
 
-# S104 R43 to R45: an agent sees an enum's names, the range and the values' errors, sets an enum by
+# S106 R43 to R45: an agent sees an enum's names, the range and the values' errors, sets an enum by
 # name, gets a typed error naming the names for one the list lacks, and has numbers clamped
 FIELDS = """local Sentinel = {
     properties = {

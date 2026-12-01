@@ -192,8 +192,8 @@ namespace jasperengine::editor::mcp {
     void registerNavigationTools(McpRegistry& registry);
     void registerVcsTools(McpRegistry& registry);   // S29 (VcsTools.cpp)
     void registerTilesetTools(McpRegistry& registry);   // S50 (TilesetTools.cpp): edit_tileset, import_tilemap
-    void registerTileRulesTools(McpRegistry& registry);   // S104 (TileRulesTools.cpp): edit_tile_rules
-    void registerLevelCheckTools(McpRegistry& registry);   // S104 (LevelCheckTools.cpp): check_level
+    void registerTileRulesTools(McpRegistry& registry);   // S106 (TileRulesTools.cpp): edit_tile_rules
+    void registerLevelCheckTools(McpRegistry& registry);   // S106 (LevelCheckTools.cpp): check_level
     void registerPaletteTools(McpRegistry& registry);   // S43 (PaletteTools.cpp): edit_palette, apply_palette
     void registerPixelArtTools(McpRegistry& registry);   // S42 (PixelArtTools.cpp): check_pixel_art
     void registerPixelFxTools(McpRegistry& registry);   // S48 (PixelFxTools.cpp): capture_contact_sheet

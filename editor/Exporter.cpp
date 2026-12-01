@@ -2864,7 +2864,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
                 voxelKeptGenerators = cook::voxelVolumesGeneratedAtRuntime(shipped);
-                // S104 R138: the .tilerules a game reads at run time, as the asset tree names them
+                // S106 R138: the .tilerules a game reads at run time, as the asset tree names them
                 const std::string assetsPrefix = project->getAssetRoots().assetsDir.empty() ? std::string() : project->getAssetRoots().assetsDir + "/";
                 for (const std::string& path : cook::tileRulesShippedAtRuntime(shipped)) {
                     tileRulesShipped.insert(path);
@@ -4318,7 +4318,7 @@ bool editor::Exporter::copyAssets() {
             leaveOut(entry, relPath, isDirectory, "title_art_unused");
             return TreeStep::Enter;
         }
-        // S104 R138: a .tilerules ships only for a Values layer with Runtime Rules on: the scenes
+        // S106 R138: a .tilerules ships only for a Values layer with Runtime Rules on: the scenes
         // carry the others' tiles and value tables cooked
         if (!isDirectory && relPath.extension() == ".tilerules" && tileRulesKnown && !tileRulesShipped.count(relPath.generic_string())) {
             leaveOut(entry, relPath, isDirectory, "tile_rules_cooked");
@@ -4490,7 +4490,7 @@ bool editor::Exporter::copyAssets() {
         // A .tileset ships with its images' current paths (S50): their GUIDs follow a move in the
         // editor, a game loads by path
         if (relPath.extension() == ".tileset" && writeResolvedTileset(entry.path(), destPath)) return TreeStep::Skip;
-        // and a .tilerules a game reads, its rule layers' tilesets by path (S104 R138)
+        // and a .tilerules a game reads, its rule layers' tilesets by path (S106 R138)
         if (relPath.extension() == ".tilerules" && writeResolvedTileRules(entry.path(), destPath)) return TreeStep::Skip;
 
         // A .dataasset likewise (S95): its references' GUIDs follow a move in the editor
@@ -4594,7 +4594,7 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
     TilesetData data;
     std::vector<TilesetProblem> problems;
     if (!tileset::parse(text, data, problems)) return false;
-    // S104 R140: a game cannot read pixels, so the tiles the editor finds opaque ship as a list
+    // S106 R140: a game cannot read pixels, so the tiles the editor finds opaque ship as a list
     // (resolved before the sources lose their GUIDs; the editor's opacity provider reads the pages)
     if (const std::shared_ptr<const TilesetRuntime> runtime = TilesetPool::resolve(project->normalizeToAssetsRelative(source).generic_string(),
                                                                                    std::make_shared<const TilesetData>(data))) {

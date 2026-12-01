@@ -2,18 +2,18 @@
 R83, R84, AC10; editor/mcp/tools/TilemapGridTools.cpp): create each layout; paint ASCII; a terrain
 lake read back through include_terrain and a stable image; region; missing_tiles; every typed
 error with its fix; rollback on a failing later op; preview writes nothing and adds no undo step;
-the same operation gives the same cells as the brush rules. S104 (R65, R119, R121, R124, R129; AC22's
+the same operation gives the same cells as the brush rules. S106 (R65, R119, R121, R124, R129; AC22's
 Levels): add_level at a place and beside a Level, move_level, resize_level, the Level World's
 overview and its stable image, unknown_level, level_overlap as a warning and with strict, rollback.
 
-S104 values and rules (docs/specs/S104-level-design.md R119, R121, R124, R127, R129, the values and
+S106 values and rules (docs/specs/S106-level-design.md R119, R121, R124, R127, R129, the values and
 rules parts of AC22; editor/mcp/tools/TilemapValueOps.cpp): a .tilerules `tileset` creates the Grid,
 the Values layer, its Rule layers and the collider in one step; the values op and include_terrain
 read the same grid back; a Rule layer reads as its rules draw it (text, entries, a stable image);
 the tile list only with include_tiles; clipped_cells under a Level; the next hint after values a
 Rule layer draws nothing on; the wrong-op errors and the new kinds with their fixes.
 
-S104 O2 (AC27): test_agent_level_loop builds and checks a 40 x 22 platformer screen in at most 8 calls.
+S106 O2 (AC27): test_agent_level_loop builds and checks a 40 x 22 platformer screen in at most 8 calls.
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ async def test_paint_and_flips_and_region(ed: Editor):
     legend = got["grid"]["legend"]
     names = [[None if ch == "." else legend[ch] for ch in line] for line in got["grid"]["lines"]]
     ids = {"a": 0, "b": 1, "c": 2, "d": 3}
-    # S104 R121 (a deliberate change): the tileset's tile list comes with include_tiles only
+    # S106 R121 (a deliberate change): the tileset's tile list comes with include_tiles only
     ed.check("rects" not in got, "no tile list on a plain read")
     listed = await ed.call("get_tilemap", scene=sid, entity=layer, region=[-1, 4, 1, 5], include_tiles=True)
     tile_names = {rect["index"]: rect["name"] for rect in listed["rects"]}
@@ -523,7 +523,7 @@ async def test_convert_after_a_draw_keeps_negative_positions(ed: Editor):
     ed.check_eq(got, [(-2, -1, 1), (0, 0, 0)], "the cells of the stored positions")
 
 
-# ---- S104 objects on the grid (docs/specs/S104-level-design.md R119 `place`, R120, R121 objects,
+# ---- S106 objects on the grid (docs/specs/S106-level-design.md R119 `place`, R120, R121 objects,
 # R124; the place part of AC22): a legend of prefabs with names, values and a reference by name,
 # `cell` / `cells` values, the read-back under include_tiles, each new error kind with its fix, and
 # the whole call rolled back when a later op fails
@@ -682,7 +682,7 @@ async def test_place_on_a_grid_of_object_layers_alone(ed: Editor):
     ed.check("objects" not in await ed.call("get_tilemap", scene=sid, entity=grid), "objects only with include_tiles")
 
 
-# ---------------------------------------------------------------- S104 values and rules
+# ---------------------------------------------------------------- S106 values and rules
 
 LEVEL_RULES = "assets/art/level.tilerules"
 # block_3x3 at the overworld sheet's top-left (4 columns): its nine tiles
@@ -834,7 +834,7 @@ async def test_values_preview_clipping_and_errors(ed: Editor):
     await ed.call("undo", scene=sid)
 
 
-# ---------------------------------------------------------------- S104 Levels (R65, R119, R121, R124, R129; AC22)
+# ---------------------------------------------------------------- S106 Levels (R65, R119, R121, R124, R129; AC22)
 
 async def level_world(ed: Editor, sid: int, name: str, layout: str = "free") -> int:
     made = await ed.call("create_entity", scene=sid, type="empty", name=name)
@@ -968,7 +968,7 @@ async def test_level_errors_overlap_rollback_and_preview(ed: Editor):
     ed.check("at" in error["fix"], f"a Free World needs at or beside: {error}")
 
 
-# ---------------------------------------------------------------- S104 O2: the agent loop (AC27)
+# ---------------------------------------------------------------- S106 O2: the agent loop (AC27)
 
 SCREEN_PNG = "assets/art/screen.png"
 SCREEN_TILESET = "assets/art/screen.tileset"

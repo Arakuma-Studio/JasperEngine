@@ -4,9 +4,9 @@
 #pragma once
 
 // The names of script properties in prefab overrides (editor/project/PREFABS.md, section 7,
-// "Script properties"; S104 R47): "scripts[<script>].<field>", where <script> is the index of
+// "Script properties"; S106 R47): "scripts[<script>].<field>", where <script> is the index of
 // the script in the Script component (the Inspector's and MCP's names, and what overrides
-// written before S104 hold), or the script's class name ("Enemy", "Enemy#1" for the second
+// written before S106 hold), or the script's class name ("Enemy", "Enemy#1" for the second
 // script of that class on the GameObject). A new override names the script by class, so
 // reordering the prefab's scripts or adding one does not move it to another script.
 

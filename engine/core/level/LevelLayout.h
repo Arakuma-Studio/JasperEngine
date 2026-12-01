@@ -4,7 +4,7 @@
 #ifndef LEVEL_LAYOUT_H
 #define LEVEL_LAYOUT_H
 
-// The geometry of Levels and Level Worlds (docs/specs/S104-level-design.md R56-R59, R63, R65,
+// The geometry of Levels and Level Worlds (docs/specs/S106-level-design.md R56-R59, R63, R65,
 // R108): neighbours, the layout rules, where a new Level goes, and the colour a new Level takes.
 // Pure: rectangles in, rectangles out, in the order the Levels are siblings. The scene-side
 // queries that feed it are level/LevelQueries.h; the editor's undoable edits that apply it are

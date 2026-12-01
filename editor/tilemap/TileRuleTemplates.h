@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Tile Rules made from a tile sheet (docs/specs/S104-level-design.md R29, R30, R31, §6.6, O5): pure
+// Tile Rules made from a tile sheet (docs/specs/S106-level-design.md R29, R30, R31, §6.6, O5): pure
 // functions over a TileRulesData and the TilesetData its rule layer draws with. The Tile Rules
 // window, edit_tile_rules and the one-drop tilemap creation call the same code.
 //

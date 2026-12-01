@@ -4,7 +4,7 @@
 // The generated tilemap colliders in real Box2D (docs/specs/S50-grid-tilemap.md AC7): a box slides
 // over a floor of 64 chunks without catching at their borders, one-way platforms and sensors
 // behave. Only the builder and Box2D: TilemapColliderSceneTest.cpp covers the PhysicsSystem side.
-// S104 AC7 (R6): source Values builds the same from a Values layer's cells by their value's
+// S106 AC7 (R6): source Values builds the same from a Values layer's cells by their value's
 // collision: the union of the solid cells, one-way cells passing from below and blocking from
 // above, sensor cells raising events.
 
@@ -277,7 +277,7 @@ TEST(TilemapColliderSensors, FireEventsOnABodyPassingThrough) {
 
 namespace {
 
-    // S104: values 1 solid, 2 one way (up), 3 sensor, 4 no collision
+    // S106: values 1 solid, 2 one way (up), 3 sensor, 4 no collision
     std::vector<TileValueDef> colliderValues() {
         std::vector<TileValueDef> values(4);
         const TileValueCollision kinds[] = {TileValueCollision::Solid, TileValueCollision::OneWay, TileValueCollision::Sensor, TileValueCollision::None};

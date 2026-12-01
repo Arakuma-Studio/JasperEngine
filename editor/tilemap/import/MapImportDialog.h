@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// The import dialog of a dropped .tmj, .tmx or .ldtk (docs/specs/S104-level-design.md R117, R82):
+// The import dialog of a dropped .tmj, .tmx or .ldtk (docs/specs/S106-level-design.md R117, R82):
 // Linked, Levels (all or one), Levels as Prefabs, Auto-layers, the object mapping table (R74), the
 // tilesets folder, and the report of what the import makes and what it leaves out. Drawn through
 // EditorModal, so an agent sees its fields in editor_status and answers it with respond_dialog

@@ -88,7 +88,7 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
         for (const ScriptProperty& field : schema) {
             ScriptPropertyValue value = DataAssets::valueOf(project, field, document);
-            // S104 R115: the field's header, its tooltip, and R45's error mark
+            // S106 R115: the field's header, its tooltip, and R45's error mark
             if (!field.attributes.header.empty()) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();

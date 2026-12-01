@@ -15,7 +15,7 @@ namespace jasperengine::editor {
 
     class Project;
 
-    // "Pick in Scene" of a GameObject reference in the Inspector (docs/specs/S104-level-design.md
+    // "Pick in Scene" of a GameObject reference in the Inspector (docs/specs/S106-level-design.md
     // R114): while it is up the Scene view rings every GameObject the reference may hold (by the
     // property's type, ScriptReferences::isValidTarget), a click on one assigns it to the property of
     // every referrer (one undo step) and ends the pick; Esc, the badge's exit or a click on the button

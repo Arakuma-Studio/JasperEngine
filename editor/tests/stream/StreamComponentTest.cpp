@@ -255,7 +255,7 @@ STABLE(WheelColliderComponent, WheelColliderComponent, component.radius = 0.35f;
 STABLE(VehicleDrivetrainComponent, VehicleDrivetrainComponent, component.transmission = VehicleTransmissionMode::MANUAL;
     component.gearRatios = {3.0f, 2.0f}; component.differentials.push_back(VehicleDifferential{5, 6, 4.0f, 0.5f, 1.4f, 1.0f});
     component.antiRollBars.push_back(VehicleAntiRollBar{5, 6, 2000.0f}); component.maxTorque = 300.0f)
-// S104 AC28: the Level, Level World, Object Layer and Map Import components round-trip, with
+// S106 AC28: the Level, Level World, Object Layer and Map Import components round-trip, with
 // the keys and tokens of the spec's scene data (§6.3)
 STABLE(LevelComponent, LevelComponent, component.size = Vector2(640, 352); component.depth = -2; component.color = Vector4(0.3f, 0.5f, 0.8f, 1.0f))
 STABLE(LevelWorldComponent, LevelWorldComponent,
@@ -670,7 +670,7 @@ TEST(StreamComponent, OldTerrainResavesIdentical){
     EXPECT_FALSE(node["surfaceLayers"][0]["cliffProjection"]);
 }
 
-// S104 R137: a Script component saved before property attributes and the enum type re-saves byte
+// S106 R137: a Script component saved before property attributes and the enum type re-saves byte
 // for byte (the attributes are read from the script, never stored)
 TEST(StreamComponent, ScriptPropertiesSavedBeforeAttributesResaveIdentical){
     const char* saved = R"(scripts:
@@ -709,7 +709,7 @@ TEST(StreamComponent, ScriptPropertiesSavedBeforeAttributesResaveIdentical){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// S104 R44, R137: an enum property is stored as type Enum with its name as a string, a list of them
+// S106 R44, R137: an enum property is stored as type Enum with its name as a string, a list of them
 // with elementType Enum
 TEST(StreamComponent, ScriptEnumPropertiesRoundTrip){
     ScriptEntry entry;
@@ -756,7 +756,7 @@ TEST(StreamComponent, ScriptEnumPropertiesRoundTrip){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// S104 AC28 (R133, R135): the Tile Rules fields of a Tilemap Layer round-trip in the §6.3 shape
+// S106 AC28 (R133, R135): the Tile Rules fields of a Tilemap Layer round-trip in the §6.3 shape
 // (asset reference with its GUID, Value Source as a GameObject id, baked tiles per chunk) and of a
 // collider (source values); a layer and a collider saved under S50 re-save byte for byte (every
 // new field left out at its default)
@@ -851,7 +851,7 @@ enableHitEvents: true
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// S104 AC28 (R136): a layer whose .tilerules is missing keeps its values and fields, re-saves them,
+// S106 AC28 (R136): a layer whose .tilerules is missing keeps its values and fields, re-saves them,
 // and the load report says what waits for it
 TEST(StreamComponent, TilemapMissingTileRulesKeepsValuesAndReports){
     TileCells plane(8);

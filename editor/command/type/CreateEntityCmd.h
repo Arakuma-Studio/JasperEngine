@@ -147,7 +147,7 @@ namespace jasperengine::editor{
         // (1 x 1, upright, facing +Z)
         CONE,
         QUAD,
-        // GameObject > 2D Object > Level, Level World, Object Layer (S104 R117): a Transform and the
+        // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
         // component (a Level in the scene's least used palette colour, R108)
         LEVEL,
         LEVEL_WORLD,

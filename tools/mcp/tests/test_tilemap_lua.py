@@ -7,7 +7,7 @@ and properties, the Grid's cellSize and layout, and 1,000 setCells in one frame.
 The rebuild counter of R29 (TilemapSystem::getRebuiltChunks, TilemapLayerState::rebuilt) has no Lua or
 MCP reader, so the batch's test checks what a script sees: every cell, and the chunks they fill.
 
-Values layers and Rule layers (docs/specs/S104-level-design.md AC8: R9, R33, R88, R91, R125, §6.4), set
+Values layers and Rule layers (docs/specs/S106-level-design.md AC8: R9, R33, R88, R91, R125, §6.4), set
 up through the generic component tools (no tilemap op exists for them yet): with Runtime Rules off a
 value write in Play logs one warning and solves nothing; with it on setValue re-tiles the neighbourhood
 and the collider follows at the next fixed step, 100 writes in a frame are one solve (the layer's Rule

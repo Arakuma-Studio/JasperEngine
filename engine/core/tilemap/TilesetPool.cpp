@@ -55,7 +55,7 @@ namespace {
         return *state;
     }
 
-    // S104 R140: the provider's bits (the editor reads pixels), else the document's list
+    // S106 R140: the provider's bits (the editor reads pixels), else the document's list
     void tilesetFillOpacity(TilesetRuntime& runtime){
         runtime.opaque.assign(runtime.tiles.size(), 0);
         TileOpacityProvider provider;

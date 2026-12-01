@@ -868,7 +868,7 @@ YAML::Node editor::Project::encodePrefabNode(const std::filesystem::path& filepa
     if (!prefab->followMaterialFiles) {
         prefabNode["followMaterialFiles"] = false;
     }
-    // the editor-only placement block (S104 R49): written only when the prefab has one
+    // the editor-only placement block (S106 R49): written only when the prefab has one
     if (prefab->placement) {
         prefabNode[prefabplacement::KEY] = prefabplacement::encode(*prefab->placement);
     }

@@ -4,7 +4,7 @@
 // Grid tilemaps (docs/specs/S50-grid-tilemap.md §6.3): the Grid, Tilemap Layer and Tilemap
 // Collider 2D components. Field order is the YAML key order. A layer's cells are one field, its
 // "chunks": a map of "<cx>,<cy>" to the chunk's base64 runs (R86), in the save order (cy, cx).
-// S104 (docs/specs/S104-level-design.md §6.3, R133-R136): the Tile Rules fields, all optional and
+// S106 (docs/specs/S106-level-design.md §6.3, R133-R136): the Tile Rules fields, all optional and
 // left out at their defaults (old scenes re-save byte for byte); "bakedTiles" maps "<cx>,<cy>" to a
 // chunk of entries in the same way (R135); the value table is a cooked scene's only (R138).
 
@@ -169,7 +169,7 @@ namespace {
     }
 
     // R89: a layer whose tileset does not load keeps its cells (saved as they are) and draws
-    // nothing; the load report says which tileset and how many cells wait for it. S104 R136 the
+    // nothing; the load report says which tileset and how many cells wait for it. S106 R136 the
     // same for its Tile Rules: the values stay, no generated tiles, no Values collider or areas
     void tilemapLayerPostDecode(void* comp, const DecodeContext& ctx) {
         const TilemapLayerComponent& layer = *static_cast<const TilemapLayerComponent*>(comp);
@@ -192,7 +192,7 @@ namespace {
         }
     }
 
-    // ---- S104 bakedTiles (R135): "<cx>,<cy>" -> the chunk's entries, base64, in the save order
+    // ---- S106 bakedTiles (R135): "<cx>,<cy>" -> the chunk's entries, base64, in the save order
 
     YAML::Node entriesToYaml(const FieldDesc&, const void* value, const EncodeContext&) {
         const TileEntries& entries = static_cast<const TileEntriesRef*>(value)->read();
@@ -235,7 +235,7 @@ namespace {
         &detail::construct<TileEntriesRef>, &detail::destroy<TileEntriesRef>, &detail::copy<TileEntriesRef>, &entriesEqual,
         &entriesToYaml, &entriesFromYaml, nullptr, nullptr, &entriesSkip, false, &detail::customSchema};
 
-    // ---- S104 valueTable (R138): a cooked scene's; a document has none (the editor never fills it)
+    // ---- S106 valueTable (R138): a cooked scene's; a document has none (the editor never fills it)
 
     YAML::Node valueTableToYaml(const FieldDesc&, const void* value, const EncodeContext&) {
         const TileValueTable& table = *static_cast<const TileValueTable*>(value);

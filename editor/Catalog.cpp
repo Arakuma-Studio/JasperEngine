@@ -323,7 +323,7 @@ ComponentType editor::Catalog::getConflictingComponent(ComponentType type){
         // both draw the Mesh instanced from buffers of their own (S52 R10)
         case ComponentType::SpriteBatchComponent: return ComponentType::InstancedMeshComponent;
         case ComponentType::InstancedMeshComponent: return ComponentType::SpriteBatchComponent;
-        // a GameObject is a Level or the parent laying Levels out, not both (S104 R55, R56)
+        // a GameObject is a Level or the parent laying Levels out, not both (S106 R55, R56)
         case ComponentType::LevelComponent: return ComponentType::LevelWorldComponent;
         case ComponentType::LevelWorldComponent: return ComponentType::LevelComponent;
         default: return ComponentType::Transform;
@@ -1708,7 +1708,7 @@ void editor::Catalog::copyPropertyValue(EntityRegistry* sourceRegistry, Entity s
                 std::string field;
                 if (ScriptOverrideNames::split(property, scriptId, field)) {
                     // one property of one script (a list, a Prefab): its value alone, the script
-                    // found by index or class in each (prefab overrides, S104 R47)
+                    // found by index or class in each (prefab overrides, S106 R47)
                     ScriptComponent* source = sourceRegistry->findComponent<ScriptComponent>(sourceEntity);
                     ScriptComponent* target = targetRegistry->findComponent<ScriptComponent>(targetEntity);
                     const size_t sourceIndex = source ? ScriptOverrideNames::findScript(source->scripts, scriptId) : 0;

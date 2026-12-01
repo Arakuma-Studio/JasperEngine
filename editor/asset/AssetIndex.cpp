@@ -182,7 +182,7 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::AnimationClip:
         // its source textures, sheets and Aseprite files (S50), so exports keep them
         case AssetType::Tileset:
-        // its rule layers' tilesets (S104 R11)
+        // its rule layers' tilesets (S106 R11)
         case AssetType::TileRules:
         case AssetType::VoxelVolume:
             return true;
@@ -356,7 +356,7 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 break;
             }
             case AssetType::TileRules: {
-                // its rule layers' default tilesets, by the GUIDs its JSON holds (S104 R11, R25)
+                // its rule layers' default tilesets, by the GUIDs its JSON holds (S106 R11, R25)
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
                 TileRulesData document;

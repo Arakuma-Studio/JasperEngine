@@ -244,7 +244,7 @@ Prefab::FileHeader Prefab::loadRegistry(const YAML::Node& node, const std::strin
     } else {
         followMaterialFiles = true;
     }
-    // the editor-only placement block (S104 R49); a file without one has none
+    // the editor-only placement block (S106 R49); a file without one has none
     const std::optional<PrefabPlacement> block = prefabplacement::fromFile(node);
     placement = block ? std::make_shared<const PrefabPlacement>(*block) : nullptr;
 

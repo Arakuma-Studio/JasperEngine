@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_VALUE_TABLE_H
 #define TILEMAP_TILE_VALUE_TABLE_H
 
-// A Values layer's value table as a cooked scene carries it (docs/specs/S104-level-design.md
+// A Values layer's value table as a cooked scene carries it (docs/specs/S106-level-design.md
 // R138): the numbers, names, colours, groups, collision kinds and navigation areas of the Tile
 // Rules asset's values, so a player's colliders, NavGrids and Lua value names work without the
 // .tilerules. The editor never fills it on a scene's own component: the cook writes it into the

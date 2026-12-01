@@ -2302,7 +2302,7 @@ list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PIXELART_SRCS})
 # Grid tilemaps (S50): cells, layouts, tilesets, terrains
 include(core/tilemap/TilemapSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TILEMAP_SRCS})
-# Levels and Level Worlds (S104)
+# Levels and Level Worlds (S106)
 include(core/level/LevelSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_LEVEL_SRCS})
 if(JASPERENGINE_HTMLUI)

@@ -420,7 +420,7 @@ namespace {
         &enums::kOutlineMode, &enums::kOutlineWidthUnits,
         // Vertex Colors (V1)
         &enums::kVertexColorFormat, &enums::kVertexColorInitialValue,
-        // Levels (S104)
+        // Levels (S106)
         &enums::kLevelLayout, &enums::kLevelStreaming, &enums::kObjectSnap, &enums::kMapAutoLayers,
     };
 

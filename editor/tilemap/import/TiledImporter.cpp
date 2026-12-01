@@ -984,7 +984,7 @@ namespace jasperengine::editor::tilemapimport {
                 }
             }
 
-            // ---- object layers (docs/specs/S104-level-design.md R79)
+            // ---- object layers (docs/specs/S106-level-design.md R79)
 
             // An object with a class or type becomes an object to place as a prefab instance, its
             // properties typed fields; a shape without one has nothing to become and is reported
@@ -1200,7 +1200,7 @@ namespace jasperengine::editor::tilemapimport {
                 if (hexRotations > 0) plan.skipped.push_back({"hex_rotation", fullName, static_cast<int>(hexRotations)});
                 if (badGids > 0) warn("Layer '" + fullName + "': " + std::to_string(badGids) + " cells name a GID no tileset covers and are empty");
 
-                // S104 R80: a linked import matches its layers by Tiled's layer id
+                // S106 R80: a linked import matches its layers by Tiled's layer id
                 const std::string layerId = detail::findKey(layer, "id") ? std::to_string(detail::getInt(layer, "id", 0, ctx, path)) : std::string();
                 if (buckets.empty()) {
                     ImportLayer empty;

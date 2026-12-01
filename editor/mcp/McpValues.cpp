@@ -2694,7 +2694,7 @@ const ScriptProperty* findScriptPropertyNamed(Scene* scene, Entity entity, Compo
     return nullptr;
 }
 
-// ---- S104 R43/R44: values set on script properties, as their scripts declare them ----
+// ---- S106 R43/R44: values set on script properties, as their scripts declare them ----
 
 // the property "scripts[N].<name>" names, with what its script declares (min, max, the enum's names)
 bool declaredScriptProperty(Project* project, Scene* scene, Entity entity, const std::string& name, ScriptProperty& out) {
@@ -2753,7 +2753,7 @@ bool McpValues::scriptFieldValue(Project* project, Scene* scene, Entity entity, 
 
 namespace {
 
-// ---- end of S104 R43/R44 ----
+// ---- end of S106 R43/R44 ----
 
 // a list script property's value (S95 REQ-20): its elements as single values read
 Json scriptListToJson(Project* project, SceneProject* scene, const ScriptProperty& prop, const ScriptPropertyList& list) {
@@ -3009,7 +3009,7 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
                                          const std::string& propertyName, const PropertyData& property,
                                          const Json& value, std::string& error, std::function<void()> onChanged,
                                          const std::string* shaderReference, const std::set<std::string>* editedKeys) {
-    // a script property's declared range clamps, its enum takes only its names (S104 R43, R44)
+    // a script property's declared range clamps, its enum takes only its names (S106 R43, R44)
     Json declared = value;
     if (component == ComponentType::ScriptComponent && project && project->getScene(sceneId) && project->getScene(sceneId)->scene &&
             !scriptFieldValue(project, project->getScene(sceneId)->scene, entity, propertyName, value, declared, error)) {
@@ -3112,7 +3112,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         case PropertyType::Shader: {
             if (!value.is_string()) return expect("a string");
             std::string text = value.get<std::string>();
-            // S104 R134: a layer whose plane holds terrains does not become a Values layer
+            // S106 R134: a layer whose plane holds terrains does not become a Values layer
             if (component == ComponentType::TilemapLayerComponent && propertyName == "tileRules" && !text.empty()) {
                 if (const TilemapLayerComponent* layer = scene->scene->findComponent<TilemapLayerComponent>(entity)) {
                     const std::string refusal = tilemapvalues::tileRulesRefusal(*layer);

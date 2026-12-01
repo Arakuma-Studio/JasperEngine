@@ -5,7 +5,7 @@
 // documented pixel positions, every encoding, infinite maps, external and collection tilesets,
 // wang sets, the skipped items, and malformed files. Goldens and pixel-position formulas are
 // hand-derived (editor/tests/fixtures/tilemaps/gen_fixtures.py makes the encoded fixtures).
-// S104's object layers (docs/specs/S104-level-design.md AC18, R79): classed objects with typed
+// S106's object layers (docs/specs/S106-level-design.md AC18, R79): classed objects with typed
 // properties and references by id, shapes without a class reported.
 
 #include "ImportPlanDump.h"

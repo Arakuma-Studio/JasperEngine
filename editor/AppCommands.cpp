@@ -355,7 +355,7 @@ void editor::App::registerCommands(){
     }, pixelScene, noDrag);
     onView("sceneView.togglePickLock", [](SceneViewController& view, SceneProject& scene) { view.togglePickLockSelection(scene); });
     onView("sceneView.measure", [](SceneViewController& view, SceneProject& scene) { view.setMeasuring(scene, !view.isMeasuring(scene.id)); });
-    // S104 R116: the depth the Level frames edit, while they show in the selected scene's view
+    // S106 R116: the depth the Level frames edit, while they show in the selected scene's view
     auto levelFramesShown = [this, sceneShown]() {
         return sceneShown() && levelframes::LevelFrames::get().showing(project.getSelectedSceneId());
     };
@@ -763,7 +763,7 @@ editor::ShortcutState editor::App::shortcutState() const{
     if (pixelArtCheckWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCheck);
     if (pixelArtCleanupWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCleanup);
     // the Tile Palette, or a Scene view with a tile tool up under the pointer or focused (R64), or
-    // under the pointer with a Grid or a layer selected (S104 R97)
+    // under the pointer with a Grid or a layer selected (S106 R97)
     if (tilePaletteWindow->takesKeys() || (tilemap::TilemapTools::get().isToolActive() && (sceneWindow->isFocused() || sceneWindow->isHovered())) ||
         (sceneWindow->isHovered() && tilemap::selectionTakesToolKeys(project)))
         state.panels.push_back(ShortcutContext::TilePalette);

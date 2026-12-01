@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// AC5 (docs/specs/S104-level-design.md O5, R19, R29, R30, R31, §6.6): editor/tilemap/TileRuleTemplates.
+// AC5 (docs/specs/S106-level-design.md O5, R19, R29, R30, R31, §6.6): editor/tilemap/TileRuleTemplates.
 //
 // - Goldens of the four templates on a fixture sheet. The goldens were written by an independent
 //   script from S50's layout tables and §6.6's rules (the mask -> pattern mapping, the corner filter,

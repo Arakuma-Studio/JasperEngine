@@ -291,7 +291,7 @@ TEST(TilesetEdit, ContactSheetIsDeterministicAndLabelsIds) {
     EXPECT_EQ(first.at(1, 1 + 2 * kTile + 1), (PixelRgba{255, 255, 255, 255}));
 }
 
-// S104 R22, R140: a tile is opaque when it fills its cell exactly and every pixel has full alpha;
+// S106 R22, R140: a tile is opaque when it fills its cell exactly and every pixel has full alpha;
 // a page that does not load gives no answer (the tileset's list is used then)
 TEST(TilesetEdit, TileOpacityReadsThePagePixels) {
     auto data = std::make_shared<TilesetData>();

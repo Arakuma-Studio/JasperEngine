@@ -4,7 +4,7 @@
 #ifndef TILEMAP_TILE_RULE_NOISE_H
 #define TILEMAP_TILE_RULE_NOISE_H
 
-// The Tile Rules noise gate (docs/specs/S104-level-design.md R18, D5): 2D value noise on an integer
+// The Tile Rules noise gate (docs/specs/S106-level-design.md R18, D5): 2D value noise on an integer
 // lattice, smoothed in 16.16 fixed point, octaves summed with halving weights. Integer arithmetic
 // only, so every platform and compiler gives the same value for the same cell (R34); it does not
 // use the optional noise module (engine/core/noise), which a game may leave out.

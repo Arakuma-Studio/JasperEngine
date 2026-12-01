@@ -13,7 +13,7 @@
 // down) first, then flip X, then flip Y. Flips are a negative texture rect, transpose swaps the
 // quad's axes in the instance matrix (exact zeros: S41's every-vertex snap applies).
 //
-// Entries (docs/specs/S104-level-design.md R35-R39, R26, R40): a layer's generated or baked tiles
+// Entries (docs/specs/S106-level-design.md R35-R39, R26, R40): a layer's generated or baked tiles
 // (TileEntries, the same chunk size as its cells) are instances too: each at its anchor cell's
 // anchor + the tile's own offset + the entry's pixel offset, its alpha in the instance colour.
 // Within a cell the cell's own tile draws first, then the entries bottom to top in reverse rule
@@ -58,7 +58,7 @@ namespace jasperengine{
         uint32_t seed = 0;               // the random_start hash's
         int64_t animationMs = 0;
         bool individual = false;         // Individual mode: painter's order, and out.rows
-        // S104: the entries drawn with the cells (null: none), and whether a painted cell hides
+        // S106: the entries drawn with the cells (null: none), and whether a painted cell hides
         // the entries anchored at it (a Rule layer, R26)
         const TileEntries* entries = nullptr;
         bool cellsHideEntries = false;

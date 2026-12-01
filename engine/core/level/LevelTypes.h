@@ -4,7 +4,7 @@
 #ifndef LEVEL_TYPES_H
 #define LEVEL_TYPES_H
 
-// The choices of a Level World (docs/specs/S104-level-design.md R56, R60, §6.4), apart from the
+// The choices of a Level World (docs/specs/S106-level-design.md R56, R60, §6.4), apart from the
 // component so the pure layout code (level/LevelLayout.h) reads them without its events.
 
 namespace jasperengine{

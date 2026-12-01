@@ -111,7 +111,7 @@ bool applyDataValues(Project* project, const std::vector<ScriptProperty>& schema
             errors.push_back(it.key() + " (" + dataFieldTypeName(*field) + "): " + why);
             continue;
         }
-        // an edit is clamped to the field's range (S104 R43)
+        // an edit is clamped to the field's range (S106 R43)
         document.values[field->name] = DataAssets::toJson(project, *field, scriptPropertyClamped(field->attributes, value));
     }
     return errors.empty();

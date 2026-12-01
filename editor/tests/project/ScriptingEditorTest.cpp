@@ -9,7 +9,7 @@
 //   property's changed default says so in the Console (#580);
 // - ScriptAttach, the one attach path of the Inspector, the Hierarchy and MCP attach_script;
 // - ModelLoadCmd carrying the mesh settings of a model's parts across a rebuild;
-// - S104 R43 to R46 (AC11): every attribute key, the enum type (inline options and ---@enum modules),
+// - S106 R43 to R46 (AC11): every attribute key, the enum type (inline options and ---@enum modules),
 //   gizmo hints, the R45 errors of stored values (kept, flagged), clamped edits, and scenes whose
 //   bytes no attribute changes.
 
@@ -464,7 +464,7 @@ TEST_F(ScriptingEditor, PartMeshSettingsSurviveRebuild) {
 }
 
 
-// ---- S104 R43 to R46 (AC11) ----
+// ---- S106 R43 to R46 (AC11) ----
 
 namespace {
 

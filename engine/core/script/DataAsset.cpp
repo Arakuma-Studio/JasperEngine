@@ -244,7 +244,7 @@ namespace {
                 return value.is_number();
             case ScriptPropertyType::String:
             case ScriptPropertyType::Enum:
-                // an enum name the list lacks is kept as stored (S104 R44); fillAsset warns about it
+                // an enum name the list lacks is kept as stored (S106 R44); fillAsset warns about it
                 lua_pushstring(L, value.is_string() ? value.get<std::string>().c_str() : "");
                 if (!value.is_string()) why = "expected a string";
                 return value.is_string();

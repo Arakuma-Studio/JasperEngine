@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// S104's map import (docs/specs/S104-level-design.md R67 to R82, R141, R143, D12, §9): the plan's
+// S106's map import (docs/specs/S106-level-design.md R67 to R82, R141, R143, D12, §9): the plan's
 // level-design view made real. An LDtk file becomes one Level per level (under a Level World per
 // LDtk world when it has several levels), each with a Grid per cell size, Tilemap Layers (cells and
 // baked tiles), Values layers of a generated Tile Rules asset, Rule layers or baked art, and Object

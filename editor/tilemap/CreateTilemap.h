@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// "Create Tilemap" (docs/specs/S104-level-design.md R94): a tile sheet or a .tileset dropped on the
+// "Create Tilemap" (docs/specs/S106-level-design.md R94): a tile sheet or a .tileset dropped on the
 // Scene view or the Hierarchy opens it with the tile size prefilled; Create makes the tileset when
 // the sheet has none, a Grid with one layer painting with it, opens the Tile Palette and arms Paint,
 // all one undo step. Also the tileset a Grid's first layer starts with (R102), and the choice of one
@@ -11,7 +11,7 @@
 // its step in createTilemap(); a new row of options is drawn in showCreate() after drawTileSize() and
 // carried in CreateTilemapRequest to createTilemap().
 //
-// Tile Rules (S104 R94): for a texture or a tileset the dialog offers a Tile Rules template (None, or a
+// Tile Rules (S106 R94): for a texture or a tileset the dialog offers a Tile Rules template (None, or a
 // template of TileRuleTemplates.h with its origin tile). With one chosen, Create also writes
 // "<tileset name>.tilerules" beside the tileset (newTileRules' one value "Solid", collision solid, its
 // rule layer's group "Ground" made by the template) and makes the tilemap from it: a Grid, a Values
@@ -44,7 +44,7 @@ namespace jasperengine::editor::tilemap {
         int tileWidth = 16;              // pixels: the slicing of a texture, the Grid's cell
         int tileHeight = 16;
         Entity parent = NULL_ENTITY;     // the Grid's parent
-        // S104 R94: an index into ruleTemplateChoices() (0: None) and the block's top-left tile id
+        // S106 R94: an index into ruleTemplateChoices() (0: None) and the block's top-left tile id
         int ruleTemplate = 0;
         int originTile = 0;
     };
@@ -54,7 +54,7 @@ namespace jasperengine::editor::tilemap {
         Entity layer = NULL_ENTITY;
         std::string tileset;             // assets-relative
         bool tilesetWritten = false;     // made or re-sliced in the step
-        // S104 R94: a tilemap made from Tile Rules (`layer` is then its Values layer)
+        // S106 R94: a tilemap made from Tile Rules (`layer` is then its Values layer)
         std::string tileRules;           // assets-relative; empty: a plain tile layer
         bool tileRulesWritten = false;
         std::vector<Entity> ruleLayers;

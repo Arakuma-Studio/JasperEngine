@@ -2615,7 +2615,7 @@ OVERRIDES.update({
     ('TilemapLayer', 'eraseCell'): {
         'doc': ['Empties a cell (a Values layer refuses it: values_layer).'],
         'overloads': [([('x', 'integer'), ('y', 'integer')], '')]},
-    # Values layers and Rule layers (S104 R125, §6.4; engine/core/script/binding/stubs/TilemapLayer.lua)
+    # Values layers and Rule layers (S106 R125, §6.4; engine/core/script/binding/stubs/TilemapLayer.lua)
     ('TilemapLayer', 'setValue'): {
         'doc': ["Writes a Values layer's cell: a value name or number (0 or nil erases). Returns the cells",
                 "left out by the layer's bounds (clipped_cells, 0 outside a Level)."],
@@ -2637,7 +2637,7 @@ OVERRIDES.update({
         'overloads': [([('x', 'integer'), ('y', 'integer')], 'TilemapGeneratedTile[]')]},
 })
 
-# Levels and Level Worlds (S104, LevelClassesLua.cpp): a focus is a GameObject, a script's self or an
+# Levels and Level Worlds (S106, LevelClassesLua.cpp): a focus is a GameObject, a script's self or an
 # entity number
 OVERRIDES.update({
     ('LevelWorld', 'addFocus'): {
@@ -3047,7 +3047,7 @@ for _coll, _body, _contact in (('Collision', 'Rigidbody', 'ContactPoint'), ('Col
         'doc': ['Contact point `index` (0-based, an error out of range). Allocates nothing, unlike `contacts`.'],
         'overloads': [([('index', 'integer')], _contact)]}
 PROPERTY_OVERRIDES[('Collision2D', 'otherRigidbody')] = ('Rigidbody2D|nil', False)
-# S104 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
+# S106 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
 PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
 for _phys, _what in (('Physics', 'Rigidbody'), ('Physics2D', 'Rigidbody 2D')):

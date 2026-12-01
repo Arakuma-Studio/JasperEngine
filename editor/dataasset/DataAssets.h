@@ -40,7 +40,7 @@ namespace jasperengine::editor {
         // the same for another annotation (SCRIPT_ENUM_ANNOTATION: an enum module)
         static bool hasAnnotation(const std::string& code, const char* annotation);
         // The enum modules below luaDir (Lua files whose first line is ---@enum and which return their
-        // names, S104 R44), by name as data classes are found: luaPath is what `enum = "<module>"` may
+        // names, S106 R44), by name as data classes are found: luaPath is what `enum = "<module>"` may
         // also write
         static std::vector<Class> listEnums(const std::filesystem::path& luaDir);
         static bool findEnum(const std::filesystem::path& luaDir, const std::string& name, Class& out);

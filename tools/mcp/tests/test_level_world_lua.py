@@ -1,4 +1,4 @@
-"""Levels and Level Worlds (docs/specs/S104-level-design.md R60-R63, R117, R125, §6.4; bindings in
+"""Levels and Level Worlds (docs/specs/S106-level-design.md R60-R63, R117, R125, §6.4; bindings in
 engine/core/script/binding/LevelClassesLua.cpp). Made in Edit mode with GameObject > 2D Object > Level
 World, Level and Object Layer (each one undo step, the Levels placed east of each other), then in Play
 through eval_lua: every member of §6.4's Level World block (LevelWorld(scene, entity), addFocus,

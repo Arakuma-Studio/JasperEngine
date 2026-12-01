@@ -51,7 +51,7 @@ namespace {
         fs::file_time_type time{};
         uintmax_t size = 0;
         bool dataClass = false;
-        bool enumModule = false;    // ---@enum (S104 R44)
+        bool enumModule = false;    // ---@enum (S106 R44)
     };
 
     struct ClassCache {
@@ -467,7 +467,7 @@ bool DataAssets::fromJson(Project* project, const ScriptProperty& field, const J
             out = value.get<std::string>();
             return true;
         case ScriptPropertyType::Enum:
-            // by name (S104 R44). A name the list lacks reads as stored (kept and flagged); strict, it is refused
+            // by name (S106 R44). A name the list lacks reads as stored (kept and flagged); strict, it is refused
             // (a field read without its script's attributes has no list to check against)
             if (!value.is_string()) {
                 error = "expected an enum name (a string)";

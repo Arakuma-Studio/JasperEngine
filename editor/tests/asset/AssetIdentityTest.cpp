@@ -291,7 +291,7 @@ TEST(AssetTypes, TableDecidesTracking) {
     EXPECT_EQ(AssetTypes::assetPathForMeta("a/hero.png.meta"), fs::path("a/hero.png"));
 }
 
-// S104 R10, R143: Tile Rules and the maps the tile import reads have a .meta (the GUID a linked
+// S106 R10, R143: Tile Rules and the maps the tile import reads have a .meta (the GUID a linked
 // import follows); the maps' companion files stay untracked dependencies; a .tilerules names its
 // tilesets, so the index knows them
 TEST(AssetTypes, TileRulesAndMapSourcesHaveSidecars) {

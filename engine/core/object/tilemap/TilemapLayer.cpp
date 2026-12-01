@@ -181,7 +181,7 @@ bool TilemapLayer::getCellAt(const Vector3& world, int& tile, CellCoord& cell) c
     cell = tilegrid::shownCellAt(spec, tilegrid::localToPlane(spec, xyz), shift);
     tile = layer.cells.read().getTile(cell);
     if (tile == NO_TILE){
-        // S104 R42: the top generated or baked tile anchored at the cell (the first in rule order)
+        // S106 R42: the top generated or baked tile anchored at the cell (the first in rule order)
         if (const TileEntries* entries = TilemapSystem::drawnEntries(layer)){
             const std::span<const TileEntry> anchored = entries->at(cell);
             if (!anchored.empty())
@@ -253,7 +253,7 @@ bool TilemapLayer::refreshAutotile(const CellRect& rect, std::string& error){
     return true;
 }
 
-// ---- S104 Values layers and Rule layers
+// ---- S106 Values layers and Rule layers
 
 bool TilemapLayer::isValuesLayer() const{
     return tilemapvalues::isValuesLayer(getComponent<TilemapLayerComponent>());

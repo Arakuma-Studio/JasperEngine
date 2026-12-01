@@ -52,7 +52,7 @@ namespace jasperengine::editor::tilemapimport {
     struct ImportLayer {
         std::string name;          // "Group/Layer"
         // Tiled's layer id ("<id>#<tileset>" for the cells of a further tileset); "" for LDtk's
-        // and when the file has none. S104's linked re-import matches layers by it (R80)
+        // and when the file has none. S106's linked re-import matches layers by it (R80)
         std::string sourceId;
         int tileset = -1;          // index in ImportPlan::tilesets; -1: an empty layer of no tileset
         std::vector<ImportCell> cells;   // sorted by (y, x)
@@ -85,7 +85,7 @@ namespace jasperengine::editor::tilemapimport {
         std::vector<ImportImage> images;
         int64_t sourceUid = -1;    // LDtk's tileset uid; -1 for Tiled's and for generated tilesets
         // LDtk's own record of the fully opaque tiles (cachedPixelData), ascending; empty when the
-        // file has none. A solver comparing against LDtk's baked tiles needs LDtk's opacity (S104 R22)
+        // file has none. A solver comparing against LDtk's baked tiles needs LDtk's opacity (S106 R22)
         std::vector<int32_t> opaqueTiles;
     };
 
@@ -108,12 +108,12 @@ namespace jasperengine::editor::tilemapimport {
         int warnings = 0;
     };
 
-    // ---- The level-design view (docs/specs/S104-level-design.md R67 to R82)
+    // ---- The level-design view (docs/specs/S106-level-design.md R67 to R82)
     //
     // The parsers fill two views of one file. `grids` and `skipped` above are S50's mapping (IntGrid
     // as a generated terrain set, stacks as overlay layers, entities skipped), which the S50 apply
     // and the re-import of earlier imports (R81) keep consuming unchanged. The fields below are
-    // S104's mapping of the same file: Levels and Level Worlds, Values layers with their original
+    // S106's mapping of the same file: Levels and Level Worlds, Values layers with their original
     // numbers, Tile Rules documents, baked tiles with offsets and alpha, objects with typed fields,
     // entity definitions, enums, and a report of everything this view does not import.
     //

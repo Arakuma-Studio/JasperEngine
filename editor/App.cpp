@@ -1283,7 +1283,7 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             else tilesetEditorWindow->setOpen(true);
             break;
         case AppMenuCommand::ToggleTileRules:
-            // the payload: a .tilerules to open (S104 R105)
+            // the payload: a .tilerules to open (S106 R105)
             if (!command.payload.empty()) tileRulesWindow->open(FileUtils::pathFromUtf8(command.payload));
             else tileRulesWindow->setOpen(true);
             break;
@@ -3073,7 +3073,7 @@ void editor::App::duplicateSelection() {
     }
     if (!tileDuplicated) {
         const std::vector<Entity>& selectedEntities = project.getSelectedEntities(targetSceneId);
-        // S104 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
+        // S106 R116: Levels are copied beside their sources by their Level World's layout, never on top of them
         if (leveloverview::duplicateLevels(&project, targetSceneId, selectedEntities)) return;
         if (!selectedEntities.empty()){
             CommandHandle::get(sceneId)->addCommandNoMerge(new DuplicateEntityCmd(&project, targetSceneId, selectedEntities));
@@ -3366,9 +3366,9 @@ void editor::App::show(){
     pixelArtCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
-    // a tile sheet dropped (S104 R94): once the tilemap is made, the palette opens (Paint is armed)
+    // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
     if (tilemap::CreateTilemapDialog::get().show()) tilePaletteWindow->setOpen(true);
-    // a dropped .tmj, .tmx or .ldtk (S104 R117): its import dialog
+    // a dropped .tmj, .tmx or .ldtk (S106 R117): its import dialog
     tilemapimport::MapImportDialog::get().show();
     tilesetEditorWindow->show();
     tileRulesWindow->show();
@@ -5885,7 +5885,7 @@ void editor::App::prepareForProjectSwitch() {
     pixelArtCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
-    // S104 R92: the Level thumbnails' textures
+    // S106 R92: the Level thumbnails' textures
     levelframes::LevelFrames::get().clear();
     vertexcolor::VertexPaintTools::get().reset();
     tilesetEditorWindow->resetForProjectSwitch();

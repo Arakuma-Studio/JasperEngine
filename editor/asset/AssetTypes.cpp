@@ -85,9 +85,9 @@ namespace {
             {{AssetType::VertexColors, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".vcolors"}},
             // Fog Profiles (docs/specs/S101-vapor.md R1): the file holds no GUID, its .meta does
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
-            // Tile Rules (docs/specs/S104-level-design.md R10): the file holds no GUID, its .meta does
+            // Tile Rules (docs/specs/S106-level-design.md R10): the file holds no GUID, its .meta does
             {{AssetType::TileRules, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".tilerules"}},
-            // the maps the tile import reads (S104 R143): a .meta holds the GUID a linked import
+            // the maps the tile import reads (S106 R143): a .meta holds the GUID a linked import
             // follows and the import's settings; their .ldtkl, .tsj and .tsx files stay untracked
             // dependencies of the map
             {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},

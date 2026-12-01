@@ -77,7 +77,7 @@ namespace jasperengine{
         TileColliderSource source = TileColliderSource::Tiles;
         // source terrain: the tileset-global terrain indices that collide
         std::vector<int> solidTerrains;
-        // source values (docs/specs/S104-level-design.md R6): the Values layer's table (each
+        // source values (docs/specs/S106-level-design.md R6): the Values layer's table (each
         // value's collision kind and one-way direction; null: nothing collides) and its bounds
         // (R4: with `bounded`, the cells outside are not read)
         const std::vector<TileValueDef>* values = nullptr;

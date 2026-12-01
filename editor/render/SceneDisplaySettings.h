@@ -61,10 +61,10 @@ namespace jasperengine::editor{
         bool showStats = false;
         // Frame Checks (S99 R9): the view's findings listed at its corner, refreshed twice a second
         bool frameChecks = false;
-        // Gizmos > Field Gizmos (S104 R113): every GameObject's script-field gizmos, not only the
+        // Gizmos > Field Gizmos (S106 R113): every GameObject's script-field gizmos, not only the
         // selected ones' (FieldGizmoView)
         bool fieldGizmos = false;
-        // Gizmos > Show Values (S104 R104): every Values layer's cells in their value colours, not
+        // Gizmos > Show Values (S106 R104): every Values layer's cells in their value colours, not
         // only the active one's while a tile tool is up (tilemap/ValueOverlay)
         bool showValues = false;
     };

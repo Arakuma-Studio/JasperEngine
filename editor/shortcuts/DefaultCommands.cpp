@@ -184,7 +184,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "A .procmat graph (a noise on a Material Output), opened in the Procedural Material window";
     b.menu("assets.createTileset", "Create Tileset", AppMenuCommand::AssetsCreateTileset).description =
         "A new .tileset (edit it in the Tileset Editor)";
-    // S104 R117
+    // S106 R117
     b.menu("assets.createTileRules", "Create Tile Rules", AppMenuCommand::AssetsCreateTileRules).description =
         "A new .tilerules: a value table (Solid) and one rule layer; values drive art, colliders and navigation";
     // S45
@@ -362,7 +362,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("tilePalette.flipY", "Flip Brush Vertically", C::TilePalette, "Shift+]").repeat = true;
     b.add("tilePalette.copySelection", "Copy Cells into the Brush", C::TilePalette, "Ctrl+C");
     b.add("tilePalette.deleteSelection", "Delete Selected Cells", C::TilePalette, "Delete", "Backspace");
-    // S104 R95, R98, R99: the layers list's rows by number; the right button and Alt+click in a 2D view
+    // S106 R95, R98, R99: the layers list's rows by number; the right button and Alt+click in a 2D view
     {
         static const char* layerIds[] = {"tilePalette.layer1", "tilePalette.layer2", "tilePalette.layer3", "tilePalette.layer4",
                                          "tilePalette.layer5", "tilePalette.layer6", "tilePalette.layer7", "tilePalette.layer8",
@@ -379,7 +379,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.gesture("tilePalette.altPick", "Pick Across Layers", C::TilePalette, "Alt+Click",
               "The topmost visible, unlocked layer's cell under the pointer: its layer becomes active, its tile the brush");
 
-    // S104 R105: the Tile Rules window's rules and groups, while it has the focus
+    // S106 R105: the Tile Rules window's rules and groups, while it has the focus
     b.group = "Tile Rules";
     b.add("tileRules.copy", "Copy Rule or Group", C::TileRules, "Ctrl+C");
     b.add("tileRules.paste", "Paste Rules or Group", C::TileRules, "Ctrl+V").description = "After the selected rule, or after the selected group";
@@ -421,7 +421,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Measure distances: drag from A to B (Esc ends it)";
     b.add("sceneView.deleteMeasure", "Delete Measure", C::SceneView, "Delete", "Backspace").description =
         "Delete the selected measure (while one is selected)";
-    // S104 R116: the depth whose Levels the Level frames edit (a Level or Level World selected)
+    // S106 R116: the depth whose Levels the Level frames edit (a Level or Level World selected)
     b.add("sceneView.levelDepthUp", "Level Depth Up", C::SceneView, "PageUp").description =
         "With a Level or Level World selected: edit the Levels one depth up (the others are dimmed)";
     b.add("sceneView.levelDepthDown", "Level Depth Down", C::SceneView, "PageDown").description =

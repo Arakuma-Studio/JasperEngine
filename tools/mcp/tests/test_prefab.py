@@ -289,7 +289,7 @@ return PrefabMover
 
 
 async def test_script_property_overrides(ed: Editor):
-    """S104 R47 / AC12: set_script_properties on an instance overrides that one property, named by
+    """S106 R47 / AC12: set_script_properties on an instance overrides that one property, named by
     its script's class; get_prefab_info reports it with its values; a later prefab edit of another
     property reaches the instance; prefab_overrides takes either name of it."""
     sid = (await ed.call("create_scene", name="ScriptOverrides", type="3D", path="scenes/ScriptOverrides"))["scene"]["id"]

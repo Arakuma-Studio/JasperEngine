@@ -5,8 +5,8 @@
 // Box, Line, Flood, Eraser, Picker), the Active Tilemap, rotate and flip, Random, Keep Terrain and
 // Focus On, and the Tiles, Terrains, Random and Stamps tabs. It edits TilemapTools, which the
 // Scene-view tools read (TilemapSceneTools.h). Shortcuts are catalog commands (S25, rebindable).
-// S104 R95: the Grid's layers listed beside the tabs (TileLayerList.h), keys 1 to 9 for the first nine.
-// S104 R96: a Values layer shows the Values tab (its table as coloured rows, the eraser first).
+// S106 R95: the Grid's layers listed beside the tabs (TileLayerList.h), keys 1 to 9 for the first nine.
+// S106 R96: a Values layer shows the Values tab (its table as coloured rows, the eraser first).
 
 #pragma once
 

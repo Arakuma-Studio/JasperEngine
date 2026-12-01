@@ -1,4 +1,4 @@
-"""check_level (docs/specs/S104-level-design.md R123, R124, R126, R127, R128, R129, §6.7, AC23;
+"""check_level (docs/specs/S106-level-design.md R123, R124, R126, R127, R128, R129, §6.7, AC23;
 editor/mcp/tools/LevelCheckTools.cpp, editor/tilemap/LevelCheck.cpp): hidden until the tilemaps group
 is enabled; on a Level World built through MCP each rule's finding (references, fields, bounds,
 coverage, collision, seams, limits) and PASS once fixed; `reachable` only when named, on a platformer
@@ -26,7 +26,7 @@ from harness import Editor, free_port
 CI = True
 TIMEOUT = 600
 PORT = free_port()
-TOKEN = "s104-check-level-token"
+TOKEN = "s106-check-level-token"
 EDITOR = {"create": True, "name": "CheckLevel", "extra_args": ["--http-port", str(PORT)],
           "settings": {"mcp": {"http_token": TOKEN}}}
 ATTACH = ["--port", str(PORT), "--token", TOKEN]
@@ -155,7 +155,7 @@ return {a:getValue(3, 1), a:getValue(1, 2), b:getValue(0, 1)}
 
 async def test_hidden_until_enabled(ed: Editor):
     default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("check_level" not in default, "check_level is hidden by default (S104 AC23)")
+    ed.check("check_level" not in default, "check_level is hidden by default (S106 AC23)")
     await ed.call("tool_groups", enable=["tilemaps"])
     listed = {t.name for t in await ed.tools(groups=None)}
     ed.check("check_level" in listed, "listed once tool_groups enables tilemaps")

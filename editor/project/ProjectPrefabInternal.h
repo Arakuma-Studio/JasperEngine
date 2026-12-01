@@ -28,7 +28,7 @@ namespace jasperengine::editor::prefabinternal {
     bool propertiesHaveExternalEntityRef(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
             const std::vector<std::string>& properties, const std::unordered_set<Entity>& memberLocals);
     // What a reference pointing outside the instance makes an override of: the script
-    // properties holding one, each its own override (class form, S104 R47); "*" for any other
+    // properties holding one, each its own override (class form, S106 R47); "*" for any other
     // component holding one; nothing when none does
     std::vector<std::string> externalEntityRefOverrides(EntityRegistry* registry, Entity entity, editor::ComponentType componentType,
             const std::unordered_set<Entity>& memberLocals);

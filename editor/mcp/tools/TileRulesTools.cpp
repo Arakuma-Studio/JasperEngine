@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// edit_tile_rules (docs/specs/S104-level-design.md R122, R124, R129, R130, §6.1, §6.2; group
+// edit_tile_rules (docs/specs/S106-level-design.md R122, R124, R129, R130, §6.1, §6.2; group
 // tilemaps; agent guide docs/mcp/guide/tilemaps.md): creates or edits a .tilerules asset. Edits run
 // in order on a copy (name, values, layers, groups, rules, template, from_terrain_set, remap); any
 // failure writes nothing. The result is a preview (the asset's summary, the touched groups' rules in

@@ -552,7 +552,7 @@ editor::InspectorWindow::ComponentDrawer editor::InspectorWindow::componentDrawe
         // 2D sorting and Sprite Batch (InspectorSorting.cpp)
         case ComponentType::SortingGroupComponent: return &InspectorWindow::drawSortingGroupComponent;
         case ComponentType::SpriteBatchComponent: return &InspectorWindow::drawSpriteBatchComponent;
-        // S104 Levels (InspectorLevels.cpp)
+        // S106 Levels (InspectorLevels.cpp)
         case ComponentType::LevelComponent: return &InspectorWindow::drawLevelComponent;
         case ComponentType::LevelWorldComponent: return &InspectorWindow::drawLevelWorldComponent;
         default: return nullptr;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Grid tilemaps in Lua (docs/specs/S50-grid-tilemap.md R80, §6.4): Grid, TilemapLayer, Tileset,
-// TileFlip and TileGridLayout; Values layers and Rule layers (docs/specs/S104-level-design.md R125,
+// TileFlip and TileGridLayout; Values layers and Rule layers (docs/specs/S106-level-design.md R125,
 // §6.4). Lua is compiled as C: luaL_error longjmps over C++ frames, so
 // functions that raise errors do their work in helpers and raise only from frames holding nothing
 // with a destructor.
@@ -79,7 +79,7 @@ namespace {
         return 2;
     }
 
-    // S104 R2: a Values layer refuses tile and terrain writes with values_layer
+    // S106 R2: a Values layer refuses tile and terrain writes with values_layer
     bool tileWriteAllowed(TilemapLayer* layer, const char* what, TilemapErrorText& error) {
         if (!layer->isValuesLayer()) return true;
         tilemapCopyError(error, "TilemapLayer: " + tilemapvalues::valuesLayerError(what));
@@ -206,7 +206,7 @@ namespace {
         return 0;
     }
 
-    // ---- S104 Values layers and Rule layers (R125, §6.4)
+    // ---- S106 Values layers and Rule layers (R125, §6.4)
 
     // a value argument: a name, a number, or nil / 0 (erase)
     bool valueArgument(lua_State* L, int index, TilemapLayer* layer, int& out, TilemapErrorText& error) {

@@ -293,7 +293,7 @@ Everything else on the root is asset data, overridable like on any GameObject.
   written before property overrides, an edit that rewrites a whole component (a mesh changed, a
   model loaded or cleared) and a reference pointing outside the instance record `"*"`, but for a
   script property (below).
-- **Script properties** (S104 R47, `editor/util/ScriptOverrideNames.*`): one property of one
+- **Script properties** (S106 R47, `editor/util/ScriptOverrideNames.*`): one property of one
   script is one override, `scripts[<script>].<property>` (`enabled` included). `<script>` is the
   script's class name (`scripts[Enemy].speed`), `Enemy#1` for the second script of that class on
   the GameObject, `Enemy#2` the third; the index when the class name cannot be one (empty,
@@ -310,7 +310,7 @@ Everything else on the root is asset data, overridable like on any GameObject.
     the scripts are the same) into it, unless the instance overrides that property already under
     another name, which it keeps. `recordPropertyOverride` records names as given. Older
     overrides (`"*"`, `scripts`, `scripts[0].speed`, the index form overrides written before
-    S104) are read, applied and written as they are: a scene holding them saves byte for byte
+    S106) are read, applied and written as they are: a scene holding them saves byte for byte
     the same. Comparisons go through `ScriptOverrideNames::sameProperty` / `findIn` (either form
     on the GameObject): Revert, Apply, the clearing of intermediate levels, the import's reference
     pass, the Inspector rows (named by index: `InspectorWindow::prefabOverridesOf` maps them) and
@@ -1440,10 +1440,10 @@ Fixtures (`tools/prefab-fixtures.py`):
 `tools/smoke-test.sh` on the `variant_export` project exports, builds and runs it. The
 game's screenshot matches the editor's Game view, plus the two runtime copies.
 
-## 20. Placement block (S104)
+## 20. Placement block (S106)
 
 Editor-only data of a prefab asset that the Tile Palette's Objects tab and the place operation
-read (docs/specs/S104-level-design.md R49, R112; `editor/util/PrefabPlacement.h`,
+read (docs/specs/S106-level-design.md R49, R112; `editor/util/PrefabPlacement.h`,
 `editor/tilemap/ObjectPlacement.h`):
 
 ```yaml

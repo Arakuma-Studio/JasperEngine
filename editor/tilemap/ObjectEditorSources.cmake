@@ -1,4 +1,4 @@
-# Objects on the grid's editor code (docs/specs/S104-level-design.md R48-R54, R96, R112, R119-R121):
+# Objects on the grid's editor code (docs/specs/S106-level-design.md R48-R54, R96, R112, R119-R121):
 # the prefab placement block, the place operation, the placement tool and Objects tab, and the
 # edit_tilemap place op and get_tilemap object read-back.
 

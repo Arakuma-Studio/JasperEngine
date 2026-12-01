@@ -7,7 +7,7 @@
 // overlay layer "<layer> (2)", "<layer> (3)", in the order LDtk draws them. Coordinates are y down
 // and flip to y up with the layer's row count; a level's Grid sits at its world position.
 //
-// That is S50's view of the file, which this file reads; LdtkLevelDesign.cpp then reads S104's
+// That is S50's view of the file, which this file reads; LdtkLevelDesign.cpp then reads S106's
 // view of the same document (Levels, values, rules, objects; ImportPlan.h).
 
 #include "tilemap/import/LdtkImporter.h"

@@ -426,7 +426,7 @@ void editor::Project::overrideExternalRefComponents(EntityRegistry* scene, Prefa
             if (componentType == ComponentType::PrefabComponent) {
                 continue;
             }
-            // (a script's reference: that property alone, S104 R47)
+            // (a script's reference: that property alone, S106 R47)
             for (const std::string& name : editor::prefabinternal::externalEntityRefOverrides(scene, object, componentType, memberLocals)) {
                 instance.overrides[object].addProperty(componentType, name);
             }

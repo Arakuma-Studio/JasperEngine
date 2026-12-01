@@ -17,7 +17,7 @@ namespace jasperengine{
 
     class WorldLevel;
 
-    // A Level World (docs/specs/S104-level-design.md R56-R62, §6.3, §6.4): on the parent of
+    // A Level World (docs/specs/S106-level-design.md R56-R62, §6.3, §6.4): on the parent of
     // Levels (its children with a Level component), their layout and, in Play, which of them stay
     // active around the focuses (LevelWorldSystem). Only the authored fields are saved, cloned
     // and cooked; the events and the runtime fields below them are not.

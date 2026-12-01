@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// Tile Rules in a build (docs/specs/S104-level-design.md R84, R91, R138): the cook step solves every
+// Tile Rules in a build (docs/specs/S106-level-design.md R84, R91, R138): the cook step solves every
 // Rule layer and stores its entries in the cooked layer's bakedTiles, and stores each Values layer's
 // value table in its cooked valueTable, so a player draws, collides and names values without the
 // .tilerules. A .tilerules ships only for the Values layers with Runtime Rules on (and the Rule

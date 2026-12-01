@@ -1007,7 +1007,7 @@ void prepare<TilemapLayerComponent>(TilemapLayerComponent& layer, Entity, CloneC
     // are the copy's own
     layer.state.reset();
     layer.needUpdate = true;
-    // a Rule layer copied with its Values layer reads the copy (S104 R3)
+    // a Rule layer copied with its Values layer reads the copy (S106 R3)
     layer.valueSource = ctx.remap(layer.valueSource);
 }
 

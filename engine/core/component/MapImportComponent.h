@@ -25,7 +25,7 @@ namespace jasperengine{
         bool operator!=(const MapImportId& o) const { return !(*this == o); }
     };
 
-    // Map Import (docs/specs/S104-level-design.md D12, R68, R80): on the root GameObject of an
+    // Map Import (docs/specs/S106-level-design.md D12, R68, R80): on the root GameObject of an
     // import (the Level World, the single Level, the Tiled Grid), where it came from and what each
     // source item became, so a linked re-import matches by source id. The entity of each id is a
     // reference copies and prefabs remap. Inert at run time.

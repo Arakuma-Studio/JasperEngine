@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Objects on the grid (docs/specs/S104-level-design.md R48 to R52, R54, D6, D8, D11): the one place
+// Objects on the grid (docs/specs/S106-level-design.md R48 to R52, R54, D6, D8, D11): the one place
 // operation the Scene tool, the Scene view's prefab drop and MCP's `place` op share, the prefab's
 // placement block (util/PrefabPlacement.h) as a palette reads and writes it, the snap rule, the
 // limits per Level and the read-back of what an Object Layer holds.

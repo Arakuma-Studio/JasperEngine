@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// A Level (docs/specs/S104-level-design.md R55, R63, §6.4): Lua `WorldLevel(scene, entity)` and C++
+// A Level (docs/specs/S106-level-design.md R55, R63, §6.4): Lua `WorldLevel(scene, entity)` and C++
 // scripts. Named WorldLevel, not Level, since games commonly have a script class named Level (D15).
 // WorldLevel(scene) makes a GameObject with a Level; WorldLevel(scene, entity) wraps one (its
 // calls read nothing from a GameObject without a Level). Main thread only (ECS).

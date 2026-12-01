@@ -324,7 +324,7 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
-        // S104 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
+        // S106 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
         // on); the others ship cooked into the scenes. Unknown (every one ships) until the scan ran
         std::set<std::string> tileRulesShipped;
         bool tileRulesKnown = false;
@@ -570,7 +570,7 @@ namespace jasperengine::editor {
         // S50: a .tileset written with each source's current path (its GUID resolved) and no GUIDs,
         // so the game loads its images by path; false (it ships as it is) when it does not parse or write
         bool writeResolvedTileset(const fs::path& source, const fs::path& destination);
-        // S104 R138: a .tilerules a game reads, likewise with its rule layers' tilesets by path
+        // S106 R138: a .tilerules a game reads, likewise with its rule layers' tilesets by path
         bool writeResolvedTileRules(const fs::path& source, const fs::path& destination);
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
