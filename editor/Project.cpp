@@ -66,6 +66,7 @@
 #include "vat/VatDocument.h"
 #include "titleart/TitleArtBaker.h"
 #include "titleart/TitleArtDocument.h"
+#include "vfx/VisualEffectDocument.h"
 #include "animation/ModelSubClips.h"
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
@@ -7064,6 +7065,8 @@ void editor::Project::resetConfigs() {
         TitleArtDocument::closeAll();
         TitleArtAutoBake::get().reset();
         TitleArtRenderHost::editor().reset();
+        // and Visual Effect documents
+        vfxedit::VisualEffectDocuments::closeAll();
         // the Inspector's asset was a file of the old project
         inspectedAsset.clear();
         PoseRigProvider::clear();
