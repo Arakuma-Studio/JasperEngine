@@ -1516,6 +1516,7 @@
 		71F225482C587388006ED3CA /* ParticleSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 71F225462C587388006ED3CA /* ParticleSystem.h */; };
 		71F225492C587388006ED3CA /* ParticleSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71F225472C587388006ED3CA /* ParticleSystem.cpp */; };
 		71F2254A2C587388006ED3CA /* ParticleSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71F225472C587388006ED3CA /* ParticleSystem.cpp */; };
+		53504C4EB962F89A6F0AF69E /* SplineJson.h in Headers */ = {isa = PBXBuildFile; fileRef = 53504C4EF5518E9F72283A25 /* SplineJson.h */; };
 		50525443DC9093376688DF37 /* PixelParticles.h in Headers */ = {isa = PBXBuildFile; fileRef = 505254434EB94ED208AA89AC /* PixelParticles.h */; };
 		50525443333EF4D2935CB46A /* PixelParticles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 505254432A912516A3F4D9D8 /* PixelParticles.cpp */; };
 		50525443754AA0388CD696C6 /* PixelParticles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 505254432A912516A3F4D9D8 /* PixelParticles.cpp */; };
@@ -5317,6 +5318,24 @@
 		4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */; };
 		4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4784B18038FE957BED /* AudioListenerComponent.h */; };
 		4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */; };
+		4A534E53031763E19403779B /* ParticlePath.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E53D6611EF7183F5623 /* SplineJson.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A2FDF4C442F3BB18 /* SplineJson.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E530BA66F9971723A64 /* VfxBaked.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5350C51743C3CF4A12 /* VfxBaked.cpp */; };
+		4A534E536E8E3022BACE13D3 /* VfxCodec.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531D7B3AFE32303A9D /* VfxCodec.cpp */; };
+		4A534E53EBFB4720DD803A2C /* VfxDocument.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EAE5ADDA4E999ED8 /* VfxDocument.cpp */; };
+		4A534E53FDC6827BB4FA6CE7 /* VfxDocumentOps.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539274349E6738A4AE /* VfxDocumentOps.cpp */; };
+		4A534E53CA3C0573902C2B2E /* VfxLayerFields.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */; };
+		4A534E53912E54291546607A /* VfxMigrations.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */; };
+		4A534E5345735D8AE6EB68C1 /* VfxPaths.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */; };
+		4A534E533E32DC03C38C244C /* ParticlePath.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E5343BEEFE85FDE154C /* SplineJson.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53A2FDF4C442F3BB18 /* SplineJson.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E53369AFA2CEB761036 /* VfxBaked.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5350C51743C3CF4A12 /* VfxBaked.cpp */; };
+		4A534E531241B300640CCA0E /* VfxCodec.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531D7B3AFE32303A9D /* VfxCodec.cpp */; };
+		4A534E53EAEDCA5B0F955A0E /* VfxDocument.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53EAE5ADDA4E999ED8 /* VfxDocument.cpp */; };
+		4A534E530B1E188186DD166A /* VfxDocumentOps.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539274349E6738A4AE /* VfxDocumentOps.cpp */; };
+		4A534E5389B21D85CF2F369B /* VfxLayerFields.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */; };
+		4A534E53DD4E6F42D57B1D35 /* VfxMigrations.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */; };
+		4A534E5365D2DA7BFCB0DBA4 /* VfxPaths.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -7535,6 +7554,8 @@
 		71F225442C58736B006ED3CA /* InstancedMeshComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = InstancedMeshComponent.h; sourceTree = "<group>"; };
 		71F225462C587388006ED3CA /* ParticleSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ParticleSystem.h; sourceTree = "<group>"; };
 		71F225472C587388006ED3CA /* ParticleSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ParticleSystem.cpp; sourceTree = "<group>"; };
+		53504C4EF5518E9F72283A25 /* SplineJson.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SplineJson.h; sourceTree = "<group>"; };
+		53504C4E8DBD691E97BB952B /* SplineJson.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SplineJson.cpp; sourceTree = "<group>"; };
 		505254434EB94ED208AA89AC /* PixelParticles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PixelParticles.h; sourceTree = "<group>"; };
 		505254432A912516A3F4D9D8 /* PixelParticles.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PixelParticles.cpp; sourceTree = "<group>"; };
 		50525443091B3251143AB01F /* ParticlePixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ParticlePixel.h; sourceTree = "<group>"; };
@@ -10145,6 +10166,15 @@
 		4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DecalGeometry.h; sourceTree = "<group>"; };
 		4A534E4784B18038FE957BED /* AudioListenerComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioListenerComponent.h; sourceTree = "<group>"; };
 		4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AudioReverbZoneComponent.h; sourceTree = "<group>"; };
+		4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ParticlePath.cpp; sourceTree = "<group>"; };
+		4A534E53A2FDF4C442F3BB18 /* SplineJson.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SplineJson.cpp; sourceTree = "<group>"; };
+		4A534E5350C51743C3CF4A12 /* VfxBaked.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxBaked.cpp; sourceTree = "<group>"; };
+		4A534E531D7B3AFE32303A9D /* VfxCodec.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxCodec.cpp; sourceTree = "<group>"; };
+		4A534E53EAE5ADDA4E999ED8 /* VfxDocument.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxDocument.cpp; sourceTree = "<group>"; };
+		4A534E539274349E6738A4AE /* VfxDocumentOps.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxDocumentOps.cpp; sourceTree = "<group>"; };
+		4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxLayerFields.cpp; sourceTree = "<group>"; };
+		4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxMigrations.cpp; sourceTree = "<group>"; };
+		4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxPaths.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -11767,6 +11797,7 @@
 				50525443091B3251143AB01F /* ParticlePixel.h */,
 				505254432A912516A3F4D9D8 /* PixelParticles.cpp */,
 				505254434EB94ED208AA89AC /* PixelParticles.h */,
+				4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */,
 			);
 			path = particles;
 			sourceTree = "<group>";
@@ -11833,6 +11864,9 @@
 				53504C4E952C7EB669179C24 /* SplineUtility.cpp */,
 				53504C4E645199FB18296437 /* SplineUtility.h */,
 				53504C4E79D1422BA47E13D7 /* SplineVertex.h */,
+				4A534E53A2FDF4C442F3BB18 /* SplineJson.cpp */,
+				53504C4E8DBD691E97BB952B /* SplineJson.cpp */,
+				53504C4EF5518E9F72283A25 /* SplineJson.h */,
 			);
 			path = spline;
 			sourceTree = "<group>";
@@ -12437,6 +12471,7 @@
 				4A534E475737E19B07B9FC33 /* save */,
 				4A534E47651ABB7603E16A3A /* localization */,
 				4A534E53BCC7F910D7911F7F /* dialogue */,
+				4A534E530A5AA7544D28EE4F /* vfx */,
 			);
 			path = core;
 			sourceTree = "<group>";
@@ -16873,6 +16908,20 @@
 			path = dialogue;
 			sourceTree = "<group>";
 		};
+		4A534E530A5AA7544D28EE4F /* vfx */ = {
+			isa = PBXGroup;
+			children = (
+				4A534E5350C51743C3CF4A12 /* VfxBaked.cpp */,
+				4A534E531D7B3AFE32303A9D /* VfxCodec.cpp */,
+				4A534E53EAE5ADDA4E999ED8 /* VfxDocument.cpp */,
+				4A534E539274349E6738A4AE /* VfxDocumentOps.cpp */,
+				4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */,
+				4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */,
+				4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */,
+			);
+			path = vfx;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
@@ -16997,6 +17046,7 @@
 				17145B3C2FF7FC5E00543CB7 /* Light2D.h in Headers */,
 				17145B3D2FF7FC5E00543CB7 /* ShadowCaster2D.h in Headers */,
 				71F225482C587388006ED3CA /* ParticleSystem.h in Headers */,
+				53504C4EB962F89A6F0AF69E /* SplineJson.h in Headers */,
 				50525443DC9093376688DF37 /* PixelParticles.h in Headers */,
 				505254434397DF4E5E72ABF9 /* ParticlePixel.h in Headers */,
 				505254435029796A79A007EE /* AnalyticParticles.h in Headers */,
@@ -20719,6 +20769,15 @@
 				4A534E53DB6B078CE370B414 /* DecalProjectorLua.cpp in Sources */,
 				4A534E53FED2F3350B046FAF /* MeshSystemDecal.cpp in Sources */,
 				4A534E539135BF8F6F88E55E /* DecalGeometry.cpp in Sources */,
+				4A534E533E32DC03C38C244C /* ParticlePath.cpp in Sources */,
+				4A534E5343BEEFE85FDE154C /* SplineJson.cpp in Sources */,
+				4A534E53369AFA2CEB761036 /* VfxBaked.cpp in Sources */,
+				4A534E531241B300640CCA0E /* VfxCodec.cpp in Sources */,
+				4A534E53EAEDCA5B0F955A0E /* VfxDocument.cpp in Sources */,
+				4A534E530B1E188186DD166A /* VfxDocumentOps.cpp in Sources */,
+				4A534E5389B21D85CF2F369B /* VfxLayerFields.cpp in Sources */,
+				4A534E53DD4E6F42D57B1D35 /* VfxMigrations.cpp in Sources */,
+				4A534E5365D2DA7BFCB0DBA4 /* VfxPaths.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21828,6 +21887,15 @@
 				4A534E53434B5176903AF7AE /* DecalProjectorLua.cpp in Sources */,
 				4A534E535C2367FA8F94BA69 /* MeshSystemDecal.cpp in Sources */,
 				4A534E536333EE5664BCD3DD /* DecalGeometry.cpp in Sources */,
+				4A534E53031763E19403779B /* ParticlePath.cpp in Sources */,
+				4A534E53D6611EF7183F5623 /* SplineJson.cpp in Sources */,
+				4A534E530BA66F9971723A64 /* VfxBaked.cpp in Sources */,
+				4A534E536E8E3022BACE13D3 /* VfxCodec.cpp in Sources */,
+				4A534E53EBFB4720DD803A2C /* VfxDocument.cpp in Sources */,
+				4A534E53FDC6827BB4FA6CE7 /* VfxDocumentOps.cpp in Sources */,
+				4A534E53CA3C0573902C2B2E /* VfxLayerFields.cpp in Sources */,
+				4A534E53912E54291546607A /* VfxMigrations.cpp in Sources */,
+				4A534E5345735D8AE6EB68C1 /* VfxPaths.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
