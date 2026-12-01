@@ -619,7 +619,7 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
             DesignerAccess::drawFrame(*window);
             settled = !window->state().value("busy", true);
         }
-        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done";
+        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state()["canvas"].dump();
     });
 }
 
