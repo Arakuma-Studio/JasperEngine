@@ -30,6 +30,8 @@
 #include "component/ParticleSystemComponent.h"
 #include "particles/ParticleCompiler.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "particles/ParticleEffectCodec.h"
+#include "vfx/VfxCompiled.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "component/PointsComponent.h"
 #include "component/ReflectionProbeComponent.h"
@@ -663,6 +665,28 @@ namespace {
         Collector(Scene* scene, const std::vector<MeshShaderEnvironment>& environments, const std::vector<bool>& postColor, std::set<ShaderKey>& keys,
                   const fs::path& projectRoot):
             scene(scene), environments(environments), postColor(postColor), keys(keys), projectRoot(projectRoot) {}
+
+        // VFX R56: a Visual Effect's Particles layers, as a Particle System of that emitter
+        void collectVfxParticles(const vfx::VfxDocument& document){
+            vfx::CompiledEffect compiled;
+            std::vector<vfx::Issue> issues;
+            vfx::compile(document, compiled, issues);
+            for (const vfx::CompiledLayer& layer : compiled.layers){
+                if (layer.type != vfx::LayerType::Particles)
+                    continue;
+                const int32_t index = layer.particles.effectIndex;
+                if (index >= 0 && (size_t)index < compiled.assets.size()){
+                    const particles::EffectAsset& asset = particles::ParticleEffectLibrary::get(compiled.assets[(size_t)index]);
+                    if (asset.document)
+                        collectParticleEffect(*asset.document, 1);
+                }else if (!layer.particles.inlineEmitter.is_null()){
+                    particles::ParticleEffectDocument emitter;
+                    std::vector<particles::Diagnostic> diagnostics;
+                    if (particles::ParticleEffectCodec::fromJson(layer.particles.inlineEmitter, emitter, diagnostics))
+                        collectParticleEffect(emitter, 1);
+                }
+            }
+        }
 
         void collect(const editor::ShaderVariantContent& content){
             EntityRegistry* registry = content.registry;
@@ -1580,6 +1604,14 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
 
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant::PASSTHROUGH)));
+}
+
+void editor::ShaderVariantCollector::addVfxParticleKeys(const vfx::VfxDocument& document, const std::vector<bool>& postColor,
+                                                       std::set<ShaderKey>& keys){
+    const std::vector<MeshShaderEnvironment> environments;
+    const fs::path noRoot;
+    Collector collector(nullptr, environments, postColor, keys, noRoot);
+    collector.collectVfxParticles(document);
 }
 
 void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){

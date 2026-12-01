@@ -32,6 +32,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "terrainworld/TerrainWorldPanel.h"
 #include "util/Ambient2D.h"
+#include "vfx/VisualEffectInspector.h"
 
 #include "imgui.h"
 
@@ -418,6 +419,10 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextDisabled("%u triangles of the surfaces in its box. The material is its Mesh's (texture: the Mesh's Base Color).",
                                 projector->builtTriangles);
         }
+    }
+    if (cpType == ComponentType::VisualEffectComponent) {
+        // VFX R61: the effect's parameters, its path bindings and the test strip
+        vfxedit::drawVisualEffectInspector(project, sceneProject, entities);
     }
     if (cpType == ComponentType::LocalVolumetricFogComponent && !entities.empty()) {
         // it shows through the scene's volumetric fog only

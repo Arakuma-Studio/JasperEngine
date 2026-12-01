@@ -3765,6 +3765,32 @@ Color/Alpha/Size/Sprite/Rotation/Scale. Component: `getParticleSystemComponent()
 deprecated). The old Action's `isPaused()` method is the property `isPaused` now: write
 `ps.isPaused` (calling it fails). More: jasper://docs/particles.
 
+### 4.16.1 VisualEffect (EntityHandle)
+
+A GameObject's Visual Effect (a `.vfx`: a timeline of layers; GameObject > Effects > Visual
+Effect): `gameObject:getVisualEffect()` (nil without one) or `VisualEffect(scene, entity)` (adds
+one). Methods: `play()` (a new seed each play with Auto Random Seed), `pause()`, `stop()`,
+`seek(t)` (fires no marker), `setFloat(name, v)` / `setColor(name, Vector4)` /
+`setGradient(name, Gradient)` for the effect's exposed parameters, `setPathEndpoints(path, from,
+to)` (the path lands on two world points), `setPath(path, splineGameObject)`, `clearPath(path)`
+(each returns false and warns for a name the effect lacks), `onFinished(fn)` and `onMarker(name,
+fn)` (once per forward crossing). rw: `effect`, `time` (a write seeks), `speed`, `loop`
+(`VisualEffectLoop.Asset` / `On` / `Off`). ro: `duration`, `isPlaying`.
+
+`VisualEffect.spawn(asset [, options])` plays one with no GameObject and returns a
+`VisualEffectHandle` (`stop()`, ro `isPlaying`, `time`). Options: `position`, `rotation`, `scale`,
+`parent` (follows it and ends with it), `from` / `to` (the first path's ends, or `path`'s), `seed`,
+`overrides` (`{name = value}`), `exemptFromHitStop`, `scene`. Recycled per asset; freed when it
+ends or its scene unloads. `VisualEffect.reduceFlashing` (0 to 1) scales every flash.
+
+```lua
+local fx = self.gameObject:getVisualEffect()
+fx:setFloat("power", 1.5)
+fx:onMarker("impact", function(name) print("hit at " .. name) end)
+fx:play()
+local h = VisualEffect.spawn("Effects/blast.vfx", {position = Vector3(0, 1, 0), scale = 1.5})
+```
+
 ### 4.17 FluidSimulation (GameObject)
 
 Pavel Dobryakov's WebGL fluid (GameObject > Effects > Fluid Simulation): a GPU stable-fluids

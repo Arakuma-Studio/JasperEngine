@@ -30,6 +30,7 @@
 #include "component/ScriptComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/DialogueRunnerComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "component/SplineExtrudeComponent.h"
 #include "component/Transform.h"
 #include "component/UIDocumentComponent.h"
@@ -261,6 +262,27 @@ TEST(ModuleUsage, DetectsDialogue) {
     EXPECT_EQ(one.usage().firstEvidence("dialogue"), "scene Main: Dialogue Runner on Thing");
 }
 
+// VFX R58: a project uses the vfx module when a scene has a Visual Effect, any .vfx exists (a script
+// may spawn it) or a script names VisualEffect; one with none of them leaves it out
+TEST(ModuleUsage, DetectsVisualEffects) {
+    EXPECT_FALSE(withLua("local x = 1").needs("vfx"));
+    ModuleScan scan = empty();
+    scan.visualEffects.push_back("assets/Effects/slash.vfx");
+    const ModuleUsage file = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(file), "vfx");
+    EXPECT_EQ(file.firstEvidence("vfx"), "assets/Effects/slash.vfx: Visual Effect");
+    OneEntity one;
+    one.scene.addComponent<VisualEffectComponent>(one.entity, {});
+    EXPECT_EQ(one.usage().firstEvidence("vfx"), "scene Main: Visual Effect on Thing");
+    EXPECT_TRUE(withLua("local h = VisualEffect.spawn('Effects/blast.vfx')").needs("vfx"));
+    EXPECT_TRUE(withLua("local fx = self.gameObject:getVisualEffect()").needs("vfx"));
+    // a member or a string of that name is not the global
+    EXPECT_FALSE(withLua("local t = self.VisualEffect\nprint('VisualEffect')").needs("vfx"));
+    // in every prebuilt variant (R58)
+    for (const PlayerVariant& variant : PlayerRuntimes::variants())
+        EXPECT_NE(std::find(variant.modules.begin(), variant.modules.end(), "vfx"), variant.modules.end()) << variant.name;
+}
+
 // Input scripts are a module (input-recorder-and-input-scripts.md Deviations): a script that records or
 // replays input (an attract mode) needs it; a game that does neither ships without the interpreter
 TEST(ModuleUsage, DetectsInputScripts) {
@@ -410,7 +432,7 @@ TEST(ModuleUsage, LuaNamesNeedTheirModules) {
 }
 
 TEST(ModuleUsage, DynamicAccessNeedsEveryModule) {
-    const std::string every = "htmlui video runtimeshaders physics3d physics2d noise voxel terrainworld terrainedit dialogue inputscripts";
+    const std::string every = "htmlui video runtimeshaders physics3d physics2d noise voxel terrainworld terrainedit dialogue inputscripts vfx";
     for (const char* code : {"local f = _G[name]", "local f = _ENV[name]", "local chunk = load(text)", "local s = loadstring(text)",
                              "dofile(path)", "local r = debug.getregistry()", "local g = package.loaded", "local m = require(name)",
                              "local g = require('_G')"}) {
@@ -435,7 +457,7 @@ TEST(ModuleUsage, CppScriptsNeedEveryModule) {
     ModuleScan scan = empty();
     scan.cppScripts.push_back("scripts/Player.cpp");
     const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
-    EXPECT_EQ(modules(usage), "htmlui video runtimeshaders physics3d physics2d noise voxel terrainworld terrainedit dialogue inputscripts");
+    EXPECT_EQ(modules(usage), "htmlui video runtimeshaders physics3d physics2d noise voxel terrainworld terrainedit dialogue inputscripts vfx");
     EXPECT_NE(usage.firstEvidence("htmlui").find("scripts/Player.cpp"), std::string::npos);
 }
 

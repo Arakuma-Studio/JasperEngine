@@ -15,6 +15,7 @@
 #include "titleart/fonts/WebFontDecode.h"
 #include "localization/StringTableCook.h"
 #include "dialogue/DialogueEditor.h"
+#include "vfx/VfxExport.h"
 #include "dialogue/DialogueProgram.h"
 #include "dialogue/DialogueVariables.h"
 #include "titleart/three_d/Title3DExport.h"
@@ -1489,6 +1490,7 @@ void editor::Exporter::runExport() {
     if (!cookModels()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyAssets()) return;
+    if (!writeVisualEffects()) return;
     if (!writeTitleArtRuntime()) return;
     if (!writeAudioImports()) return;
     if (!writeLocalization()) return;
@@ -1734,7 +1736,7 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
 std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
     // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
     // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts"};
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
     if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
     if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
     if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
@@ -3866,6 +3868,44 @@ bool editor::Exporter::writeDialogueSettings() {
     return true;
 }
 
+bool editor::Exporter::writeVisualEffects() {
+    const fs::path assetsSrc = getAssetsSourceDir();
+    const fs::path assetsDst = getExportProjectRoot() / "assets";
+    std::error_code ec;
+    if (!fs::is_directory(assetsDst, ec)) return true;
+    std::vector<fs::path> effects;
+    for (fs::recursive_directory_iterator it(assetsDst, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".vfx") effects.push_back(it->path());
+    }
+    for (const fs::path& shipped : effects) {
+        std::ifstream file(shipped, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        file.close();
+        // R105: the editor's preview and library members stay home
+        std::string stripped;
+        if (vfxedit::strippedForExport(text, stripped) && stripped != text) {
+            const io::WriteResult written = io::writeFileAtomic(shipped, stripped);
+            if (!written.ok()) {
+                setError("Can't write " + shipped.string() + ": " + written.message);
+                return false;
+            }
+        }
+        // R37, R44: its bake ships with it (the player checks the recipe; a stale one plays Live)
+        const fs::path relative = shipped.lexically_relative(assetsDst);
+        for (const std::string& name : vfxedit::bakeFileNames(shipped)) {
+            const fs::path bakeSource = (assetsSrc / relative).parent_path() / name;
+            const fs::path bakeTarget = shipped.parent_path() / name;
+            if (!fs::is_regular_file(bakeSource, ec) || fs::exists(bakeTarget, ec)) continue;
+            fs::copy_file(bakeSource, bakeTarget, fs::copy_options::overwrite_existing, ec);
+            if (ec) {
+                setError("Can't copy " + bakeSource.string() + ": " + ec.message());
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool editor::Exporter::writeAudioImports() {
     std::vector<std::string> problems;
     const std::map<std::string, ClipImportSettings> clips = AudioImportRegistry::collect(*project, problems);
@@ -5575,6 +5615,7 @@ bool editor::Exporter::copyEngine() {
         moduleSwitch("JASPERENGINE_TITLE_ART", "titleart");
         moduleSwitch("JASPERENGINE_DIALOGUE", "dialogue");
         moduleSwitch("JASPERENGINE_INPUT_SCRIPTS", "inputscripts");
+        moduleSwitch("JASPERENGINE_VFX", "vfx");
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
@@ -6701,6 +6742,12 @@ bool editor::Exporter::writeAppleProjectSettings() {
     // the Lua names as stubs and registers nothing
     if (moduleUsageKnown && !moduleUsage.needs("dialogue")) {
         replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_DIALOGUE=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
+    }
+
+    // The Visual Effect module (vfx/VfxSwitch.h, VFX R58): as dialogue's, off the scenes register no
+    // VfxSystem and Lua's VisualEffect logs once
+    if (moduleUsageKnown && !moduleUsage.needs("vfx")) {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_VFX=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
     // The input scripts module (input/InputScriptSwitch.h): as dialogue's, its sources compile to nothing
@@ -8289,6 +8336,18 @@ const char* editor::Exporter::openEngineLicensePath() {
     return "licenses/OpenEngine-LICENSE.txt";
 }
 
+const char* editor::Exporter::vfxLicensePath() {
+    return "licenses/vfx-lab-LICENSE.txt";
+}
+
+bool editor::Exporter::shipsVfxShaders() const {
+    return std::any_of(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end(), [](ShaderKey key) {
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::VFX_SCREEN) return true;
+        const uint16_t customId = ShaderPool::getCustomIdFromKey(key);
+        return customId != 0 && ShaderPool::getCustomShaderName(customId).rfind("library:vfx_", 0) == 0;
+    });
+}
+
 namespace {
 
     // the notice at `relative` (under the export's root) when `ship`, copied from `source`;
@@ -8349,6 +8408,12 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The post FX notice: " + error);
         return false;
     }
+    // the Visual Effect shaders port VFX.LAB's maths (engine/shaderlib/library/LICENSE.vfx-lab.txt):
+    // a build with one of their variants ships the notice (VFX AC44)
+    if (!writeNotice(shipsVfxShaders(), config.targetDir, vfxLicensePath(), shaderlib / "library" / "LICENSE.vfx-lab.txt", error)) {
+        setError("The Visual Effect shaders notice: " + error);
+        return false;
+    }
     // every game links the spline module (core/spline), adapted from OpenEngine (NOTICE.md)
     if (!writeNotice(true, config.targetDir, openEngineLicensePath(), engineSourceDir() / "core" / "spline" / "LICENSE.OpenEngine.txt", error)) {
         setError("The OpenEngine notice: " + error);
@@ -8358,7 +8423,7 @@ bool editor::Exporter::writeEffectLicense() {
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
                                  "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;

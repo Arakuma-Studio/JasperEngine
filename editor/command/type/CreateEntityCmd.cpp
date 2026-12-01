@@ -49,6 +49,7 @@
 #include "component/RotationTweenComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/TitleArtRendererComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/ScaleTracksComponent.h"
 #include "component/ScaleTweenComponent.h"
@@ -711,6 +712,13 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<LocalVolumetricFogComponent>(entity, {});
 
+    }else if (type == EntityCreationType::VISUAL_EFFECT){
+
+        scene->addComponent<Transform>(entity, {});
+        VisualEffectComponent effect;
+        effect.effect = visualEffectPath;
+        scene->addComponent<VisualEffectComponent>(entity, std::move(effect));
+
     }else if (type == EntityCreationType::FOG_ZONE){
 
         scene->addComponent<Transform>(entity, {});
@@ -1242,4 +1250,10 @@ void editor::CreateEntityCmd::setTitleArt(const std::string& projectRelativePath
     if (stem.size() > extension.size() && stem.compare(stem.size() - extension.size(), extension.size(), extension) == 0)
         stem = stem.substr(0, stem.size() - extension.size());
     description = "Create Title Art (" + (stem.empty() ? std::string("Title Art") : stem) + ")";
+}
+
+void editor::CreateEntityCmd::setVisualEffect(const std::string& assetsRelativePath){
+    visualEffectPath = assetsRelativePath;
+    const std::string stem = std::filesystem::path(assetsRelativePath).stem().string();
+    description = "Create Visual Effect (" + (stem.empty() ? std::string("Visual Effect") : stem) + ")";
 }

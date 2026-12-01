@@ -88,6 +88,7 @@ namespace jasperengine::editor {
         std::vector<std::string> cppScripts;    // C++ script sources (project-relative)
         std::vector<std::string> cueClips;      // .anim files with audio cues (project-relative; S40 §6.6)
         std::vector<std::string> dialogues;     // .dialogue files (project-relative; dialogue-graphs.md R15)
+        std::vector<std::string> visualEffects; // .vfx files (project-relative; VFX R58: a script may spawn any)
         bool debugOverlayInBuilds = false;      // Project Settings > Debug: the overlay is an HTML UI document
         bool navigationInBuilds = true;         // Project Settings > Navigation > Include in Builds
         bool audioImportTable = false;          // the export writes je-audio-imports.json (a clip with import settings)

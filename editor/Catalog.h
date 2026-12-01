@@ -272,12 +272,14 @@ namespace jasperengine::editor{
         DecalProjectorComponent,
         // Unity's Audio Listener and Audio Reverb Zone (docs/specs/S104-audio-listener-occlusion-reverb.md)
         AudioListenerComponent,
-        AudioReverbZoneComponent
+        AudioReverbZoneComponent,
+        // plays a .vfx at its GameObject (docs/specs/VFX-visual-effects.md R24)
+        VisualEffectComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::AudioReverbZoneComponent;
+    constexpr ComponentType LastComponentType = ComponentType::VisualEffectComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

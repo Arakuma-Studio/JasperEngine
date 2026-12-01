@@ -51,6 +51,10 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/GamepadCursor.h"
 #include "subsystem/TitleArtSystem.h"
+#include "vfx/VfxSwitch.h"
+#if JASPERENGINE_VFX_ENABLED
+#include "subsystem/VfxSystem.h"
+#endif
 #if JASPERENGINE_TERRAIN_WORLD
 #include "subsystem/TerrainWorldSystem.h"
 #endif
@@ -2045,6 +2049,9 @@ void Engine::clearComponentSubscriptions(Scene* scene) {
     scene->getSystem<PhysicsSystem>()->clearSubscriptions();
     scene->getSystem<TitleArtSystem>()->clearSubscriptions();
     scene->getSystem<CullingSystem>()->clearSubscriptions();
+#if JASPERENGINE_VFX_ENABLED
+    scene->getSystem<VfxSystem>()->clearSubscriptions();
+#endif
 }
 
 void Engine::computeViewLayout(int screenWidth, int screenHeight, int preferredWidth, int preferredHeight, Scaling scalingMode,

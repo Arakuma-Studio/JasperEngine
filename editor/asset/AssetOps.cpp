@@ -15,6 +15,7 @@
 #include "pose/HumanoidMapIO.h"
 #include "project/SceneFileIdentity.h"
 #include "titleart/TitleArtBake.h"
+#include "vfx/VfxExport.h"
 
 #include <algorithm>
 #include <set>
@@ -43,6 +44,20 @@ namespace {
                 const std::string newName = name.compare(0, oldName.size(), oldName) == 0 ? to.filename().string() + name.substr(oldName.size()) : name;
                 const fs::path rest = file.parent_path().lexically_relative(from.parent_path());
                 pairs.push_back({file, (to.parent_path() / rest / newName).lexically_normal()});
+            }
+        }
+        // a Visual Effect's bake files (and their metas) follow it, renamed after it (VFX R44, R105);
+        // a copy leaves them, as a title's
+        if (derived && fs::is_regular_file(from, ec) && from.extension() == ".vfx") {
+            const std::vector<std::string> fromNames = vfxedit::bakeFileNames(from);
+            const std::vector<std::string> toNames = vfxedit::bakeFileNames(to);
+            for (size_t i = 0; i < fromNames.size() && i < toNames.size(); i++) {
+                const fs::path bake = from.parent_path() / fromNames[i];
+                if (!fs::is_regular_file(bake, ec)) continue;
+                const fs::path bakeTo = to.parent_path() / toNames[i];
+                pairs.push_back({bake, bakeTo});
+                const fs::path bakeMeta = AssetTypes::metaPathFor(bake);
+                if (fs::is_regular_file(bakeMeta, ec)) pairs.push_back({bakeMeta, AssetTypes::metaPathFor(bakeTo)});
             }
         }
         // a String Table's translations follow it (game-ui-localization.md R41): <stem>.<lang>.translation

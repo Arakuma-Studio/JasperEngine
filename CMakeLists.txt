@@ -693,6 +693,10 @@ set(JASPERENGINE_NOISE_ALL_BACKENDS ON CACHE BOOL "" FORCE)
 if(DEFINED JASPERENGINE_DIALOGUE AND NOT JASPERENGINE_DIALOGUE)
     message(FATAL_ERROR "The editor needs JASPERENGINE_DIALOGUE: only players can leave it out")
 endif()
+# The editor's Scene view, Inspector test strip and Visual Effect Designer play effects (VFX R58)
+if(DEFINED JASPERENGINE_VFX AND NOT JASPERENGINE_VFX)
+    message(FATAL_ERROR "The editor needs JASPERENGINE_VFX: only players can leave it out")
+endif()
 # The editor's Record Input, play {input}, send_input {file} and record_game run input scripts
 if(DEFINED JASPERENGINE_INPUT_SCRIPTS AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "The editor needs JASPERENGINE_INPUT_SCRIPTS: only players can leave it out")
@@ -1694,6 +1698,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/VfxTiming.cpp
     ${EDITOR_DIR}/vfx/VfxReport.cpp
     ${EDITOR_DIR}/vfx/VfxChecks.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectOverrides.cpp
+    ${EDITOR_DIR}/vfx/VfxExport.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectInspector.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectCreate.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectReflect.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp

@@ -115,6 +115,7 @@ namespace jasperengine{
     struct VertexAnimatorComponent;
     struct VertexColorsComponent;   // V1
     struct VideoPlayerComponent;
+    struct VisualEffectComponent;   // VFX R24
     struct VolumetricCloudsComponent;
     struct VoxelVolumeComponent;
     struct VehicleDrivetrainComponent;   // S96

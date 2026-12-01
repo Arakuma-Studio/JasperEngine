@@ -133,6 +133,7 @@ namespace {
         &kDecalProjectorDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kVisualEffectDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -254,6 +255,7 @@ namespace {
         &kVertexColorsDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kVisualEffectDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -373,6 +375,7 @@ namespace {
         &kVertexColorsDesc,
         &kAudioListenerDesc,
         &kAudioReverbZoneDesc,
+        &kVisualEffectDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {

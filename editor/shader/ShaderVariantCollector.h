@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine::vfx {
+    struct VfxDocument;
+}
+
 namespace jasperengine::editor {
 
     // GameObjects whose shader variants are collected: a scene's, or a prefab's registry
@@ -121,6 +125,10 @@ namespace jasperengine::editor {
         // look, the solver of devices that cannot filter half floats): a scene or prefab with a
         // FluidSimulationComponent, or scripts naming FluidSimulation (Project), ship them
         static void addFluidKeys(std::set<ShaderKey>& keys);
+        // VFX R56: the particle programs of a Visual Effect's Particles layers (a referenced
+        // .particles or an inline emitter), with each post colour state given; the effect's own
+        // layers are vfx::collectShaderKeys'
+        static void addVfxParticleKeys(const vfx::VfxDocument& document, const std::vector<bool>& postColor, std::set<ShaderKey>& keys);
 
         // The PostProcessingSettings switches a script may flip (their camelCase names): the
         // effects of the uber pass, the bloom and blur, the grade (monochrome is part of its

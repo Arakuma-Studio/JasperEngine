@@ -585,6 +585,7 @@ bool editor::Exporter::runPrebuilt() {
     if (!cookModels()) return false;
     if (cancelled()) return false;
     if (!copyAssets()) return false;
+    if (!writeVisualEffects()) return false;
     if (!writeTitleArtRuntime()) return false;
     if (!writeAudioImports()) return false;
     if (!writeLocalization()) return false;
