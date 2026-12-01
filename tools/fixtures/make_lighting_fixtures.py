@@ -89,9 +89,11 @@ return BakedRoomCheck
 """
 
 ROOM_SHADERS = """# tools/smoke-test.sh: text the names of the shaders the export generates must hold (make_lighting_fixtures.py):
-# the baked variants (MESH bits 60 and 61) ship, so the game compiles none at run time
-Bk1
-Bk2
+# the baked variants ship, so the game compiles none at run time. A name ends in its last bit before " (":
+# "Bk1 (" a variant whose last bit is MESH bit 60 (depth tiles alone: the ball, which does not contribute),
+# "Bk2 (" one whose last bit is bit 61 (the receivers' masks, with bit 60 their bounce)
+Bk1 (
+Bk2 (
 """
 
 ROOM_EXPECT = """# tools/smoke-test.sh: lines the exported game logs (tools/fixtures/make_lighting_fixtures.py)
