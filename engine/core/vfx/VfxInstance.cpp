@@ -642,7 +642,7 @@ namespace {
                         context.drawCard(*layer.surface, layer.cardDraw);
                         break;
                     case vfx::LayerType::Lettering:
-                        drawLettering(context, layer, source);
+                        drawLettering(context, layer, s, source);
                         break;
                     case vfx::LayerType::Particles:
                         if (layer.emitter)
@@ -1231,7 +1231,7 @@ namespace {
         }
 
         // R16: the title's frame at the layer's time on the instance's quad
-        void drawLettering(vfx::VfxDrawContext& context, VfxiLayer& layer, const vfx::CompiledLayer& source){
+        void drawLettering(vfx::VfxDrawContext& context, VfxiLayer& layer, const vfx::VfxLayerShared& s, const vfx::CompiledLayer& source){
             if (!layer.title || !layer.surface)
                 return;
             vfx::VfxTitleFrame title;
