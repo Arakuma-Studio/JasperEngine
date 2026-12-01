@@ -103,6 +103,9 @@ namespace jasperengine::editor::vfxedit {
         uint32_t seed = 1;              // the run's seed (the request's, else the document's)
         std::string platform = "mobile";    // desktop, web, mobile
         std::vector<double> times;      // the sampled times, seconds of the clip
+        // estimateVfx's timeline samples cover [0, sampleEnd]; <= 0: the duration (the report's
+        // run). A still's busiest frame passes vfxRunEnd, so a one-shot's particle tail counts
+        double sampleEnd = -1.0;
         // per time, in `times` order, what a renderer measured; empty: the report alone (frames 0, or
         // no renderer)
         std::vector<VfxFrameStats> stats;

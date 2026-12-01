@@ -12,6 +12,7 @@
 #include "json.hpp"
 #include "titleart/anim/TitleFlipbookBaker.h"
 #include "vfx/VfxCodec.h"
+#include "vfx/VfxTiming.h"
 #include "vfx/VfxEffectAsset.h"
 
 #include <gtest/gtest.h>
@@ -182,6 +183,34 @@ TEST(VfxBake, CapturedFramesMakeEachOutputsFiles){
     settings.output = "still";
     EXPECT_FALSE(ev::vfxBakeFiles(vfxBakePlan(settings), ev::VfxCapture(), budget, out, error));
     EXPECT_NE(error.find("Nothing was written"), std::string::npos) << error;
+}
+
+// R43: a bake's default range is the whole run: a one-shot's particles outliving its duration
+// are in it, and `frames` spreads over it
+TEST(VfxBake, DefaultRangeIsTheWholeRun){
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    vfx::Layer sparks;
+    sparks.id = "sparks";
+    sparks.name = "Sparks";
+    sparks.type = vfx::LayerType::Particles;
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "duration": 1, "looping": false, "maxParticles": 64,
+        "simulationMode": "analytic", "modules": [{"type": "main", "startLifetime": 0.5, "startSpeed": 0, "startSize": 0.1},
+        {"type": "emission", "rateOverTime": 10}]})");
+    doc.layers.set(sparks.id, sparks);
+    const double runEnd = ev::vfxRunEnd(ev::VfxTimingTable::compute(doc));
+    EXPECT_GT(runEnd, 1.4) << "the tail of the last particles";
+
+    ev::VfxBakeSettings settings;
+    settings.output = "sequence";
+    settings.hasFrames = true;
+    settings.frames = 12;
+    ev::VfxBakePlan plan;
+    std::string error;
+    ASSERT_TRUE(ev::planVfxBake(doc, "assets/fx/sparks.vfx", settings, plan, error)) << error;
+    EXPECT_NEAR(plan.capture.end, runEnd, 1e-6);
+    EXPECT_NEAR(plan.capture.fps, 12.0 / runEnd, 1e-6);
 }
 
 TEST(VfxBake, ABakeIsStaleOnceTheDocumentChanges){

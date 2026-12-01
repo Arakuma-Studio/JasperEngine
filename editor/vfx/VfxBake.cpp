@@ -136,7 +136,8 @@ bool planVfxBake(const vfx::VfxDocument& document, const std::string& relative, 
         error = "start and end are seconds of the clip, end after start.";
         return false;
     }
-    const double span = (capture.end >= 0.0 ? capture.end : document.duration) - capture.start;
+    // the default range is the whole run (vfxRunEnd), as the capture takes it
+    const double span = (capture.end >= 0.0 ? capture.end : vfxRunEnd(VfxTimingTable::compute(document))) - capture.start;
     if (s.hasFrames) {
         if (s.frames < 1 || s.frames > VfxSheetWriter::MAX_FRAMES || !(span > 0.0)) {
             error = "frames is 1 to 256 over a range after start.";
@@ -343,11 +344,7 @@ bool VfxBakeRun::resolveRange() {
             fail("The capture of " + planned.relative + " failed: " + why + " Nothing was written.");
             return false;
         }
-        end = inputs.document.duration;
-        if (!inputs.document.loop) {
-            const VfxTiming timing = VfxTimingTable::compute(inputs.document, inputs.resolve);
-            if (std::isfinite(timing.span)) end = std::max(end, (double)timing.span);
-        }
+        end = vfxRunEnd(VfxTimingTable::compute(inputs.document, inputs.resolve));
     }
     if (!(end > rangeStart) || !(fps > 0.0)) {
         fail("The capture of " + planned.relative + " failed: the range is empty (end is after start). Nothing was written.");

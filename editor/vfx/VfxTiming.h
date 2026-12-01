@@ -72,6 +72,12 @@ namespace jasperengine::editor::vfxedit {
         const VfxTimingRow* find(const std::string& id) const;
     };
 
+    // R43, R59: the seconds one whole run lasts, what a still's busiest frame, a hover strip and a
+    // bake's default range cover: a loop's duration; a one-shot's duration or, when later, its
+    // span (its layers' last drawn time, a Particles layer's last particle, which a one-shot plays
+    // out; a stream that never ends counts two of its lifetimes)
+    double vfxRunEnd(const VfxTiming& timing);
+
     class VfxTimingTable {
     public:
         // a referenced .particles' document (null: unreadable); the default reads ParticleEffectLibrary
