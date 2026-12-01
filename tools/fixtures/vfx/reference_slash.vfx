@@ -125,6 +125,109 @@
       "flashAmount": 0.1,
       "shakeAmplitude": 0.07,
       "shakeFrequency": 10
+    },
+    "sparks": {
+      "name": "Sparks",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "swing",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 256,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.35,
+              "constantMax": 0.95
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3,
+              "constantMax": 8.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.03,
+              "constantMax": 0.1
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 170
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.1
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2.4,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -5.8,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.05,
+            "lengthScale": 1,
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
     }
   },
   "preview": {

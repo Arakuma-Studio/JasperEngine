@@ -246,11 +246,12 @@ TEST(VfxCodec, RibbonVertexCap){
 }
 
 // D16: the reference slash and blast load and validate without a single issue, and are canonical
+// (with the spark Particles layer M3 adds to each)
 TEST(VfxCodec, ReferenceFixturesLoadClean){
     const struct {
         const char* file;
         size_t layers;
-    } fixtures[] = {{"reference_slash.vfx", 3}, {"reference_blast.vfx", 4}};
+    } fixtures[] = {{"reference_slash.vfx", 4}, {"reference_blast.vfx", 5}};
     for (const auto& f : fixtures){
         SCOPED_TRACE(f.file);
         const std::string text = readText(repoDir() / "tools/fixtures/vfx" / f.file);
