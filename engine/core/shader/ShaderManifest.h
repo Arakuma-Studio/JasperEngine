@@ -81,7 +81,7 @@ namespace jasperengine{
         // scene inputs (shader library phase 3, includes/scene.glsl): not vertex inputs but
         // what the engine produces for the camera pass a requiring draw is in: the opaque
         // scene's depth (SURFACE_SCENE_DEPTH, u_sceneDepthTexture) and a copy of its colour
-        // (SURFACE_SCENE_COLOR, u_sceneColorTexture). Mesh and points shaders only; the draw
+        // (SURFACE_SCENE_COLOR, u_sceneColorTexture). Mesh, points, particles and lines shaders only; the draw
         // must be in the transparent queue (it reads what the opaque queue drew).
         ShaderRequire_SceneDepth = 1 << 8,
         ShaderRequire_SceneColor = 1 << 9,

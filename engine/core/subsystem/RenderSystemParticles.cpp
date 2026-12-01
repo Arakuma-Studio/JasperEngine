@@ -680,7 +680,8 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
                         case particles::MeshSourceType::Primitive: particles::ParticleMeshes::primitive(source.primitive, data); break;
                         case particles::MeshSourceType::Model: ok = particles::ParticleMeshes::model(source.model, source.submesh, data); break;
                         case particles::MeshSourceType::GameObject: {
-                            MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+                            // (an emitter with no entity, a Visual Effect's, has no GameObject mesh: a cube)
+                            MeshComponent* mesh = entity != NULL_ENTITY ? scene->findComponent<MeshComponent>(entity) : nullptr;
                             ok = mesh && particles::ParticleMeshes::meshComponent(*mesh, source.submesh, data);
                             break;
                         }
@@ -793,7 +794,7 @@ void RenderSystem::setParticleSceneInputUser(Entity entity, uint32_t inputs){
     for (const auto& user : sceneInputMeshes) usage |= user.second;
     for (const auto& user : sceneInputPoints) usage |= user.second;
     for (const auto& user : sceneInputParticles) usage |= user.second;
-    sceneInputUsage = usage;
+    sceneInputUsage = usage | vfxSceneInputUsage;
 }
 
 void RenderSystem::updateParticleRenders(uint16_t pipelines){
@@ -1224,4 +1225,47 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
     if (view.sort && drawn > 0)
         sorted = true;
     return drawn;
+}
+
+// ---------------------------------------------------------------- Visual Effects' emitters
+
+bool RenderSystem::loadVfxParticles(particles::ParticleSystemState& state){
+    if (!state.effect)
+        return false;
+    // the pipelines of this update (the ones the scene's own particle systems load with)
+    const uint16_t pipelines = vfxPipelines != 0 ? vfxPipelines : getScenePipelines();
+    particles::ParticleRenderData& rd = state.render;
+    if (!rd.loaded || rd.needReload || rd.loadedKey != particleRenderKey(*state.effect))
+        loadParticleEmitter(NULL_ENTITY, state.runtime, *state.effect, rd, pipelines);
+    if (state.runtime.childCount() > 0 || !rd.children.empty())
+        updateParticleChildren(NULL_ENTITY, state.runtime, rd, pipelines);
+    return rd.loaded;
+}
+
+uint32_t RenderSystem::drawVfxEmitter(particles::ParticleSystemState& state, Transform& layerTransform, CameraComponent& camera, Transform& camTransform,
+                                      PipelineType pipType){
+    if (!loadVfxParticles(state) || state.runtime.isPrewarming())
+        return 0;
+    bool hasParticles = false, hasTrails = false;
+    drawablesOf(state.runtime, true, hasParticles, hasTrails);
+    if (!hasParticles && !hasTrails)
+        return 0;
+    // the instance's item was culled by its bounds already: state bounds its owner never set
+    // keep it drawn
+    const bool boundsVisible = !state.hasBounds || particleBoundsVisible(state, camera);
+    if (!boundsVisible && !hasTrails)
+        return 0;
+    uint32_t drawn = 0;
+    bool sorted = false;
+    drawParticleTree(state, state.runtime, state.render, layerTransform, camera, camTransform, pipType, boundsVisible, drawn, sorted);
+    state.drawnViews += drawn;
+    return drawn;
+}
+
+void RenderSystem::releaseVfxParticles(particles::ParticleSystemState& state){
+    destroyParticleRender(state.render);
+}
+
+uint32_t RenderSystem::getVfxParticleSceneInputs(const particles::ParticleSystemState& state){
+    return particleSceneInputs(state.render);
 }

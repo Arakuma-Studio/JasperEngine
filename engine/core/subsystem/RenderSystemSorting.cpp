@@ -257,6 +257,17 @@ bool RenderSystem::applyTransparentSortKeys(std::vector<TransparentRenderData>& 
     }
     bool grouped = false;
     for (TransparentRenderData& render : renders){
+        if (render.entity == NULL_ENTITY){
+            // an item with no entity (a spawned Visual Effect): the Default layer, in no group
+            render.sortKey = makeSortKey(SortingLayers::valueOf(0), 0, false, 0.0f);
+            render.sortGroup = 0;
+            render.memberKey = 0;
+            render.sortBucket = render.sortKey & 0xFFFFFFFF00000000ull;
+            render.unitPriority = render.sortPriority;
+            render.unitDistance = render.waterSortDistance;
+            render.unitSeq = render.order;
+            continue;
+        }
         const Signature signature = scene->getSignature(render.entity);
         uint16_t layerValue = 0;
         int32_t order = 0;
