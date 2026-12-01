@@ -14,10 +14,12 @@
 #include "pixelart/PixelPerfectEditor.h"
 #include "animation/AnimatorEditorHooks.h"
 #include "graph/GraphEditorHooks.h"
+#include "component/RectTransformComponent.h"
 #include "component/CameraComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/Transform.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/SpriteComponent.h"
@@ -66,7 +68,6 @@
 #include "window/CodeEditor.h"
 #include "window/ScriptValueEditor.h"
 #include "subsystem/UIDocumentSystem.h"
-#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
 #include "htmlui/HtmlUiImportPanel.h"
@@ -187,6 +188,7 @@
 #include "soloud.h"
 #include "soloud_wav.h"
 
+#include <optional>
 #include <map>
 #include <type_traits>
 #include <cstdio>
@@ -14154,6 +14156,16 @@ void editor::InspectorWindow::show(){
     }
 
     std::vector<Entity> entities = project->getSelectedEntities(sceneProject->id);
+    // #610: a UI element's rows show what the scene holds (its layout at the project canvas, as a
+    // save writes it), not the Game view's layout, and an edit here is made in that layout
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene) {
+        UISystem* ui = sceneProject->scene->findSystem<UISystem>().get();
+        const bool layoutSelected = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
+            return sceneProject->scene->findComponent<RectTransformComponent>(entity) != nullptr;
+        });
+        if (ui && ui->hasViewOnlyLayout() && layoutSelected) storedLayout.emplace(ui);
+    }
     layoutDrawing.sceneId = sceneProject->id;
     layoutDrawing.entities = entities;
 
