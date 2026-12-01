@@ -101,7 +101,8 @@ namespace jasperengine { namespace vfx {
         bool submitScreen = true;
     };
 
-    // a Screen layer's shake that became live this update (R15, R34). The instance never starts
+    // a Screen layer's shake that became live by playing forward this update (R15, R34); a seek
+    // into its window starts none (R26, R33). The instance never starts
     // camera shakes itself: the owner routes these (game: CameraShake; preview: its own camera)
     struct VfxShakeStart {
         uint32_t layer = 0;             // index into CompiledEffect layers
