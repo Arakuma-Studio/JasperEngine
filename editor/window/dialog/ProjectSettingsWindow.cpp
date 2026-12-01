@@ -5971,14 +5971,20 @@ void ProjectSettingsWindow::drawNativePluginFolders() {
         m_newPluginFolderError.clear();
         ImGui::OpenPopup("New Plugin Folder");
     }
-    if (ImGui::BeginPopupModal("New Plugin Folder", &m_newPluginFolderOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Creates plugins/native/<Name>/ with a commented plugin.yaml and the platform folders. Share the folder to "
-                           "share the plugin; delete it to remove everything it adds.");
+    // through EditorModal, so agents see and answer it (S69)
+    if (EditorModal::begin("New Plugin Folder", &m_newPluginFolderOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
+        static const char* const about = "Creates plugins/native/<Name>/ with a commented plugin.yaml and the platform folders. Share the "
+                                         "folder to share the plugin; delete it to remove everything it adds.";
+        EditorModal::message(about);
+        ImGui::TextWrapped("%s", about);
         ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        EditorModal::field("name", m_newPluginFolderName);
         inputString("Name", m_newPluginFolderName, "AdsKit");
         for (const std::string& platform : NativePlugins::platformNames()) {
             bool on = std::find(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform) != m_newPluginFolderPlatforms.end();
-            if (ImGui::Checkbox(platform.c_str(), &on)) {
+            const bool was = on;
+            EditorModal::field(platform.c_str(), on);
+            if (ImGui::Checkbox(platform.c_str(), &on) || on != was) {
                 if (on) m_newPluginFolderPlatforms.push_back(platform);
                 else m_newPluginFolderPlatforms.erase(std::remove(m_newPluginFolderPlatforms.begin(), m_newPluginFolderPlatforms.end(), platform),
                                                       m_newPluginFolderPlatforms.end());
@@ -5986,8 +5992,9 @@ void ProjectSettingsWindow::drawNativePluginFolders() {
             ImGui::SameLine();
         }
         ImGui::NewLine();
+        EditorModal::error(m_newPluginFolderError);
         if (!m_newPluginFolderError.empty()) ImGui::TextColored(red, "%s", m_newPluginFolderError.c_str());
-        if (ImGui::Button("Create")) {
+        if (EditorModal::button("Create", "ok")) {
             std::vector<NativePlugins::CreatedFile> written;
             std::vector<std::string> platforms;
             for (const std::string& platform : NativePlugins::platformNames()) {
@@ -6001,7 +6008,7 @@ void ProjectSettingsWindow::drawNativePluginFolders() {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
+        if (EditorModal::button("Cancel", "cancel")) {
             m_newPluginFolderOpen = false;
             ImGui::CloseCurrentPopup();
         }
