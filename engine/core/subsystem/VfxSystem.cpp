@@ -163,6 +163,8 @@ void VfxSpawnHandle::stop(){
 VfxSystem::VfxSystem(Scene* scene): SubSystem(scene){
     // the same stream of seeds on every run: two runs of a scene play the same "random" seeds
     seedState = 0x5EED5EEDull;
+    // only a Visual Effect's removal reaches onComponentRemoved (registered in every build)
+    declareHookType(scene->getComponentId<VisualEffectComponent>());
 }
 
 VfxSystem::~VfxSystem() = default;
@@ -181,8 +183,10 @@ void VfxSystem::destroy(){
 }
 
 void VfxSystem::onComponentRemoved(Entity entity, ComponentId componentId){
-    if (!scene->isComponentRegistered<VisualEffectComponent>() || componentId != scene->getComponentId<VisualEffectComponent>())
+    if (componentId != scene->getComponentId<VisualEffectComponent>())
         return;
+    // its queue item points at the instance freed below; RenderSystem may still draw this frame
+    items.erase(std::remove_if(items.begin(), items.end(), [entity](const vfx::VfxQueueItem& item) { return item.owner == entity; }), items.end());
     components.erase(entity);
 }
 
@@ -282,19 +286,21 @@ bool VfxSystem::splineToWorld(Entity splineEntity, spline::SplineData& out, uint
     if (!source || !transform || source->spline.knotCount() < spline::SplineData::MIN_KNOTS) return false;
     if (version) *version = source->spline.version();
     if (matrix) *matrix = transform->modelMatrix;
-    // the knots in world space: positions as points, handles as directions (no translation)
+    // the knots in world space: positions as points, handles as directions (no translation),
+    // written in place so `out` keeps its storage (the source's radii are already clamped)
     const Matrix4& world = transform->modelMatrix;
     const Vector3 origin = world * Vector3(0.0f, 0.0f, 0.0f);
-    std::vector<spline::SplineKnot> knots = source->spline.knots();
+    std::vector<spline::SplineKnot>& knots = out.editableKnots();
+    knots.assign(source->spline.knots().begin(), source->spline.knots().end());
     for (spline::SplineKnot& knot : knots){
         knot.position = world * knot.position;
         knot.tangentIn = (world * knot.tangentIn) - origin;
         knot.tangentOut = (world * knot.tangentOut) - origin;
     }
+    out.markDirty();
     out.setType(source->spline.type());
     out.setClosed(source->spline.closed());
     out.setUpAxis(source->spline.upAxis());
-    out.setKnots(std::move(knots));
     return true;
 }
 
@@ -326,12 +332,10 @@ void VfxSystem::applyBindings(const std::vector<VisualEffectPathBinding>& paths,
             case VisualEffectPathMode::Endpoints:
                 instance.setPathEndpoints(binding.path, binding.from, binding.to);
                 break;
-            case VisualEffectPathMode::Spline: {
-                spline::SplineData world;
-                if (splineToWorld(binding.spline, world, &bound.splineVersions[i], &bound.splineMatrices[i]))
-                    instance.setPathSpline(binding.path, world);
+            case VisualEffectPathMode::Spline:
+                if (splineToWorld(binding.spline, splineScratch, &bound.splineVersions[i], &bound.splineMatrices[i]))
+                    instance.setPathSpline(binding.path, splineScratch);
                 break;
-            }
         }
     }
 }
@@ -466,8 +470,7 @@ bool VfxSystem::setPathEndpoints(Entity entity, const std::string& path, const V
 bool VfxSystem::setPathSpline(Entity entity, const std::string& path, Entity splineEntity){
     VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
     vfx::VfxInstance* instance = component ? ensureInstance(entity, *component, components[entity]) : nullptr;
-    spline::SplineData world;
-    return instance && splineToWorld(splineEntity, world, nullptr, nullptr) && instance->setPathSpline(path, world);
+    return instance && splineToWorld(splineEntity, splineScratch, nullptr, nullptr) && instance->setPathSpline(path, splineScratch);
 }
 
 bool VfxSystem::clearPath(Entity entity, const std::string& path){
@@ -658,20 +661,28 @@ bool VfxSystem::simulationFrozen(Entity entity) const{
     return false;
 }
 
-void VfxSystem::routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, VfxComponentState* state){
+bool VfxSystem::routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, Entity owner, VfxComponentState* state){
     // R33: crossed going forward this update (the instance never reports a seek's); the sound
-    // plays where the instance is
-    for (const vfx::VfxMarkerEvent& marker : instance.markers()){
+    // plays where the instance is. By index: a handler that plays or seeks this instance again
+    // refills the list
+    for (size_t m = 0; m < instance.markers().size(); m++){
+        const vfx::VfxMarkerEvent& marker = instance.markers()[m];
         if (!marker.sound.empty() && vfxServices().playSound) vfxServices().playSound(scene, marker.sound, origin);
         if (state){
             auto handler = state->onMarker.find(marker.name);
-            if (handler != state->onMarker.end()) handler->second.call(marker.name);
+            if (handler != state->onMarker.end()){
+                handler->second.call(marker.name);
+                // the handler may have destroyed the GameObject or removed its Visual Effect
+                const VfxComponentState* now = stateOf(owner);
+                if (now != state || now->instance.get() != &instance) return false;
+            }
         }
     }
     // R34, R35: Screen Effects off drops the shakes with the screen layers
     if (screenEffects && vfxServices().startShake){
         for (const vfx::VfxShakeStart& shake : instance.shakes()) vfxServices().startShake(scene, shake);
     }
+    return true;
 }
 
 void VfxSystem::pushItem(vfx::VfxInstance& instance, Entity owner){
@@ -753,20 +764,24 @@ void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component,
     instance->update(u);
 
     if (!editMode){
-        routeEvents(*instance, vfxOrigin(world), component.screenEffects, &state);
+        if (!routeEvents(*instance, vfxOrigin(world), component.screenEffects, entity, &state)) return;
+        // a handler may have added a Visual Effect elsewhere: the array, and this component, moved
+        VisualEffectComponent* again = scene->findComponent<VisualEffectComponent>(entity);
+        if (!again) return;
         // the component shows the time it plays at (not while a clip drives it)
-        if (!component.driveTime) component.time = (float)instance->time();
+        if (!again->driveTime) again->time = (float)instance->time();
     }
-    // the handlers may have destroyed it
-    if (!scene->isEntityCreated(entity)) return;
     if (u.visible) pushItem(*instance, entity);
 
     if (!editMode && state.playing && !state.finishedSent && instance->finished()){
         state.finishedSent = true;
         state.playing = false;
         state.onFinished.call();
+        // the handler may have destroyed the GameObject, removed or moved its component
         if (!scene->isEntityCreated(entity)) return;
-        switch (component.stopAction){
+        const VisualEffectComponent* after = scene->findComponent<VisualEffectComponent>(entity);
+        if (!after) return;
+        switch (after->stopAction){
             case VisualEffectStopAction::None:
             case VisualEffectStopAction::Callback:
                 break;
@@ -798,7 +813,7 @@ void VfxSystem::updateSpawn(uint32_t index, SpawnSlot& slot, double dt, const vf
     u.dt = step;
     u.visible = anyCameraSees(instance);
     instance.update(u);
-    routeEvents(instance, vfxOrigin(world), true, nullptr);
+    routeEvents(instance, vfxOrigin(world), true, NULL_ENTITY, nullptr);
     if (u.visible) pushItem(instance, NULL_ENTITY);
     if (instance.finished()) endSpawn(index, slot);
 }

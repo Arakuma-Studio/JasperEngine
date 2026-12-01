@@ -29,6 +29,8 @@
 #include "math/Matrix4.h"
 #include "util/FunctionSubscribe.h"
 #include "component/VisualEffectComponent.h"
+#include "shader/ShaderBuildTypes.h"
+#include "spline/SplineData.h"
 #include "vfx/VfxInstance.h"
 
 #include <cstdint>
@@ -210,6 +212,9 @@ namespace jasperengine{
         bool registered = false;
         bool impactFrames = false;
         uint64_t seedState = 0;
+        // a Spline binding's world-space copy, reused so following a moving spline allocates
+        // nothing once its knots fit
+        spline::SplineData splineScratch;
 
         VfxComponentState* stateOf(Entity entity);
         const VfxComponentState* stateOf(Entity entity) const;
@@ -226,7 +231,8 @@ namespace jasperengine{
         void updateComponent(Entity entity, VisualEffectComponent& component, VfxComponentState& state, double dt, const vfx::VfxUpdate& frame);
         void updateSpawn(uint32_t index, SpawnSlot& slot, double dt, const vfx::VfxUpdate& frame);
         void endSpawn(uint32_t index, SpawnSlot& slot);
-        void routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, VfxComponentState* state);
+        // false when a handler destroyed `owner` or removed its Visual Effect (state is gone)
+        bool routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, Entity owner, VfxComponentState* state);
         void pushItem(vfx::VfxInstance& instance, Entity owner);
         bool frameCamera(vfx::VfxUpdate& frame);
         bool anyCameraSees(const vfx::VfxInstance& instance);
