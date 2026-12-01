@@ -1109,6 +1109,8 @@ async def dock_rules_window(ed: Editor, sid: int) -> None:
     """The floating Tile Rules window dragged by its title bar onto the middle of the Inspector's panel
     (the tallest; in the short bottom panel the window's lists would be clipped): docked there as a
     tab, it no longer covers the Scene view"""
+    # the floating Tile Palette sits over the Inspector's middle, where the dock target is drawn
+    await close_window(ed, PALETTE)
     view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
     panel = (await ed.call("focus_window", window="inspector"))["rect"]
     await ui_input.frames(ed, 4)
