@@ -3506,7 +3506,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         for (const fs::path& file : files) {
             const std::string rel = ProjectChecks::projectRelative(root, file);
             vfxedit::VfxPreviewRequest request;
-            request.path = file.string();
+            request.path = editor::FileUtils::pathToUtf8(file);
             request.frames = vfxedit::vfxPreviewSource() ? 6 : 0;
             request.failOn = failOn;
             std::string error;
