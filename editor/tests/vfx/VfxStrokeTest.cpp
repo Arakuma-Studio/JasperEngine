@@ -1,12 +1,14 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// VFX R72, AC38: the Draw Path tool (pointer rays onto a drawing plane, then strokeToPath) and
-// edit_vfx's `stroke` give the same path from the same points; at most 14 knots; a stroke whose
-// ends meet closes without a doubled tail; a short stroke is refused with a message.
+// VFX R72, AC38: the Draw Path tool (pointer rays onto a drawing plane, its sample filter, then
+// its one edit of the document) and edit_vfx's `stroke` give the same path from the same points;
+// at most 14 knots; a stroke whose ends meet closes without a doubled tail; a short stroke is
+// refused with a message.
 
 #include "vfx/VfxOps.h"
 #include "vfx/VfxStroke.h"
+#include "vfx/designer/VfxViewportMath.h"
 
 #include "vfx/VfxCodec.h"
 
@@ -30,7 +32,7 @@ namespace {
     std::vector<Vector3> vfxStrokeToolPoints(float turn, int samples){
         const Vector3 camera(0.0f, 1.5f, 8.0f);
         const Vector3 pivot(0.0f, 1.0f, 0.0f);
-        const ev::VfxStrokePlane plane = ev::strokePlane(ev::VfxStrokePlaneKind::View, pivot, pivot - camera);
+        const ev::VfxStrokePlane plane = ev::vfxToolPlane(ev::VfxStrokePlaneKind::View, pivot, pivot - camera, 0.0f);
         std::vector<Vector3> points;
         for (int i = 0; i <= samples; i++){
             const float a = turn * 2.0f * kVfxStrokePi * (float)i / (float)samples;
@@ -81,6 +83,26 @@ TEST(VfxPaths, StrokeMatchesTool){
     ASSERT_NE(drawn, nullptr);
     EXPECT_EQ(vfx::VfxCodec::canonicalText(vfx::VfxCodec::pathToJson(*drawn)),
               vfx::VfxCodec::canonicalText(vfx::VfxCodec::pathToJson(tool.path)));
+
+    // the Designer's tool keeps the samples its distance filter lets through and adds the path in
+    // one edit (VfxViewportMath.h): the op on those same points gives the same path
+    std::vector<Vector3> sampled;
+    for (const Vector3& p : points){
+        if (ev::vfxAcceptStrokeSample(sampled, p)) sampled.push_back(p);
+    }
+    ASSERT_LT(sampled.size(), points.size());
+    vfx::VfxDocument toolDoc = vfxStrokeEmptyDoc();
+    const ev::VfxDrawnPath stroke = ev::vfxApplyDrawnPath(toolDoc, sampled, "");
+    ASSERT_TRUE(stroke.ok) << stroke.error;
+    EXPECT_LE(stroke.knots, 14u);
+    EXPECT_EQ(toolDoc.paths.size(), 1u);
+    vfx::VfxDocument opDoc = vfxStrokeEmptyDoc();
+    ev::VfxOpResult opResult;
+    ASSERT_TRUE(ev::applyOps(opDoc, vfxStrokeOp(sampled), ev::VfxOpContext(), opResult)) << ev::vfxOpErrorText(opResult.error);
+    ASSERT_NE(toolDoc.paths.find(stroke.path), nullptr);
+    ASSERT_NE(opDoc.paths.find("drawn"), nullptr);
+    EXPECT_EQ(vfx::VfxCodec::canonicalText(vfx::VfxCodec::pathToJson(*toolDoc.paths.find(stroke.path))),
+              vfx::VfxCodec::canonicalText(vfx::VfxCodec::pathToJson(*opDoc.paths.find("drawn"))));
 }
 
 TEST(VfxPaths, StrokeWhoseEndsMeetClosesWithoutADoubledTail){
