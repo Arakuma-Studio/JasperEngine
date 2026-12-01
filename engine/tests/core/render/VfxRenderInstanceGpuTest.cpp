@@ -8,7 +8,10 @@
 // along its path, an Occluder hiding a Ribbon, the Baked quad matching the Live frame, one draw
 // per layer of each kind, a Lettering layer whose title has no bake rendering in Realtime at two
 // animation times (R16, Risk 5), and a video Media card showing the frame of its time, frame-exact
-// on a fixed time step (R20, R49). The built-in patterns are stood in for by a generated tileable
+// on a fixed time step (R20, R49), and a Looping emitter with no seam across the loop's wrap
+// (AC47). VfxLayersGpu (AC22): each Overlay kind as a layer, several overlays in one screen draw
+// and an Impact Frame in one frame copy, Reduce Flashing 0 removing an Impact Frame, a Lettering
+// layer facing the camera. The built-in patterns are stood in for by a generated tileable
 // noise under their paths. Named to run after VfxRenderGpuTest.cpp, whose first test needs no
 // Visual Effect variant requested before it in the process. Goldens: glcore, matched on Vulkan.
 
@@ -62,6 +65,12 @@ namespace {
         vfx::VfxUpdate step;
         double time = 0.0;
         bool show = true;
+        // an effect with an Impact Frame layer (what VfxSystem tells RenderSystem)
+        bool impactFrames = false;
+
+        bool mayDrawImpactFrames() const override{
+            return impactFrames;
+        }
 
         const std::vector<vfx::VfxQueueItem>& vfxQueueItems() const override{
             const uint64_t frame = Engine::getFrameIndex();
@@ -217,6 +226,44 @@ namespace {
         return lit;
     }
 
+    // pixels where two frames differ by more than a filtering step in any channel
+    size_t vfxDifferentPixels(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b){
+        size_t different = 0;
+        for (size_t i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4){
+            if (std::abs((int)a[i] - (int)b[i]) > 24 || std::abs((int)a[i + 1] - (int)b[i + 1]) > 24 ||
+                    std::abs((int)a[i + 2] - (int)b[i + 2]) > 24)
+                different++;
+        }
+        return different;
+    }
+
+    // pixels whose red channel dominates (an overlay inked red)
+    size_t vfxRedPixels(const std::vector<uint8_t>& rgba){
+        size_t red = 0;
+        for (size_t i = 0; i + 3 < rgba.size(); i += 4){
+            if (rgba[i] > 120 && rgba[i + 1] < 80 && rgba[i + 2] < 80)
+                red++;
+        }
+        return red;
+    }
+
+    // a layer over the whole of a one-second clip
+    vfx::Layer vfxClipLayer(const std::string& id, vfx::LayerType type, int order){
+        vfx::Layer layer = makeLayer(id, type, order);
+        layer.start.seconds = 0.0f;
+        layer.duration = 1.0f;
+        return layer;
+    }
+
+    // an Overlay layer of `kind`, inked red, whole for its clip
+    vfx::Layer vfxOverlayLayer(const std::string& id, const char* kind, int order){
+        vfx::Layer layer = vfxClipLayer(id, vfx::LayerType::Overlay, order);
+        set(layer, "kind", vfx::tokenValue(kind));
+        set(layer, "color", vfx::colorValue(Vector4(1.0f, 0.0f, 0.0f, 1.0f)));
+        set(layer, "visibilityCurve", vfx::curveValue(flatCurve()));
+        return layer;
+    }
+
     class VfxInstanceGpu : public ::testing::Test {
     protected:
         Scene scene;
@@ -315,6 +362,19 @@ namespace {
             EXPECT_TRUE(settle(0));
             GpuEnvironment::drawFrames(1);
             return Engine::getFrameStats().drawCalls;
+        }
+    };
+
+    // AC22: the layer kinds drawn through an instance (Overlay, Lettering, Impact Frame)
+    class VfxLayersGpu : public VfxInstanceGpu {
+    protected:
+        // frames until the screen pass drew a few times with everything loaded
+        bool settleScreen(){
+            RenderSystem* system = renderSystem();
+            const uint64_t before = system->getVfxScreenDraws();
+            return GpuEnvironment::runFrames([system, before](){
+                return system->isAllLoaded() && system->getVfxScreenDraws() > before + 2;
+            }, 600);
         }
     };
 
@@ -639,6 +699,241 @@ TEST_F(VfxInstanceGpu, VideoCardShowsTheFrameOfItsTime){
     const std::vector<uint8_t> late = vfxMediaSettledAfter(early);
     ASSERT_FALSE(late.empty()) << "the card did not change frame";
     EXPECT_EQ(cardIndex(late), 36) << "1.21 s of a 30 fps clip";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+#endif
+
+// R4, AC47: a looping effect whose Looping emitter runs on the unwrapped clock has no seam: the
+// frames just before and just after the wrap differ no more than two frames as far apart in the
+// middle of the loop, and the live particles do not jump (no pop)
+TEST_F(VfxInstanceGpu, LoopHasNoSeam){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    doc.loop = true;
+    vfx::Layer sparks = makeLayer("p", vfx::LayerType::Particles, 0);
+    sparks.start.seconds = 0.0f;
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "duration": 1, "looping": true, "simulationMode": "analytic",
+        "maxParticles": 1024, "modules": [
+          {"type": "main", "startLifetime": 0.5, "startSpeed": 40, "startSize": 3, "startColor": [1, 1, 1, 1]},
+          {"type": "emission", "rateOverTime": 300},
+          {"type": "shape", "shape": "sphere", "radius": 10},
+          {"type": "renderer", "renderMode": "billboard", "blend": "additive"}
+        ]})");
+    doc.layers.set("p", sparks);
+
+    const uint32_t baseline = baselineDraws();
+    const double frame = 1.0 / 60.0;
+    // each time's frame and live particles; a forward scrub, as a playing loop runs
+    const double times[4] = {0.75 - frame, 0.75 + frame, 1.0 - frame, 1.0 + frame};
+    std::vector<uint8_t> images[4];
+    uint32_t counts[4] = {0, 0, 0, 0};
+    play(doc, times[0]);
+    for (int i = 0; i < 4; i++){
+        source.time = times[i];
+        ASSERT_TRUE(settle(baseline + 1)) << times[i];
+        images[i] = readTarget();
+        counts[i] = source.instance->particleCount();
+        EXPECT_GT(vfxMediaLitPixels(images[i]), 100u) << "the sparks show at " << times[i];
+    }
+    EXPECT_NEAR(source.instance->frame().wrappedTime, (float)frame, 1e-4f) << "the last time is past the wrap";
+
+    const size_t middle = vfxDifferentPixels(images[0], images[1]);
+    const size_t seam = vfxDifferentPixels(images[2], images[3]);
+    EXPECT_LE(seam, middle * 2 + 64) << "the wrap changes the picture no more than any two frames";
+    const double steady = 0.5 * ((double)counts[0] + (double)counts[1]);
+    ASSERT_GT(steady, 50.0);
+    EXPECT_NEAR((double)counts[2], steady, steady * 0.2) << "before the wrap";
+    EXPECT_NEAR((double)counts[3], steady, steady * 0.2) << "after the wrap: no pop";
+    EXPECT_NEAR((double)counts[3], (double)counts[2], steady * 0.2);
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// R18, AC22: each Overlay kind as a layer of an effect, inked red over the black frame, against
+// its golden (the screen pass's shader alone: VfxGpu.OverlayKindsDrawInTheirInk)
+TEST_F(VfxLayersGpu, OverlayLayerOfEachKind){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    source.impactFrames = true;
+    struct KindCase {
+        const char* token;
+        const char* name;
+    };
+    const KindCase kinds[] = {
+        {"focusLines", "focus_lines"},
+        {"speedLines", "speed_lines"},
+        {"sunburst", "sunburst"},
+        {"screentone", "screentone"},
+        {"impactFrame", "impact_frame"},
+    };
+    for (const KindCase& kind : kinds){
+        SCOPED_TRACE(kind.token);
+        vfx::VfxDocument doc;
+        doc.duration = 1.0f;
+        vfx::Layer overlay = vfxOverlayLayer("o", kind.token, 0);
+        if (std::string(kind.token) == "impactFrame"){
+            // both sides of the threshold in the ink: the black frame turns red either way
+            set(overlay, "color2", vfx::colorValue(Vector4(1.0f, 0.0f, 0.0f, 1.0f)));
+            set(overlay, "invert", vfx::boolValue(false));
+        }
+        doc.layers.set("o", overlay);
+        play(doc, 0.5);
+        ASSERT_TRUE(settleScreen());
+        GpuEnvironment::drawFrames(1);
+        EXPECT_GT(vfxRedPixels(readTarget()), 400u) << "drawn in its ink";
+        EXPECT_GOLDEN("vfx_layer_overlay_" + std::string(kind.name));
+    }
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// R18, R53, AC22: four overlay layers of the line and tone kinds cost the frame ONE draw (the
+// screen pass's); an Impact Frame layer added to them costs one frame copy more, nothing else
+TEST_F(VfxLayersGpu, OverlaysCostOneDrawAndAnImpactFrameOneCopy){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    source.impactFrames = true;
+    RenderSystem* system = renderSystem();
+    const uint32_t baseline = baselineDraws();
+    EXPECT_EQ(system->getVfxScreenDraws(), 0u);
+
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    doc.layers.set("f", vfxOverlayLayer("f", "focusLines", 0));
+    doc.layers.set("s", vfxOverlayLayer("s", "speedLines", 1));
+    doc.layers.set("b", vfxOverlayLayer("b", "sunburst", 2));
+    doc.layers.set("t", vfxOverlayLayer("t", "screentone", 3));
+    play(doc, 0.5);
+    ASSERT_TRUE(settleScreen());
+    uint64_t draws = system->getVfxScreenDraws();
+    uint64_t copies = system->getVfxScreenCopies();
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(system->getVfxScreenDraws(), draws + 1) << "one screen draw for the four";
+    EXPECT_EQ(system->getVfxScreenCopies(), copies) << "no frame copy without an Impact Frame";
+    EXPECT_EQ(Engine::getFrameStats().drawCalls, baseline + 1);
+
+    vfx::Layer impact = vfxOverlayLayer("i", "impactFrame", 4);
+    doc.layers.set("i", impact);
+    play(doc, 0.5);
+    ASSERT_TRUE(GpuEnvironment::runFrames([system, copies](){ return system->getVfxScreenCopies() > copies + 2; }, 600));
+    draws = system->getVfxScreenDraws();
+    copies = system->getVfxScreenCopies();
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(system->getVfxScreenDraws(), draws + 1) << "still one screen draw";
+    EXPECT_EQ(system->getVfxScreenCopies(), copies + 1) << "and one copy of the frame";
+    EXPECT_EQ(Engine::getFrameStats().drawCalls, baseline + 2) << "the screen draw and the copy's";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// R35, AC22: Reduce Flashing at 0 (the step's flash scale) removes an Impact Frame layer: no
+// screen draw, no frame copy, the frame as without it; at 1 it turns the white disc Color 2 and
+// the black background Color
+TEST_F(VfxLayersGpu, ReduceFlashingRemovesAnImpactFrame){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    source.impactFrames = true;
+    RenderSystem* system = renderSystem();
+    vfx::VfxDocument doc;
+    doc.duration = 1.0f;
+    vfx::Layer disc = vfxClipLayer("d", vfx::LayerType::Mesh, 0);
+    disc.hasPlacement = true;
+    disc.placement.rotation = Vector3(90.0f, 0.0f, 0.0f);
+    set(disc, "shape", vfx::tokenValue("disc"));
+    set(disc, "size", vfx::vector3Value(Vector3(40.0f, 40.0f, 40.0f)));
+    set(disc, "fadeStart", vfx::numberValue(0.0f));
+    set(disc, "fadeEnd", vfx::numberValue(0.0f));
+    set(disc, "visibilityCurve", vfx::curveValue(flatCurve()));
+    set(disc, "sizeCurve", vfx::curveValue(flatCurve()));
+    solidSurface(disc, solid(1.0f, 1.0f, 1.0f));
+    doc.layers.set("d", disc);
+
+    // the disc alone
+    const uint32_t baseline = baselineDraws();
+    play(doc, 0.5);
+    ASSERT_TRUE(settle(baseline + 1));
+    const std::vector<uint8_t> plain = readTarget();
+    EXPECT_GT(pixelAt(plain, 0.0f, 0.0f)[1], 200) << "the white disc";
+
+    vfx::Layer impact = vfxClipLayer("i", vfx::LayerType::Overlay, 1);
+    set(impact, "kind", vfx::tokenValue("impactFrame"));
+    set(impact, "color", vfx::colorValue(Vector4(0.0f, 0.0f, 1.0f, 1.0f)));
+    set(impact, "color2", vfx::colorValue(Vector4(1.0f, 0.0f, 0.0f, 1.0f)));
+    set(impact, "threshold", vfx::numberValue(0.5f));
+    set(impact, "invert", vfx::boolValue(false));
+    set(impact, "visibilityCurve", vfx::curveValue(flatCurve()));
+    doc.layers.set("i", impact);
+    play(doc, 0.5);
+    const uint64_t before = system->getVfxScreenCopies();
+    ASSERT_TRUE(GpuEnvironment::runFrames([system, before](){ return system->getVfxScreenCopies() > before + 2; }, 600));
+    const std::vector<uint8_t> struck = readTarget();
+    EXPECT_GT(pixelAt(struck, 0.0f, 0.0f)[0], 200) << "the bright disc in Color 2";
+    EXPECT_GT(pixelAt(struck, -60.0f, 60.0f)[2], 200) << "the dark background in Color";
+
+    source.step.flashScale = 0.0f;
+    GpuEnvironment::drawFrames(2);
+    const uint64_t draws = system->getVfxScreenDraws();
+    const uint64_t copies = system->getVfxScreenCopies();
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(system->getVfxScreenDraws(), draws) << "Reduce Flashing 0: no screen draw";
+    EXPECT_EQ(system->getVfxScreenCopies(), copies) << "and no copy";
+    EXPECT_EQ(Engine::getFrameStats().drawCalls, baseline + 1) << "the disc's draw only";
+    EXPECT_EQ(vfxDifferentPixels(readTarget(), plain), 0u) << "the frame is the one without it";
+    source.step.flashScale = 1.0f;
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+#if JASPERENGINE_TITLE_ART
+// R16, AC22: a Lettering layer facing the camera turns its card to it: seen from the side (+X),
+// where a card that kept facing +Z would be edge-on, it shows the title's disc whole, the same
+// size as seen from the front
+TEST_F(VfxLayersGpu, LetteringFacesTheCamera){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    const test::TempDir dir;
+    const std::string title = dir.write("disc.titleart", R"({"format": "jasperengine.titleart", "version": 1,
+        "guid": "0123456789abcdef0123456789abcdf0",
+        "canvas": {"width": 256, "height": 128, "background": {"transparent": true, "color": "#000000"}},
+        "layers": [{"id": "00000001", "type": "shape", "name": "Disc", "shape": "ellipse", "size": 60,
+                    "style": {"face": {"fill": {"kind": "solid", "color": "#ffffff"}}, "rims": []}}],
+        "animation": {"fps": 30, "default": "Hold", "animations": [{"id": "0000a001", "name": "Hold", "duration": 1,
+            "tracks": [{"layer": "00000001", "field": "size", "keys": [[0, 60], [1, 60]]}]}]}})").generic_string();
+
+    vfx::VfxDocument doc;
+    doc.duration = 2.0f;
+    vfx::Layer word = makeLayer("w", vfx::LayerType::Lettering, 0);
+    word.start.seconds = 0.0f;
+    word.duration = 2.0f;
+    set(word, "title", vfx::tokenValue(title));
+    set(word, "animation", vfx::tokenValue("Hold"));
+    set(word, "facing", vfx::tokenValue("camera"));
+    set(word, "scale", vfx::numberValue(100.0f));
+    set(word, "sizeCurve", vfx::curveValue(flatCurve()));
+    set(word, "visibilityCurve", vfx::curveValue(flatCurve()));
+    set(word, "jitterAmount", vfx::numberValue(0.0f));
+    doc.layers.set("w", word);
+
+    // from the side: one world unit a pixel, looking down -X
+    camera.setPosition(100.0f, 0.0f, 0.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    aimStep(Vector3(100.0f, 0.0f, 0.0f), Vector3(0.0f, 0.0f, 0.0f));
+    baselineDraws();
+    const std::vector<uint8_t> empty = readTarget();
+    play(doc, 0.5);
+    const std::vector<uint8_t> side = vfxMediaSettledAfter(empty);
+    ASSERT_FALSE(side.empty()) << "the title never showed from the side";
+    for (const vfx::Issue& issue : source.instance->effect()->issues())
+        EXPECT_NE(issue.layer, "w") << issue.code << ": " << issue.message;
+    const size_t sideLit = vfxMediaLitPixels(side);
+    EXPECT_GT(sideLit, 400u) << "the card faces the camera, not edge-on";
+    EXPECT_GT(pixelAt(side, 0.0f, 0.0f)[0], 150) << "the disc at the card's centre";
+    EXPECT_GOLDEN("vfx_layer_lettering_facing");
+
+    // from the front: the same disc
+    ortho();
+    GpuEnvironment::drawFrames(3);
+    const size_t frontLit = vfxMediaLitPixels(readTarget());
+    EXPECT_NEAR((double)frontLit, (double)sideLit, (double)sideLit * 0.15) << "the same size from either side";
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 #endif

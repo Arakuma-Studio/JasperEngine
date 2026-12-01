@@ -543,6 +543,57 @@ TEST(VfxInstance, SeedsRepeat){
     EXPECT_NE(first->stateHash(), second->stateHash());
 }
 
+// R26, AC50: a Simulated emitter sought backwards re-simulates from zero to the same state as a
+// fresh instance sought straight to that time; played on past it, it is elsewhere
+TEST(VfxInstance, BackwardSeekResimulates){
+    VfxDocument doc;
+    doc.duration = 2.0f;
+    Layer sparks = makeLayer("p", LayerType::Particles, 0);
+    sparks.start.seconds = 0.0f;
+    sparks.hasDuration = true;
+    sparks.duration = 2.0f;
+    sparks.inlineEmitter = Json::parse(R"({"version": 1, "duration": 2, "looping": false, "simulationMode": "simulated",
+        "maxParticles": 256, "modules": [
+          {"type": "main", "startLifetime": 1.5, "startSpeed": 2, "startSize": 0.1},
+          {"type": "emission", "rateOverTime": 60},
+          {"type": "shape", "shape": "sphere", "radius": 0.5}
+        ]})");
+    doc.layers.set("p", sparks);
+    const std::shared_ptr<VfxEffectAsset> asset = VfxEffectAsset::fromDocument(doc);
+    for (const Issue& issue : asset->issues())
+        EXPECT_FALSE(issue.error) << describe(asset->issues());
+
+    // played forward frame by frame well past 0.5 s, then sought back to it
+    std::unique_ptr<VfxInstance> played = VfxInstance::create();
+    played->setEffect(asset);
+    played->setSeed(5);
+    for (int i = 0; i < 60; i++)
+        played->update(frameStep(1.0 / 60.0));
+    ASSERT_GT(played->particleCount(), 0u);
+    const uint64_t atOneSecond = played->stateHash();
+    played->setTime(0.5);
+    played->update(frameStep(0.0));
+
+    // a fresh instance of the same seed sought forward to 0.5 s
+    std::unique_ptr<VfxInstance> fresh = VfxInstance::create();
+    fresh->setEffect(asset);
+    fresh->setSeed(5);
+    fresh->setTime(0.5);
+    fresh->update(frameStep(0.0));
+
+    EXPECT_GT(fresh->particleCount(), 0u);
+    EXPECT_EQ(played->particleCount(), fresh->particleCount());
+    EXPECT_EQ(played->stateHash(), fresh->stateHash()) << "the backward seek re-simulated to the same state";
+    EXPECT_NE(played->stateHash(), atOneSecond) << "and is not the state it came from";
+
+    // both played on the same frames stay together
+    for (int i = 0; i < 10; i++){
+        played->update(frameStep(1.0 / 60.0));
+        fresh->update(frameStep(1.0 / 60.0));
+    }
+    EXPECT_EQ(played->stateHash(), fresh->stateHash());
+}
+
 // R20: a card's video time wraps by the video's length when it loops and holds the last frame
 // when it does not
 TEST(VfxInstance, VideoTimeWrapsOrHolds){
