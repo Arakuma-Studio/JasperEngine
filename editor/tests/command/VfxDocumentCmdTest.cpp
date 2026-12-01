@@ -16,7 +16,6 @@
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "titleart/TitleArtIO.h"
-#include "vfx/VfxCodec.h"
 #include "vfx/VisualEffectDocument.h"
 
 #include "support/PosixCompat.h"

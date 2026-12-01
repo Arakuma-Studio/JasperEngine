@@ -11,7 +11,6 @@
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxDocumentOps.h"
-#include "vfx/VfxLayerFields.h"
 
 #include "imgui.h"
 
