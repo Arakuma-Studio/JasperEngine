@@ -581,6 +581,7 @@ void addParticlesPropertyDefinitions(std::vector<shadercompiler::define_t>& defs
     if (prop & (1 << 12)) defs.push_back({"PARTICLE_PIXEL", "1"});           // 'Pxl' (S49)
     if (prop & (1 << 13)) defs.push_back({"PARTICLE_ANALYTIC", "1"});        // 'Ana' (S49)
     if (prop & (1 << 14)) defs.push_back({"PARTICLE_ALPHA_CLIP", "1"});      // 'Clp'
+    if (prop & (1 << 15)) defs.push_back({"PARTICLE_PATH", "1"});            // 'Pth' (VFX R11)
 }
 
 // the uber pass's features (RenderSystem::UberFeature)

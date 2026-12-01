@@ -46,6 +46,9 @@ namespace jasperengine{
         // PARTICLE_ALPHA_CLIP: a blended system that writes depth discards its nearly transparent
         // fragments, so the corners of its quads hide nothing behind them
         bool alphaClip = false;
+        // PARTICLE_PATH: an Analytic effect with a Path shape or Follow Path reads the bound path
+        // from its second block (docs/specs/VFX-visual-effects.md R11, D5)
+        bool path = false;
     };
 
     class JASPERENGINE_API ShaderPool{

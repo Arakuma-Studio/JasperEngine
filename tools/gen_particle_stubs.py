@@ -28,7 +28,7 @@ PROXIES = [
     ("sizeOverLifetime", "sizeOverLifetime"), ("sizeBySpeed", "sizeBySpeed"), ("rotationOverLifetime", "rotationOverLifetime"),
     ("rotationBySpeed", "rotationBySpeed"), ("textureSheetAnimation", "textureSheetAnimation"), ("collision", "collision"),
     ("trails", "trails"), ("customData", "customData"), ("externalForces", "externalForces"), ("renderer", "renderer"),
-    ("pixelArt", "pixelArt"),
+    ("pixelArt", "pixelArt"), ("followPath", "followPath"),
 ]
 
 TYPES = {

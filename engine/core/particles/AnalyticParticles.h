@@ -21,6 +21,7 @@
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 #include "particles/ParticleEffect.h"
+#include "particles/ParticlePath.h"
 
 #include <cstdint>
 #include <vector>
@@ -87,6 +88,23 @@ namespace jasperengine { namespace particles {
         b.keys[group * 2 + 1][i] = (float)(key >> 16);
     }
 
+    // The second block of an Analytic draw (docs/specs/VFX-visual-effects.md R11, D5: the 'Pth'
+    // variant's u_vs_particlesPath, member for member), for an effect with a Path shape or Follow
+    // Path: the bound path, the Path shape's place along it and Follow Path. AnalyticBlock is full,
+    // and an effect without either compiles no such variant and binds no such block (R57).
+    struct alignas(16) PathBlock {
+        float samples[kPathMaxSamples][4];   // pathSamples: ParticlePath::samples
+        float info[4];         // pathInfo: ParticlePath::info
+        float spawn[4];        // pathSpawn: x the arc mode (ShapeMultiMode), y its spread, z the Loop / Ping-Pong speed (path lengths per second), w Follow Path (1)
+        // pathFollow: x, y the 16-bit halves of Follow Path's angle key (without a Path shape), z
+        // Orbit (radians over the life), w the velocity's step (normalized age)
+        float follow[4];
+        float curveRange[4];   // pathCurveRange: Travel min, step, Radius min, step
+        float curves[8][4];    // pathCurves: Travel (rows 0-3) and Radius (4-7), 32 samples of 12 bits, two to a float
+    };
+    static_assert(sizeof(PathBlock) % 16 == 0, "std140");
+    static_assert(sizeof(PathBlock) <= 1024, "D5: at most 64 uniform vectors");
+
     struct AnalyticProgram {
         bool valid = false;
         uint32_t slotCount = 0;         // rate + burst slots: the instances of its draw
@@ -115,6 +133,17 @@ namespace jasperengine { namespace particles {
         float boundsPad = 0.0f;         // the shape's reach, the largest size and the wobble
         float longest = 0.0f;           // the longest lifetime
         AnalyticBlock block{};
+        // the Path shape or Follow Path (VFX R11): the 'Pth' block, its samples the bound path's
+        // (setPath); the bounds then centre on the path: the farthest a particle starts from it
+        // (the Path shape's radius, or the shape's reach and its origin), Follow Path's farthest
+        // radius, and what pads every particle (its size, the wobble, Randomize Position)
+        bool usesPath = false;
+        bool pathShape = false;
+        bool followPath = false;
+        float startReach = 0.0f;
+        float followReach = 0.0f;
+        float padding = 0.0f;
+        PathBlock path{};
     };
 
     // one slot at one time (the vertex program's values)
@@ -145,6 +174,9 @@ namespace jasperengine { namespace particles {
         // g (the world gravity times the modifier, plus the force) and the constant velocity in the
         // simulation space; worldToSim the world-to-simulation rotation (column-major 3x3)
         static void setMotion(AnalyticProgram& program, const float worldGravity[3], const float worldToSim[9]);
+        // the bound path into the program's PathBlock (EmitterRuntime::setPath), and the bounds
+        // around it; nothing else changes
+        static void setPath(AnalyticProgram& program, const ParticlePath& path);
         // the time fed to the GPU (R17): Hold Frames' step, then the loop's phase and count
         static void setTime(AnalyticProgram& program, double emitterTime, double emissionEnd);
         // the GPU's twin: slot `slot` at the time setTime() last set

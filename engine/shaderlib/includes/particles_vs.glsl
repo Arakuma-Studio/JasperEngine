@@ -89,6 +89,19 @@ uniform u_vs_particlesParams {
     #endif
 } particlesParams;
 
+#ifdef PARTICLE_PATH
+// an Analytic effect on the bound path (docs/specs/VFX-visual-effects.md R11, D5; 'Pth'): its
+// second block, particles::PathBlock member for member (44 vectors: AnalyticBlock is full)
+uniform u_vs_particlesPath {
+    vec4 pathSamples[32];   // xyz the position, w the normal packed (octahedral, 12 bits a component)
+    vec4 pathInfo;          // x samples, y closed (1), z length
+    vec4 pathSpawn;         // x the arc mode, y its spread, z the Loop / Ping-Pong speed (path lengths per second), w Follow Path (1)
+    vec4 pathFollow;        // xy Follow Path's angle key (16-bit halves), z Orbit (radians over the life), w the velocity's step
+    vec4 pathCurveRange;    // Travel min, step, Radius min, step
+    vec4 pathCurves[8];     // Travel (rows 0-3) and Radius (4-7): 32 samples of 12 bits, two to a float
+} particlesPath;
+#endif
+
 #ifdef PARTICLE_MESH
     in vec3 a_position;
     in vec3 a_normal;
