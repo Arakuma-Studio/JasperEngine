@@ -1048,6 +1048,8 @@ namespace {
             out = seen[primitive.mesh] ? std::min(out, levels) : levels;
             seen[primitive.mesh] = true;
         }
+    }
+
     // Scale Factor scales the model about its origin, as Unity's does: positions (and their morph
     // deltas), node translations, the inverse binds' translations and translation keys. Rotations
     // and the nodes' own scales stay, so a skin binds as before: each joint's matrix and its
