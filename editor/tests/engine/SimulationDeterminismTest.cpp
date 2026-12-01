@@ -112,6 +112,47 @@ namespace {
         float previousUpdateTime = 0.0f;
         std::vector<Entity> bodies;
         uint64_t stepsRun = 0;
+        // the levels' inputs from C++ instead of their Lua scripts (runRebuilt): the same per step,
+        // whatever the script runtime does with GameObjects made in a scene that ran before
+        struct Driven {
+            Entity entity;
+            std::string script;
+            Vector3 base;
+            int steps = 0;
+        };
+        bool scriptedInputs = true;
+        Scene* drivenScene = nullptr;
+        std::vector<Driven> driven;
+
+        // the scripts' work (PUSHER_3D, LIFT_3D, PUSHER_2D, LIFT_2D) for one fixed step
+        void driveInputs() {
+            for (Driven& d : driven) {
+                const int n = ++d.steps;
+                const double t = n;
+                if (d.script == "Lift3D") {
+                    Rigidbody(drivenScene, d.entity).movePosition(Vector3(d.base.x + 2.0f * (float)std::sin(t * 0.03), d.base.y + 0.5f * (float)std::sin(t * 0.05), d.base.z));
+                } else if (d.script == "Pusher3D") {
+                    Rigidbody rb(drivenScene, d.entity);
+                    if (n % 37 < 9) rb.applyForce(Vector3(1500.0f * (float)std::sin(t * 0.1), 0.0f, 900.0f));
+                    if (n == 50) rb.applyImpulse(Vector3(0.0f, 2500.0f, -400.0f));
+                } else if (d.script == "Lift2D") {
+                    Rigidbody2D(drivenScene, d.entity).movePosition(Vector2(d.base.x + 96.0f * (float)std::sin(t * 0.04), d.base.y + 32.0f * (float)std::sin(t * 0.07)));
+                } else if (d.script == "Pusher2D") {
+                    Rigidbody2D rb(drivenScene, d.entity);
+                    if (n % 29 < 7) rb.applyForceToCenter(Vector2(40.0f * (float)std::sin(t * 0.13), 0.0f), true);
+                    if (n == 40) rb.applyLinearImpulseToCenter(Vector2(-3.0f, 6.0f), true);
+                }
+            }
+        }
+
+        void input(Scene* scene, Entity e, const std::string& script) {
+            if (scriptedInputs) {
+                addScript(scene, e, script);
+                return;
+            }
+            drivenScene = scene;
+            driven.push_back({e, script, scene->getComponent<Transform>(e).position, 0});
+        }
 
         void SetUp() override {
             ScriptTest::SetUp();
@@ -121,7 +162,10 @@ namespace {
             writeScript("Lift3D", LIFT_3D);
             writeScript("Pusher2D", PUSHER_2D);
             writeScript("Lift2D", LIFT_2D);
-            Engine::onFixedUpdate.add("determinism-steps", std::function<void()>([this]() { stepsRun++; }));
+            Engine::onFixedUpdate.add("determinism-steps", std::function<void()>([this]() {
+                stepsRun++;
+                driveInputs();
+            }));
         }
 
         void TearDown() override {
@@ -180,10 +224,10 @@ namespace {
                        BodyType::DYNAMIC, hull(i));
             }
             const Entity lift = body3D(scene, "Lift", Vector3(3, 0.3f, 3), BodyType::KINEMATIC, box(Vector3(2, 0.2f, 2)));
-            addScript(scene, lift, "Lift3D");
+            input(scene, lift, "Lift3D");
             body3D(scene, "Rider", Vector3(3, 1.0f, 3), BodyType::DYNAMIC, box(Vector3(0.5f, 0.5f, 0.5f)));
             const Entity pushed = body3D(scene, "Pushed", Vector3(-4, 0.6f, -2), BodyType::DYNAMIC, box(Vector3(1, 1, 1)));
-            addScript(scene, pushed, "Pusher3D");
+            input(scene, pushed, "Pusher3D");
         }
 
         Entity body2D(Scene* scene, const std::string& name, const Vector3& position, BodyType type) {
@@ -212,12 +256,12 @@ namespace {
             }
             const Entity lift = body2D(scene, "Lift", Vector3(420, 200, 0), BodyType::KINEMATIC);
             Rigidbody2D(scene, lift).createCenteredBoxCollider(128.0f, 16.0f);
-            addScript(scene, lift, "Lift2D");
+            input(scene, lift, "Lift2D");
             const Entity rider = body2D(scene, "Rider", Vector3(420, 240, 0), BodyType::DYNAMIC);
             Rigidbody2D(scene, rider).createCenteredBoxCollider(24.0f, 24.0f);
             const Entity ball = body2D(scene, "Ball", Vector3(-500, 40, 0), BodyType::DYNAMIC);
             Rigidbody2D(scene, ball).createCircleCollider(Vector2(0, 0), 20.0f);
-            addScript(scene, ball, "Pusher2D");
+            input(scene, ball, "Pusher2D");
         }
 
         // a body's pose and velocity, as floats
@@ -343,6 +387,8 @@ namespace {
             Engine::removeAllScenes();
             bodies.clear();
             stepsRun = 0;
+            scriptedInputs = false;
+            driven.clear();
             Scene* scene = newScene();
             const Entity kept = player(scene);
             const Transform start = scene->getComponent<Transform>(kept);
@@ -353,6 +399,7 @@ namespace {
                     if (e != kept) lua("GameObject.destroy(GameObject(rebuildScene, " + std::to_string(e) + "))");
                 }
                 bodies.assign(1, kept);
+                driven.clear();
                 frame();
             };
             Trace before;
@@ -375,6 +422,8 @@ namespace {
             stepsRun = 0;
             Trace trace;
             runFrames(scene, trace, 1, steps);
+            driven.clear();
+            scriptedInputs = true;
             return trace;
         }
 
