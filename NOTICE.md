@@ -592,6 +592,14 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Visual Effects
+
+Ported, each file keeping the original notice next to ours:
+
+| Code or data | Taken from | Licence |
+|---|---|---|
+| The layer field defaults, ranges and variation amounts, and the monotone curve tangents (`engine/core/vfx/VfxLayerFields.cpp`); the line, arc, circle, rise and helix path templates (`engine/core/vfx/VfxPaths.cpp`); the constants of the reference slash and blast (`tools/fixtures/vfx/reference_slash.vfx`, `reference_blast.vfx`) | VFX.LAB `336b3a5`, `js/presets.js` (DEFAULTS, CURVES, TEMPLATES, "Crescent Slash", "Toon Blast"), `js/engine.js` (evalCurve, EASE), `js/editor.js` (field ranges, shuffleVariation) | MIT, Copyright (c) 2026 Spellbound Labs |
+
 ## Ideas re-implemented, no code copied
 
 [ozz-animation](https://github.com/guillaumeblanc/ozz-animation) (MIT, 0.17.0 `744eb9d`, (c) Guillaume Blanc): `editor/animation/ClipReduction.*` re-implements the idea of its `AnimationOptimizer` and `decimate.h` (a hierarchical error metric and Ramer-Douglas-Peucker decimation), with the changes of `docs/specs/S77-clip-quality.md` D5. No ozz source ships here.
