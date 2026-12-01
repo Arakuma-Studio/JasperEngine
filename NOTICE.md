@@ -599,6 +599,7 @@ Ported, each file keeping the original notice next to ours:
 | Code or data | Taken from | Licence |
 |---|---|---|
 | The layer field defaults, ranges and variation amounts, and the monotone curve tangents (`engine/core/vfx/VfxLayerFields.cpp`); the line, arc, circle, rise and helix path templates (`engine/core/vfx/VfxPaths.cpp`); the constants of the reference slash and blast (`tools/fixtures/vfx/reference_slash.vfx`, `reference_blast.vfx`) | VFX.LAB `336b3a5`, `js/presets.js` (DEFAULTS, CURVES, TEMPLATES, "Crescent Slash", "Toon Blast"), `js/engine.js` (evalCurve, EASE), `js/editor.js` (field ranges, shuffleVariation) | MIT, Copyright (c) 2026 Spellbound Labs |
+| The eases and the path tables' normal transport (`engine/core/vfx/VfxCompiled.cpp`); the mesh, spike and occluder shapes and the ribbon's per-vertex maths (`engine/core/vfx/VfxGeometry.cpp`); the per-layer frame maths: ribbon window, placement, flash and shake, overlays, lettering jitter, occluder and media (`engine/core/vfx/VfxEvaluator.cpp`); the surface, overlay and card models documented in `engine/core/vfx/VfxFrame.h` | VFX.LAB `336b3a5`, `js/engine.js` (EASE, PathData, surfGeo, spikesGeo, primGeometry, occGeo, R_VS, RibbonFX, MeshFX, ScreenFX, placeObj, MangaFX, TextFX, OccluderFX, MediaFX, G_SURF, CARD_FS, G_KEY) | MIT, Copyright (c) 2026 Spellbound Labs |
 
 ## Ideas re-implemented, no code copied
 
