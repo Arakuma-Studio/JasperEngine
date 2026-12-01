@@ -6496,7 +6496,10 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
     // v80: an Analytic particle effect on its bound path (docs/specs/VFX-visual-effects.md R11, D5): PARTICLES 'Pth' 15
     //      (PARTICLE_PATH: u_vs_particlesPath, the Path shape and Follow Path in includes/particles_analytic_vs.glsl).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v80";
+    // v81: the Visual Effects' render services (docs/specs/VFX-visual-effects.md R34, R47; after the Path shape's
+    //      v80): the VFX_SCREEN type (vfx_screen.frag) and the lines manifests that may @require scenedepth (a
+    //      library:vfx_ribbon variant's SURFACE_SCENE_DEPTH).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v81";
 }
 
 void editor::App::pushTabNotificationStyle(){
