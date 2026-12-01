@@ -674,17 +674,23 @@ namespace {
             for (const vfx::CompiledLayer& layer : compiled.layers){
                 if (layer.type != vfx::LayerType::Particles)
                     continue;
+                // the emitter as VfxEffectData binds it: referenced or inline, then its overrides,
+                // which may change the renderer and so the variants
                 const int32_t index = layer.particles.effectIndex;
+                particles::ParticleEffectDocument emitter;
+                std::vector<particles::Diagnostic> diagnostics;
                 if (index >= 0 && (size_t)index < compiled.assets.size()){
                     const particles::EffectAsset& asset = particles::ParticleEffectLibrary::get(compiled.assets[(size_t)index]);
-                    if (asset.document)
-                        collectParticleEffect(*asset.document, 1);
-                }else if (!layer.particles.inlineEmitter.is_null()){
-                    particles::ParticleEffectDocument emitter;
-                    std::vector<particles::Diagnostic> diagnostics;
-                    if (particles::ParticleEffectCodec::fromJson(layer.particles.inlineEmitter, emitter, diagnostics))
-                        collectParticleEffect(emitter, 1);
+                    if (!asset.document)
+                        continue;
+                    emitter = *asset.document;
+                }else if (!layer.particles.inlineEmitter.is_object() ||
+                          !particles::ParticleEffectCodec::fromJson(layer.particles.inlineEmitter, emitter, diagnostics)){
+                    continue;
                 }
+                if (layer.particles.overrides.is_object() && !layer.particles.overrides.empty())
+                    particles::ParticleEffectCodec::applyMergePatch(emitter, layer.particles.overrides, diagnostics);
+                collectParticleEffect(emitter, 1);
             }
         }
 

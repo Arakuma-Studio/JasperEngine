@@ -289,6 +289,27 @@ namespace {
         if (!written.empty()) vfxedit::VisualEffectDocuments::filesChanged(written, vfxedit::VfxChangeOrigin::History);
     }
 
+    // A renamed effect's bake PNG was renamed with it (withMeta); its index names the image the
+    // player loads (BakedSheet::image), so it names the new one
+    void vfxRenameBakeImage(Project& project, const fs::path& from, const fs::path& to, Result& result) {
+        std::error_code ec;
+        if (to.extension() != ".vfx" || !fs::is_regular_file(to, ec) || from.stem() == to.stem()) return;
+        const std::vector<std::string> oldNames = vfxedit::bakeFileNames(from);
+        const std::vector<std::string> newNames = vfxedit::bakeFileNames(to);
+        const fs::path index = to.parent_path() / newNames[1];
+        std::string text;
+        if (!ProjectChecks::readFile(index, text)) return;
+        vfx::Json root = vfx::Json::parse(text, nullptr, false);
+        if (!root.is_object() || !root.contains("image") || !root["image"].is_string() || root["image"].get<std::string>() != oldNames[0]) return;
+        root["image"] = newNames[0];
+        const io::WriteResult write = io::writeFileAtomic(index, root.dump(1, ' ') + "\n");
+        if (!write.ok()) {
+            Out::warning("%s still names %s: %s", relativeTo(project, index).c_str(), oldNames[0].c_str(), write.message.c_str());
+            return;
+        }
+        addWritten(result, project, index);
+    }
+
 }
 
 std::string AssetOps::moveRefusal(const fs::path& from, const fs::path& to) {
@@ -423,6 +444,7 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     // the paths inside the Visual Effects that name it follow (the undo's move back rewrites them
     // again, so both are one step)
     vfxRelinkReferrers(project, vfxReferrers, from, to, result);
+    vfxRenameBakeImage(project, from, to, result);
     if (shaders) {
         project.invalidateCustomShaders();
     }

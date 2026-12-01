@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreateEntityCmd.h"
+#include "util/FileUtils.h"
 
 #include <filesystem>
 
@@ -25,13 +26,13 @@ Entity vfxedit::createVisualEffectObject(Project* project, uint32_t sceneId, con
         return NULL_ENTITY;
     }
     // the component names its effect from the assets folder, as the asset database does
-    fs::path effect(path);
+    fs::path effect = FileUtils::pathFromUtf8(path);
     std::error_code ec;
     if (!effect.is_absolute()) effect = project->getProjectPath() / effect;
-    if (!fs::exists(effect, ec)) effect = project->getAssetsPath() / fs::path(path);
+    if (!fs::exists(effect, ec)) effect = project->getAssetsPath() / FileUtils::pathFromUtf8(path);
     const fs::path relative = fs::relative(effect, project->getAssetsPath(), ec);
-    const std::string assetsRelative = ec || relative.empty() ? fs::path(path).generic_string() : relative.generic_string();
-    std::string name = fs::path(assetsRelative).stem().string();
+    const std::string assetsRelative = ec || relative.empty() ? FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path)) : FileUtils::pathToGenericUtf8(relative);
+    std::string name = FileUtils::pathToUtf8(FileUtils::pathFromUtf8(assetsRelative).stem());
     if (name.empty()) name = "Visual Effect";
     CreateEntityCmd* cmd = new CreateEntityCmd(project, sceneId, name, EntityCreationType::VISUAL_EFFECT, parent);
     cmd->setVisualEffect(assetsRelative);
