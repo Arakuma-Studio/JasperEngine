@@ -391,3 +391,24 @@ async def test_default_camera_code_does_not_follow_the_editor_view(ed: Editor):
             differ[name] = first_difference(data, second.get(name) or b"")
     ed.check_eq(sorted(first), sorted(second), "the same generated files")
     ed.check_eq(differ, {}, "two exports with another editor view size generate the same sources")
+
+
+async def test_a_created_script_is_saved_with_its_guid(ed: Editor):
+    """A script create_script wrote is in the asset database at once: a save in the same batch (no
+    frame, so no Background walk) writes its pathGuid, as every later save does. Saved before the
+    walk found it, the reference had no GUID and the next save added one (test_audio_timeline_actions'
+    Footsteps.scene re-saved with a pathGuid it did not have)"""
+    rel = "Created Script.scene"
+    sid = (await ed.call("create_scene", name="Created Script", type="3D", path=rel))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="empty", name="Holder", select=False)
+    content = "---@class FreshScript : ScriptInstance\nlocal FreshScript = { properties = {} }\nreturn FreshScript\n"
+    r = await ed.call("batch", calls=[
+        {"tool": "create_script", "arguments": {"kind": "lua", "name": "FreshScript", "content": content, "entity": "Holder", "scene": sid}},
+        {"tool": "save_scene", "arguments": {"scene": sid}}])
+    ed.check_eq(r.get("failed"), 0, f"created and saved in one batch: {[x for x in r['results'] if not x.get('ok')]}")
+    first = (ed.project / rel).read_text()
+    entry = first[first.find("FreshScript.lua"):][:200]
+    ed.check("pathGuid:" in entry, f"the first save names the script with its GUID:\n{entry}")
+    await ed.call("wait", frames=30)
+    await ed.call("save_scene", scene=sid)
+    ed.check_eq((ed.project / rel).read_text(), first, "a later save writes the same")
