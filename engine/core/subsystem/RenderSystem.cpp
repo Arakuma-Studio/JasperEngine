@@ -7826,6 +7826,9 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 mesh.submeshes[i].slotFSPointShadowData = shaderData.getUniformBlockIndexByName("u_fs_point_shadow_data");
             }
         }
+        // (a variant the build lacks draws its nearest too: ShaderPool said so once)
+        submeshLoads[i].meshStandIn = submeshLoads[i].meshStandIn ||
+            ShaderPool::isBuildStandIn(ShaderType::MESH, mesh.submeshes[i].shaderProperties, mesh.submeshes[i].customShaderId);
         loadLightingFeatureSlots(mesh.submeshes[i], shaderData, submeshLoads[i].meshStandIn);
         // S104 R55: a baked receiver whose variant left the bake out, for the
         // variant_without_baked_lighting finding (a stand-in says nothing of its variant: the

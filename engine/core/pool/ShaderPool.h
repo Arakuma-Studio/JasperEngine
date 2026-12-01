@@ -92,6 +92,9 @@ namespace jasperengine{
         // have the precompiled shader. The pool stops re-invoking the (expensive, error-spamming)
         // builder until the failure is cleared by remove()/destroyCustomShaders().
         static bool isShaderBuildFailed(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
+        // True when the key draws with another variant's program because the build lacks it
+        // (getFallbackProperties: the "is not in this build" warning said it)
+        static bool isBuildStandIn(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
 
         // ---- Warm-up (Unity: ShaderVariantCollection.WarmUp, Shader.WarmupAllShaders) ----
         // A variant is ready once its GPU program exists. Asking for one that is not
