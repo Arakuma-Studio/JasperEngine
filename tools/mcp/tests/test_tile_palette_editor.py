@@ -1116,7 +1116,11 @@ async def dock_rules_window(ed: Editor, sid: int) -> None:
     ed.check(close is not None, "the floating Tile Rules window's title bar")
     title = (close["rect"]["x"] - 120, close["rect"]["y"] + close["rect"]["height"] / 2)
     ed.check(title[0] > close["window_rect"]["x"] + 20, f"a point of its title bar left of the close button: {close}")
-    await ui(ed).drag(ui(ed).at(title), ui(ed).centre(panel), steps=24, release=False)
+    # by way of the Scene view's middle: the title bar may start over the panel already, and a window
+    # docks only once it is dragged onto a dock target
+    start, middle, target = ui(ed).at(title), ui(ed).centre(view), ui(ed).centre(panel)
+    await ui(ed).drag(start, middle, steps=16, release=False)
+    await ui(ed).drag_to(middle, target[0] - middle[0], target[1] - middle[1], steps=24)
     await ui_input.frames(ed, 8)
     await ui(ed).release()
     await ui_input.frames(ed, 8)
