@@ -75,8 +75,12 @@ self.gameObject:getCameraShaker():shake("assets/shakes/boom.shake", {seed = 7, u
   - a `.shake` path relative to the assets folder, the same path you give MCP. In the default
     layout (assets folder = project folder) that is `"assets/shakes/boom.shake"`;
   - a table `{type = "one_shot"|"sustained"|"kick", strength, roughness, fadeIn, fadeOut,
-    positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick}`.
-    Missing keys take the `.shake` defaults.
+    positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick,
+    envelope = AnimationCurve}`. Missing keys take the `.shake` defaults.
+- **Envelope.** A preset's optional `envelope` curve (`.shake` key `envelope`, the Inspector's
+  **Envelope**) sets the amplitude over the shake's life, time 0 to 1, in place of the linear
+  fades; the noise keeps its speed. The life runs over Fade In then Fade Out (a sustained shake
+  holds at the end of Fade In until stopped). Without one the shake is as before. A kick ignores it.
 
   An unknown name, or a `.shake` that does not exist or does not parse, logs one warning per name
   and shakes nothing. A wrong argument type is a Lua error.

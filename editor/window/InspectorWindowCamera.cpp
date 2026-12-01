@@ -10,9 +10,10 @@
 // - the Camera Follow section: the settings, warnings (no target, a missing one, a foreign
 //   writer in play mode, a dead zone on a perspective camera) and Snap Now (one scene undo step
 //   in edit mode);
-// - the .shake asset view of a Project window click: the fields with units, Load Built-in, the
-//   offset graph (sampled at 60 Hz with seed 0, Position / Rotation) redrawn on every edit, and
-//   Test on the scene's main camera. Edits are project undo steps (ProjectFileWrites).
+// - the .shake asset view of a Project window click: the fields with units, the optional Envelope
+//   curve (VFX R34), Load Built-in, the offset graph (sampled at 60 Hz with seed 0, Position /
+//   Rotation) redrawn on every edit, and Test on the scene's main camera. Edits are project undo
+//   steps (ProjectFileWrites); an Envelope gesture in the Curve window is one.
 // Every component edit is a PropertyCmd / MultiPropertyCmd (scene undo).
 
 #include "InspectorWindow.h"
@@ -39,6 +40,7 @@
 #include "util/ProjectFileWrites.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
+#include "widget/CurveField.h"
 #include "Out.h"
 #include "Scene.h"
 #include "Theme.h"
@@ -101,6 +103,15 @@ namespace {
         {(int)FollowOffsetSpace::Target, "Target"},
         {(int)FollowOffsetSpace::TargetYaw, "Target Yaw"},
     };
+
+    // the curve the linear fades draw over the life (ShakeInstance.h): what turning Envelope on starts from
+    Curve shakeFadeEnvelope(const camera::ShakePreset& preset){
+        const float span = preset.fadeIn + preset.fadeOut;
+        const float inShare = span > 0.0f ? preset.fadeIn / span : 0.0f;
+        if (inShare <= 0.0f) return Curve::polyline({{0.0f, 1.0f}, {1.0f, 0.0f}});
+        if (inShare >= 1.0f) return Curve::polyline({{0.0f, 0.0f}, {1.0f, 1.0f}});
+        return Curve::polyline({{0.0f, 0.0f}, {inShare, 1.0f}, {1.0f, 0.0f}});
+    }
 
     bool isShakePath(const std::string& name){
         return Util::isShakePresetFile(name);
@@ -694,6 +705,48 @@ void editor::InspectorWindow::drawShakePresetAsset(const fs::path& asset){
                   "Per-axis amplitude: world units in 3D, tenths of the view height in 2D");
         vectorRow("Rotation Influence (degrees)", "##rotation_influence", preset.rotationInfluence,
                   "Per-axis amplitude in degrees (2D: z, the roll, only)");
+        row("Envelope", "The strength over the shake's life, from its start (left) to its end (right): Fade In, then Fade Out. "
+                        "It replaces the linear fades; the noise keeps its speed. Off: the fades. A Kick ignores it.");
+        ImGui::BeginDisabled(preset.type == camera::ShakeType::Kick);
+        bool useEnvelope = !preset.envelope.empty();
+        if (ImGui::Checkbox("##shake_envelope_on", &useEnvelope)){
+            preset.envelope = useEnvelope ? shakeFadeEnvelope(preset) : Curve();
+            changed = true;
+            commit();
+        }
+        UIProbe::item("shake.envelope.enabled");
+        if (useEnvelope){
+            ImGui::SameLine();
+            editor::ui::CurveFieldOptions envelopeOptions;
+            envelopeOptions.range = {0.0f, 0.0f, 1.0f, 1.0f, false};
+            envelopeOptions.label = "Envelope";
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            Curve envelope = preset.envelope;
+            const editor::ui::EditPhase phase = editor::ui::curveField("##shake_envelope", envelope, envelopeOptions);
+            UIProbe::item("shake.envelope");
+            switch (phase){
+                case editor::ui::EditPhase::Begin:
+                    // the file write is the undo step: no scene history for the window's gestures
+                    editor::ui::beginFieldEdit(nullptr, "Envelope");
+                    break;
+                case editor::ui::EditPhase::Changing:
+                case editor::ui::EditPhase::Cancelled:
+                    preset.envelope = envelope;
+                    changed = true;
+                    break;
+                case editor::ui::EditPhase::Committed:
+                    commit();
+                    break;
+                case editor::ui::EditPhase::Applied:
+                    preset.envelope = envelope;
+                    changed = true;
+                    commit();
+                    break;
+                default:
+                    break;
+            }
+        }
+        ImGui::EndDisabled();
         ImGui::EndTable();
     }
 
