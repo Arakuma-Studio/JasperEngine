@@ -7,6 +7,7 @@
 #include "Backend.h"
 #include "Project.h"
 #include "Theme.h"
+#include "VfxScenePathTool.h"
 #include "animation/PreviewOwner.h"
 #include "command/CommandHandle.h"
 #include "command/type/PropertyCmd.h"
@@ -206,5 +207,6 @@ void vfxedit::drawVisualEffectInspector(Project* project, SceneProject* scenePro
     }
     vfxDrawParameters(project, sceneProject, entity, *component, document->doc());
     vfxDrawPathShortcuts(project, sceneProject, entity, *component, document->doc());
+    vfxedit::drawVfxPathTools(project, sceneProject, entity, document->doc());
     vfxDrawTestStrip(sceneProject, entity);
 }
