@@ -49,6 +49,8 @@ namespace jasperengine { namespace vfx {
 
     struct EvalContext {
         float time = 0.0f;              // the effect's clock, seconds; wrapped here when it loops
+        // whether it loops: -1 the effect's own `loop`, 0 off, 1 on (an instance's Loop On or Off, R24)
+        int8_t loop = -1;
         uint32_t seed = 1;              // the document's (CompiledEffect::seed) or the instance's (R32)
         // the camera, world space (Facing Camera, Align Camera, lettering jitter, the preview's shake)
         Vector3 cameraPosition = Vector3(0.0f, 0.0f, 10.0f);

@@ -763,7 +763,7 @@ void evaluate(const CompiledEffect& compiled, const EvalContext& context, FrameS
     const float duration = compiled.duration > 0.0f ? compiled.duration : 1.0f;
     float t = std::isfinite(context.time) ? context.time : 0.0f;
     out.time = t;
-    if (compiled.loop){
+    if (context.loop < 0 ? compiled.loop : context.loop != 0){
         // R4: every kind but a Looping emitter reads the clip time
         t = std::fmod(t, duration);
         if (t < 0.0f)
