@@ -5,6 +5,7 @@
 #define RENDERSYSTEM_H
 
 #include "SubSystem.h"
+#include "vfx/VfxSwitch.h"
 #include <functional>
 #include <optional>
 #include "render/ViewDrawMode.h"
@@ -3893,6 +3894,7 @@ namespace jasperengine{
 		bool writesView(const FramebufferRender* destination) const;
 		// vfxFrame: what the pass reads (its source), for a live Impact Frame (drawVfxScreen)
 		void drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip, TextureRender* vfxFrame = nullptr);
+#if JASPERENGINE_VFX_ENABLED
 		// Visual Effects (vfx/VfxRender.h, docs/specs/VFX-visual-effects.md D2, R18, R34, R53, R57): the
 		// scene's instances (its Visual Effect system's), what they read of the scene, the pipelines
 		// their ribbons load with, and the screen pass: pending in the main camera's pass while a
@@ -3920,6 +3922,7 @@ namespace jasperengine{
 		// the screen pass into the open pass: `viewport` its size, flipRows the GL swapchain's rows, frame
 		// what an Impact Frame reads (null: drawn without it)
 		void drawVfxScreen(const Rect& viewport, PipelineType pip, int msaaSamples, bool flipRows, TextureRender* frame);
+#endif
 		// the canvas the main camera's documents are placed in (UIDocumentSystem::drawComposite), held
 		// with overlayDocumentsPending
 		float overlayCanvasWidth = 0.0f;
@@ -4237,7 +4240,9 @@ namespace jasperengine{
 		RenderSystem(Scene* scene);
 		virtual ~RenderSystem();
 
-		// ---- Visual Effects (vfx/VfxRender.h; docs/specs/VFX-visual-effects.md D2, R19, R50)
+#if JASPERENGINE_VFX_ENABLED
+		// ---- Visual Effects (vfx/VfxRender.h; docs/specs/VFX-visual-effects.md D2, R19, R50); a
+		// player without the `vfx` module (R58) compiles none of it
 		// the scene's instances: one transparent item each per camera that sees it; null unregisters
 		void setVfxQueueSource(vfx::VfxQueueSource* source);
 		vfx::VfxQueueSource* getVfxQueueSource() const { return vfxSource; }
@@ -4257,6 +4262,7 @@ namespace jasperengine{
 		// the screen pass's draws and its Impact Frame copies since this system started (AC19)
 		uint64_t getVfxScreenDraws() const { return vfxScreenDraws; }
 		uint64_t getVfxScreenCopies() const { return vfxScreenCopies; }
+#endif
 
 		// Editor-only viewport debug override (see member declaration). Free to toggle:
 		// meshes draw with no-culling variants of their pipelines, built once on first use.

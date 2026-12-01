@@ -2313,8 +2313,6 @@ endif()
 # Particles (S20): the SIMD kernels' flags, the subsystem and its drawing
 include(core/particles/ParticleSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PARTICLE_SRCS} ${JASPERENGINE_PARTICLE_SYSTEM_SRCS})
-include(core/vfx/VfxBakedSources.cmake)
-list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_BAKED_SRCS})
 include(core/terrain/TerrainSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TERRAIN_SRCS})
 if(JASPERENGINE_TERRAIN_WORLD)
@@ -2368,12 +2366,13 @@ endif()
 # Splines (S18): the core, geometry and layouts (no contraction, bit-identical output)
 include(core/spline/SplineSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_SPLINE_SRCS})
-# Visual Effects (VFX): the .vfx document, its codec, field tables and paths
+# Visual Effects (VFX): the .vfx document, its codec, field tables and paths in every build
 include(core/vfx/VfxSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_SRCS})
-# the `vfx` module (R58): the system that plays them in a scene
+# the `vfx` module (R58): the evaluator, the effect instances, their render services and the
+# system that plays them in a scene
 if(JASPERENGINE_VFX)
-    list(APPEND JASPERENGINE_SRCS core/subsystem/VfxSystem.cpp)
+    list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_MODULE_SRCS} core/subsystem/VfxSystem.cpp)
 endif()
 # Pixel art (S43): colour maths and palettes (no contraction, bit-identical output)
 include(core/pixelart/PixelArtSources.cmake)

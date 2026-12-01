@@ -97,7 +97,9 @@
 #include "pixelart/PaletteQuantize.h"
 #include "pixelart/PaletteSwap.h"
 #include "pixelart/Glitch.h"
+#if JASPERENGINE_VFX_ENABLED
 #include "vfx/VfxRender.h"
+#endif
 #include <cstddef>
 #include <memory>
 #include <algorithm>
@@ -1176,9 +1178,11 @@ void RenderSystem::destroy(){
     destroyCanvasLayers();
     // the Outline renders (made again on their next draw)
     releaseAllOutlineRenders();
+#if JASPERENGINE_VFX_ENABLED
     // the Visual Effects' screen programs (made again on their next draw)
     if (vfxScreenGpu)
         vfxScreenGpu->release();
+#endif
 
     // Before the transform traversal below, which the camera entities are part of.
     while (!mirrorCameras.empty()){
@@ -12854,8 +12858,10 @@ AABB RenderSystem::transparentBounds(const TransparentRenderData& renderData) co
                             Vector3(state.boundsMax[0], state.boundsMax[1], state.boundsMax[2]));
             }
             return AABB();
+#if JASPERENGINE_VFX_ENABLED
         case TransparentRenderType::VFX:
             return renderData.vfx ? renderData.vfx->bounds : AABB();
+#endif
         default:
             return AABB();
     }
@@ -12890,7 +12896,10 @@ void RenderSystem::setSceneInputUser(Entity entity, bool points, uint32_t inputs
         usage |= user.second;
     for (const auto& user : sceneInputParticles)
         usage |= user.second;
-    sceneInputUsage = usage | vfxSceneInputUsage;
+#if JASPERENGINE_VFX_ENABLED
+    usage |= vfxSceneInputUsage;
+#endif
+    sceneInputUsage = usage;
 }
 
 // The scene inputs an emitter and its children will read, for the ones not loaded yet
@@ -13084,6 +13093,7 @@ uint32_t RenderSystem::findPassSceneInputs(CameraComponent& camera, int instance
             continue;
         inputs |= user.second;
     }
+#if JASPERENGINE_VFX_ENABLED
     // the Visual Effects this camera sees
     if (vfxSource){
         for (const vfx::VfxQueueItem& item : vfxSource->vfxQueueItems()){
@@ -13093,6 +13103,7 @@ uint32_t RenderSystem::findPassSceneInputs(CameraComponent& camera, int instance
             inputs |= itemInputs;
         }
     }
+#endif
     return inputs;
 }
 
@@ -14159,9 +14170,13 @@ bool RenderSystem::writesView(const FramebufferRender* destination) const{
 }
 
 void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip, TextureRender* vfxFrame){
+#if JASPERENGINE_VFX_ENABLED
     // the Visual Effects' flashes and overlays first: under the documents (R34)
     if (vfxScreenPending && writesView(destination))
         drawVfxScreen(targetViewRect(), pip, 1, !destination && !targetFramebuffer() && Engine::isOpenGL(), vfxFrame);
+#else
+    (void)vfxFrame;
+#endif
     if (!overlayDocumentsPending || !writesView(destination))
         return;
     overlayDocumentsPending = false;
@@ -18743,7 +18758,11 @@ void RenderSystem::updateSwapchainRedirect(){
         // one blitted to the screen, decided each frame by what it sees (updateSceneColorRedirect);
         // so does an Outline on a swapchain without stencil (S94 F-PB2), whose masks need one
         // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
+#if JASPERENGINE_VFX_ENABLED
         sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget() || vfxImpactPossible());
+#else
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget());
+#endif
     }else{
         sceneColorRedirectAllowed = false;
         msaaRedirect = false;
@@ -18831,9 +18850,11 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
         seen = true;
+#if JASPERENGINE_VFX_ENABLED
     // a live Impact Frame reads the finished frame: the blit to the swapchain hands it over
     if (!seen && vfxImpactPossible() && vfx::ScreenCollector::instance().impactLive())
         seen = true;
+#endif
 
     // kept some frames after the last one seen: an object at the edge of the view does not
     // switch it every frame (each switch remakes the matrices with the other Y flip)
@@ -19635,7 +19656,9 @@ void RenderSystem::update(double dt){
     // program for the scene depth) and the scene camera's pipelines (offscreen for a colour
     // reader) are decided from them
     predictSceneInputUsers();
+#if JASPERENGINE_VFX_ENABLED
     refreshVfxSceneInputs();
+#endif
     updateSceneInputPrograms();
 
     // the pipeline mask below depends on the redirect
@@ -19655,8 +19678,10 @@ void RenderSystem::update(double dt){
         }
     }
     uint16_t pipelines = getScenePipelines();
+#if JASPERENGINE_VFX_ENABLED
     // what the Visual Effects' ribbons load with (drawVfxRibbon)
     vfxPipelines = pipelines;
+#endif
     updateParticleRenders(pipelines);
     // UI elements and UI particles under a FLATTEN Canvas Group draw into an offscreen layer:
     // with any group in the scene (a script can switch one to FLATTEN) they also load the
@@ -22039,6 +22064,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (!distanceSort && !pass.reflection)
         drawOutlines(camera, cameraTransform, colorPip, passMsaa, cullingMask, instanceView, lodView);
 
+#if JASPERENGINE_VFX_ENABLED
     // the Visual Effects this camera sees: one item each, its layers in its own order (D2); a
     // scene without any reads one null pointer
     if (vfxSource){
@@ -22051,6 +22077,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             transparentRenders.push_back(data);
         }
     }
+#endif
 
     //---------Draw transparent renderers----------
     // layered around the pass's waters (WaterLayering.h): nothing to do without one
@@ -22171,9 +22198,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             drawTrail(renderData.entity, *renderData.trail, *renderData.transform, camera, cameraTransform, colorPip);
         }else if (renderData.type == TransparentRenderType::UI_DOCUMENT){
             worldDocuments->drawWorldDocument(renderData.entity, camera, targetFormatFor(colorPip, passMsaa), isRenderingFlipped(camera));
-        }else if (renderData.type == TransparentRenderType::VFX){
+        }
+#if JASPERENGINE_VFX_ENABLED
+        else if (renderData.type == TransparentRenderType::VFX){
             drawVfxItem(*renderData.vfx, camera, cameraTransform, colorPip, passMsaa);
         }
+#endif
     }
     endQueueDrawBatch();
 
@@ -22216,6 +22246,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         documentsAboveLayers.canvasWidth = overlayCanvasWidth;
         documentsAboveLayers.canvasHeight = overlayCanvasHeight;
     }
+#if JASPERENGINE_VFX_ENABLED
     // the Visual Effects' flashes and overlays (R34, R53): only while one is live, for the base
     // scene's main camera on the view; drawn by the pass that writes the view, under its documents
     vfxScreenPending = isMainCamera && !pass.renderToTexture && !documentsSceneView && isBaseLayer() &&
@@ -22236,6 +22267,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
         drawVfxScreen(colorPassViewport, colorPip, passMsaa, targetFormatFor(colorPip, passMsaa).swapchain && Engine::isOpenGL(), vfxFrame);
     }
+#endif
     if (drawDocuments && !overlayDocumentsPending && !aboveLayers){
         camera.render.applyScissor(colorPassViewport);
         const bool throughCamera = documentsSceneView || scene->getHtmlUiRenderMode() == UIRenderMode::CAMERA;
@@ -22398,7 +22430,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     // (a pass above that wrote the view drew the held documents and the screen effects)
     overlayDocumentsPending = false;
+#if JASPERENGINE_VFX_ENABLED
     vfxScreenPending = false;
+#endif
     passHidesEditorHidden = false;
 }
 
@@ -23892,6 +23926,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
 // Visual Effects (vfx/VfxRender.h; docs/specs/VFX-visual-effects.md D2, R18, R19, R34, R50, R53)
 // ---------------------------------------------------------------------------------------
 
+#if JASPERENGINE_VFX_ENABLED
+
 namespace {
 
     // a layer's texture as bound now: its GPU texture, else the stand-in while it loads
@@ -24188,3 +24224,5 @@ void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msa
     program->render.draw(0, 3, 1);
     vfxScreenDraws++;
 }
+
+#endif // JASPERENGINE_VFX_ENABLED

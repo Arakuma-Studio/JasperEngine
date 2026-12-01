@@ -794,7 +794,10 @@ void RenderSystem::setParticleSceneInputUser(Entity entity, uint32_t inputs){
     for (const auto& user : sceneInputMeshes) usage |= user.second;
     for (const auto& user : sceneInputPoints) usage |= user.second;
     for (const auto& user : sceneInputParticles) usage |= user.second;
-    sceneInputUsage = usage | vfxSceneInputUsage;
+#if JASPERENGINE_VFX_ENABLED
+    usage |= vfxSceneInputUsage;
+#endif
+    sceneInputUsage = usage;
 }
 
 void RenderSystem::updateParticleRenders(uint16_t pipelines){
@@ -1229,6 +1232,8 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
 
 // ---------------------------------------------------------------- Visual Effects' emitters
 
+#if JASPERENGINE_VFX_ENABLED
+
 bool RenderSystem::loadVfxParticles(particles::ParticleSystemState& state){
     if (!state.effect)
         return false;
@@ -1269,3 +1274,5 @@ void RenderSystem::releaseVfxParticles(particles::ParticleSystemState& state){
 uint32_t RenderSystem::getVfxParticleSceneInputs(const particles::ParticleSystemState& state){
     return particleSceneInputs(state.render);
 }
+
+#endif // JASPERENGINE_VFX_ENABLED
