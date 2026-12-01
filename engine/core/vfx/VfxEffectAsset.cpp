@@ -153,10 +153,6 @@ namespace {
 
 // ---------------------------------------------------------------- names
 
-std::string vfx::builtinPatternPath(std::string_view name){
-    return "vfx/patterns/" + std::string(name) + ".png";
-}
-
 const char* vfx::builtinPatternName(PatternKind kind){
     switch (kind){
         case PatternKind::Clouds: return "clouds";
@@ -348,7 +344,8 @@ void vfx::VfxEffectData::rebuild(){
                     if (layer.surface.patternTextureIndex >= 0)
                         patternPath = compiledEffect.assets[(size_t)layer.surface.patternTextureIndex];
                 }else if (layer.surface.params.pattern != PatternKind::None){
-                    patternPath = builtinPatternPath(builtinPatternName(layer.surface.params.pattern));
+                    const char* builtin = builtinPatternPath(builtinPatternName(layer.surface.params.pattern));
+                    if (builtin) patternPath = builtin;
                 }
                 if (!patternPath.empty()){
                     for (size_t p = 0; p < patternEntries.size() && s.pattern < 0; p++){

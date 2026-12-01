@@ -21,6 +21,7 @@
 #include "Export.h"
 #include "vfx/VfxBaked.h"
 #include "vfx/VfxInstance.h"
+#include "vfx/VfxPatterns.h"
 #include "vfx/VfxRamp.h"
 #include "vfx/VfxTitleSource.h"
 
@@ -40,10 +41,8 @@ namespace jasperengine {
 
 namespace jasperengine { namespace vfx {
 
-    // The asset path of a built-in pattern ("clouds" -> "vfx/patterns/clouds.png"): the editor
-    // generates it there, an export cooks it there (R55). The only place the path is spelled.
-    JASPERENGINE_API std::string builtinPatternPath(std::string_view name);
-    // the token of a built-in pattern kind ("clouds"); "" for None and Texture
+    // the token of a built-in pattern kind ("clouds"); "" for None and Texture. Its image's path is
+    // builtinPatternPath (vfx/VfxPatterns.h), the one place the path is spelled
     JASPERENGINE_API const char* builtinPatternName(PatternKind kind);
 
     // R44: the recipe a bake of `document` records (BakedSheet::recipe) and that makes a bake
