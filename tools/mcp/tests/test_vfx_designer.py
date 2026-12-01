@@ -14,18 +14,26 @@ window's own buttons, menus and shortcuts call too. editor_status.ui.vfx_designe
 - Open in Particle Effect (AC57): an inline emitter's edit in the Particle Effect window is one undo step of the
   Visual Effect's document, and undo restores the file;
 - In Context (AC42): the scene is exactly as before once it ends;
-- Checks (AC35): the Designer's rows equal preview_vfx frames: 0 on the same effect.
+- Draw Path (AC38): a stroke dragged over the viewport is one undo step making a path of at most 14 knots that the
+  selected Ribbon follows, and edit_vfx add_path {stroke} with the stroke's points makes the same knots;
+- the Library (AC39): hovering a Color Scheme tile writes nothing and makes no step; a click is one undo step;
+- Checks (AC35): on one effect the Designer's rows, the Inspector's (ui_probe), preview_vfx frames: 0 and
+  `jasperengine-editor check --vfx` give the same check ids and statuses.
 
 Runs in one new empty project; tests run in order and share the editor.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 
+import harness
+import ui_input
 from harness import Editor
 from ui_input import Ui
 
@@ -290,17 +298,155 @@ async def test_in_context_restores_the_scene(ed: Editor):
     ed.check_eq(await steps(ed, "scene"), count, "and In Context made no undo step")
 
 
-async def test_checks_rows_equal_preview_vfx(ed: Editor):
-    """AC35, R76, R101: the Designer's Checks use preview_vfx's request builder: the same rows on one effect"""
+async def test_draw_path_is_one_step_of_an_attached_path(ed: Editor):
+    """AC38 (R72): Draw Path over the viewport (real pointer drags, ui_probe) makes one path of at most 14 knots, the
+    selected Ribbon follows it, and the stroke is one undo step; edit_vfx add_path {stroke} with the same points makes
+    the same knots (strokeToPath behind both)."""
     await setup(ed)
-    await focus(ed, path=EFFECT, checks={"frames": 0})
+    ui = ui_input.for_editor(ed)
+    s = await focus(ed, path=EFFECT)
+    ribbon = next(layer for layer in s["layers"] if layer["type"] == "ribbon")
+    s = await focus(ed, select=[ribbon["id"]], tool="draw_path")
+    ed.check_eq(s["tool"], "draw_path", "the Draw Path tool is on")
+    rect = await ed.ui_rect("vfx_designer.viewport")
+    ed.check(rect is not None, f"the viewport is drawn: {sorted(ed.ui_items())[:40]}")
+    width, height = rect[2] - rect[0], rect[3] - rect[1]
+    before = json.loads(text(ed))
+    count = await steps(ed)
+    # an arc across the lower half: the rays meet the floor in front of the camera
+    arc = [(0.28, 0.66), (0.36, 0.74), (0.46, 0.78), (0.56, 0.78), (0.66, 0.74), (0.74, 0.66)]
+    points = [ui.at(rect, (fx * width, fy * height)) for fx, fy in arc]
+    await ui.move(points[0])
+    await ui.press(points[0])
+    for a, b in zip(points, points[1:]):
+        for k in range(1, 5):
+            await ui.move((a[0] + (b[0] - a[0]) * k // 4, a[1] + (b[1] - a[1]) * k // 4), frames=1)
+    await ui.release()
+    await ui.frames(4)
+    after = json.loads(text(ed))
+    added = sorted(set(after.get("paths", {})) - set(before.get("paths", {})))
+    ed.check_eq(len(added), 1, f"one path drawn: {added}; {(await state(ed))['message']}")
+    drawn = after["paths"][added[0]]
+    knots = drawn.get("knots") or []
+    ed.check(2 <= len(knots) <= 14, f"at most 14 knots: {len(knots)}")
+    layer = after["layers"][ribbon["id"]]
+    ed.check_eq((layer.get("placement") or {}).get("path"), added[0], f"the selected Ribbon follows it: {layer}")
+    ed.check_eq(await steps(ed), count + 1, "the stroke is one undo step")
+    ed.check_eq((await state(ed))["tool"], "orbit", "the tool goes back to Orbit once a stroke lands")
+
+    # the same points through edit_vfx give the same knots
+    stroke = (await state(ed)).get("last_stroke") or {}
+    ed.check(stroke.get("points"), f"the Designer's state holds the last stroke's points: {stroke}")
+    made = await ed.call("edit_vfx", path=EFFECT, ops=[{"op": "add_path", "stroke": {"points": stroke["points"]}}])
+    again = json.loads(text(ed))["paths"][made["added_paths"][0]]
+    ed.check_eq(again.get("knots"), knots, "edit_vfx's stroke makes the knots Draw Path made")
+    await ed.call("undo", scope="project")
+    await ed.call("undo", scope="project")
+    ed.check_eq(json.loads(text(ed)).get("paths"), before.get("paths"), "undo removes the drawn path")
+
+
+async def test_color_scheme_hover_writes_nothing_and_a_click_is_one_step(ed: Editor):
+    """AC39 (R83, R85): resting on a Color Scheme tile previews on a copy: the file and the undo history stay; a click
+    applies it as one undo step, which undo takes back."""
+    await setup(ed)
+    ui = ui_input.for_editor(ed)
+    await focus(ed, path=EFFECT)
+    await ui.click_revealed("Color Schemes", WINDOW)
+    tile = await ui.find("Arcane", WINDOW)
+    ed.check(tile is not None, "the Color Schemes tab draws the Arcane tile")
+    held, count = text(ed), await steps(ed)
+    await ui.move(ui.centre(tile["rect"]))
+    await ui.settle(0.6, frames=8)      # past the hover intent (0.15 s): the preview runs
+    ed.check_eq(text(ed), held, "hovering a scheme writes nothing")
+    ed.check_eq(await steps(ed), count, "and makes no undo step")
+    await ui.click(ui.centre(tile["rect"]))
+    await ui.frames(4)
+    ed.check(text(ed) != held, "a click applies the scheme")
+    ed.check_eq(await steps(ed), count + 1, "as one undo step")
+    await ui.move(ui.at(tile["window_rect"], (4, 4)))
+    await ed.call("undo", scope="project")
+    ed.check_eq(text(ed), held, "undo puts the colours back")
+
+
+CHECKED = "assets/fx/checked.vfx"
+
+
+async def inspector_check_rows(ed: Editor, ui: Ui) -> dict:
+    """The Inspector's Checks rows, {id: status}, read from their ui_probe names while the page scrolls past them"""
+    prefix = "asset.vfx.checks.status."
+    item = await ui.reveal("##vfx_checks", "Inspector")
+    point = ui.centre(item["window_rect"])
+    found: dict = {}
+    unchanged = 0
+    for _ in range(40):
+        await ui.frames(2)
+        size = len(found)
+        for name in ed.ui_items():
+            if name.startswith(prefix):
+                check_id, status = name[len(prefix):].rsplit(".", 1)
+                found[check_id] = status
+        unchanged = unchanged + 1 if len(found) == size else 0
+        if unchanged >= 3:
+            break
+        await ui.wheel(point, 3)
+    return found
+
+
+def cli_check_rows(ed: Editor) -> tuple[dict, dict]:
+    """`jasperengine-editor check --vfx <effect>`'s rows, {id: status} (it lists the WARN and FAIL ones), and its counts"""
+    cmd = harness.editor_command() + ["check", "--project", str(ed.project), "--vfx", str(ed.project / CHECKED), "--format", "json"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    out = r.stdout[r.stdout.find("{"):] if "{" in r.stdout else ""
+    ed.check(out, f"check --vfx prints its JSON: {(r.stdout + r.stderr)[-1500:]}")
+    result = json.loads(out)
+    rows = {}
+    for finding in result["findings"]:
+        if finding.get("tool") == "vfx":
+            # "<id> <STATUS>: ..."
+            check_id, status = finding["message"].split(" ", 2)[:2]
+            rows[check_id] = status.rstrip(":")
+    return rows, result.get("checked", {})
+
+
+async def test_checks_rows_equal_preview_vfx(ed: Editor):
+    """AC35, R76, R101: the Designer's Checks, the Inspector's Checks, check --vfx and preview_vfx frames: 0 run through
+    one request builder: on one effect (a Ring that outlives the clip: one_shot_end FAILs) they give the same check ids
+    and statuses. check --vfx lists only WARN and FAIL rows, and runs the pixel checks only where it has a renderer:
+    its rows are compared where preview_vfx frames: 0 does not SKIP."""
+    await setup(ed)
+    if not (ed.project / CHECKED).exists():
+        await ed.call("edit_vfx", path=CHECKED, create=True, ops=[
+            {"op": "add_layer", "type": "mesh", "name": "Ring"},
+            {"op": "retime", "layer": "Ring", "start": 1.5, "duration": 1.0}])
+    report = await ed.call("preview_vfx", path=CHECKED, frames=0)
+    tool_rows = {c["id"]: c["status"] for c in report["checks"]}
+    ed.check_eq(tool_rows.get("one_shot_end"), "FAIL", f"the effect has a FAIL to agree on: {tool_rows}")
+
+    await focus(ed, path=CHECKED, checks={"frames": 0})
     s = {}
     for _ in range(60):
         s = await state(ed)
         if not s["checks"]["pending"] and s["checks"].get("rows"):
             break
+        await ui_input.frames(ed, 2)
     ed.check(s["checks"].get("rows"), f"the Designer's run ended with rows: {s['checks']}")
-    report = await ed.call("preview_vfx", path=EFFECT, frames=0)
-    tool_rows = [(c["id"], c["status"], c.get("measured")) for c in report["checks"]]
     designer_rows = [(c["id"], c["status"], c.get("measured")) for c in s["checks"]["rows"]]
-    ed.check_eq(designer_rows, tool_rows, "the same rows as preview_vfx frames: 0")
+    ed.check_eq(designer_rows, [(c["id"], c["status"], c.get("measured")) for c in report["checks"]], "the Designer's rows are preview_vfx's")
+
+    # the Inspector's asset page: the effect selected in the Project window
+    ui = ui_input.for_editor(ed)
+    await ed.call("edit_bookmarks", action="add", ref=CHECKED)
+    await ed.call("edit_bookmarks", action="navigate", ref=CHECKED)
+    await ed.call("focus_window", window="project")
+    name = "project.file." + Path(CHECKED).name
+    entry = await ed.ui_rect(name)
+    ed.check(entry is not None, f"the Project window lists {CHECKED}")
+    await ui.click(ui.at(entry, ((entry[2] - entry[0]) / 2, (entry[3] - entry[1]) / 2)))
+    await ed.call("focus_window", window="inspector")
+    inspector = await inspector_check_rows(ed, ui)
+    ed.check_eq(inspector, tool_rows, "the Inspector's rows are preview_vfx's")
+
+    cli, checked = await asyncio.to_thread(cli_check_rows, ed)
+    ed.check_eq(checked.get("vfx"), 1, f"check --vfx checked the one effect: {checked}")
+    expected = {k: v for k, v in tool_rows.items() if v in ("WARN", "FAIL")}
+    ed.check_eq({k: v for k, v in cli.items() if tool_rows.get(k) != "SKIP"}, expected, "check --vfx's rows are preview_vfx's")

@@ -23,28 +23,48 @@ recorded yet.
 - **Platforms**: desktop (the benchmark server of [particles.md](particles.md)), web (a Release
   wasm build) and one Android device, as R54 lists.
 
+## How it is measured
+
+`je-bench-vfx` (`engine/tests/core/bench/VfxBench.cpp`, built next to the core tests when the `vfx`
+module is on) builds the 20 instances through `vfx::VfxEffectAsset::fromDocument` and
+`vfx::VfxInstance`, runs 180 frames to the steady state, then steps all 20 by 1/60 s per frame. It
+needs no GPU: `VfxInstance::update` prepares the draws on the CPU, and the GPU objects are made by
+a draw, which the bench never issues. `tools/perf/check_bench.py` reads its JSON; the only budget
+in `tools/perf/bench-thresholds.json` is AC12's 0 allocations until R54's first figures are recorded.
+
+```sh
+cmake --build build/linux/core-tests --target je-bench-vfx
+build/linux/core-tests/tests/core/je-bench-vfx --count-allocs --json vfx.json [--frames N]
+python3 tools/perf/check_bench.py vfx.json
+```
+
+| Metric | Row |
+|---|---|
+| `vfx_ref_20_update_mean_ms`, `vfx_ref_20_update_median_ms`, `vfx_ref_20_update_p95_ms` | one frame of `VfxInstance::update` for the 20: the clock, the evaluation, markers, the Screen requests, the emitters and the draw preparation |
+| `vfx_ref_20_evaluate_mean_ms`, `vfx_ref_20_evaluate_p95_ms` | CPU evaluation: `vfx::evaluate` alone for the 20 at the same times |
+| `vfx_ref_20_prepare_mean_ms` | draw preparation: the update's mean less the evaluation's |
+| `steady_state_allocations` | heap allocations of the measured frames again (`--count-allocs`, Linux) |
+| `vfx_ref_20_particles`, `vfx_ref_20_live_layers` | live particles and layers after the warm-up, as information |
+
+The draw calls the 20 add are counted by a frame, not by this bench: `VfxInstanceGpu.DrawCounts`
+holds the per-layer counts (R50).
+
 ## Results
 
 | Metric | Desktop | Web | Android | Budget |
 |---|---|---|---|---|
-| CPU evaluation, 20 instances, one frame | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| Draw preparation, 20 instances, one view | not measured yet | not measured yet | not measured yet | the first figures (R54) |
-| Heap allocations, steady-state frames | not measured yet | not measured yet | not measured yet | 0 (AC12) |
+| `vfx_ref_20_update_mean_ms` | not measured yet | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_update_p95_ms` | not measured yet | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_evaluate_mean_ms` (CPU evaluation) | not measured yet | not measured yet | not measured yet | the first figures (R54) |
+| `vfx_ref_20_prepare_mean_ms` (draw preparation) | not measured yet | not measured yet | not measured yet | the first figures (R54) |
+| `steady_state_allocations` | not measured yet | not measured yet | not measured yet | 0 (AC12) |
 | Draw calls added | not measured yet | not measured yet | not measured yet | information |
 
 ## Not measured yet
 
-No benchmark produces these rows yet. The particle rows come from a benchmark executable
-(`je-bench-particles`, `engine/tests/core/bench/ParticlesBench.cpp`) whose JSON
-`tools/perf/check_bench.py` gates against `tools/perf/bench-thresholds.json`, and from the
-`particles` test project in a web build for the web rows. `vfx_ref_20` follows the same route, so
-it needs no script under `tools/perf/`:
-
-- a `je-bench-vfx` executable beside the other core benches, writing `{"bench": "je-bench-vfx",
-  "results": {...}}`, with `--count-allocs` as `je-bench-particles` has;
-- a `je-bench-vfx` entry in `tools/perf/bench-thresholds.json` once the first desktop figures are
-  recorded;
-- for web and Android, a scene of the 20 instances in a test project, run as the particle rows are.
+The desktop rows come from `je-bench-vfx` above. The web and Android rows need a scene of the 20
+instances in a test project run as the particle rows are (the `particles` test project in a web
+build, its `[bench]` lines read by a `tools/perf/check_web_*.py`); that project is not written yet.
 
 The cost figures the editor reports for an effect (`preview_vfx`, the Checks) are estimates from a
 bench table, not these measurements (R97).
