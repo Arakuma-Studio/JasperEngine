@@ -1,0 +1,88 @@
+#version 450
+
+// @shader mesh
+// @name "Visual Effect Card"
+// @category "Effects"
+// @description "The quad of a Visual Effect's Media and Lettering layers: an image or video frame (a rectangle of the texture: a sheet's frame) times opacity and brightness, cut out by a luma or chroma key, in one premultiplied blend whose Additive slides from over (0) to pure add (1). Cutout is Hides Effects Behind It: alpha tested at one half and writing depth. Drawn by Visual Effect layers; not meant for a material."
+// @lighting none
+// @require uv1
+// @state blend=premultiplied zwrite=off cull=off shadows=off
+// @state[CUTOUT] zwrite=on
+// @property uvRect vector4 (0, 0, 1, 1) "Texture rectangle (xy offset, zw size)"
+// @property keyColor color (0, 1, 0, 1) "Key Color" feature=CHROMA_KEY
+// @property opacity range(0, 1) 1 "Opacity"
+// @property brightness range(0, 10) 1 "Brightness"
+// @property additive range(0, 1) 0 "Additive"
+// @property keyThreshold range(0, 1) 0.4 "Key Threshold"
+// @property keySoftness range(0, 1) 0.08 "Key Softness"
+// @property keyInvert range(0, 1) 0 "Key Invert (1: keep the other side)"
+// @texture u_cardTexture white "Image" main
+// @feature LUMA_KEY "Luma key"
+// @feature CHROMA_KEY "Chroma key"
+// @feature CUTOUT "Hides Effects Behind It (alpha test, writes depth)"
+
+// The card (ported from VFX.LAB js/engine.js CARD_FS and G_KEY, MIT, (c) 2026 Spellbound Labs):
+// the texture at uvRect.xy + uv x uvRect.zw, its alpha times the key, times opacity. LUMA_KEY
+// keeps what is brighter than keyThreshold (Rec. 601 luma of the stored colour), CHROMA_KEY what
+// is farther than keyThreshold from keyColor (RGB distance), each over keySoftness; keyInvert
+// keeps the other side. Colours stay display values as the image stores them (brightness above 1
+// clamps at white); the output is (rgb x a, a x (1 - additive)) through the post-processing
+// colour's encoding. CUTOUT drops what is under one half and writes depth, so effects behind the
+// card are hidden by it; without it only what is all but clear (under 0.02) is dropped.
+
+precision highp float;
+
+uniform u_fs_customParams {
+    vec4 uvRect;
+    #ifdef CHROMA_KEY
+        vec4 keyColor;
+    #endif
+    float opacity;
+    float brightness;
+    float additive;
+    float keyThreshold;
+    float keySoftness;
+    float keyInvert;
+} customParams;
+
+uniform texture2D u_cardTexture;
+uniform sampler u_cardTexture_smp;
+
+#include "includes/surface_uv.glsl"
+SURFACE_UV_IN vec2 v_uv1;
+
+out vec4 g_finalColor;
+
+#include "includes/output.glsl"
+
+// the key's coverage of a stored colour: 1 kept, 0 cut
+float vfxCardKey(vec3 color){
+    float key = 1.0;
+    float soft = customParams.keySoftness;
+    #if defined(LUMA_KEY)
+        key = smoothstep(customParams.keyThreshold - soft, customParams.keyThreshold + soft + 0.001, dot(color, vec3(0.299, 0.587, 0.114)));
+    #elif defined(CHROMA_KEY)
+        key = smoothstep(customParams.keyThreshold - soft, customParams.keyThreshold + soft + 0.001, distance(color, customParams.keyColor.rgb));
+    #endif
+    return key;
+}
+
+void main() {
+    vec4 texel = texture(sampler2D(u_cardTexture, u_cardTexture_smp), customParams.uvRect.xy + v_uv1 * customParams.uvRect.zw);
+    float a = texel.a;
+    #if defined(LUMA_KEY) || defined(CHROMA_KEY)
+        a *= vfxCardKey(texel.rgb);
+        if (customParams.keyInvert > 0.5)
+            a = 1.0 - a;
+    #endif
+    a = clamp(a * customParams.opacity, 0.0, 1.0);
+    #ifdef CUTOUT
+        if (a < 0.5)
+            discard;
+    #else
+        if (a < 0.02)
+            discard;
+    #endif
+    vec3 display = encodeOutput(sRGBToLinear(clamp(texel.rgb * customParams.brightness, 0.0, 1.0)));
+    g_finalColor = vec4(display * a, a * (1.0 - clamp(customParams.additive, 0.0, 1.0)));
+}

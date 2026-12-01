@@ -87,6 +87,9 @@ namespace jasperengine{
 	struct TransformPose;
 
 	namespace particles { struct CompiledEffect; struct ParticleRenderData; struct ParticleSystemState; class EmitterRuntime; }
+	// Visual Effects (vfx/VfxRender.h)
+	namespace vfx { struct VfxQueueItem; class VfxQueueSource; struct SurfaceLayerGpu; struct RibbonLayerGpu; struct SurfaceDraw;
+	                struct RibbonDraw; struct CardDraw; struct OccluderDraw; struct ScreenPassGpu; }
 	// Legacy u_fs_lighting, declared by forks written before per-object lights: filled per
 	// draw with the object's first MAX_LIGHTS pixel lights (the camera part per camera)
 	typedef struct fs_lighting_t {
@@ -836,7 +839,9 @@ namespace jasperengine{
 			LINES,
 			TRAIL,
 			// a World Space UI Document's quad (S93 R36, UIDocumentSystem::drawWorldDocument)
-			UI_DOCUMENT
+			UI_DOCUMENT,
+			// a Visual Effect instance, its layers drawn by its owner at its turn (vfx/VfxRender.h)
+			VFX
 		};
 
 		// which of the LOD cross-fade's draws a pass makes (spec S54 R6-R8)
@@ -893,6 +898,8 @@ namespace jasperengine{
 			uint32_t submeshMask = 0xFFFFFFFFu;
 			// the entry of the mesh's TRANSPARENT-order extra passes (submeshMask: theirs), no main draw
 			bool extraPasses = false;
+			// VFX: the instance's item (its entity may be NULL_ENTITY, its transform is null)
+			const vfx::VfxQueueItem* vfx = nullptr;
 		};
 
 		// opaque mesh of a 3D pass, drawn front to back so early depth rejects covered fragments
@@ -3884,7 +3891,35 @@ namespace jasperengine{
 		// whole pass at the output resolution, after its own draw
 		bool overlayDocumentsPending = false;
 		bool writesView(const FramebufferRender* destination) const;
-		void drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip);
+		// vfxFrame: what the pass reads (its source), for a live Impact Frame (drawVfxScreen)
+		void drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip, TextureRender* vfxFrame = nullptr);
+		// Visual Effects (vfx/VfxRender.h, docs/specs/VFX-visual-effects.md D2, R18, R34, R53, R57): the
+		// scene's instances (its Visual Effect system's), what they read of the scene, the pipelines
+		// their ribbons load with, and the screen pass: pending in the main camera's pass while a
+		// Flash or an Overlay is live, drawn by the pass that writes the view (before its documents)
+		vfx::VfxQueueSource* vfxSource = nullptr;
+		uint32_t vfxSceneInputUsage = 0;
+		uint16_t vfxPipelines = 0;
+		bool vfxScreenPending = false;
+		std::unique_ptr<vfx::ScreenPassGpu> vfxScreenGpu;
+		uint64_t vfxScreenDraws = 0;
+		uint64_t vfxScreenCopies = 0;
+		std::vector<std::pair<std::string, Texture>> vfxNoTextures;
+		std::vector<std::string> vfxLoadDefines;
+		// the items' scene inputs into sceneInputUsage (the depth pre-pass decision), once an update
+		void refreshVfxSceneInputs();
+		// an Impact Frame may play: an exported game's scene camera may draw offscreen for its copy
+		bool vfxImpactPossible() const;
+		bool vfxItemVisible(const vfx::VfxQueueItem& item, CameraComponent& camera, uint32_t cullingMask);
+		void drawVfxItem(const vfx::VfxQueueItem& item, CameraComponent& camera, Transform& cameraTransform, PipelineType colorPip, int passMsaa);
+		// the slim entity-free mesh draw of library:vfx_surface and library:vfx_card (the Outline's
+		// dynamic pipeline path): loaded again when the kind, features, geometry or post colour change
+		bool loadVfxSurfaceLayer(vfx::SurfaceLayerGpu& layer, uint8_t kind, uint32_t features);
+		bool drawVfxMeshLayer(vfx::SurfaceLayerGpu& layer, const Matrix4& model, const PipelineState& state, CameraComponent& camera);
+		PipelineState vfxPipelineState(const CameraComponent& camera, PipelineType pipType, int msaaSamples, bool depthWrite, bool color) const;
+		// the screen pass into the open pass: `viewport` its size, flipRows the GL swapchain's rows, frame
+		// what an Impact Frame reads (null: drawn without it)
+		void drawVfxScreen(const Rect& viewport, PipelineType pip, int msaaSamples, bool flipRows, TextureRender* frame);
 		// the canvas the main camera's documents are placed in (UIDocumentSystem::drawComposite), held
 		// with overlayDocumentsPending
 		float overlayCanvasWidth = 0.0f;
@@ -4201,6 +4236,27 @@ namespace jasperengine{
 
 		RenderSystem(Scene* scene);
 		virtual ~RenderSystem();
+
+		// ---- Visual Effects (vfx/VfxRender.h; docs/specs/VFX-visual-effects.md D2, R19, R50)
+		// the scene's instances: one transparent item each per camera that sees it; null unregisters
+		void setVfxQueueSource(vfx::VfxQueueSource* source);
+		vfx::VfxQueueSource* getVfxQueueSource() const { return vfxSource; }
+		// a layer's draw in the camera pass of an item (VfxDrawContext): false while its shader or
+		// geometry is not ready (nothing drawn)
+		bool drawVfxSurface(vfx::SurfaceLayerGpu& layer, const vfx::SurfaceDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples);
+		bool drawVfxCard(vfx::SurfaceLayerGpu& layer, const vfx::CardDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples);
+		bool drawVfxOccluder(vfx::SurfaceLayerGpu& layer, const vfx::OccluderDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples);
+		bool drawVfxRibbon(vfx::RibbonLayerGpu& layer, const vfx::RibbonDraw& draw, CameraComponent& camera, Transform& camTransform, PipelineType pipType);
+		// a Particles layer's emitter tree with no entity (a Mesh render mode from a GameObject has
+		// none: a cube): loaded on first use and when its effect changes; drawn: the particles drawn
+		bool loadVfxParticles(particles::ParticleSystemState& state);
+		uint32_t drawVfxEmitter(particles::ParticleSystemState& state, Transform& layerTransform, CameraComponent& camera, Transform& camTransform, PipelineType pipType);
+		void releaseVfxParticles(particles::ParticleSystemState& state);
+		// what a loaded emitter tree reads of the scene (VfxQueueItem::sceneInputs)
+		static uint32_t getVfxParticleSceneInputs(const particles::ParticleSystemState& state);
+		// the screen pass's draws and its Impact Frame copies since this system started (AC19)
+		uint64_t getVfxScreenDraws() const { return vfxScreenDraws; }
+		uint64_t getVfxScreenCopies() const { return vfxScreenCopies; }
 
 		// Editor-only viewport debug override (see member declaration). Free to toggle:
 		// meshes draw with no-culling variants of their pipelines, built once on first use.

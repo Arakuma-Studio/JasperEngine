@@ -247,7 +247,11 @@ namespace jasperengine{
         CAVITY,
         // the background colour's vignette and dither under the in-shader post-processing colour
         // (background.frag, issue #78): one fullscreen triangle at the far plane
-        BACKGROUND
+        BACKGROUND,
+        // the Visual Effects' screen pass (vfx_screen.frag, docs/specs/VFX-visual-effects.md R34):
+        // flashes and overlays in one fullscreen draw inside the view's output pass; 'Fls' 'Imp'
+        // 'Lin' 'Ton' the parts it composes (vfx/VfxRender.h ScreenFeature)
+        VFX_SCREEN
     };
 
     enum class AttributeType{

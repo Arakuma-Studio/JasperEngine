@@ -197,6 +197,8 @@
 #include "pixelart/PixelFxPlayer.h"
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "particles/ParticleEffectCodec.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxRender.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VideoPlayerComponent.h"
@@ -5068,6 +5070,28 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     // S48's screen transition: a script playing one (Transition in Lua or ScreenTransition in C++)
     if (scriptsMention("Transition"))
         keys.insert(ShaderPool::getShaderKey(ShaderType::TRANSITION, 0));
+    // the Visual Effects' variants (VFX R56): every .vfx of the project, which a scene or a script
+    // may play; none in a project without one (R57)
+    const std::vector<fs::path> effects = findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
+    if (!effects.empty()) {
+        const bool postColor = RenderSystem::getPostProcessingTiers(sceneProject->scene->getPostProcessing()).tailColor;
+        for (const fs::path& effect : effects) {
+            std::ifstream file(getProjectPath() / effect, std::ios::binary);
+            if (!file) {
+                continue;
+            }
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            vfx::VfxDocument document;
+            std::vector<vfx::Issue> issues;
+            if (!vfx::VfxCodec::read(text, document, issues)) {
+                continue;
+            }
+            vfx::collectShaderKeys(document, postColor, keys);
+            if (scriptsPost) {
+                vfx::collectShaderKeys(document, !postColor, keys);
+            }
+        }
+    }
 }
 
 bool editor::Project::scriptsMention(const char* text) const {

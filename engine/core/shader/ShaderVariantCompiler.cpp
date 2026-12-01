@@ -818,6 +818,14 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         args.frag_file = "cavity.frag";
         if (properties & shaderPropertyBit(0)) args.defines.push_back({"CAVITY_SCREEN", "1"});   // 'Scr'
         if (properties & shaderPropertyBit(1)) args.defines.push_back({"CAVITY_WORLD", "1"});    // 'Wld'
+    }else if (shaderType == ShaderType::VFX_SCREEN){
+        // the Visual Effects' flashes and overlays (vfx/VfxRender.h ScreenFeature)
+        args.vert_file = "fullscreen.vert";
+        args.frag_file = "vfx_screen.frag";
+        if (properties & shaderPropertyBit(0)) args.defines.push_back({"VFX_FLASH", "1"});    // 'Fls'
+        if (properties & shaderPropertyBit(1)) args.defines.push_back({"VFX_IMPACT", "1"});   // 'Imp'
+        if (properties & shaderPropertyBit(2)) args.defines.push_back({"VFX_LINES", "1"});    // 'Lin'
+        if (properties & shaderPropertyBit(3)) args.defines.push_back({"VFX_TONE", "1"});     // 'Ton'
     }else if (shaderType == ShaderType::BACKGROUND){
         // at the far plane: a LESS_EQUAL test passes where nothing was drawn
         args.vert_file = "fullscreen.vert";

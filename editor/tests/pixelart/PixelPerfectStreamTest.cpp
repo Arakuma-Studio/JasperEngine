@@ -305,4 +305,13 @@ TEST(DepthOfFieldShaders, ShaderCacheVersionCoversTheBloomChain){
     EXPECT_GE(std::stoi(name.substr(1)), 77) << name;
 }
 
+// the Visual Effects' screen pass (VFX_SCREEN, vfx_screen.frag) and the lines variants reading the scene
+// depth (library:vfx_ribbon's SOFT) are cached under v81 or later (after the Path shape's v80): an older
+// cache holds no program of the type its key now names
+TEST(VfxShaders, ShaderCacheVersionCoversTheScreenPass){
+    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
+    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
+    EXPECT_GE(std::stoi(name.substr(1)), 81) << name;
+}
+
 }  // namespace PixelPerfectStreamTest_cpp
