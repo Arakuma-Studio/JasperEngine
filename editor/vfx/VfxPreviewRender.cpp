@@ -20,6 +20,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "VfxBakeAlpha.h"
+#include "VfxBuiltinResources.h"
 #include "VfxPreviewMath.h"
 #include "VfxPreviewScene.h"
 #include "VfxTiming.h"
@@ -57,8 +58,11 @@ namespace {
     }
 
     // one shared effect per document text, so the variants of a grid and a call made again keep
-    // what they loaded
-    std::shared_ptr<vfx::VfxEffectAsset> vfxRenderAsset(const vfx::VfxDocument& document){
+    // what they loaded. A document that is no project file (a library entry, a variant) has its
+    // built-in images loaded under their paths first, each call: the caches may have dropped them
+    std::shared_ptr<vfx::VfxEffectAsset> vfxRenderAsset(const vfx::VfxDocument& document, bool outsideProject){
+        if (outsideProject)
+            primeBuiltinTextures(document);
         static std::map<std::string, std::shared_ptr<vfx::VfxEffectAsset>>* cache = new std::map<std::string, std::shared_ptr<vfx::VfxEffectAsset>>();
         std::string text = vfx::VfxCodec::write(document);
         auto found = cache->find(text);
@@ -184,13 +188,13 @@ namespace {
     // what a render of `document` needs: its effect, the camera framed once from `bounds` (or the
     // document's preview camera for the default view), the cells' size, background and Look
     bool vfxRenderPrepare(Project* project, const std::string& view, const std::string& background, const std::string& look,
-                          const vfx::VfxDocument& document, uint32_t seed, const vfx::VfxBounds& bounds, int width, int height,
-                          VfxRenderSetup& setup, std::string& error){
+                          const vfx::VfxDocument& document, bool outsideProject, uint32_t seed, const vfx::VfxBounds& bounds, int width,
+                          int height, VfxRenderSetup& setup, std::string& error){
         if (!vfxPreviewViewKnown(view)){
             error = "view is front, side, top or three_quarter. Nothing was rendered.";
             return false;
         }
-        setup.asset = vfxRenderAsset(document);
+        setup.asset = vfxRenderAsset(document, outsideProject);
         setup.seed = seed;
         setup.width = std::clamp(width, 16, kVfxRenderMaxSide);
         setup.height = std::clamp(height, 16, kVfxRenderMaxSide);
@@ -490,7 +494,7 @@ bool renderVfxFilmstrip(Project* project, const VfxPreviewRequest& request, VfxR
     vfxCellSize(request.cellSize, vfxHasScreenLayers(inputs.compiled), width, height);
     VfxRenderSetup setup;
     const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
-    if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, inputs.seed,
+    if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, request.path.empty(), inputs.seed,
                           vfxRenderBounds(inputs.compiled, inputs.seed), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
@@ -558,7 +562,8 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
         const VfxRunInputs& inputs = runs[i];
         VfxRenderSetup setup;
         const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
-        if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, inputs.seed, bounds, width, height, setup, error))
+        if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, true, inputs.seed, bounds, width, height,
+                              setup, error))
             return false;
         vfxRenderConfigure(scene, setup);
         VfxRenderRun run;
@@ -606,7 +611,7 @@ bool renderVfxStill(Project* project, const VfxPreviewRequest& request, double t
     }
     VfxRenderSetup setup;
     const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
-    if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, inputs.seed,
+    if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, request.path.empty(), inputs.seed,
                           vfxRenderBounds(inputs.compiled, inputs.seed), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
@@ -674,8 +679,8 @@ bool renderVfxSceneFilmstrip(Project* project, uint32_t sceneId, Entity entity, 
     width = std::clamp(width + (width & 1), 16, kVfxRenderMaxSide);
 
     VfxRenderSetup setup;
-    if (!vfxRenderPrepare(project, request.view, std::string(), std::string(), inputs.document, inputs.seed, vfx::VfxBounds(), width, height,
-                          setup, error))
+    if (!vfxRenderPrepare(project, request.view, std::string(), std::string(), inputs.document, false, inputs.seed, vfx::VfxBounds(), width,
+                          height, setup, error))
         return false;
     // R93: through the scene's camera and post-processing, over its sky; the effect's preview
     // settings (its camera, background, Look, Figure, plates) do not apply
@@ -785,8 +790,8 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
 
     VfxRenderSetup setup;
     const std::string look = request.includeLook ? (request.look.empty() ? document.preview.look : request.look) : std::string();
-    if (!vfxRenderPrepare(project, request.view, request.background, look, document, inputs.seed, vfxRenderBounds(inputs.compiled, inputs.seed),
-                          request.cellWidth, request.cellHeight, setup, error))
+    if (!vfxRenderPrepare(project, request.view, request.background, look, document, request.path.empty(), inputs.seed,
+                          vfxRenderBounds(inputs.compiled, inputs.seed), request.cellWidth, request.cellHeight, setup, error))
         return false;
     // a capture holds the effect, not the preview's dummy
     setup.figure = false;
