@@ -433,7 +433,9 @@ namespace {
             (key == "inline" ? layer.inlineEmitter : layer.overrides) = v;
             return true;
         }
-        if (const vfx::FieldDesc* pf = vfx::findPlacementField(key)){
+        // the kind's own field first: a Particles layer's `path` is its emitter's path, not its placement's
+        const vfx::FieldDesc* pf = vfx::findField(layer.type, key) ? nullptr : vfx::findPlacementField(key);
+        if (pf){
             if (v.is_null()){
                 if (key == "at"){
                     layer.placement.pinned = false;
@@ -1472,8 +1474,7 @@ vfx::FieldSetResult setLayerValue(vfx::VfxDocument& doc, const std::string& laye
     }
     if (const vfx::FieldDesc* pf = vfx::findPlacementField(key)){
         if (!vfx::valueFits(*pf, value, &r.error)) return r;
-        vfx::clampValue(*pf, value, &r.clamped);
-        vfx::setPlacementValue(layer->placement, key, value);
+        vfx::setPlacementValue(layer->placement, key, vfx::clampValue(*pf, value, &r.clamped));
         layer->hasPlacement = true;
         r.ok = true;
         return r;
