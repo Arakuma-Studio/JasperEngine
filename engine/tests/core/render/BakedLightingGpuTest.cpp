@@ -611,18 +611,20 @@ TEST_F(BakedLightingGpu, NoShadowAtlasBoundWithoutShadowCasters){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// R55: a receiver drawing a stand-in while its baked variant builds (the plain variant, which lacks
-// the bake by design: ShaderPool::getFallbackProperties) is no fallback: no "no baked lighting"
-// warning and no variant_without_baked_lighting entry, before or after its own variant comes. The
-// builder holds the baked variants "building" (the ShaderPool hook LightingGpu's OIT test uses)
+// R55: a receiver loading while its baked variant builds draws a stand-in (the plain variant, which
+// lacks the bake by design: ShaderPool::getFallbackProperties), which is no fallback: no "no baked
+// lighting" warning and no variant_without_baked_lighting entry, before or after its own variant
+// comes. A first floor makes the plain variant ready; the builder holds the baked variants
+// "building" (the ShaderPool hook LightingGpu's OIT test uses) while a second floor, the receiver,
+// loads (a loaded mesh keeps its variant until the new one is made, so only a first load stands in)
 TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
     JASPER_REQUIRE_GPU();
-    Mesh floor(&scene);
-    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    Mesh plainFloor(&scene);
+    bakedFloor(plainFloor, scene, 8.0f, 0.0f, -9.0f);
     Light light(&scene);
     roomLight(light, false);
     ASSERT_TRUE(render());
-    ASSERT_EQ(meshOf(floor).submeshes[0].shaderProperties & ShaderPool::getBakedLightingMask(), 0u);
+    ASSERT_EQ(meshOf(plainFloor).submeshes[0].shaderProperties & ShaderPool::getBakedLightingMask(), 0u);
 
     std::atomic<bool> held{true};
     std::atomic<int> heldAsks{0};
@@ -637,6 +639,8 @@ TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
     struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
 
     LogCapture log;
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
     HandBake bake(ROOM_PAGE, 1, 0);
     bake.light(light, 0);
     bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
