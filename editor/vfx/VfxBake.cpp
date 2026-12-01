@@ -250,6 +250,10 @@ bool vfxBakeFiles(const VfxBakePlan& plan, const VfxCapture& capture, const Titl
         info.worldSize = capture.worldSize;
         info.additive = capture.additive;
         info.recipe = capture.recipe;
+        info.view = plan.settings.view;
+        info.cellWidth = plan.settings.cellWidth;
+        info.cellHeight = plan.settings.cellHeight;
+        info.look = capture.look;
         VfxBakedPacking packing;
         made = VfxSheetWriter::bakedFiles(folder, name, capture.frames, info, out.files, &packing, why);
         if (made) {
@@ -388,6 +392,7 @@ bool VfxBakeRun::captureChunk() {
         captured.worldSize = part.worldSize;
         captured.additive = part.additive;
         captured.recipe = part.recipe;
+        captured.look = part.look;
         captured.warnings = part.warnings;
     }
     const size_t wanted = (size_t)(to - from);

@@ -857,6 +857,7 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
     }
     out.additive = baked && additive;
     out.recipe = vfx::bakeRecipeHash(document);
+    out.look = request.opaque ? std::string() : look;
 
     for (double t : times){
         scene.seek(t);

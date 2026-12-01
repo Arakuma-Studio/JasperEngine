@@ -9,6 +9,7 @@
 
 #include "vfx/VfxBake.h"
 
+#include "json.hpp"
 #include "titleart/anim/TitleFlipbookBaker.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxEffectAsset.h"
@@ -201,6 +202,30 @@ TEST(VfxBake, ABakeIsStaleOnceTheDocumentChanges){
     EXPECT_EQ(ev::vfxBakeStatus(doc, true, index), ev::VfxBakeStatus::Current);
     doc.duration = 3.0f;
     EXPECT_EQ(ev::vfxBakeStatus(doc, true, index), ev::VfxBakeStatus::Stale);
+
+    // R44: a bake with a Look, another view and another cell size is current all the same; the
+    // index says how it was made in `options`, apart from the recipe
+    ev::VfxBakeSettings looked;
+    looked.output = "baked";
+    looked.includeLook = true;
+    looked.view = "side";
+    looked.cellWidth = 128;
+    looked.cellHeight = 64;
+    looked.fps = 24.0;
+    ev::VfxCapture lookCapture = vfxBakeCapture(4);
+    lookCapture.look = "look/noir";
+    ev::VfxBakeOutputFiles lookOut;
+    ASSERT_TRUE(ev::vfxBakeFiles(vfxBakePlan(looked), lookCapture, TitleFlipbookBudget(), lookOut, error)) << error;
+    ASSERT_EQ(lookOut.files.size(), 2u);
+    const std::string lookIndex = lookOut.files[1].content;
+    EXPECT_EQ(ev::vfxBakeStatus(vfxBakeDoc(), true, lookIndex), ev::VfxBakeStatus::Current) << lookIndex;
+    const nlohmann::json written = nlohmann::json::parse(lookIndex);
+    EXPECT_EQ(written.value("recipe", ""), vfx::bakeRecipeHash(vfxBakeDoc()));
+    ASSERT_TRUE(written.contains("options")) << lookIndex;
+    EXPECT_EQ(written["options"].value("look", ""), "look/noir");
+    EXPECT_EQ(written["options"].value("view", ""), "side");
+    EXPECT_EQ(written["options"]["cell"], nlohmann::json::array({128, 64}));
+    EXPECT_DOUBLE_EQ(written["options"].value("fps", 0.0), 24.0);
 
     EXPECT_EQ(std::string(ev::vfxBakeStepName("video")), "Record Visual Effect Video");
     EXPECT_EQ(std::string(ev::vfxBakeStepName("baked")), "Bake Visual Effect");
