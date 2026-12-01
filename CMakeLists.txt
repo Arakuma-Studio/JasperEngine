@@ -1693,6 +1693,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/VfxVariations.cpp
     ${EDITOR_DIR}/vfx/VisualEffectOverrides.cpp
     ${EDITOR_DIR}/vfx/VfxExport.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectInspector.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectCreate.cpp
     ${EDITOR_DIR}/vfx/VisualEffectReflect.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
