@@ -24,6 +24,9 @@ uniform u_fs_htmluiClip {
                         // (document px), w: the atlas distance range (texels each side of the outline)
     vec4 polygon[8];    // S92: the polygon's points (document px before the element transform), two a row,
                         // counter-clockwise
+    vec4 map[2];        // the rows (xyz) of the 2D affine map from the drawn geometry's document px into the
+                        // shapes' (U129: content under a transform of its own; the identity otherwise)
+    vec4 scale;         // x: the scale of the colour channels (#268: a brightness() folded into the draws; 1 otherwise)
 } clip;
 
 // Signed distance to an elliptical corner whose ellipse is centred at c with semi-axes r, for a
@@ -151,9 +154,13 @@ float htmluiClipShapeAt(int shape, vec2 p, vec2 dpdx, vec2 dpdy){
 float htmluiClipCoverage(vec2 p, vec2 dpdx, vec2 dpdy){
     float coverage = 1.0;
     if (clip.params.x > 0.5){
-        coverage = htmluiClipShapeAt(0, p, dpdx, dpdy);
+        // into the shapes' space, the footprint with it (exact under the identity)
+        vec2 q = vec2(dot(clip.map[0].xy, p) + clip.map[0].z, dot(clip.map[1].xy, p) + clip.map[1].z);
+        vec2 dqdx = vec2(dot(clip.map[0].xy, dpdx), dot(clip.map[1].xy, dpdx));
+        vec2 dqdy = vec2(dot(clip.map[0].xy, dpdy), dot(clip.map[1].xy, dpdy));
+        coverage = htmluiClipShapeAt(0, q, dqdx, dqdy);
         if (clip.params.x > 1.5)
-            coverage *= htmluiClipShapeAt(1, p, dpdx, dpdy);
+            coverage *= htmluiClipShapeAt(1, q, dqdx, dqdy);
     }
     return coverage;
 }

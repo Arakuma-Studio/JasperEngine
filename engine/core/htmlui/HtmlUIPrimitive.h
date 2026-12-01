@@ -28,7 +28,8 @@ namespace jasperengine {
                                 // radial, conic, then their repeating forms); y: stop count; zw: the period of its
                                 // tiles (0: one tile covering the area; negative: one tile of that length, nothing
                                 // beyond it)
-        float params[4];        // x: mode, y: sigma (shadows), z: QUAD: the texture slot + 1 (0: untextured), w: 0;
+        float params[4];        // x: mode, y: sigma (shadows), BOX: its group opacity over fill and border (#273),
+                                // z: QUAD: the texture slot + 1 (0: untextured), w: 0;
                                 // GRADIENT: yw: the gradient's origin in the area's px
         uint8_t color[4];       // premultiplied: the quad's colour, the fill, the shadow's colour
         uint8_t border[4][4];   // BOX: top, right, bottom, left; GRADIENT: the stops' colours

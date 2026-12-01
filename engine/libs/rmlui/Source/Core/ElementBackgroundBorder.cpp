@@ -284,6 +284,32 @@ const char* ElementBackgroundBorder::GetPrimitiveObstacle(Element* element, cons
 	return nullptr;
 }
 
+bool ElementBackgroundBorder::ImagesPaintWithoutLayers(Element* element)
+{
+	if (!element->GetComputedValues().has_background_image() || background_on_canvas)
+		return true;
+	if (!layers)
+		layers = MakeUnique<ElementBackgroundLayers>(ElementBackgroundLayers::Kind::Background);
+	return layers->PaintsWithoutLayers(element);
+}
+
+bool ElementBackgroundBorder::IsGroupBox(Element* element)
+{
+	const ComputedValues& computed = element->GetComputedValues();
+	RenderManager* render_manager = element->GetRenderManager();
+	if (!render_manager || !render_manager->SupportsPrimitives() || computed.background_color().alpha == 0 || computed.has_box_shadow() ||
+		computed.has_decorator() || computed.has_background_image())
+		return false;
+	const auto visible = [](float width, Colourb color) { return width > 0.f && color.alpha > 0; };
+	if (!visible(computed.border_top_width(), computed.border_top_color()) && !visible(computed.border_right_width(), computed.border_right_color()) &&
+		!visible(computed.border_bottom_width(), computed.border_bottom_color()) && !visible(computed.border_left_width(), computed.border_left_color()))
+		return false;
+	const Array<ColourbPremultiplied, 4> border_colors = {computed.border_top_color().ToPremultiplied(),
+		computed.border_right_color().ToPremultiplied(), computed.border_bottom_color().ToPremultiplied(),
+		computed.border_left_color().ToPremultiplied()};
+	return GetPrimitiveObstacle(element, border_colors, 1.f, false) == nullptr;
+}
+
 // The radii of a box's corners at 'distance' outside of it (inside if negative), as the radii of a box shadow's spread:
 // a square corner stays square, small radii grow by less than the distance (CSS Backgrounds 3, 6.1.1).
 static CornerSizes2 OutsetRadii(CornerSizes2 radii, float distance)
@@ -632,6 +658,19 @@ void ElementBackgroundBorder::GenerateGeometry(Element* element)
 		};
 
 		add_shadows(false);
+		// Fork (#273): an opacity leaf's box that paints both its fill and its border (Element::UpdateOpacityLeaf) is the
+		// box of opacity 1 with the opacity over both, as the layer it replaces: the colours multiplied by it would differ
+		// where the fill runs under the border's inner edge (and under a translucent border)
+		ColourbPremultiplied box_fill = background_color;
+		Array<ColourbPremultiplied, 4> box_border_colors = border_colors;
+		float box_opacity = 1.f;
+		if (opacity < 1.f && !border_above && background_color.alpha > 0 && IsGroupBox(element))
+		{
+			box_fill = computed.background_color().ToPremultiplied();
+			box_border_colors = {computed.border_top_color().ToPremultiplied(), computed.border_right_color().ToPremultiplied(),
+				computed.border_bottom_color().ToPremultiplied(), computed.border_left_color().ToPremultiplied()};
+			box_opacity = opacity;
+		}
 		for (int i = 0; i < num_boxes; i++)
 		{
 			const RenderBox padding_box = element->GetRenderBox(BoxArea::Padding, i);
@@ -642,10 +681,11 @@ void ElementBackgroundBorder::GenerateGeometry(Element* element)
 			BoxPrimitive box;
 			box.border_box = border_rect;
 			box.radii = border_radii;
-			box.fill = background_color;
+			box.fill = box_fill;
+			box.opacity = box_opacity;
 			// the fill stops a pixel inside opaque solid borders, as the mesh path's (GeometryBorderStyles::BackgroundRenderBox)
 			const EdgeSizes insets =
-				GeometryBorderStyles::BackgroundRenderBox(element->GetRenderBox(BoxArea::Border, i), padding_box, border_colors.data()).GetBorderWidths();
+				GeometryBorderStyles::BackgroundRenderBox(element->GetRenderBox(BoxArea::Border, i), padding_box, box_border_colors.data()).GetBorderWidths();
 			box.fill_insets = Vector4f(insets[0], insets[1], insets[2], insets[3]);
 			// the sides that paint: the others are no border at all
 			BoxPrimitive border = box;
@@ -653,9 +693,9 @@ void ElementBackgroundBorder::GenerateGeometry(Element* element)
 			bool has_border = false;
 			for (int side = 0; side < 4; side++)
 			{
-				const bool painted = widths[side] > 0.f && border_colors[side].alpha > 0;
+				const bool painted = widths[side] > 0.f && box_border_colors[side].alpha > 0;
 				border.border_widths[side] = widths[side];
-				border.border_colors[side] = painted ? border_colors[side] : transparent;
+				border.border_colors[side] = painted ? box_border_colors[side] : transparent;
 				has_border |= painted;
 			}
 			if (!border_above && has_border)
