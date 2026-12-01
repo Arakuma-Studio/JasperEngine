@@ -387,7 +387,13 @@ void vfx::VfxEffectData::rebuild(){
 #else
                     addIssue(false, "module_off", layer.id, "the video " + source + " is not drawn: this player has no video module");
 #endif
-                    Log::warn("Visual Effects: %s: the Media layer '%s' shows a video, which this build does not draw", name.c_str(), layer.name.c_str());
+                    // R38: one line for the process (the issue names every layer)
+                    static bool videoSaid = false;
+                    if (!videoSaid){
+                        videoSaid = true;
+                        Log::warn("Visual Effects: %s: the Media layer '%s' shows a video, which this build does not draw (nor any other video Media layer)",
+                                  name.c_str(), layer.name.c_str());
+                    }
                 }else{
                     s.image = std::make_shared<Texture>(source);
                 }
@@ -396,11 +402,15 @@ void vfx::VfxEffectData::rebuild(){
             case LayerType::Lettering:
                 s.geometry = card;
                 if (!VfxTitleSource::isBuilt()){
-                    // R38: skipped and said once (each compile of this effect)
+                    // R38: skipped, and said in one line for the process (the issue names every layer)
                     s.skipped = true;
                     addIssue(false, "module_off", layer.id, "the Lettering is not drawn: this player has no titleart module");
-                    Log::warn("Visual Effects: %s: the Lettering layer '%s' needs the titleart module, which this player leaves out", name.c_str(),
-                              layer.name.c_str());
+                    static bool letteringSaid = false;
+                    if (!letteringSaid){
+                        letteringSaid = true;
+                        Log::warn("Visual Effects: %s: the Lettering layer '%s' needs the titleart module, which this player leaves out (no Lettering "
+                                  "layer draws)", name.c_str(), layer.name.c_str());
+                    }
                 }else if (layer.lettering.titleIndex < 0){
                     s.skipped = true;
                 }

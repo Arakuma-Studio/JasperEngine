@@ -8,6 +8,7 @@
 #include "VisualEffectDocument.h"
 #include "particles/ParticleEffect.h"
 #include "particles/ParticleEffectChecks.h"
+#include "players/ModuleUsage.h"
 #include "vfx/VfxBaked.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
@@ -447,6 +448,33 @@ namespace {
 
 }
 
+namespace {
+
+    // R38: the player modules the project's export ships at least (ModuleUsage: what a Compile build
+    // switches on; a prebuilt variant has as many or more), read again when the project's files or
+    // its Strip Engine Code changed
+    std::vector<std::string> vfxrProjectModules(Project* project) {
+        struct Cache {
+            Project* project = nullptr;
+            uint64_t version = 0;
+            bool strip = true;
+            bool valid = false;
+            std::vector<std::string> modules;
+        };
+        static Cache cache;
+        const uint64_t version = project->getAssetIndex().getVersion();
+        if (!cache.valid || cache.project != project || cache.version != version || cache.strip != project->isStripEngineCode()) {
+            cache.project = project;
+            cache.version = version;
+            cache.strip = project->isStripEngineCode();
+            cache.modules = ModuleUsageDetector::analyze(ModuleUsageDetector::collect(project)).list();
+            cache.valid = true;
+        }
+        return cache.modules;
+    }
+
+}
+
 bool vfxedit::buildVfxRunInputs(Project* project, const VfxPreviewRequest& request, VfxRunInputs& out, std::string& error) {
     error = validateVfxRequest(request);
     if (!error.empty()) return false;
@@ -489,6 +517,11 @@ bool vfxedit::buildVfxRunInputs(Project* project, const VfxPreviewRequest& reque
     out.times = resolveVfxTimes(request, (double)out.document.duration);
     out.modulesKnown = request.modulesKnown;
     out.modulesAvailable = request.modulesAvailable;
+    // a project's checks know its module selection (module_off reports before export, R38, AC52)
+    if (!out.modulesKnown && project) {
+        out.modulesKnown = true;
+        out.modulesAvailable = vfxrProjectModules(project);
+    }
     out.sceneDepth = request.sceneDepth;
     out.qa = project ? project->getVfxQaSettings() : request.qa;
     out.rounds = request.rounds.empty() && !out.path.empty() ? vfxFailRounds().previous(out.path) : request.rounds;

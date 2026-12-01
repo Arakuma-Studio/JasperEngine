@@ -9,7 +9,8 @@
 // observers; the dependency index finds what each asset field kind of a .vfx names. The built-in
 // images an effect names (R55, D7) come into the project with the commit that names them; a
 // rename of what an effect names rewrites its paths in the same step (R105). Reduce Flashing is a
-// project setting project.yaml keeps (R35).
+// project setting project.yaml keeps (R35). A project's checks know which player modules its export
+// ships, so module_off says before export what a game would skip (R38, AC52).
 
 #include <gtest/gtest.h>
 
@@ -29,7 +30,11 @@
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxLayerFields.h"
+#include "players/ModuleUsage.h"
+#include "util/QaChecks.h"
 #include "vfx/VfxBuiltinResources.h"
+#include "vfx/VfxChecks.h"
+#include "vfx/VfxReport.h"
 #include "vfx/VfxLibrary.h"
 #include "vfx/VisualEffectDocument.h"
 
@@ -534,6 +539,42 @@ TEST(VfxReduceFlashingSetting, RoundTripsInProjectYaml) {
     EXPECT_FALSE(Stream::encodeProject(&older)["visualEffects"].IsDefined()) << "the default is not written";
     older.setVfxReduceFlashing(7.0f);
     EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f) << "clamped to 0..1";
+}
+
+// R38, AC52: the checks of an effect in a project read the project's module selection
+// (ModuleUsage): this project ships no title, so a Lettering layer's titleart is off and
+// module_off fails; a request that names the modules keeps them
+TEST_F(VisualEffectDocumentTest, ChecksKnowTheProjectsModules) {
+    vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
+    vfx::Layer word = vfxLayer("word", vfx::LayerType::Lettering, 0);
+    ASSERT_NO_FATAL_FAILURE(vfxSet(word, "title", "Titles/zan.titleart"));
+    doc.layers.set(word.id, word);
+    vfxedit::VfxPreviewRequest request;
+    request.hasDocument = true;
+    request.document = doc;
+    request.frames = 0;
+    vfxedit::VfxRunInputs inputs;
+    std::string error;
+    ASSERT_TRUE(vfxedit::buildVfxRunInputs(vfxProject(), request, inputs, error)) << error;
+    EXPECT_TRUE(inputs.modulesKnown);
+    const ModuleUsage usage = ModuleUsageDetector::analyze(ModuleUsageDetector::collect(vfxProject()));
+    EXPECT_EQ(inputs.modulesAvailable, usage.list());
+    ASSERT_FALSE(usage.needs("titleart")) << "the headless project ships no title";
+    auto moduleOff = [](const vfxedit::VfxRunInputs& in) {
+        qa::Json fixes = qa::Json::array();
+        for (const qa::Json& row : vfxedit::VfxChecks::rows(in, vfxedit::estimateVfx(in), fixes)) {
+            if (row.value("id", "") == "module_off") return row;
+        }
+        return qa::Json();
+    };
+    const qa::Json off = moduleOff(inputs);
+    EXPECT_EQ(off.value("status", ""), "FAIL") << off.dump();
+    EXPECT_EQ(off["measured"]["off"], qa::Json::array({"titleart"})) << off.dump();
+
+    request.modulesKnown = true;
+    request.modulesAvailable = {"titleart"};
+    ASSERT_TRUE(vfxedit::buildVfxRunInputs(vfxProject(), request, inputs, error)) << error;
+    EXPECT_EQ(moduleOff(inputs).value("status", ""), "PASS") << "the request's modules win";
 }
 
 }  // namespace VisualEffectDocumentTest_cpp
