@@ -658,7 +658,7 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         for (int i = 0; i < titledesigner::TitleCanvasView::SETTLE_FRAMES + 4; i++) frame();
         titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
         ASSERT_TRUE(canvas);
-        ASSERT_FALSE(canvas->info().settling) << "the opened window's view settles";
+        ASSERT_FALSE(canvas->info().settling) << "the opened window's view settles: " << window->state().dump();
         titledesigner::TitleCanvasViewTestAccess::justPresented(*canvas);
         frame();
         const ta::Json state = window->state();
