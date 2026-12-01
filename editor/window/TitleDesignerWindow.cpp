@@ -324,7 +324,7 @@ void TitleDesignerWindow::commitNamed(const ta::Json& ops, const std::string& na
 bool TitleDesignerWindow::needsFrames() const {
     if (!windowOpen || !canvas) return false;
     const titledesigner::CanvasRenderInfo& info = canvas->info();
-    return info.busy || info.rebuilding || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
+    return info.busy || info.rebuilding || info.settling || now() - lastViewChange < 0.5 || doc.gestureActive() || (thumbnails && thumbnails->pendingCount() > 0) ||
            (libraryTiles && libraryTiles->pendingCount() > 0) ||
            textEditing() || drag != Drag::None || !livePreviews.empty() || titledesigner::engineFramesWanted();
 }
@@ -554,7 +554,7 @@ ta::Json TitleDesignerWindow::state() const {
         const titledesigner::CanvasRenderInfo& info = canvas->info();
         ta::Json problems = ta::Json::array();
         for (const ta::TitleProblem& p : info.problems) problems.push_back(p.code);
-        out["canvas"] = {{"has_image", info.hasImage}, {"title_drawn", info.titleDrawn}, {"draft", info.draft}, {"px_scale", info.shownPxScale},
+        out["canvas"] = {{"has_image", info.hasImage}, {"title_drawn", info.titleDrawn}, {"settling", info.settling}, {"draft", info.draft}, {"px_scale", info.shownPxScale},
                          {"image", ta::Json::array({info.imageWidth, info.imageHeight})},
                          {"frame", ta::Json::array({info.shownFrame.x, info.shownFrame.y, info.shownFrame.width, info.shownFrame.height})},
                          {"error", info.error}, {"problems", problems}};

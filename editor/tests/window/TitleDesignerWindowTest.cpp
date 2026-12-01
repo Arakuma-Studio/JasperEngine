@@ -60,6 +60,20 @@ namespace ta = jasperengine::titleart;
 
 }  // namespace TitleDesignerWindowTest_cpp
 
+namespace jasperengine::editor::titledesigner {
+
+    // the canvas view as a finished job leaves it (presentFinished): the image shown, the scene to
+    // update and the settle frames to draw
+    struct TitleCanvasViewTestAccess {
+        static void justPresented(TitleCanvasView& view) {
+            view.status.hasImage = true;
+            view.sceneDirty = true;
+            view.settle = TitleCanvasView::SETTLE_FRAMES;
+        }
+    };
+
+}
+
 namespace jasperengine::editor {
 
     // the window's internals the tests read and drive (S82 §6.7)
@@ -72,6 +86,7 @@ namespace jasperengine::editor {
             ImGui::EndFrame();
         }
         static bool hasCanvas(W& w) { return w.canvas != nullptr; }
+        static titledesigner::TitleCanvasView* canvas(W& w) { return w.canvas.get(); }
         static bool hasThumbnails(W& w) { return w.thumbnails != nullptr; }
         static bool hasFontCatalog(W& w) { return w.fontCatalog != nullptr; }
         static titledesigner::TitleTextEdit* textEdit(W& w) { return w.textEdit.get(); }
@@ -620,6 +635,47 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
             settled = !window->state().value("busy", true);
         }
         EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state()["canvas"].dump();
+    });
+}
+
+// #646: a finished render is on screen only once the canvas view has drawn it with its scene loaded
+// (the quad's texture, the shaders: the settle frames, more while something loads). Until then the
+// view draws again by itself, so focus_window's state says busy and title_drawn waits for that draw
+// (test_title_designer_window screenshotted a canvas without its title under load while the state
+// said not busy and title_drawn). The frames are driven one by one, no clock: no GPU here, so the
+// view never draws and its settle frames run out. Red control: busy from the job and the view
+// change only reads false on the first frame after the image was presented.
+TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
+    IN_EDITOR("busydraws", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "busydraws");
+        std::string error;
+        ASSERT_TRUE(window->open(file, &error)) << error;
+        auto frame = [&]() {
+            DesignerAccess::drawFrame(*window);
+            titledesigner::TitleCanvasView::processFrame();
+        };
+        for (int i = 0; i < titledesigner::TitleCanvasView::SETTLE_FRAMES + 4; i++) frame();
+        titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
+        ASSERT_TRUE(canvas);
+        ASSERT_FALSE(canvas->info().settling) << "the opened window's view settles";
+        titledesigner::TitleCanvasViewTestAccess::justPresented(*canvas);
+        frame();
+        const ta::Json state = window->state();
+        EXPECT_TRUE(state["canvas"].value("settling", false)) << state["canvas"].dump();
+        EXPECT_TRUE(state.value("busy", false)) << "the view draws the new image on its next frames: " << state["canvas"].dump();
+        int frames = 1;
+        while (window->state().value("busy", false) && frames < 100) {
+            frame();
+            frames++;
+        }
+        EXPECT_LE(frames, titledesigner::TitleCanvasView::SETTLE_FRAMES + 1) << "busy ends with the settle frames";
+        // idle: nothing more to draw, no frames wanted for it
+        const int draws = canvas->drawCount();
+        for (int i = 0; i < 30; i++) frame();
+        EXPECT_FALSE(canvas->info().settling);
+        EXPECT_FALSE(window->state().value("busy", true));
+        EXPECT_EQ(canvas->drawCount(), draws) << "an idle canvas draws nothing";
     });
 }
 
