@@ -15,6 +15,8 @@
 #include "pool/TextureDataPool.h"
 #include "texture/Texture.h"
 #include "vfx/VfxCodec.h"
+#include "vfx/VfxTitleSource.h"
+#include "vfx/VfxVideoSource.h"
 
 #include <cstdio>
 #include <map>
@@ -380,19 +382,19 @@ void vfx::VfxEffectData::rebuild(){
                 if (source.empty()){
                     s.skipped = true;
                 }else if (VideoFormats::isVideoPath(source)){
-                    // R20, R38: video cards are not drawn by the instance; the layer is skipped
-                    s.skipped = true;
-#if JASPERENGINE_VIDEO
-                    addIssue(false, "video_media", layer.id, "the video " + source + " is not drawn: a Visual Effect's Media layer shows images only in this build");
-#else
-                    addIssue(false, "module_off", layer.id, "the video " + source + " is not drawn: this player has no video module");
-#endif
-                    // R38: one line for the process (the issue names every layer)
-                    static bool videoSaid = false;
-                    if (!videoSaid){
-                        videoSaid = true;
-                        Log::warn("Visual Effects: %s: the Media layer '%s' shows a video, which this build does not draw (nor any other video Media layer)",
-                                  name.c_str(), layer.name.c_str());
+                    if (VfxVideoSource::isBuilt()){
+                        // R20, R49: each instance plays it at its own time through its own source
+                        s.video = true;
+                    }else{
+                        // R38: skipped, and said in one line for the process (the issue names every layer)
+                        s.skipped = true;
+                        addIssue(false, "module_off", layer.id, "the video " + source + " is not drawn: this player has no video module");
+                        static bool videoSaid = false;
+                        if (!videoSaid){
+                            videoSaid = true;
+                            Log::warn("Visual Effects: %s: the Media layer '%s' shows a video, which needs the video module this player leaves out (no "
+                                      "video Media layer draws)", name.c_str(), layer.name.c_str());
+                        }
                     }
                 }else{
                     s.image = std::make_shared<Texture>(source);
@@ -480,18 +482,18 @@ void vfx::VfxEffectData::prepareDraw(){
                 addIssue(false, "missing_asset", layer.id, "the image " + s.image->getPath() + " is missing: the Media layer draws nothing");
                 Log::warn("Visual Effects: %s: the Media layer '%s' has no image (%s)", name.c_str(), layer.name.c_str(), s.image->getPath().c_str());
             }
-        }else if (layer.type == LayerType::Lettering && !s.titleTried){
-            s.titleTried = true;
-            const std::string& title = compiledEffect.assets[(size_t)layer.lettering.titleIndex];
-            std::string error;
-            s.title = VfxTitleSource::create(title, &error);
-            if (!s.title){
-                s.skipped = true;
-                addIssue(false, "missing_asset", layer.id, "the Lettering is not drawn: " + error);
-                Log::warn("Visual Effects: %s: the Lettering layer '%s' is not drawn: %s", name.c_str(), layer.name.c_str(), error.c_str());
-            }
         }
     }
+}
+
+void vfx::VfxEffectData::skipLayer(size_t layerIndex, const std::string& message){
+    if (layerIndex >= shared.size() || shared[layerIndex].skipped)
+        return;
+    shared[layerIndex].skipped = true;
+    const CompiledLayer& layer = compiledEffect.layers[layerIndex];
+    addIssue(false, "missing_asset", layer.id, message);
+    const std::string name = assetPath.empty() ? std::string("a Visual Effect") : assetPath;
+    Log::warn("Visual Effects: %s: the layer '%s': %s", name.c_str(), layer.name.c_str(), message.c_str());
 }
 
 void vfx::VfxEffectData::refreshEmitters(){
