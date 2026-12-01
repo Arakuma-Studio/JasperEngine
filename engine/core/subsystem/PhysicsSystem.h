@@ -958,8 +958,12 @@ namespace jasperengine{
 		void addBroadPhaseLayer3D(uint8_t index, uint32_t groupsToInclude, uint32_t groupsToExclude);
 #endif
 
+		// Bodies exist only in Play: a paused scene (the editor's edit-time scenes, which the
+		// Scene view loads when it shows one) gets none, whenever that happens; loadBodies() makes them
 		void load() override;
-		// load() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
+		// the bodies and joints of the scene now, paused or not (Play start, the scripts' start)
+		void loadBodies();
+		// loadBodies() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
 		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
 		// model still parses on a worker has that model loaded now.
 		void loadForScripts();

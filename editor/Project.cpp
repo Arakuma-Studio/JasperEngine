@@ -11634,7 +11634,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     scene->setSceneTime(0.0);
                     PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
                     physics->restartWorlds();
-                    physics->load();
+                    physics->loadBodies();
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
