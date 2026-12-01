@@ -344,6 +344,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " sound-library verify|list [options]\n"
         << "                                                     Check or list the starter library (exit 0/1/2).\n"
         << "  " << commandName << " title-library <subcommand> [options]  Port, normalize and check the Title Art library (exit 0/1/2).\n"
+        << "  " << commandName << " vfx-library <subcommand> [options]  Bake and check the Visual Effects library's thumbnails and entries (exit 0/1/2).\n"
         << "  " << commandName << " mcp [options]            Run the editor as an MCP server on stdio.\n"
         << "  " << commandName << " call [options] <tool> ...  Run one MCP tool of an editor from the shell.\n"
         << "  " << commandName << " batch [options] < calls  Run MCP tool calls from stdin (one JSON per line).\n"
