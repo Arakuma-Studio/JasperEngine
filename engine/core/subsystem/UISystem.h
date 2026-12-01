@@ -402,6 +402,8 @@ namespace jasperengine{
         void popStoredLayout();
         // the stored reference differs from the view's: a pushed stored layout moves things
         bool hasViewOnlyLayout() const;
+        Vector2 getStoredReferenceSize() const { return Vector2(storedReferenceWidth, storedReferenceHeight); }
+        Vector2 getViewReferenceSize() const { return Vector2(viewReferenceWidth, viewReferenceHeight); }
         // The anchor offsets that place a custom-anchored element (usingAnchors, no preset) with its
         // Transform at `localPosition` (its parent's space) and `size`, at the reference the scene is
         // laid out at now: what an edit of its rect writes, so the value does not depend on the

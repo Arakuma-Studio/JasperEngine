@@ -408,8 +408,9 @@ async def stored_layout_ms(ed: Editor) -> tuple:
 async def test_inspector_stored_layout_cost(ed: Editor):
     """#610 follow-up (#691): the Inspector shows a selected UI element's stored values. Its cost with 300 UI
     elements in a scene whose Game view canvas differs from the project canvas, against nothing selected and
-    against equal canvases (logged: the benchmark run on a quiet machine reads the [bench] lines). Nothing
-    UI selected, or equal canvases, costs no re-layout at all."""
+    against equal canvases (logged: the benchmark run on a quiet machine reads the [bench] lines). With
+    nothing changing no frame re-lays the scene out: the stored values are kept until an edit, the
+    selection or a canvas changes; nothing UI selected, or equal canvases, costs no re-layout at all."""
     s = await setup(ed)
     made = await ed.call("create_scene", name="ManyUi", type="UI", path="scenes/ManyUi")
     scene = made["scene"]["id"]
@@ -428,6 +429,7 @@ async def test_inspector_stored_layout_cost(ed: Editor):
             results[label] = await stored_layout_ms(ed)
             print(f"[bench] Inspector stored layout, 300 UI elements, canvases {label}: {results[label][0]:.3f} ms re-layout, "
                   f"{results[label][1]:.3f} ms frame (median of 60)", flush=True)
+        ed.check_eq(results["differ, selected"][0], 0.0, "selected, nothing changing: the stored layout is kept, no re-layout a frame")
         ed.check_eq(results["differ, none selected"][0], 0.0, "nothing UI selected: no re-layout")
         ed.check_eq(results["equal, selected"][0], 0.0, "equal canvases: no re-layout")
     finally:
