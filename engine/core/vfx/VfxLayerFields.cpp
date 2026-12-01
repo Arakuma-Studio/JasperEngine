@@ -347,6 +347,11 @@ namespace {
         std::vector<FieldDesc> t;
         const char* g = "Lettering";
         lfAdd(t, g, lfToken("title", "Title", FieldType::Asset, AssetKind::TitleArt));
+        // When `title` is empty and both are set, New From Starter / add_layer creates the
+        // `.titleart` from the template (R17) and fills `title`; a layer with no `title` draws
+        // nothing. So a built-in Starter or Layer Preset carries its lettering as words, not as a file.
+        lfAdd(t, g, lfTip(lfToken("text", "Text", FieldType::Text), "The words a new title is made from"));
+        lfAdd(t, g, lfTip(lfToken("template", "Template", FieldType::Text), "The Title Library template a new title is made from (sfx/impact, ...)"));
         lfAdd(t, g, lfTip(lfToken("animation", "Animation", FieldType::Text), "One of the title's animations, by name"));
         lfAdd(t, g, lfEnum("space", "Space", "world", {{"world", "World"}, {"screen", "Screen"}}));
         lfAdd(t, g, lfEnum("facing", "Facing", "camera", lfFacingNoneCamera()));

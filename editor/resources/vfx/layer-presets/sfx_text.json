@@ -26,6 +26,8 @@
     "placement": {
       "position": [1.9, 2.75, 0.4]
     },
+    "text": "ドン!",
+    "template": "sfx/impact",
     "animation": "SFX",
     "scale": 1.15
   },
@@ -33,9 +35,5 @@
     "marker": true,
     "path": "none",
     "role": "main"
-  },
-  "lettering": {
-    "text": "ドン!",
-    "template": "sfx/impact"
   }
 }
