@@ -23,10 +23,12 @@
 #include "command/CommandHistory.h"
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/ImportPrefabCmd.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "command/type/PrefabOverrideCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
+#include "mcp/McpValues.h"
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
 
@@ -60,6 +62,14 @@ namespace {
         "} }\n";
     const char* kSpinner = "return { properties = { { name = 'rate', type = 'float', default = 3 } } }\n";
     const char* kIdle = "return { properties = { { name = 'pause', type = 'float', default = 0.5 } } }\n";
+    // properties named like a script entry's own keys (path, type, enabled), lists among them
+    const char* kWalker =
+        "return { properties = {\n"
+        "  { name = 'life', type = 'int', default = 3 },\n"
+        "  { name = 'path', type = 'list', of = 'vec2' },\n"
+        "  { name = 'type', type = 'string', default = 'grunt' },\n"
+        "  { name = 'loot', type = 'list', of = 'int' },\n"
+        "} }\n";
 
     std::string readBytes(const fs::path& path) {
         std::ifstream in(path, std::ios::binary);
@@ -133,6 +143,7 @@ namespace {
             std::ofstream(root / "lua" / "mover.lua", std::ios::binary) << kMover;
             std::ofstream(root / "lua" / "spinner.lua", std::ios::binary) << kSpinner;
             std::ofstream(root / "lua" / "idle.lua", std::ios::binary) << kIdle;
+            std::ofstream(root / "lua" / "walker.lua", std::ios::binary) << kWalker;
             project = openProject(root);
             std::string error;
             sceneId = project->createSceneNow("Level", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
@@ -524,3 +535,87 @@ TEST_F(PrefabScriptOverride, OlderOverridesLoadBehaveAndSaveUnchanged) {
 }
 
 }  // namespace PrefabScriptOverrideTest_cpp
+
+namespace PrefabScriptOverrideTest_cpp {
+
+namespace {
+
+    // the walker's four properties in one batch, as set_properties and the place op build them
+    bool setWalkerBatch(Project* project, SceneProject* sceneProject, Entity entity, std::string& error) {
+        using Json = nlohmann::json;
+        std::vector<mcp::McpValues::Change> changes;
+        const auto change = [&](const std::string& property, Json value) {
+            mcp::McpValues::Change c;
+            c.component = ComponentType::ScriptComponent;
+            c.property = property;
+            c.value = std::move(value);
+            changes.push_back(std::move(c));
+        };
+        change("scripts[0].life", 7);
+        change("scripts[0].path", Json::array({Json::array({1.0, 2.0}), Json::array({3.0, 4.0})}));
+        change("scripts[0].type", "archer");
+        change("scripts[0].loot", Json::array({5, 6}));
+        auto* multi = new MultiPropertyCmd();
+        if (!mcp::McpValues::appendChangeCommands(project, sceneProject, {entity}, changes, *multi, error)) {
+            delete multi;
+            return false;
+        }
+        multi->setNoMerge();
+        return CommandHandle::get(sceneProject->id)->addCommandNoMerge(multi);
+    }
+
+    // every walker property there, with the batch's values (or the defaults)
+    void expectWalker(Scene* scene, Entity entity, bool set, const std::string& when) {
+        SCOPED_TRACE(when);
+        ScriptComponent* component = scene->findComponent<ScriptComponent>(entity);
+        ASSERT_NE(component, nullptr) << "the Script component";
+        ASSERT_EQ(component->scripts.size(), 1u);
+        EXPECT_EQ(component->scripts[0].className, "walker");
+        EXPECT_EQ(component->scripts[0].path.path, "walker.lua") << "the script's own path";
+        EXPECT_TRUE(component->scripts[0].enabled);
+        ScriptProperty* life = findProp(*component, "walker", "life");
+        ScriptProperty* path = findProp(*component, "walker", "path");
+        ScriptProperty* type = findProp(*component, "walker", "type");
+        ScriptProperty* loot = findProp(*component, "walker", "loot");
+        ASSERT_TRUE(life && path && type && loot) << "every property is still declared";
+        EXPECT_EQ(life->valueRef<int>(), set ? 7 : 3);
+        EXPECT_EQ(type->valueRef<std::string>(), set ? "archer" : "grunt");
+        EXPECT_EQ(path->valueRef<ScriptPropertyList>().items.size(), set ? 2u : 0u);
+        EXPECT_EQ(loot->valueRef<ScriptPropertyList>().items.size(), set ? 2u : 0u);
+        if (set && path->valueRef<ScriptPropertyList>().items.size() == 2u) {
+            const Vector2* second = std::get_if<Vector2>(&path->valueRef<ScriptPropertyList>().items[1]);
+            ASSERT_NE(second, nullptr);
+            EXPECT_FLOAT_EQ(second->y, 4.0f);
+        }
+    }
+
+}
+
+// Several script properties set in one batch (McpValues::appendChangeCommands: set_properties,
+// the place op): a list, and properties named like a script entry's own keys, reach the
+// properties and leave the entry whole, on a prefab instance and a plain GameObject, through
+// undo, redo, save and reload
+TEST_F(PrefabScriptOverride, ABatchOfScriptPropertiesKeepsTheScriptWhole) {
+    const Entity hero = addScripted("Hero", {"walker.lua"});
+    createPrefab(hero, "prefabs/Walker.prefab");
+    const Entity plain = addScripted("Plain", {"walker.lua"});
+    for (const Entity entity : {hero, plain}) {
+        std::string error;
+        ASSERT_TRUE(setWalkerBatch(project.get(), sceneProject(), entity, error)) << error;
+        expectWalker(scene(), entity, true, "after the batch");
+    }
+    EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[walker].life", "scripts[walker].path", "scripts[walker].type", "scripts[walker].loot"}));
+    ASSERT_TRUE(history()->undo());
+    expectWalker(scene(), plain, false, "the plain one's batch undone");
+    ASSERT_TRUE(history()->undo());
+    expectWalker(scene(), hero, false, "the instance's batch undone");
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(history()->redo());
+    expectWalker(scene(), hero, true, "redone");
+    expectWalker(scene(), plain, true, "redone");
+    reload("scenes/Level.scene");
+    expectWalker(scene(), findNamed("Hero"), true, "the instance reloaded");
+    expectWalker(scene(), findNamed("Plain"), true, "the plain one reloaded");
+}
+
+}
