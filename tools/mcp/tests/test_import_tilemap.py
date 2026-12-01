@@ -240,8 +240,7 @@ async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
     await ed.call("add_component", scene=sid, entity=player, component="audiosource")
     grid_path = layers["Decor"]["path"].rsplit("/", 1)[0]
     await ed.call("create_entity", scene=sid, name="My Layer", parent={"path": grid_path}, components=["tilemaplayer"])
-    tileset = (await ed.call("get_entity", scene=sid, entity=decor, components=["tilemaplayer"]))["components"]["tilemaplayer"]["tileset"]
-    tileset_path = tileset if isinstance(tileset, str) else tileset.get("path")
+    tileset_path = first([f for f in made["tileset_files"] if f.endswith("Terrain.tileset")], f"Decor's tileset among {made['tileset_files']}", ed)
     await ed.call("edit_tileset", path="assets/" + tileset_path, tiles=[{"id": 1, "collision": {"mode": "full"}}], output=True)
     lua = ed.project / script
     lua.write_text(lua.read_text().replace("    },\n}", "        {name = \"mine\", type = \"int\", default = 0},\n    },\n}"))
@@ -336,7 +335,8 @@ async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
     await ed.call("sync_files", full=True)
     sid = (await ed.call("open_scene", scene="S50 Import.scene"))["scene"]["id"]
     grid = (await ed.call("find_entities", scene=sid, name="s50"))["entities"][0]["id"]
-    (folder / "s50.tmj").write_text(json.dumps(tiled_map([2, 2, 2, 0])))
+    # another size too: a change inside the file system's time granularity is still seen
+    (folder / "s50.tmj").write_text(json.dumps(tiled_map([2, 2, 2, 0]), indent=1))
     await ed.call("sync_files", paths=[S50_MAP])
 
     async def reimported():
