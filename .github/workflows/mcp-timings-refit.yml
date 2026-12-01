@@ -23,10 +23,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A scheduled run after this workflow already ran on main in the last 20 h (the CI host dispatches it at
+  # the schedule's time; GitHub's schedule fires late) skips the refit (tools/ci/scheduled_guard.py)
+  scheduled:
+    name: Skip a late scheduled run
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read  # this workflow's other runs
+    outputs:
+      skip: ${{ steps.scheduled.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/ci/scheduled_guard.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Skip a late scheduled run
+        id: scheduled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/scheduled_guard.py --window-hours 20
+      - name: "Skipped: another run of this workflow ran"
+        if: steps.scheduled.outputs.skip == 'true'
+        run: echo "::notice::a run of this workflow already ran on main in the last 20 h; this scheduled one skips every job"
+
   refit:
     name: Refit the MCP shard timings
+    needs: scheduled
     # not on a fork: its CI runs are not this repository's
-    if: github.repository == 'Arakuma-Studio/JasperEngine'
+    if: ${{ !cancelled() && github.repository == 'Arakuma-Studio/JasperEngine' && needs.scheduled.outputs.skip != 'true' }}
     runs-on: ubuntu-slim
     timeout-minutes: 30
     permissions:
