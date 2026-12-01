@@ -111,7 +111,8 @@ namespace {
         jasperengine::test::TempDir dir;
         fs::path root;
         fs::path maps;
-        std::unique_ptr<Project> project;
+        // useProjectPaths registers the project for the binary's end (releaseAtExit): it outlives the test
+        Project* project = nullptr;
         uint32_t sceneId = NULL_PROJECT_SCENE;
 
         void SetUp() override {
@@ -134,11 +135,13 @@ namespace {
                 jasperengine::editor::pixelart::PixelImage png(64, 64);
                 ASSERT_TRUE(png.savePng(maps / "art" / image));
             }
-            project = std::make_unique<Project>();
+            static std::vector<std::unique_ptr<Project>> keptAlive;
+            keptAlive.push_back(std::make_unique<Project>());
+            project = keptAlive.back().get();
             project->setSkipProjectLock(true);
-            jasperengine::editor::test::useProjectPaths(project.get());
+            jasperengine::editor::test::useProjectPaths(project);
             ASSERT_TRUE(project->loadProject(root, false));
-            jasperengine::editor::test::useProjectPaths(project.get());
+            jasperengine::editor::test::useProjectPaths(project);
             std::string error;
             sceneId = project->createSceneNow("Level", SceneType::SCENE_2D, {}, false, UnsavedChoice::Discard, &error);
             ASSERT_NE(project->getScene(sceneId), nullptr) << error;
@@ -155,13 +158,13 @@ namespace {
         ImportPlan planOf(const std::string& file) {
             ImportPlan plan;
             std::vector<ImportProblem> problems;
-            EXPECT_TRUE(loadPlan(project.get(), maps / file, plan, problems)) << (problems.empty() ? std::string() : problems[0].message);
+            EXPECT_TRUE(loadPlan(project, maps / file, plan, problems)) << (problems.empty() ? std::string() : problems[0].message);
             return plan;
         }
 
         MapImportOptions optionsFor(const std::string& file) {
             MapImportOptions options;
-            options.project = project.get();
+            options.project = project;
             options.sceneId = sceneId;
             options.mapFile = maps / file;
             return options;
@@ -246,7 +249,7 @@ namespace {
         // a prefab of one GameObject with the Lua script `script` (lua/), as the user would make one
         fs::path makePrefab(const std::string& name, const std::string& script) {
             Scene* s = scene();
-            auto* create = new CreateEntityCmd(project.get(), sceneId, name, EntityCreationType::GAMEOBJECT);
+            auto* create = new CreateEntityCmd(project, sceneId, name, EntityCreationType::GAMEOBJECT);
             EXPECT_TRUE(history()->addCommandNoMerge(create));
             const Entity entity = create->getEntity();
             ScriptEntry entry;
@@ -260,8 +263,8 @@ namespace {
             component.scripts = scripts;
             s->addComponent<ScriptComponent>(entity, component);
             const fs::path path = fs::path("prefabs") / (name + ".prefab");
-            EXPECT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, path, Stream::encodeEntity(entity, s, project.get(), sceneProject()))));
-            EXPECT_TRUE(history()->addCommandNoMerge(new DeleteEntityCmd(project.get(), sceneId, entity)));
+            EXPECT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project, sceneId, path, Stream::encodeEntity(entity, s, project, sceneProject()))));
+            EXPECT_TRUE(history()->addCommandNoMerge(new DeleteEntityCmd(project, sceneId, entity)));
             return path;
         }
     };
@@ -650,13 +653,13 @@ TEST_F(LevelImportApplyTest, GeneratedScriptsEnumsAndPlacementMatchTheGolden) {
     ASSERT_NE(scripts, nullptr);
     ASSERT_EQ(scripts->scripts.size(), 1u);
     EXPECT_EQ(scripts->scripts[0].className, "Player");
-    const std::optional<PrefabPlacement> player = objectplacement::ownPlacementOf(project.get(), "assets/maps/Player.prefab");
+    const std::optional<PrefabPlacement> player = objectplacement::ownPlacementOf(project, "assets/maps/Player.prefab");
     ASSERT_TRUE(player.has_value());
     EXPECT_EQ(player->maxPerLevel, 1);
     EXPECT_EQ(player->limit, PlacementLimit::MoveExisting);
     EXPECT_EQ(player->chain, "friend");
     EXPECT_NEAR(player->color.x, 0xb8 / 255.0, 1e-5);
-    const std::optional<PrefabPlacement> door = objectplacement::ownPlacementOf(project.get(), "assets/maps/Door.prefab");
+    const std::optional<PrefabPlacement> door = objectplacement::ownPlacementOf(project, "assets/maps/Door.prefab");
     ASSERT_TRUE(door.has_value());
     EXPECT_EQ(door->maxPerLevel, 2);
     EXPECT_EQ(door->limit, PlacementLimit::Prevent);
@@ -709,7 +712,7 @@ TEST_F(LevelImportApplyTest, PrefabMappingFollowsItsThreeSteps) {
     EXPECT_EQ(readText(root / "lua" / "Player.lua"), ownScript) << "never written over";
 
     // R143: the mapping is the .meta's, and the next import uses it
-    const MapImportMeta meta = readImportMeta(project.get(), maps / "ldtk_levels.ldtk");
+    const MapImportMeta meta = readImportMeta(project, maps / "ldtk_levels.ldtk");
     ASSERT_TRUE(meta.found);
     EXPECT_EQ(meta.prefabs.at("Player"), guard.generic_string());
     EXPECT_NE(std::find(meta.fields.at("Player").begin(), meta.fields.at("Player").end(), "life"), meta.fields.at("Player").end());
@@ -784,16 +787,16 @@ TEST_F(LevelImportApplyTest, LinkedReimportMatchesBySourceId) {
     const Entity decor = made(world, "lv-start-decor");
     const Entity player = made(world, "ent-player");
     const Entity doorA = made(world, "ent-door-a");
-    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), sceneId, decor, ComponentType::TilemapCollider2DComponent)));
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project, sceneId, decor, ComponentType::TilemapCollider2DComponent)));
     EXPECT_TRUE(linkedCells(scene(), decor));
-    EXPECT_TRUE(fileOwned(project.get(), sceneProject(), player, ComponentType::Transform, "position"));
-    EXPECT_TRUE(fileOwned(project.get(), sceneProject(), player, ComponentType::ScriptComponent, "scripts[0].life"));
-    EXPECT_TRUE(fileOwned(project.get(), sceneProject(), made(world, "lv-start"), ComponentType::LevelComponent, "size"));
-    EXPECT_FALSE(fileOwned(project.get(), sceneProject(), decor, ComponentType::Transform, "position"));
+    EXPECT_TRUE(fileOwned(project, sceneProject(), player, ComponentType::Transform, "position"));
+    EXPECT_TRUE(fileOwned(project, sceneProject(), player, ComponentType::ScriptComponent, "scripts[0].life"));
+    EXPECT_TRUE(fileOwned(project, sceneProject(), made(world, "lv-start"), ComponentType::LevelComponent, "size"));
+    EXPECT_FALSE(fileOwned(project, sceneProject(), decor, ComponentType::Transform, "position"));
 
     // nothing changed: no step
     const size_t before = history()->position();
-    MapImportResult same = reimportMapImport(project.get(), sceneId, world);
+    MapImportResult same = reimportMapImport(project, sceneId, world);
     ASSERT_TRUE(same.ok) << same.problem.message;
     EXPECT_FALSE(same.changed);
     EXPECT_EQ(history()->position(), before);
@@ -822,7 +825,7 @@ TEST_F(LevelImportApplyTest, LinkedReimportMatchesBySourceId) {
         }
     }
     writeText(maps / "ldtk_levels.ldtk", map.dump());
-    const MapImportResult again = reimportMapImport(project.get(), sceneId, world);
+    const MapImportResult again = reimportMapImport(project, sceneId, world);
     ASSERT_TRUE(again.ok) << again.problem.message;
     EXPECT_TRUE(again.changed);
     EXPECT_EQ(history()->position(), before + 1) << "one undo step";
@@ -848,7 +851,7 @@ TEST_F(LevelImportApplyTest, LinkedReimportMatchesBySourceId) {
 TEST_F(LevelImportApplyTest, ACopyOfAnImportRootIsUnlinked) {
     const MapImportResult result = importMap("objects.tmj", [](MapImportOptions& o) { o.linked = true; });
     ASSERT_TRUE(result.ok);
-    auto* duplicate = new DuplicateEntityCmd(project.get(), sceneId, {result.root});
+    auto* duplicate = new DuplicateEntityCmd(project, sceneId, {result.root});
     ASSERT_TRUE(history()->addCommandNoMerge(duplicate));
     ASSERT_EQ(duplicate->getCreatedRoots().size(), 1u);
     const Entity copy = duplicate->getCreatedRoots().front();
@@ -859,7 +862,7 @@ TEST_F(LevelImportApplyTest, ACopyOfAnImportRootIsUnlinked) {
 // R81, R141: an S50 import keeps S50's mapping until Upgrade Import converts it in one undo step
 TEST_F(LevelImportApplyTest, AnEarlierImportUpgradesInOneStep) {
     ImportTarget target;
-    target.project = project.get();
+    target.project = project;
     target.sceneId = sceneId;
     target.mapFile = maps / "objects.tmj";
     target.linked = true;
@@ -870,7 +873,7 @@ TEST_F(LevelImportApplyTest, AnEarlierImportUpgradesInOneStep) {
     const Entity ground = earlier.layers.front();
 
     const size_t before = history()->position();
-    const MapImportResult upgraded = upgradeImport(project.get(), sceneId, grid);
+    const MapImportResult upgraded = upgradeImport(project, sceneId, grid);
     ASSERT_TRUE(upgraded.ok) << upgraded.problem.message;
     EXPECT_EQ(history()->position(), before + 1);
     EXPECT_FALSE(isEarlierImport(scene(), grid));
