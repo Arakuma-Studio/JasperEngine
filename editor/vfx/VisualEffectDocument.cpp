@@ -8,6 +8,7 @@
 #include "command/CommandHistory.h"
 #include "command/CommandNames.h"
 #include "command/type/WriteFilesCmd.h"
+#include "titleart/TitleArtDocument.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
@@ -118,8 +119,18 @@ namespace {
         // through the asset database by the next preview or check: it learns them now
         VfxDocRegistry& reg = vfxDocRegistry();
         bool assets = false;
-        for (const fs::path& path : changed) assets = assets || !Util::isVfxFile(FileUtils::pathToUtf8(path));
+        std::vector<fs::path> titles;
+        for (const fs::path& path : changed) {
+            assets = assets || !Util::isVfxFile(FileUtils::pathToUtf8(path));
+            if (Util::isTitleArtFile(FileUtils::pathToUtf8(path))) titles.push_back(path);
+        }
         if (assets && reg.project) reg.project->refreshAssetDatabase(true);
+        // an undo or redo of such a step puts the .titleart back: its open document reloads
+        // (TitleSfx.h's sfxTitleFilesWritten, minus the asset refresh done above)
+        if (!titles.empty()) {
+            TitleArtDocument::filesChanged(titles);
+            TitleArtDocument::notifyChanged(titles);
+        }
         vfxedit::VisualEffectDocuments::filesChanged(changed);
         if (vfxDocRegistry().filesWrittenHook) vfxDocRegistry().filesWrittenHook(changed);
     }
@@ -227,7 +238,7 @@ std::shared_ptr<vfxedit::VisualEffectDocument> vfxedit::VisualEffectDocuments::c
         vfxDocFail(error, "writing '" + path + "' failed" + (failure->empty() ? std::string() : " (" + *failure + ")"));
         return nullptr;
     }
-    return open(project, absolute.string(), error);
+    return open(project, FileUtils::pathToUtf8(absolute), error);
 }
 
 std::shared_ptr<vfxedit::VisualEffectDocument> vfxedit::VisualEffectDocuments::find(const fs::path& absolute) {
