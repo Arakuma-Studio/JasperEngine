@@ -12,6 +12,7 @@
 #include "Exporter.h"
 #include "export/ExportFiles.h"
 #include "Project.h"
+#include "asset/ExcludedFolders.h"
 #include "platform/AndroidIcons.h"
 #include "platform/AndroidPackager.h"
 #include "util/PngWriter.h"
@@ -177,6 +178,23 @@ TEST(AndroidIcons, AdaptiveLayersAtEveryDensity) {
     settings.launcherIcon = "bg.png";
     ASSERT_TRUE(platform::writeAndroidLauncherIcons(settings, dir.path(), dir / "res", "ic_launcher", icons, error)) << error;
     EXPECT_FALSE(fs::exists(dir / "res" / "mipmap-anydpi-v26" / "ic_launcher.xml"));
+}
+
+// A launcher icon inside an Excluded Folder (docs/specs/excluded-folders.md): the setting names the
+// file and the export reads it by path, so it works there (the Arcade port's tools/android/ic_launcher.png)
+TEST(AndroidIcons, LauncherIconInsideAnExcludedFolder) {
+    TestTempDir dir("android-icons-excluded");
+    writeSquare(dir / "tools" / "android" / "ic_launcher.png", 192, 0, 128, 255);
+    ExcludedFolders::set(dir.path(), {"tools"});
+    ASSERT_TRUE(ExcludedFolders::isExcluded(dir / "tools" / "android" / "ic_launcher.png"));
+    AndroidProjectSettings settings;
+    settings.launcherIcon = "tools/android/ic_launcher.png";
+    platform::AndroidIcons icons;
+    std::string error;
+    const bool written = platform::writeAndroidLauncherIcons(settings, dir.path(), dir / "res", "ic_launcher", icons, error);
+    ExcludedFolders::clear();
+    ASSERT_TRUE(written) << error;
+    expectDensities(dir / "res", "ic_launcher");
 }
 
 }  // namespace android_icons_test
