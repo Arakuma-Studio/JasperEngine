@@ -676,7 +676,7 @@ TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
 
 // R87: a player whose build lacks a receiver's baked variant draws it with the plain one, and says so
 // once ("is not in this build"), not also as an R55 fallback ("no baked lighting"). The build is the
-// test's shader folder holding the plain variant alone, with the runtime compiler off ('Vc3' floors:
+// test's shader folder without the receiver's variant, with the runtime compiler off ('Vc3' floors:
 // variants no other test made)
 TEST_F(BakedLightingGpu, AVariantTheBuildLacksWarnsOnce){
     JASPER_REQUIRE_GPU();
@@ -689,22 +689,32 @@ TEST_F(BakedLightingGpu, AVariantTheBuildLacksWarnsOnce){
     const ShaderKey plainKey = ShaderPool::getShaderKey(ShaderType::MESH, plain.shaderProperties, plain.customShaderId);
     ASSERT_EQ(plain.shaderProperties & ShaderPool::getBakedLightingMask(), 0u);
 
-    // the build: the plain variant's file in the shader folder
+    // the build: the plain variant's file in the shader folder, and the built-in Lit's baked one (a
+    // build ships it: the Lit Quality fork's stand-in while the fork's is created)
+    const uint64_t bakedProperties = plain.shaderProperties | ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::MASKS);
     const std::string reference = ShaderPool::getCustomShaderName(plain.customShaderId);
-    CustomShaderSources sources;
-    if (!reference.empty())
-        sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, nullptr);
-    ShaderData built;
-    std::string error;
-    ASSERT_TRUE(ShaderVariantCompiler::compile(plainKey, ShaderPool::getShaderBackend(), reference.empty() ? nullptr : &sources, built, &error)) << error;
-    const std::filesystem::path file = std::filesystem::path(TestSystem::get().getShaderPath()) /
-        (ShaderPool::getShaderStr(ShaderType::MESH, plain.shaderProperties, plain.customShaderId) + "_" + ShaderPool::getShaderLangStr() + ".sdat");
-    ASSERT_TRUE(ShaderDataSerializer::writeToFile(file.string(), ShaderPool::getStorageKey(plainKey), built, &error)) << error;
-    RuntimeShaderCompiler::setEnabled(false);
+    std::vector<std::filesystem::path> files;
     struct BuildReset{
-        std::filesystem::path file;
-        ~BuildReset(){ RuntimeShaderCompiler::setEnabled(true); std::error_code ec; std::filesystem::remove(file, ec); }
-    } reset{file};
+        std::vector<std::filesystem::path>* files;
+        ~BuildReset(){
+            RuntimeShaderCompiler::setEnabled(true);
+            std::error_code ec;
+            for (const std::filesystem::path& file : *files) std::filesystem::remove(file, ec);
+        }
+    } reset{&files};
+    for (const ShaderKey key : {plainKey, ShaderPool::getShaderKey(ShaderType::MESH, bakedProperties, 0)}){
+        const uint16_t customId = ShaderPool::getCustomIdFromKey(key);
+        CustomShaderSources sources;
+        if (customId)
+            sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, nullptr);
+        ShaderData built;
+        std::string error;
+        ASSERT_TRUE(ShaderVariantCompiler::compile(key, ShaderPool::getShaderBackend(), customId ? &sources : nullptr, built, &error)) << error;
+        files.push_back(std::filesystem::path(TestSystem::get().getShaderPath()) /
+            (ShaderPool::getShaderStr(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), customId) + "_" + ShaderPool::getShaderLangStr() + ".sdat"));
+        ASSERT_TRUE(ShaderDataSerializer::writeToFile(files.back().string(), ShaderPool::getStorageKey(key), built, &error)) << error;
+    }
+    RuntimeShaderCompiler::setEnabled(false);
 
     LogCapture log;
     Mesh floor(&scene);
