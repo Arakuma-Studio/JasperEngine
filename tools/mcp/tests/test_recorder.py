@@ -477,7 +477,8 @@ def clock_steps(ed: Editor, files: list, label: str) -> list:
     for path in files:
         centre, _, _ = red_centre(Path(path).read_bytes())
         ed.check(centre >= 0, f"{label}: {Path(path).name} shows the clock")
-        steps.append(round((centre * 2 - 20 - 16) / COUNTER_STEP))
+        # (the 16 px square's centre sits on a half pixel: k + 0.5 px from its left edge's step, never a tie)
+        steps.append(round(centre - (20 + 16) / 2 - 0.5))
     return steps
 
 
