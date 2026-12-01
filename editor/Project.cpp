@@ -7171,6 +7171,7 @@ void editor::Project::resetConfigs() {
     setParticleWorldBudget(0);
     setParticleQaSettings(ParticleQaSettings());
     setProcMatQaSettings(procmat::ProcMatQaSettings());
+    setVfxQaSettings(vfxedit::VfxQaSettings());
     setShaderCreationSettings(ShaderCreationProjectSettings());
     setSaveGameSettings(SaveGameSettings());
     windowMode = defaultWindowMode;

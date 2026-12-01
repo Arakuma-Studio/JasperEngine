@@ -6,10 +6,12 @@
 #include "EditorHost.h"
 #include "Project.h"
 #include "Theme.h"
+#include "VfxReport.h"
 #include "VisualEffectDocument.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
+#include "window/widget/ParticleChecksPanel.h"
 #include "vfx/VfxDocumentOps.h"
 
 #include "imgui.h"
@@ -39,6 +41,29 @@ namespace {
     VfxInspectorState& vfxInspectorState() {
         static VfxInspectorState* state = new VfxInspectorState();
         return *state;
+    }
+
+    // the Checks section's last report-only run: made again only when the document's path, rev or
+    // the platform changes, so the page costs nothing between edits
+    struct VfxInspectorChecks {
+        std::string path;
+        uint64_t rev = 0;
+        std::string platform = "mobile";
+        bool valid = false;
+        qa::Json report;
+        std::string error;
+    };
+
+    VfxInspectorChecks& vfxInspectorChecks() {
+        static VfxInspectorChecks* checks = new VfxInspectorChecks();
+        return *checks;
+    }
+
+    ImVec4 vfxInspectorStatusColor(const std::string& status) {
+        if (status == "FAIL") return Theme::Colors::ErrorText;
+        if (status == "WARN") return Theme::Colors::WarningText;
+        if (status == "PASS") return ImVec4(0.40f, 0.78f, 0.45f, 1.0f);
+        return ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
     }
 
     void vfxInspectorCommit(VfxInspectorState& state, const vfx::VfxDocument& next, const char* stepName, const std::string& mergeKey) {
@@ -193,11 +218,74 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
     }
 }
 
-// The preview render and the checks land with their own milestones (M2, M4): until then these
-// sections draw nothing and the page shows the rest.
+// The preview render lands with its own milestone (M2): until then this section draws nothing and
+// the page shows the rest.
 
 void vfxedit::drawVfxAssetPreview(Project*, VisualEffectDocument&) {
 }
 
-void vfxedit::drawVfxAssetChecks(Project*, VisualEffectDocument&) {
+void vfxedit::drawVfxAssetChecks(Project* project, VisualEffectDocument& document) {
+    VfxInspectorChecks& checks = vfxInspectorChecks();
+    if (!checks.valid || checks.path != document.projectPath() || checks.rev != document.rev()) {
+        // the report only (frames 0): the request builder the Designer, check --vfx and preview_vfx share
+        VfxPreviewRequest request;
+        request.path = document.projectPath();
+        request.hasDocument = true;
+        request.document = document.doc();
+        request.frames = 0;
+        request.platform = checks.platform;
+        checks.report = qa::Json();
+        checks.error.clear();
+        if (!runVfxCheck(project, request, checks.report, checks.error)) checks.report = qa::Json();
+        checks.path = document.projectPath();
+        checks.rev = document.rev();
+        checks.valid = true;
+    }
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Checks");
+    UIProbe::item("asset.vfx.checks");
+    static const char* const platforms[] = {"mobile", "web", "desktop"};
+    int platform = 0;
+    for (int i = 0; i < 3; i++) {
+        if (checks.platform == platforms[i]) platform = i;
+    }
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+    if (ImGui::Combo("Platform##vfx_checks", &platform, platforms, 3)) {
+        checks.platform = platforms[platform];
+        checks.valid = false;
+    }
+    UIProbe::item("asset.vfx.checks.platform");
+    if (!checks.error.empty()) {
+        ImGui::TextColored(Theme::Colors::ErrorText, "%s", checks.error.c_str());
+        return;
+    }
+    if (!checks.report.is_object()) return;
+    const std::string verdict = checks.report.value("verdict", "");
+    ImGui::TextColored(vfxInspectorStatusColor(verdict), "%s", verdict.c_str());
+    ImGui::SameLine();
+    textfit::wrappedDisabled("From the document alone: the checks that need pixels SKIP (preview the effect for them). Cost is an estimate, "
+                             "not measured on a device, and a metric cannot judge the look.");
+
+    const std::vector<ParticleChecksPanel::Row> rows = ParticleChecksPanel::rowsOf(checks.report);
+    if (rows.empty() || !ImGui::BeginTable("##vfx_asset_checks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+    ImGui::TableSetupColumn("Check");
+    ImGui::TableSetupColumn("Status");
+    ImGui::TableSetupColumn("Measured");
+    ImGui::TableSetupColumn("Why / Fix", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+    ImGui::TableHeadersRow();
+    for (const ParticleChecksPanel::Row& row : rows) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(row.id.c_str());
+        UIProbe::item("asset.vfx.checks.row." + row.id);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(vfxInspectorStatusColor(row.status), "%s", row.status.c_str());
+        UIProbe::item("asset.vfx.checks.status." + row.id + "." + row.status);
+        ImGui::TableNextColumn();
+        ImGui::TextWrapped("%s", row.measured.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextWrapped("%s", row.detail.c_str());
+    }
+    ImGui::EndTable();
 }

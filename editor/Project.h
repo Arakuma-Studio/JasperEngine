@@ -37,6 +37,7 @@
 #include "physics/PlacementSettings.h"
 #include "particles/ParticleQaSettings.h"
 #include "procmat/ProcMatQaSettings.h"
+#include "vfx/VfxQaSettings.h"
 #include "navigation/NavigationProjectSettings.h"
 #include "voxel/VoxelProjectSettings.h"
 #include "render/shadow/ShadowTiers.h"
@@ -1199,6 +1200,7 @@ namespace jasperengine::editor{
         uint32_t particleWorldBudget = 0;
         ParticleQaSettings particleQa;
         procmat::ProcMatQaSettings procMatQa;
+        vfxedit::VfxQaSettings vfxQa;
         ShaderCreationProjectSettings shaderCreationSettings;
         SaveGameSettings saveGameSettings;
         AudioSettings audioSettings;
@@ -2445,6 +2447,9 @@ namespace jasperengine::editor{
         // Project Settings > Graphics > Material Checks (S90 R36)
         const procmat::ProcMatQaSettings& getProcMatQaSettings() const { return procMatQa; }
         void setProcMatQaSettings(const procmat::ProcMatQaSettings& settings) { procMatQa = settings; }
+        // Project Settings > Graphics > Visual Effect Checks (VFX R96)
+        const vfxedit::VfxQaSettings& getVfxQaSettings() const { return vfxQa; }
+        void setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { vfxQa = settings; }
 
         const ThreadingProjectSettings& getThreadingSettings() const;
         // Stores them and applies what applies live (the reserve, the web pump budget) to
