@@ -272,6 +272,11 @@ namespace jasperengine{
 		std::vector<std::pair<Entity, bool>> pendingFreezes3D;
 #endif
 
+		// inside fixedUpdate (the step and its callbacks), and a rebuildWorlds asked for there
+		bool inPhysicsUpdate = false;
+		bool rebuildPending = false;
+		bool rebuildPendingKeepVelocities = false;
+
 		// the last fixed step (extrapolated bodies are drawn ahead by a part of it)
 		float lastFixedStep = 1.0f / 60.0f;
 		// the write-back's bodies in hierarchy order, and the Transforms written in this pass
@@ -959,6 +964,8 @@ namespace jasperengine{
 #endif
 
 		void load() override;
+		// load's work: bodies, then joints, in the components' order or the hierarchy's
+		void loadBodies(bool hierarchyOrder);
 		// load() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
 		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
 		// model still parses on a worker has that model loaded now.
@@ -969,8 +976,14 @@ namespace jasperengine{
 		// and Jolt repeat a run only from the same history (ids, free lists, broad phase), so
 		// without it a Play would run on what earlier Plays left. A 3D world that still holds
 		// bodies of other owners (voxel blocks, terrain worlds) is kept, its own bodies made again
-		// in it. Not inside a step.
-		void restartWorlds();
+		// in it. Not inside a step. keepContactPairs: the pairs touching stay known to the contact
+		// callbacks (rebuildWorlds), otherwise they start empty (a Play's start).
+		void restartWorlds(bool keepContactPairs = false);
+		// Lua scene:rebuildPhysics (docs/specs/physics-rebuild-worlds.md): restartWorlds, then every
+		// body and joint made again at once in the scene's hierarchy order, where its Transform is,
+		// still unless keepVelocities. Inside fixedUpdate (the step, the contact callbacks after it)
+		// it runs when fixedUpdate ends and returns false; true when done now.
+		bool rebuildWorlds(bool keepVelocities = false);
 		void draw() override;
 		void destroy() override;
 		void update(double dt) override;

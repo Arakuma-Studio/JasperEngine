@@ -212,7 +212,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getActionSystem", "getAudioSystem", "getPhysicsSystem", "getNavigationSystem", "getChangeTick",
             "findEntitiesWith", "findChangedEntities", "markChanged",
             "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
-            "gravity2D", "gravity3D", "physicsInterpolation", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
+            "gravity2D", "gravity3D", "physicsInterpolation", "rebuildPhysics", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
             "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",

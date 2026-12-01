@@ -811,6 +811,10 @@ bool Scene::isPhysicsInterpolation() const{
     return const_cast<Scene*>(this)->getSystem<PhysicsSystem>()->isInterpolation();
 }
 
+bool Scene::rebuildPhysics(bool keepVelocities){
+    return getSystem<PhysicsSystem>()->rebuildWorlds(keepVelocities);
+}
+
 void Scene::setPhysics2DSubSteps(int subSteps){
 #ifdef JASPERENGINE_PHYSICS_2D
     getSystem<PhysicsSystem>()->setSubSteps2D(subSteps);

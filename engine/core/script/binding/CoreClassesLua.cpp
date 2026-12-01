@@ -4329,6 +4329,11 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             luabridge::overload<Vector3>(&Scene::setGravity3D),
             luabridge::overload<float, float, float>(&Scene::setGravity3D))
         .addProperty("physicsInterpolation", &Scene::isPhysicsInterpolation, &Scene::setPhysicsInterpolation)
+        // the 2D and 3D worlds made again from the components, as at a Play's start: bodies where
+        // their Transforms are, still unless keepVelocity; deferred (false) inside the physics step
+        .addFunction("rebuildPhysics", +[](Scene* self, std::optional<bool> keepVelocity) {
+            return self->rebuildPhysics(keepVelocity.value_or(false));
+        })
         .addProperty("physics2DSubSteps", &Scene::getPhysics2DSubSteps, &Scene::setPhysics2DSubSteps)
         .addProperty("fixedTimestep", &Scene::getFixedTimestep, &Scene::setFixedTimestep)
         // S96: the 2D world's units, rotation cap and tuning, and the 3D solver (physics.md "World settings")
