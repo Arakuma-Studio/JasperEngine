@@ -335,8 +335,8 @@ namespace {
 
         // a level rebuilt in place (#463): a scene running with a player body that stays, the level
         // made after `history` (other levels and the same one run, their GameObjects destroyed
-        // with their scripts, the player knocked about), one frame, the player put back where it
-        // started, scene:rebuildPhysics(), then `steps` steps. With an empty history it is the
+        // with their scripts, the player knocked about), the player put back where it started,
+        // scene:rebuildPhysics() before the level's first step, then `steps` steps. With an empty history it is the
         // level's first load in a fresh Play
         template <typename Player, typename Level>
         Trace runRebuilt(Player player, Level level, const std::vector<Level>& history, int steps) {
@@ -364,7 +364,6 @@ namespace {
             }
             level(scene);
             LuaBinding::initializeLuaScripts(scene);
-            frame();
             Transform& transform = scene->getComponent<Transform>(kept);
             transform.position = start.position;
             transform.rotation = start.rotation;
