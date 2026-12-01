@@ -12,6 +12,7 @@
 #include "vfx/VfxBaked.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxEffectAsset.h"
 #include "vfx/VfxLayerFields.h"
 #include "util/FileUtils.h"
 
@@ -528,6 +529,7 @@ bool vfxedit::buildVfxRunInputs(Project* project, const VfxPreviewRequest& reque
     if (project) {
         vfxrFindMissingAssets(project, out.document, out.missingAssets);
         if (!absolute.empty()) vfxrFindBake(project, absolute, out.bake);
+        if (out.bake.exists && out.bake.readable) out.bake.currentRecipe = vfx::bakeRecipeHash(out.document);
     }
     return true;
 }
