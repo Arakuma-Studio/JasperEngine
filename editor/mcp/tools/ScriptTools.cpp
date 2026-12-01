@@ -772,6 +772,11 @@ void createScriptTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    // the asset database knows the new files now, not at its next Background walk: a save before
+    // that walk wrote the reference without the GUID every later save writes
+    for (const fs::path& file : {header, source}) {
+        if (!file.empty()) project->resolveAsset(projectRelative(project, file), std::string(), AssetType::Unknown);
+    }
 
     Json data = {
         {"kind", kind},

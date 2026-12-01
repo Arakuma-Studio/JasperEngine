@@ -3,7 +3,7 @@
 
 A stdio MCP editor (`jasperengine-editor mcp`, headless here) works on scratch copies: opening,
 creating and saving them must not make one the person's last project or add it to the recent
-projects, and the temporary project it falls back to when `--project` fails must not clear the
+projects, and a `--project` that cannot open (the editor exits 2 since #649) must not clear the
 person's last project. The settings file is the scratch working directory's settings.yaml, which a
 stdio editor uses when it exists (AppSettings::initialize). The editor's temporary folder (TMPDIR)
 is moved away from the scratch project: a project inside it is the editor's temporary project,
@@ -13,11 +13,13 @@ which is never recorded anyway (Project::isTempProject).
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
 import yaml
 
+import harness
 from harness import Editor, TestFailure
 
 CI = True
@@ -66,22 +68,25 @@ async def test_created_and_saved_scratch_project_is_not_recorded():
 
 
 async def test_failed_project_open_keeps_the_last_project():
+    """`mcp --project` on a project.yaml that does not parse exits 2 (project_unavailable, #649,
+    #58) and leaves the person's last project and recent projects as they were"""
     root = Path(tempfile.mkdtemp(prefix="jasper-broken-open-"))
     other = root / "Other"
     other.mkdir()
-    broken = root / "broken"
-    broken.mkdir()
-    (broken / "project.yaml").write_text("name: [unclosed\n")
     person = {"last_project_path": str(other), "recent_projects": [str(other)]}
-    temp = root / "tmp"
-    temp.mkdir()
-    ed = Editor(project=broken, settings=person, keep=True, env={"TMPDIR": str(temp)})
+    scratch = harness.Scratch.make(create=True, settings=person)
     try:
-        async with ed:
-            status = await ed.call("editor_status")
-            check(Path(status["project"]["path"]) != ed.project, f"a temporary project instead: {status['project']}")
-        check_untouched(settings_of(ed), other, ed.project, "after the temporary-project fallback")
+        scratch.project.mkdir()
+        (scratch.project / "project.yaml").write_text("name: [unclosed\n")
+        argv, env, cwd = harness.launch_spec(scratch)
+        temp = root / "tmp"
+        temp.mkdir()
+        env["TMPDIR"] = str(temp)
+        run = subprocess.run(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+        check(run.returncode == 2 and "project_unavailable" in run.stderr,
+              f"exit 2 naming project_unavailable, got {run.returncode}: {run.stderr[-2000:]}")
+        settings = yaml.safe_load((scratch.root / "settings.yaml").read_text()) or {}
+        check_untouched(settings, other, scratch.project, "after the failed open")
     finally:
-        if ed.scratch and not ed.failed:
-            ed.scratch.remove()
+        scratch.remove()
         shutil.rmtree(root, ignore_errors=True)

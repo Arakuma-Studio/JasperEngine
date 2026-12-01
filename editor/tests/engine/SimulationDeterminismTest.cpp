@@ -278,6 +278,9 @@ namespace {
             Engine::removeAllScenes();
             bodies.clear();
             stepsRun = 0;
+            // the clocks start with the run, as a Play's and a game's do: a part of a fixed step an
+            // earlier test's frames left would add a step to the first frame
+            Engine::restartGameClocks();
             Scene* scene = newScene();
             level(scene);
             LuaBinding::initializeLuaScripts(scene);
@@ -295,6 +298,7 @@ namespace {
             Engine::removeAllScenes();
             bodies.clear();
             stepsRun = 0;
+            Engine::restartGameClocks();
             Scene* scene = newScene();
             level(scene);
             std::vector<Transform> initial;
@@ -356,6 +360,20 @@ TEST_F(SimulationDeterminism, Same3DRunTwiceIsBitIdentical) {
     const Trace second = run(level, 1, STEPS);
     EXPECT_EQ(firstDifference(first, second), (size_t)-1) << "the second run left the first at frame " << firstDifference(first, second);
     EXPECT_NE(first.hashes.front(), first.hashes.back()) << "the scene moved";
+}
+
+// What an earlier frame left of a fixed step (another test's, run before in the same process: CI's
+// editor-2 shard failed with 257 steps for 256) adds no step: each run starts its clocks
+TEST_F(SimulationDeterminism, ALeftoverPartOfAStepAddsNoStep) {
+    auto level = [this](Scene* scene) { level3D(scene); };
+    const Trace first = run(level, 1, STEPS);
+    // an earlier test's longer fixed step: 1.5 of this test's steps left in the accumulator
+    Engine::setUpdateTime((float)(STEP * 2.0));
+    Engine::setFixedDeltatime(STEP * 1.5);
+    frame();
+    Engine::setUpdateTime((float)STEP);
+    const Trace second = run(level, 1, STEPS);
+    EXPECT_EQ(firstDifference(first, second), (size_t)-1) << "the second run left the first at frame " << firstDifference(first, second);
 }
 
 TEST_F(SimulationDeterminism, Same2DRunTwiceIsBitIdentical) {
