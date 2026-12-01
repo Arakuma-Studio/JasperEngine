@@ -42,6 +42,11 @@
 #include "component/VoxelVolumeComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "media/VideoFormats.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxDocument.h"
+#include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxLayerFields.h"
 
 #include <algorithm>
 #include <cctype>
@@ -293,6 +298,7 @@ namespace {
             for (const std::string& clip : scan.cueClips) add("soundlayer", clip, "animation clip with audio cues");
             for (const std::string& file : scan.dialogues) add("dialogue", file, "dialogue graph");
             for (const std::string& file : scan.visualEffects) add("vfx", file, "Visual Effect");
+            for (const ModuleEvidence& need : scan.visualEffectNeeds) add(need.module, need.where, need.what);
             for (const std::string& source : scan.cppScripts)
                 for (const std::string& module : detectedModules()) add(module, source, "C++ script (it can use any engine code)");
             for (const ModuleContent& content : scan.contents) scanContent(content);
@@ -748,7 +754,31 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     }
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isDialogueFile(p); }))
         scan.dialogues.push_back(path.generic_string());
-    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".vfx"; }))
+    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".vfx"; })) {
         scan.visualEffects.push_back(path.generic_string());
+        vfx::VfxDocument document;
+        std::vector<vfx::Issue> issues;
+        if (!vfx::VfxCodec::read(read(path), document, issues)) continue;
+        for (ModuleEvidence& need : ModuleUsageDetector::visualEffectNeeds(document, path.generic_string())) scan.visualEffectNeeds.push_back(std::move(need));
+    }
     return scan;
+}
+
+std::vector<ModuleEvidence> ModuleUsageDetector::visualEffectNeeds(const vfx::VfxDocument& document, const std::string& where) {
+    std::vector<ModuleEvidence> needs;
+    auto need = [&needs, &where](const char* module, const std::string& what) {
+        for (const ModuleEvidence& e : needs) {
+            if (e.module == module) return;
+        }
+        needs.push_back({module, where, what});
+    };
+    for (const vfx::Layer* layer : vfx::orderedLayers(document)) {
+        if (!layer->known() || !layer->enabled) continue;
+        if (layer->type == vfx::LayerType::Lettering) need("titleart", "Lettering layer " + layer->name);
+        if (layer->type == vfx::LayerType::Media && VideoFormats::isVideoPath(vfx::tokenOf(*layer, "source"))) need("video", "video Media layer " + layer->name);
+    }
+    for (const auto& entry : document.markers) {
+        if (!entry.value.sound.empty()) need("soundlayer", "marker " + entry.id + "'s sound");
+    }
+    return needs;
 }

@@ -255,7 +255,7 @@ namespace {
     // the rows of a kind (query and tags applied); false with `error` for an unknown kind
     bool vfxtRows(const std::string& kind, const std::string& query, const std::vector<std::string>& tags, std::vector<VfxtRow>& rows,
                   std::string& error) {
-        VfxLibraryKind libraryKind;
+        VfxLibraryKind libraryKind = VfxLibraryKind::LayerPreset;
         if (vfxedit::vfxLibraryKindFromName(kind, libraryKind)) {
             vfxedit::VfxLibraryQuery q;
             q.text = query;
@@ -346,7 +346,7 @@ namespace {
 
     // one item's values (id): the library entry's content, or the row of the other kinds
     bool vfxtItem(const std::string& kind, const std::string& id, Json& out, std::string& error) {
-        VfxLibraryKind libraryKind;
+        VfxLibraryKind libraryKind = VfxLibraryKind::LayerPreset;
         if (vfxedit::vfxLibraryKindFromName(kind, libraryKind)) {
             vfxedit::VfxLookupError lookup;
             const VfxLibraryEntry* entry = VfxLibrary::get().find(libraryKind, id, &lookup);
@@ -587,7 +587,7 @@ namespace {
 
     // get_vfx {layer_fields: <type>}: false with `error` naming the kinds
     bool vfxtLayerFields(const std::string& key, Json& out, std::string& error) {
-        vfx::LayerType type;
+        vfx::LayerType type = vfx::LayerType::Count;
         if (!vfx::layerTypeFromKey(key, type) || type == vfx::LayerType::Count) {
             std::vector<std::string> keys;
             for (int t = 0; t < static_cast<int>(vfx::LayerType::Count); t++) keys.push_back(vfx::layerTypeKey(static_cast<vfx::LayerType>(t)));

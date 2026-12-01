@@ -41,6 +41,9 @@
 
 namespace jasperengine {
     class EntityRegistry;
+    namespace vfx {
+        struct VfxDocument;
+    }
 }
 
 namespace jasperengine::editor {
@@ -89,6 +92,7 @@ namespace jasperengine::editor {
         std::vector<std::string> cueClips;      // .anim files with audio cues (project-relative; S40 §6.6)
         std::vector<std::string> dialogues;     // .dialogue files (project-relative; dialogue-graphs.md R15)
         std::vector<std::string> visualEffects; // .vfx files (project-relative; VFX R58: a script may spawn any)
+        std::vector<ModuleEvidence> visualEffectNeeds;  // what those files' layers and markers need (visualEffectNeeds)
         bool debugOverlayInBuilds = false;      // Project Settings > Debug: the overlay is an HTML UI document
         bool navigationInBuilds = true;         // Project Settings > Navigation > Include in Builds
         bool audioImportTable = false;          // the export writes je-audio-imports.json (a clip with import settings)
@@ -112,6 +116,9 @@ namespace jasperengine::editor {
         static std::set<std::string> shaderRelevantNames(const mcp::Json& luaApi);
         // the names that reach any global without spelling it
         static const std::set<std::string>& dynamicAccessNames();
+        // the modules an effect's enabled layers and markers need besides vfx (R38: Lettering titleart,
+        // a video Media source video, a marker's sound soundlayer), each once, found at `where`
+        static std::vector<ModuleEvidence> visualEffectNeeds(const vfx::VfxDocument& document, const std::string& where);
     };
 
 }

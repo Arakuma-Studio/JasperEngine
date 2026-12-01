@@ -4,12 +4,13 @@
 #include "VfxChecks.h"
 
 #include "VfxSheetWriter.h"
+#include "media/VideoFormats.h"
+#include "players/ModuleUsage.h"
 #include "titleart/anim/TitleFlipbookBaker.h"
 #include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxLayerFields.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -91,14 +92,6 @@ namespace {
         if (platform == "desktop") return qa.bakeMibDesktop;
         if (platform == "web") return qa.bakeMibWeb;
         return qa.bakeMibMobile;
-    }
-
-    bool vfxcIsVideo(const std::string& path) {
-        const size_t dot = path.rfind('.');
-        if (dot == std::string::npos) return false;
-        std::string ext = path.substr(dot);
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-        return ext == ".webm" || ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".m4v" || ext == ".ogv";
     }
 
     // ---------------------------------------------------------------- pixel checks
@@ -723,7 +716,7 @@ namespace {
         row["threshold_source"] = "R49: the web's video source is not frame-exact";
         std::vector<std::string> videos;
         for (const vfx::Layer* layer : vfx::orderedLayers(in.document)) {
-            if (layer->known() && layer->enabled && layer->type == vfx::LayerType::Media && vfxcIsVideo(vfx::tokenOf(*layer, "source")))
+            if (layer->known() && layer->enabled && layer->type == vfx::LayerType::Media && VideoFormats::isVideoPath(vfx::tokenOf(*layer, "source")))
                 videos.push_back(vfxcName(layer->name, layer->id));
         }
         row["measured"] = {{"videos", videos}, {"platform", in.platform}};
@@ -742,18 +735,9 @@ namespace {
         row["method"] = "analytic: the player modules the layers need (Lettering: titleart, a video Media layer: video, a marker's sound: soundlayer)";
         row["threshold"] = "every module the effect needs";
         row["threshold_source"] = "R38";
+        // the rule the export's module detection applies to every .vfx (ModuleUsage)
         std::vector<std::string> needs;
-        auto need = [&needs](const char* module) {
-            if (std::find(needs.begin(), needs.end(), module) == needs.end()) needs.push_back(module);
-        };
-        for (const vfx::Layer* layer : vfx::orderedLayers(in.document)) {
-            if (!layer->known() || !layer->enabled) continue;
-            if (layer->type == vfx::LayerType::Lettering) need("titleart");
-            if (layer->type == vfx::LayerType::Media && vfxcIsVideo(vfx::tokenOf(*layer, "source"))) need("video");
-        }
-        for (const auto& entry : in.document.markers) {
-            if (!entry.value.sound.empty()) need("soundlayer");
-        }
+        for (const ModuleEvidence& need : ModuleUsageDetector::visualEffectNeeds(in.document, in.path)) needs.push_back(need.module);
         row["measured"] = {{"needs", needs}};
         if (needs.empty()) {
             row["status"] = "PASS";
@@ -822,10 +806,12 @@ namespace {
             row["fix_hint"] = "Bake again: bake_vfx {path, output}.";
             return row;
         }
-        const bool recipeChanged = !bake.recipe.empty() && !bake.currentRecipe.empty() && bake.recipe != bake.currentRecipe;
+        // the engine's rule (VfxEffectAsset: a recipe other than bakeRecipeHash plays Live); the file
+        // times decide only when the caller could not hash the document
+        const bool recipeChanged = !bake.currentRecipe.empty() && bake.recipe != bake.currentRecipe;
         row["measured"]["recipe_changed"] = recipeChanged;
         row["measured"]["older_than_document"] = bake.olderThanDocument;
-        if (!recipeChanged && !bake.olderThanDocument) {
+        if (!recipeChanged && (!bake.currentRecipe.empty() || !bake.olderThanDocument)) {
             row["status"] = "PASS";
             return row;
         }

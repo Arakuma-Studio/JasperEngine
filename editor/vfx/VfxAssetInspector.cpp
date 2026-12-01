@@ -10,6 +10,7 @@
 #include "VfxReport.h"
 #include "VisualEffectDocument.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/FileUtils.h"
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "window/widget/ParticleChecksPanel.h"
@@ -102,7 +103,7 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
         state.asset = asset;
         state.commitError.clear();
         state.seedActive = false;
-        state.document = VisualEffectDocuments::open(project, asset.string(), &state.openError);
+        state.document = VisualEffectDocuments::open(project, FileUtils::pathToUtf8(asset), &state.openError);
     }
     if (!state.document) {
         ImGui::TextColored(Theme::Colors::ErrorText, "%s", state.openError.c_str());
@@ -232,8 +233,8 @@ void vfxedit::drawVfxAssetPreview(Project* project, VisualEffectDocument& docume
         stageProject = project;
         stagePath.clear();
     }
-    if (stagePath != document.absolutePath().string()) {
-        stagePath = document.absolutePath().string();
+    if (stagePath != FileUtils::pathToUtf8(document.absolutePath())) {
+        stagePath = FileUtils::pathToUtf8(document.absolutePath());
         stage->setDocument(VisualEffectDocuments::find(document.absolutePath()));
     }
 

@@ -71,14 +71,22 @@ namespace jasperengine::editor::mcp::vfxtools {
     // background, look, platform, seed); false with `error` naming the valid values
     bool readViewArgs(const Json& args, vfxedit::VfxPreviewRequest& request, std::string& error);
 
-    // Runs `work` once on the next editor frame as a job (its images and text are the reply's), the
+    // Runs `work` on the next editor frame as a job (its images and text are the reply's), the
     // call waiting per `wait` / `timeout_seconds` (default true, 120 s); `work` finishes the job.
+    // A result marked notReady (the renderer said `not_ready:`: shaders or textures still loading)
+    // runs `work` again on a later frame, for at most VFX_NOT_READY_SECONDS, then stands as it is.
     struct VfxTaskResult {
         bool ok = true;
+        bool notReady = false;
         std::string text;
         Json structured = Json::object();
         std::vector<ToolImage> images;
     };
+    inline constexpr double VFX_NOT_READY_SECONDS = 120.0;
+    // the renderer's error asks to be called again on a later frame
+    inline bool vfxNotReady(const std::string& error) {
+        return error.rfind("not_ready", 0) == 0;
+    }
     void runVfxTask(const CallPtr& call, const std::string& kind, const std::string& title, std::function<VfxTaskResult()> work);
     // the same, ticking `tick` once per editor frame until it returns true (bake_vfx's video
     // waits for its encoder); `tick` fills `result`

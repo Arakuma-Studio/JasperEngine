@@ -12,8 +12,9 @@
 //   stack), with its own clock and seed, as editor/render/preview/ParticlePreviewRender does for
 //   particles. Flashes, overlays and shake are applied to the private frame and camera.
 // - Deterministic: the same request gives the same bytes on one device.
-// - Main thread. The functions return when done; they wait for shaders and textures to be ready
-//   instead of drawing stand-ins.
+// - Main thread, inside the editor frame that draws. They never draw stand-ins: while shaders,
+//   pipelines or textures load they return false with an error starting `not_ready:`, and the
+//   caller calls again on a later frame (the private scene keeps what it loaded).
 
 #include "pose/PoseImage.h"
 #include "ecs/Entity.h"

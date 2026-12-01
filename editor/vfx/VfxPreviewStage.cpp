@@ -7,6 +7,7 @@
 #include "PostProcessingPresets.h"
 #include "Project.h"
 #include "Theme.h"
+#include "VfxBuiltinResources.h"
 #include "VfxPreviewRender.h"
 #include "VfxReport.h"
 #include "VfxThumbnails.h"
@@ -109,6 +110,10 @@ void VfxPreviewStage::apply(const vfx::VfxDocument& document){
     std::string text = vfx::VfxCodec::write(document);
     if (asset && text == assetText)
         return;
+    // a document that is no project file (a working copy, a hover preview) reads its built-in
+    // images from the caches, not from the assets folder (VfxBuiltinResources.h)
+    if (!followed)
+        primeBuiltinTextures(document);
     // the same effect edited (its GUID; a working copy keeps it): replaced in place, the
     // instance rebinds and the stage seeks to the held time again
     const bool same = asset && !document.guid.empty() && asset->document().guid == document.guid;

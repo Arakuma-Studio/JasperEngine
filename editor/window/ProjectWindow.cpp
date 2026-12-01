@@ -5362,7 +5362,7 @@ void editor::ProjectWindow::assetsCreateVisualEffect(const fs::path& directory) 
     focusProjectPanel(this);
     const fs::path relative = uniqueRelativePath(directory, "New Visual Effect", vfx::kVfxExtension);
     std::string error;
-    if (!vfxedit::VisualEffectDocuments::create(project, relative.generic_string(), nullptr, "Create Visual Effect", &error)) {
+    if (!vfxedit::VisualEffectDocuments::create(project, FileUtils::pathToGenericUtf8(relative), nullptr, "Create Visual Effect", &error)) {
         Backend::getApp().registerAlert("Create Visual Effect", error);
         return;
     }
