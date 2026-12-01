@@ -205,12 +205,7 @@ void getEntityTool(const CallPtr& call) {
     data["layer_name"] = layerName(registry->getEntityLayer(entity));
     // the canvas a UI element's sizes and positions are laid out in: the project canvas outside
     // Play (what the scene saves), whatever size the Game view shows it at
-    if (registry->findComponent<RectTransformComponent>(entity)) {
-        if (UISystem* ui = registry->findSystem<UISystem>().get()) {
-            const Vector2 canvas = ui->getCanvasSize();
-            data["layout_canvas"] = Json::array({std::lround(canvas.x), std::lround(canvas.y)});
-        }
-    }
+    if (registry->findComponent<RectTransformComponent>(entity)) data["layout_canvas"] = McpValues::layoutCanvas(registry);
     Transform* transform = registry->findComponent<Transform>(entity);
     data["parent"] = McpValues::entityToJson(scene, transform ? transform->parent : NULL_ENTITY);
     {
@@ -798,6 +793,9 @@ void setTransformTool(const CallPtr& call) {
         call->fail("space must be local or world.");
         return;
     }
+    // #610: a UI element is moved in the layout the scene holds (the project canvas), as get_entity reads it
+    std::optional<UISystem::StoredLayout> storedLayout;
+    if (scene->playState == ScenePlayState::STOPPED && scene->scene) storedLayout.emplace(scene->scene->findSystem<UISystem>().get());
     const bool relative = args.value("relative", false);
     if (!args.contains("position") && !args.contains("rotation") && !args.contains("scale")) {
         call->fail("Pass position, rotation and/or scale.");

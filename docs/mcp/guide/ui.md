@@ -261,6 +261,14 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   but localhost fail with `offline`, also while playing (jasper://docs/networking);
   `maximize_on_play`, `show_stats`.
 
+## Which canvas a UI number is for
+
+Outside Play the Game view lays UI out at its own canvas (a simulated 1280x590 phone under Fit
+Width), but a UI element's values are its layout at the project canvas: what the scene saves.
+Tools that read or write values (`get_entity`, `set_properties`, `set_transform`, `create_ui`,
+`set_rect_layout`) use that layout and return `layout_canvas`; tools about what is on screen
+(`screenshot`, `inspect_ui`, `assert_ui`) use the view's and return its `canvas` or `viewport`.
+
 ## Input Field text in any language
 
 An Input Field takes any character, emoji and other characters beyond U+FFFF included, on every

@@ -2132,6 +2132,19 @@ void editor::SceneRender::mouseDragEvent(float x, float y, float origX, float or
                             multiCmd->addCommand(std::make_unique<ObjectTransformCmd>(project, commandSceneId, entity,
                                 transform->position, newRotation, newScale));
                             dragCommand = multiCmd;
+                        }else if (layout && layout->usingAnchors && layout->anchorPreset == AnchorPreset::NONE && !recordSelection){
+                            // custom anchors: the move goes to the anchor offsets (#610); rotation and
+                            // scale stay the Transform's
+                            Vector3 newPosition, newScale;
+                            Quaternion newRotation;
+                            m.decomposeStandard(newPosition, newScale, newRotation);
+                            newPosition -= getUIPivotShift(*layout, newRotation, newScale);
+                            MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
+                            addAnchorOffsetEdit(*multiCmd, project, commandSceneId, target, entity, newPosition,
+                                                Vector2(layout->width, layout->height));
+                            multiCmd->addCommand(std::make_unique<ObjectTransformCmd>(project, commandSceneId, entity,
+                                transform->position, newRotation, newScale));
+                            dragCommand = multiCmd;
                         }else{
                             // (Record keys a claimed channel instead: no command, animation clips 9.R5)
                             dragCommand = buildObjectTransformDrag(project, commandSceneId, entity, m, tools.getGizmoSelected(), recordSelection);
@@ -2689,9 +2702,14 @@ void editor::SceneRender::mouseDragEvent(float x, float y, float origX, float or
 
                     if (side != Gizmo2DSideSelected::NONE){
                         MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
+                        // custom anchors: the new rect is the anchor offsets, which mean the same at any canvas (#610)
+                        const bool anchorOffsetEdit = isLayout && addAnchorOffsetEdit(*multiCmd, project, commandSceneId, target, entity, pos,
+                                                                                     Vector2(std::floor(size.x), std::floor(size.y)));
                         if (isLayout){
-                            multiCmd->addPropertyCmd<unsigned int>(project, commandSceneId, entity, ComponentType::RectTransformComponent, "width", static_cast<unsigned int>(size.x));
-                            multiCmd->addPropertyCmd<unsigned int>(project, commandSceneId, entity, ComponentType::RectTransformComponent, "height", static_cast<unsigned int>(size.y));
+                            if (!anchorOffsetEdit){
+                                multiCmd->addPropertyCmd<unsigned int>(project, commandSceneId, entity, ComponentType::RectTransformComponent, "width", static_cast<unsigned int>(size.x));
+                                multiCmd->addPropertyCmd<unsigned int>(project, commandSceneId, entity, ComponentType::RectTransformComponent, "height", static_cast<unsigned int>(size.y));
+                            }
                             if (isText){
                                 if (side == Gizmo2DSideSelected::NX || side == Gizmo2DSideSelected::PX || 
                                     side == Gizmo2DSideSelected::NX_NY || side == Gizmo2DSideSelected::NX_PY || 
@@ -2715,7 +2733,7 @@ void editor::SceneRender::mouseDragEvent(float x, float y, float origX, float or
                             // placed by its anchor preset: the move goes to positionOffset
                             multiCmd->addPropertyCmd<Vector2>(project, commandSceneId, entity, ComponentType::RectTransformComponent,
                                 "positionOffset", getAnchoredPositionOffset(target, entity, pos, size));
-                        }else{
+                        }else if (!anchorOffsetEdit){
                             multiCmd->addPropertyCmd<Vector3>(project, commandSceneId, entity, ComponentType::Transform, "position", pos);
                         }
                         dragCommand = multiCmd;
@@ -2735,6 +2753,22 @@ void editor::SceneRender::mouseDragEvent(float x, float y, float origX, float or
             }
         }
     }
+}
+
+bool editor::SceneRender::addAnchorOffsetEdit(MultiPropertyCmd& cmd, Project* project, uint32_t sceneId, Scene* target, Entity entity,
+                                              const Vector3& localPosition, const Vector2& size){
+    const RectTransformComponent* layout = target->findComponent<RectTransformComponent>(entity);
+    UISystem* ui = target->findSystem<UISystem>().get();
+    if (!layout || !ui || !layout->usingAnchors || layout->anchorPreset != AnchorPreset::NONE || !target->findComponent<Transform>(entity)){
+        return false;
+    }
+    int left = 0, top = 0, right = 0, bottom = 0;
+    ui->anchorOffsetsForRect(entity, localPosition, size, left, top, right, bottom);
+    cmd.addPropertyCmd<int>(project, sceneId, entity, ComponentType::RectTransformComponent, "anchorOffsetLeft", left);
+    cmd.addPropertyCmd<int>(project, sceneId, entity, ComponentType::RectTransformComponent, "anchorOffsetTop", top);
+    cmd.addPropertyCmd<int>(project, sceneId, entity, ComponentType::RectTransformComponent, "anchorOffsetRight", right);
+    cmd.addPropertyCmd<int>(project, sceneId, entity, ComponentType::RectTransformComponent, "anchorOffsetBottom", bottom);
+    return true;
 }
 
 // positionOffset that puts entity at localPosition (in its parent's space) once it is size

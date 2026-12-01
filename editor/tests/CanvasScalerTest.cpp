@@ -27,6 +27,10 @@
 #include "mcp/McpValues.h"
 #include "support/SystemTestAccess.h"
 #include "asset/FileOpsTestProject.h"
+#include "render/SceneRender.h"
+#include "command/type/CreatePrefabCmd.h"
+#include "command/type/MultiPropertyCmd.h"
+#include "command/CommandHandle.h"
 
 #include <cmath>
 
@@ -511,6 +515,93 @@ TEST_F(EditCanvasProjectTest, SavedLayoutIsTheProjectCanvasWhateverTheGameView) 
     const YAML::Node copied = Stream::encodeEntity(panel, scene, project.get(), hud);
     EXPECT_EQ(copied["components"]["recttransform"]["height"].as<unsigned int>(), 700u);
     EXPECT_FALSE(hud->isModified) << "opening or resizing the view marks nothing modified";
+}
+
+// #610 follow-up (#691): a Scene-view drag of a custom-anchored element made while the Game view's canvas
+// differs from the project canvas records anchor offsets, which mean the same at any canvas: undo and redo
+// after the view changed, the saved file and the prefab instance's overrides are right
+TEST_F(EditCanvasProjectTest, SceneViewDragRecordsCanvasIndependentValues) {
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Hud", SceneType::SCENE_UI);
+    SceneProject* hud = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(hud, nullptr);
+    Scene* scene = hud->scene;
+    UISystem* ui = scene->getSystem<UISystem>().get();
+    project->setScalingMode(Scaling::FITWIDTH);
+    project->setEditViewSize(1280.0f, 720.0f, 0.0f);
+
+    // a panel stretched to the canvas 10 px in, a bar 40 px tall along its bottom
+    const Entity panel = scene->createUserEntity();
+    scene->addComponent<Transform>(panel, {});
+    RectTransformComponent panelLayout;
+    panelLayout.usingAnchors = true;
+    panelLayout.anchorPointRight = 1.0f;
+    panelLayout.anchorPointBottom = 1.0f;
+    panelLayout.anchorOffsetLeft = 10;
+    panelLayout.anchorOffsetTop = 10;
+    panelLayout.anchorOffsetRight = -10;
+    panelLayout.anchorOffsetBottom = -10;
+    scene->addComponent<RectTransformComponent>(panel, panelLayout);
+    const Entity bar = scene->createUserEntity();
+    scene->addComponent<Transform>(bar, {});
+    RectTransformComponent barLayout;
+    barLayout.usingAnchors = true;
+    barLayout.anchorPointTop = 1.0f;
+    barLayout.anchorPointRight = 1.0f;
+    barLayout.anchorPointBottom = 1.0f;
+    barLayout.anchorOffsetTop = -40;
+    scene->addComponent<RectTransformComponent>(bar, barLayout);
+    scene->addEntityChild(panel, bar, false);
+    hud->entities.push_back(panel);
+    hud->entities.push_back(bar);
+    ui->update(0);
+    ui->update(0);
+    CommandHandle::get(hud->id)->addCommandNoMerge(new CreatePrefabCmd(project.get(), hud->id, "prefabs/Hud.prefab",
+        Stream::encodeEntity(panel, scene, project.get(), hud)));
+    ASSERT_TRUE(project->isPrefabInstanceRoot(hud->id, panel));
+    ui->update(0);
+
+    // the Game view of a 1280x590 device; the bar's top edge dragged 20 px up there
+    project->setEditViewSize(1280.0f, 590.0f, 0.0f);
+    ui->update(0);
+    ui->update(0);
+    ASSERT_FLOAT_EQ(scene->getComponent<Transform>(bar).position.y, 530.0f);
+    auto* drag = new MultiPropertyCmd();
+    ASSERT_TRUE(editor::SceneRender::addAnchorOffsetEdit(*drag, project.get(), hud->id, scene, bar, Vector3(0.0f, 510.0f, 0.0f),
+                                                         Vector2(1260.0f, 60.0f)));
+    ASSERT_TRUE(CommandHandle::get(hud->id)->addCommandNoMerge(drag));
+    ui->update(0);
+    ui->update(0);
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(bar).height, 60u) << "the view shows the drag";
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(bar).position.y, 510.0f);
+
+    auto storedBar = [&]() {
+        const YAML::Node node = Stream::encodeEntity(bar, scene, nullptr, nullptr);
+        return std::make_pair(node["components"]["recttransform"]["height"].as<unsigned int>(),
+                              node["components"]["transform"]["position"][1].as<float>());
+    };
+    // at the project canvas the bar is 60 tall at the panel's bottom
+    EXPECT_EQ(storedBar(), std::make_pair(60u, 640.0f));
+    // the instance's override is the offsets, not a size or position laid out at 590
+    const std::string instance = YAML::Dump(Stream::encodeEntity(panel, scene, project.get(), hud));
+    EXPECT_NE(instance.find("anchorOffsetTop"), std::string::npos) << instance;
+    EXPECT_EQ(instance.find("- height"), std::string::npos) << instance;
+    EXPECT_EQ(instance.find("- position"), std::string::npos) << instance;
+
+    // the view becomes the project canvas: undo and redo give the stored values of before and after
+    project->setEditViewSize(1280.0f, 720.0f, 0.0f);
+    ui->update(0);
+    ui->update(0);
+    ASSERT_TRUE(CommandHandle::get(hud->id)->undo());
+    ui->update(0);
+    ui->update(0);
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(bar).anchorOffsetTop, -40);
+    EXPECT_EQ(storedBar(), std::make_pair(40u, 660.0f));
+    ASSERT_TRUE(CommandHandle::get(hud->id)->redo());
+    ui->update(0);
+    ui->update(0);
+    EXPECT_EQ(scene->getComponent<RectTransformComponent>(bar).anchorOffsetTop, -60);
+    EXPECT_EQ(storedBar(), std::make_pair(60u, 640.0f));
 }
 
 // ---- serialization, MCP values and generated code -------------------------------------------

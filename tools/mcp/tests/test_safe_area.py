@@ -382,7 +382,54 @@ async def test_saved_layout_is_the_project_canvas(ed: Editor):
         ed.check(texts[0] == texts[1], "the saved scene does not depend on the Game view's size")
         prefab = (ed.project / "prefabs" / "Stretch.prefab").read_text(encoding="utf-8")
         ed.check("height: 844" in prefab, "the prefab holds the project canvas layout")
+        # the tools that write values work in that layout too, and say so (#691 follow-up)
+        laid = await ed.call("set_rect_layout", scene=s["scene"], items=[{"entity": "Stretch", "anchor": "stretch"}])
+        ed.check_eq((laid["items"][0]["layout"]["size"], laid.get("layout_canvas")), ([390, 844], [390, 844]),
+                    f"set_rect_layout reads back the stored layout: {laid}")
+        made = await ed.call("create_ui", scene=s["scene"], root={"type": "image", "name": "Corner", "layout": {"anchor": "bottom_left", "size": [10, 10]}})
+        ed.check_eq(made.get("layout_canvas"), [390, 844], f"create_ui says its canvas: {made}")
+        await ed.call("delete_entities", scene=s["scene"], entity="Corner")
     finally:
         await ed.call("configure_game_view", device="none", resolution="free")
         await ed.call("delete_entities", scene=s["scene"], entity="Stretch")
         await ed.call("save_scene", scene=s["scene"])
+
+
+async def stored_layout_ms(ed: Editor) -> tuple:
+    """Median ms per frame of the stored-layout re-layouts and of the whole frame, over 60 frames."""
+    capture = await ed.call("capture_profile", frames=60, gpu=False)
+    stored = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame="median", filter="UI Stored Layout")
+    frame = await ed.call("get_cpu_profile", capture_id=capture["capture_id"], view="flat", frame="median", filter="Frame")
+    stored_ms = stored["rows"][0]["total_ms"] if stored.get("rows") else 0.0
+    frame_ms = frame["rows"][0]["total_ms"] if frame.get("rows") else 0.0
+    return stored_ms, frame_ms
+
+
+async def test_inspector_stored_layout_cost(ed: Editor):
+    """#610 follow-up (#691): the Inspector shows a selected UI element's stored values. Its cost with 300 UI
+    elements in a scene whose Game view canvas differs from the project canvas, against nothing selected and
+    against equal canvases (logged: the benchmark run on a quiet machine reads the [bench] lines). Nothing
+    UI selected, or equal canvases, costs no re-layout at all."""
+    s = await setup(ed)
+    made = await ed.call("create_scene", name="ManyUi", type="UI", path="scenes/ManyUi")
+    scene = made["scene"]["id"]
+    nodes = [{"type": "text", "name": f"Row{i}", "text": f"Row {i}",
+              "layout": {"anchor": "top_wide", "size": [0, 20], "position": [0, i * 2]}} for i in range(300)]
+    await ed.call("create_ui", scene=scene, root={"type": "panel", "name": "List", "layout": {"anchor": "stretch"}, "children": nodes})
+    await ed.call("select_scene", scene=scene)
+    await ed.call("focus_window", window="inspector")
+    results = {}
+    try:
+        for label, resolution, aspect, selection in (("differ, selected", "1080x2400", 1080 / 2400, ["List/Row0"]),
+                                                     ("differ, none selected", "1080x2400", 1080 / 2400, []),
+                                                     ("equal, selected", "390x844", 390 / 844, ["List/Row0"])):
+            await settled_view(ed, await ed.call("configure_game_view", device="none", resolution=resolution), aspect)
+            await ed.call("select_entities", scene=scene, entities=selection)
+            results[label] = await stored_layout_ms(ed)
+            print(f"[bench] Inspector stored layout, 300 UI elements, canvases {label}: {results[label][0]:.3f} ms re-layout, "
+                  f"{results[label][1]:.3f} ms frame (median of 60)", flush=True)
+        ed.check_eq(results["differ, none selected"][0], 0.0, "nothing UI selected: no re-layout")
+        ed.check_eq(results["equal, selected"][0], 0.0, "equal canvases: no re-layout")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("select_scene", scene=s["scene"])

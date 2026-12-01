@@ -4057,6 +4057,13 @@ Json McpValues::videoStatusToJson(Scene* scene, Entity entity) {
     return out;
 }
 
+Json McpValues::layoutCanvas(Scene* scene) {
+    UISystem* ui = scene ? scene->findSystem<UISystem>().get() : nullptr;
+    if (!ui) return nullptr;
+    const Vector2 canvas = ui->getCanvasSize();
+    return Json::array({std::lround(canvas.x), std::lround(canvas.y)});
+}
+
 Json McpValues::canvasGroupStateToJson(Scene* scene, Entity entity) {
     if (!scene || !scene->isEntityCreated(entity) || !scene->findComponent<RectTransformComponent>(entity)) return nullptr;
     const CanvasGroupState state = scene->getSystem<UISystem>()->getCanvasGroupState(entity);
