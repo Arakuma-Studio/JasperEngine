@@ -1208,8 +1208,8 @@ async def test_tile_rules_window(ed: Editor):
         steps = await project_steps(ed, "Add Value")
         await click_item(ed, "##addValue", RULES_WINDOW)
         doc = await until_file(ed, lambda d: len(d.get("values", [])) == 2, "Add Value wrote a second value")
-        # the fixed palette's first colour no value has yet (TileRulesEdit's valueColorPalette)
-        palette = ["#8a6a3f", "#3a6fd8", "#5fa04e"]
+        # the fixed palette's first colour no value has yet (levels::paletteColor, the Levels' palette, as #rrggbb)
+        palette = ["#5ea14f", "#d96b4f", "#4d85d9"]
         expected = next(c for c in palette if c != solid["color"].lower())
         ed.check_eq(doc["values"][1]["color"].lower(), expected, f"the least used colour after {solid['color']} (R108)")
         ed.check_eq(await project_steps(ed, "Add Value") - steps, 1, "one undo step")

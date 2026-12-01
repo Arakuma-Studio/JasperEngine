@@ -372,7 +372,8 @@ Vector4 paletteColor(size_t index) {
 
 Vector4 leastUsedColor(std::span<const Vector4> used) {
     size_t counts[PALETTE_SIZE] = {};
-    constexpr float tolerance = 1.0f / 512.0f;
+    // one 8-bit step: a colour that went through "#rrggbb" (a Tile Rules value's) still counts
+    constexpr float tolerance = 1.0f / 255.0f;
     for (const Vector4& color : used) {
         for (size_t i = 0; i < PALETTE_SIZE; i++) {
             const float* c = kLevelPalette[i];

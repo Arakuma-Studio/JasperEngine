@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "component/TilemapLayerComponent.h"
+#include "level/LevelLayout.h"
 #include "subsystem/TilemapSystem.h"
 #include "subsystem/TilemapValues.h"
 #include "tilemap/TileRulesRefresh.h"
@@ -17,6 +18,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <utility>
@@ -40,11 +43,6 @@ namespace jasperengine::editor::tilemap {
         };
         constexpr int TRE_SAMPLE_COLUMNS = 16;
         constexpr int TRE_SAMPLE_ROWS = 10;
-
-        std::string treLower(std::string text) {
-            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return text;
-        }
 
         pixelart::PixelRgba treColor(const std::string& text, pixelart::PixelRgba fallback) {
             if (text.size() < 7 || text[0] != '#') return fallback;
@@ -76,24 +74,19 @@ namespace jasperengine::editor::tilemap {
 
     }
 
-    const std::array<const char*, 12>& valueColorPalette() {
-        static const std::array<const char*, 12> palette = {"#8a6a3f", "#3a6fd8", "#5fa04e", "#c9a66b", "#d8503a", "#8e5cc7",
-                                                            "#3fb5b0", "#e0b23c", "#d06aa8", "#6b7a8f", "#a3c94a", "#f08a3c"};
-        return palette;
-    }
-
     std::string leastUsedColor(const std::vector<std::string>& used) {
-        const std::array<const char*, 12>& palette = valueColorPalette();
-        size_t best = 0, bestCount = SIZE_MAX;
-        for (size_t i = 0; i < palette.size(); i++) {
-            const std::string colour = palette[i];
-            const size_t count = (size_t)std::count_if(used.begin(), used.end(), [&](const std::string& text) { return treLower(text.substr(0, 7)) == colour; });
-            if (count < bestCount) {
-                best = i;
-                bestCount = count;
-            }
+        // R108: the one palette Levels take their colours from (levels::leastUsedColor), in "#rrggbb"
+        std::vector<Vector4> colours;
+        colours.reserve(used.size());
+        for (const std::string& text : used) {
+            const pixelart::PixelRgba c = treColor(text, {0, 0, 0, 0});
+            if (c[3] != 0) colours.push_back(Vector4(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, 1.0f));
         }
-        return palette[best];
+        const Vector4 colour = levels::leastUsedColor(colours);
+        char hex[8];
+        std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", (unsigned)std::lround(std::clamp(colour.x, 0.0f, 1.0f) * 255.0f),
+                      (unsigned)std::lround(std::clamp(colour.y, 0.0f, 1.0f) * 255.0f), (unsigned)std::lround(std::clamp(colour.z, 0.0f, 1.0f) * 255.0f));
+        return hex;
     }
 
     std::string newValueColor(const TileRulesData& data) {
