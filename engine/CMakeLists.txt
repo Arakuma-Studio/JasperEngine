@@ -1846,6 +1846,7 @@ set(JASPERENGINE_SRCS
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
     core/object/DecalProjector.cpp
+    core/object/VisualEffect.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
     core/object/tilemap/TilemapLayer.cpp
@@ -2031,6 +2032,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
     core/script/binding/DecalProjectorLua.cpp
+    core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
     # S94 Property Overrides (MaterialPropertyBlock)
     core/script/binding/MaterialPropertyBlockLua.cpp
