@@ -496,8 +496,6 @@ namespace {
             }
             if (bakedNow && step.visible)
                 prepareBaked(step);
-            if (screenLettering)
-                preparedBounds = vfx::VfxBounds();
         }
 
         const vfx::FrameState& frame() const override{
