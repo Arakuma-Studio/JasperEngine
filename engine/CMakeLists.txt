@@ -2308,6 +2308,8 @@ endif()
 # Particles (S20): the SIMD kernels' flags, the subsystem and its drawing
 include(core/particles/ParticleSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_PARTICLE_SRCS} ${JASPERENGINE_PARTICLE_SYSTEM_SRCS})
+include(core/vfx/VfxBakedSources.cmake)
+list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VFX_BAKED_SRCS})
 include(core/terrain/TerrainSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TERRAIN_SRCS})
 if(JASPERENGINE_TERRAIN_WORLD)
