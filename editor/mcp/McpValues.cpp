@@ -9,6 +9,7 @@
 #include "component/AudioSourceComponent.h"
 #include "audio/SourceEffectEdit.h"
 #include "component/Transform.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/ProjectChecks.h"
 #include "render/IesProfile.h"
 #include "component/CanvasGroupComponent.h"
@@ -2677,16 +2678,16 @@ Json McpValues::readYamlProperty(ReadContext& ctx, const std::string& name, bool
 namespace {
 
 // The declared property a "scripts[N].<name>" names, null for any other property
+// The property "scripts[<script>].<name>" names (the script by index or by class, as Catalog and
+// the prefab overrides name it); null for anything else
 const ScriptProperty* findScriptPropertyNamed(Scene* scene, Entity entity, ComponentType component, const std::string& name) {
-    if (component != ComponentType::ScriptComponent || !scene || name.rfind("scripts[", 0) != 0) return nullptr;
-    const size_t close = name.find("].");
-    if (close == std::string::npos) return nullptr;
-    char* end = nullptr;
-    const unsigned long index = std::strtoul(name.c_str() + 8, &end, 10);
-    if (end != name.c_str() + close) return nullptr;
-    const std::string field = name.substr(close + 2);
+    if (component != ComponentType::ScriptComponent || !scene) return nullptr;
+    std::string scriptId, field;
+    if (!ScriptOverrideNames::split(name, scriptId, field)) return nullptr;
     ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity);
-    if (!scripts || index >= scripts->scripts.size()) return nullptr;
+    if (!scripts) return nullptr;
+    const size_t index = ScriptOverrideNames::findScript(scripts->scripts, scriptId);
+    if (index >= scripts->scripts.size()) return nullptr;
     for (const ScriptProperty& prop : scripts->scripts[index].properties) {
         if (prop.name == field) return &prop;
     }
@@ -4669,7 +4670,18 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                      change.property == "stencil" ||
                      endsWith(change.property, ".stencil") || endsWith(change.property, "material.extraPass") ||
                      isPlayerWrapProperty(component, change.property) || isPlayerLayerBlendProperty(component, change.property) ||
-                     isScriptPrefabProperty(scene->scene, entity, component, change.property));
+                     findScriptPropertyNamed(scene->scene, entity, component, change.property) != nullptr);
+                // A script property is always a typed command of its own (a list, a prefab: their
+                // Catalog type is Custom). Never the component's YAML: its path "scripts[N].<name>"
+                // names the entry's own keys there (path, type, className), so a property of such a
+                // name rewrote the script's file and dropped the script, and any other undeclared
+                // name was silently written beside the properties
+                if (!typedProperty && component == ComponentType::ScriptComponent && change.property.rfind("scripts[", 0) == 0 &&
+                        change.property.find("].") != std::string::npos) {
+                    error = componentLabel + "." + change.property + " on " + label + ": no such script property (set_script_properties lists "
+                            "a script's properties; \"enabled\" and the declared names are the ones set here).";
+                    return false;
+                }
                 if (typedProperty) {
                     std::string why;
                     Command* cmd = buildPropertyCommand(project, scene->id, entity, component, change.property, property, change.value, why,
