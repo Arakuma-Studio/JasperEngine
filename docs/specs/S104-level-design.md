@@ -1236,6 +1236,27 @@ beside M2 to M5; M7 needs M2 and M6.
 - **R81 (Upgrade Import).** Upgrading an S50 LDtk Grid replaces it with the new Level in one undo step; what the user
   had added to the old Grid is not carried over. A Tiled Grid converts in place. MCP reaches it through a new
   `upgrade` parameter of `import_tilemap`, which is larger than §6.1's estimate and within its 1,500-character limit.
+- **R108.** Tile Rules values and Levels share one palette (`levels::leastUsedColor`), so a new value takes that
+  palette's least used colour, not the colours of §6.2's example.
+- **R109.** The template dialog shows the generated rules and a solved sample image, not a coverage list. The three
+  dialog buttons wrap in a narrow window.
+- **R62.** The bounds go to the main camera's Camera Follow, else to a Camera Follow that targets the first focus.
+- **R119 (op fields beyond the text).** `add_level` also takes `world`, `depth`, `color`, `strict`, the corner sides and
+  above/below; `move_level` takes `by`; the Level ops take `cell_size`. `values` takes `blank: skip|erase` and needs
+  `value` with `cells` or `from`/`to`. `place` without `layer` uses the Grid's first Object Layer, else makes "Objects".
+- **R121.** `get_tilemap` with `image` on a Values layer fails with `values_layer` (a Values layer draws nothing; the
+  value grid is the read-back).
+- **R122, R124, R128.** `edit_tile_rules` also takes `scene` and `entity`; a template's group name defaults to the
+  value's name. More error kinds exist than R124 lists (`not_rule_layer`, `tile_rules_missing`, `duplicate_name`,
+  `duplicate_id`, `invalid_name`, `no_tiles`, `invalid_next_value`, `invalid_next_id`) and the warning `no_rule_layer`.
+  Findings also carry `kind` and `property`.
+- **R125 (Lua).** The cells holding a value in a rect and the used rect of values are C++ queries, not bound to Lua.
+  `LevelWorld`'s `layout`, `cellSize` and `spacing` are read-only from Lua.
+- **§6.2, §6.3.** A rule without a `salt` gets one derived from its id, with a warning, and it is written on the next
+  save; a missing `id` or `value` takes `next_id` or `next_value`. `runtimeRules` is omitted from a scene at its default.
+- **Tests and code homes.** `LevelWorldTest.cpp` is under `engine/tests/core/level/` (its code is `engine/core/level/`);
+  the `check_level` MCP tests are `tools/mcp/tests/test_check_level.py`; the Scene-view frames are
+  `editor/tilemap/LevelFrames`; O2's loop is `test_tilemap_grid.py::test_agent_level_loop` (8 calls).
 - **Fan-out.** `engine/core/level/LevelQueries` carries Transform accessors (`localPositionOf`, `worldPositionOf`,
   `worldMatrixOf`, `parentOf`, `descendantsOf`, `setLocalPosition`) so the editor's level-design sources do not
   include `Transform.h`, whose rebuild fan-out is at `tools/check_fanout.py`'s limit.
