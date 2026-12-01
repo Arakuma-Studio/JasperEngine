@@ -20,6 +20,7 @@
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
 #include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/AtmosphereRenderer.h"
@@ -34,6 +35,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -48,8 +50,9 @@ using namespace jasperengine::test;
 namespace {
 
     // a square floor of `side` metres at y 0 centred on (cx, cz), facing up, of n x n quads, both UV
-    // sets spanning it (u along x, v along z)
-    void bakedFloor(Mesh& floor, Scene& scene, float side, float cx, float cz, int n = 1){
+    // sets spanning it (u along x, v along z); white vertex colours with `colors` (variants no other
+    // test made: 'Vc4')
+    void bakedFloor(Mesh& floor, Scene& scene, float side, float cx, float cz, int n = 1, bool colors = false){
         MeshComponent& mesh = floor.getComponent<MeshComponent>();
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
         mesh.numSubmeshes = 1;
@@ -58,6 +61,8 @@ namespace {
         mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
         mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
         mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        if (colors)
+            mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         for (int j = 0; j <= n; j++){
             for (int i = 0; i <= n; i++){
                 const float u = (float)i / (float)n;
@@ -66,6 +71,8 @@ namespace {
                 mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2(u, v));
                 mesh.buffer.addVector2(AttributeType::TEXCOORD2, Vector2(u, v));
                 mesh.buffer.addVector3(AttributeType::NORMAL, Vector3(0.0f, 1.0f, 0.0f));
+                if (colors)
+                    mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
             }
         }
         std::vector<uint16_t> indices;
@@ -606,6 +613,58 @@ TEST_F(BakedLightingGpu, NoShadowAtlasBoundWithoutShadowCasters){
     EXPECT_EQ(data.getTextureIndex(TextureShaderType::SHADOWATLAS).first, -1);
     EXPECT_EQ(data.getTextureIndex(TextureShaderType::SHADOWPOINTATLAS).first, -1);
     EXPECT_NE(data.getTextureIndexByName("u_bakedLighting").first, -1);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R55: a receiver loading while its baked variant builds draws a stand-in (the plain variant, which
+// lacks the bake by design: ShaderPool::getFallbackProperties), which is no fallback: no "no baked
+// lighting" warning and no variant_without_baked_lighting entry, before or after its own variant
+// comes. A first floor makes the plain variant ready; the builder holds the baked variants
+// "building" (the ShaderPool hook LightingGpu's OIT test uses) while a second floor, the receiver,
+// loads (a loaded mesh keeps its variant until the new one is made, so only a first load stands in).
+// Both floors have vertex colours: the pool keeps what earlier tests made, and none made these
+TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
+    JASPER_REQUIRE_GPU();
+    Mesh plainFloor(&scene);
+    bakedFloor(plainFloor, scene, 8.0f, 0.0f, -9.0f, 1, true);
+    Light light(&scene);
+    roomLight(light, false);
+    ASSERT_TRUE(render());
+    ASSERT_EQ(meshOf(plainFloor).submeshes[0].shaderProperties & ShaderPool::getBakedLightingMask(), 0u);
+
+    std::atomic<bool> held{true};
+    std::atomic<int> heldAsks{0};
+    ShaderPool::setShaderBuilder([&held, &heldAsks](ShaderKey key){
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH &&
+                (ShaderPool::getPropertiesFromKey(key) & ShaderPool::getBakedLightingMask()) && held.load()){
+            heldAsks.fetch_add(1);
+            return ShaderBuildResult({}, ResourceLoadState::Loading);
+        }
+        return RuntimeShaderCompiler::request(key);
+    });
+    struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
+
+    LogCapture log;
+    Mesh floor(&scene);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f, 1, true);
+    HandBake bake(ROOM_PAGE, 1, 0);
+    bake.light(light, 0);
+    bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
+    scene.getBakedLightingRuntime().setData(bake.data);
+    GpuEnvironment::drawFrames(10);
+    ASSERT_GT(heldAsks.load(), 0) << "the baked variant was never asked for";
+    const Submesh& standIn = meshOf(floor).submeshes[0];
+    ASSERT_EQ(ShaderPool::getBakedLighting(standIn.shaderProperties), ShaderPool::BakedLighting::MASKS);
+    ASSERT_TRUE(standIn.shader && standIn.shader->isCreated()) << "the floor draws nothing while its variant builds";
+    ASSERT_EQ(standIn.shader->shaderData.getTextureIndexByName("u_bakedLighting").first, -1) << "not the stand-in";
+    EXPECT_EQ(log.count(D_LOG_WARN, "no baked lighting"), 0u);
+    EXPECT_TRUE(renderSystem().getBakedLightingFallbacks().empty());
+
+    held.store(false);
+    ASSERT_TRUE(render()) << "the scene never finished loading once the baked variant could build";
+    EXPECT_NE(meshOf(floor).submeshes[0].shader->shaderData.getTextureIndexByName("u_bakedLighting").first, -1);
+    EXPECT_EQ(log.count(D_LOG_WARN, "no baked lighting"), 0u);
+    EXPECT_TRUE(renderSystem().getBakedLightingFallbacks().empty());
     EXPECT_NO_ENGINE_ERRORS();
 }
 

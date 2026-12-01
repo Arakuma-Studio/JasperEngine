@@ -848,7 +848,9 @@ uint64_t ShaderPool::getPostColorProperty(ShaderType shaderType){
 // case in getShaderPropertyName, the count raised to cover it)
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
     switch (shaderType) {
-        case ShaderType::MESH:   return 60;
+        // (through S104's 'Bk1', 'Bk2' and 'Lpt', 60-62: a build ships its baked variants, by
+        // names of their own)
+        case ShaderType::MESH:   return 63;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 28;
         case ShaderType::UI:     return 6;

@@ -376,7 +376,7 @@ void RenderSystem::fillLightOcclusion(const Rect& colorViewport, unsigned int ta
 
 //-----Per draw-----
 
-void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData){
+void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shaderData, bool standIn){
     submesh.slotFSLightOcclusion = shaderData.getUniformBlockIndexByName("u_fs_lightOcclusion");
     shaderData.getUniformBlockMembers("u_fs_lightOcclusion", submesh.sizeFSLightOcclusion);
     submesh.sizeFSLightOcclusion = std::min(submesh.sizeFSLightOcclusion, (unsigned int)sizeof(light_occlusion_t));
@@ -388,8 +388,9 @@ void RenderSystem::loadLightingFeatureSlots(Submesh& submesh, ShaderData& shader
     // S104: a baked receiver's array texture (none in a variant built without it: getBakedLightingFallbacks)
     submesh.slotBakedLighting = shaderData.getTextureIndexByName("u_bakedLighting");
     submesh.slotBakedDepth = shaderData.getTextureIndexByName("u_bakedDepth");
-    // what its build left out to stay within the bind limits, said once a variant (in players too)
-    const std::string leftOut = describeLeftOutLighting(submesh.shaderProperties, shaderData);
+    // what its build left out to stay within the bind limits, said once a variant (in players too);
+    // not of a stand-in, which lacks what the variant drops first (getFallbackProperties) by design
+    const std::string leftOut = standIn ? std::string() : describeLeftOutLighting(submesh.shaderProperties, shaderData);
     if (!leftOut.empty() && reportedLeftOutLighting.insert(ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId)).second)
         Log::warn("Shader %s: %s", ShaderPool::getShaderStr(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId).c_str(), leftOut.c_str());
     if (submesh.slotLightRecords.first != -1 && ensureLightRecords(1))
