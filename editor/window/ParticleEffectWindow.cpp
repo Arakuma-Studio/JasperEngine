@@ -19,7 +19,9 @@
 #include "particles/ParticleEffectLibrary.h"
 #include "particles/ParticleModules.h"
 #include "util/ParticleEffectEdit.h"
+#include "util/FileUtils.h"
 #include "util/UIProbe.h"
+#include "vfx/VisualEffectDocument.h"
 #include "widget/ColorField.h"
 #include "widget/CurveField.h"
 #include "window/widget/ParticleChecksPanel.h"
@@ -126,7 +128,7 @@ void ParticleEffectWindow::requestFocus() {
 }
 
 void ParticleEffectWindow::openEffect(const std::string& assetPath) {
-    if (effectPath != assetPath || subtreeRoot != NULL_ENTITY) {
+    if (effectPath != assetPath || subtreeRoot != NULL_ENTITY || !vfxPath.empty()) {
         close();
         effectPath = assetPath;
         // the effect's own pinned seed, else 1
@@ -139,7 +141,7 @@ void ParticleEffectWindow::openEffect(const std::string& assetPath) {
 }
 
 void ParticleEffectWindow::openSubtree(uint32_t sceneId, Entity root) {
-    if (subtreeScene != sceneId || subtreeRoot != root || !effectPath.empty()) {
+    if (subtreeScene != sceneId || subtreeRoot != root || !effectPath.empty() || !vfxPath.empty()) {
         close();
         subtreeScene = sceneId;
         subtreeRoot = root;
@@ -155,12 +157,65 @@ void ParticleEffectWindow::openSubtree(uint32_t sceneId, Entity root) {
     requestFocus();
 }
 
+void ParticleEffectWindow::openVfxInlineEmitter(const std::filesystem::path& vfxFile, const std::string& layerId) {
+    std::string error;
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(project, FileUtils::pathToGenericUtf8(vfxFile), &error);
+    if (!document) return;
+    if (vfxPath != document->projectPath() || vfxLayer != layerId) {
+        close();
+        vfxPath = document->projectPath();
+        vfxLayer = layerId;
+        // the effect's own seed, as the Visual Effect plays it
+        seed = document->doc().seed != 0 ? document->doc().seed : 1u;
+        stage.setSeed(seed);
+        collectNodes();
+    }
+    requestFocus();
+}
+
+bool ParticleEffectWindow::refreshVfxEmitter() {
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(project, vfxPath);
+    const vfx::Layer* layer = document ? document->doc().layers.find(vfxLayer) : nullptr;
+    if (!layer || !layer->inlineEmitter.is_object()) {
+        vfxEmitterRead = false;
+        vfxEmitterText.clear();
+        return false;
+    }
+    const std::string text = layer->inlineEmitter.dump();
+    if (text != vfxEmitterText) {
+        vfxEmitterText = text;
+        std::vector<particles::Diagnostic> diagnostics;
+        particles::ParticleEffectDocument read;
+        vfxEmitterRead = particles::ParticleEffectCodec::fromJson(layer->inlineEmitter, read, diagnostics) && !particles::ParticleEffectCodec::hasErrors(diagnostics);
+        if (vfxEmitterRead) vfxEmitter = read;
+    }
+    return vfxEmitterRead;
+}
+
+bool ParticleEffectWindow::commitVfxEmitter(const particles::ParticleEffectDocument& edited, bool commit) {
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(project, vfxPath);
+    if (!document || !document->doc().layers.contains(vfxLayer)) return false;
+    vfx::VfxDocument next = document->doc();
+    vfx::Layer& layer = *next.layers.find(vfxLayer);
+    layer.inlineEmitter = particles::ParticleEffectCodec::toJson(edited);
+    // a gesture's commits merge into one step of the Visual Effect (AC57); `commit` ends it
+    const vfxedit::VfxCommitResult result =
+        document->commit(next, "Edit Particles " + layer.name, "particle-effect-window." + std::to_string(vfxEditSerial));
+    if (commit) vfxEditSerial++;
+    return result.ok && result.changed;
+}
+
 void ParticleEffectWindow::close() {
     pushEdit(nullptr, nullptr, true);
     stage.clear();
     effectPath.clear();
     subtreeScene = 0;
     subtreeRoot = NULL_ENTITY;
+    vfxPath.clear();
+    vfxLayer.clear();
+    vfxEmitterText.clear();
+    vfxEmitterRead = false;
+    vfxEditSerial++;
     nodes.clear();
     rows.clear();
     hidden.clear();
@@ -213,6 +268,14 @@ bool ParticleEffectWindow::collectNodes() {
         const particles::EffectAsset& asset = particles::ParticleEffectLibrary::get(effectPath);
         if (asset.document) {
             systems.push_back({std::filesystem::path(effectPath).stem().string(), effectPath, asset.document.get()});
+            entities.push_back(NULL_ENTITY);
+        }
+    } else if (!vfxPath.empty()) {
+        // a Visual Effect's inline emitter: one system, named after its layer
+        if (refreshVfxEmitter()) {
+            std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(project, vfxPath);
+            const vfx::Layer* layer = document ? document->doc().layers.find(vfxLayer) : nullptr;
+            systems.push_back({layer ? layer->name : vfxLayer, std::string(), &vfxEmitter});
             entities.push_back(NULL_ENTITY);
         }
     } else if (subtreeRoot != NULL_ENTITY) {
@@ -272,6 +335,7 @@ const particles::ParticleEffectDocument* ParticleEffectWindow::sourceDocument(in
     const Node& n = nodes[(size_t)node];
     if (n.missing) return nullptr;
     if (!n.effect.empty()) return particles::ParticleEffectLibrary::get(n.effect).document.get();
+    if (!vfxPath.empty()) return n.parent < 0 && vfxEmitterRead ? &vfxEmitter : nullptr;
     SceneProject* sceneProject = project->getScene(n.sceneId);
     if (!sceneProject || !sceneProject->scene) return nullptr;
     const ParticleSystemComponent* particles = sceneProject->scene->findComponent<ParticleSystemComponent>(n.entity);
@@ -587,6 +651,11 @@ bool ParticleEffectWindow::editSelected(const std::function<bool(particles::Part
         target = edited;
         return true;
     };
+    if (n.effect.empty() && !vfxPath.empty()) {
+        // the inline emitter of a Visual Effect: an edit of that effect's document
+        pushEdit(nullptr, nullptr, true);
+        return commitVfxEmitter(edited, commit);
+    }
     Command* command = nullptr;
     CommandHistory* history = nullptr;
     if (!n.effect.empty()) {
@@ -664,6 +733,8 @@ ParticleEffectWindow::UiState ParticleEffectWindow::uiState() {
     state.open = windowOpen;
     state.focused = focused;
     state.effect = effectPath;
+    state.vfx = vfxPath;
+    state.vfxLayer = vfxLayer;
     if (subtreeRoot != NULL_ENTITY) {
         if (SceneProject* sceneProject = project->getScene(subtreeScene)) state.subtreeRoot = sceneProject->scene->getEntityName(subtreeRoot);
     }
@@ -706,7 +777,7 @@ void ParticleEffectWindow::show() {
         return;
     }
     focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (effectPath.empty() && subtreeRoot == NULL_ENTITY) {
+    if (effectPath.empty() && subtreeRoot == NULL_ENTITY && vfxPath.empty()) {
         textfit::wrappedDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
         ImGui::TextDisabled("and choose Open in Particle Effect.");
         ImGui::End();
@@ -750,7 +821,12 @@ void ParticleEffectWindow::show() {
         drawInspector();
         drawExposed();
         // Filmstrip and Checks (R24): preview_particle_effect's run and rows on this effect
-        if (ImGui::CollapsingHeader("Filmstrip and Checks", ImGuiTreeNodeFlags_DefaultOpen)) getChecksPanel().draw(project);
+        if (!vfxPath.empty()) {
+            // the Visual Effect Designer's Checks run the whole effect
+            textfit::wrappedDisabled("An emitter of a Visual Effect: its filmstrip and checks are the Visual Effect Designer's.");
+        } else if (ImGui::CollapsingHeader("Filmstrip and Checks", ImGuiTreeNodeFlags_DefaultOpen)) {
+            getChecksPanel().draw(project);
+        }
     }
     ImGui::EndChild();
     ImGui::End();
@@ -1034,7 +1110,8 @@ void ParticleEffectWindow::drawInspector() {
     ImGui::AlignTextToFramePadding();
     ImGui::Text(ICON_FA_FIRE " %s", n.name.c_str());
     UIProbe::item("particle_effect.inspector.header");
-    ImGui::TextDisabled("%s", n.effect.empty() ? "inline effect (this GameObject only)" : n.effect.c_str());
+    if (n.effect.empty() && !vfxPath.empty()) ImGui::TextDisabled("inline emitter of %s (its edits are undo steps of that effect)", vfxPath.c_str());
+    else ImGui::TextDisabled("%s", n.effect.empty() ? "inline effect (this GameObject only)" : n.effect.c_str());
     if (n.missing) {
         ImGui::TextDisabled("The file does not read.");
         return;
@@ -1045,7 +1122,8 @@ void ParticleEffectWindow::drawInspector() {
     particlerows::drawDiagnostics(diagnostics);
     if (!readable) return;
 
-    CommandHistory* history = n.effect.empty() ? CommandHandle::get(n.sceneId) : project->getProjectCommandHistory();
+    // (a Visual Effect's emitter has no window session: each gesture is a commit of the effect)
+    CommandHistory* history = n.effect.empty() ? (vfxPath.empty() ? CommandHandle::get(n.sceneId) : nullptr) : project->getProjectCommandHistory();
     particles::ParticleEffectDocument edited = document;
     particlerows::EffectRows ui;
     ui.project = project;
