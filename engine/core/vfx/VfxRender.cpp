@@ -612,19 +612,7 @@ vfx::ScreenCollector& vfx::ScreenCollector::instance(){
     return collector;
 }
 
-bool vfx::ScreenCollector::current() const{
-    return frame == Engine::getFrameIndex();
-}
-
-void vfx::ScreenCollector::beginFrame(){
-    if (current())
-        return;
-    clear();
-    frame = Engine::getFrameIndex();
-}
-
 void vfx::ScreenCollector::clear(){
-    frame = UINT64_MAX;
     hasFlash = false;
     hasImpact = false;
     hasTone = false;
@@ -635,7 +623,6 @@ void vfx::ScreenCollector::clear(){
 void vfx::ScreenCollector::submitFlash(const ScreenFlash& submitted){
     if (!(submitted.flashAmount > 0.0f))
         return;
-    beginFrame();
     // R34: the largest amount wins
     if (hasFlash){
         dropped++;
@@ -649,7 +636,6 @@ void vfx::ScreenCollector::submitFlash(const ScreenFlash& submitted){
 void vfx::ScreenCollector::submitOverlay(const ScreenOverlay& overlay){
     if (!(overlay.opacity > 0.0f))
         return;
-    beginFrame();
     switch (overlay.kind){
         case OverlayKind::ImpactFrame:
             if (hasImpact){
@@ -693,12 +679,10 @@ bool vfx::ScreenCollector::anyLive() const{
 }
 
 bool vfx::ScreenCollector::impactLive() const{
-    return current() && hasImpact;
+    return hasImpact;
 }
 
 uint32_t vfx::ScreenCollector::features() const{
-    if (!current())
-        return 0;
     uint32_t bits = 0;
     if (hasFlash)
         bits |= ScreenFeature_Flash;
@@ -712,19 +696,19 @@ uint32_t vfx::ScreenCollector::features() const{
 }
 
 const vfx::ScreenFlash* vfx::ScreenCollector::getFlash() const{
-    return (current() && hasFlash) ? &flash : nullptr;
+    return hasFlash ? &flash : nullptr;
 }
 
 const vfx::ScreenOverlay* vfx::ScreenCollector::getImpact() const{
-    return (current() && hasImpact) ? &impact : nullptr;
+    return hasImpact ? &impact : nullptr;
 }
 
 const vfx::ScreenOverlay* vfx::ScreenCollector::getScreentone() const{
-    return (current() && hasTone) ? &tone : nullptr;
+    return hasTone ? &tone : nullptr;
 }
 
 int vfx::ScreenCollector::getLineCount() const{
-    return current() ? lineCount : 0;
+    return lineCount;
 }
 
 const vfx::ScreenOverlay& vfx::ScreenCollector::getLine(int index) const{
@@ -732,7 +716,7 @@ const vfx::ScreenOverlay& vfx::ScreenCollector::getLine(int index) const{
 }
 
 uint32_t vfx::ScreenCollector::getDropped() const{
-    return current() ? dropped : 0;
+    return dropped;
 }
 
 void vfx::fillScreenBlock(const ScreenCollector& collector, float width, float height, bool flipRows, vfx_screen_fs_t& block){

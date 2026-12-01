@@ -55,6 +55,7 @@
 #if JASPERENGINE_VFX_ENABLED
 #include "subsystem/VfxSystem.h"
 #include "vfx/VfxInstance.h"
+#include "vfx/VfxRender.h"
 #endif
 #if JASPERENGINE_TERRAIN_WORLD
 #include "subsystem/TerrainWorldSystem.h"
@@ -2868,6 +2869,11 @@ void Engine::runFrame(bool draw){
 
     // avoid increment updateTimeCount after resume; a held simulation only draws
     if (!paused && !simulationHeld) {
+#if JASPERENGINE_VFX_ENABLED
+        // the screen requests are this update's: a frame that only draws (paused, held) keeps
+        // the last update's, so it shows the picture it holds (R34, R53)
+        vfx::ScreenCollector::instance().clear();
+#endif
         // input scripts apply what is due into the pending window this frame latches, as the
         // recorded run's events arrived before it
         if (input::ScriptRunner::isActive())
