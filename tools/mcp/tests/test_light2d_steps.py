@@ -108,8 +108,9 @@ async def test_six_steps_band_a_normal_mapped_sprite(ed: Editor):
     canvas = S["canvas"]
     ed.check(canvas and canvas.get("width") and canvas.get("height"), f"the screenshot names the canvas: {canvas!r}")
     position = [canvas["width"] / 2, canvas["height"] / 2]
+    # Receive Lights on: a new sprite is unlit (#364)
     sprite = await ed.call("create_entity", scene=sid, type="sprite", name="Dome", position=[position[0], position[1], 0],
-                           values={"mesh": {M + "baseColorTexture": WHITE}, "sprite": {"pivotPreset": "center"},
+                           values={"mesh": {M + "baseColorTexture": WHITE, "receiveLights": True}, "sprite": {"pivotPreset": "center"},
                                    "transform": {"scale": [4, 4, 1]}})
     S["sprite"] = sprite["entity_id"]
     await ed.call("set_properties", scene=sid, entity=S["sprite"], values={"mesh": {M + "normalTexture": DOME}})

@@ -367,6 +367,21 @@ CASES = [
         "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
         "max_turns": 8,
     },
+    {
+        "id": "bad_light_new_sprite",
+        "kind": "bad",
+        "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
+                         "one with a Light 2D adds the light alone and the sprite stays as it was.",
+        "text_at_issue": "jasper://docs/physics '2D lighting': new sprites and tilemaps are unlit, receiveLights true lights one",
+        "source": "#364 (new sprites unlit by default)",
+        "prompt": "Put a warm Light 2D just left of the Player so the Player sprite is lit by it.",
+        "mocks": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}, "result": ok(
+            "Created \"Light 2D\" [30] in scene 1 \"Main\".", {"entity_id": 30, "scene_id": 1, "name": "Light 2D"})},
+                  {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})}],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}},
+                             {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
+        "max_turns": 12,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",

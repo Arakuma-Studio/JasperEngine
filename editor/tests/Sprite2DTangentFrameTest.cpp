@@ -48,6 +48,7 @@
 #include "object/MeshPolygon.h"
 #include "object/Sprite.h"
 #include "object/Tilemap.h"
+#include "object/tilemap/TilemapLayer.h"
 #include "subsystem/MeshSystem.h"
 
 #include <cmath>
@@ -553,6 +554,91 @@ TEST(Sprite2DMirroredDraw, TruthTable) {
     clockwise.windingOrder = WindingOrder::CW;
     EXPECT_FALSE(RenderSystem::isMirroredDraw(clockwise, identity));
     EXPECT_TRUE(RenderSystem::isMirroredDraw(clockwise, mirrorX));
+}
+
+// ---- #364: new sprites and tilemaps are unlit (Unity's Sprites-Default), loaded ones keep theirs
+
+namespace {
+    bool sprite2DLightingReceives(uint32_t sceneId, Entity entity) {
+        const MeshComponent* mesh = sprite2DTangentFrameSceneOf(sceneId)->findComponent<MeshComponent>(entity);
+        EXPECT_TRUE(mesh) << "entity " << entity;
+        return mesh && mesh->receiveLights;
+    }
+
+    Entity sprite2DLightingCreate(uint32_t sceneId, EntityCreationType type) {
+        CreateEntityCmd* create = new CreateEntityCmd(sprite2DTangentFrameHeadless().project.get(), sceneId, "Made", type);
+        create->setQuiet(true);
+        CommandHandle::get(sceneId)->addCommandNoMerge(create);
+        return create->getEntity();
+    }
+}
+
+TEST(Sprite2DLighting, CreatedSpritesAndTilemapsAreUnlitMeshesLit) {
+    ASSERT_TRUE(sprite2DTangentFrameHeadless().ready);
+    const uint32_t sceneId = newScene2D();
+    for (EntityCreationType type : {EntityCreationType::SPRITE, EntityCreationType::SPRITE_BATCH, EntityCreationType::TILEMAP,
+                                    EntityCreationType::TILEMAP_LAYER, EntityCreationType::TITLE_ART_SPRITE,
+                                    EntityCreationType::FLUID_SIMULATION}) {
+        EXPECT_FALSE(sprite2DLightingReceives(sceneId, sprite2DLightingCreate(sceneId, type))) << "type " << static_cast<int>(type);
+    }
+    for (EntityCreationType type : {EntityCreationType::BOX, EntityCreationType::QUAD, EntityCreationType::PLANE}) {
+        EXPECT_TRUE(sprite2DLightingReceives(sceneId, sprite2DLightingCreate(sceneId, type))) << "a mesh, type " << static_cast<int>(type);
+    }
+
+    // undo and redo make the same unlit sprite
+    const Entity sprite = sprite2DLightingCreate(sceneId, EntityCreationType::SPRITE);
+    ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+    EXPECT_FALSE(sprite2DTangentFrameSceneOf(sceneId)->isEntityCreated(sprite));
+    ASSERT_TRUE(CommandHandle::get(sceneId)->redo());
+    EXPECT_FALSE(sprite2DLightingReceives(sceneId, sprite)) << "redo";
+}
+
+TEST(Sprite2DLighting, AMeshAddedToASpriteIsUnlit) {
+    ASSERT_TRUE(sprite2DTangentFrameHeadless().ready);
+    const uint32_t sceneId = newScene2D();
+    Project* project = sprite2DTangentFrameHeadless().project.get();
+    CommandHandle* commands = CommandHandle::get(sceneId);
+
+    // Add Component: a Sprite, then its Mesh
+    const Entity sprite = sprite2DLightingCreate(sceneId, EntityCreationType::GAMEOBJECT);
+    commands->addCommandNoMerge(new AddComponentCmd(project, sceneId, sprite, ComponentType::SpriteComponent));
+    commands->addCommandNoMerge(new AddComponentCmd(project, sceneId, sprite, ComponentType::MeshComponent));
+    EXPECT_FALSE(sprite2DLightingReceives(sceneId, sprite));
+    ASSERT_TRUE(commands->undo());
+    EXPECT_FALSE(sprite2DTangentFrameSceneOf(sceneId)->findComponent<MeshComponent>(sprite)) << "undo removes the Mesh";
+    ASSERT_TRUE(commands->redo());
+    EXPECT_FALSE(sprite2DLightingReceives(sceneId, sprite)) << "redo";
+
+    // a Title Art Renderer brings its Sprite and Mesh
+    const Entity title = sprite2DLightingCreate(sceneId, EntityCreationType::GAMEOBJECT);
+    commands->addCommandNoMerge(new AddComponentCmd(project, sceneId, title, ComponentType::TitleArtRendererComponent));
+    ASSERT_TRUE(sprite2DTangentFrameSceneOf(sceneId)->findComponent<SpriteComponent>(title));
+    EXPECT_FALSE(sprite2DLightingReceives(sceneId, title));
+
+    // a Mesh on its own, and a Sprite added to a Mesh already there, keep Receive Lights
+    const Entity mesh = sprite2DLightingCreate(sceneId, EntityCreationType::GAMEOBJECT);
+    commands->addCommandNoMerge(new AddComponentCmd(project, sceneId, mesh, ComponentType::MeshComponent));
+    EXPECT_TRUE(sprite2DLightingReceives(sceneId, mesh));
+    commands->addCommandNoMerge(new AddComponentCmd(project, sceneId, mesh, ComponentType::SpriteComponent));
+    EXPECT_TRUE(sprite2DLightingReceives(sceneId, mesh));
+}
+
+TEST(Sprite2DLighting, LoadedAndWrappedSpritesKeepTheirLights) {
+    // the loader's path (ProjectUtils::addEntityComponent) with a Mesh saved without the key keeps
+    // the struct's true, and wrapping it changes nothing; the C++ / Lua constructors make unlit ones
+    Scene scene;
+    const Entity entity = scene.createEntity();
+    std::vector<Entity> entities{entity};
+    ProjectUtils::addEntityComponent(&scene, entity, ComponentType::MeshComponent, entities, YAML::Load("castShadows: false\n"));
+    ProjectUtils::addEntityComponent(&scene, entity, ComponentType::SpriteComponent, entities, YAML::Load("width: 16\nheight: 16\n"));
+    ASSERT_TRUE(scene.findComponent<MeshComponent>(entity));
+    EXPECT_TRUE(scene.getComponent<MeshComponent>(entity).receiveLights);
+    EXPECT_TRUE(Sprite(&scene, entity).isReceiveLights());
+
+    EXPECT_FALSE(Sprite(&scene).isReceiveLights());
+    EXPECT_FALSE(Tilemap(&scene).isReceiveLights());
+    EXPECT_FALSE(TilemapLayer(&scene).isReceiveLights());
+    EXPECT_TRUE(Mesh(&scene).isReceiveLights()) << "a mesh stays lit";
 }
 
 }  // namespace Sprite2DTangentFrameTest_cpp

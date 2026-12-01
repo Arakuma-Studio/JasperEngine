@@ -232,8 +232,22 @@ namespace jasperengine::editor {
         return out;
     }
 
+    bool psdLayerPrefabSpritesLit(const YAML::Node& node) {
+        if (node.IsMap()) {
+            const YAML::Node mesh = node["components"] ? node["components"][psdComponentKey(ComponentType::MeshComponent)] : YAML::Node();
+            if (mesh && mesh.IsMap()) return !mesh["receiveLights"];
+            for (const char* list : {"members", "children"}) {
+                if (!node[list] || !node[list].IsSequence()) continue;
+                for (const YAML::Node& child : node[list]) {
+                    if (!psdLayerPrefabSpritesLit(child)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     YAML::Node psdLayerPrefab(const PsdLayerImportResult& import, const std::string& assetPath, const Guid& sourceGuid,
-                              const Guid& prefabGuid, bool characterRig) {
+                              const Guid& prefabGuid, bool characterRig, bool spritesLit) {
         reflect::DocumentEncodeScope document;
         const float ppu = static_cast<float>(std::max(1, import.pixelsPerUnit));
         Entity next = 1;
@@ -294,9 +308,11 @@ namespace jasperengine::editor {
                 return n;
             }
             const SpriteFrame& frame = import.sheet.frames[static_cast<size_t>(node.frame)];
-            // the Mesh's defaults but its Order in Layer (a decode keeps the defaults of absent keys)
+            // the Mesh's defaults but its Order in Layer and, as a new Sprite, unlit (a decode keeps
+            // the defaults of absent keys)
             YAML::Node mesh(YAML::NodeType::Map);
             mesh["sortingOrder"] = std::clamp(node.order, -32768, 32767);
+            if (!spritesLit) mesh["receiveLights"] = false;
             components[psdComponentKey(ComponentType::MeshComponent)] = mesh;
             SpriteComponent sprite;
             sprite.sheet = AssetRef(assetPath, sourceGuid);
@@ -558,17 +574,20 @@ namespace jasperengine::editor {
         const fs::path prefabFile = project->getAssetsPath() / prefabPathOf(assetPath);
         // an existing prefab keeps its GUID (scenes reference it), a new one's comes from its source
         Guid prefabGuid = sourceGuid.isNull() ? Guid() : Guid::derive(sourceGuid, "prefab");
+        // and its Sprites their lighting: lit in one an older editor wrote
+        bool spritesLit = false;
         std::error_code ec;
         if (fs::exists(prefabFile, ec)) {
             try {
                 const YAML::Node existing = YAML::LoadFile(prefabFile.string());
                 if (existing["guid"] && Guid::isValidText(existing["guid"].as<std::string>())) prefabGuid = Guid::parse(existing["guid"].as<std::string>());
+                spritesLit = psdLayerPrefabSpritesLit(existing);
             } catch (const std::exception&) {
                 // a broken prefab is written again whole
             }
         }
         if (prefabGuid.isNull()) prefabGuid = Guid::derive(Guid::derive(Guid(), assetPath), "prefab");
-        const YAML::Node prefab = psdLayerPrefab(result, assetPath, sourceGuid, prefabGuid, settings.characterRig.value_or(false));
+        const YAML::Node prefab = psdLayerPrefab(result, assetPath, sourceGuid, prefabGuid, settings.characterRig.value_or(false), spritesLit);
         YAML::Emitter emitter;
         emitter << prefab;
         io::AtomicWriteOptions options;
