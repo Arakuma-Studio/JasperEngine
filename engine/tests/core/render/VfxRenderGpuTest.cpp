@@ -146,8 +146,8 @@ namespace {
     }
 
     // every row the same colour (64 x rows RGBA8)
-    void fillRamp(vfx::RampAtlas& atlas, int rows, uint8_t r, uint8_t g, uint8_t b){
-        std::vector<uint8_t> pixels((size_t)rows * vfx::RampAtlas::WIDTH * 4);
+    void fillRamp(vfx::RampTexture& atlas, int rows, uint8_t r, uint8_t g, uint8_t b){
+        std::vector<uint8_t> pixels((size_t)rows * vfx::RampTexture::WIDTH * 4);
         for (size_t i = 0; i < pixels.size(); i += 4){
             pixels[i] = r;
             pixels[i + 1] = g;
@@ -158,7 +158,7 @@ namespace {
     }
 
     // a surface that shows its ramp's colour whole: no pattern, nothing eroded, no fades, no boost
-    vfx::SurfaceDraw solidSurface(vfx::RampAtlas& atlas, const Matrix4& model, float additive){
+    vfx::SurfaceDraw solidSurface(vfx::RampTexture& atlas, const Matrix4& model, float additive){
         vfx::SurfaceDraw draw;
         draw.model = model;
         draw.surface.ramp = &atlas;
@@ -271,10 +271,10 @@ TEST_F(VfxGpu, RingWithRampAndPatternDraws){
     ASSERT_TRUE(pattern);
 
     // a ramp from blue to white
-    vfx::RampAtlas atlas;
-    std::vector<uint8_t> ramp((size_t)vfx::RampAtlas::WIDTH * 4);
-    for (int i = 0; i < vfx::RampAtlas::WIDTH; i++){
-        const float t = (float)i / (float)(vfx::RampAtlas::WIDTH - 1);
+    vfx::RampTexture atlas;
+    std::vector<uint8_t> ramp((size_t)vfx::RampTexture::WIDTH * 4);
+    for (int i = 0; i < vfx::RampTexture::WIDTH; i++){
+        const float t = (float)i / (float)(vfx::RampTexture::WIDTH - 1);
         ramp[(size_t)i * 4] = (uint8_t)(60.0f + 195.0f * t);
         ramp[(size_t)i * 4 + 1] = (uint8_t)(90.0f + 165.0f * t);
         ramp[(size_t)i * 4 + 2] = 255;
@@ -310,7 +310,7 @@ TEST_F(VfxGpu, AdditiveIsOneBlendState){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
     scene.setBackgroundColor(0.5f, 0.5f, 0.5f, 1.0f);
-    vfx::RampAtlas atlas;
+    vfx::RampTexture atlas;
     fillRamp(atlas, 1, 200, 40, 40);
     vfx::SurfaceLayerGpu plane;
     plane.geometry = makeQuad();
@@ -350,7 +350,7 @@ TEST_F(VfxGpu, AdditiveIsOneBlendState){
 TEST_F(VfxGpu, RibbonStripDraws){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
-    vfx::RampAtlas atlas;
+    vfx::RampTexture atlas;
     fillRamp(atlas, 1, 255, 160, 40);
     vfx::RibbonLayerGpu ribbon;
     std::vector<LineRibbonVertex> vertices;
@@ -437,7 +437,7 @@ TEST_F(VfxGpu, CardKeysCutTheirTexels){
 TEST_F(VfxGpu, OccluderHidesTheSurfaceBehindIt){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
-    vfx::RampAtlas atlas;
+    vfx::RampTexture atlas;
     fillRamp(atlas, 1, 255, 0, 0);
     vfx::SurfaceLayerGpu occluder;
     occluder.geometry = makeQuad();

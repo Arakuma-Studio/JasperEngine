@@ -51,10 +51,10 @@ namespace {
     // the fragment members of library/vfx_card.frag
     enum VfxCardMember : size_t {
         VFX_CM_UV_RECT, VFX_CM_KEY_COLOR, VFX_CM_OPACITY, VFX_CM_BRIGHTNESS, VFX_CM_ADDITIVE, VFX_CM_KEY_THRESHOLD,
-        VFX_CM_KEY_SOFTNESS, VFX_CM_KEY_INVERT, VFX_CM_COUNT
+        VFX_CM_KEY_SOFTNESS, VFX_CM_KEY_INVERT, VFX_CM_UV_RECT2, VFX_CM_FRAME_BLEND, VFX_CM_COUNT
     };
     const char* const vfxCardMemberNames[VFX_CM_COUNT] = {
-        "uvRect", "keyColor", "opacity", "brightness", "additive", "keyThreshold", "keySoftness", "keyInvert"
+        "uvRect", "keyColor", "opacity", "brightness", "additive", "keyThreshold", "keySoftness", "keyInvert", "uvRect2", "frameBlend"
     };
 
     // each name's index in the block's members (-1: the variant does not declare it)
@@ -84,7 +84,7 @@ namespace {
     }
 
     // the Surface group's members, shared by Mesh and Ribbon
-    void vfxWriteSurface(CustomUniformBlock& block, const std::vector<int16_t>& members, const vfx::SurfaceParams& s){
+    void vfxWriteSurface(CustomUniformBlock& block, const std::vector<int16_t>& members, const vfx::SurfaceDrawParams& s){
         vfxWriteMember(block, members, VFX_SM_TILING, s.tiling);
         vfxWriteMember(block, members, VFX_SM_SCROLL, s.scroll);
         vfxWriteMember(block, members, VFX_SM_DISTORTION_TILING, s.distortionTiling);
@@ -120,6 +120,8 @@ namespace {
                 defines.push_back("CHROMA_KEY");
             if (features & vfx::CardFeature_Cutout)
                 defines.push_back("CUTOUT");
+            if (features & vfx::CardFeature_FrameBlend)
+                defines.push_back("FRAME_BLEND");
             return;
         }
         if (kind == vfx::DrawKind::Occluder){
@@ -223,13 +225,13 @@ void vfx::SurfaceGeometry::buildQuad(std::vector<SurfaceVertex>& outVertices, st
     outIndices = {0, 3, 2, 0, 2, 1};
 }
 
-// ---------------------------------------------------------------- RampAtlas
+// ---------------------------------------------------------------- RampTexture
 
-vfx::RampAtlas::~RampAtlas(){
+vfx::RampTexture::~RampTexture(){
     release();
 }
 
-void vfx::RampAtlas::setPixels(int newRows, const uint8_t* rgba){
+void vfx::RampTexture::setPixels(int newRows, const uint8_t* rgba){
     rows = std::max(newRows, 0);
     pixels.assign((size_t)rows * WIDTH * 4, 0);
     if (rgba && rows > 0)
@@ -237,7 +239,7 @@ void vfx::RampAtlas::setPixels(int newRows, const uint8_t* rgba){
     dirty = true;
 }
 
-bool vfx::RampAtlas::setRow(int row, const uint8_t* rgba){
+bool vfx::RampTexture::setRow(int row, const uint8_t* rgba){
     if (row < 0 || row >= rows || !rgba)
         return false;
     std::memcpy(pixels.data() + (size_t)row * WIDTH * 4, rgba, (size_t)WIDTH * 4);
@@ -245,13 +247,13 @@ bool vfx::RampAtlas::setRow(int row, const uint8_t* rgba){
     return true;
 }
 
-float vfx::RampAtlas::rowCoordinate(int row) const{
+float vfx::RampTexture::rowCoordinate(int row) const{
     if (rows <= 0)
         return 0.5f;
     return ((float)std::clamp(row, 0, rows - 1) + 0.5f) / (float)rows;
 }
 
-TextureRender* vfx::RampAtlas::getTexture(){
+TextureRender* vfx::RampTexture::getTexture(){
     if (rows <= 0)
         return nullptr;
     if (createdRows != rows || !texture.isCreated()){
@@ -272,7 +274,7 @@ TextureRender* vfx::RampAtlas::getTexture(){
     return &texture;
 }
 
-void vfx::RampAtlas::release(){
+void vfx::RampTexture::release(){
     texture.destroyTexture();
     createdRows = 0;
     dirty = rows > 0;
@@ -507,6 +509,8 @@ void vfx::SurfaceLayerGpu::write(const CardDraw& draw){
     vfxWriteMember(customFSParams, fsMembers, VFX_CM_KEY_THRESHOLD, draw.keyThreshold);
     vfxWriteMember(customFSParams, fsMembers, VFX_CM_KEY_SOFTNESS, draw.keySoftness);
     vfxWriteMember(customFSParams, fsMembers, VFX_CM_KEY_INVERT, draw.keyInvert ? 1.0f : 0.0f);
+    vfxWriteMember(customFSParams, fsMembers, VFX_CM_UV_RECT2, draw.uvRect2);
+    vfxWriteMember(customFSParams, fsMembers, VFX_CM_FRAME_BLEND, draw.frameBlend);
 }
 
 // ---------------------------------------------------------------- RibbonLayerGpu

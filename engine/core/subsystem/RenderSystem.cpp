@@ -24092,7 +24092,8 @@ bool RenderSystem::drawVfxSurface(vfx::SurfaceLayerGpu& layer, const vfx::Surfac
 }
 
 bool RenderSystem::drawVfxCard(vfx::SurfaceLayerGpu& layer, const vfx::CardDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples){
-    const uint32_t features = draw.features & (vfx::CardFeature_LumaKey | vfx::CardFeature_ChromaKey | vfx::CardFeature_Cutout);
+    const uint32_t features = draw.features & (vfx::CardFeature_LumaKey | vfx::CardFeature_ChromaKey | vfx::CardFeature_Cutout |
+                                               vfx::CardFeature_FrameBlend);
     if (!loadVfxSurfaceLayer(layer, (uint8_t)vfx::DrawKind::Card, features))
         return false;
     layer.write(draw);

@@ -80,9 +80,10 @@ uniform sampler u_vfxRamp_smp;
     uniform sampler u_distortionPattern_smp;
 #endif
 
-// the ramp row at x in 0..1 (64 texels: kept off the outer half texels)
-vec4 vfxRamp(float x){
-    return texture(sampler2D(u_vfxRamp, u_vfxRamp_smp), vec2(clamp(x, 0.5 / 64.0, 63.5 / 64.0), customParams.rampRow));
+// the ramp row at t in 0..1: texel i holds the gradient at i / 63 (engine/core/vfx/VfxRamp.h), so
+// t reads between the texel centres, (t x 63 + 0.5) / 64
+vec4 vfxRamp(float t){
+    return texture(sampler2D(u_vfxRamp, u_vfxRamp_smp), vec2((clamp(t, 0.0, 1.0) * 63.0 + 0.5) / 64.0, customParams.rampRow));
 }
 
 // the pattern's value at q: contrast around the middle grey (1 without a pattern)

@@ -30,7 +30,7 @@
 //     uv.x = s + 2 x strand (s: 0 at the head to 1 at the tail of the visible window; strand:
 //     0..23), uv.y = 0..1 across; color.rgb multiplies the surface colour, color.a its coverage
 //     (the alpha along the length, a strand's fade). At most kRibbonMaxVertices vertices.
-// - Textures: a RampAtlas per document (64 x rows RGBA8, a row per layer, display colours as the
+// - Textures: a RampTexture per document (64 x rows RGBA8, a row per layer, display colours as the
 //   gradient gives them, alpha the gradient's alpha), PatternCache entries (tileable R8 or any
 //   texture whose red is the pattern, repeat wrap, linear filter), and card images or video
 //   frames as Textures.
@@ -60,6 +60,7 @@
 #include "texture/Material.h"
 #include "texture/Texture.h"
 #include "component/LineRendererComponent.h"
+#include "vfx/VfxFrame.h"
 
 #include <cstdint>
 #include <memory>
@@ -131,18 +132,19 @@ namespace vfx {
 
     // ---------------------------------------------------------------- textures
 
-    // The ramp atlas of a document (R50): 64 texels per row, one row per layer, RGBA8 display
-    // colours (the gradient sampled at (i + 0.5) / 64) with the gradient's alpha. Rows change on
-    // a gradient edit or an exposed gradient (R8), uploaded at most once a frame (one atlas per
-    // document is shared by its instances: two instances updating it in one frame still upload once).
-    class JASPERENGINE_API RampAtlas {
+    // The ramp atlas of a document on the GPU (R50): 64 texels per row, one row per layer, RGBA8
+    // display colours (VfxRamp.h's RampAtlas pixels, the gradient at i / 63) with the gradient's
+    // alpha. Rows change on a gradient edit or an exposed gradient (R8), uploaded at most once a
+    // frame (one per document is shared by its instances: two instances updating it in one frame
+    // still upload once). Named apart from VfxRamp.h's CPU RampAtlas, which fills it.
+    class JASPERENGINE_API RampTexture {
     public:
         static constexpr int WIDTH = 64;
 
-        RampAtlas() = default;
-        ~RampAtlas();
-        RampAtlas(const RampAtlas&) = delete;
-        RampAtlas& operator=(const RampAtlas&) = delete;
+        RampTexture() = default;
+        ~RampTexture();
+        RampTexture(const RampTexture&) = delete;
+        RampTexture& operator=(const RampTexture&) = delete;
 
         // every row: rows x 64 x 4 bytes, rows top first
         void setPixels(int rows, const uint8_t* rgba);
@@ -201,7 +203,8 @@ namespace vfx {
     enum CardFeature : uint32_t {
         CardFeature_LumaKey = 1u << 0,         // LUMA_KEY
         CardFeature_ChromaKey = 1u << 1,       // CHROMA_KEY
-        CardFeature_Cutout = 1u << 2           // CUTOUT: Hides Effects Behind It
+        CardFeature_Cutout = 1u << 2,          // CUTOUT: Hides Effects Behind It
+        CardFeature_FrameBlend = 1u << 3       // FRAME_BLEND: two cells mixed (a Baked sheet's frame blending, R37)
     };
     // the screen pass's variant bits (ShaderType::VFX_SCREEN properties)
     enum ScreenFeature : uint32_t {
@@ -238,16 +241,17 @@ namespace vfx {
 
     // ---------------------------------------------------------------- draw values
 
-    enum class GradientSource : uint8_t { Life = 0, Pattern = 1, V = 2 };
+    // (GradientSource, FlashBlend and OverlayKind are VfxFrame.h's, in the same order)
 
-    // The Surface group (R14) of a Ribbon or Mesh layer as one frame evaluated it
-    struct JASPERENGINE_API SurfaceParams {
+    // The Surface group (R14) of a Ribbon or Mesh layer as one frame evaluated it (VfxFrame.h
+    // SurfaceUniforms mapped by VfxInstance; named apart from VfxCompiled.h's SurfaceParams)
+    struct JASPERENGINE_API SurfaceDrawParams {
         // the features the layer was loaded with (layerFeatures); a texture a feature needs may
         // be null (drawn with a grey stand-in while it loads)
         uint32_t features = 0;
         Texture* pattern = nullptr;
         Vector2 tiling = Vector2(1.0f, 1.0f);
-        Vector2 scroll = Vector2(0.0f, 0.0f);            // layer time x Scroll
+        Vector2 scroll = Vector2(0.0f, 0.0f);            // layer time x Scroll (whole tiles may be dropped)
         float contrast = 1.4f;
         float skew = 0.0f;
         Texture* distortionPattern = nullptr;
@@ -272,20 +276,21 @@ namespace vfx {
         float visibility = 1.0f;
         // the layer's u (0..1)
         float life = 0.0f;
-        // the gradient: a row of the document's atlas (null: white)
-        RampAtlas* ramp = nullptr;
+        // the gradient: a row of the document's atlas (null: white); rampRow the row's index
+        // (SurfaceUniforms::rampRow), turned into its v by RampTexture::rowCoordinate
+        RampTexture* ramp = nullptr;
         int rampRow = 0;
     };
 
     // A Mesh layer's draw (R13)
     struct JASPERENGINE_API SurfaceDraw {
-        SurfaceParams surface;
+        SurfaceDrawParams surface;
         // object to world: the placement, Size x Size Curve, rotation and Spin
         Matrix4 model;
         float twist = 0.0f;
         float wobble = 0.0f;
         float wobbleTiling = 3.0f;
-        float wobbleSpeed = 0.0f;       // layer time x Wobble Speed
+        float wobbleSpeed = 0.0f;       // layer time x Wobble Speed (MeshUniforms::wobblePhase)
         float fresnel = 0.0f;
         float fresnelPower = 2.0f;
         float fadeStart = 0.12f;
@@ -294,7 +299,7 @@ namespace vfx {
 
     // A Ribbon layer's draw (R12): the strip is the layer's RibbonLayerGpu geometry
     struct JASPERENGINE_API RibbonDraw {
-        SurfaceParams surface;
+        SurfaceDrawParams surface;
         // the strip's points to world (identity: world-space vertices)
         Matrix4 model;
         float edgePower = 2.0f;
@@ -312,6 +317,9 @@ namespace vfx {
         Texture* texture = nullptr;
         // the part of it: xy offset, zw size (a sheet's frame)
         Vector4 uvRect = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+        // FRAME_BLEND: the next frame's part and its share (0: uvRect alone)
+        Vector4 uvRect2 = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+        float frameBlend = 0.0f;
         Matrix4 model;
         float opacity = 1.0f;
         float brightness = 1.0f;
@@ -504,16 +512,12 @@ namespace vfx {
 
     // ---------------------------------------------------------------- the screen pass
 
-    enum class FlashBlend : uint8_t { Add, Alpha };
-
     // A Screen layer's Flash this frame (R15), its curve and Reduce Flashing applied
     struct JASPERENGINE_API ScreenFlash {
         Vector4 flashColor = Vector4(0.81f, 0.91f, 1.0f, 1.0f);   // display rgb
         float flashAmount = 0.0f;
         FlashBlend flashBlend = FlashBlend::Add;
     };
-
-    enum class OverlayKind : uint8_t { FocusLines, SpeedLines, Sunburst, Screentone, ImpactFrame };
 
     // An Overlay layer this frame (R18), its Visibility Curve (and for an Impact Frame Reduce
     // Flashing) folded into opacity. Screen anchored, or World anchored with the placement
@@ -528,7 +532,8 @@ namespace vfx {
         float innerRadius = 0.5f;
         float innerVariation = 0.35f;
         float skip = 0.25f;
-        // Seed + floor(layer time x Boil Rate): the lines re-roll with it
+        // the lines' seed, a whole number below 2^24 (the shader reads it as a uint): OverlayUniforms'
+        // lineSeed, which re-rolls at the Boil Rate, masked to 24 bits so a float holds it exactly
         float seed = 1.0f;
         // layer time x Scroll (Speed Lines' dashes, Sunburst's rotation in cells)
         float scrollSpeed = 0.0f;
