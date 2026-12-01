@@ -1,0 +1,44 @@
+formatVersion: 2
+name: Level Design
+canvasWidth: 640
+canvasHeight: 360
+scalingMode: fitwidth
+textureStrategy: none
+vsync: true
+foliageQuality:
+  desktop: high
+  mobile: low
+  web: low
+htmlUiMsaaSamples: 0
+htmlUiGlyphAtlasMiB: 0
+htmlUiSdfPrimitives: true
+htmlUiTransformAwareText: true
+graphics:
+  terrainQuality:
+    macos: high
+    ios: low
+    web: medium
+    android: low
+    linux: high
+    windows: high
+  compressTerrainLayers: true
+windowMode: windowed
+windowWidth: 640
+windowHeight: 360
+windowResizable: true
+luaDir: .
+versionControl:
+  lfs: true
+startSceneId: 2278279968
+mesh:
+  animationEntities: auto
+  preserveHierarchyForNewModels: true
+audio:
+  mixer: audio/Main.mixer
+  outputStage: linear
+  iosSessionCategory: ambient
+scenes:
+  - filepath: New Scene.scene
+    filepathGuid: d9e1d457ffb3c5d80dc135b12c85eafc
+  - filepath: scenes/Level.scene
+    filepathGuid: c9cf3b77a9d42c442d6b06a8ed4bfb2f
