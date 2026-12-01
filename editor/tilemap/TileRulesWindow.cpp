@@ -1012,13 +1012,23 @@ void TileRulesWindow::drawRuleList() {
         }
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    // R109's dialogs: a button goes on the next line when the panel is too narrow for it (a docked
+    // window), so none is cut off
+    const auto sameLineIfFits = [](const char* label) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float width = ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
+    };
+    static constexpr const char* kFromTemplate = "New Group from Template...##fromTemplate";
+    static constexpr const char* kFromTerrain = "New Group from Terrain Set...##fromTerrain";
+    static constexpr const char* kRemap = "Duplicate and Remap...##remap";
+    sameLineIfFits(kFromTemplate);
     ImGui::BeginDisabled(!tileset);
-    if (ImGui::SmallButton("New Group from Template...##fromTemplate")) templateOpenRequested = true;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("New Group from Terrain Set...##fromTerrain")) terrainOpenRequested = true;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Duplicate and Remap...##remap")) remapOpenRequested = true;
+    if (ImGui::SmallButton(kFromTemplate)) templateOpenRequested = true;
+    sameLineIfFits(kFromTerrain);
+    if (ImGui::SmallButton(kFromTerrain)) terrainOpenRequested = true;
+    sameLineIfFits(kRemap);
+    if (ImGui::SmallButton(kRemap)) remapOpenRequested = true;
     ImGui::EndDisabled();
     if (!tileset) ImGui::SetItemTooltip("Set the rule layer's tileset first");
 
