@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 3061c69db216516c326cc16aba6c309f
-id: 3275161569
+guid: 23f1d9ba1683f109a83c0f1a9c53c448
+id: 1970751845
 name: Room
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]

@@ -27,9 +27,10 @@ windowWidth: 640
 windowHeight: 360
 windowResizable: true
 luaDir: .
+changedPropertyDefaults: keep
 versionControl:
   lfs: true
-startSceneId: 3275161569
+startSceneId: 1970751845
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -39,5 +40,5 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: scenes/Room.scene
-    filepathGuid: 3061c69db216516c326cc16aba6c309f
+    filepathGuid: 23f1d9ba1683f109a83c0f1a9c53c448
 runtimeShaders: false

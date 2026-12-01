@@ -222,9 +222,10 @@ async def make_room() -> None:
         (target / "project.yaml").write_text(yaml.rstrip("\n") + "\nruntimeShaders: false\n")
     (target / "smoke-expect.txt").write_text(ROOM_EXPECT)
     (target / "smoke-golden.json").write_text(json.dumps(
-        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.02,
-         "about": "the editor's frame of the start scene (record_game); the game's own frame (SMOKE_PLAY=1) must match it: the "
-                  "game loads the cooked bake and its two Mixed lights shade as in the editor (S104 AC27)"},
+        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.005,
+         "about": "the editor's frame of the start scene (record_game) at Device Tier Low, the tier the software-rendered game "
+                  "detects; the game's own frame (SMOKE_PLAY=1) must match it: the game loads the cooked bake and its two Mixed "
+                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance)"},
         indent=1) + "\n")
     print(f"[fixture] wrote {target}: {sorted(str(p.relative_to(target)) for p in target.rglob('*') if p.is_file())}")
 
