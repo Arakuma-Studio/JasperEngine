@@ -286,6 +286,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.035,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -382,7 +383,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -397,7 +398,8 @@
       "yaw": 18.3,
       "pitch": 12.1,
       "distance": 9
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "aura/astral_gateway",

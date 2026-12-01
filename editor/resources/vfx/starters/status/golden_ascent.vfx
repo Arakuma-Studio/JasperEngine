@@ -311,7 +311,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -510,7 +510,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -635,7 +635,8 @@
       "pitch": 20.1,
       "distance": 10
     },
-    "figure": true
+    "figure": true,
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "status/golden_ascent",

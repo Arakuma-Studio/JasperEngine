@@ -5,7 +5,6 @@
   "duration": 4,
   "loop": true,
   "seed": 1,
-  "markers": {},
   "paths": {
     "axis": {
       "knots": [
@@ -260,6 +259,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.035,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -328,7 +328,8 @@
       "yaw": 17.2,
       "pitch": 21.2,
       "distance": 9.5
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "aura/gravity_well",

@@ -221,6 +221,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -332,7 +333,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -444,7 +445,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/shard.png",
             "blend": "additive"
           }
         ]
@@ -472,7 +473,8 @@
       "yaw": 11.5,
       "pitch": 40.7,
       "distance": 8
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "slash/moon_arc_cut",

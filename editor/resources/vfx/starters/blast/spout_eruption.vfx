@@ -410,6 +410,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -591,6 +592,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/glow.png",
             "blend": "additive"
           }
         ]

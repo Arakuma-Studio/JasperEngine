@@ -284,7 +284,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -314,7 +314,8 @@
       "pitch": 19.0,
       "distance": 9.5
     },
-    "figure": true
+    "figure": true,
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "shield/helix_aegis",

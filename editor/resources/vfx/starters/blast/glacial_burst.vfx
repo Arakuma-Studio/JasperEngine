@@ -243,6 +243,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -442,7 +443,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/shard.png",
             "blend": "additive"
           }
         ]
@@ -555,7 +556,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -569,7 +570,8 @@
       "yaw": 28.6,
       "pitch": 24.1,
       "distance": 11
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "blast/glacial_burst",
