@@ -37,6 +37,7 @@
 #include "util/SystemFonts.h"
 #include "util/UIProbe.h"
 #include "window/DeviceProfiles.h"
+#include "window/EditorModal.h"
 #include "window/InspectorWindowTitleArt.h"
 
 #include "imgui.h"
@@ -545,7 +546,9 @@ ta::Json TitleDesignerWindow::state() const {
                                                            {"display_height", v->device.displayHeight}}
                                                      : ta::Json();
     out["tool"] = toolName(currentTool);
-    out["busy"] = canvas ? canvas->info().busy || canvasRendersAgain() : false;
+    // the editor's Loading modal dims the window, as a screenshot shows it, until it closes by itself
+    out["covered"] = EditorModal::progressOpen();
+    out["busy"] = (canvas ? canvas->info().busy || canvasRendersAgain() : false) || EditorModal::progressOpen();
     out["staged"] = doc.gestureActive() && doc.hasStaged();
     out["preview_active"] = doc.previewActive();
     out["last_render_ms"] = canvas ? canvas->info().lastRenderMs : 0.0;

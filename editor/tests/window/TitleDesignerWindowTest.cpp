@@ -709,6 +709,38 @@ TEST(TitleDesignerWindowDeathTest, StateSaysWhenATimedMessageClears) {
     });
 }
 
+// #646: the editor's Loading modal (a resource build: the Library tiles' shaders on a loaded host)
+// dims every window until it closes by itself, and topModal does not report it, so the window's
+// state says covered and busy (test_title_designer_window screenshotted the dimmed red title).
+TEST(TitleDesignerWindowDeathTest, BusyWhileTheLoadingModalCoversIt) {
+    IN_EDITOR("covered", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "covered");
+        ASSERT_TRUE(window->open(file, nullptr));
+        DesignerAccess::drawFrame(*window);
+        EXPECT_FALSE(window->state().value("covered", true));
+        auto frameWithLoading = [&]() {
+            ImGui::NewFrame();
+            window->show();
+            if (!ImGui::IsPopupOpen("Loading")) ImGui::OpenPopup("Loading");
+            if (EditorModal::begin("Loading", nullptr, ImGuiWindowFlags_AlwaysAutoResize, EditorModal::Role::Progress)) {
+                ImGui::TextUnformatted("Preparing 1 assets");
+                ImGui::EndPopup();
+            }
+            EditorModal::endFrame();
+            ImGui::EndFrame();
+        };
+        frameWithLoading();
+        frameWithLoading();
+        const ta::Json covered = window->state();
+        EXPECT_TRUE(covered.value("covered", false));
+        EXPECT_TRUE(covered.value("busy", false)) << "the Loading modal dims the window until it closes";
+        DesignerAccess::drawFrame(*window);
+        DesignerAccess::drawFrame(*window);
+        EXPECT_FALSE(window->state().value("covered", true)) << "closed";
+    });
+}
+
 // R69: the search index builds across frames, never more than the frame's share of pages (here
 // one, counted, not timed), the previous index answering a search meanwhile, and the finished
 // index is the one a single full pass makes. Red control: the whole pass in one frame (the per-frame
