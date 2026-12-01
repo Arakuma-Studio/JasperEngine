@@ -558,7 +558,7 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
             }
         }
 
-        const std::optional<PrefabPlacement> block = placementOf(project, relative);
+        const std::optional<PrefabPlacement> block = request.exact ? std::nullopt : placementOf(project, relative);
         bool moved = false;
         if (block && block->maxPerLevel > 0) {
             const std::pair<std::string, Entity> key{relative.generic_string(), levels::levelOf(scene, scopeEntity)};
@@ -614,8 +614,8 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
             return fail("not_object_layer", where + ".layer", "the item has no Object Layer to go under", "make the Object Layer first");
         }
         const fs::path relative = relativeOf(project, item.prefab);
-        const TilePoint point = snapPoint(info.spec, snapOf(project, relative, info.snap), item.cell, item.dropped);
-        const std::optional<PrefabPlacement> block = placementOf(project, relative);
+        const TilePoint point = request.exact && item.dropped ? *item.dropped : snapPoint(info.spec, snapOf(project, relative, info.snap), item.cell, item.dropped);
+        const std::optional<PrefabPlacement> block = request.exact ? std::nullopt : placementOf(project, relative);
         Entity entity = NULL_ENTITY;
         bool moved = false;
         if (block && block->maxPerLevel > 0 && block->limit == PlacementLimit::MoveExisting) {
@@ -751,7 +751,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
         const fs::path prefab = instancePrefab(project, scene, request.chainFrom);
         if (!prefab.empty()) previous[prefab.generic_string()] = {request.chainFrom, -1};
     }
-    for (size_t i = 0; i < request.items.size(); i++) {
+    for (size_t i = 0; i < request.items.size() && !request.exact; i++) {
         const fs::path relative = relativeOf(project, request.items[i].prefab);
         const std::optional<PrefabPlacement> block = placementOf(project, relative);
         if (!block || block->chain.empty()) continue;

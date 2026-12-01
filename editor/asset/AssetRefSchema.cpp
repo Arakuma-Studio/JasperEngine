@@ -129,6 +129,7 @@ namespace {
             case K::VertexColors: return AssetType::VertexColors;
             case K::FogProfile: return AssetType::FogProfile;
             case K::TileRules: return AssetType::TileRules;
+            case K::MapSource: return AssetType::MapSource;
             case K::None: case K::Any: case K::ModelOrPrefab: break;
         }
         return AssetType::Unknown;

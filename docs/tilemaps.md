@@ -163,10 +163,61 @@ Animation Speed; in Edit mode they move only while Always Refresh is on.
 
 ## Importing
 
-Drop a Tiled (`.tmj`, `.tmx`) or LDtk (`.ldtk`) file into the Hierarchy to preview and import it. The
-tilesets are written next to the map. A **Linked** import keeps the map read-only and re-imports when
-the file changes, matching layers by name. Unlink it on the Grid to edit it in the engine. Aseprite
-tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
+Drop a Tiled (`.tmj`, `.tmx`) or LDtk (`.ldtk`) file into the Scene view or the Hierarchy. The import dialog
+shows what the import makes, kind by kind, and every item of the file it leaves out with the reason. Its
+options:
+
+- **Linked**: the import follows the file. A change of the file imports it again, and what the file owns
+  is read-only meanwhile: cells, values and baked tiles, the place and size of Levels and objects, and
+  the script properties named by the file's fields. Turn off Linked on the import's Map Import
+  component to edit them in the engine.
+- **Levels**: all levels, or one (LDtk).
+- **Levels as Prefabs**: each Level written as a prefab beside the scene, placed as its instance. It
+  cannot be combined with Linked.
+- **Auto-layers**: **Baked** (the default) keeps the art LDtk saved as baked tiles. **Rules** turns each
+  layer's rules into the rule layers of a Tile Rules asset, so the art is generated: exact for rules
+  without chance, noise or several tiles; the report names the layers whose art can differ. A linked
+  import is always Baked.
+- The **object mapping**: the prefab each entity identifier (each Tiled class) becomes. Left empty, a
+  prefab of the project named like the identifier is used, else a prefab and a Lua script are
+  generated beside the map.
+- The **tilesets folder**: where the tilesets and Tile Rules go (next to the map by default).
+
+What a map becomes:
+
+| In the file | In the scene |
+|---|---|
+| LDtk world, several levels | a **Level World** (layout Free, Grid for GridVania, Horizontal, Vertical) |
+| LDtk level | a **Level** at its place (over Pixels Per Unit), with its depth, and a Grid per cell size at its top-left corner |
+| IntGrid layer | a **Values** layer with the file's numbers, and a generated `.tilerules` holding the values (name, colour, group) |
+| its auto-layer rules, auto-layer | baked tiles on a Tilemap Layer, or a **Rule** layer (Auto-layers Rules) |
+| Tiles layer | a Tilemap Layer: the first tile of a cell is the cell; the rest of a stack, off-grid and translucent tiles are baked tiles with their offset and alpha |
+| Entities layer, Tiled object layer | an **Object Layer** |
+| entity, Tiled object with a class | a prefab instance at its pivot (size as scale when resizable), its fields as script properties of the instance |
+| entity reference | a GameObject reference, resolved across levels |
+| enum | a `---@enum` Lua module, written once and again only when its values change |
+| level fields | a generated `<Map>Level.lua` script on each Level |
+| level background | a sprite under the Level |
+| a Tiled map | S50's Grid with its tile layers, plus its Object Layers |
+
+A generated prefab's script declares the entity's fields with their types, ranges, defaults, enum and
+gizmo hints, and its placement block takes the entity's colour and count limit. An existing prefab or
+script of the generated name is used, never written over. The mapping and the last options are stored
+in the `import:` section of the map's `.meta` and used by the next import.
+
+LDtk's values carry no collision, so a Values layer gets no Tilemap Collider 2D: give the values a
+collision kind in their Tile Rules, then add a Tilemap Collider 2D with source Values.
+
+The import's root (the Level World, the single Level, or the Tiled Grid) carries the **Map Import**
+component: the map's GUID (so a moved or renamed file stays linked) and the id of every Level, layer and
+object. A linked import matches them by these ids, never by name: renaming or moving one in the file
+renames or moves the same GameObject, and the components, children and properties you added stay. A
+duplicate of the root loses its Map Import component (the Console says so): it is a plain copy.
+
+A Grid imported before Levels existed keeps the old mapping (IntGrid as a terrain set, stacked tiles as
+extra layers) when it re-imports, until **Upgrade Import** in its Inspector converts it, in one undo step.
+
+Aseprite tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
 Convert to Grid Tilemap button in its Inspector.
 
 ## Editing Tile Rules

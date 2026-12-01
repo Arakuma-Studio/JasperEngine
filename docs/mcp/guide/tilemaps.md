@@ -274,14 +274,22 @@ finding's fix. Fix FAIL findings first, then call it again until the verdict is 
 
 ## Importing maps: import_tilemap
 
-`file` (`.tmj`, `.tmx`, `.ldtk`), `level` (LDtk), `scene`/`parent` or `prefab`, `tilesets_dir` (default next to the
-map), `linked`. A preview by default (grids, layers, tilesets and the files they would write, skipped features,
-warnings); `output: true` imports in one undo step (a job when large: `get_job`). A `linked` Grid is read-only
-(`locked_linked`) and re-imports when the file changes.
+`file` (`.tmj`, `.tmx`, `.ldtk`), `level` (one LDtk level), `scene`/`parent` or `prefab`, `tilesets_dir` (default
+next to the map), `linked`, `levels` (`scene`, or `prefabs`: each Level a prefab beside the scene; not with
+`linked`), `auto_layers` (`baked`, or `rules`: Rule layers of the generated Tile Rules; a linked import is
+always baked), `prefabs` (`{identifier: prefab path}`). A preview by default: what it makes per kind (`levels`,
+`worlds`, `tilesets`, `tile_rules`, `prefabs` with where each comes from, `files`) and `not_imported`, every item it
+leaves out with its reason. `output: true` imports in one undo step (a job when large: `get_job`).
 
-Mapping: a Tiled map becomes one Grid (orthogonal, isometric, staggered, hexagonal) with its tile layers, tilesets and
-wang sets as terrains (a corner wang set imports as blob with sides `any`, reported); an LDtk level becomes one Grid per
-level with its IntGrid and Auto Layers. Objects, entities, image layers and parallax are `skipped`, not imported.
+Mapping: an LDtk level becomes a Level (several under a Level World per LDtk world), its IntGrid layers Values
+layers with their numbers and a `.tilerules` of their values, its auto-layer art baked tiles, its entities prefab
+instances under Object Layers with their fields as script properties. An identifier's prefab is the `prefabs` map's,
+else a project prefab of that name, else a generated prefab and Lua script (never written over). A Tiled map
+becomes one Grid with its tile layers and Object Layers. Read `not_imported` before relying on the result.
+
+A linked import's root has a `mapimport` component; what the file owns (cells, Level and object places, the
+fields' properties) is refused with `locked_linked` until `mapimport.linked` is false. A Grid of an earlier import
+(an `importSource` and no `mapimport` above it) keeps the old mapping until `upgrade: <grid>` with `output: true`.
 
 ## Recipes
 
