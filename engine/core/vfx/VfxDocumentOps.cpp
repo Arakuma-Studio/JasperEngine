@@ -28,7 +28,7 @@ namespace {
     }
 
     // a number as a person writes it: 1.5, not 1.500000
-    std::string opsNumber(float value){
+    std::string vfxOpsNumber(float value){
         char text[32];
         std::snprintf(text, sizeof(text), "%g", (double)value);
         return text;
@@ -156,7 +156,7 @@ namespace {
             const float end = layerEnd(doc, layer);
             if (end <= 0.0f || start >= doc.duration){
                 opsIssue(issues, false, "layer_out_of_range", base + ".start", id,
-                         opsLayerName(layer) + " plays outside the effect's 0 to " + opsNumber(doc.duration) +
+                         opsLayerName(layer) + " plays outside the effect's 0 to " + vfxOpsNumber(doc.duration) +
                          " seconds and is never seen: move it inside, or lengthen the effect");
             }
         }
@@ -265,7 +265,7 @@ bool validate(const VfxDocument& doc, std::vector<Issue>& issues){
     for (const auto& entry : doc.markers){
         if (entry.value.time < 0.0f || entry.value.time > doc.duration){
             opsIssue(issues, false, "marker_out_of_range", "markers." + entry.id, "",
-                     "the marker " + opsQuoted(entry.id) + " is outside the effect's 0 to " + opsNumber(doc.duration) + " seconds");
+                     "the marker " + opsQuoted(entry.id) + " is outside the effect's 0 to " + vfxOpsNumber(doc.duration) + " seconds");
         }
     }
 

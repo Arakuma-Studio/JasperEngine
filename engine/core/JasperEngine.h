@@ -210,6 +210,7 @@
 #include "object/SortingGroup.h"
 #include "object/Outline.h"
 #include "object/DecalProjector.h"
+#include "object/VisualEffect.h"
 #include "object/tilemap/Grid.h"
 #include "object/tilemap/TilemapLayer.h"
 #include "object/SpriteBatch.h"

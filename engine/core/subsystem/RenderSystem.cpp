@@ -12818,6 +12818,12 @@ bool RenderSystem::readsSceneColor(const TransparentRenderData& renderData, Came
                 return false;
             break;
         }
+#if JASPERENGINE_VFX_ENABLED
+        case TransparentRenderType::VFX:
+            // a Particles layer whose shader reads the scene colour; the item was queued only when
+            // this camera sees it (vfxItemVisible), and it has no entity transform to test again
+            return renderData.vfx && (renderData.vfx->sceneInputs & ShaderRequire_SceneColor);
+#endif
         default:
             return false;
     }
@@ -13815,7 +13821,8 @@ void RenderSystem::renderSSR(CameraComponent& camera, FramebufferRender* destina
         ssrPassRender.applyViewport(targetViewRect());
     }
     drawSSRComposite(targetFormatFor(destination ? PIP_RTT : PIP_DEFAULT), reflection, prefiltered);
-    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT);
+    // (an Impact Frame reads the scene the composite read)
+    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT, &rv().sceneColorFramebuffer.getRender().getColorTexture());
     ssrPassRender.endRenderPass();
 }
 
@@ -22265,6 +22272,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             if (vfxFrame)
                 vfxScreenCopies++;
         }
+        // (a UI element's scissor may still be set: the screen covers the whole view)
+        camera.render.applyScissor(colorPassViewport);
         drawVfxScreen(colorPassViewport, colorPip, passMsaa, targetFormatFor(colorPip, passMsaa).swapchain && Engine::isOpenGL(), vfxFrame);
     }
 #endif
