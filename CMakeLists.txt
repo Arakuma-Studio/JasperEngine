@@ -473,6 +473,27 @@ string(APPEND builtin_palettes_header "static const BuiltinPaletteEmbeddedFile b
 file(WRITE "${GENERATED_DIR}/palettes_builtin.h.in" "${builtin_palettes_header}")
 configure_file("${GENERATED_DIR}/palettes_builtin.h.in" "${GENERATED_DIR}/palettes_builtin.h" COPYONLY)
 
+# The Looks (editor/resources/vfx/looks/*.json, VFX R39): data post-processing presets embedded in
+# the editor (editor/PostProcessingPresets.cpp, the only includer)
+file(GLOB VFX_LOOK_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/vfx/looks/*.json")
+list(SORT VFX_LOOK_FILES)
+set(vfx_looks_header "// Generated from editor/resources/vfx/looks by CMakeLists.txt. Do not edit.\n#pragma once\n\n")
+set(vfx_looks_entries "")
+set(vfx_look_index 0)
+foreach(vfx_look IN LISTS VFX_LOOK_FILES)
+    get_filename_component(vfx_look_name "${vfx_look}" NAME)
+    file(READ "${vfx_look}" vfx_look_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," vfx_look_bytes "${vfx_look_hex}")
+    string(APPEND vfx_looks_header "static const unsigned char vfx_look_${vfx_look_index}[] = {${vfx_look_bytes}0x00};\n")
+    string(APPEND vfx_looks_entries "    { \"${vfx_look_name}\", vfx_look_${vfx_look_index}, sizeof(vfx_look_${vfx_look_index}) - 1 },\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_look}")
+    math(EXPR vfx_look_index "${vfx_look_index} + 1")
+endforeach()
+string(APPEND vfx_looks_header "\nstruct VfxLookEmbeddedFile { const char* name; const unsigned char* data; unsigned int size; };\n")
+string(APPEND vfx_looks_header "static const VfxLookEmbeddedFile vfx_look_embedded_files[] = {\n${vfx_looks_entries}    { nullptr, nullptr, 0 }\n};\n")
+file(WRITE "${GENERATED_DIR}/vfx_looks.h.in" "${vfx_looks_header}")
+configure_file("${GENERATED_DIR}/vfx_looks.h.in" "${GENERATED_DIR}/vfx_looks.h" COPYONLY)
+
 # Pixel particle presets (editor/pixelart/particles/*.particles, S49 R20) embedded in the editor
 # (editor/pixelart/particles/PixelParticlePresets.cpp, the only includer)
 file(GLOB PIXEL_PARTICLE_PRESET_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/pixelart/particles/*.particles")
