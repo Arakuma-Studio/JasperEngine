@@ -44,7 +44,9 @@ namespace {
         return requester;
     }
 
-    // a plate the scene cannot draw as an image (the instance draws textures only, R20)
+    // a video plate: a backdrop or foreground plate is a textured wall of this scene, which shows an
+    // image only (a video Media layer plays through its instance's own VfxVideoSource, a plate has
+    // none), so a video plate is reported and not drawn
     bool vfxPrevIsVideo(const std::string& path){
         const size_t dot = path.find_last_of('.');
         if (dot == std::string::npos)

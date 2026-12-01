@@ -60,7 +60,7 @@ namespace jasperengine{
 
     struct JASPERENGINE_API VisualEffectComponent{
         bool enabled = true;
-        AssetRef effect;                                    // the .vfx, project-relative (GUID tracked by the editor)
+        AssetRef effect;                                    // the .vfx, assets-relative (GUID tracked by the editor)
         bool playOnAwake = true;
         VisualEffectLoop loop = VisualEffectLoop::Asset;
         float speed = 1.0f;                                 // 0..10
