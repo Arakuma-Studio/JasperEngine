@@ -12,6 +12,8 @@ the Values layer, its Rule layers and the collider in one step; the values op an
 read the same grid back; a Rule layer reads as its rules draw it (text, entries, a stable image);
 the tile list only with include_tiles; clipped_cells under a Level; the next hint after values a
 Rule layer draws nothing on; the wrong-op errors and the new kinds with their fixes.
+
+S104 O2 (AC27): test_agent_level_loop builds and checks a 40 x 22 platformer screen in at most 8 calls.
 """
 
 from __future__ import annotations
@@ -964,3 +966,113 @@ async def test_level_errors_overlap_rollback_and_preview(ed: Editor):
     ed.check_eq(error["kind"], "invalid_value", f"mixed ops: {error}")
     error = await errors_of(ed, "edit_tilemap", {"scene": sid, "ops": [{"op": "add_level", "size": [5, 5]}], "entity": world})
     ed.check("at" in error["fix"], f"a Free World needs at or beside: {error}")
+
+
+# ---------------------------------------------------------------- S104 O2: the agent loop (AC27)
+
+SCREEN_PNG = "assets/art/screen.png"
+SCREEN_TILESET = "assets/art/screen.tileset"
+SCREEN_RULES = "assets/art/screen.tilerules"
+SCREEN_DOOR_LUA = """local ScreenDoor = { properties = { { name = "locked", type = "bool", default = true } } }
+return ScreenDoor
+"""
+# the Switch's door is a required reference to a GameObject carrying the ScreenDoor script
+SCREEN_SWITCH_LUA = """local ScreenSwitch = {
+    properties = {
+        { name = "door", type = "ScreenDoor", required = true, gizmo = "link" },
+    }
+}
+return ScreenSwitch
+"""
+SCREEN_COLUMNS, SCREEN_ROWS = 40, 22
+# cells: two rows of ground, a wall at each side, three platforms (two thick, one thin)
+SCREEN_PLATFORMS = [(8, 15, 6, 7), (22, 30, 11, 12), (12, 18, 16, 16)]
+# a cell above the ground or a platform for each object: the Switch opens the Exit Door
+SCREEN_OBJECTS = {(4, 2): "S", (36, 2): "E", (11, 8): "d", (26, 13): "d", (15, 17): "d"}
+
+
+def screen_solid(x: int, y: int) -> bool:
+    if y <= 1 or x in (0, SCREEN_COLUMNS - 1):
+        return True
+    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, x1, y0, y1 in SCREEN_PLATFORMS)
+
+
+def screen_grid(cell) -> list:
+    """A 40 x 22 text grid, top row first (its bottom-left corner is cell (0, 0)): cell(x, y) -> char"""
+    return ["".join(cell(x, y) for x in range(SCREEN_COLUMNS)) for y in range(SCREEN_ROWS - 1, -1, -1)]
+
+
+async def test_agent_level_loop(ed: Editor):
+    """O2 (AC27): from a project with a tile sheet and two prefabs with scripts, an agent's sequence of
+    at most 8 MCP calls builds and verifies a 40 x 22 platformer screen: the logic as values, the art
+    by rules from a template, the collider, five objects of which one references another by name,
+    check_level PASS and a get_tilemap read-back. Cells only (no world-coordinate arithmetic), no
+    screenshot; each call takes what it needs from the results before it."""
+    # the project the agent starts from (not counted): a tile sheet and two prefabs with scripts
+    sid = await scene(ed, "Screen")
+    write_sheet(ed, SCREEN_PNG, 16, 4, 4)
+    door = await object_prefab(ed, sid, "ScreenDoor", SCREEN_DOOR_LUA)
+    switch = await object_prefab(ed, sid, "ScreenSwitch", SCREEN_SWITCH_LUA)
+    steps = await undo_count(ed, sid)
+
+    calls: list = []
+
+    async def agent(tool: str, **args) -> "CallResult":
+        calls.append(tool)
+        result = await ed.call_raw(tool, args, timeout=120)
+        ed.check(not result.is_error, f"call {len(calls)} {tool}: {result.text[:600]}")
+        return result
+
+    # 1: the Tile Rules and check tools
+    await agent("tool_groups", enable=["tilemaps"])
+    # 2: the sheet becomes a tileset
+    sliced = (await agent("edit_tileset", path=SCREEN_TILESET, output=True,
+                          sources=[{"texture": SCREEN_PNG, "tile_size": [16, 16], "skip_empty": False}])).structured
+    ed.check(sliced.get("written") or (ed.project / SCREEN_TILESET).exists(), f"the tileset: {sliced}")
+    # 3, 4: the art by rules: one Solid value drawn by block_3x3 from the sheet's top-left tile; a preview, then the write
+    rules = {"path": SCREEN_RULES, "values": [{"name": "Solid", "collision": "solid"}],
+             "layers": [{"name": "Walls", "tileset": SCREEN_TILESET}],
+             "template": {"name": "block_3x3", "origin": [0, 0], "value": "Solid", "group": "Ground"}}
+    preview = await agent("edit_tile_rules", **rules)
+    ed.check_eq(preview.structured["validation"]["verdict"], "PASS", f"the preview's validation: {preview.structured['validation']}")
+    ed.check(preview.images and "output" in preview.structured.get("next", ""), f"a preview with its sample image says how to write: {preview.structured.get('next')}")
+    ed.check(not (ed.project / SCREEN_RULES).exists(), "the preview wrote nothing")
+    written = (await agent("edit_tile_rules", **rules, output=True)).structured
+    ed.check_eq(written.get("written"), SCREEN_RULES, f"the Tile Rules asset: {written}")
+    # 5: the screen: a Level of 40 x 22 cells
+    level = (await agent("edit_tilemap", scene=sid, ops=[{"op": "add_level", "name": "Screen", "size": [SCREEN_COLUMNS, SCREEN_ROWS],
+                                                          "cell_size": [1, 1], "at": [0, 0]}])).structured
+    ed.check_eq([lv["name"] for lv in level["levels"]], ["Screen"], f"the Level: {level}")
+    # 6: in the Level, the Grid from the Tile Rules (Values layer, Rule layer, collider), the logic as
+    # values and the five objects, the Switch's door given by the Exit Door's name
+    values = screen_grid(lambda x, y: "#" if screen_solid(x, y) else ".")
+    objects = screen_grid(lambda x, y: SCREEN_OBJECTS.get((x, y), "."))
+    made = (await agent("edit_tilemap", scene=sid, create={"name": "Screen Map", "parent": "Screen"}, tileset=SCREEN_RULES, cell_size=[1, 1], ops=[
+        {"op": "values", "at": [0, 0], "legend": {"#": "Solid"}, "grid": values},
+        {"op": "place", "layer": "Objects", "at": [0, 0], "grid": objects,
+         "legend": {"S": {"prefab": switch, "name": "Switch", "values": {"door": "Exit Door"}},
+                    "E": {"prefab": door, "name": "Exit Door"}, "d": door}}])).structured
+    solid_cells = sum(screen_solid(x, y) for x in range(SCREEN_COLUMNS) for y in range(SCREEN_ROWS))
+    ed.check_eq((made["values_written"], made["clipped_cells"]), (solid_cells, 0), "every value inside the Level")
+    ed.check_eq([layer["name"] for layer in made["rule_layers"]], ["Walls"], "the Rule layer")
+    ed.check(made["collider"], "Solid collides: the Values collider")
+    ed.check_eq(sorted(tuple(o["cell"]) for o in made["objects"]), sorted(SCREEN_OBJECTS), f"five objects at their cells: {made['objects']}")
+    ed.check(not any(w.startswith("no_tile_for_value") for w in made["warnings"]), f"the rules draw every value: {made['warnings']}")
+    hint = made.get("next", "")
+    ed.check_eq(hint.count("check_level"), 1, f"one check_level hint for the values and the objects: {hint}")
+    # 7: the check the result points at, with the arguments it names
+    check_args = json.loads(hint[hint.index("check_level") + len("check_level"):].split(" (")[0])
+    checked = (await agent("check_level", **check_args)).structured
+    ed.check_eq(checked["scope"].get("entity", {}).get("name"), "Screen", f"the hint checks the Level: {check_args}")
+    ed.check_eq((checked["verdict"], checked["findings"]), ("PASS", []), f"the level checks: {checked}")
+    # 8: the read-back: the values as written, the layers, and the objects with the reference
+    read = (await agent("get_tilemap", scene=sid, entity=made["grid"]["id"], layer="Values", include_terrain=True, include_tiles=True)).structured
+    ed.check_eq(grid_names(read["terrain"]), grid_names({"lines": values, "legend": {"#": "Solid"}}, SCREEN_ROWS - 1, 0), "the values read back")
+    ed.check_eq(sorted((layer["name"], layer["kind"]) for layer in read["layers"]), [("Values", "values"), ("Walls", "rules")], f"the layers: {read['layers']}")
+    placed = {tuple(o["cell"]): o for o in read["objects"]}
+    ed.check_eq(sorted(placed), sorted(SCREEN_OBJECTS), "the objects read back at their cells")
+    ed.check_eq(placed[(4, 2)]["values"].get("door", {}).get("id"), placed[(36, 2)]["entity"]["id"], f"the Switch opens the Exit Door: {placed[(4, 2)]}")
+
+    ed.check(len(calls) <= 8, f"O2: at most 8 calls, made {len(calls)}: {calls}")
+    ed.check("screenshot" not in calls, "no screenshot")
+    ed.check_eq(await undo_count(ed, sid) - steps, 2, "the Level, then the Grid with its values and objects: two undo steps")
