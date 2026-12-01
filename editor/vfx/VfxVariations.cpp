@@ -68,15 +68,16 @@ namespace {
             }
             return vfxVarNumber(s);
         };
+        // a zero stays zero: nothing to write
         if (value.is_number())
-            return scaled(value.get<float>());
+            return value.get<float>() != 0.0f ? scaled(value.get<float>()) : vfx::Json();
         if (!value.is_object())
             return vfx::Json();
         vfx::Json out = overrideObject && overrideObject->is_object() ? *overrideObject : vfx::Json::object();
         bool any = false;
         for (const char* member : {"constant", "constantMax"}){
             const auto it = value.find(member);
-            if (it != value.end() && it->is_number()){
+            if (it != value.end() && it->is_number() && it->get<float>() != 0.0f){
                 out[member] = scaled(it->get<float>());
                 any = true;
             }
@@ -129,14 +130,20 @@ namespace {
                 if (!base->is_array())
                     continue;
                 varied = vfx::Json::array();
+                bool anyCount = false;
                 for (const vfx::Json& burst : *base){
                     vfx::Json b = burst;
                     if (burst.is_object() && burst.contains("count")){
                         vfx::Json count = vfxVarScale(burst["count"], &burst["count"], factor, 0.0f, true);
-                        if (!count.is_null()) b["count"] = std::move(count);
+                        if (!count.is_null()){
+                            b["count"] = std::move(count);
+                            anyCount = true;
+                        }
                     }
                     varied.push_back(std::move(b));
                 }
+                if (!anyCount)
+                    continue;
             }else{
                 const float minValue = std::string_view(pv.key) == "startLifetime" ? 0.001f : 0.0f;
                 varied = vfxVarScale(*base, overrideValue, factor, minValue, false);

@@ -599,6 +599,7 @@ Ported, each file keeping the original notice next to ours:
 | Code or data | Taken from | Licence |
 |---|---|---|
 | The layer field defaults, ranges and variation amounts, and the monotone curve tangents (`engine/core/vfx/VfxLayerFields.cpp`); the line, arc, circle, rise and helix path templates (`engine/core/vfx/VfxPaths.cpp`); the constants of the reference slash and blast (`tools/fixtures/vfx/reference_slash.vfx`, `reference_blast.vfx`) | VFX.LAB `336b3a5`, `js/presets.js` (DEFAULTS, CURVES, TEMPLATES, "Crescent Slash", "Toon Blast"), `js/engine.js` (evalCurve, EASE), `js/editor.js` (field ranges, shuffleVariation) | MIT, Copyright (c) 2026 Spellbound Labs |
+| The recolour's dominant hue, rotation and nearly-grey rule (`editor/vfx/VfxColorScheme.cpp`); the Variation jitter and particle amounts (`editor/vfx/VfxVariations.cpp`); the stroke-to-path rules and drawing planes (`editor/vfx/VfxStroke.cpp`); the new-layer defaults (`editor/vfx/VfxOps.cpp`) | VFX.LAB `336b3a5`, `js/editor.js` (recolor, shuffleVariation, finishStroke, drawPlane, addLayer, uniqueName) | MIT, Copyright (c) 2026 Spellbound Labs |
 
 ## Ideas re-implemented, no code copied
 

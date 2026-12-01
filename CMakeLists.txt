@@ -494,6 +494,36 @@ string(APPEND vfx_looks_header "static const VfxLookEmbeddedFile vfx_look_embedd
 file(WRITE "${GENERATED_DIR}/vfx_looks.h.in" "${vfx_looks_header}")
 configure_file("${GENERATED_DIR}/vfx_looks.h.in" "${GENERATED_DIR}/vfx_looks.h" COPYONLY)
 
+# The Visual Effects library (editor/resources/vfx/<kind folder>/, VFX R21, R22, R80-R86; formats in
+# editor/resources/vfx/README.md) and its denied terms, embedded in the editor by their path under
+# editor/resources/vfx (editor/vfx/VfxLibrary.cpp, the only includer). The Looks are embedded above.
+set(VFX_LIBRARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/vfx")
+file(GLOB VFX_LIBRARY_FILES CONFIGURE_DEPENDS
+    "${VFX_LIBRARY_DIR}/layer-presets/*.json"
+    "${VFX_LIBRARY_DIR}/surface-styles/*.json"
+    "${VFX_LIBRARY_DIR}/gradients/*.json"
+    "${VFX_LIBRARY_DIR}/color-schemes/*.json"
+    "${VFX_LIBRARY_DIR}/kits/*.vfx"
+    "${VFX_LIBRARY_DIR}/starters/*.vfx"
+    "${VFX_LIBRARY_DIR}/denied_terms.txt")
+list(SORT VFX_LIBRARY_FILES)
+set(vfx_library_header "// Generated from editor/resources/vfx by CMakeLists.txt. Do not edit.\n#pragma once\n\n")
+set(vfx_library_entries "")
+set(vfx_library_index 0)
+foreach(vfx_library_file IN LISTS VFX_LIBRARY_FILES)
+    file(RELATIVE_PATH vfx_library_path "${VFX_LIBRARY_DIR}" "${vfx_library_file}")
+    file(READ "${vfx_library_file}" vfx_library_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," vfx_library_bytes "${vfx_library_hex}")
+    string(APPEND vfx_library_header "static const unsigned char vfx_library_${vfx_library_index}[] = {${vfx_library_bytes}0x00};\n")
+    string(APPEND vfx_library_entries "    { \"${vfx_library_path}\", vfx_library_${vfx_library_index}, sizeof(vfx_library_${vfx_library_index}) - 1 },\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_library_file}")
+    math(EXPR vfx_library_index "${vfx_library_index} + 1")
+endforeach()
+string(APPEND vfx_library_header "\nstruct VfxLibraryEmbeddedFile { const char* path; const unsigned char* data; unsigned int size; };\n")
+string(APPEND vfx_library_header "static const VfxLibraryEmbeddedFile vfx_library_embedded_files[] = {\n${vfx_library_entries}    { nullptr, nullptr, 0 }\n};\n")
+file(WRITE "${GENERATED_DIR}/vfx_library.h.in" "${vfx_library_header}")
+configure_file("${GENERATED_DIR}/vfx_library.h.in" "${GENERATED_DIR}/vfx_library.h" COPYONLY)
+
 # Pixel particle presets (editor/pixelart/particles/*.particles, S49 R20) embedded in the editor
 # (editor/pixelart/particles/PixelParticlePresets.cpp, the only includer)
 file(GLOB PIXEL_PARTICLE_PRESET_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/pixelart/particles/*.particles")
@@ -1649,6 +1679,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/particles/ParticleSheetBake.cpp
     ${EDITOR_DIR}/vfx/VfxBakeAlpha.cpp
     ${EDITOR_DIR}/vfx/VfxSheetWriter.cpp
+    ${EDITOR_DIR}/vfx/VfxColorScheme.cpp
+    ${EDITOR_DIR}/vfx/VfxLibrary.cpp
+    ${EDITOR_DIR}/vfx/VfxOps.cpp
+    ${EDITOR_DIR}/vfx/VfxStroke.cpp
+    ${EDITOR_DIR}/vfx/VfxVariations.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
