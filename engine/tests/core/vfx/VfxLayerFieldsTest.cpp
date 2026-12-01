@@ -46,8 +46,9 @@ namespace {
         }
         if (const float* f = std::get_if<float>(&d.defaultValue)){
             EXPECT_TRUE(inRange(d, *f)) << *f;
-            if (d.type == FieldType::Int)
+            if (d.type == FieldType::Int){
                 EXPECT_EQ(*f, std::round(*f));
+            }
         }
         if (const Vector2* v = std::get_if<Vector2>(&d.defaultValue)){
             EXPECT_TRUE(inRange(d, v->x) && inRange(d, v->y));
@@ -96,8 +97,9 @@ namespace {
             EXPECT_FALSE(d.has(FieldFlag_Geometry)) << "an exposed value must rebuild nothing (R8)";
         }
         EXPECT_EQ(d.has(FieldFlag_AcceptsRole), d.type == FieldType::Gradient);
-        if (d.has(FieldFlag_OverLength))
+        if (d.has(FieldFlag_OverLength)){
             EXPECT_EQ(d.type, FieldType::Curve);
+        }
         EXPECT_EQ(d.assetKind != AssetKind::None, d.type == FieldType::Asset);
     }
 
@@ -135,9 +137,10 @@ TEST(VfxLayerFields, TablesAreSane){
     for (size_t a = 0; a < (size_t)LayerType::Count; a++){
         for (const FieldDesc& d : fieldsOf((LayerType)a)){
             for (size_t b = a + 1; b < (size_t)LayerType::Count; b++){
-                if (const FieldDesc* other = findField((LayerType)b, d.key))
+                if (const FieldDesc* other = findField((LayerType)b, d.key)){
                     EXPECT_EQ(valueKindOf(other->type), valueKindOf(d.type)) << d.key << " changes kind between " << layerTypeKey((LayerType)a)
                                                                           << " and " << layerTypeKey((LayerType)b);
+                }
             }
         }
     }
