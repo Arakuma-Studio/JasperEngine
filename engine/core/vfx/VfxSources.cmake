@@ -8,12 +8,9 @@
 #   the effect asset and instance, the geometry, the ramp and render services. A player built
 #   without the module compiles none of it (R57), nor RenderSystem's hooks into it.
 #
-# Globbed, so a file added here builds without editing CMake: a new file is the module's unless
-# it is named in the core list below.
+# Listed by hand (tools/xcode_sync_sources.py evaluates this file to keep the Xcode project in
+# step): a new file of this folder joins one of the two lists.
 
-get_filename_component(jasperengineVfxEngineDir "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-file(GLOB_RECURSE JASPERENGINE_VFX_MODULE_SRCS CONFIGURE_DEPENDS RELATIVE ${jasperengineVfxEngineDir}
-    ${CMAKE_CURRENT_LIST_DIR}/*.cpp)
 set(JASPERENGINE_VFX_SRCS
     core/vfx/VfxBaked.cpp
     core/vfx/VfxCodec.cpp
@@ -24,5 +21,14 @@ set(JASPERENGINE_VFX_SRCS
     core/vfx/VfxPaths.cpp
     core/vfx/VfxPatterns.cpp
 )
-list(REMOVE_ITEM JASPERENGINE_VFX_MODULE_SRCS ${JASPERENGINE_VFX_SRCS})
-list(SORT JASPERENGINE_VFX_MODULE_SRCS)
+set(JASPERENGINE_VFX_MODULE_SRCS
+    core/vfx/VfxCompiled.cpp
+    core/vfx/VfxEffectAsset.cpp
+    core/vfx/VfxEvaluator.cpp
+    core/vfx/VfxGeometry.cpp
+    core/vfx/VfxInstance.cpp
+    core/vfx/VfxRamp.cpp
+    core/vfx/VfxRender.cpp
+    core/vfx/VfxTitleSource.cpp
+    core/vfx/VfxVideoSource.cpp
+)

@@ -5336,6 +5336,35 @@
 		4A534E5389B21D85CF2F369B /* VfxLayerFields.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */; };
 		4A534E53DD4E6F42D57B1D35 /* VfxMigrations.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */; };
 		4A534E5365D2DA7BFCB0DBA4 /* VfxPaths.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */; };
+		4A534E532D3934D212941267 /* VisualEffect.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535D73FFCFE20DE909 /* VisualEffect.cpp */; };
+		4A534E53E7CAFF22381900A5 /* VisualEffectLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E605511DE49D0120 /* VisualEffectLua.cpp */; };
+		4A534E530949D218E215FB3B /* VfxSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534874242A13549B17 /* VfxSystem.cpp */; };
+		4A534E536B17CFB5754D27EF /* VfxCompiled.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532DDE0F9456B9C046 /* VfxCompiled.cpp */; };
+		4A534E53EEF30F0DF4BACB35 /* VfxEffectAsset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53058AB69594CC92D8 /* VfxEffectAsset.cpp */; };
+		4A534E539749D3A9EB90D238 /* VfxEvaluator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53CEB2C01530239612 /* VfxEvaluator.cpp */; };
+		4A534E537501669C276A71DF /* VfxGeometry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5380AE352DB15F3798 /* VfxGeometry.cpp */; };
+		4A534E53C3D5FA5465E0F153 /* VfxInstance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539FC78FD7D6780D33 /* VfxInstance.cpp */; };
+		4A534E53EB3D1735AE7C504B /* VfxPatterns.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E65ED1F06B9AEED9 /* VfxPatterns.cpp */; };
+		4A534E53988BC7C849DDAEE1 /* VfxRamp.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5316A241B136EEF00F /* VfxRamp.cpp */; };
+		4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
+		4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
+		4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E533837A3F5F28FA2F0 /* VisualEffect.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535D73FFCFE20DE909 /* VisualEffect.cpp */; };
+		4A534E53030CC144AD947097 /* VisualEffectLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E605511DE49D0120 /* VisualEffectLua.cpp */; };
+		4A534E53C552CDAE343DEE86 /* VfxSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E534874242A13549B17 /* VfxSystem.cpp */; };
+		4A534E531145D5EA6195A5B9 /* VfxCompiled.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E532DDE0F9456B9C046 /* VfxCompiled.cpp */; };
+		4A534E53026A4ADCB42038A0 /* VfxEffectAsset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53058AB69594CC92D8 /* VfxEffectAsset.cpp */; };
+		4A534E532EC82016AD8CF4A9 /* VfxEvaluator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53CEB2C01530239612 /* VfxEvaluator.cpp */; };
+		4A534E5304EE312101CE83B0 /* VfxGeometry.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5380AE352DB15F3798 /* VfxGeometry.cpp */; };
+		4A534E538C221E3958BD37D5 /* VfxInstance.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E539FC78FD7D6780D33 /* VfxInstance.cpp */; };
+		4A534E539177142DB52354FB /* VfxPatterns.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53E65ED1F06B9AEED9 /* VfxPatterns.cpp */; };
+		4A534E53F9B7165B9B9B69C3 /* VfxRamp.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5316A241B136EEF00F /* VfxRamp.cpp */; };
+		4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E5313095A01F703BE22 /* VfxRender.cpp */; };
+		4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */; };
+		4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */; };
+		4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */; };
+		4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479196DD583070F6A8 /* VisualEffect.h */; };
+		4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E471AA33BC0716152CC /* VfxSystem.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10175,6 +10204,22 @@
 		4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxLayerFields.cpp; sourceTree = "<group>"; };
 		4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxMigrations.cpp; sourceTree = "<group>"; };
 		4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxPaths.cpp; sourceTree = "<group>"; };
+		4A534E535D73FFCFE20DE909 /* VisualEffect.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VisualEffect.cpp; sourceTree = "<group>"; };
+		4A534E53E605511DE49D0120 /* VisualEffectLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VisualEffectLua.cpp; sourceTree = "<group>"; };
+		4A534E534874242A13549B17 /* VfxSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxSystem.cpp; sourceTree = "<group>"; };
+		4A534E532DDE0F9456B9C046 /* VfxCompiled.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxCompiled.cpp; sourceTree = "<group>"; };
+		4A534E53058AB69594CC92D8 /* VfxEffectAsset.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxEffectAsset.cpp; sourceTree = "<group>"; };
+		4A534E53CEB2C01530239612 /* VfxEvaluator.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxEvaluator.cpp; sourceTree = "<group>"; };
+		4A534E5380AE352DB15F3798 /* VfxGeometry.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxGeometry.cpp; sourceTree = "<group>"; };
+		4A534E539FC78FD7D6780D33 /* VfxInstance.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxInstance.cpp; sourceTree = "<group>"; };
+		4A534E53E65ED1F06B9AEED9 /* VfxPatterns.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxPatterns.cpp; sourceTree = "<group>"; };
+		4A534E5316A241B136EEF00F /* VfxRamp.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRamp.cpp; sourceTree = "<group>"; };
+		4A534E5313095A01F703BE22 /* VfxRender.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxRender.cpp; sourceTree = "<group>"; };
+		4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxTitleSource.cpp; sourceTree = "<group>"; };
+		4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = VfxVideoSource.cpp; sourceTree = "<group>"; };
+		4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VisualEffectComponent.h; sourceTree = "<group>"; };
+		4A534E479196DD583070F6A8 /* VisualEffect.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VisualEffect.h; sourceTree = "<group>"; };
+		4A534E471AA33BC0716152CC /* VfxSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = VfxSystem.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10770,6 +10815,7 @@
 				4A534E477E17544764F57217 /* DataAssetClassesLua.cpp */,
 				4A534E4782E9DA5FD47037A4 /* FogClassesLua.cpp */,
 				4A534E533E913C2E1D9CE542 /* DecalProjectorLua.cpp */,
+				4A534E53E605511DE49D0120 /* VisualEffectLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -12835,6 +12881,7 @@
 				4A534E47B636ACF6D215D837 /* DecalProjectorComponent.h */,
 				4A534E4784B18038FE957BED /* AudioListenerComponent.h */,
 				4A534E473D164E97A5A61C2A /* AudioReverbZoneComponent.h */,
+				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -12990,6 +13037,8 @@
 				4A534E53CB8B28243C275A9E /* DialogueRunner.cpp */,
 				4A534E534D59398CD9F0628A /* DecalProjector.cpp */,
 				4A534E479A560927BF0EE51D /* DecalProjector.h */,
+				4A534E535D73FFCFE20DE909 /* VisualEffect.cpp */,
+				4A534E479196DD583070F6A8 /* VisualEffect.h */,
 			);
 			path = object;
 			sourceTree = "<group>";
@@ -13223,6 +13272,8 @@
 				4A534E4730038C346CB914ED /* UIDocumentSystemStyle.cpp */,
 				4A534E47BDD7A4206548595D /* UIDocumentSystemWorld.cpp */,
 				4A534E539A15E514BFFD219E /* MeshSystemDecal.cpp */,
+				4A534E534874242A13549B17 /* VfxSystem.cpp */,
+				4A534E471AA33BC0716152CC /* VfxSystem.h */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -16918,6 +16969,16 @@
 				4A534E5331B0F043CECB75A3 /* VfxLayerFields.cpp */,
 				4A534E536A5FC1E9C68FE009 /* VfxMigrations.cpp */,
 				4A534E536392EDAEF6DC3988 /* VfxPaths.cpp */,
+				4A534E532DDE0F9456B9C046 /* VfxCompiled.cpp */,
+				4A534E53058AB69594CC92D8 /* VfxEffectAsset.cpp */,
+				4A534E53CEB2C01530239612 /* VfxEvaluator.cpp */,
+				4A534E5380AE352DB15F3798 /* VfxGeometry.cpp */,
+				4A534E539FC78FD7D6780D33 /* VfxInstance.cpp */,
+				4A534E53E65ED1F06B9AEED9 /* VfxPatterns.cpp */,
+				4A534E5316A241B136EEF00F /* VfxRamp.cpp */,
+				4A534E5313095A01F703BE22 /* VfxRender.cpp */,
+				4A534E533B08E32E9D31B9DB /* VfxTitleSource.cpp */,
+				4A534E53038E723EE1EA8B93 /* VfxVideoSource.cpp */,
 			);
 			path = vfx;
 			sourceTree = "<group>";
@@ -17951,6 +18012,9 @@
 				4A534E47A2904679457105E3 /* DecalGeometry.h in Headers */,
 				4A534E473313C9FA890CAB34 /* AudioListenerComponent.h in Headers */,
 				4A534E47DAAD65493AC66744 /* AudioReverbZoneComponent.h in Headers */,
+				4A534E478BD25F9EDC9E32FC /* VisualEffectComponent.h in Headers */,
+				4A534E47C74FB70FD7ED096E /* VisualEffect.h in Headers */,
+				4A534E47786B213E4B2E2076 /* VfxSystem.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -20778,6 +20842,19 @@
 				4A534E5389B21D85CF2F369B /* VfxLayerFields.cpp in Sources */,
 				4A534E53DD4E6F42D57B1D35 /* VfxMigrations.cpp in Sources */,
 				4A534E5365D2DA7BFCB0DBA4 /* VfxPaths.cpp in Sources */,
+				4A534E533837A3F5F28FA2F0 /* VisualEffect.cpp in Sources */,
+				4A534E53030CC144AD947097 /* VisualEffectLua.cpp in Sources */,
+				4A534E53C552CDAE343DEE86 /* VfxSystem.cpp in Sources */,
+				4A534E531145D5EA6195A5B9 /* VfxCompiled.cpp in Sources */,
+				4A534E53026A4ADCB42038A0 /* VfxEffectAsset.cpp in Sources */,
+				4A534E532EC82016AD8CF4A9 /* VfxEvaluator.cpp in Sources */,
+				4A534E5304EE312101CE83B0 /* VfxGeometry.cpp in Sources */,
+				4A534E538C221E3958BD37D5 /* VfxInstance.cpp in Sources */,
+				4A534E539177142DB52354FB /* VfxPatterns.cpp in Sources */,
+				4A534E53F9B7165B9B9B69C3 /* VfxRamp.cpp in Sources */,
+				4A534E5393C1302397D7D000 /* VfxRender.cpp in Sources */,
+				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
+				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21896,6 +21973,19 @@
 				4A534E53CA3C0573902C2B2E /* VfxLayerFields.cpp in Sources */,
 				4A534E53912E54291546607A /* VfxMigrations.cpp in Sources */,
 				4A534E5345735D8AE6EB68C1 /* VfxPaths.cpp in Sources */,
+				4A534E532D3934D212941267 /* VisualEffect.cpp in Sources */,
+				4A534E53E7CAFF22381900A5 /* VisualEffectLua.cpp in Sources */,
+				4A534E530949D218E215FB3B /* VfxSystem.cpp in Sources */,
+				4A534E536B17CFB5754D27EF /* VfxCompiled.cpp in Sources */,
+				4A534E53EEF30F0DF4BACB35 /* VfxEffectAsset.cpp in Sources */,
+				4A534E539749D3A9EB90D238 /* VfxEvaluator.cpp in Sources */,
+				4A534E537501669C276A71DF /* VfxGeometry.cpp in Sources */,
+				4A534E53C3D5FA5465E0F153 /* VfxInstance.cpp in Sources */,
+				4A534E53EB3D1735AE7C504B /* VfxPatterns.cpp in Sources */,
+				4A534E53988BC7C849DDAEE1 /* VfxRamp.cpp in Sources */,
+				4A534E53610A08E2AE7AB0DB /* VfxRender.cpp in Sources */,
+				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
+				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
