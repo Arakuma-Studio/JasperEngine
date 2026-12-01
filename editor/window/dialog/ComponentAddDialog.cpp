@@ -95,6 +95,7 @@ ComponentAddDialog::ComponentAddDialog() {
         }},
         {"Effects", ICON_FA_FIRE, {
             {ComponentType::ParticleSystemComponent, "Emits and animates particles (a .particles effect, or its own)"},
+            {ComponentType::VisualEffectComponent, "Plays a Visual Effect (.vfx): a timeline of layers (slashes, blasts, auras) at this GameObject"},
             {ComponentType::ForceFieldComponent, "Pushes the particles of systems with External Forces"},
             {ComponentType::FluidSimulationComponent, "GPU fluid with dye, bloom and sunrays, drawn on the sprite or mesh"},
             {ComponentType::LocalVolumetricFogComponent, "A box or sphere of extra volumetric fog"},
