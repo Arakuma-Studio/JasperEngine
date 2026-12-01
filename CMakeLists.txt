@@ -1626,6 +1626,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/particles/ParticleEffectPreview.cpp
     ${EDITOR_DIR}/particles/ParticlePreviewSource.cpp
     ${EDITOR_DIR}/particles/ParticleSheetBake.cpp
+    ${EDITOR_DIR}/vfx/VfxBakeAlpha.cpp
+    ${EDITOR_DIR}/vfx/VfxSheetWriter.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
