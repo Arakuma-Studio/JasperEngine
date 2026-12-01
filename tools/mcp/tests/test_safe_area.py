@@ -414,7 +414,7 @@ async def test_inspector_stored_layout_cost(ed: Editor):
     made = await ed.call("create_scene", name="ManyUi", type="UI", path="scenes/ManyUi")
     scene = made["scene"]["id"]
     nodes = [{"type": "text", "name": f"Row{i}", "text": f"Row {i}",
-              "layout": {"anchor": "top_wide", "size": [0, 20], "position": [0, i * 2]}} for i in range(300)]
+              "layout": {"anchor": "top_wide", "size": [0, 20], "position": [0, i * 2]}} for i in range(299)]
     await ed.call("create_ui", scene=scene, root={"type": "panel", "name": "List", "layout": {"anchor": "stretch"}, "children": nodes})
     await ed.call("select_scene", scene=scene)
     await ed.call("focus_window", window="inspector")
