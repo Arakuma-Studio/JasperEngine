@@ -154,8 +154,18 @@ jasperengine_skip_unity_build(
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/SpirvInterpreter.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/shadercompiler/libs/glslang)
 
+# VFX D11: the Visual Effect preview's private scene and its maths are the editor's, but their GPU
+# suite (vfx/VfxPreviewSceneGpuTest.cpp) needs the headless device only this tree has. They use the
+# engine and nothing of the editor.
+set(CORE_TEST_VFX_PREVIEW_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewMath.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/vfx/VfxPreviewScene.cpp)
+jasperengine_skip_unity_build(
+    REASON "the editor's own sources: its unity units do not hold them"
+    SOURCES ${CORE_TEST_VFX_PREVIEW_SOURCES})
+
 jasperengine_add_test_target(jasperengine-core-tests
-    SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES}
+    SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_VFX_PREVIEW_SOURCES}
         # the animation clip tests' asset root (a temporary directory around each of them)
         ${CMAKE_CURRENT_SOURCE_DIR}/animation/AnimTestEnvironment.cpp
         # the vertex animation tests' asset root, and their asset and GLB fixtures
