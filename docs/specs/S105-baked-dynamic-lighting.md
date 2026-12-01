@@ -1230,3 +1230,6 @@ Each milestone is one PR that leaves `main` shippable.
     dirty after one moved light 0.4 s, peak editor memory over the bake's start 0.19 GB. The editor's frames during the final
     bake (median 38-45 ms, max 232-246 ms) are llvmpipe's: the bench prints the frames of the same editor without a bake beside
     them.
+- **The `lighting` group's description is "Light bakes and presets."** (R73 gives a longer one): the
+  agent guide lists every group's description, and with main's later guide text the longer one left
+  the guide 23 bytes inside its required headroom (`tools/mcp/budget.json`).
