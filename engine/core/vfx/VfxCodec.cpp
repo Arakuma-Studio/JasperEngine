@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 
@@ -66,6 +67,13 @@ namespace {
             issue.unknownKey = i.unknownKey;
             issues.push_back(std::move(issue));
         }
+    }
+
+    // a number as a person writes it: 0.99, not 0.990000
+    std::string codecNumber(float value){
+        char text[32];
+        std::snprintf(text, sizeof(text), "%g", (double)value);
+        return text;
     }
 
     std::string codecMember(const std::string& path, const std::string& key){
@@ -710,7 +718,7 @@ bool VfxCodec::valueFromJson(const FieldDesc& field, const Json& j, Value& value
     value = clampValue(field, read, &clamped);
     if (clamped){
         codecWarn(issues, "out_of_range", path,
-                  std::string(field.label) + " is outside " + std::to_string(field.minValue) + " to " + std::to_string(field.maxValue) +
+                  std::string(field.label) + " is outside " + codecNumber(field.minValue) + " to " + codecNumber(field.maxValue) +
                   (field.type == FieldType::Int ? " (or not whole)" : "") + ": clamped");
     }
     return true;
@@ -825,8 +833,8 @@ bool VfxCodec::pathFromJson(const Json& j, Path& out, std::vector<Issue>& issues
                 continue;
             }
             if (value < param->minValue || value > param->maxValue || (param->whole && value != std::round(value)))
-                codecWarn(issues, "out_of_range", at, std::string(param->label) + " is outside " + std::to_string(param->minValue) + " to " +
-                                                          std::to_string(param->maxValue) + ": clamped");
+                codecWarn(issues, "out_of_range", at, std::string(param->label) + " is outside " + codecNumber(param->minValue) + " to " +
+                                                          codecNumber(param->maxValue) + ": clamped");
             setPathParam(out, key, value);
         }
         return true;
