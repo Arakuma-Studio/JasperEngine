@@ -29,6 +29,10 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/FluidSystem.h"
 #include "subsystem/TitleArtSystem.h"
+#include "vfx/VfxSwitch.h"
+#if JASPERENGINE_VFX_ENABLED
+#include "subsystem/VfxSystem.h"
+#endif
 #include "subsystem/VideoPlayerSystem.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/PoseAnimatorSystem.h"
@@ -116,6 +120,11 @@ void Scene::init(){
     registerSystem<CullingSystem>();
     // after physics (world collisions query it, never while it steps) and the transforms
     registerSystem<ParticleSubsystem>();
+#if JASPERENGINE_VFX_ENABLED
+    // VFX: after Render's world transforms (what an instance follows) and the particles, before
+    // the audio (a marker's sound starts this frame) and the draws that read its queue items
+    registerSystem<VfxSystem>();
+#endif
     registerSystem<AudioSystem>();
 
     camera = NULL_ENTITY;
@@ -160,6 +169,9 @@ void Scene::removeSubscriptionsByTag(const std::string& substring) {
     getSystem<PhysicsSystem>()->removeSubscriptionsByTag(substring);
     getSystem<TitleArtSystem>()->removeSubscriptionsByTag(substring);
     getSystem<CullingSystem>()->removeSubscriptionsByTag(substring);
+#if JASPERENGINE_VFX_ENABLED
+    getSystem<VfxSystem>()->removeSubscriptionsByTag(substring);
+#endif
 }
 
 void Scene::setCamera(Camera* camera){
