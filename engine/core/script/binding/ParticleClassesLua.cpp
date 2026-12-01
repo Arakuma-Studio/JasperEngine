@@ -596,6 +596,8 @@ void LuaBinding::registerParticleClasses(lua_State* L){
         .addProperty("renderer", +[](const ParticleSystem* self) { return moduleOf(self, "renderer"); })
         // pixel particles (S49): the Pixel Art module, the simulation mode, the Analytic twin
         .addProperty("pixelArt", +[](const ParticleSystem* self) { return moduleOf(self, "pixelArt"); })
+        // the effect's path (VFX R11): Follow Path
+        .addProperty("followPath", +[](const ParticleSystem* self) { return moduleOf(self, "followPath"); })
         .addProperty("simulationMode",
             +[](const ParticleSystem* self) -> std::string {
                 return self->getEffectDocument().simulationMode == particles::SimulationMode::Analytic ? "analytic" : "simulated";
@@ -655,7 +657,8 @@ void LuaBinding::registerParticleClasses(lua_State* L){
     enumNamespace(L, "ParticleSystemGravitySource", {{"Physics3D", "physics3D"}, {"Physics2D", "physics2D"}});
     enumNamespace(L, "ParticleSystemInheritVelocityMode", {{"Initial", "initial"}, {"Current", "current"}});
     enumNamespace(L, "ParticleSystemShapeType", {{"Sphere", "sphere"}, {"Hemisphere", "hemisphere"}, {"Cone", "cone"}, {"Box", "box"},
-                                                 {"Circle", "circle"}, {"Donut", "donut"}, {"Edge", "edge"}, {"Rectangle", "rectangle"}, {"Mesh", "mesh"}});
+                                                 {"Circle", "circle"}, {"Donut", "donut"}, {"Edge", "edge"}, {"Rectangle", "rectangle"}, {"Mesh", "mesh"},
+                                                 {"Path", "path"}});
     enumNamespace(L, "ParticleSystemShapeMultiModeValue", {{"Random", "random"}, {"Loop", "loop"}, {"PingPong", "pingPong"}, {"BurstSpread", "burstSpread"}});
     enumNamespace(L, "ParticleSystemAnimationMode", {{"Grid", "grid"}, {"Sprites", "sprites"}});
     enumNamespace(L, "ParticleSystemAnimationType", {{"WholeSheet", "wholeSheet"}, {"SingleRow", "singleRow"}});

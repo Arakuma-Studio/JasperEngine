@@ -19,6 +19,7 @@
 #include "Export.h"
 #include "particles/ParticleChannels.h"
 #include "particles/ParticleKernelContext.h"
+#include "particles/ParticlePath.h"
 #include "particles/ParticleTrails.h"
 
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include <vector>
 
 namespace jasperengine { namespace jobs { class JobSystem; } }
+namespace jasperengine { namespace spline { class SplineData; } }
 
 namespace jasperengine { namespace particles {
 
@@ -221,6 +223,24 @@ namespace jasperengine { namespace particles {
         // after the frame's ticks: the interpolation factor
         void endFrame();
 
+        // ---- the path (docs/specs/VFX-visual-effects.md R11): what a Path shape emits along and
+        // Follow Path moves particles along, in the space the Shape module's Position, Rotation and
+        // Scale place in the emitter. The host binds one per emitter instance (a Visual Effect
+        // layer's, a script's, a scene binding's); the runtime keeps its own copy (32 samples,
+        // ParticlePath.h), so the caller's spline may change or go away afterwards. Binding copies
+        // the samples into the Simulated kernels' and the Analytic program's (the GPU block
+        // u_vs_particlesPath reads it at the next draw): nothing compiles, no particle is reset,
+        // and a bind allocates nothing but sampling a spline does once. The sub-emitter children
+        // take the same path. Without a bind (an effect previewed alone) the path is the unit
+        // segment from the origin along +X (ParticlePath::unitSegment()). Call it between frames,
+        // not while a ParticleWorld's jobs run this emitter.
+        void setPath(const ParticlePath& newPath);
+        // the spline sampled evenly by arc length (`samples` 2 to 32), in the spline's space
+        void setPath(const spline::SplineData& source, uint32_t samples = kPathDefaultSamples);
+        // back to the unit segment
+        void clearPath();
+        const ParticlePath& path() const { return boundPath; }
+
         // ---- Analytic simulation (S49 R15-R19): no channels and no ticks; the time and the
         // program the GPU evaluates (its seed's, its time set every frame and on seek)
         bool isAnalytic() const;
@@ -401,6 +421,9 @@ namespace jasperengine { namespace particles {
         // distance (no burst of thousands; origin/main's rule), said once
         static constexpr float kTeleportDistance = 100.0f;
         bool teleportWarned = false;
+
+        // the bound path (setPath): the unit segment until one is bound
+        ParticlePath boundPath = ParticlePath::unitSegment();
 
         // Analytic: the program of this seed, the emitter time emission stopped at (1e30: on)
         std::unique_ptr<AnalyticProgram> analyticProgram;

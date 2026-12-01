@@ -47,7 +47,8 @@ namespace jasperengine { namespace particles {
         Renderer = 21,
         SetOverAge = 22,
         PixelArt = 23,      // S49
-        Count = 24
+        FollowPath = 24,    // VFX R11
+        Count = 25
     };
 
     enum class FieldType : uint8_t {

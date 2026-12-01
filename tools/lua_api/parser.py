@@ -2962,7 +2962,7 @@ PROPERTY_OVERRIDES = {
         'main', 'emission', 'shape', 'velocityOverLifetime', 'limitVelocityOverLifetime', 'inheritVelocity',
         'forceOverLifetime', 'colorOverLifetime', 'colorBySpeed', 'sizeOverLifetime', 'sizeBySpeed',
         'rotationOverLifetime', 'rotationBySpeed', 'noise', 'textureSheetAnimation', 'collision', 'trails',
-        'customData', 'externalForces', 'renderer', 'pixelArt')},
+        'customData', 'externalForces', 'renderer', 'pixelArt', 'followPath')},
     # S95 REQ-3: typed as before (nil only without a Transform), copies as before
     **{('GameObject', _m): (_t, True) for _m, _t in (
         ('position', 'Vector3'), ('rotation', 'Quaternion'), ('scale', 'Vector3'), ('localMatrix', 'Matrix4'),

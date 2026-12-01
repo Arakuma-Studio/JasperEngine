@@ -76,6 +76,8 @@ namespace jasperengine{
                 int vsParams = -1;
                 int fsParams = -1;
                 int fsShadowData = -1;
+                // the 'Pth' variant's path block (VFX R11; -1 without it)
+                int vsPath = -1;
                 std::pair<int, int> shadowAtlasSlot = {-1, -1};
                 ShaderLibraryBindings bindings;
                 CustomUniformBlock customVS;

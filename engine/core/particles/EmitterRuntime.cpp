@@ -231,6 +231,8 @@ void EmitterRuntime::setChildren(std::vector<std::unique_ptr<EmitterRuntime>> li
     children = std::move(list);
     for (size_t i = 0; i < children.size(); i++){
         if (children[i]){
+            // a child's Path shape and Follow Path read its parent's path
+            children[i]->setPath(boundPath);
             children[i]->playState = PlayState::Playing;
             children[i]->emitting = false;
             children[i]->reset(childSeed(seed, (uint32_t)i));
@@ -349,11 +351,29 @@ void EmitterRuntime::reset(uint32_t newSeed){
     }
     analyticEnd = 1.0e30;
     if (prog && prog->analytic && analyticProgram){
-        // the program of this seed (the effect validated it when it compiled)
+        // the program of this seed (the effect validated it when it compiled), on the bound path
         std::vector<Diagnostic> diagnostics;
         AnalyticParticles::compile(compiled->document, *prog, newSeed, *analyticProgram, diagnostics);
+        AnalyticParticles::setPath(*analyticProgram, boundPath);
         AnalyticParticles::setTime(*analyticProgram, cycleTime, analyticEnd);
     }
+}
+
+void EmitterRuntime::setPath(const ParticlePath& newPath){
+    boundPath = newPath;
+    if (analyticProgram && analyticProgram->valid)
+        AnalyticParticles::setPath(*analyticProgram, boundPath);
+    for (const auto& c : children){
+        if (c) c->setPath(boundPath);
+    }
+}
+
+void EmitterRuntime::setPath(const spline::SplineData& source, uint32_t samples){
+    setPath(ParticlePath::fromSpline(source, samples));
+}
+
+void EmitterRuntime::clearPath(){
+    setPath(defaultParticlePath());
 }
 
 bool EmitterRuntime::isAnalytic() const{
@@ -898,6 +918,8 @@ void EmitterRuntime::fillContext(KernelContext& ctx, const EmitterInput* input) 
     ctx.spreadBase = spreadBase;
     ctx.spreadCount = spreadCount;
     ctx.noiseScroll = noiseScroll;
+    ctx.path = &boundPath;
+    ctx.cycleTime = (float)cycleTime;
     ctx.sizeScale = input ? input->sizeScale : 1.0f;
     ctx.fields = fieldsSim.data();
     ctx.fieldCount = (uint32_t)fieldsSim.size();
