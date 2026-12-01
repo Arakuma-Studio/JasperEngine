@@ -4,6 +4,7 @@
 #include "VisualEffectDocument.h"
 
 #include "Project.h"
+#include "VfxBuiltinResources.h"
 #include "command/CommandHistory.h"
 #include "command/CommandNames.h"
 #include "command/type/WriteFilesCmd.h"
@@ -211,8 +212,11 @@ std::shared_ptr<vfxedit::VisualEffectDocument> vfxedit::VisualEffectDocuments::c
         vfxDocFail(error, "the Visual Effect has errors: " + vfxDocErrors(issues));
         return nullptr;
     }
+    // the built-in images it names come along in the same step (VfxBuiltinResources.h)
+    std::vector<VfxFileWrite> withImages = files;
+    missingBuiltinWriteItems(*project, initial, withImages);
     std::vector<WriteFilesCmd::Item> items;
-    if (!vfxDocFileItems(project, files, items, error)) return nullptr;
+    if (!vfxDocFileItems(project, withImages, items, error)) return nullptr;
     items.push_back({absolute, vfx::VfxCodec::write(initial)});
     auto* command = new WriteFilesCmd(std::move(items), &vfxDocAfterWrite);
     command->setName(stepName.empty() ? "Create Visual Effect " + CommandNames::file(absolute) : stepName);
@@ -382,9 +386,13 @@ vfxedit::VfxCommitResult vfxedit::VisualEffectDocument::commit(const vfx::VfxDoc
     if (!valid) {
         return vfxDocRefused(result, "invalid", "the Visual Effect has errors: " + vfxDocErrors(result.issues) + ". Nothing was applied.");
     }
+    // an edit that names a built-in image the project lacks writes it in the same step
+    // (VfxBuiltinResources.h: New From Starter, a preset's layer, a chosen Pattern)
+    std::vector<VfxFileWrite> files = options.files;
+    if (result.changed && project) missingBuiltinWriteItems(*project, copy, files);
     std::vector<WriteFilesCmd::Item> items;
     std::string itemError;
-    if (!vfxDocFileItems(project, options.files, items, &itemError)) return vfxDocRefused(result, "bad_path", itemError + ". Nothing was applied.");
+    if (!vfxDocFileItems(project, files, items, &itemError)) return vfxDocRefused(result, "bad_path", itemError + ". Nothing was applied.");
     if (options.dryRun || (!result.changed && items.empty())) {
         result.ok = true;
         return result;

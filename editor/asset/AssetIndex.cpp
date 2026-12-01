@@ -21,6 +21,7 @@
 #include "voxel/VoxelGenerator.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxLayerFields.h"
+#include "vfx/VfxPatterns.h"
 
 #include "json.hpp"
 #include "particles/ParticleEffectCodec.h"
@@ -536,20 +537,36 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                         }
                         addVfxRef(path, std::string(), expected, prefix + field.key);
                     }
+                    // a built-in Pattern is the project's texture at its path (VFX R55, D7)
+                    if (vfx::findField(layer.type, "pattern")) {
+                        if (const char* pattern = vfx::builtinPatternPath(vfx::tokenOf(layer, "pattern"))) {
+                            addVfxRef(pattern, std::string(), AssetType::Texture, prefix + "pattern");
+                        }
+                    }
                     if (layer.type != vfx::LayerType::Particles) continue;
                     addVfxRef(layer.effect, std::string(), AssetType::ParticleEffect, prefix + "effect");
-                    if (!layer.inlineEmitter.is_object()) continue;
-                    particles::ParticleEffectDocument emitter;
-                    std::vector<particles::Diagnostic> diagnostics;
-                    // (an emitter with errors still names its assets)
-                    particles::ParticleEffectCodec::fromJson(layer.inlineEmitter, emitter, diagnostics);
-                    particles::ParticleModules::visitAssets(emitter, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind kind, const std::string& field) {
-                        const AssetType expected = kind == particles::ParticleModules::AssetKind::Model ? AssetType::Model
-                                                 : kind == particles::ParticleModules::AssetKind::Effect ? AssetType::ParticleEffect
-                                                 : kind == particles::ParticleModules::AssetKind::SoundEvent ? AssetType::SoundEvent
-                                                 : kind == particles::ParticleModules::AssetKind::Palette ? AssetType::Palette : AssetType::Texture;
-                        addVfxRef(path, guid, expected, prefix + "inline." + field);
-                    });
+                    auto addEmitterRefs = [&](particles::ParticleEffectDocument& emitter, const std::string& part) {
+                        particles::ParticleModules::visitAssets(emitter, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind kind, const std::string& field) {
+                            const AssetType expected = kind == particles::ParticleModules::AssetKind::Model ? AssetType::Model
+                                                     : kind == particles::ParticleModules::AssetKind::Effect ? AssetType::ParticleEffect
+                                                     : kind == particles::ParticleModules::AssetKind::SoundEvent ? AssetType::SoundEvent
+                                                     : kind == particles::ParticleModules::AssetKind::Palette ? AssetType::Palette : AssetType::Texture;
+                            addVfxRef(path, guid, expected, prefix + part + field);
+                        });
+                    };
+                    if (layer.inlineEmitter.is_object()) {
+                        particles::ParticleEffectDocument emitter;
+                        std::vector<particles::Diagnostic> diagnostics;
+                        // (an emitter with errors still names its assets)
+                        particles::ParticleEffectCodec::fromJson(layer.inlineEmitter, emitter, diagnostics);
+                        addEmitterRefs(emitter, "inline.");
+                    }
+                    // what the overrides set, over an emitter that names nothing: the paths they bring
+                    if (layer.overrides.is_object() && !layer.overrides.empty()) {
+                        particles::ParticleEffectDocument patched;
+                        std::vector<particles::Diagnostic> diagnostics;
+                        if (particles::ParticleEffectCodec::applyMergePatch(patched, layer.overrides, diagnostics)) addEmitterRefs(patched, "overrides.");
+                    }
                 }
                 break;
             }
