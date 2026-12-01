@@ -601,6 +601,42 @@ TEST_F(VfxSystem, CulledAdvancesTimeOnly) {
     EXPECT_NEAR(fake->t, 0.1, 1e-9) << "a culled simulation freezes it";
 }
 
+// R36: Simulation Culling acts as it does on an Animator: Reduced plays at the full rate and
+// draws; Culled freezes the clock (no marker fires) but the frozen frame still draws; Full resumes
+TEST_F(VfxSystem, SimulationCullingFreezesWithoutHiding) {
+    std::shared_ptr<FakeEffect> effect = world.effects["Effects/slash.vfx"];
+    vfx::Marker impact;
+    impact.time = 0.25f;
+    impact.sound = "Sounds/hit.soundevent";
+    effect->doc.markers.set("impact", impact);
+
+    Scene scene;
+    VfxSys& system = *scene.getSystem<VfxSys>();
+    const Entity entity = addVisualEffect(scene, slash());
+    SimulationCullingComponent culling;
+    culling.state = SimulationState::Reduced;
+    scene.addComponent<SimulationCullingComponent>(entity, culling);
+    system.update(0.0);
+    system.update(0.1);
+    FakeInstance* fake = fakeOf(scene, entity);
+    ASSERT_NE(fake, nullptr);
+    EXPECT_NEAR(fake->t, 0.1, 1e-9) << "Reduced plays every frame at the full rate";
+    EXPECT_TRUE(fake->last.visible);
+    EXPECT_EQ(system.vfxQueueItems().size(), 1u);
+
+    scene.getComponent<SimulationCullingComponent>(entity).state = SimulationState::Culled;
+    system.update(0.2);
+    EXPECT_NEAR(fake->t, 0.1, 1e-9) << "Culled freezes the clock";
+    EXPECT_TRUE(world.sounds.empty()) << "a frozen effect crosses no marker";
+    EXPECT_TRUE(fake->last.visible) << "the frozen frame still draws";
+    EXPECT_EQ(system.vfxQueueItems().size(), 1u);
+
+    scene.getComponent<SimulationCullingComponent>(entity).state = SimulationState::Full;
+    system.update(0.2);
+    EXPECT_NEAR(fake->t, 0.3, 1e-9) << "Full resumes where it froze";
+    EXPECT_EQ(world.sounds.size(), 1u);
+}
+
 // AC49: overrides and exposed values reach the instance as values: the effect is never replaced
 TEST_F(VfxSystem, ExposedValuesRebuildNothing) {
     Scene scene;

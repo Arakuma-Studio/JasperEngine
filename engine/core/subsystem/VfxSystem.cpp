@@ -654,8 +654,10 @@ bool VfxSystem::anyCameraSees(const vfx::VfxInstance& instance){
 }
 
 bool VfxSystem::simulationFrozen(Entity entity) const{
-    // R36: the nearest Simulation Culling above (or on) the GameObject; Culled freezes it as it
-    // freezes an Animator
+    // R36: the nearest Simulation Culling above (or on) the GameObject. Culled freezes it as it
+    // freezes an Animator (Cull Completely: no time, markers or shakes advance, the frozen frame
+    // still draws where a camera sees it); Reduced only thins scripts (culling spec R15), so it
+    // plays at the full rate as an Animator and a Particle System do
     if (!scene->isComponentRegistered<SimulationCullingComponent>()) return false;
     Entity current = entity;
     for (int depth = 0; current != NULL_ENTITY && depth < 256; depth++){
@@ -766,7 +768,7 @@ void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component,
     u.dt = step;
     // R36: outside every camera it advances and fires markers, but prepares nothing; the
     // editor's Scene view is no scene camera, so Edit mode never culls
-    u.visible = !frozen && (editMode || anyCameraSees(*instance));
+    u.visible = editMode || anyCameraSees(*instance);
     u.screenEffects = component.screenEffects;
     instance->update(u);
 
