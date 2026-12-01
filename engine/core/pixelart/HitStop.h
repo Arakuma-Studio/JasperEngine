@@ -78,6 +78,13 @@ namespace jasperengine::pixelart{
         // frame: unchanged when idle; the unfrozen delta for an exempt entity; for an `only`
         // hit, the frozen delta for those GameObjects and `dt` for the rest.
         static double deltaFor(Scene* scene, Entity entity, double dt);
+        // deltaFor for what a system owns without a GameObject (a spawned Visual Effect, VFX
+        // R28), in `scene`: the scene-wide hit-stop, as a GameObject with no Hit Stop Exempt
+        // gets it. Such an owner is in no hit's `exclude` or `only` list, so a world hit freezes
+        // it (`dt` unchanged: the world's delta is the frozen one) and an `only` hit leaves it
+        // running with the world. `exempt` (spawned exempt from hit-stop) gives the unfrozen
+        // delta, as Hit Stop Exempt does. Something that follows a GameObject asks deltaFor of it.
+        static double deltaForScene(Scene* scene, double dt, bool exempt = false);
         // true while this frame is (partly) covered by a hit-stop: deltaFor may change a delta
         static bool isFrameActive();
 
