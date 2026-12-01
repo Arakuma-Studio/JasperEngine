@@ -17,6 +17,8 @@
 #include "vfx/VfxGeometry.h"
 #include "vfx/VfxRamp.h"
 #include "vfx/VfxRandom.h"
+#include "vfx/VfxTitleSource.h"
+#include "vfx/VfxVideoSource.h"
 
 #include <algorithm>
 #include <array>
@@ -187,6 +189,13 @@ namespace {
         float letteringTime = 0.0f;
         float letteringOpacity = 0.0f;
         bool letteringScreen = false;
+        // Lettering: this instance's title (R16: its own Realtime render when the bake cannot
+        // answer), made the first time the layer is live
+        std::unique_ptr<vfx::VfxTitleSource> title;
+        // a video Media layer: this instance's video at this instance's time (R20, R49), let go
+        // after a while not live
+        std::unique_ptr<vfx::VfxVideoSource> video;
+        vfx::VfxVideoHold videoHold;
     };
 
     // a path binding (R29), kept by path id across document revisions
@@ -500,6 +509,9 @@ namespace {
                             submitOverlay(f, step.flashScale);
                         break;
                     default:
+                        // a video not live for a while is let go (opened again when it is)
+                        if (layer.video && layer.videoHold.step(shown && f.live && !bakedNow))
+                            layer.video.reset();
                         if (step.visible && shown && f.live)
                             prepareWorld(i, f);
                         break;
@@ -628,7 +640,7 @@ namespace {
                         context.drawCard(*layer.surface, layer.cardDraw);
                         break;
                     case vfx::LayerType::Lettering:
-                        drawLettering(context, layer, s, source);
+                        drawLettering(context, layer, source);
                         break;
                     case vfx::LayerType::Particles:
                         if (layer.emitter)
@@ -1077,14 +1089,27 @@ namespace {
                     layer.occluderDraw.model = f.world;
                     break;
                 case vfx::LayerType::Media: {
-                    if (!layer.surface || !s.image || f.media.opacity <= 0.0f)
+                    if (!layer.surface || f.media.opacity <= 0.0f)
                         return;
-                    const unsigned int width = s.image->getWidth();
-                    const unsigned int height = s.image->getHeight();
-                    const float aspect = width > 0 && height > 0 ? (float)width / (float)height : 1.0f;
+                    Texture* texture = nullptr;
+                    float aspect = 1.0f;
+                    if (s.video){
+                        if (!prepareVideo(index, f.media))
+                            return;
+                        texture = layer.video->texture();
+                        aspect = layer.video->aspect();
+                    }else if (s.image){
+                        const unsigned int width = s.image->getWidth();
+                        const unsigned int height = s.image->getHeight();
+                        texture = s.image.get();
+                        if (width > 0 && height > 0)
+                            aspect = (float)width / (float)height;
+                    }
+                    if (!texture)
+                        return;
                     vfx::CardDraw& card = layer.cardDraw;
                     card.features = s.features;
-                    card.texture = s.image.get();
+                    card.texture = texture;
                     card.uvRect = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
                     card.model = f.world * Matrix4::scaleMatrix(Vector3(aspect, 1.0f, 1.0f));
                     card.opacity = f.media.opacity;
@@ -1097,7 +1122,7 @@ namespace {
                     break;
                 }
                 case vfx::LayerType::Lettering:
-                    if (!layer.surface || f.lettering.opacity <= 0.0f)
+                    if (!layer.surface || f.lettering.opacity <= 0.0f || !prepareTitle(index, f.lettering))
                         return;
                     layer.letteringWorld = f.world;
                     layer.letteringTime = f.lettering.animationTime;
@@ -1158,12 +1183,57 @@ namespace {
             surface.ramp = surface.rampRow >= 0 ? ramp : nullptr;
         }
 
+        // R20, R49: a video Media layer's frame at its video time, through this instance's source
+        // (opened on first use); false while there is no picture yet, or when the video fails
+        // (the layer is skipped then, for every instance)
+        bool prepareVideo(size_t index, const vfx::MediaFrame& m){
+            VfxiLayer& layer = layerStates[index];
+            const vfx::CompiledEffect& compiled = data->compiled();
+            const vfx::CompiledLayer& source = compiled.layers[index];
+            const std::string& path = compiled.assets[(size_t)source.media.sourceIndex];
+            if (!layer.video){
+                std::string error;
+                layer.video = vfx::VfxVideoSource::create(path, &error);
+                if (!layer.video){
+                    data->skipLayer(index, "the video " + path + " is not drawn: " + error);
+                    return false;
+                }
+                layer.videoHold = vfx::VfxVideoHold();
+            }
+            if (!layer.video->update((double)m.videoTime, m.videoLoop, (double)source.media.params.videoRate)){
+                data->skipLayer(index, "the video " + path + " is not drawn: " + layer.video->error());
+                layer.video.reset();
+                return false;
+            }
+            return layer.video->texture() != nullptr;
+        }
+
+        // R16: this instance's title for a Lettering layer (made on first use), asked for the
+        // layer's frame: a Realtime render is requested here, outside any render pass
+        bool prepareTitle(size_t index, const vfx::LetteringFrame& l){
+            VfxiLayer& layer = layerStates[index];
+            const vfx::CompiledEffect& compiled = data->compiled();
+            const vfx::CompiledLayer& source = compiled.layers[index];
+            if (!layer.title){
+                if (source.lettering.titleIndex < 0)
+                    return false;
+                std::string error;
+                layer.title = vfx::VfxTitleSource::create(compiled.assets[(size_t)source.lettering.titleIndex], &error);
+                if (!layer.title){
+                    data->skipLayer(index, "the Lettering is not drawn: " + error);
+                    return false;
+                }
+            }
+            layer.title->request(source.lettering.animation, (double)l.animationTime);
+            return true;
+        }
+
         // R16: the title's frame at the layer's time on the instance's quad
-        void drawLettering(vfx::VfxDrawContext& context, VfxiLayer& layer, const vfx::VfxLayerShared& s, const vfx::CompiledLayer& source){
-            if (!s.title || !layer.surface)
+        void drawLettering(vfx::VfxDrawContext& context, VfxiLayer& layer, const vfx::CompiledLayer& source){
+            if (!layer.title || !layer.surface)
                 return;
             vfx::VfxTitleFrame title;
-            if (!s.title->frameAt(source.lettering.animation, layer.letteringTime, title) || !title.texture)
+            if (!layer.title->frameAt(source.lettering.animation, layer.letteringTime, title) || !title.texture)
                 return;
             const float opacity = layer.letteringOpacity * title.opacity;
             if (opacity <= 0.0f)

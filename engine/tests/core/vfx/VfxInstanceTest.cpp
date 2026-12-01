@@ -4,17 +4,26 @@
 // VfxInstance on the CPU (engine/core/vfx/VfxInstance.h; docs/specs/VFX-visual-effects.md R2,
 // R4, R8, R24-R33, R44, AC12, AC17, AC18): the clock and Loop, when an instance is finished,
 // markers forward only, exposed overrides, Endpoints and Spline path bindings, the bake recipe
-// hash, solo and hidden layers, and no allocation per frame once warm. Assets are made with
-// VfxEffectAsset::fromDocument and nothing is drawn: no GPU.
+// hash, solo and hidden layers, no allocation per frame once warm, and a video Media layer's own
+// source (R20, R49: the video time it asks for, waiting on a fixed time step, let go when the layer
+// is not live; a fake source through VideoSourceFactory's test override, which decodes nothing).
+// Assets are made with VfxEffectAsset::fromDocument and nothing is drawn: no GPU.
 
 #include <gtest/gtest.h>
 
+#include "Engine.h"
 #include "support/AllocationCounter.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxEffectAsset.h"
 #include "vfx/VfxInstance.h"
 #include "vfx/VfxLayerFields.h"
+#include "vfx/VfxVideoSource.h"
+#if JASPERENGINE_VIDEO
+#include "media/IVideoSource.h"
+#include "media/VideoSourceFactory.h"
+#endif
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -122,6 +131,65 @@ namespace {
             names.push_back(event.name);
         return names;
     }
+
+#if JASPERENGINE_VIDEO
+    // the fake videos open now, and what the last one was asked for
+    int vfxFakeVideos = 0;
+    int vfxFakeIteration = -1;
+    double vfxFakeSeconds = -1.0;
+    bool vfxFakeWaited = false;
+
+    // a 1 s video at 10 frames a second, open at once, whose frames carry no picture (nothing to
+    // convert without a GPU)
+    class VfxFakeVideo : public IVideoSource {
+    public:
+        VfxFakeVideo(){
+            vfxFakeVideos++;
+            info.hasVideo = true;
+            info.width = info.height = info.displayWidth = info.displayHeight = 4;
+            info.frameRate = 10.0;
+            info.frameCount = 10;
+            info.duration = 1.0;
+            info.durationNs = 1000000000;
+            info.container = "webm";
+            info.videoCodec = "V_AV1";
+        }
+        ~VfxFakeVideo() override{ vfxFakeVideos--; }
+
+        State getState() const override{ return State::READY; }
+        State waitOpen() override{ return State::READY; }
+        const VideoInfo& getInfo() const override{ return info; }
+        MediaError getError() const override{ return MediaError(); }
+        void setLoop(bool) override{}
+        FrameResult acquireFrame(int iteration, double seconds, bool wait, int64_t shown, VideoFrame& frame) override{
+            vfxFakeIteration = iteration;
+            vfxFakeSeconds = seconds;
+            vfxFakeWaited = wait;
+            const int64_t sequence = sequenceFor(iteration, seconds);
+            if (sequence == shown)
+                return FrameResult::SAME;
+            frame = VideoFrame();
+            frame.sequence = sequence;
+            frame.index = frameIndexFor(seconds);
+            return FrameResult::NEW;
+        }
+        int64_t sequenceFor(int iteration, double seconds) const override{ return (int64_t)iteration * 10 + frameIndexFor(seconds); }
+        int frameIndexFor(double seconds) const override{ return std::clamp((int)(seconds * 10.0 + 1e-6), 0, 9); }
+        double keyframeTimeAtOrBefore(double) const override{ return 0.0; }
+        void syncAudio(int64_t) override{}
+        bool isAudioSyncPending() const override{ return false; }
+        void waitAudioSync() override{}
+        std::shared_ptr<VideoAudioRing> getAudioRing() const override{ return nullptr; }
+        bool pump(int) override{ return false; }
+        VideoStats getStats() const override{ return VideoStats(); }
+        double getBufferedSeconds() const override{ return 1.0; }
+        bool isFrameExact() const override{ return true; }
+        const char* backendName() const override{ return "fake"; }
+
+    private:
+        VideoInfo info;
+    };
+#endif
 
 }
 
@@ -474,5 +542,118 @@ TEST(VfxInstance, SeedsRepeat){
     second->update(frameStep(0.0));
     EXPECT_NE(first->stateHash(), second->stateHash());
 }
+
+// R20: a card's video time wraps by the video's length when it loops and holds the last frame
+// when it does not
+TEST(VfxInstance, VideoTimeWrapsOrHolds){
+    const VfxVideoPosition wrapped = videoPositionAt(2.5, 1.0, 10.0, true);
+    EXPECT_EQ(wrapped.iteration, 2);
+    EXPECT_NEAR(wrapped.seconds, 0.5, 1e-9);
+    const VfxVideoPosition first = videoPositionAt(0.25, 1.0, 10.0, true);
+    EXPECT_EQ(first.iteration, 0);
+    EXPECT_NEAR(first.seconds, 0.25, 1e-9);
+    // a whole number of lengths is the next loop's start
+    const VfxVideoPosition whole = videoPositionAt(3.0, 1.5, 30.0, true);
+    EXPECT_EQ(whole.iteration, 2);
+    EXPECT_NEAR(whole.seconds, 0.0, 1e-9);
+
+    const VfxVideoPosition held = videoPositionAt(2.5, 1.0, 10.0, false);
+    EXPECT_EQ(held.iteration, 0);
+    EXPECT_NEAR(held.seconds, 0.95, 1e-9) << "the last frame: half a frame before the end";
+    EXPECT_NEAR(videoPositionAt(0.4, 1.0, 10.0, false).seconds, 0.4, 1e-9);
+
+    EXPECT_EQ(videoPositionAt(-3.0, 1.0, 10.0, true).seconds, 0.0) << "nothing before the start";
+    EXPECT_NEAR(videoPositionAt(7.0, 0.0, 0.0, true).seconds, 7.0, 1e-9) << "before the metadata: the time as it is";
+}
+
+// R20: a Media layer's video goes after kVideoReleaseUpdates updates in a row not live, and a
+// live update starts the count again
+TEST(VfxInstance, VideoHoldLetsGoAfterIdleUpdates){
+    VfxVideoHold hold;
+    EXPECT_FALSE(hold.step(true));
+    for (uint32_t k = 1; k < kVideoReleaseUpdates; k++)
+        ASSERT_FALSE(hold.step(false)) << k;
+    EXPECT_TRUE(hold.step(false));
+    EXPECT_FALSE(hold.step(true)) << "live again: held";
+    EXPECT_FALSE(hold.step(false));
+}
+
+#if JASPERENGINE_VIDEO
+// R20, R49: each instance plays a video Media layer through a source of its own, asks it for the
+// frame of Offset + Rate x layer time (wrapped by the video's length), waits for it only on a fixed
+// time step (the Video Player's rule), and lets it go a while after the layer stops being live and
+// with its effect. The asset no longer reports the layer as not drawn.
+TEST(VfxInstance, VideoMediaPlaysItsOwnSource){
+    VideoSourceFactory::setSourceOverrideForTesting([](const std::string& path, const VideoSourceFactory::Options& options){
+        EXPECT_EQ(path, "Media/clip.webm");
+        EXPECT_FALSE(options.audio) << "a card shows the picture only";
+        return std::unique_ptr<IVideoSource>(new VfxFakeVideo());
+    });
+    struct Restore {
+        ~Restore(){
+            VideoSourceFactory::setSourceOverrideForTesting(nullptr);
+            Engine::setFixedDeltatime(0.0);
+        }
+    } restore;
+
+    VfxDocument doc;
+    doc.duration = 4.0f;
+    Layer card = makeLayer("card", LayerType::Media, 0);
+    card.start.seconds = 0.0f;
+    card.duration = 1.0f;
+    set(card, "source", tokenValue("Media/clip.webm"));
+    set(card, "videoOffset", numberValue(0.5f));
+    set(card, "videoRate", numberValue(2.0f));
+    doc.layers.set("card", card);
+    const std::shared_ptr<VfxEffectAsset> asset = VfxEffectAsset::fromDocument(doc);
+    for (const Issue& issue : asset->issues())
+        EXPECT_TRUE(issue.code != "video_media" && issue.code != "module_off") << describe(asset->issues());
+
+    std::unique_ptr<VfxInstance> instance = VfxInstance::create();
+    instance->setEffect(asset);
+    instance->setLoop(LoopMode::Off);
+    const VfxUpdate step = frameStep(0.0);
+    instance->setTime(0.6);
+    instance->update(step);
+    ASSERT_EQ(vfxFakeVideos, 1) << "the instance opened its own source";
+    // 0.5 + 2 x 0.6 = 1.7 s of a 1 s video that loops
+    EXPECT_EQ(vfxFakeIteration, 1);
+    EXPECT_NEAR(vfxFakeSeconds, 0.7, 1e-5);
+    EXPECT_FALSE(vfxFakeWaited) << "real time never waits for a frame";
+
+    Engine::setFixedDeltatime(1.0 / 60.0);
+    instance->setTime(0.2);
+    instance->update(step);
+    EXPECT_EQ(vfxFakeIteration, 0);
+    EXPECT_NEAR(vfxFakeSeconds, 0.9, 1e-5);
+    EXPECT_TRUE(vfxFakeWaited) << "a fixed time step waits for the frame";
+    Engine::setFixedDeltatime(0.0);
+
+    // another instance of the effect plays its own time on its own source
+    std::unique_ptr<VfxInstance> other = VfxInstance::create();
+    other->setEffect(asset);
+    other->setTime(0.1);
+    other->update(step);
+    EXPECT_EQ(vfxFakeVideos, 2);
+    EXPECT_NEAR(vfxFakeSeconds, 0.7, 1e-5);
+    other.reset();
+    EXPECT_EQ(vfxFakeVideos, 1) << "it goes with its instance";
+
+    // past the layer: kept for a while, then let go
+    instance->setTime(2.0);
+    for (uint32_t k = 1; k < kVideoReleaseUpdates; k++)
+        instance->update(step);
+    EXPECT_EQ(vfxFakeVideos, 1) << "kept while the layer may come back";
+    instance->update(step);
+    EXPECT_EQ(vfxFakeVideos, 0) << "let go after the idle updates";
+
+    // live again: opened again; a new effect lets it go
+    instance->setTime(0.3);
+    instance->update(step);
+    EXPECT_EQ(vfxFakeVideos, 1);
+    instance->setEffect(nullptr);
+    EXPECT_EQ(vfxFakeVideos, 0);
+}
+#endif
 
 }  // namespace VfxInstanceTest_cpp

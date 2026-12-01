@@ -5,8 +5,10 @@
 // docs/specs/VFX-visual-effects.md R11, R19, R37, R50, AC7, AC22, AC26, AC54) on the headless
 // device, through a test VfxQueueSource that updates the instance once a frame: the reference
 // slash and blast at three times each against goldens, a Particles layer's Path shape drawing
-// along its path, an Occluder hiding a Ribbon, the Baked quad matching the Live frame, and one
-// draw per layer of each kind. The built-in patterns are stood in for by a generated tileable
+// along its path, an Occluder hiding a Ribbon, the Baked quad matching the Live frame, one draw
+// per layer of each kind, a Lettering layer whose title has no bake rendering in Realtime at two
+// animation times (R16, Risk 5), and a video Media card showing the frame of its time, frame-exact
+// on a fixed time step (R20, R49). The built-in patterns are stood in for by a generated tileable
 // noise under their paths. Named to run after VfxRenderGpuTest.cpp, whose first test needs no
 // Visual Effect variant requested before it in the process. Goldens: glcore, matched on Vulkan.
 
@@ -26,10 +28,12 @@
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -179,6 +183,38 @@ namespace {
             }
         }
         return pixels;
+    }
+
+    // Frames until the view shows a picture other than `before` and holds it for a few frames: a
+    // Realtime title's render and a decoded video frame land frames after they are asked for.
+    // Empty when none did within the time a title render may take on a software device.
+    std::vector<uint8_t> vfxMediaSettledAfter(const std::vector<uint8_t>& before){
+        std::vector<uint8_t> last;
+        int same = 0;
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::minutes(3)){
+            GpuEnvironment::drawFrames(1);
+            std::vector<uint8_t> now = readTarget();
+            if (now == before){
+                same = 0;
+                last.clear();
+                continue;
+            }
+            same = now == last ? same + 1 : 0;
+            last = std::move(now);
+            if (same >= 3)
+                return last;
+        }
+        return std::vector<uint8_t>();
+    }
+
+    size_t vfxMediaLitPixels(const std::vector<uint8_t>& rgba){
+        size_t lit = 0;
+        for (size_t i = 0; i < rgba.size(); i += 4){
+            if (rgba[i] > 60)
+                lit++;
+        }
+        return lit;
     }
 
     class VfxInstanceGpu : public ::testing::Test {
@@ -505,5 +541,106 @@ TEST_F(VfxInstanceGpu, DrawCounts){
     }
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
+
+#if JASPERENGINE_TITLE_ART
+// R16, Risk 5: a title with no bake renders through the Title Art runtime's Realtime path into a
+// texture the Lettering layer's source owns, and the animation's time drives it: a disc whose size
+// a re-render track animates is drawn larger later in the animation
+TEST_F(VfxInstanceGpu, RealtimeLetteringFollowsItsAnimation){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    const test::TempDir dir;
+    const std::string title = dir.write("grow.titleart", R"({"format": "jasperengine.titleart", "version": 1,
+        "guid": "0123456789abcdef0123456789abcdef",
+        "canvas": {"width": 256, "height": 128, "background": {"transparent": true, "color": "#000000"}},
+        "layers": [{"id": "00000001", "type": "shape", "name": "Disc", "shape": "ellipse", "size": 20,
+                    "style": {"face": {"fill": {"kind": "solid", "color": "#ffffff"}}, "rims": []}}],
+        "animation": {"fps": 30, "default": "Grow", "animations": [{"id": "0000a001", "name": "Grow", "duration": 1,
+            "tracks": [{"layer": "00000001", "field": "size", "keys": [[0, 20], [1, 120]]}]}]}})").generic_string();
+
+    vfx::VfxDocument doc;
+    doc.duration = 2.0f;
+    vfx::Layer word = makeLayer("w", vfx::LayerType::Lettering, 0);
+    word.start.seconds = 0.0f;
+    word.duration = 2.0f;
+    set(word, "title", vfx::tokenValue(title));
+    set(word, "animation", vfx::tokenValue("Grow"));
+    set(word, "facing", vfx::tokenValue("none"));
+    // a card 100 units (pixels) high, whole for the clip, still
+    set(word, "scale", vfx::numberValue(100.0f));
+    set(word, "sizeCurve", vfx::curveValue(flatCurve()));
+    set(word, "visibilityCurve", vfx::curveValue(flatCurve()));
+    set(word, "jitterAmount", vfx::numberValue(0.0f));
+    doc.layers.set("w", word);
+
+    baselineDraws();
+    const std::vector<uint8_t> empty = readTarget();
+    play(doc, 0.2);
+    const std::vector<uint8_t> early = vfxMediaSettledAfter(empty);
+    ASSERT_FALSE(early.empty()) << "the title never rendered";
+    for (const vfx::Issue& issue : source.instance->effect()->issues())
+        EXPECT_NE(issue.layer, "w") << issue.code << ": " << issue.message;
+
+    source.time = 0.8;
+    const std::vector<uint8_t> late = vfxMediaSettledAfter(early);
+    ASSERT_FALSE(late.empty()) << "the title did not render again at the later time";
+    const size_t earlyLit = vfxMediaLitPixels(early);
+    const size_t lateLit = vfxMediaLitPixels(late);
+    EXPECT_GT(earlyLit, 200u) << "the disc at 0.2 s";
+    EXPECT_GT(lateLit, earlyLit * 3) << "the disc at 0.8 s is far larger (40 px across, then 100)";
+    EXPECT_GT(pixelAt(late, 0.0f, 0.0f)[0], 150) << "drawn at the card's centre";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+#endif
+
+#if JASPERENGINE_VIDEO
+// R20, R49: a Media card plays its video through a source the instance owns, and on a fixed time
+// step shows exactly the frame of its time: the test card's frame index (eight blocks under its
+// bars, white for a set bit) read off the drawn card at 0.21 s and 1.21 s of a 30 fps clip
+TEST_F(VfxInstanceGpu, VideoCardShowsTheFrameOfItsTime){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    struct FixedStep {
+        FixedStep(){ Engine::setFixedDeltatime(1.0 / 60.0); }
+        ~FixedStep(){ Engine::setFixedDeltatime(0.0); }
+    } fixed;
+    const std::string clip = (fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/htmlui/fixtures/video/testcard-noaudio.webm").lexically_normal().generic_string();
+
+    vfx::VfxDocument doc;
+    doc.duration = 2.0f;
+    vfx::Layer card = makeLayer("v", vfx::LayerType::Media, 0);
+    card.start.seconds = 0.0f;
+    card.duration = 2.0f;
+    set(card, "source", vfx::tokenValue(clip));
+    set(card, "facing", vfx::tokenValue("none"));
+    // 320 x 180 at 0.4: the card 128 x 72 units, the view's width
+    set(card, "scale", vfx::numberValue(72.0f));
+    doc.layers.set("v", card);
+
+    // the frame index of a test card drawn 128 x 72 about the origin (top row at y = 36)
+    auto cardIndex = [](const std::vector<uint8_t>& rgba){
+        int value = 0;
+        for (int bit = 0; bit < 8; bit++){
+            const float u = (16.0f + 36.0f * (float)bit + 16.0f) / 320.0f;
+            const float v = (124.0f + 16.0f) / 180.0f;
+            value = (value << 1) | (pixelAt(rgba, -64.0f + u * 128.0f, 36.0f - v * 72.0f)[1] > 128 ? 1 : 0);
+        }
+        return value;
+    };
+
+    baselineDraws();
+    const std::vector<uint8_t> empty = readTarget();
+    play(doc, 0.21);
+    const std::vector<uint8_t> early = vfxMediaSettledAfter(empty);
+    ASSERT_FALSE(early.empty()) << "the card never showed a frame";
+    EXPECT_EQ(cardIndex(early), 6) << "0.21 s of a 30 fps clip";
+
+    source.time = 1.21;
+    const std::vector<uint8_t> late = vfxMediaSettledAfter(early);
+    ASSERT_FALSE(late.empty()) << "the card did not change frame";
+    EXPECT_EQ(cardIndex(late), 36) << "1.21 s of a 30 fps clip";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+#endif
 
 }  // namespace VfxRenderInstanceGpuTest_cpp

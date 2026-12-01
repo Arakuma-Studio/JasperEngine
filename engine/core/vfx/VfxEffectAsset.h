@@ -11,11 +11,13 @@
 // - VfxEffectData is what every instance of one `.vfx` shares: the document and its compile, the
 //   CPU side of the static geometry (Mesh and Occluder shapes, the card, each Ribbon's strip
 //   indices), the ramp atlas (one per document, R50), the pattern textures (through
-//   PatternCache), Media images, Lettering title sources, the Particles layers' compiled
-//   emitters, and the baked sheet. GPU objects inside them are made by the first draw (R57).
-// - Issues: compile()'s, plus what the asset found: a missing `.particles`, pattern, image or
-//   title (`missing_asset`), a layer whose module this player lacks (`module_off`, R38, logged
-//   once), a video Media source (`video_media`: the instance draws textures only).
+//   PatternCache), Media images, the Particles layers' compiled emitters, and the baked sheet.
+//   GPU objects inside them are made by the first draw (R57). A Lettering layer's title and a
+//   video Media layer's video play per instance (VfxTitleSource, VfxVideoSource: two instances
+//   show two times), so the instance owns those.
+// - Issues: compile()'s, plus what the asset found: a missing `.particles`, pattern, image,
+//   title or video (`missing_asset`, an instance's through skipLayer), a layer whose module this
+//   player lacks (`module_off`, R38, logged once).
 // - Thread-safety: main thread.
 
 #include "Export.h"
@@ -23,7 +25,6 @@
 #include "vfx/VfxInstance.h"
 #include "vfx/VfxPatterns.h"
 #include "vfx/VfxRamp.h"
-#include "vfx/VfxTitleSource.h"
 
 #include <cstdint>
 #include <memory>
@@ -77,14 +78,13 @@ namespace jasperengine { namespace vfx {
         std::vector<uint32_t> stripIndices;             // Ribbon: its strip's triangles
         std::shared_ptr<Texture> image;                 // Media: its image
         VfxLoadState imageState = VfxLoadState::Pending;
-        // Lettering: its title (made by the first draw); tried once
-        std::unique_ptr<VfxTitleSource> title;
-        bool titleTried = false;
+        // Media: its source is a video, which each instance plays (VfxVideoSource)
+        bool video = false;
         // Particles: its emitter, the layer's overrides and Color Role applied (null when it
         // cannot be read), and the .particles version it came from (0: inline)
         std::shared_ptr<const particles::CompiledEffect> emitter;
         uint64_t emitterVersion = 0;
-        // a layer this player cannot draw (its module is off, a video source): nothing is prepared
+        // a layer this player cannot draw (its module is off, its asset is missing): nothing is prepared
         bool skipped = false;
     };
 
@@ -114,9 +114,13 @@ namespace jasperengine { namespace vfx {
         // a gradient role as the asset draws it (its exposed gradient's default when it has
         // one); null for an index out of range
         const Gradient* roleGradient(int32_t roleIndex) const;
-        // Before an instance's draws, once a frame: patterns resolved (a missing one recorded and
-        // dropped), title sources made. The first draw's work; nothing before (R57).
+        // Before an instance's draws, once a frame: patterns and Media images resolved (a missing
+        // one recorded and dropped). The first draw's work; nothing before (R57).
         void prepareDraw();
+        // An instance found layer `layerIndex`'s title or video unusable: the layer is skipped for
+        // every instance of this revision, `message` recorded as its `missing_asset` issue and
+        // logged once
+        void skipLayer(size_t layerIndex, const std::string& message);
         // A referenced .particles changed in the particle library (a hot reload): its layers'
         // emitters compile again (an instance rebinds when its layer's emitter changes)
         void refreshEmitters();
