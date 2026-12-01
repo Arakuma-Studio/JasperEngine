@@ -445,8 +445,9 @@ async def test_loop_seam_ambience_sidecars(ed: Editor):
     seeds = list(range(1, 21))
     await write_beds(root, seeds, 2.0)
     names = ["sine_whole", "sine_cut"] + [f"{colour}_{s}" for colour in ("white", "pink") for s in seeds]
-    for name in names:
-        ar.write_import(root / f"{name}.wav", "type: ambience\n")
+    # through the importer's tool: it registers the new files first. A .meta written by hand beside a wav
+    # the editor has not seen yet races the asset database writing the wav's own identity over it
+    await ed.call("set_audio_import_settings", paths=[f"{DIR}/declared/{n}.wav" for n in names], settings={"type": "ambience"})
 
     by_name = {}
     for at in range(0, len(names), 21):
