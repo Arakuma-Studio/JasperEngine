@@ -741,6 +741,8 @@ namespace jasperengine::editor {
         // custom shader or the vfx_screen pass: VFX AC44, maths ported from VFX.LAB)
         static const char* vfxLicensePath();
         bool shipsVfxShaders() const;
+        // that notice written or removed (writeEffectLicense's part for it)
+        bool writeVfxLicense();
 
         // the first scene or prefab file with a Video Player playing an http(s) url ("" for none:
         // Android exports then need no INTERNET for videos)

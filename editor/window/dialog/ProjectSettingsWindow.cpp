@@ -1157,6 +1157,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
     m_vfxQa = project->getVfxQaSettings();
+    m_vfxReduceFlashing = project->getVfxReduceFlashing();
     m_runtimeShadersEnabled = project->isRuntimeShadersEnabled();
     m_dynamicBatching = project->isDynamicBatching();
     m_mobilePbrTierIndex = findMobilePbrTierIndex(project->getMobilePbrTier());
@@ -2529,6 +2530,21 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 }
                 ImGui::PopID();
                 endSettingsRow((std::string(field.help) + " Changing these does not fix a material; checks report changed thresholds.").c_str());
+            }
+        }
+
+        // what a game's Visual Effects start with (VFX R35): an accessibility setting players see the effect of
+        if (settingsui::sectionVisible("Visual Effects")) {
+            ImGui::SeparatorText("Visual Effects");
+            if (settingsui::beginRow("vfx.reduce_flashing")) {
+                if (projectBeginSettingsRow("Reduce Flashing", m_vfxReduceFlashing != Project::defaultVfxReduceFlashing)) {
+                    m_vfxReduceFlashing = Project::defaultVfxReduceFlashing;
+                }
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::SliderFloat("##VfxReduceFlashing", &m_vfxReduceFlashing, 0.0f, 1.0f, "%.2f");
+                m_vfxReduceFlashing = std::clamp(m_vfxReduceFlashing, 0.0f, 1.0f);
+                endSettingsRow("Scales every Flash and Impact Frame of the Visual Effects in Play and in builds: 0 removes them, 1 plays them as "
+                               "authored. A script's VisualEffect.reduceFlashing overrides it at run time.");
             }
         }
 
@@ -7018,6 +7034,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->setParticleQaSettings(m_particleQa);
     m_project->setProcMatQaSettings(m_procMatQa);
     m_project->setVfxQaSettings(m_vfxQa);
+    m_project->setVfxReduceFlashing(m_vfxReduceFlashing);
     m_project->setRuntimeShadersEnabled(m_runtimeShadersEnabled);
     m_project->setDynamicBatching(m_dynamicBatching);
     m_project->setMobilePbrTier(mobilePbrTierValues[m_mobilePbrTierIndex]);

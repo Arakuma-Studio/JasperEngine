@@ -377,7 +377,7 @@ TEST(VfxInstance, RecipeHashIsStable){
     EXPECT_NE(bakeRecipeHash(readFixture("reference_blast.vfx")), recipe);
 
     EXPECT_EQ(bakeIndexPath("Effects/blast.vfx"), "Effects/blast.vfxbake.json");
-    EXPECT_EQ(builtinPatternPath("clouds"), "vfx/patterns/clouds.png");
+    EXPECT_STREQ(builtinPatternPath("clouds"), "vfx/patterns/clouds.png");
 }
 
 // R36, the Designer's solo and eye: a culled update prepares nothing; a hidden or unsoloed layer

@@ -3877,31 +3877,15 @@ bool editor::Exporter::writeVisualEffects() {
     for (fs::recursive_directory_iterator it(assetsDst, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_regular_file(ec) && it->path().extension() == ".vfx") effects.push_back(it->path());
     }
+    // R105: each one stripped, with the built-in images it names and its bake while current
     for (const fs::path& shipped : effects) {
-        std::ifstream file(shipped, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        file.close();
-        // R105: the editor's preview and library members stay home
-        std::string stripped;
-        if (vfxedit::strippedForExport(text, stripped) && stripped != text) {
-            const io::WriteResult written = io::writeFileAtomic(shipped, stripped);
-            if (!written.ok()) {
-                setError("Can't write " + shipped.string() + ": " + written.message);
-                return false;
-            }
+        std::vector<std::string> warnings;
+        std::string error;
+        if (!vfxedit::exportVisualEffect(assetsSrc, assetsDst, shipped.lexically_relative(assetsDst), warnings, error)) {
+            setError(error);
+            return false;
         }
-        // R37, R44: its bake ships with it (the player checks the recipe; a stale one plays Live)
-        const fs::path relative = shipped.lexically_relative(assetsDst);
-        for (const std::string& name : vfxedit::bakeFileNames(shipped)) {
-            const fs::path bakeSource = (assetsSrc / relative).parent_path() / name;
-            const fs::path bakeTarget = shipped.parent_path() / name;
-            if (!fs::is_regular_file(bakeSource, ec) || fs::exists(bakeTarget, ec)) continue;
-            fs::copy_file(bakeSource, bakeTarget, fs::copy_options::overwrite_existing, ec);
-            if (ec) {
-                setError("Can't copy " + bakeSource.string() + ": " + ec.message());
-                return false;
-            }
-        }
+        for (const std::string& warning : warnings) warn("W-VFX-STALE-BAKE", warning);
     }
     return true;
 }
@@ -8375,6 +8359,17 @@ namespace {
 
 }
 
+bool editor::Exporter::writeVfxLicense() {
+    // the Visual Effect shaders port VFX.LAB's maths (engine/shaderlib/library/LICENSE.vfx-lab.txt):
+    // a build with one of their variants ships the notice (VFX AC44)
+    std::string error;
+    if (!writeNotice(shipsVfxShaders(), config.targetDir, vfxLicensePath(), shaderlibSourceDir() / "library" / "LICENSE.vfx-lab.txt", error)) {
+        setError("The Visual Effect shaders notice: " + error);
+        return false;
+    }
+    return true;
+}
+
 bool editor::Exporter::writeEffectLicense() {
     // copyEngine put the engine's shaderlib next to the export (a prebuilt build has none: the
     // editor's own)
@@ -8408,12 +8403,7 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The post FX notice: " + error);
         return false;
     }
-    // the Visual Effect shaders port VFX.LAB's maths (engine/shaderlib/library/LICENSE.vfx-lab.txt):
-    // a build with one of their variants ships the notice (VFX AC44)
-    if (!writeNotice(shipsVfxShaders(), config.targetDir, vfxLicensePath(), shaderlib / "library" / "LICENSE.vfx-lab.txt", error)) {
-        setError("The Visual Effect shaders notice: " + error);
-        return false;
-    }
+    if (!writeVfxLicense()) return false;
     // every game links the spline module (core/spline), adapted from OpenEngine (NOTICE.md)
     if (!writeNotice(true, config.targetDir, openEngineLicensePath(), engineSourceDir() / "core" / "spline" / "LICENSE.OpenEngine.txt", error)) {
         setError("The OpenEngine notice: " + error);

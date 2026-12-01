@@ -21,6 +21,10 @@ file(GLOB_RECURSE CORE_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR
 if(NOT JASPERENGINE_TITLE_ART)
     list(FILTER CORE_TEST_SOURCES EXCLUDE REGEX "/titleart/")
 endif()
+# Visual Effects' runtime tests need the `vfx` module (R58); the document's build in every tree
+if(NOT JASPERENGINE_VFX)
+    list(FILTER CORE_TEST_SOURCES EXCLUDE REGEX "/vfx/Vfx(Evaluator|Geometry|Instance|Ramp|System)Test[.]cpp$|/render/Vfx[A-Za-z]*GpuTest[.]cpp$")
+endif()
 # 3D titles' tests (titleart/three_d/) need its sub-options (S86)
 if(NOT JASPERENGINE_TITLE_ART_3D OR NOT JASPERENGINE_TITLE_ART_MESHER)
     list(FILTER CORE_TEST_SOURCES EXCLUDE REGEX "/titleart/three_d/")

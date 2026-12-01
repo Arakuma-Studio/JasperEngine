@@ -6,7 +6,11 @@
 // loads clean and whose GUID the asset database reads from the file; a stale expect_rev, a dry
 // run and an invalid document write nothing; a newer version opens read-only and refuses every
 // commit; an outside change reloads the open document and reaches its listeners and the
-// observers; the dependency index finds what each asset field kind of a .vfx names.
+// observers; the dependency index finds what each asset field kind of a .vfx names. The built-in
+// images an effect names (R55, D7) come into the project with the commit that names them; a
+// rename of what an effect names rewrites its paths in the same step (R105). Reduce Flashing is a
+// project setting project.yaml keeps (R35). A project's checks know which player modules its export
+// ships, so module_off says before export what a game would skip (R38, AC52).
 
 #include <gtest/gtest.h>
 
@@ -15,13 +19,23 @@
 #include "AppSettings.h"
 #include "JasperEngine.h"
 #include "Project.h"
+#include "Stream.h"
+#include "Workspace.h"
 #include "asset/AssetIndex.h"
+#include "asset/AssetMeta.h"
 #include "asset/AssetTypes.h"
 #include "command/CommandHistory.h"
+#include "command/type/RenameFileCmd.h"
 #include "util/AssetDatabase.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxLayerFields.h"
+#include "players/ModuleUsage.h"
+#include "util/QaChecks.h"
+#include "vfx/VfxBuiltinResources.h"
+#include "vfx/VfxChecks.h"
+#include "vfx/VfxReport.h"
+#include "vfx/VfxLibrary.h"
 #include "vfx/VisualEffectDocument.h"
 
 #include "support/PosixCompat.h"
@@ -354,6 +368,213 @@ TEST_F(VisualEffectDocumentTest, IndexFindsEveryAssetFieldKind) {
     EXPECT_EQ(edgeOf("layers.blade.patternTexture")->target.str(), noise.str()) << "a target the database knows is linked by GUID";
     EXPECT_STREQ(depEdgeKindName(DepEdgeKind::VisualEffectAsset), "visual_effect_asset");
     EXPECT_EQ(depEdgeKindFromName("visual_effect_asset"), DepEdgeKind::VisualEffectAsset);
+}
+
+// VfxBuiltinResources: what names a built-in image. A Mesh's Pattern defaults to Clouds; a hidden
+// Pattern Texture is not read; strings of an inline emitter and of its overrides count
+TEST(VfxBuiltinResources, CollectsPatternsSpritesInlineAndOverrides) {
+    vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
+    doc.layers.set("shell", vfxLayer("shell", vfx::LayerType::Mesh, 0));
+    vfx::Layer textured = vfxLayer("textured", vfx::LayerType::Mesh, 1);
+    textured.values["pattern"] = vfx::tokenValue("texture");
+    textured.values["patternTexture"] = vfx::tokenValue("vfx/patterns/dots.png");
+    doc.layers.set(textured.id, textured);
+    vfx::Layer off = vfxLayer("off", vfx::LayerType::Mesh, 2);
+    off.enabled = false;
+    off.values["pattern"] = vfx::tokenValue("waves");
+    doc.layers.set(off.id, off);
+    vfx::Layer hidden = vfxLayer("hidden", vfx::LayerType::Mesh, 3);
+    hidden.values["pattern"] = vfx::tokenValue("none");
+    hidden.values["patternTexture"] = vfx::tokenValue("vfx/patterns/cells.png");
+    doc.layers.set(hidden.id, hidden);
+    vfx::Layer sparks = vfxLayer("sparks", vfx::LayerType::Particles, 4);
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "modules": [{"type": "renderer", "texture": "vfx/sprites/star.png"}]})");
+    sparks.overrides = vfx::Json::parse(R"({"modules": {"renderer": {"texture": "vfx/sprites/glow.png"}}})");
+    doc.layers.set(sparks.id, sparks);
+    vfx::Layer card = vfxLayer("card", vfx::LayerType::Media, 5);
+    card.values["source"] = vfx::tokenValue("Effects/own.png");
+    doc.layers.set(card.id, card);
+
+    EXPECT_EQ(vfxedit::collectBuiltinResources(doc),
+              (std::vector<std::string>{"vfx/patterns/clouds.png", "vfx/patterns/dots.png", "vfx/patterns/waves.png", "vfx/sprites/glow.png",
+                                        "vfx/sprites/star.png"}));
+    EXPECT_TRUE(vfxedit::collectBuiltinResources(vfxedit::makeNewVisualEffect()).empty());
+
+    // a pattern's .meta keeps it an uncompressed linear mask; a sprite's alpha is transparency
+    AssetMeta meta;
+    ASSERT_TRUE(AssetMeta::parse(vfxedit::builtinResourceMeta("vfx/patterns/clouds.png"), meta));
+    EXPECT_FALSE(meta.guid.isNull());
+    const std::string patternImport = meta.getSection("import");
+    EXPECT_NE(patternImport.find("single_channel"), std::string::npos) << patternImport;
+    EXPECT_NE(patternImport.find("none"), std::string::npos) << patternImport;
+    ASSERT_TRUE(AssetMeta::parse(vfxedit::builtinResourceMeta("vfx/sprites/star.png"), meta));
+    EXPECT_EQ(meta.getSection("import").find("single_channel"), std::string::npos);
+}
+
+TEST_F(VisualEffectDocumentTest, CommitBringsTheBuiltinImagesItNames) {
+    const std::string dir = vfxFolder("builtin");
+    fs::remove_all(vfxRoot() / "assets" / "vfx");
+    const fs::path clouds = vfxRoot() / "assets" / "vfx" / "patterns" / "clouds.png";
+    const fs::path glow = vfxRoot() / "assets" / "vfx" / "sprites" / "glow.png";
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxCreate(dir + "/fx.vfx");
+    ASSERT_TRUE(document);
+    EXPECT_FALSE(fs::exists(clouds)) << "an effect that names none brings none";
+
+    vfx::VfxDocument next = document->doc();
+    next.layers.set("shell", vfxLayer("shell", vfx::LayerType::Mesh, 0));
+    vfx::Layer card = vfxLayer("card", vfx::LayerType::Media, 1);
+    ASSERT_NO_FATAL_FAILURE(vfxSet(card, "source", "vfx/sprites/glow.png"));
+    next.layers.set(card.id, card);
+    const size_t position = vfxHistory()->position();
+    const vfxedit::VfxCommitResult result = document->commit(next, "Add Layer");
+    ASSERT_TRUE(result.ok) << result.message;
+    EXPECT_EQ(vfxHistory()->position(), position + 1) << "the images are part of the edit's step";
+    std::string bytes;
+    ASSERT_TRUE(vfxedit::vfxBuiltinResource("vfx/patterns/clouds.png", bytes));
+    EXPECT_EQ(vfxReadAll(clouds), bytes);
+    ASSERT_TRUE(vfxedit::vfxBuiltinResource("vfx/sprites/glow.png", bytes));
+    EXPECT_EQ(vfxReadAll(glow), bytes);
+    EXPECT_TRUE(fs::exists(AssetTypes::metaPathFor(clouds)));
+    EXPECT_TRUE(fs::exists(AssetTypes::metaPathFor(glow)));
+    EXPECT_FALSE(vfxProject()->getAssetDatabase().getAssetGuid(fs::path("assets/vfx/patterns/clouds.png")).isNull())
+        << "a texture of the project from now on";
+
+    // a later edit finds them and writes only the effect
+    vfx::VfxDocument reseeded = document->doc();
+    reseeded.seed = 5;
+    const std::string cloudsMeta = vfxReadAll(AssetTypes::metaPathFor(clouds));
+    ASSERT_TRUE(document->commit(reseeded, "Set Visual Effect Seed").ok);
+    EXPECT_EQ(vfxReadAll(AssetTypes::metaPathFor(clouds)), cloudsMeta);
+
+    ASSERT_TRUE(vfxHistory()->undo());
+    ASSERT_TRUE(vfxHistory()->undo());
+    EXPECT_FALSE(fs::exists(clouds)) << "undo takes them with the layers";
+    EXPECT_FALSE(fs::exists(glow));
+    EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(clouds)));
+    ASSERT_TRUE(vfxHistory()->redo());
+    EXPECT_TRUE(fs::exists(clouds));
+
+    // Create brings what the new document names
+    fs::remove_all(vfxRoot() / "assets" / "vfx" / "patterns" / "flames.png");
+    vfx::VfxDocument starter = vfxedit::makeNewVisualEffect();
+    vfx::Layer blade = vfxLayer("blade", vfx::LayerType::Mesh, 0);
+    blade.values["pattern"] = vfx::tokenValue("flames");
+    starter.layers.set(blade.id, blade);
+    std::string error;
+    ASSERT_TRUE(vfxedit::VisualEffectDocuments::create(vfxProject(), dir + "/starter.vfx", &starter, "", &error)) << error;
+    EXPECT_TRUE(fs::exists(vfxRoot() / "assets" / "vfx" / "patterns" / "flames.png"));
+}
+
+// R105: renaming a folder an effect's texture is in rewrites the path in its field, its inline
+// emitter and its overrides, in the rename's undo step; the open document follows
+TEST_F(VisualEffectDocumentTest, RenameRewritesThePathsItHolds) {
+    const std::string dir = vfxFolder("relink");
+    vfxWriteAll(vfxRoot() / dir / "tex" / "noise.png", "not really an image");
+    vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
+    vfx::Layer shell = vfxLayer("shell", vfx::LayerType::Mesh, 0);
+    shell.values["pattern"] = vfx::tokenValue("texture");
+    shell.values["patternTexture"] = vfx::tokenValue("relink/tex/noise.png");
+    doc.layers.set(shell.id, shell);
+    vfx::Layer sparks = vfxLayer("sparks", vfx::LayerType::Particles, 1);
+    sparks.hasDuration = false;
+    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "modules": [{"type": "renderer", "texture": "relink/tex/noise.png"}]})");
+    sparks.overrides = vfx::Json::parse(R"({"modules": {"renderer": {"texture": "relink/tex/noise.png"}}})");
+    doc.layers.set(sparks.id, sparks);
+    vfx::Layer card = vfxLayer("card", vfx::LayerType::Media, 2);
+    card.values["source"] = vfx::tokenValue("relink/other.png");
+    doc.layers.set(card.id, card);
+    doc.guid = AssetDatabase::generateGuid();
+    const fs::path file = vfxRoot() / dir / "fx.vfx";
+    vfxWriteAll(file, vfx::VfxCodec::write(doc));
+    vfxProject()->refreshAssetDatabase(true);
+    vfxProject()->getAssetIndex().waitUntilReady();
+    vfxProject()->getAssetIndex().updateReferrer(dir + "/fx.vfx");
+    std::shared_ptr<vfxedit::VisualEffectDocument> document = vfxedit::VisualEffectDocuments::open(vfxProject(), dir + "/fx.vfx");
+    ASSERT_TRUE(document);
+    const std::string before = vfxReadAll(file);
+
+    auto pathsOf = [](const vfx::VfxDocument& d) {
+        const vfx::Layer* s = d.layers.find("shell");
+        const vfx::Layer* p = d.layers.find("sparks");
+        const vfx::Layer* c = d.layers.find("card");
+        return std::vector<std::string>{s ? vfx::tokenOf(*s, "patternTexture") : std::string(),
+                                        p ? p->inlineEmitter["modules"][0].value("texture", std::string()) : std::string(),
+                                        p ? p->overrides["modules"]["renderer"].value("texture", std::string()) : std::string(),
+                                        c ? vfx::tokenOf(*c, "source") : std::string()};
+    };
+    const size_t position = vfxHistory()->position();
+    ASSERT_TRUE(vfxHistory()->addCommand(new RenameFileCmd(vfxProject(), "tex", "maps", (vfxRoot() / dir).string())));
+    EXPECT_EQ(vfxHistory()->position(), position + 1) << "the rename and the rewrite are one step";
+    ASSERT_TRUE(fs::exists(vfxRoot() / dir / "maps" / "noise.png"));
+    vfx::VfxDocument moved;
+    std::vector<vfx::Issue> issues;
+    ASSERT_TRUE(vfx::VfxCodec::read(vfxReadAll(file), moved, issues));
+    const std::vector<std::string> expected = {"relink/maps/noise.png", "relink/maps/noise.png", "relink/maps/noise.png", "relink/other.png"};
+    EXPECT_EQ(pathsOf(moved), expected) << "every path under the folder follows; the others stay";
+    EXPECT_EQ(pathsOf(document->doc()), expected) << "the open document reloads";
+
+    ASSERT_TRUE(vfxHistory()->undo());
+    ASSERT_TRUE(fs::exists(vfxRoot() / dir / "tex" / "noise.png"));
+    EXPECT_EQ(vfxReadAll(file), before) << "undo names the old folder again";
+    EXPECT_EQ(pathsOf(document->doc())[0], "relink/tex/noise.png");
+}
+
+// R35: project.yaml's visualEffects.reduceFlashing round-trips, is written only below 1, and an
+// older project reads as 1 (flashes as authored)
+TEST(VfxReduceFlashingSetting, RoundTripsInProjectYaml) {
+    Project project;
+    project.setVfxReduceFlashing(0.25f);
+    const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
+    ASSERT_TRUE(encoded["visualEffects"]["reduceFlashing"].IsDefined());
+    EXPECT_FLOAT_EQ(encoded["visualEffects"]["reduceFlashing"].as<float>(), 0.25f);
+    Project loaded;
+    Stream::decodeProject(&loaded, encoded, Workspace());
+    EXPECT_FLOAT_EQ(loaded.getVfxReduceFlashing(), 0.25f);
+
+    Project older;
+    older.setVfxReduceFlashing(0.5f);
+    Stream::decodeProject(&older, YAML::Load("vsync: true\n"), Workspace());
+    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f);
+    EXPECT_FALSE(Stream::encodeProject(&older)["visualEffects"].IsDefined()) << "the default is not written";
+    older.setVfxReduceFlashing(7.0f);
+    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f) << "clamped to 0..1";
+}
+
+// R38, AC52: the checks of an effect in a project read the project's module selection
+// (ModuleUsage): this project ships no title, so a Lettering layer's titleart is off and
+// module_off fails; a request that names the modules keeps them
+TEST_F(VisualEffectDocumentTest, ChecksKnowTheProjectsModules) {
+    vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
+    vfx::Layer word = vfxLayer("word", vfx::LayerType::Lettering, 0);
+    ASSERT_NO_FATAL_FAILURE(vfxSet(word, "title", "Titles/zan.titleart"));
+    doc.layers.set(word.id, word);
+    vfxedit::VfxPreviewRequest request;
+    request.hasDocument = true;
+    request.document = doc;
+    request.frames = 0;
+    vfxedit::VfxRunInputs inputs;
+    std::string error;
+    ASSERT_TRUE(vfxedit::buildVfxRunInputs(vfxProject(), request, inputs, error)) << error;
+    EXPECT_TRUE(inputs.modulesKnown);
+    const ModuleUsage usage = ModuleUsageDetector::analyze(ModuleUsageDetector::collect(vfxProject()));
+    EXPECT_EQ(inputs.modulesAvailable, usage.list());
+    ASSERT_FALSE(usage.needs("titleart")) << "the headless project ships no title";
+    auto moduleOff = [](const vfxedit::VfxRunInputs& in) {
+        qa::Json fixes = qa::Json::array();
+        for (const qa::Json& row : vfxedit::VfxChecks::rows(in, vfxedit::estimateVfx(in), fixes)) {
+            if (row.value("id", "") == "module_off") return row;
+        }
+        return qa::Json();
+    };
+    const qa::Json off = moduleOff(inputs);
+    EXPECT_EQ(off.value("status", ""), "FAIL") << off.dump();
+    EXPECT_EQ(off["measured"]["off"], qa::Json::array({"titleart"})) << off.dump();
+
+    request.modulesKnown = true;
+    request.modulesAvailable = {"titleart"};
+    ASSERT_TRUE(vfxedit::buildVfxRunInputs(vfxProject(), request, inputs, error)) << error;
+    EXPECT_EQ(moduleOff(inputs).value("status", ""), "PASS") << "the request's modules win";
 }
 
 }  // namespace VisualEffectDocumentTest_cpp

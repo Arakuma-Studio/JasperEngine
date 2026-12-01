@@ -104,6 +104,9 @@ namespace jasperengine::player {
         // Quality > Foliage Distance (desktop, mobile, web)
         std::array<float, 3> foliageDistanceScale = {1.0f, 1.0f, 1.0f};
         float inputDeadzone = 0.15f;
+        // Project Settings > Graphics > Visual Effects > Reduce Flashing (VFX R35): what
+        // VisualEffect.reduceFlashing starts from; "vfx" written only when below 1
+        float vfxReduceFlashing = 1.0f;
         std::string inputActions;
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
