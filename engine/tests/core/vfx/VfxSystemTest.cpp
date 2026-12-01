@@ -267,17 +267,18 @@ TEST_F(VfxSystem, KeyedTimeSeeks) {
 
     // what the visualeffect.time row does when a clip writes it
     VisualEffectComponent& component = scene.getComponent<VisualEffectComponent>(entity);
+    // Time is a float field: the instance seeks to that float's exact value
     component.time = 0.4f;
     component.timeKeyed = true;
     system.update(kFrame);
-    EXPECT_DOUBLE_EQ(fake->t, 0.4);
+    EXPECT_DOUBLE_EQ(fake->t, (double)0.4f);
     EXPECT_EQ(fake->setTimeCalls, 1);
     EXPECT_EQ(fake->last.dt, 0.0) << "Edit mode does not advance";
     EXPECT_EQ(system.vfxQueueItems().size(), 1u) << "the sought frame shows";
     EXPECT_FALSE(component.timeKeyed);
 
     system.update(kFrame);
-    EXPECT_DOUBLE_EQ(fake->t, 0.4) << "it holds the keyed time";
+    EXPECT_DOUBLE_EQ(fake->t, (double)0.4f) << "it holds the keyed time";
     EXPECT_FLOAT_EQ(component.time, 0.4f) << "Edit mode never writes the saved Time";
 
     // Drive Time in Play: the effect shows Time, which only the clip moves
@@ -285,7 +286,7 @@ TEST_F(VfxSystem, KeyedTimeSeeks) {
     component.driveTime = true;
     component.time = 0.7f;
     system.update(kFrame);
-    EXPECT_DOUBLE_EQ(fake->t, 0.7);
+    EXPECT_DOUBLE_EQ(fake->t, (double)0.7f);
     EXPECT_EQ(fake->last.dt, 0.0);
 }
 
@@ -485,8 +486,10 @@ TEST_F(VfxSystem, SpawnsAreRecycled) {
     Scene scene;
     VfxSys& system = *scene.getSystem<VfxSys>();
     VfxSpawnOptions options;
+    // held outside the counted play: a 17-character literal would allocate its std::string there
+    const std::string sparkPath = "Effects/spark.vfx";
     auto playOnce = [&]() {
-        VfxSpawnHandle handle = system.spawn("Effects/spark.vfx", options);
+        VfxSpawnHandle handle = system.spawn(sparkPath, options);
         EXPECT_TRUE(handle.isPlaying());
         for (int i = 0; i < 20 && handle.isPlaying(); i++) system.update(0.05);
         EXPECT_FALSE(handle.isPlaying()) << "freed when it ends";
@@ -590,9 +593,9 @@ TEST_F(VfxSystem, CulledAdvancesTimeOnly) {
     const Entity cameraEntity = scene.createEntity();
     scene.addComponent<Transform>(cameraEntity, Transform());
     scene.addComponent<CameraComponent>(cameraEntity, CameraComponent());
-    // every camera looks at x >= 100 only
+    // every camera looks at x >= 100 only (Plane(normal, c) is the plane normal . p = c)
     auto cameras = scene.getComponentArray<CameraComponent>();
-    for (size_t i = 0; i < cameras->size(); i++) cameras->getComponentFromIndex(i).frustumPlanes[0] = Plane(Vector3(1.0f, 0.0f, 0.0f), -100.0f);
+    for (size_t i = 0; i < cameras->size(); i++) cameras->getComponentFromIndex(i).frustumPlanes[0] = Plane(Vector3(1.0f, 0.0f, 0.0f), 100.0f);
 
     const Entity entity = addVisualEffect(scene, slash());
     system.update(0.0);
