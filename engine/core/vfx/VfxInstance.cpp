@@ -502,7 +502,9 @@ namespace {
                             driveEmitter(i, f, seeked, shown && step.visible);
                         break;
                     case vfx::LayerType::Screen:
-                        prepareScreen(i, f, step, shown, forward);
+                        // R26, R33: like a marker, a shake starts only on forward play, never on a
+                        // seek into its window (the frame's previewOffset still shakes a scrub)
+                        prepareScreen(i, f, step, shown, forward && !seeked);
                         break;
                     case vfx::LayerType::Overlay:
                         if (shown && f.live && step.screenEffects && step.submitScreen)

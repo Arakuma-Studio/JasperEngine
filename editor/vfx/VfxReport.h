@@ -103,6 +103,9 @@ namespace jasperengine::editor::vfxedit {
         uint32_t seed = 1;              // the run's seed (the request's, else the document's)
         std::string platform = "mobile";    // desktop, web, mobile
         std::vector<double> times;      // the sampled times, seconds of the clip
+        // estimateVfx's timeline samples cover [0, sampleEnd]; <= 0: the duration (the report's
+        // run). A still's busiest frame passes vfxRunEnd, so a one-shot's particle tail counts
+        double sampleEnd = -1.0;
         // per time, in `times` order, what a renderer measured; empty: the report alone (frames 0, or
         // no renderer)
         std::vector<VfxFrameStats> stats;
@@ -155,9 +158,10 @@ namespace jasperengine::editor::vfxedit {
     // `inputs.document` as `request` says (its view, background, look, layers), with inputs.seed.
     // Fills inputs.stats with one VfxFrameStats per time, in order; may fill firstRunHash and
     // secondRunHash (a second run made for determinism) and emitterHashes. False with `error` when it
-    // could not render; the caller then reports nothing. Main thread; it may take several frames'
-    // work but returns when done (an asynchronous renderer calls buildVfxRunInputs, fills stats and
-    // calls buildVfxReport itself).
+    // could not render; the caller then reports nothing. An error starting `not_ready:` means a
+    // shader, pipeline or texture is still being made: nothing is wrong, call again on a later
+    // frame. Main thread; it may take several frames' work but returns when done (an asynchronous
+    // renderer calls buildVfxRunInputs, fills stats and calls buildVfxReport itself).
     class VfxPreviewSource {
     public:
         virtual ~VfxPreviewSource() = default;

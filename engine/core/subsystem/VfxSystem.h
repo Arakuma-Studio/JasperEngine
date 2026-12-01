@@ -199,6 +199,13 @@ namespace jasperengine{
         struct PendingWarmUp{
             std::set<ShaderKey> keys;
         };
+        // an effect this scene loaded, and what was worked out from the revision it had then:
+        // a hot reload or an editor commit bumps the revision, so it is worked out again
+        struct KnownEffect{
+            std::weak_ptr<vfx::VfxEffectAsset> effect;
+            uint32_t revision = 0;
+            bool impactFrames = false;
+        };
 
         std::unordered_map<Entity, VfxComponentState> components;
         std::vector<SpawnSlot> spawns;
@@ -208,7 +215,7 @@ namespace jasperengine{
         size_t madeSpawnInstances = 0;
         std::vector<vfx::VfxQueueItem> items;
         std::map<std::string, PendingWarmUp, std::less<>> warmUps;
-        std::set<std::string, std::less<>> warmedEffects;
+        std::map<std::string, KnownEffect, std::less<>> knownEffects;
         bool registered = false;
         bool impactFrames = false;
         uint64_t seedState = 0;
@@ -238,6 +245,11 @@ namespace jasperengine{
         bool anyCameraSees(const vfx::VfxInstance& instance);
         bool simulationFrozen(Entity entity) const;
         void runWarmUps();
+        // R56: requests the variants of `effect`'s revision and notes whether it may draw an
+        // Impact Frame
+        void noteEffect(const std::string& path, const std::shared_ptr<vfx::VfxEffectAsset>& effect, KnownEffect& known);
+        // effects whose revision changed since they were noted are noted again
+        void refreshKnownEffects();
         void setRegistered(bool on);
     };
 

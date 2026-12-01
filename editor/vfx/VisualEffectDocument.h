@@ -134,6 +134,12 @@ namespace jasperengine::editor::vfxedit {
         void notify(VfxChangeOrigin origin);
     };
 
+    // R105: the runtime's shared copies (VfxEffectAsset, cached by assets-relative path) of the
+    // .vfx among `paths` (absolute) read their files again, so the playing instances (a scene's
+    // Visual Effects, spawns) rebind on the new revision; one that does not read keeps playing as
+    // it was. A commit, its undo and redo call it; so does the hot reload of an outside edit.
+    void reloadVfxRuntimeAssets(Project& project, const std::vector<std::filesystem::path>& paths);
+
     // The registry of open documents and the hooks around them
     class VisualEffectDocuments {
     public:

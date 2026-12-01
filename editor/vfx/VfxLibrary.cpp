@@ -4,8 +4,11 @@
 #include "VfxLibrary.h"
 
 #include "AppSettings.h"
+#include "io/AtomicFile.h"
 #include "math/CurveJson.h"
 #include "titleart/library/DeniedTerms.h"
+#include "util/FileUtils.h"
+#include "util/ProjectFileWrites.h"
 #include "util/NearestName.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
@@ -947,6 +950,33 @@ VfxLibraryPrefs VfxLibraryPrefs::fromJson(const vfx::Json& json){
         }
     }
     return p;
+}
+
+bool writeVfxLibraryFiles(Project* project, VfxLibraryScope scope, const std::vector<VfxLibraryWrite>& writes, const std::string& stepName,
+                          std::string& error){
+    const bool removes = std::any_of(writes.begin(), writes.end(), [](const VfxLibraryWrite& w){ return w.remove; });
+    if (project && scope == VfxLibraryScope::Project && !removes){
+        std::vector<WriteFilesCmd::Item> items;
+        for (const VfxLibraryWrite& w : writes) items.push_back({w.path, w.content});
+        return ProjectFileWrites::writeUndoable(project, std::move(items), error, nullptr, nullptr, {}, false, stepName);
+    }
+    for (const VfxLibraryWrite& w : writes){
+        if (w.remove){
+            std::error_code ec;
+            fs::remove(w.path, ec);
+            if (ec){
+                error = FileUtils::pathToGenericUtf8(w.path) + ": cannot be removed: " + ec.message();
+                return false;
+            }
+            continue;
+        }
+        const io::WriteResult written = io::writeFileAtomic(w.path, w.content);
+        if (!written.ok()){
+            error = FileUtils::pathToGenericUtf8(w.path) + ": cannot be written: " + io::describeWriteError(written);
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace jasperengine::editor::vfxedit

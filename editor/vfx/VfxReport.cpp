@@ -611,7 +611,7 @@ vfxedit::VfxEstimates vfxedit::estimateVfx(const VfxRunInputs& inputs) {
     }
 
     // ---- the timeline's samples: evaluate, then frame and grid
-    const double duration = std::max(1e-3, (double)doc.duration);
+    const double duration = std::max(1e-3, inputs.sampleEnd > 0.0 ? inputs.sampleEnd : (double)doc.duration);
     std::vector<double> sampleTimes;
     for (int k = 0; k < kVfxrTimelineSamples; k++)
         sampleTimes.push_back(vfxrRound3(doc.loop ? duration * k / kVfxrTimelineSamples : duration * k / (kVfxrTimelineSamples - 1)));

@@ -142,6 +142,11 @@ particles::ParticleEffectDocument vfxedit::VfxTimingTable::asPlayed(const vfx::L
     return played;
 }
 
+double vfxedit::vfxRunEnd(const VfxTiming& timing) {
+    if (timing.loop || !std::isfinite(timing.span)) return (double)timing.duration;
+    return (double)std::max(timing.duration, timing.span);
+}
+
 vfxedit::VfxTiming vfxedit::VfxTimingTable::compute(const vfx::VfxDocument& doc, const Resolver& resolve) {
     VfxTiming timing;
     timing.duration = doc.duration;

@@ -228,19 +228,26 @@ namespace {
             row["method"] = "skipped: the effect loops by design";
             return row;
         }
-        std::string method = "analytic: each layer's last drawn time (a Particles layer's last particle) against the duration";
+        // R96, AC29: a LAYER that outlives the duration fails. A Particles layer lives until its
+        // last particle dies (R10), and a one-shot plays that tail out (finished() waits for it),
+        // so it outlives the clip only while it still emits: its particles' tail is not judged
+        std::string method = "analytic: each layer's last drawn time (a Particles layer's last emission; its particles' tail plays out) "
+                             "against the duration";
         VfxcJson outlive = VfxcJson::array();
         std::vector<std::string> names;
+        std::vector<std::string> tailOnly;
         double latest = duration;
         const vfxedit::VfxTimingRow* forever = nullptr;
         for (const vfxedit::VfxTimingRow& r : est.timing.rows) {
-            if (!r.enabled || r.activeEnd <= duration + 1e-3) continue;
-            outlive.push_back({{"layer", r.id}, {"end", std::isinf(r.activeEnd) ? VfxcJson(nullptr) : VfxcJson(vfxcRound3(r.activeEnd))}});
+            const float layerEnd = r.particles ? r.emitEnd : r.activeEnd;
+            if (r.particles && layerEnd <= duration + 1e-3) tailOnly.push_back(r.id);
+            if (!r.enabled || layerEnd <= duration + 1e-3) continue;
+            outlive.push_back({{"layer", r.id}, {"end", std::isinf(layerEnd) ? VfxcJson(nullptr) : VfxcJson(vfxcRound3(layerEnd))}});
             names.push_back(vfxcName(r.name, r.id));
-            if (std::isinf(r.activeEnd)) {
+            if (std::isinf(layerEnd)) {
                 if (!forever) forever = &r;
             } else {
-                latest = std::max(latest, (double)r.activeEnd);
+                latest = std::max(latest, (double)layerEnd);
             }
         }
         // the pixel half: the frame at the duration still shows something
@@ -253,6 +260,15 @@ namespace {
             if (end->time >= duration - kVfxcFrame) {
                 endCoverage = vfxcCoverage(*end);
                 stillDraws = endCoverage >= in.qa.invisiblePercent;
+                // with the layers measured, a particle tail left on the last frame is not a cut
+                if (stillDraws && !end->layers.empty()) {
+                    const double pixels = std::max(1.0, (double)end->width * (double)end->height);
+                    stillDraws = false;
+                    for (const vfxedit::VfxLayerStats& layer : end->layers) {
+                        if (std::find(tailOnly.begin(), tailOnly.end(), layer.layer) != tailOnly.end()) continue;
+                        stillDraws = stillDraws || 100.0 * (double)layer.coveragePixels / pixels >= in.qa.invisiblePercent;
+                    }
+                }
                 method += "; the frame at the duration's covered %";
             } else {
                 method += "; no frame at the end: add a time equal to the duration to judge the last frame";

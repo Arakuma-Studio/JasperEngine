@@ -18,7 +18,6 @@
 #include "PostProcessingPresets.h"
 #include "Project.h"
 #include "Theme.h"
-#include "io/AtomicFile.h"
 #include "math/CurveJson.h"
 #include "vfx/VfxColorScheme.h"
 #include "vfx/VfxLibrary.h"
@@ -151,28 +150,6 @@ namespace {
             const ImU32 b = vfxLibpColor(gradient.evaluateEncoded((float)(i + 1) / (float)segments));
             draw->AddRectFilledMultiColor(ImVec2(min.x + width * (float)i, min.y), ImVec2(min.x + width * (float)(i + 1), max.y), a, b, b, a);
         }
-    }
-
-    // the files a library save or delete writes, written now (the library is not a project asset:
-    // no undo step); false with `error`
-    bool vfxLibpWrite(const std::vector<VfxLibraryWrite>& writes, std::string& error) {
-        for (const VfxLibraryWrite& w : writes) {
-            if (w.remove) {
-                std::error_code ec;
-                fs::remove(w.path, ec);
-                if (ec) {
-                    error = w.path.generic_string() + ": cannot be removed: " + ec.message();
-                    return false;
-                }
-                continue;
-            }
-            const io::WriteResult written = io::writeFileAtomic(w.path, w.content);
-            if (!written.ok()) {
-                error = w.path.generic_string() + ": cannot be written: " + io::describeWriteError(written);
-                return false;
-            }
-        }
-        return true;
     }
 
     bool vfxLibpReadFile(const fs::path& path, std::string& out) {
@@ -583,10 +560,12 @@ struct VfxLibraryPanel::Impl {
 
     void deleteEntry(KindTab& t, std::string id) {
         const int64_t now = (int64_t)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        auto entry = t.entries.find(id);
+        const VfxLibraryScope scope = entry != t.entries.end() ? entry->second.scope : VfxLibraryScope::User;
         const VfxLibraryWriteResult r = VfxLibrary::get().deleteToTrash(t.kind, id, now);
         std::string why;
         if (!r.ok) error = r.error;
-        else if (!vfxLibpWrite(r.writes, why)) error = why;
+        else if (!writeVfxLibraryFiles(nullptr, scope, r.writes, std::string(), why)) error = why;
         else message = "Moved " + id + " to the library's trash.";
         relist(t, true);
     }
@@ -1178,7 +1157,7 @@ void VfxLibraryPanel::Impl::drawSave(const VfxDesignerContext& c) {
         std::string why;
         if (!r.ok) {
             saveError = r.error;
-        } else if (!vfxLibpWrite(r.writes, why)) {
+        } else if (!writeVfxLibraryFiles(c.project, saveForm.scope, r.writes, "Save To Library " + r.id, why)) {
             saveError = why;
         } else {
             message = "Saved " + r.id + " to the " + vfxLibraryScopeName(saveForm.scope) + " library.";

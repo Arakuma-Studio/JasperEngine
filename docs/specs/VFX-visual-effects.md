@@ -1016,3 +1016,17 @@ are where the look is judged.
 - AC23's `VfxLooksGpu` is `LookPassesGpu` (the two passes, and nothing when unlisted) with
   `PostProcessingPresets.ShippedLooksParse` and `PostProcessingPresets.ApplyingALookIsOneUndoStep`.
 - AC52's unit test is `VfxModulesOff`.
+### Follow-up decisions (reviewers' open items)
+
+- **R36.** Simulation Culling acts on a Visual Effect as on an Animator: Culled freezes it (no time,
+  marker or shake advances) and its frozen frame still draws where a camera sees it; Reduced, which
+  only thins scripts, plays it at the full rate.
+- **R44.** A Baked index's `recipe` is the document's hash alone; the options it was baked with
+  (fps, view, cell size, an Included Look) are recorded apart in `options` and never make it stale.
+- **R96, AC29.** `one_shot_end` judges layers, not their particles' tails: a Particles layer
+  outlives the clip only while it still emits, since a one-shot plays its last particles out.
+  Stills, hover strips and a bake's default range cover the whole run, tails included.
+- **R10.** A Particles layer's `path` field is labelled Emitter Path (what its Path shape and
+  Follow Path read); its placement's path is where the emitter sits. The JSON keys are unchanged.
+- **AC44.** The notice also ships with the `library:halftone` pass or a built-in pattern or sprite
+  image among the exported assets, all ported material.

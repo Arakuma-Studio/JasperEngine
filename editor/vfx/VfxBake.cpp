@@ -136,7 +136,8 @@ bool planVfxBake(const vfx::VfxDocument& document, const std::string& relative, 
         error = "start and end are seconds of the clip, end after start.";
         return false;
     }
-    const double span = (capture.end >= 0.0 ? capture.end : document.duration) - capture.start;
+    // the default range is the whole run (vfxRunEnd), as the capture takes it
+    const double span = (capture.end >= 0.0 ? capture.end : vfxRunEnd(VfxTimingTable::compute(document))) - capture.start;
     if (s.hasFrames) {
         if (s.frames < 1 || s.frames > VfxSheetWriter::MAX_FRAMES || !(span > 0.0)) {
             error = "frames is 1 to 256 over a range after start.";
@@ -250,6 +251,10 @@ bool vfxBakeFiles(const VfxBakePlan& plan, const VfxCapture& capture, const Titl
         info.worldSize = capture.worldSize;
         info.additive = capture.additive;
         info.recipe = capture.recipe;
+        info.view = plan.settings.view;
+        info.cellWidth = plan.settings.cellWidth;
+        info.cellHeight = plan.settings.cellHeight;
+        info.look = capture.look;
         VfxBakedPacking packing;
         made = VfxSheetWriter::bakedFiles(folder, name, capture.frames, info, out.files, &packing, why);
         if (made) {
@@ -339,11 +344,7 @@ bool VfxBakeRun::resolveRange() {
             fail("The capture of " + planned.relative + " failed: " + why + " Nothing was written.");
             return false;
         }
-        end = inputs.document.duration;
-        if (!inputs.document.loop) {
-            const VfxTiming timing = VfxTimingTable::compute(inputs.document, inputs.resolve);
-            if (std::isfinite(timing.span)) end = std::max(end, (double)timing.span);
-        }
+        end = vfxRunEnd(VfxTimingTable::compute(inputs.document, inputs.resolve));
     }
     if (!(end > rangeStart) || !(fps > 0.0)) {
         fail("The capture of " + planned.relative + " failed: the range is empty (end is after start). Nothing was written.");
@@ -388,6 +389,7 @@ bool VfxBakeRun::captureChunk() {
         captured.worldSize = part.worldSize;
         captured.additive = part.additive;
         captured.recipe = part.recipe;
+        captured.look = part.look;
         captured.warnings = part.warnings;
     }
     const size_t wanted = (size_t)(to - from);

@@ -277,6 +277,38 @@ TEST(VfxInstance, MarkersFireForwardOnly){
     EXPECT_EQ(markerNames(*instance), std::vector<std::string>({"impact"})) << "0.95 to 1.55: the second run's impact";
 }
 
+// R26, R33, R34: a Screen layer's shake starts when forward play enters its window, never on a
+// seek into it nor on the update after one; the frame still carries the shake a scrub shows
+TEST(VfxInstance, ShakesStartOnForwardPlayOnly){
+    VfxDocument doc;
+    doc.duration = 1.0f;
+    Layer screen = makeLayer("s", LayerType::Screen, 0);
+    screen.start.seconds = 0.5f;
+    screen.duration = 0.2f;
+    doc.layers.set("s", screen);
+    std::unique_ptr<VfxInstance> instance = VfxInstance::create();
+    instance->setEffect(VfxEffectAsset::fromDocument(doc));
+
+    instance->update(frameStep(0.3));
+    EXPECT_TRUE(instance->shakes().empty()) << "before the window";
+
+    instance->setTime(0.55);
+    instance->update(frameStep(0.0));
+    EXPECT_TRUE(instance->shakes().empty()) << "a seek into the window starts no shake";
+    EXPECT_TRUE(instance->frame().layers[0].shake.active) << "the scrubbed frame still shakes the preview";
+    instance->update(frameStep(0.01));
+    EXPECT_TRUE(instance->shakes().empty()) << "nor the play that follows the seek";
+
+    instance->setTime(0.1);
+    instance->update(frameStep(0.0));
+    EXPECT_TRUE(instance->shakes().empty());
+    instance->update(frameStep(0.45));
+    ASSERT_EQ(instance->shakes().size(), 1u) << "playing forward into the window starts it once";
+    EXPECT_EQ(instance->shakes()[0].layer, 0u);
+    instance->update(frameStep(0.05));
+    EXPECT_TRUE(instance->shakes().empty()) << "a live shake does not start again";
+}
+
 // R24, R31: a non-looping effect is finished once its time passed the duration and its last
 // particle died; a looping one never is; no effect is finished
 TEST(VfxInstance, FinishedAfterDurationAndLastParticle){

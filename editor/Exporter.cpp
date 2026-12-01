@@ -8328,8 +8328,25 @@ bool editor::Exporter::shipsVfxShaders() const {
     return std::any_of(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end(), [](ShaderKey key) {
         if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::VFX_SCREEN) return true;
         const uint16_t customId = ShaderPool::getCustomIdFromKey(key);
-        return customId != 0 && ShaderPool::getCustomShaderName(customId).rfind("library:vfx_", 0) == 0;
+        if (customId == 0) return false;
+        // the Halftone pass's grid constants are ported too (a Look or a hand-listed pass)
+        const std::string name = ShaderPool::getCustomShaderName(customId);
+        return name.rfind("library:vfx_", 0) == 0 || name == "library:halftone";
     });
+}
+
+bool editor::Exporter::shipsVfxBuiltinImages() const {
+    // the built-in pattern and sprite images are drawn from ported shape functions
+    // (tools/vfx/gen_patterns.py): an export holding one ships the notice, even with no Visual
+    // Effect shader (an effect of Particles layers only)
+    const fs::path assets = getExportProjectRoot() / "assets" / "vfx";
+    for (const char* folder : {"patterns", "sprites"}) {
+        std::error_code ec;
+        for (fs::directory_iterator it(assets / folder, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().extension() == ".png" && it->is_regular_file(ec)) return true;
+        }
+    }
+    return false;
 }
 
 namespace {
@@ -8360,10 +8377,11 @@ namespace {
 }
 
 bool editor::Exporter::writeVfxLicense() {
-    // the Visual Effect shaders port VFX.LAB's maths (engine/shaderlib/library/LICENSE.vfx-lab.txt):
-    // a build with one of their variants ships the notice (VFX AC44)
+    // the Visual Effect shaders, the Halftone pass and the built-in pattern and sprite images port
+    // VFX.LAB's maths (engine/shaderlib/library/LICENSE.vfx-lab.txt): a build holding any of them
+    // ships the notice (VFX AC44). Both export paths reach here after the assets are copied.
     std::string error;
-    if (!writeNotice(shipsVfxShaders(), config.targetDir, vfxLicensePath(), shaderlibSourceDir() / "library" / "LICENSE.vfx-lab.txt", error)) {
+    if (!writeNotice(shipsVfxShaders() || shipsVfxBuiltinImages(), config.targetDir, vfxLicensePath(), shaderlibSourceDir() / "library" / "LICENSE.vfx-lab.txt", error)) {
         setError("The Visual Effect shaders notice: " + error);
         return false;
     }

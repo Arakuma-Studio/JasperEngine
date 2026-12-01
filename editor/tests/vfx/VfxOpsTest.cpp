@@ -184,6 +184,50 @@ TEST(VfxOps, AddLayerTakesTheSmartDefaults){
     EXPECT_EQ(r.error.code, "no_library");
 }
 
+// R70, R74: the one attach rule add_layer and Draw Path share. A Particles layer's Emitter Path
+// (the `path` field) takes the path; its placement moves onto it only when it already sits on a
+// path (a preset that pins the emitter), keeping where along it; a fixed emitter stays put. Other
+// kinds follow it by their placement; Screen and Overlay take none.
+TEST(VfxOps, AttachingAPathFollowsOneRule){
+    const auto layerOf = [](vfx::LayerType type){
+        vfx::Layer layer;
+        layer.id = "l";
+        layer.name = "L";
+        layer.type = type;
+        layer.duration = vfx::layerDefaultDuration(type);
+        return layer;
+    };
+
+    vfx::Layer pinned = layerOf(vfx::LayerType::Particles);
+    pinned.hasPlacement = true;
+    pinned.placement.path = "old";
+    pinned.placement.pinned = true;
+    pinned.placement.at = 0.25f;
+    ASSERT_TRUE(ev::attachLayerToPath(pinned, "swing"));
+    EXPECT_EQ(vfx::tokenOf(pinned, "path"), "swing") << "the Emitter Path";
+    EXPECT_EQ(pinned.placement.path, "swing") << "a pinned emitter moves onto the path";
+    EXPECT_TRUE(pinned.placement.pinned);
+    EXPECT_FLOAT_EQ(pinned.placement.at, 0.25f) << "where along it is kept";
+
+    vfx::Layer fixed = layerOf(vfx::LayerType::Particles);
+    fixed.hasPlacement = true;
+    fixed.placement.position = Vector3(1.0f, 2.0f, 3.0f);
+    ASSERT_TRUE(ev::attachLayerToPath(fixed, "swing"));
+    EXPECT_EQ(vfx::tokenOf(fixed, "path"), "swing");
+    EXPECT_TRUE(fixed.placement.path.empty()) << "an emitter placed without a path stays where it is";
+
+    vfx::Layer mesh = layerOf(vfx::LayerType::Mesh);
+    ASSERT_TRUE(ev::attachLayerToPath(mesh, "swing"));
+    EXPECT_TRUE(mesh.hasPlacement);
+    EXPECT_EQ(mesh.placement.path, "swing");
+
+    for (vfx::LayerType type : {vfx::LayerType::Screen, vfx::LayerType::Overlay}){
+        vfx::Layer none = layerOf(type);
+        EXPECT_FALSE(ev::attachLayerToPath(none, "swing")) << vfx::layerTypeKey(type);
+        EXPECT_FALSE(none.hasPlacement);
+    }
+}
+
 TEST(VfxOps, ARibbonWithNoPathGetsAnArcInTheSameBatch){
     vfx::VfxDocument doc = vfxOpsDoc(R"({"format": "jasperengine.vfx", "version": 1, "duration": 1, "layers": {}})");
     ev::VfxOpResult r;
