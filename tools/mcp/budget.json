@@ -92,6 +92,11 @@
             "tools": 13,
             "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)",
             "reason": "R12's Bake Sprite Sheet writes two files as one undo step and runs as a job, as bake_vertex_animation does; folding it into preview_particle_effect would make that read-only tool write, so the 13th tool is the bake"
+        },
+        "tilemaps": {
+            "chars": 4000,
+            "tools": 4,
+            "spec": "S50's edit_tileset and import_tilemap, S104's edit_tile_rules and check_level (S104 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S104 gate (s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
@@ -194,6 +199,10 @@
         "bake_vertex_animation": {
             "limit": 1525,
             "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "check_level": {
+            "limit": 900,
+            "reason": "S104 §6.1's cap for check_level; 860 measured on the S104 gate (s104/gateb)"
         }
     },
     "core_trades": []

@@ -136,7 +136,7 @@ namespace jasperengine::levels {
     // R108: the fixed palette a new Level (or a new value of a Tile Rules asset) takes its colour from
     inline constexpr size_t PALETTE_SIZE = 12;
     JASPERENGINE_API Vector4 paletteColor(size_t index);
-    // the palette colour fewest of `used` have (within 1/512 per channel), the first on a tie
+    // the palette colour fewest of `used` have (within one 8-bit step per channel), the first on a tie
     JASPERENGINE_API Vector4 leastUsedColor(std::span<const Vector4> used);
 
 }

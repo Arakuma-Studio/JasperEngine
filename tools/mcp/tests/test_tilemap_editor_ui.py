@@ -262,7 +262,9 @@ async def test_map_dropped_in_the_hierarchy_opens_the_import_preview(ed: Editor)
     await ui(ed).drag(ui(ed).at(rect_centre(entry(state, "level.tmj"))), ui(ed).at(target), steps=16)
     shown = await dialog(ed)
     ed.check(shown, "the drop opened the import preview")
-    ed.check("1 Grid(s), 1 layer(s)" in shown.get("message", "") and "3 tile(s)" in shown.get("message", ""), f"the plan: {shown}")
+    # S104 R82, R117: the import dialog's summary counts every kind it makes (the S50 preview listed Grids and layers only)
+    ed.check(shown.get("message", "").startswith("1 Grid(s), 1 layer(s), 1 tileset(s), 0 Tile Rules, 0 object(s), 3 tile(s), "),
+             f"the plan: {shown}")
     await shot(ed, "import-preview")
     await ed.call("respond_dialog", choice="ok")
     for _ in range(40):

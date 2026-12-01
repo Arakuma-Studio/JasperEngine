@@ -29,6 +29,7 @@
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
+#include "level/LevelLayout.h"
 #include "object/tilemap/TilemapLayer.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/TileCells.h"
@@ -44,7 +45,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -409,6 +412,34 @@ TEST(TileRulesWindow, NamesStayUniqueIdentifiers) {
     EXPECT_EQ(identifierFrom("empty"), "empty_");
     EXPECT_EQ(identifierFrom(""), "Value");
     EXPECT_TRUE(tilerules::isIdentifier(identifierFrom("a-b c")));
+}
+
+// R108: values and Levels take colours from one palette, levels::leastUsedColor's
+TEST(TileRulesWindow, NewValuesTakeTheLevelPalettesLeastUsedColour) {
+    const auto hex = [](const Vector4& c) {
+        char text[8];
+        std::snprintf(text, sizeof(text), "#%02x%02x%02x", (unsigned)std::lround(c.x * 255.0f), (unsigned)std::lround(c.y * 255.0f),
+                      (unsigned)std::lround(c.z * 255.0f));
+        return std::string(text);
+    };
+    EXPECT_EQ(newValueColor(TileRulesData()), hex(levels::paletteColor(0)));
+    EXPECT_EQ(newTileRules("Cave", AssetRef()).values[0].color, hex(levels::paletteColor(0)));
+    EXPECT_EQ(leastUsedColor({hex(levels::paletteColor(0)), hex(levels::paletteColor(1)), hex(levels::paletteColor(0))}), hex(levels::paletteColor(2)));
+    // every palette colour taken once and the first twice: the second; case and colours off the palette do not matter
+    std::vector<std::string> used;
+    for (size_t i = 0; i < levels::PALETTE_SIZE; i++) used.push_back(hex(levels::paletteColor(i)));
+    used.push_back(hex(levels::paletteColor(0)));
+    for (char& c : used.back()) c = (char)std::toupper((unsigned char)c);
+    used.push_back("#123456");
+    EXPECT_EQ(leastUsedColor(used), hex(levels::paletteColor(1)));
+    // the colour a value took reads back as that palette entry where Levels count colours
+    std::vector<Vector4> levelColours;
+    for (size_t i = 0; i < 3; i++) {
+        const std::string text = hex(levels::paletteColor(i));
+        levelColours.push_back(Vector4(std::stoi(text.substr(1, 2), nullptr, 16) / 255.0f, std::stoi(text.substr(3, 2), nullptr, 16) / 255.0f,
+                                       std::stoi(text.substr(5, 2), nullptr, 16) / 255.0f, 1.0f));
+    }
+    EXPECT_EQ(levels::leastUsedColor(levelColours), levels::paletteColor(3));
 }
 
 TEST(TileRulesWindow, RuleIdsByOrderAreTheSolversOrders) {

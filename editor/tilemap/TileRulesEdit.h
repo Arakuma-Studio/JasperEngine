@@ -19,7 +19,6 @@
 #include "tilemap/TileRules.h"
 #include "tilemap/TilesetEdit.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -37,9 +36,8 @@ namespace jasperengine::editor {
 namespace jasperengine::editor::tilemap {
 
     // ---- R108 colours
-    // the fixed palette new values (and Levels) take colours from, "#rrggbb"
-    const std::array<const char*, 12>& valueColorPalette();
-    // the palette's least used colour among `used` (compared without case), the earliest on a tie
+    // levels::leastUsedColor's palette (the one Levels take colours from) as "#rrggbb": the colour
+    // fewest of `used` ("#rrggbb", any case) have, the earliest on a tie
     std::string leastUsedColor(const std::vector<std::string>& used);
     // the colour of a new value of `data`: the least used among its values' colours
     std::string newValueColor(const TileRulesData& data);

@@ -1,4 +1,4 @@
-# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `import_tilemap`)
+# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `check_level`, `import_tilemap`)
 
 A **Grid** GameObject holds a Layout, a Cell Size and a Cell Gap; each **Tilemap Layer** below it holds the cells of
 one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules`,
@@ -58,6 +58,7 @@ with no terrain yet.
 | `convert` | none, first and alone on a Free Tilemap | Grid + layer on the same GameObject; `preview` only checks it |
 | `place` | `grid` + `legend` (char -> prefab path or `{prefab, name, values}`) and `at`, or `prefab`, `name`, `values`, `at`; `layer` | prefab instances on an Object Layer at cells ([Objects](#objects-the-place-op)) |
 | `values` | `grid` + `legend` (char -> value name, number or null) and `at`, `blank: skip\|erase`; or `value` + `cells` or `from`/`to`; `erase` | a Values layer's values ([Values and Tile Rules](#values-and-tile-rules)) |
+| `add_level`, `move_level`, `resize_level` | see [Levels](#levels) | Levels, in a call of their own |
 
 Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unknown_tile`, `unknown_terrain`,
 `unknown_layer`, `layout_mismatch`, `not_grid_aligned` (convert), `tileset_missing`, `locked_linked`,
@@ -115,11 +116,15 @@ follows the colliding values. Lay out the logic as values, never as tiles: an ed
 
 Recipe: lay out the logic, let rules draw it, place objects, check it.
 
-1. `edit_tilemap` with `create` and a `.tilerules` `tileset`, its `values` op laying out the level (one call).
-2. Read the art: `get_tilemap` on the Rule layer (`image: true`), or `edit_tile_rules check` with the layer. Fix a gap
-   by a rule or a template in the asset (`edit_tile_rules`), never by painting tiles.
-3. `place` the objects in a second `edit_tilemap` call ([Objects](#objects-the-place-op)).
-4. `check_level` (group `tilemaps`) on the Grid or its Level before calling the level done.
+1. The art's rules: `edit_tile_rules` with a `template` over the sheet's block (a preview, then `output: true`).
+2. For a screen of its own, `add_level` first (sized in cells with `cell_size`), then build inside it with
+   `create: {parent: <Level>}`.
+3. `edit_tilemap` with `create` and the `.tilerules` `tileset`: its `values` op lays out the level and a `place` op in
+   the same call puts the objects on it ([Objects](#objects-the-place-op)).
+4. `check_level` with the arguments the result's `next` names, before calling the level done. A coverage finding is
+   fixed by a rule or a template in the asset (`edit_tile_rules`), never by painting tiles.
+5. Read it back: `get_tilemap` on the Grid with `layer`, `include_terrain` and `include_tiles` gives the values, the
+   layers and the objects with their `values`; `image: true` on the Rule layer shows the art.
 
 ## Objects: the place op
 
@@ -274,14 +279,22 @@ finding's fix. Fix FAIL findings first, then call it again until the verdict is 
 
 ## Importing maps: import_tilemap
 
-`file` (`.tmj`, `.tmx`, `.ldtk`), `level` (LDtk), `scene`/`parent` or `prefab`, `tilesets_dir` (default next to the
-map), `linked`. A preview by default (grids, layers, tilesets and the files they would write, skipped features,
-warnings); `output: true` imports in one undo step (a job when large: `get_job`). A `linked` Grid is read-only
-(`locked_linked`) and re-imports when the file changes.
+`file` (`.tmj`, `.tmx`, `.ldtk`), `level` (one LDtk level), `scene`/`parent` or `prefab`, `tilesets_dir` (default
+next to the map), `linked`, `levels` (`scene`, or `prefabs`: each Level a prefab beside the scene; not with
+`linked`), `auto_layers` (`baked`, or `rules`: Rule layers of the generated Tile Rules; a linked import is
+always baked), `prefabs` (`{identifier: prefab path}`). A preview by default: what it makes per kind (`levels`,
+`worlds`, `tilesets`, `tile_rules`, `prefabs` with where each comes from, `files`) and `not_imported`, every item it
+leaves out with its reason. `output: true` imports in one undo step (a job when large: `get_job`).
 
-Mapping: a Tiled map becomes one Grid (orthogonal, isometric, staggered, hexagonal) with its tile layers, tilesets and
-wang sets as terrains (a corner wang set imports as blob with sides `any`, reported); an LDtk level becomes one Grid per
-level with its IntGrid and Auto Layers. Objects, entities, image layers and parallax are `skipped`, not imported.
+Mapping: an LDtk level becomes a Level (several under a Level World per LDtk world), its IntGrid layers Values
+layers with their numbers and a `.tilerules` of their values, its auto-layer art baked tiles, its entities prefab
+instances under Object Layers with their fields as script properties. An identifier's prefab is the `prefabs` map's,
+else a project prefab of that name, else a generated prefab and Lua script (never written over). A Tiled map
+becomes one Grid with its tile layers and Object Layers. Read `not_imported` before relying on the result.
+
+A linked import's root has a `mapimport` component; what the file owns (cells, Level and object places, the
+fields' properties) is refused with `locked_linked` until `mapimport.linked` is false. A Grid of an earlier import
+(an `importSource` and no `mapimport` above it) keeps the old mapping until `upgrade: <grid>` with `output: true`.
 
 ## Recipes
 

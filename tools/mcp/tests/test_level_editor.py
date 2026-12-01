@@ -6,7 +6,9 @@ Ctrl places it freely; Grid snaps whole cells; the linear layouts reorder), an e
 "+" mark makes a Level of its size beside it and Ctrl+D duplicates it beside its source, each one undo
 step; Levels at another depth are dimmed and take no drag, Page Up / Page Down change the depth; zoomed
 out, each Level shows a thumbnail, one built a frame at most, rebuilt only for the Level whose layers
-changed; the Inspector's neighbour rows select and its Create Level adds a Level. The screenshots go to
+changed; the Inspector's neighbour rows select and its Create Level adds a Level; Check Level on the Level,
+Level World and Grid Inspectors lists its findings in the Console, and a click on a line selects or frames
+what it names (R123, R128). The screenshots go to
 $JE_EVIDENCE_DIR (else build/test-results/evidence/s104-lvled).
 """
 
@@ -392,3 +394,89 @@ async def test_inspector_neighbours_and_create_level(ed: Editor):
     made = await new_level(ed, names)
     await one_step(ed, before, "Create Level", "the Inspector's Create Level")
     ed.check_eq((await rects(ed))[made], [80, 0, 40, 22], "beside the last Level")
+
+
+# ---------------------------------------------------------------- Check Level in the Inspector (R123, R128)
+
+RULES = "assets/art/levels.tilerules"
+
+
+async def console_rows(ed: Editor) -> list:
+    """(text, screen point) of each Console row, top first: the rows the Console lists, matched to the
+    rows it draws"""
+    shown = await ed.call("focus_window", window="console")
+    ed.check(shown["shown"], f"the Console is shown: {shown}")
+    texts = [row["text"] for row in shown["console"]["rows"]]
+    await ui_input.frames(ed, 2)
+    items = [i for i in (await ed.call("find_ui_item", label="##row", window="Console")).get("items", []) if i.get("visible", True)]
+    items.sort(key=lambda i: i["rect"]["y"])
+    ed.check_eq(len(items), len(texts), f"every listed row is drawn: {texts}")
+    return [(text, ui(ed).centre(item["rect"])) for text, item in zip(texts, items)]
+
+
+async def run_check_level(ed: Editor, name: str) -> list:
+    """The Inspector's Check Level clicked with `name` selected, on a cleared Console: its rows"""
+    await ed.call("clear_console")
+    await select(ed, name)
+    await ed.call("focus_window", window="inspector")
+    await ui_input.frames(ed, 4)
+    await ui(ed).click_revealed("Check Level", "Inspector")
+    await ui_input.frames(ed, 6)
+    rows = await console_rows(ed)
+    ed.check(any(text.startswith("Check Level \"") and ": FAIL," in text for text, _ in rows), f"{name}: the summary line: {[t for t, _ in rows]}")
+    return rows
+
+
+def row_of(ed: Editor, rows: list, start: str) -> tuple:
+    found = [row for row in rows if row[0].startswith(start)]
+    ed.check(len(found) == 1, f"one Console line starting {start!r}: {[t for t, _ in rows]}")
+    return found[0]
+
+
+async def test_inspector_check_level(ed: Editor):
+    """R123, R128: Check Level on the Level, Level World and Grid Inspectors runs the default rules on
+    that GameObject and lists one Console line a finding and a summary; a click on a finding's line
+    selects the GameObject it is about, and frames its cells in the Scene view when it names cells"""
+    await make_world(ed, "free")
+    sid = STATE["scene"]
+    # in A's Grid: a Values layer without a collider (collision FAIL) read by a Rule layer without
+    # rules, so its Solid cells get no tile (coverage WARN, with the cells)
+    await ed.call("edit_tile_rules", path=RULES, output=True, values=[{"name": "Solid", "collision": "solid"}],
+                  layers=[{"name": "Walls", "tileset": TILESET}])
+    await ed.call("create_entity", scene=sid, type="empty", name="Logic", parent="A Grid", select=False, components=["tilemaplayer"],
+                  values={"tilemaplayer": {"tileRules": RULES}})
+    await ed.call("create_entity", scene=sid, type="empty", name="Walls", parent="A Grid", select=False, components=["tilemaplayer"],
+                  values={"tilemaplayer": {"tileset": TILESET, "tileRules": RULES, "ruleLayer": "Walls", "valueSource": "Logic"}})
+    await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                  code="local v = TilemapLayer(scene, scene:findEntity('Logic'))\nv:fillValue(30, 15, 35, 17, 'Solid')\nreturn 1")
+    expected = await ed.call("check_level", scene=sid, entity="A")
+    ed.check_eq(sorted(f["id"].split("/")[0] for f in expected["findings"]), ["collision", "coverage"], f"the fixture's findings: {expected['findings']}")
+
+    # the Level's Inspector: one line a finding, then the summary
+    rows = await run_check_level(ed, "A")
+    collision = row_of(ed, rows, "Check Level [FAIL] collision/no_values_collider/")
+    coverage = row_of(ed, rows, "Check Level [WARN] coverage/no_tile_for_value/")
+    ed.check("World/A" in row_of(ed, rows, "Check Level \"")[0], "the summary names the Level")
+    await shot(ed, "check-level-console")
+    # a click on the collision line selects the Values layer it is about
+    await ui(ed).click(collision[1])
+    await ui_input.frames(ed, 4)
+    selection = await ed.call("get_selection", scene=sid)
+    ed.check_eq([e["name"] for e in selection["entities"]], ["Logic"], "the collision line selects the Values layer")
+    # a click on the coverage line selects the Rule layer and frames its cells
+    before = (await ed.call("set_scene_camera", scene=sid)).get("camera")
+    await ui(ed).click(coverage[1])
+    await ui_input.frames(ed, 6)
+    selection = await ed.call("get_selection", scene=sid)
+    ed.check_eq([e["name"] for e in selection["entities"]], ["Walls"], "the coverage line selects the Rule layer")
+    after = (await ed.call("set_scene_camera", scene=sid)).get("camera")
+    ed.check(before != after, f"and frames its cells: {before} {after}")
+    await shot(ed, "check-level-framed-cells")
+
+    # the Level World's and the Grid's Inspectors check their own scope
+    rows = await run_check_level(ed, "World")
+    ed.check(row_of(ed, rows, "Check Level \"")[0].startswith("Check Level \"World\""), f"the World's summary: {[t for t, _ in rows]}")
+    row_of(ed, rows, "Check Level [FAIL] collision/no_values_collider/")
+    rows = await run_check_level(ed, "A Grid")
+    ed.check(row_of(ed, rows, "Check Level \"")[0].startswith("Check Level \"World/A/A Grid\""), f"the Grid's summary: {[t for t, _ in rows]}")
+    row_of(ed, rows, "Check Level [WARN] coverage/no_tile_for_value/")

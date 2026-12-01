@@ -1200,9 +1200,12 @@ namespace jasperengine::editor::tilemapimport {
                 if (hexRotations > 0) plan.skipped.push_back({"hex_rotation", fullName, static_cast<int>(hexRotations)});
                 if (badGids > 0) warn("Layer '" + fullName + "': " + std::to_string(badGids) + " cells name a GID no tileset covers and are empty");
 
+                // S104 R80: a linked import matches its layers by Tiled's layer id
+                const std::string layerId = detail::findKey(layer, "id") ? std::to_string(detail::getInt(layer, "id", 0, ctx, path)) : std::string();
                 if (buckets.empty()) {
                     ImportLayer empty;
                     empty.name = uniqueLayerName(fullName);
+                    empty.sourceId = layerId;
                     applyInherited(empty, inherited);
                     empty.chunks = chunkCount;
                     grid.layers.push_back(std::move(empty));
@@ -1213,6 +1216,7 @@ namespace jasperengine::editor::tilemapimport {
                     ImportLayer out;
                     const std::string& tilesetName = plan.tilesets[static_cast<size_t>(tilesetIndex)].data.name;
                     out.name = uniqueLayerName(first ? fullName : fullName + " (" + tilesetName + ")");
+                    out.sourceId = layerId.empty() || first ? layerId : layerId + "#" + tilesetName;
                     if (!first) warn("Layer '" + fullName + "' uses several tilesets; the cells of '" + tilesetName + "' form the layer '" + out.name + "'");
                     first = false;
                     out.tileset = tilesetIndex;
