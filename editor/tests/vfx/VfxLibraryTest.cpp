@@ -7,9 +7,11 @@
 // trash, holds built-ins (not project or user items) to the denied terms and to a clean read, and
 // its entries drive edit_vfx's use, add_layer, apply_style and apply_color_scheme. Kits merge with
 // fresh ids and leave the effect's layers as they were; every built-in Kit merges. The built-in
-// images are embedded with it.
+// images are embedded with it. Every built-in entry passes `vfx-library verify`'s CPU half (AC33),
+// whose findings name what is wrong, and a pre-rendered thumbnail carries its recipe (R79).
 
 #include "vfx/VfxLibrary.h"
+#include "vfx/VfxLibraryVerify.h"
 #include "vfx/VfxOps.h"
 
 #include "vfx/VfxCodec.h"
@@ -17,6 +19,7 @@
 #include "vfx/VfxLayerFields.h"
 
 #include "TempDir.h"
+#include "pose/PoseImage.h"
 
 #include <gtest/gtest.h>
 
@@ -515,6 +518,141 @@ TEST(VfxLibrary, FavoritesAndRecentsRoundTrip){
     const std::vector<const ev::VfxLibraryEntry*> hits = lib.list(ev::VfxLibraryKind::LayerPreset, query);
     ASSERT_EQ(hits.size(), 1u);
     EXPECT_EQ(hits[0]->id, "glints");
+}
+
+TEST(VfxLibrary, EveryEntryIsClean){
+    // AC33's CPU half: every built-in entry reads clean, validates and passes the analytic checks
+    // at default thresholds on desktop (the pixel half is `vfx-library verify --pixels`)
+    ev::VfxLibrary lib;
+    ev::VfxLibraryVerifyOptions options;
+    options.platform = "desktop";
+    for (const ev::VfxLibraryFinding& f : ev::verifyVfxLibrary(lib, options)) ADD_FAILURE() << f.item << " " << f.code << ": " << f.message;
+    // the walk covered every kind AC33 names (a library that read nothing is no pass)
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Starter).size(), 26u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Kit).size(), 5u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::LayerPreset).size(), 25u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::SurfaceStyle).size(), 10u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Gradient).size(), 12u);
+    // a Layer Preset, a Surface Style and a gradient are checked inside the host effect
+    for (const ev::VfxLibraryKind kind : {ev::VfxLibraryKind::LayerPreset, ev::VfxLibraryKind::SurfaceStyle, ev::VfxLibraryKind::Gradient}){
+        const ev::VfxLibraryEntry& e = lib.entries(kind).front();
+        vfx::VfxDocument doc;
+        std::string error;
+        ASSERT_TRUE(ev::vfxLibraryEntryDocument(e, lib, doc, error)) << e.id << ": " << error;
+        EXPECT_FALSE(doc.layers.empty()) << e.id;
+        EXPECT_TRUE(doc.paths.contains("arc")) << e.id;
+    }
+}
+
+TEST(VfxLibrary, VerifyNamesWhatIsWrong){
+    std::map<std::string, std::string> files = vfxLibBuiltins();
+    // no provenance, a denied term in a tag, a scheme without a document of its own (no finding)
+    std::string glints = kVfxLibGlints;
+    const std::string provenance = ", \"provenance\": {\"source\": \"test\"}";
+    ASSERT_NE(glints.find(provenance), std::string::npos);
+    glints.replace(glints.find(provenance), provenance.size(), "");
+    files["layer-presets/glints.json"] = glints;
+    std::string fire = kVfxLibFire;
+    fire.replace(fire.find("\"name\""), 0, "\"tags\": [\"forbiddenbrand\"], ");
+    files["gradients/fire.json"] = fire;
+    ev::setVfxDeniedTermsForTesting("forbiddenbrand\n");
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(files);
+    std::map<std::string, std::string> codes;
+    for (const ev::VfxLibraryFinding& f : ev::verifyVfxLibrary(lib, ev::VfxLibraryVerifyOptions())) codes[f.item + " " + f.code] = f.message;
+    ev::setVfxDeniedTermsForTesting("");
+    EXPECT_TRUE(codes.count("layer_presets:glints no_provenance"));
+    ASSERT_TRUE(codes.count("gradients:fire denied_term"));
+    EXPECT_NE(codes["gradients:fire denied_term"].find("forbiddenbrand"), std::string::npos);
+    // the other entries keep their provenance and names
+    for (const auto& [key, message] : codes) {
+        if (key.find(" no_provenance") == std::string::npos && key.find(" denied_term") == std::string::npos) continue;
+        EXPECT_TRUE(key == "layer_presets:glints no_provenance" || key == "gradients:fire denied_term") << key << ": " << message;
+    }
+}
+
+TEST(VfxLibrary, ThumbnailsCarryTheirRecipe){
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    const ev::VfxLibraryEntry* shockwave = lib.find(ev::VfxLibraryKind::LayerPreset, "shockwave");
+    const ev::VfxLibraryEntry* burst = lib.find(ev::VfxLibraryKind::Starter, "blast/test_burst");
+    ASSERT_NE(shockwave, nullptr);
+    ASSERT_NE(burst, nullptr);
+    EXPECT_EQ(ev::vfxThumbnailFileName(*burst), "starters.blast.test_burst.png");
+    EXPECT_EQ(ev::vfxThumbnailHoverFileName(*shockwave), "layer_presets.shockwave.hover.png");
+    EXPECT_TRUE(ev::vfxHasPrerenderedThumbnail(ev::VfxLibraryKind::Kit));
+    EXPECT_FALSE(ev::vfxHasPrerenderedThumbnail(ev::VfxLibraryKind::ColorScheme));
+
+    // the recipe follows the entry's content, not its file's bytes
+    const std::string recipe = ev::vfxThumbnailRecipe(*shockwave, lib);
+    EXPECT_EQ(recipe.size(), 16u);
+    EXPECT_EQ(ev::vfxThumbnailRecipe(*shockwave, lib), recipe);
+    std::map<std::string, std::string> files = vfxLibBuiltins();
+    std::string wider = kVfxLibShockwave;
+    wider.replace(wider.find("\"innerRadius\": 0.9"), 18, "\"innerRadius\": 0.7");
+    files["layer-presets/shockwave.json"] = wider;
+    ev::VfxLibrary changed;
+    changed.setBuiltinFiles(files);
+    EXPECT_NE(ev::vfxThumbnailRecipe(*changed.find(ev::VfxLibraryKind::LayerPreset, "shockwave"), changed), recipe);
+
+    // frames: a square that grows to frame 10 of 16 and shrinks; the still is the busiest one
+    std::vector<PoseImage> frames;
+    for (int f = 0; f < 16; f++){
+        PoseImage frame(64, 48);
+        const int half = 2 + (f <= 10 ? f : 20 - f);
+        frame.fillRect(32 - half, 24 - half / 2, half * 2, half, PoseColor(255, 200, 80, 255));
+        frames.push_back(frame);
+    }
+    PoseImage still, strip;
+    std::string error;
+    ASSERT_TRUE(ev::vfxThumbnailImages(frames, still, strip, error)) << error;
+    EXPECT_EQ(still.getWidth(), ev::VFX_THUMBNAIL_WIDTH);
+    EXPECT_EQ(still.getHeight(), ev::VFX_THUMBNAIL_HEIGHT);
+    EXPECT_EQ(strip.getWidth(), ev::VFX_THUMBNAIL_WIDTH * ev::VFX_THUMBNAIL_HOVER_FRAMES);
+    EXPECT_EQ(strip.getHeight(), ev::VFX_THUMBNAIL_HEIGHT);
+    const auto covered = [](const PoseImage& image, int x0, int x1){
+        int n = 0;
+        for (int y = 0; y < image.getHeight(); y++){
+            for (int x = x0; x < x1; x++) n += image.getPixel(x, y).a > 0 ? 1 : 0;
+        }
+        return n;
+    };
+    const int stillCover = covered(still, 0, ev::VFX_THUMBNAIL_WIDTH);
+    EXPECT_GT(stillCover, 0);
+    for (int cell = 0; cell < ev::VFX_THUMBNAIL_HOVER_FRAMES; cell++)
+        EXPECT_LE(covered(strip, cell * ev::VFX_THUMBNAIL_WIDTH, (cell + 1) * ev::VFX_THUMBNAIL_WIDTH), stillCover) << cell;
+    std::vector<PoseImage> empty(2, PoseImage(8, 8));
+    EXPECT_FALSE(ev::vfxThumbnailImages(empty, still, strip, error));
+
+    // the PNG keeps its pixels and carries the recipe; verify reads it back
+    std::string png;
+    ASSERT_TRUE(ev::vfxEncodePngWithText(frames[3], ev::VFX_THUMBNAIL_TEXT_KEY, recipe, png));
+    EXPECT_EQ(ev::vfxPngText(png, ev::VFX_THUMBNAIL_TEXT_KEY), recipe);
+    EXPECT_EQ(ev::vfxPngText(png, "other.key"), "");
+    PoseImage decoded;
+    ASSERT_TRUE(PoseImage::decodePng(reinterpret_cast<const uint8_t*>(png.data()), png.size(), decoded));
+    EXPECT_EQ(decoded.getPixels(), frames[3].getPixels());
+
+    test::TempDir tmp;
+    ev::VfxLibraryVerifyOptions options;
+    options.thumbnails = true;
+    options.thumbnailsDir = tmp.path();
+    for (const ev::VfxLibraryKind kind : {ev::VfxLibraryKind::LayerPreset, ev::VfxLibraryKind::Kit, ev::VfxLibraryKind::Starter}){
+        for (const ev::VfxLibraryEntry& e : lib.entries(kind)){
+            std::string bytes;
+            ASSERT_TRUE(ev::vfxEncodePngWithText(still, ev::VFX_THUMBNAIL_TEXT_KEY, ev::vfxThumbnailRecipe(e, lib), bytes));
+            tmp.write(ev::vfxThumbnailFileName(e), bytes);
+            tmp.write(ev::vfxThumbnailHoverFileName(e), e.id == "glints" ? std::string() : bytes);
+        }
+    }
+    std::string stale;
+    ASSERT_TRUE(ev::vfxEncodePngWithText(still, ev::VFX_THUMBNAIL_TEXT_KEY, "0000000000000000", stale));
+    tmp.write(ev::vfxThumbnailFileName(*burst), stale);
+    std::vector<std::string> thumbnailFindings;
+    for (const ev::VfxLibraryFinding& f : ev::verifyVfxLibrary(lib, options)){
+        if (f.code.rfind("thumbnail_", 0) == 0) thumbnailFindings.push_back(f.item + " " + f.code);
+    }
+    EXPECT_EQ(thumbnailFindings, (std::vector<std::string>{"layer_presets:glints thumbnail_missing", "starters:blast/test_burst thumbnail_stale"}));
 }
 
 }  // namespace VfxLibraryTest_cpp
