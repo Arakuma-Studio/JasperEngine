@@ -287,7 +287,10 @@ async def test_text_effect(ed: Editor):
     await label(ed, {"text": {"fontSize": 18, "outlineWidth": 1, "outlineColor": [1, 0, 0, 1]}})
     await ed.call("add_component", scene=s["scene"], entity=s["label"], component="texteffect")
     await ed.call("save_scene", scene=s["scene"])
-    await ed.call("play", action="start", scene=s["scene"])
+    # a fixed frame delta (the effect's unscaled clock follows it): the 20 frames between the shots
+    # are 1/3 of the wave's one-second cycle. At the host's frame rate they could span a whole
+    # cycle and the two shots matched (6 runs in 25 on the PC)
+    await ed.call("play", action="start", scene=s["scene"], fixed_fps=60)
     try:
         await ed.call("eval_lua", code="local fx = TextEffect(scene, scene:findEntity('Label')) "
                                        "fx:setLayer(1, {type = TextEffectType.Wave, amplitude = 0.3, duration = 1}) fx:play()")
