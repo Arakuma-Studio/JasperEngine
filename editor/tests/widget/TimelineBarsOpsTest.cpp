@@ -11,9 +11,9 @@
 
 namespace TimelineBarsOpsTest_cpp {
 
-using namespace jasperengine;
-using namespace jasperengine::editor;
+// only the timeline's names: the engine's own Model would make a bare Model ambiguous
 using namespace jasperengine::editor::timelinebars;
+using jasperengine::editor::ui::EditPhase;
 
 namespace {
 
@@ -143,13 +143,13 @@ TEST(TimelineBarsOps, MoveAndRetimeClampToTheTimeline) {
     g.update(model, view, 20.0f, timelineBarsNoSnap(), edits);
     EXPECT_FLOAT_EQ(model.rows[0].bar.start, 9.0f);
     ASSERT_EQ(edits.size(), 2u);
-    EXPECT_EQ(edits[0].phase, ui::EditPhase::Begin);
+    EXPECT_EQ(edits[0].phase, EditPhase::Begin);
     EXPECT_FLOAT_EQ(edits[0].bars[0].start, 0.0f);
-    EXPECT_EQ(edits[1].phase, ui::EditPhase::Changing);
+    EXPECT_EQ(edits[1].phase, EditPhase::Changing);
     EXPECT_FLOAT_EQ(edits[1].bars[0].start, 9.0f);
     g.commit(model, edits);
     ASSERT_EQ(edits.size(), 3u);
-    EXPECT_EQ(edits[2].phase, ui::EditPhase::Committed);
+    EXPECT_EQ(edits[2].phase, EditPhase::Committed);
     EXPECT_EQ(edits[2].kind, EditKind::Bars);
     EXPECT_EQ(edits[2].gesture, 1u);
     EXPECT_EQ(edits[2].mergeKey(), "timelinebars.1");
@@ -174,7 +174,7 @@ TEST(TimelineBarsOps, MoveAndRetimeClampToTheTimeline) {
     EXPECT_FLOAT_EQ(model.rows[1].bar.start, 2.0f);
     EXPECT_NEAR(model.rows[1].bar.duration, model.minDuration, 1e-5f);
     g.commit(model, edits);
-    EXPECT_EQ(edits.back().phase, ui::EditPhase::Committed);
+    EXPECT_EQ(edits.back().phase, EditPhase::Committed);
     EXPECT_EQ(edits.back().label, "Retime Bar");
 }
 
@@ -333,9 +333,9 @@ TEST(TimelineBarsOps, RowReorderResults) {
     EXPECT_TRUE(model.rows[0].selected);
     g.commit(model, edits);
     ASSERT_EQ(edits.size(), 3u);
-    EXPECT_EQ(edits[0].phase, ui::EditPhase::Begin);
+    EXPECT_EQ(edits[0].phase, EditPhase::Begin);
     EXPECT_EQ(edits[0].order, (std::vector<std::string>{"a", "b", "c"}));
-    EXPECT_EQ(edits[2].phase, ui::EditPhase::Committed);
+    EXPECT_EQ(edits[2].phase, EditPhase::Committed);
     EXPECT_EQ(edits[2].kind, EditKind::Order);
     EXPECT_EQ(edits[2].order, (std::vector<std::string>{"c", "a", "b"}));
 
@@ -398,7 +398,7 @@ TEST(TimelineBarsOps, MarkerDragMovesItsBarsAndAltDetaches) {
     EXPECT_FLOAT_EQ(model.rows[2].bar.start, 5.0f);
     g.commit(model, edits);
     const Edit& moved = edits.back();
-    EXPECT_EQ(moved.phase, ui::EditPhase::Committed);
+    EXPECT_EQ(moved.phase, EditPhase::Committed);
     EXPECT_EQ(moved.kind, EditKind::Markers);
     ASSERT_EQ(moved.markers.size(), 1u);
     EXPECT_FLOAT_EQ(moved.markers[0].time, 4.5f);
@@ -455,7 +455,7 @@ TEST(TimelineBarsOps, DurationShrinkClampsBars) {
     model.loopStart = 1.0f;
     model.loopEnd = 9.0f;
     const Edit edit = clampEdit(model, 2.5f, 7);
-    EXPECT_EQ(edit.phase, ui::EditPhase::Applied);
+    EXPECT_EQ(edit.phase, EditPhase::Applied);
     EXPECT_EQ(edit.kind, EditKind::ClampBars);
     ASSERT_EQ(edit.bars.size(), 2u);
     EXPECT_EQ(edit.bars[0].row, "b");
@@ -495,10 +495,10 @@ TEST(TimelineBarsOps, CancelRestoresTheExactStartingModel) {
     g.cancel(model, edits);
     EXPECT_EQ(model, original);
     ASSERT_GE(edits.size(), 3u);
-    EXPECT_EQ(edits.front().phase, ui::EditPhase::Begin);
-    EXPECT_EQ(edits.back().phase, ui::EditPhase::Cancelled);
+    EXPECT_EQ(edits.front().phase, EditPhase::Begin);
+    EXPECT_EQ(edits.back().phase, EditPhase::Cancelled);
     EXPECT_EQ(edits.back().bars, edits.front().bars);
-    EXPECT_EQ(std::count_if(edits.begin(), edits.end(), [](const Edit& e) { return e.phase == ui::EditPhase::Begin; }), 1);
+    EXPECT_EQ(std::count_if(edits.begin(), edits.end(), [](const Edit& e) { return e.phase == EditPhase::Begin; }), 1);
 
     // a reorder and a marker drag too
     g.beginReorder(model, "a", 10);
@@ -516,7 +516,7 @@ TEST(TimelineBarsOps, CancelRestoresTheExactStartingModel) {
     g.update(model, view, 2.0f, timelineBarsNoSnap(), edits);
     g.update(model, view, 0.5f, timelineBarsNoSnap(), edits);
     g.commit(model, edits);
-    EXPECT_EQ(edits.back().phase, ui::EditPhase::Cancelled);
+    EXPECT_EQ(edits.back().phase, EditPhase::Cancelled);
     EXPECT_EQ(model, original);
 }
 
