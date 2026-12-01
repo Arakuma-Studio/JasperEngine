@@ -216,7 +216,7 @@ namespace {
         }
 
         RenderSystem* renderSystem(){
-            return scene.getSystem<RenderSystem>();
+            return scene.getSystem<RenderSystem>().get();
         }
 
         // one world unit is one pixel, looking down -Z
