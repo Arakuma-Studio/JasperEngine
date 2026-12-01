@@ -416,7 +416,10 @@ uint32_t vfx::documentScreenFeatures(const VfxDocument& document){
     return features;
 }
 
-void vfx::collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys){
+void vfx::collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys, bool currentBake){
+    // R37: Render Mode Baked (or Auto on the Low tier) draws the bake's quad, two cells mixed
+    if (currentBake)
+        keys.insert(shaderKeyOf(DrawKind::Card, CardFeature_FrameBlend, postColor));
     for (const auto& entry : document.layers){
         const Layer& layer = entry.value;
         if (!layer.known())
@@ -771,6 +774,8 @@ vfx::ScreenPassGpu::Program* vfx::ScreenPassGpu::get(uint32_t features){
     Program& program = programs[bits];
     if (program.loaded)
         return &program;
+    if (program.failed)
+        return nullptr;
     // asked again until it is created: a background build finishes in a later get()
     program.shader = ShaderPool::get(ShaderType::VFX_SCREEN, bits);
     if (!program.shader || !program.shader->isCreated())
@@ -781,6 +786,8 @@ vfx::ScreenPassGpu::Program* vfx::ScreenPassGpu::get(uint32_t features){
     program.render.setImmediatePipelines(true);
     if (!program.render.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::NONE)){
         Log::error("Visual Effects: could not load the screen pass's program");
+        program.render.destroy();
+        program.failed = true;
         return nullptr;
     }
     ShaderData& shaderData = program.shader->shaderData;
@@ -801,5 +808,6 @@ void vfx::ScreenPassGpu::release(){
         program.slotParams = -1;
         program.slotFrame = {-1, -1};
         program.loaded = false;
+        program.failed = false;
     }
 }

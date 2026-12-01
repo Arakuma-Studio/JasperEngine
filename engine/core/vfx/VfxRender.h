@@ -234,7 +234,9 @@ namespace vfx {
     // postColor is not known: pass both), and the screen variants its live combinations take.
     // The same list serves the runtime warm-up and the editor's shader lists (S64), so they
     // cannot drift. Particles layers are the particle system's own keys, not listed here.
-    JASPERENGINE_API void collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys);
+    // currentBake: the effect has a current bake (VfxEffectAsset::hasCurrentBake), so an instance
+    // may draw its Baked quad (library:vfx_card#FRAME_BLEND, R37)
+    JASPERENGINE_API void collectShaderKeys(const VfxDocument& document, bool postColor, std::set<ShaderKey>& keys, bool currentBake = false);
     // S32: requests every key (ShaderPool::warmUp); how many are not ready yet. Call again (once a
     // frame) until 0; nothing that draws waits for it.
     JASPERENGINE_API size_t requestWarmUp(const std::set<ShaderKey>& keys);
@@ -616,6 +618,8 @@ namespace vfx {
             int slotParams = -1;
             std::pair<int, int> slotFrame = {-1, -1};
             bool loaded = false;
+            // its program did not load: logged once, not tried again until release()
+            bool failed = false;
         };
         Program programs[1u << kScreenFeatureCount];
 
