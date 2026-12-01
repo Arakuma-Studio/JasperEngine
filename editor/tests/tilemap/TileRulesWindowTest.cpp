@@ -18,23 +18,34 @@
 //   rule layer's generated cells on its Rule layers, in a scene TilemapSystem solved.
 // - Reordering, stamps cut from a sheet, the validation strip's places, which problems stop a write,
 //   the delete prompt's counts and the preview's sample value.
+// - TileRulesLive: on R86's asset, an edit re-solves the open scene within 100 ms (R106) and a value
+//   stroke's preview costs under 1 ms a pointer event (R92), through perfSlack().
 
 #include "tilemap/TileRulesWindowLogic.h"
+
+#include "support/EditorTestSupport.h"
 
 #include "Scene.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
+#include "object/tilemap/TilemapLayer.h"
 #include "subsystem/TilemapSystem.h"
 #include "tilemap/TileCells.h"
+#include "tilemap/TileRuleNoise.h"
 #include "tilemap/TileRuleSolver.h"
+#include "tilemap/TileRuleTemplates.h"
 #include "tilemap/TileRules.h"
 #include "tilemap/TileRulesEdit.h"
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/ValueBrush.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <memory>
 
 #include <set>
@@ -505,6 +516,201 @@ TEST(TileRulesWindow, SceneCellsUsingCountsValuesGroupsAndRuleLayers) {
     scene.reset();
     TileRulesPool::invalidate(rulesPath);
     TilesetPool::invalidate(tilesetPath);
+}
+
+namespace {
+
+    // An open scene under R86's asset (blob_47 plus a fill, 48 rules) over a 256 x 256 Values layer
+    // of noise, its Rule layer solved in Edit mode: what the window's edits and the value brushes
+    // cost the scene they show in
+    class TileRulesLive : public ::testing::Test {
+    protected:
+        const std::string rulesPath = "rwin-live.tilerules";
+        const std::string tilesetPath = "rwin-live.tileset";
+        TileRulesData rules;
+        std::unique_ptr<Scene> scene;
+        std::shared_ptr<TilemapSystem> tilemaps;
+        Entity logic = NULL_ENTITY;
+        Entity walls = NULL_ENTITY;
+
+        void SetUp() override {
+            auto sheet = std::make_shared<TilesetData>();
+            sheet->tileWidth = sheet->tileHeight = 16;
+            sheet->sources.push_back(TilesetSource());
+            for (int row = 0; row < 11; row++) {
+                for (int column = 0; column < 12; column++) sheet->addTile(0, column, row);
+            }
+            TilesetPool::set(tilesetPath, sheet);
+            std::vector<TilesetProblem> problems;
+            ASSERT_TRUE(tilerules::parse(R"({"version": 1, "values": [{"value": 1, "name": "V"}], "layers": [{"name": "Walls"}]})", rules, problems));
+            RuleTemplateOptions blob;
+            blob.kind = RuleTemplate::Blob47;
+            blob.value = 1;
+            uint32_t salt = 1;
+            ASSERT_TRUE(applyRuleTemplate(rules, 0, "Ground", *sheet, blob, [&salt]() { return salt++; }, problems))
+                << (problems.empty() ? std::string() : problems.front().message);
+            TileRule* fill = rules.addRule(0, 0, salt++);
+            fill->pattern.cells[0] = valueCell(1);
+            fill->tiles.push_back(TileRuleTile{TileRef{100, ""}, 1.0f});
+            ASSERT_EQ(rules.layers[0].groups[0].rules.size(), 48u);
+            TileRulesPool::set(rulesPath, std::make_shared<TileRulesData>(rules));
+
+            scene = std::make_unique<Scene>();
+            const auto under = [&](Entity parent) {
+                const Entity entity = scene->createEntity();
+                scene->addComponent<Transform>(entity, Transform());
+                if (parent != NULL_ENTITY) scene->addEntityChild(parent, entity, false);
+                return entity;
+            };
+            const Entity grid = under(NULL_ENTITY);
+            GridComponent cells;
+            cells.cellSize = Vector2(16.0f, 16.0f);
+            scene->addComponent<GridComponent>(grid, cells);
+            logic = under(grid);
+            TilemapLayerComponent values;
+            values.tileRules = AssetRef(rulesPath);
+            for (int y = 0; y < 256; y++) {
+                for (int x = 0; x < 256; x++) {
+                    if (tilerules::valueNoise(1, 8, 2, x, y) < 32768) values.cells.edit().setTerrainValue(CellCoord{x, y}, 1);
+                }
+            }
+            scene->addComponent<TilemapLayerComponent>(logic, values);
+            walls = under(grid);
+            TilemapLayerComponent art;
+            art.tileset = AssetRef(tilesetPath);
+            art.tileRules = AssetRef(rulesPath);
+            art.ruleLayer = "Walls";
+            art.valueSource = logic;
+            scene->addComponent<TilemapLayerComponent>(walls, art);
+
+            tilemaps = scene->getSystem<TilemapSystem>();
+            ASSERT_TRUE(tilemaps);
+            tilemaps->setEditMode(true);
+            ASSERT_GT(settle(2), 0);
+            ASSERT_GT(drawn().generatedTiles, 20000u) << "the first solve";
+        }
+
+        void TearDown() override {
+            tilemaps.reset();
+            scene.reset();
+            TileRulesPool::invalidate(rulesPath);
+            TilesetPool::invalidate(tilesetPath);
+        }
+
+        const TilemapLayerComponent& drawn() const { return scene->getComponent<TilemapLayerComponent>(walls); }
+        TilemapLayerComponent& valuesLayer() { return scene->getComponent<TilemapLayerComponent>(logic); }
+
+        // the frames until the Rule layer is solved (an Edit-mode full solve is cut in 4 ms slices,
+        // one a frame, nearest the camera first), at least `least`; 0 when it never is
+        int settle(int least) {
+            for (int frame = 1; frame < 100000; frame++) {
+                tilemaps->update(1.0 / 60.0);
+                if (frame >= least && !tilemaps->isSolving(drawn())) return frame;
+            }
+            return 0;
+        }
+
+        // a cell inside a solid region (all eight neighbours solid): one rule draws it
+        CellCoord innerCell() {
+            const TileCells& read = valuesLayer().cells.read();
+            for (int y = 1; y < 255; y++) {
+                for (int x = 1; x < 255; x++) {
+                    bool solid = true;
+                    for (int dy = -1; dy <= 1 && solid; dy++)
+                        for (int dx = -1; dx <= 1 && solid; dx++) solid = read.getTerrainValue(CellCoord{x + dx, y + dy}) == 1;
+                    if (solid) return CellCoord{x, y};
+                }
+            }
+            return CellCoord{-1, -1};
+        }
+    };
+
+}
+
+// R106: an edit in the window re-solves the open scenes within 100 ms. What a write does to each
+// open scene (writeTileRulesFile -> TileRulesPool::set, then refreshTileRules ->
+// TilemapSystem::refreshRules), timed until the scene's Rule layer shows the edit: the frames' work
+// back to back, or the frames at 60 fps when that is longer
+TEST_F(TileRulesLive, AnEditReSolvesTheOpenSceneWithinTheBudget) {
+    const CellCoord inner = innerCell();
+    ASSERT_GE(inner.x, 0);
+    // the edit: the rule drawing that cell draws another tile (one the template leaves unused), timed
+    // three times (the best kept)
+    TilemapLayer layer(scene.get(), walls);
+    ASSERT_FALSE(layer.getGeneratedTiles(inner.x, inner.y).empty());
+    int32_t previous = cellValueTile(layer.getGeneratedTiles(inner.x, inner.y).front().value);
+    using Clock = std::chrono::steady_clock;
+    double best = 1e30;
+    int frames = 0;
+    const uint64_t solvesBefore = drawn().ruleSolves;
+    for (int round = 0; round < 3; round++) {
+        const int32_t tile = 120 + round;
+        for (TileRule& rule : rules.layers[0].groups[0].rules) {
+            for (TileRuleTile& alternative : rule.tiles) {
+                if (alternative.tile.id == previous) alternative.tile.id = tile;
+            }
+        }
+        previous = tile;
+        auto edited = std::make_shared<TileRulesData>(rules);
+        const Clock::time_point start = Clock::now();
+        TileRulesPool::set(rulesPath, edited);
+        tilemaps->refreshRules(TileRulesPool::pathOf(AssetRef(rulesPath)));
+        const int took = settle(1);
+        ASSERT_GT(took, 0);
+        // the editor draws a frame at most every 1/60 s: the slices alone take that long a frame
+        const double ms = std::max(std::chrono::duration<double, std::milli>(Clock::now() - start).count(), took * 1000.0 / 60.0);
+        if (ms < best) {
+            best = ms;
+            frames = took;
+        }
+        const std::vector<TileEntry> shown = layer.getGeneratedTiles(inner.x, inner.y);
+        ASSERT_FALSE(shown.empty());
+        EXPECT_EQ(cellValueTile(shown.front().value), tile) << "the open scene shows the edit";
+    }
+    EXPECT_GT(drawn().ruleSolves, solvesBefore);
+    std::printf("[bench] tile rules window: an edit of R86's asset (48 rules, 256 x 256 values) re-solved in the open scene in %d frames, "
+                "%.2f ms at 60 fps (budget 100 ms)\n", frames, best);
+    const double slack = jasperengine::editor::test::perfSlack();
+    if (slack > 0.0) {
+        EXPECT_LT(best, 100.0 * slack);
+    }
+}
+
+// R92: a stroke's value-and-rules preview stays under 1 ms per pointer event on R86's asset: each
+// event the value brush writes the cell under the pointer (TilemapSceneTool's Paint through
+// writeValueCells into the stroke's patch) and the frame re-solves the cells it affects
+TEST_F(TileRulesLive, AStrokesPreviewPerPointerEventWithinTheBudget) {
+    const TileGridSpec spec{};
+    TilemapLayer layer(scene.get(), walls);
+    using Clock = std::chrono::steady_clock;
+    constexpr int events = 200;
+    double best = 1e30;
+    for (int round = 0; round < 3; round++) {
+        TileCells& cells = valuesLayer().cells.edit();
+        const ValueTarget target{cells, spec, TileLayerBounds()};
+        BrushEdit edit;
+        const int row = 40 + round * 50;
+        // a stroke along a row, one cell an event, each flipping its cell (so every event changes one)
+        std::vector<int> flipped;
+        for (int i = 0; i < events; i++) flipped.push_back(cells.getTerrainValue(CellCoord{20 + i, row}) == 1 ? 0 : 1);
+        const uint64_t solves = drawn().ruleSolves;
+        const Clock::time_point start = Clock::now();
+        for (int i = 0; i < events; i++) {
+            const std::vector<CellCoord> under{CellCoord{20 + i, row}};
+            ASSERT_TRUE(writeValueCells(target, under, flipped[(size_t)i], edit));
+            tilemaps->update(1.0 / 60.0);
+        }
+        best = std::min(best, std::chrono::duration<double, std::micro>(Clock::now() - start).count() / events);
+        EXPECT_EQ(drawn().ruleSolves, solves + events) << "each event's cells solved in its own frame";
+        const int middle = events / 2;
+        EXPECT_EQ(layer.getGeneratedTiles(20 + middle, row).empty(), flipped[(size_t)middle] == 0) << "the preview shows the stroke";
+    }
+    std::printf("[bench] value brush on R86's asset (48 rules, 256 x 256 values): %.1f us per pointer event, the write and its re-solve (budget 1000 us)\n",
+                best);
+    const double slack = jasperengine::editor::test::perfSlack();
+    if (slack > 0.0) {
+        EXPECT_LT(best, 1000.0 * slack);
+    }
 }
 
 }  // namespace TileRulesWindowTest_cpp

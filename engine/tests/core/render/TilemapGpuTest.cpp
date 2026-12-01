@@ -915,4 +915,46 @@ TEST_F(TilemapGpuRules, AnimatedGeneratedTileReuploadsOnlyItsChunk) {
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// R88 (AC8's timing): 100 value writes in one frame of a game (Runtime Rules on) are one solve of
+// their merged regions and one rebuild per touched chunk, within 0.5 ms desktop: the writes and
+// the TilemapSystem update that solves and rebuilds, on a 64 x 64 Values layer in view
+TEST_F(TilemapGpuRules, HundredValueWritesInAFrameWithinTheBudget) {
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(1024, 1024, 1024, 1024, Scaling::STRETCH);
+    camera.setOrtho(0.0f, 1024.0f, 0.0f, 1024.0f, -100.0f, 100.0f);
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) setValue(x, y, (x + y) % 3 == 0 ? "Stack" : "Pair");
+    }
+    ASSERT_TRUE(settle());
+    image(2);
+    TilemapSystem& system = *scene.getSystem<TilemapSystem>();
+    const TilemapLayerComponent& drawn = layer->getComponent<TilemapLayerComponent>();
+    std::mt19937 random(7);
+    using Clock = std::chrono::steady_clock;
+    double best = 1e30;
+    std::string error;
+    for (int round = 0; round < 5; round++) {
+        const uint64_t solves = drawn.ruleSolves;
+        // a 24 x 24 area (one blast): nine 8 x 8 chunks, then whatever its edges reach
+        const int x0 = 8 + (int)(random() % 24), y0 = 8 + (int)(random() % 24);
+        const Clock::time_point start = Clock::now();
+        for (int i = 0; i < 100; i++) {
+            const int value = 1 + (int)(random() % 3);
+            ASSERT_TRUE(values->setValue(x0 + (int)(random() % 24), y0 + (int)(random() % 24), value, error)) << error;
+        }
+        system.update(1.0 / 60.0);
+        best = std::min(best, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        EXPECT_EQ(drawn.ruleSolves, solves + 1) << "100 writes, one solve";
+        EXPECT_LE(system.getRebuiltChunks(drawn), 25u) << "each touched chunk once (the area and its ring)";
+        EXPECT_GT(system.getRebuiltChunks(drawn), 0u);
+        image(1);
+    }
+    std::printf("[bench] tile rules: 100 value writes in a frame, one solve and the touched chunks' rebuilds %.3f ms (budget 0.5 ms desktop, 2 ms mobile)\n", best);
+    const double slack = testsupport::perfSlack();
+    if (slack > 0.0) {
+        EXPECT_LT(best, 0.5 * slack);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace TilemapGpuTest_cpp
