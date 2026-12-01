@@ -279,9 +279,14 @@ void runVfxTicks(const CallPtr& call, const std::string& kind, const std::string
 }
 
 void runVfxTask(const CallPtr& call, const std::string& kind, const std::string& title, std::function<VfxTaskResult()> work) {
-    runVfxTicks(call, kind, title, [work](VfxTaskResult& result) {
+    // the renderer keeps its scene between calls: called again, a waiting render goes on
+    auto waitingSince = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+    runVfxTicks(call, kind, title, [work, waitingSince](VfxTaskResult& result) {
         result = work();
-        return true;
+        if (!result.notReady) return true;
+        const auto now = std::chrono::steady_clock::now();
+        if (!*waitingSince) *waitingSince = now;
+        return std::chrono::duration<double>(now - **waitingSince).count() >= VFX_NOT_READY_SECONDS;
     });
 }
 
@@ -461,7 +466,7 @@ void previewVfxTool(const CallPtr& call) {
     McpContext* ctx = &call->ctx();
     const fs::path root = project->getProjectPath();
     runVfxTask(call, "preview_vfx", "Preview Visual Effect " + scope,
-               [ctx, project, root, request, sceneMode, sceneId, entity, relative, scope, variants, compareJson, saveTarget, failOn]() {
+               [ctx, project, root, request, sceneMode, sceneId, entity, scope, variants, compareJson, saveTarget, failOn]() {
         VfxTaskResult result;
         if (!vfxpSameProject(ctx, project, root)) {
             result.ok = false;
@@ -503,6 +508,7 @@ void previewVfxTool(const CallPtr& call) {
         }
         if (!rendered) {
             result.ok = false;
+            result.notReady = vfxNotReady(error);
             result.text = "The preview of " + scope + " failed: " + error;
             return result;
         }
@@ -558,6 +564,7 @@ void renderLibrarySheet(const CallPtr& call, std::vector<vfxedit::VfxVariant> va
         ToolImage image;
         if (!vfxedit::renderVfxVariants(project, request, variants, film, error) || !pngImage(film.image, image)) {
             result.ok = false;
+            result.notReady = vfxNotReady(error);
             result.text = "The sheet did not render: " + (error.empty() ? std::string("no image") : error);
             return result;
         }
@@ -604,6 +611,7 @@ void replyWithPreview(const CallPtr& call, const std::string& relative, const vf
         if (!vfxedit::buildVfxRunInputs(project, request, inputs, error) || !vfxedit::renderVfxFilmstrip(project, request, inputs, film, error) ||
             !pngImage(film.image, image)) {
             // the edit stands; only its picture is missing
+            result.notReady = vfxNotReady(error);
             result.structured["preview"] = {{"error", error.empty() ? std::string("no image") : error}};
             return result;
         }
@@ -796,6 +804,7 @@ void bakeVfxTool(const CallPtr& call) {
         auto video = std::make_shared<VfxpVideo>();
         auto started = std::make_shared<bool>(false);
         auto frameCount = std::make_shared<int>(0);
+        auto waitingSince = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
         runVfxTicks(call, "bake_vfx", title, [=](VfxTaskResult& result) {
             if (!vfxpSameProject(ctx, project, root)) {
                 result.ok = false;
@@ -806,6 +815,12 @@ void bakeVfxTool(const CallPtr& call) {
                 vfxedit::VfxCapture captured;
                 std::string why;
                 if (!vfxedit::captureVfxFrames(project, capture, captured, why) || captured.frames.empty()) {
+                    // shaders or textures still loading: the capture goes on in a later frame (bounded)
+                    if (vfxNotReady(why)) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (!*waitingSince) *waitingSince = now;
+                        if (std::chrono::duration<double>(now - **waitingSince).count() < VFX_NOT_READY_SECONDS) return false;
+                    }
                     result.ok = false;
                     result.text = "The capture of " + relative + " failed: " + (why.empty() ? std::string("no frames") : why) + " Nothing was written.";
                     return true;
@@ -859,6 +874,7 @@ void bakeVfxTool(const CallPtr& call) {
         std::string why;
         if (!vfxedit::captureVfxFrames(project, capture, captured, why) || captured.frames.empty()) {
             result.ok = false;
+            result.notReady = vfxNotReady(why);
             result.text = "The capture of " + relative + " failed: " + (why.empty() ? std::string("no frames") : why) + " Nothing was written.";
             return result;
         }
