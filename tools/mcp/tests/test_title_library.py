@@ -3,8 +3,8 @@
 
 """S84 AC14, AC15 (R23-R27, R36): the Title Art library's content and its quality gate.
 
-test_content: 195 looks with §6.6's per-family counts, 33 color schemes, 73 templates, at least two
-3D looks per family, ids ending in -3d exactly for 3D looks.
+test_content: 195 looks with §6.6's per-family counts, 33 color schemes, 79 templates (S84's 73 and the
+six of family sfx, VFX R17), at least two 3D looks per family, ids ending in -3d exactly for 3D looks.
 
 test_gate: every available item on its sample texts (looks: HERO, 大当り, 1234; schemes on the
 preview look; templates in en and ja) renders at 0.25 x the canvas, is not flat, and passes every
@@ -63,7 +63,8 @@ async def test_content(ed: Editor):
     templates = [r for r in await rows(ed, "templates") if not r["id"].startswith(("project/", "user/"))]
     ed.check_eq(len(looks), 195, "195 looks")
     ed.check_eq(len(schemes), 33, "33 color schemes")
-    ed.check_eq(len(templates), 73, "73 templates")
+    ed.check_eq(len(templates), 79, "79 templates")
+    ed.check_eq(sum(1 for r in templates if r["family"] == "sfx"), 6, "sfx: the six comic sound-effect templates")
     for family, n in FAMILY_LOOKS.items():
         fam = [r for r in looks if r["family"] == family]
         ed.check_eq(len(fam), n, f"{family}: looks")
