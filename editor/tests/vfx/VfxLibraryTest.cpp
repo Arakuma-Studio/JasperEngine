@@ -170,7 +170,8 @@ TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
     const ev::VfxLibraryWriteResult saved = lib.save(doc, starter);
     ASSERT_TRUE(saved.ok) << saved.error;
     ASSERT_EQ(saved.writes.size(), 1u);
-    EXPECT_EQ(saved.writes[0].path, tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / "starters" / "my_slash.vfx");
+    EXPECT_EQ(saved.writes[0].path.generic_string(),
+              (tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / "starters" / "my_slash.vfx").generic_string());
     vfxLibCommit(tmp, saved.writes);
 
     const ev::VfxLibraryEntry* entry = lib.find(ev::VfxLibraryKind::Starter, "project/my_slash");
@@ -181,7 +182,7 @@ TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
     vfx::VfxDocument back;
     ASSERT_TRUE(ev::VfxLibrary::document(*entry, back));
     EXPECT_EQ(back.library.id, "project/my_slash");
-    EXPECT_EQ(vfx::VfxCodec::layerToJson(*back.layers.find("blade")), vfx::VfxCodec::layerToJson(*doc.layers.find("blade")));
+    EXPECT_EQ(vfx::VfxCodec::layerToJson(*back.layers.find("blade")).dump(), vfx::VfxCodec::layerToJson(*doc.layers.find("blade")).dump());
     const vfx::VfxDocument fresh = ev::documentFromStarter(back);
     EXPECT_EQ(fresh.fromStarter, "project/my_slash");
     EXPECT_FALSE(fresh.hasLibrary);
@@ -231,8 +232,8 @@ TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
     const ev::VfxLibraryWriteResult removed = lib.deleteToTrash(ev::VfxLibraryKind::LayerPreset, "project/blade", 1000);
     ASSERT_TRUE(removed.ok) << removed.error;
     ASSERT_EQ(removed.writes.size(), 2u);
-    EXPECT_EQ(removed.writes[0].path,
-              tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / ".trash" / "1000" / "layer-presets" / "blade.json");
+    EXPECT_EQ(removed.writes[0].path.generic_string(),
+              (tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / ".trash" / "1000" / "layer-presets" / "blade.json").generic_string());
     EXPECT_EQ(removed.writes[0].content, presetEntry->text);
     EXPECT_TRUE(removed.writes[1].remove);
     vfxLibCommit(tmp, removed.writes);
@@ -301,7 +302,7 @@ TEST(VfxLibrary, MergeKeepsExistingLayers){
 
     // the effect's layers are as they were
     for (const auto& e : before.layers)
-        EXPECT_EQ(vfx::VfxCodec::layerToJson(*doc.layers.find(e.id)), vfx::VfxCodec::layerToJson(e.value)) << e.id;
+        EXPECT_EQ(vfx::VfxCodec::layerToJson(*doc.layers.find(e.id)).dump(), vfx::VfxCodec::layerToJson(e.value).dump()) << e.id;
     // the kit's, with fresh ids, on top, on the effect's marker, path and role
     ASSERT_EQ(r.addedLayers, (std::vector<std::string>{"blade2", "flash"}));
     const vfx::Layer& blade = *doc.layers.find("blade2");

@@ -86,19 +86,19 @@ TEST(VfxVariations, AreSeededAndBounded){
         const vfx::Layer& after = vfxVarLayer(a, e.id.c_str());
         EXPECT_TRUE(before.start == after.start) << e.id;
         EXPECT_EQ(before.duration, after.duration) << e.id;
-        EXPECT_EQ(vfx::VfxCodec::placementToJson(before.placement), vfx::VfxCodec::placementToJson(after.placement)) << e.id;
+        EXPECT_EQ(vfx::VfxCodec::placementToJson(before.placement).dump(), vfx::VfxCodec::placementToJson(after.placement).dump()) << e.id;
         for (const vfx::FieldDesc& f : vfx::fieldsOf(before.type)){
             if (f.type == vfx::FieldType::Color || f.type == vfx::FieldType::Gradient || f.type == vfx::FieldType::Curve ||
                 f.type == vfx::FieldType::PathRef || f.type == vfx::FieldType::Enum)
                 EXPECT_TRUE(*vfx::valueOf(before, f.key) == *vfx::valueOf(after, f.key)) << e.id << "." << f.key;
         }
     }
-    EXPECT_EQ(vfx::VfxCodec::pathToJson(*a.paths.find("swing")), vfx::VfxCodec::pathToJson(*doc.paths.find("swing")));
+    EXPECT_EQ(vfx::VfxCodec::pathToJson(*a.paths.find("swing")).dump(), vfx::VfxCodec::pathToJson(*doc.paths.find("swing")).dump());
     EXPECT_EQ(a.markers.find("impact")->time, doc.markers.find("impact")->time);
 
     // the inline emitter through its overrides
     const vfx::Layer& sparks = vfxVarLayer(a, "sparks");
-    EXPECT_EQ(sparks.inlineEmitter, vfxVarLayer(doc, "sparks").inlineEmitter);
+    EXPECT_EQ(sparks.inlineEmitter.dump(), vfxVarLayer(doc, "sparks").inlineEmitter.dump());
     ASSERT_TRUE(sparks.overrides.is_object());
     const vfx::Json& modules = sparks.overrides["modules"];
     vfxVarExpectWithin(modules["main"]["startLifetime"].get<float>(), 0.5f, 0.12f);
