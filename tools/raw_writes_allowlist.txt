@@ -38,6 +38,7 @@ engine/core/audio/AudioCapture.cpp :: void flushText(std::ofstream& file, :: the
 editor/Exporter.cpp :: fs::copy_file(exePath, producedPath :: export staging (S30)
 editor/Exporter.cpp :: fs::copy_file(from, to, fs::copy_options::overwrite_existing, copyError); :: export staging (S30): the engine tree mirrored for a compile
 editor/Exporter.cpp :: fs::copy_file(src, threadsDir :: export staging (S30): the pthreads web build (S06)
+editor/Exporter.cpp :: fs::copy_file(bakeSource, bakeTarget :: export staging (S30): a shipped Visual Effect's bake files beside it (VFX R105)
 editor/Exporter.cpp :: fs::copy_file(from / NativePlugins::PLUGIN_MANIFEST, to / NativePlugins::PLUGIN_MANIFEST, fs::copy_options::overwrite_existing, copyError); :: export staging (S103 R19): a plugin folder's plugin.yaml copied with its platform folders into the exported project
 editor/ExporterPrebuilt.cpp :: fs::copy_file(from, stagingDir / "plugins" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, ec); :: export staging (S30): the web native plugin scripts beside the prebuilt page
 editor/util/NativeExportAndroid.cpp :: fs::copy_file(from, workspaceDir / "app" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, copyError); :: export staging (S103 R22): a Gradle plugin config file into the exported app module
