@@ -1027,6 +1027,9 @@ async def test_create_tilemap_from_a_dropped_sheet(ed: Editor):
 
 RULES = "assets/art/cave.tilerules"
 RULES_WINDOW = "Tile Rules"
+# the window's first item (its Name field), found by its whole label wherever the window is docked or scrolled:
+# its window_rect is the Tile Rules window's
+RULES_ROOT_ITEM = "Name##tileRulesName"
 
 
 def rules_doc(ed: Editor) -> dict:
@@ -1124,7 +1127,7 @@ async def dock_rules_window(ed: Editor, sid: int) -> None:
     await ui_input.frames(ed, 8)
     await ui(ed).release()
     await ui_input.frames(ed, 8)
-    docked = (await ui(ed).find("##coverageActive", RULES_WINDOW))["window_rect"]
+    docked = (await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW))["window_rect"]
     ed.check(not overlaps(docked, view), f"docked, the window {docked} leaves the Scene view {view} free")
 
 
@@ -1132,7 +1135,7 @@ async def close_rules_window(ed: Editor) -> None:
     """The Tile Rules window closed by its close button: the title bar's when it floats, its dock tab's
     when docked (on the tab bar at the top of its panel)"""
     await close_window(ed, RULES_WINDOW)
-    root = await ui(ed).find("##coverageActive", RULES_WINDOW, frames=8)
+    root = await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW, frames=8)
     if root is None:
         return
     panel = root["window_rect"]
@@ -1142,7 +1145,7 @@ async def close_rules_window(ed: Editor) -> None:
     ed.check(bool(on_tabs), f"the docked Tile Rules tab's close button near {panel}: {buttons}")
     await ui(ed).click(ui(ed).centre(min(on_tabs, key=lambda b: abs(b["y"] - panel["y"]))))
     await ui_input.frames(ed, 4)
-    ed.check(await ui(ed).find("##coverageActive", RULES_WINDOW, frames=8) is None, "the Tile Rules window closed")
+    ed.check(await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW, frames=8) is None, "the Tile Rules window closed")
 
 
 async def tile_rules_in_a_scene(ed: Editor) -> None:
@@ -1202,7 +1205,7 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     rect = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
     # the floating Tile Rules window covers part of the view: the cell is brought to a corner of the
     # view outside it
-    win = (await ui(ed).find("##coverageActive", RULES_WINDOW))["window_rect"]
+    win = (await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW))["window_rect"]
     spot = None
     for fx, fy in ((0.12, 0.15), (0.88, 0.15), (0.12, 0.85), (0.88, 0.85), (0.5, 0.15), (0.5, 0.85)):
         px, py = rect["x"] + rect["width"] * fx, rect["y"] + rect["height"] * fy
@@ -2043,7 +2046,7 @@ async def test_layer_inspector_rows(ed: Editor):
     try:
         await ui(ed).click_revealed("Edit Rules", "Inspector")
         await editing("ground@16x16.tilerules|Main")
-        await click_item(ed, "##layer1", RULES_WINDOW)
+        await click_item(ed, "Shadow##layer1", RULES_WINDOW)
         await editing("ground@16x16.tilerules|Shadow")
         await ed.call("focus_window", window="inspector")
         await ui_input.frames(ed, 4)

@@ -619,6 +619,9 @@ void TileRulesWindow::drawToolbar() {
         const std::string newName = nameBuffer;
         edit("Rename Tile Rules", [&](TileRulesData& data) { data.name = newName; });
     }
+    // what the window edits, for the UI tests (on its first item, never clipped): "<asset>|<rule layer>"
+    if (UIProbe::enabled() && selectedLayer >= 0 && (size_t)selectedLayer < document.layers.size())
+        UIProbe::item("tileRules.editing." + assetPath + "|" + document.layers[(size_t)selectedLayer].name);
     ImGui::SameLine();
     // R110: the coverage of the active Rule layer of this asset (the Tile Palette's, else the selection)
     uint32_t sceneId = 0;
@@ -635,9 +638,6 @@ void TileRulesWindow::drawToolbar() {
     if (!hasLayer) ImGui::SetItemTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", assetPath.c_str());
-    // what the window edits, for the UI tests: "<asset>|<rule layer>"
-    if (UIProbe::enabled() && selectedLayer >= 0 && (size_t)selectedLayer < document.layers.size())
-        UIProbe::item("tileRules.editing." + assetPath + "|" + document.layers[(size_t)selectedLayer].name);
     // the line is always there: a first notice must not move the lists under the pointer
     if (noticeIsError) ImGui::TextColored(Theme::Colors::WarningText, "%s", notice.c_str());
     else ImGui::TextDisabled("%s", notice.empty() ? " " : notice.c_str());
