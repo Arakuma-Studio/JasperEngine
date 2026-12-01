@@ -421,6 +421,8 @@ bool vfxedit::vfxPasteOps(const vfx::VfxDocument& doc, const std::string& clipbo
                     placement.erase("from");
                     placement.erase("to");
                     placement.erase("ease");
+                    // nothing else placed it: add_layer attaches the active path (a Ribbon an Arc)
+                    if (placement.empty()) values.erase("placement");
                 }
             }
             // a field naming a path or a role this effect lacks takes its default
