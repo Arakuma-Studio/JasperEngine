@@ -13,7 +13,8 @@ list_vfx_library, get_vfx, edit_vfx, preview_vfx and bake_vfx, and read_file / w
   a Lettering layer made from text included;
 - preview (AC29, AC30): the same request gives the same filmstrip bytes; invisible fails on an empty effect and
   one_shot_end on a layer that outlives the clip; a preview (try and compare included) leaves the scene, the files
-  and the undo histories as they were;
+  and the undo histories as they were, also with mode scene, a look, and the effect's preview.look (AC23, AC30);
+- video_not_exact (AC58) warns for a video Media card on the web, and only there;
 - bake (AC25): without output nothing is written; output baked writes the sheet and its index as one undo step that
   undo removes, and an edit of the effect afterwards makes stale_bake warn;
 - outside edits (AC43): a .vfx written on disk shows in external_changes and get_vfx reads the new text.
@@ -24,6 +25,7 @@ Runs in one new empty project; tests run in order and share the editor.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -298,3 +300,53 @@ async def test_outside_edit_and_file_tools(ed: Editor):
     doc["duration"] = 2.5
     await ed.call("write_file", path=SLASH, content=json.dumps(doc, indent=2) + "\n")
     ed.check_eq((await ed.call("get_vfx", path=SLASH))["duration"], 2.5, "write_file's text is what get_vfx reads")
+
+
+async def test_scene_mode_and_looks_change_no_scene(ed: Editor):
+    """AC30: preview_vfx mode scene leaves the scene, its settings and the undo histories as they were. AC23: a Look
+    given to preview_vfx, and the effect's preview.look, restyle the preview only: the scene's post-processing stays."""
+    s = await setup(ed)
+    host = (await ed.call("create_entity", scene=s["scene"], name="FxPreviewHost"))["entity_id"]
+    await ed.call("add_component", entity=host, component="visualeffect", values={"visualeffect": {"effect": SLASH}})
+    tree = await ed.call("get_scene_tree", scene=s["scene"])
+    values = await ed.call("get_entity", entity=host, detail="yaml")
+    names = ["post_processing", "post_process"]
+    settings = await ed.call("get_scene_settings", scene=s["scene"], names=names)
+    project_steps, scene_steps = await steps(ed), await steps(ed, "scene")
+
+    shown = await ed.call_raw("preview_vfx", {"mode": "scene", "scene": s["scene"], "entity": host, "frames": 2})
+    ed.check(not shown.is_error and shown.images, f"mode scene: {shown.text[:400]}")
+    plain = await ed.call_raw("preview_vfx", {"path": SLASH, "frames": 2})
+    looked = await ed.call_raw("preview_vfx", {"path": SLASH, "frames": 2, "look": "look/noir"})
+    ed.check(not looked.is_error and looked.images, f"look: {looked.text[:400]}")
+    ed.check(looked.images[0][0] != plain.images[0][0], "the Look restyles the filmstrip")
+    ed.check(await steps(ed) == project_steps, "previews make no project step")
+
+    await ed.call("edit_vfx", path=SLASH, ops=[{"op": "set_preview", "values": {"look": "look/noir"}}])
+    styled = await ed.call_raw("preview_vfx", {"path": SLASH, "frames": 2})
+    ed.check(not styled.is_error and styled.images, f"preview.look: {styled.text[:400]}")
+    await ed.call("undo", scope="project")
+
+    ed.check_eq(await ed.call("get_scene_tree", scene=s["scene"]), tree, "the scene is unchanged")
+    ed.check_eq(await ed.call("get_entity", entity=host, detail="yaml"), values, "the Visual Effect is unchanged")
+    ed.check_eq(await ed.call("get_scene_settings", scene=s["scene"], names=names), settings,
+                "the scene's post-processing is unchanged")
+    ed.check_eq(await steps(ed, "scene"), scene_steps, "the scene history is unchanged")
+
+
+async def test_video_not_exact_on_the_web(ed: Editor):
+    """AC58 (R49): a Media card playing a video warns video_not_exact when the platform is web, and passes elsewhere."""
+    await setup(ed)
+    clip = "assets/fx/testcard.webm"
+    source = harness.REPO / "engine" / "tests" / "htmlui" / "fixtures" / "video" / "testcard-noaudio.webm"
+    (ed.project / clip).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, ed.project / clip)
+    path = "assets/fx/video_card.vfx"
+    await ed.call("edit_vfx", path=path, create=True, ops=[
+        {"op": "add_layer", "type": "media", "name": "Card", "values": {"source": clip}}])
+    web = await ed.call("preview_vfx", path=path, frames=0, platform="web")
+    row = check_of(web, "video_not_exact")
+    ed.check_eq(row["status"], "WARN", f"a video card on the web: {row}")
+    ed.check_in("Card", json.dumps(row), "the row names the layer")
+    desktop = await ed.call("preview_vfx", path=path, frames=0, platform="desktop")
+    ed.check_eq(check_of(desktop, "video_not_exact")["status"], "PASS", "frame-exact off the web")
