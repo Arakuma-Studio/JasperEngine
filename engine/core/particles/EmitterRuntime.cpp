@@ -232,7 +232,8 @@ void EmitterRuntime::setChildren(std::vector<std::unique_ptr<EmitterRuntime>> li
     for (size_t i = 0; i < children.size(); i++){
         if (children[i]){
             // a child's Path shape and Follow Path read its parent's path
-            children[i]->setPath(boundPath);
+            if (boundPath)
+                children[i]->setPath(*boundPath);
             children[i]->playState = PlayState::Playing;
             children[i]->emitting = false;
             children[i]->reset(childSeed(seed, (uint32_t)i));
@@ -354,17 +355,19 @@ void EmitterRuntime::reset(uint32_t newSeed){
         // the program of this seed (the effect validated it when it compiled), on the bound path
         std::vector<Diagnostic> diagnostics;
         AnalyticParticles::compile(compiled->document, *prog, newSeed, *analyticProgram, diagnostics);
-        AnalyticParticles::setPath(*analyticProgram, boundPath);
+        AnalyticParticles::setPath(*analyticProgram, path());
         AnalyticParticles::setTime(*analyticProgram, cycleTime, analyticEnd);
     }
 }
 
 void EmitterRuntime::setPath(const ParticlePath& newPath){
-    boundPath = newPath;
+    if (!boundPath)
+        boundPath = std::make_unique<ParticlePath>();
+    *boundPath = newPath;
     if (analyticProgram && analyticProgram->valid)
-        AnalyticParticles::setPath(*analyticProgram, boundPath);
+        AnalyticParticles::setPath(*analyticProgram, *boundPath);
     for (const auto& c : children){
-        if (c) c->setPath(boundPath);
+        if (c) c->setPath(*boundPath);
     }
 }
 
@@ -373,7 +376,12 @@ void EmitterRuntime::setPath(const spline::SplineData& source, uint32_t samples)
 }
 
 void EmitterRuntime::clearPath(){
-    setPath(defaultParticlePath());
+    boundPath.reset();
+    if (analyticProgram && analyticProgram->valid)
+        AnalyticParticles::setPath(*analyticProgram, defaultParticlePath());
+    for (const auto& c : children){
+        if (c) c->clearPath();
+    }
 }
 
 bool EmitterRuntime::isAnalytic() const{
@@ -918,7 +926,7 @@ void EmitterRuntime::fillContext(KernelContext& ctx, const EmitterInput* input) 
     ctx.spreadBase = spreadBase;
     ctx.spreadCount = spreadCount;
     ctx.noiseScroll = noiseScroll;
-    ctx.path = &boundPath;
+    ctx.path = boundPath.get();
     ctx.cycleTime = (float)cycleTime;
     ctx.sizeScale = input ? input->sizeScale : 1.0f;
     ctx.fields = fieldsSim.data();
