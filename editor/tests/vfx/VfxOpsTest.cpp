@@ -11,6 +11,7 @@
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxLayerFields.h"
+#include "vfx/VfxPaths.h"
 
 #include <gtest/gtest.h>
 
