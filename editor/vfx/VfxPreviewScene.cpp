@@ -560,8 +560,8 @@ VfxPreviewScene::Status VfxPreviewScene::drawNow(int width, int height, VfxPixel
         scene->load();
         sceneLoaded = true;
     }
-    // the frame for this camera, its screen requests stamped with this engine frame (a seek or
-    // an advance of an earlier frame keeps its time: dt 0 moves nothing)
+    // the frame for this camera and its screen requests (a seek or an advance of an earlier
+    // frame keeps its time: dt 0 moves nothing)
     update(0.0);
 
     const float aspect = (float)width / (float)height;

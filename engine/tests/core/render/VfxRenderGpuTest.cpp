@@ -8,7 +8,8 @@
 // library:vfx_card's chroma and luma keys; an occluder that hides a surface and writes no colour;
 // the screen pass drawn only while something is live (one draw, and one frame copy for an Impact
 // Frame); each overlay kind in its ink; and nothing at all for a scene without an effect. The
-// overlay caps are a CPU test of the collector. Goldens: glcore, matched on Vulkan.
+// overlay caps and the requests' lifetime are CPU tests of the collector. Goldens: glcore, matched
+// on Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -641,6 +642,43 @@ TEST(VfxScreenCollector, CapsKeepTheStrongest){
     vfx::ScreenFlash none;
     collector.submitFlash(none);
     EXPECT_FALSE(collector.anyLive());
+    collector.clear();
+}
+
+// R34, R53: the requests last until the next frame that updates, so a held frame (MCP auto_pause,
+// a recorder's hold) draws the picture it holds; an update that submits nothing ends them
+TEST(VfxScreenCollector, HeldFramesKeepTheLastUpdatesRequests){
+    vfx::ScreenCollector& collector = vfx::ScreenCollector::instance();
+    collector.clear();
+    vfx::ScreenFlash flash;
+    flash.flashAmount = 0.5f;
+    collector.submitFlash(flash);
+    for (float opacity : {0.4f, 0.3f, 0.2f, 0.1f, 0.05f}){
+        vfx::ScreenOverlay lines;
+        lines.kind = vfx::OverlayKind::FocusLines;
+        lines.opacity = opacity;
+        collector.submitOverlay(lines);
+    }
+    ASSERT_TRUE(collector.anyLive());
+    ASSERT_EQ(collector.getDropped(), 1u);
+
+    Engine::setSimulationHeld(true);
+    Engine::systemUpdate();
+    Engine::systemUpdate();
+    Engine::setSimulationHeld(false);
+    EXPECT_TRUE(collector.anyLive()) << "held frames draw what the last update submitted";
+    ASSERT_NE(collector.getFlash(), nullptr);
+    EXPECT_FLOAT_EQ(collector.getFlash()->flashAmount, 0.5f);
+    EXPECT_EQ(collector.getLineCount(), 4);
+    EXPECT_EQ(collector.getDropped(), 1u);
+
+    const uint64_t gameFrames = Engine::getGameFrames();
+    Engine::systemUpdate();
+    ASSERT_EQ(Engine::getGameFrames(), gameFrames + 1) << "the frame ran its update";
+    EXPECT_FALSE(collector.anyLive()) << "an update with nothing live leaves nothing to draw";
+    EXPECT_EQ(collector.getFlash(), nullptr);
+    EXPECT_EQ(collector.getLineCount(), 0);
+    EXPECT_EQ(collector.getDropped(), 0u);
     collector.clear();
 }
 

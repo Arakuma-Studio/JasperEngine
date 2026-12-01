@@ -6,6 +6,7 @@
 // VfxFrameStats and judge made-up ones; the others are analytic. A single-edit fix is a ready
 // edit_vfx op.
 
+#include "players/ModuleUsage.h"
 #include "util/QaChecks.h"
 #include "vfx/VfxChecks.h"
 #include "vfx/VfxCompiled.h"
@@ -473,15 +474,46 @@ TEST(VfxChecks, ModuleOff){
     checksSet(word, "title", vx::tokenValue("Titles/zan.titleart"));
     checksAdd(doc, word);
     VfxRunInputs in = checksInputs(doc);
+    // no setting leaves a needed module out of an export: unknown modules pass, saying so
     const qa::Json unknown = checksRow(checksRun(in), "module_off");
-    EXPECT_EQ(unknown.value("status", ""), "SKIP");
+    EXPECT_EQ(unknown.value("status", ""), "PASS");
     EXPECT_EQ(unknown["measured"]["needs"][0], "titleart");
+    EXPECT_NE(unknown.value("limited_by", "").find("titleart"), std::string::npos) << unknown.dump();
     in.modulesKnown = true;
     in.modulesAvailable = {"video"};
     EXPECT_EQ(checksStatus(in, "module_off"), "FAIL");
     in.modulesAvailable = {"video", "titleart"};
     EXPECT_EQ(checksStatus(in, "module_off"), "PASS");
     EXPECT_EQ(checksStatus(checksInputs(checksRingDoc()), "module_off"), "PASS");
+}
+
+// R38, AC52: the export's module detection keeps what an effect's Lettering, video Media and marker
+// sounds need, so module_off passes on the modules it picks (video, which the HTML UI decodes,
+// stays only with htmlui)
+TEST(VfxChecks, ModuleOffPassesOnTheDetectedModules){
+    vx::VfxDocument doc = checksDoc(1.2f);
+    vx::Layer word = checksLayer("word", vx::LayerType::Lettering, 0, 0.0f, 1.2f);
+    checksSet(word, "title", vx::tokenValue("Titles/zan.titleart"));
+    checksAdd(doc, word);
+    vx::Layer card = checksLayer("card", vx::LayerType::Media, 1, 0.0f, 1.2f);
+    checksSet(card, "source", vx::tokenValue("Media/clip.webm"));
+    checksAdd(doc, card);
+    vx::Marker hit;
+    hit.time = 0.2f;
+    hit.sound = "Sounds/hit.soundevent";
+    doc.markers.set("hit", hit);
+
+    VfxRunInputs in = checksInputs(doc);
+    jasperengine::editor::ModuleScan scan;
+    scan.visualEffects.push_back(in.path);
+    scan.visualEffectNeeds = jasperengine::editor::ModuleUsageDetector::visualEffectNeeds(doc, in.path);
+    const jasperengine::editor::ModuleUsage usage = jasperengine::editor::ModuleUsageDetector::analyze(scan);
+    for (const char* module : {"vfx", "titleart", "htmlui", "video", "soundlayer"}) EXPECT_TRUE(usage.needs(module)) << module;
+    in.modulesKnown = true;
+    in.modulesAvailable = usage.list();
+    const qa::Json row = checksRow(checksRun(in), "module_off");
+    EXPECT_EQ(row.value("status", ""), "PASS") << row.dump();
+    EXPECT_TRUE(row["measured"]["off"].empty()) << row.dump();
 }
 
 TEST(VfxChecks, SceneReaderOff){

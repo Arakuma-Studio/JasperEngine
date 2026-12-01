@@ -1031,3 +1031,9 @@ are where the look is judged.
   Follow Path read); its placement's path is where the emitter sits. The JSON keys are unchanged.
 - **AC44.** The notice also ships with the `library:halftone` pass or a built-in pattern or sprite
   image among the exported assets, all ported material.
+- **R38, R96, AC52.** No setting can leave `titleart`, `video` or `soundlayer` out of an export once a
+  `.vfx` needs it: Project Settings have no switch for them, a prebuilt variant is the smallest that
+  holds what the detection found, and a Compile build keeps what it found. A video Media layer also
+  needs `htmlui`, which `video` is built on. So `module_off` passes, with a note, where the player's
+  modules are not known, and fails only for a module list that leaves one out (an effect that is not
+  a `.vfx` of the project, or a caller's own list), its fix to save the effect in the project.

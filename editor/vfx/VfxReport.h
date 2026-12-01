@@ -115,7 +115,7 @@ namespace jasperengine::editor::vfxedit {
         // Particles layers' emitter state hash at the end of the run, by layer id, when the caller simulated them
         std::map<std::string, uint64_t> emitterHashes;
         std::vector<VfxMissingAsset> missingAssets;
-        // the player modules the export ships (R38); unknown: module_off lists what the effect needs and SKIPs
+        // the player modules the export ships (R38); unknown: module_off lists what the effect needs and PASSes (an export keeps them)
         bool modulesKnown = false;
         std::vector<std::string> modulesAvailable;
         // the target the effect draws over has scene depth (Soft Intersection reads it, R47)

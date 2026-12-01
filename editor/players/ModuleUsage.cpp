@@ -775,7 +775,12 @@ std::vector<ModuleEvidence> ModuleUsageDetector::visualEffectNeeds(const vfx::Vf
     for (const vfx::Layer* layer : vfx::orderedLayers(document)) {
         if (!layer->known() || !layer->enabled) continue;
         if (layer->type == vfx::LayerType::Lettering) need("titleart", "Lettering layer " + layer->name);
-        if (layer->type == vfx::LayerType::Media && VideoFormats::isVideoPath(vfx::tokenOf(*layer, "source"))) need("video", "video Media layer " + layer->name);
+        if (layer->type == vfx::LayerType::Media && VideoFormats::isVideoPath(vfx::tokenOf(*layer, "source"))) {
+            // the video module is the HTML UI's decoder (JASPERENGINE_VIDEO needs JASPERENGINE_HTMLUI):
+            // without htmlui the detection drops video again
+            need("htmlui", "video Media layer " + layer->name + " (video plays through the HTML UI)");
+            need("video", "video Media layer " + layer->name);
+        }
     }
     for (const auto& entry : document.markers) {
         if (!entry.value.sound.empty()) need("soundlayer", "marker " + entry.id + "'s sound");

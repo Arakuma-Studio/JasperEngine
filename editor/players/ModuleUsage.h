@@ -117,7 +117,7 @@ namespace jasperengine::editor {
         // the names that reach any global without spelling it
         static const std::set<std::string>& dynamicAccessNames();
         // the modules an effect's enabled layers and markers need besides vfx (R38: Lettering titleart,
-        // a video Media source video, a marker's sound soundlayer), each once, found at `where`
+        // a video Media source htmlui and video, a marker's sound soundlayer), each once, found at `where`
         static std::vector<ModuleEvidence> visualEffectNeeds(const vfx::VfxDocument& document, const std::string& where);
     };
 

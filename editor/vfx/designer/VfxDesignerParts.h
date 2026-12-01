@@ -13,6 +13,7 @@
 // in-flight gesture and its own view state. Main thread, ImGui.
 
 #include "imgui.h"
+#include "math/Vector3.h"
 
 #include <cstdint>
 #include <memory>
@@ -82,6 +83,13 @@ namespace jasperengine::editor::vfxedit {
         void frameSelection(const VfxDesignerContext& context);     // F
         // a one-line message for the window's status line ("Blade now follows Stroke 2"); cleared when read
         std::string takeMessage();
+        // the last Draw Path stroke that landed: the world points it gave add_path {stroke} (after
+        // the sample filter, so bounded by its cap) and the path made; empty before one lands
+        struct Stroke {
+            std::string path;
+            std::vector<Vector3> points;
+        };
+        const Stroke& lastStroke() const;
 
     private:
         struct Impl;
