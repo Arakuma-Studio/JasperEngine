@@ -31354,6 +31354,16 @@
     0,
     true
    ],
+   "bonesNameMapping[Root]": [
+    16,
+    0,
+    true
+   ],
+   "bonesNameMapping[Tip]": [
+    16,
+    0,
+    true
+   ],
    "bonesNameMapping[foot.L]": [
     16,
     0,
@@ -31700,6 +31710,11 @@
     true
    ],
    "meshNodesMapping[N]": [
+    16,
+    0,
+    true
+   ],
+   "nodesIdMapping[N]": [
     16,
     0,
     true
