@@ -133,7 +133,13 @@ void AnimatorSystem::parkSkins(Entity entity){
 void AnimatorSystem::setSkinsDriven(anim::AnimatorInstance& instance, bool driven){
     for (const anim::RigSkin& skin : instance.rig.skins){
         ModelComponent* model = scene->isEntityCreated(skin.model) ? scene->findComponent<ModelComponent>(skin.model) : nullptr;
-        if (model && skin.binding < model->skinBindings.size()) model->skinBindings[skin.binding].animatorDriven = driven;
+        if (model && skin.binding < model->skinBindings.size()){
+            ModelSkinBinding& binding = model->skinBindings[skin.binding];
+            binding.animatorDriven = driven;
+            binding.animatorWritesJoints = driven && std::all_of(skin.joints.begin(), skin.joints.end(), [&instance](int bone){
+                return bone >= 0 && (size_t)bone < instance.writeMask.size() && instance.writeMask[(size_t)bone];
+            });
+        }
         // RenderSystem computes these again from the bone transforms
         if (!driven){
             if (MeshComponent* mesh = scene->isEntityCreated(skin.mesh) ? scene->findComponent<MeshComponent>(skin.mesh) : nullptr){

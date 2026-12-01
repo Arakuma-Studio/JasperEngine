@@ -250,6 +250,13 @@ The first open applies rendering migrations that change how a scene looks, on pu
     range before).
   - A Fog with a preset applied the old way keeps its own values and stays unlinked from any Fog
     Profile; an agent's `apply_atmosphere_preset` now links a profile instead of copying values.
+- **Colour LUT strips**: an image strip LUT (`lut_texture` a PNG) is read as sRGB display colour:
+  its cell for a colour is looked up at the colour's piecewise sRGB value and converted back.
+  Earlier builds looked it up at the engine's display value (linear^(1/2.2)) and used the cell as it
+  was, so a strip baked for that reading comes out lighter in the darks. Set the scene's
+  `lut_input_encoding` to `gamma22` (Inspector: Color Grading > LUT Input Encoding, Gamma 2.2) to
+  read it the old way, or rebake it. A strip's encoding is `auto` (sRGB) unless set: a set
+  `lut_input_encoding` now applies to a strip as to a `.cube` (it was ignored for strips).
 
 The upgrade test takes screenshots at the same game frames in both editors and compares them at one
 size (480x270: the Game view's size follows each editor's layout, 904x509 against 869x489 here).

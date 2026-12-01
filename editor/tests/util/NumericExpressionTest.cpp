@@ -213,4 +213,44 @@ TEST(ImGuiNumericHook, DragFloatCtrlClick) {
     ImGui::SetCurrentContext(previous);
 }
 
+// libs/imgui/JASPER_PATCHES.md, the scrub cursor: over a drag field the cursor is the horizontal
+// resize one; elsewhere it is not
+TEST(ImGuiDragCursor, ADragFieldShowsTheScrubCursor) {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGuiContext* context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(context);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(400, 200);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.ConfigInputTrickleEventQueue = false;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    float value = 1.0f;
+    ImVec2 fieldMin, fieldMax;
+    auto frame = [&]() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("fields", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::DragFloat("##value", &value);
+        fieldMin = ImGui::GetItemRectMin();
+        fieldMax = ImGui::GetItemRectMax();
+        ImGui::End();
+        const ImGuiMouseCursor cursor = ImGui::GetMouseCursor();
+        ImGui::EndFrame();
+        return cursor;
+    };
+    frame();
+    io.AddMousePosEvent((fieldMin.x + fieldMax.x) * 0.5f, (fieldMin.y + fieldMax.y) * 0.5f);
+    frame();
+    EXPECT_EQ(frame(), ImGuiMouseCursor_ResizeEW);
+    io.AddMousePosEvent(fieldMax.x + 50.0f, fieldMax.y + 50.0f);
+    frame();
+    EXPECT_EQ(frame(), ImGuiMouseCursor_Arrow);
+    ImGui::DestroyContext(context);
+    ImGui::SetCurrentContext(previous);
+}
+
 }  // namespace NumericExpressionTest_cpp

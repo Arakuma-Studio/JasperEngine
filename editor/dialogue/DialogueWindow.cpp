@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "DialogueWindow.h"
+#include "Theme.h"
 
 #include "Project.h"
 #include "command/CommandHistory.h"
@@ -273,7 +274,7 @@ void DialogueWindow::drawNodeThumbnail(const graph::Node& node, ImDrawList* draw
 void DialogueWindow::drawToolbarExtras(){
     if (!getDocument()) return;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
     if (ImGui::BeginCombo("Language", language_.empty() ? "Source" : language_.c_str())) {
         if (ImGui::Selectable("Source", language_.empty())) language_.clear();
         for (const std::string& code : languages()) {
@@ -283,7 +284,7 @@ void DialogueWindow::drawToolbarExtras(){
     }
     UIProbe::item("dialogue.language");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(120.0f);
+    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     std::vector<std::pair<std::string, std::string>> entries;
     for (const graph::Node& node : getDocument()->graph().nodes) {
         if (node.type == "entry") entries.emplace_back(stringOf(node, "name"), node.id);
@@ -558,7 +559,7 @@ void DialogueWindow::drawPreviewPane(){
         for (const std::string& prefix : prefixes) {
             ImGui::PushID(prefix.c_str());
             const std::string mode = conditionModes.count(prefix) ? conditionModes[prefix] : std::string("ask");
-            ImGui::SetNextItemWidth(70.0f);
+            ImGui::SetNextItemWidth(Theme::dpi(70.0f));
             if (ImGui::BeginCombo(("##" + prefix).c_str(), mode.c_str())) {
                 for (const char* option : modes) {
                     if (ImGui::Selectable(option, mode == option)) setConditionMode(prefix, option);
@@ -819,7 +820,7 @@ void DialogueWindow::drawOptionRows(const graph::Node& node){
         ImGui::TextUnformatted("Action");
         if (textField(node.id + ".option." + id + ".action", "##action", option.value("action", std::string()), typed)) setOptionField(node.id, id, "action", typed);
         const std::string style = option.value("style", std::string());
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         if (ImGui::BeginCombo("Style", style.empty() ? "(none)" : style.c_str())) {
             for (const char* candidate : styles) {
                 if (ImGui::Selectable(*candidate ? candidate : "(none)", style == candidate)) setOptionField(node.id, id, "style", std::string(candidate));
@@ -831,7 +832,7 @@ void DialogueWindow::drawOptionRows(const graph::Node& node){
         if (ImGui::Checkbox("Once", &once)) setOptionField(node.id, id, "once", once ? GraphJson(true) : GraphJson());
         ImGui::SameLine();
         const std::string whenFalse = option.value("when_false", std::string("hide"));
-        ImGui::SetNextItemWidth(90.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
         if (ImGui::BeginCombo("When False", whenFalse.c_str())) {
             for (const char* candidate : {"hide", "disable"}) {
                 if (ImGui::Selectable(candidate, whenFalse == candidate)) setOptionField(node.id, id, "when_false", std::string(candidate) == "hide" ? GraphJson() : GraphJson(candidate));
@@ -873,7 +874,7 @@ void DialogueWindow::drawLineInspector(const graph::Node& node){
     }
     if (ImGui::CollapsingHeader("Variants")) {
         const std::string mode = stringOf(node, "variant_mode").empty() ? std::string("random") : stringOf(node, "variant_mode");
-        ImGui::SetNextItemWidth(110.0f);
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
         if (ImGui::BeginCombo("Variant Mode", mode.c_str())) {
             for (const char* candidate : {"random", "sequence", "once"}) {
                 if (ImGui::Selectable(candidate, mode == candidate)) setParam(node.id, "variant_mode", std::string(candidate));

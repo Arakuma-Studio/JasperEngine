@@ -23,6 +23,7 @@
 #include "subsystem/GamepadCursor.h"
 #include "input/InputScheme.h"
 #include "object/ui/UIDocument.h"
+#include "object/ui/UIEvent.h"
 #include "component/UIDocumentComponent.h"
 #include "render/FramebufferRender.h"
 #include "component/PixelPerfectCameraComponent.h"
@@ -178,7 +179,7 @@ TEST_F(FullPathGoldenTest, ComponentUIUnder){
 
 TEST_F(FullPathGoldenTest, TwoScenes){
     SceneFixture fixture;
-    fixture.addDocument("golden/scene_main.rml");
+    UIDocument mainDocument = fixture.addDocument("golden/scene_main.rml");
 
     // a second scene drawn as a layer over the main one (it loads the color buffer)
     std::unique_ptr<Scene> layer(new Scene());
@@ -200,8 +201,21 @@ TEST_F(FullPathGoldenTest, TwoScenes){
     });
 
     Screen screen;
+    // #571: the main scene in Screen Space - Overlay (Above Layers) draws its documents over the layer's, and they take a
+    // click there first
+    Screen above;
+    int mainClicks = 0, layerClicks = 0;
     if (loaded){
         EXPECT_TRUE(capture(screen));
+        mainDocument.getElementById("main-box").addEventListener("click", [&mainClicks](UIEvent&){ mainClicks++; });
+        layerDocument->getElementById("layer-box").addEventListener("click", [&layerClicks](UIEvent&){ layerClicks++; });
+        mainScene->setHtmlUiRenderMode(UIRenderMode::OVERLAY_ABOVE_LAYERS);
+        EXPECT_TRUE(capture(above));
+        Engine::systemMouseMove(310, 190, 0);
+        Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 310, 190, 0);
+        Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 310, 190, 0);
+        GpuEnvironment::drawFrames(1);
+        mainScene->setHtmlUiRenderMode(UIRenderMode::OVERLAY);
     }
 
     Engine::removeScene(layer.get());
@@ -217,6 +231,13 @@ TEST_F(FullPathGoldenTest, TwoScenes){
     EXPECT_TRUE(screen.isBackground(50, 320));
 
     EXPECT_SCREEN_GOLDEN(screen, "two_scenes");
+
+    EXPECT_TRUE(above.is(150, 120, 0xe0, 0x80, 0x20));
+    EXPECT_TRUE(above.is(450, 270, 0x20, 0xa0, 0xe0));
+    EXPECT_TRUE(above.is(310, 190, 0xe0, 0x80, 0x20)) << "the main scene's document over the layer's";
+    EXPECT_TRUE(above.isBackground(50, 320));
+    EXPECT_EQ(mainClicks, 1);
+    EXPECT_EQ(layerClicks, 0) << "the main scene's document takes the click first";
 }
 
 TEST_F(FullPathGoldenTest, Debugger){

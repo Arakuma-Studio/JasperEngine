@@ -89,6 +89,12 @@ namespace jasperengine::editor {
         // Mesh Compression (S104 R17): 65535 for a generated set, ModelCooker::kFloatUvLevels for
         // floats, 0 when a primitive has none. ModelCooker::secondUvLevels gives a family's.
         std::vector<uint32_t> secondUvLevels;
+        // the Model Audit's surface checks of the source's triangles (ModelCooker::measureSurface),
+        // a line a mesh: "Pillar: 4 open edges" (an edge of one triangle: a missing face, or a
+        // plane, card or leaf by design) and, with Normals Import, "Bottle: 30 of 32 soft edges
+        // drawn hard" (one normal per triangle). A record of an older cook has neither.
+        std::vector<std::string> openMeshes;
+        std::vector<std::string> facetedMeshes;
         double cookMs = 0.0;
 
         // "None" or "Up to 0.02% of the model's size"

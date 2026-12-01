@@ -501,11 +501,13 @@ editor::PlatformMenuItem catalogItem(const char* id, std::string label = {}, boo
     const editor::CommandCatalog& catalog = editor::CommandCatalog::editor();
     const editor::CommandDef* def = catalog.find(id);
     editor::PlatformMenuItem item;
-    if (!def || !def->menuCommand) return item;
-    item = menuCommand(static_cast<AppMenuCommand>(*def->menuCommand), label.empty() ? def->name : std::move(label),
-                       !def->enabled || def->enabled());
+    if (!def || (!def->menuCommand && !def->run)) return item;
+    // a command bound only in the catalog (Import Title Art...) runs through it: without this its
+    // item was an empty, nameless row in the menu and the Search palette
+    const AppMenuCommand command = def->menuCommand ? static_cast<AppMenuCommand>(*def->menuCommand) : AppMenuCommand::RunCatalogCommand;
+    item = menuCommand(command, label.empty() ? def->name : std::move(label), !def->enabled || def->enabled());
     if (!item.enabled && def->disabledReason) item.tooltip = def->disabledReason();
-    item.command.payload = def->menuPayload;
+    item.command.payload = def->menuCommand ? def->menuPayload : def->id;
     item.shortcut = catalog.menuShortcutText(editor::PanelClaims::editor().shownCommand(id));
     item.checked = checked;
     return item;
@@ -1027,6 +1029,14 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
         if (PanelClaims::editor().route(def->id)) return;
     }
     switch (action) {
+        case AppMenuCommand::RunCatalogCommand: {
+            const CommandDef* def = CommandCatalog::editor().find(command.payload);
+            if (def && def->run && (!def->enabled || def->enabled())) {
+                const auto run = def->run;
+                run(CommandArgs{CommandSource::Menu, def->menuPayload});
+            }
+            break;
+        }
         case AppMenuCommand::NewProject: {
             if (project.isAnyScenePlaying()) return;
             // the Project Hub's New Project page (S27 R17)
@@ -1712,7 +1722,7 @@ void editor::App::showImGuiMenuItems(const std::vector<PlatformMenuItem>& items)
                 showImGuiMenuItems(item.children);
                 ImGui::EndMenu();
             }
-        } else {
+        } else if (!item.label.empty()) {
             if (ImGui::MenuItem(item.label.c_str(), item.shortcut.empty() ? nullptr : item.shortcut.c_str(), item.checked, item.enabled)) {
                 executeMenuCommand(item.command);
             }
@@ -3956,6 +3966,10 @@ void editor::App::setupRecorder() {
         const SceneProject* scene = playScene();
         return scene && scene->playState == ScenePlayState::LOADING;
     };
+    host.isPlayPaused = [playScene]() {
+        const SceneProject* scene = playScene();
+        return scene && scene->playState == ScenePlayState::PAUSED;
+    };
     host.startPlay = [this](std::string& error) {
         if (!mainToolbar->canTogglePlay() || mainToolbar->isInPlayMode()) {
             error = "Play cannot start now";
@@ -3984,6 +3998,12 @@ void editor::App::setupRecorder() {
     host.gameScene = [playScene]() -> Scene* {
         const SceneProject* scene = playScene();
         return scene ? scene->scene : nullptr;
+    };
+    host.isEditScene = [this](Scene* scene) {
+        for (const SceneProject& open : project.getScenes()) {
+            if (open.scene == scene) return true;
+        }
+        return false;
     };
     host.setGameRenderSize = [this](int w, int h) { gameWindow->setRenderSizeOverride(w, h); };
     host.gameViewSize = [this](int& w, int& h) {
@@ -4273,7 +4293,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     return false;
 }
 
-void editor::App::quitWithoutPrompts(const std::string& reason) {
+void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -4287,6 +4307,7 @@ void editor::App::quitWithoutPrompts(const std::string& reason) {
         for (const std::string& item : unsaved) list += (list.empty() ? "" : ", ") + item;
         std::fprintf(stderr, "[mcp] %s: closing with UNSAVED changes (not saved): %s\n", reason.c_str(), list.c_str());
         Out::warning("%s: closing with unsaved changes: %s", reason.c_str(), list.c_str());
+        keepSessionBackups = keepBackupsOfUnsaved;
     } else {
         std::fprintf(stderr, "[mcp] %s: closing the editor\n", reason.c_str());
     }
@@ -4386,6 +4407,12 @@ void editor::App::requestProjectChange(std::function<void()> change) {
 }
 
 void editor::App::beforeFrame() {
+    // SIGTERM, SIGINT or SIGHUP: the clean exit, so the next start reports no unexpected close
+    // (#82); unsaved changes are not saved, their auto-saved copies are offered at the next open
+    if (const int stopSignal = EditorDiagnostics::takeStopSignal()) {
+        quitWithoutPrompts(std::string(EditorDiagnostics::stopSignalName(stopSignal)) + " received", true);
+        return;
+    }
     processProjectChange();
     // a layout applies between frames: a preset picked, or a project that opened (S25 R17)
     layouts.beforeFrame();
@@ -5760,8 +5787,9 @@ void editor::App::shutdownBackgroundWork() {
     writeHubThumbnail();
     // vertex colors' queued writes land before the job system's shutdown cancels their drain (V1 R8)
     flushVertexColorFiles();
-    // a clean quit: this session's crash backups and the project lock go
-    project.endProjectSession();
+    // a clean quit: this session's crash backups and the project lock go (the backups stay after
+    // a stop by signal that left changes unsaved)
+    project.endProjectSession(keepSessionBackups);
     loadingPump = nullptr;
     pendingProjectChange = nullptr;
     // Before glfwTerminate/SDL_Quit: pending MCP calls fail, the HTTP listener closes.
@@ -6490,7 +6518,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      Color view (MESH 'Vcv' 'Vcs' 'Vk1' 'Vk2' 56-59) and the Lit's Vertex Color section (LIT_VC_*).
     // v75: S101 Vapor's particle height fog (after V1's v74; docs/specs/S101-vapor.md R16): the fogged particle
     //      variants (PARTICLES 'Fog') carry the height fog (HAS_HEIGHT_FOG, u_fs_heightFog) as the mesh's do.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v75";
+    // v76: a depth-writing particle system's alpha clip (PARTICLES 'Clp' 14, PARTICLE_ALPHA_CLIP:
+    //      particleAlphaClip in includes/particles_fs.glsl, called by particles.frag and library:particles).
+    // v77: depth of field (docs/specs/depth-of-field.md; after #666's v76): the bloom chain's four-channel down and up
+    //      passes (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v77";
 }
 
 void editor::App::pushTabNotificationStyle(){

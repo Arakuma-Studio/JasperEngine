@@ -230,6 +230,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_autosaveEnabled = AppSettings::isAutosaveEnabled();
     m_autosaveInterval = AppSettings::getAutosaveIntervalSeconds();
     m_networkOffline = AppSettings::isNetworkOffline();
+    m_uncompressedTexturePreviews = AppSettings::getUncompressedTexturePreviews();
     m_htmlUiAutoImport = AppSettings::getHtmlUiAutoImport();
     m_autoRefresh = AppSettings::getAutoRefresh();
     m_fileWatcher = AppSettings::getFileWatcher() == "native" ? 1 : AppSettings::getFileWatcher() == "polling" ? 2 : 0;
@@ -544,6 +545,17 @@ void EditorSettingsWindow::drawGeneralSettings() {
             ImGui::Checkbox("##NetworkOffline", &m_networkOffline);
         }
 
+        sectionRow("Textures");
+        if (settingsui::beginRow("preferences.textures.uncompressed_previews")) {
+            if (prefsBeginSettingsRow("Uncompressed Desktop Previews",
+                                 "The editor's own desktop texture cooks are uncompressed (RGBA8): a software renderer (llvmpipe, a "
+                                 "CI machine) decodes BC7 / BC1 texel by texel, many times slower. Builds still cook BC.",
+                                 m_uncompressedTexturePreviews != false)) {
+                m_uncompressedTexturePreviews = false;
+            }
+            ImGui::Checkbox("##UncompressedTexturePreviews", &m_uncompressedTexturePreviews);
+        }
+
         sectionRow("HTML UI");
         if (settingsui::beginRow("preferences.html_ui_import_remote")) {
             if (prefsBeginSettingsRow("Import Remote Resources",
@@ -693,6 +705,22 @@ void EditorSettingsWindow::drawSceneViewSettings() {
             }
             ImGui::Checkbox((std::string("##SceneView") + label).c_str(), &value);
         };
+        if (sectionRow("Navigation")) {
+            if (settingsui::beginRow("preferences.scene_view.two_finger_drag")) {
+                if (prefsBeginSettingsRow("Two-Finger Drag",
+                                          "What a trackpad's two-finger drag does over the Scene view and the other views that pan and zoom "
+                                          "(graphs, curves, timelines, sprite and texture editors). Pan: the view follows the fingers; a pinch "
+                                          "or Ctrl/Cmd + drag zooms, Alt/Option + drag orbits a 3D view. Zoom: the drag acts as a mouse wheel "
+                                          "(the editor's behaviour before). Lists and inspectors scroll either way.",
+                                          m_sceneView.twoFingerZoom != defaults.twoFingerZoom)) {
+                    m_sceneView.twoFingerZoom = defaults.twoFingerZoom;
+                }
+                static const char* const meanings[] = {"Pan", "Zoom"};
+                int meaning = m_sceneView.twoFingerZoom ? 1 : 0;
+                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                if (ImGui::Combo("##SceneViewTwoFingerDrag", &meaning, meanings, IM_ARRAYSIZE(meanings))) m_sceneView.twoFingerZoom = meaning == 1;
+            }
+        }
         if (sectionRow("Picking")) {
             toggleRow("preferences.scene_view.exact_pick", "Exact Pick",
                       "A click selects the GameObject under it, never its prefab or model root (the toolbar's Exact Pick).",
@@ -1549,6 +1577,7 @@ bool EditorSettingsWindow::applySettings() {
     AppSettings::setAutosaveEnabled(m_autosaveEnabled);
     AppSettings::setAutosaveIntervalSeconds(m_autosaveInterval);
     AppSettings::setNetworkOffline(m_networkOffline);
+    AppSettings::setUncompressedTexturePreviews(m_uncompressedTexturePreviews);
     AppSettings::setUiScale(m_uiScalePercent / 100.0f);
     const LatticeViewSettings previousLattice = AppSettings::getLatticeViewSettings();
     AppSettings::setLatticeViewSettings(m_lattice);

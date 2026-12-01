@@ -51,6 +51,10 @@ namespace jasperengine{
             // what it stands on, for the platform carry after the next step
             b2BodyId ground = b2_nullBodyId;
             b2Vec2 groundPoint = {0.0f, 0.0f};
+            // the ground body's transform just before the step (preStep), for its real
+            // displacement over the step
+            b2Transform groundBefore = b2Transform_identity;
+            bool hasGroundBefore = false;
         };
 
         // the capsule of a controller in the world, metres
@@ -106,6 +110,8 @@ namespace jasperengine{
         CharacterController2DSystem(const CharacterController2DSystem&) = delete;
         CharacterController2DSystem& operator=(const CharacterController2DSystem&) = delete;
 
+        // Just before each world step: where the platforms stand
+        void preStep();
         // After each world step: the platforms carry, the ground state follows what moved
         void postStep(float dt);
 

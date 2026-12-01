@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "ShaderForkDialog.h"
+#include "Theme.h"
+#include "util/TextFit.h"
 #include "window/EditorModal.h"
 
 #include "external/IconsFontAwesome6.h"
@@ -129,7 +131,7 @@ void ShaderForkDialog::show() {
     if (!Util::isInsidePath(std::filesystem::path(m_selectedPath), m_projectPath))
         m_selectedPath = m_projectPath.string();
 
-    if (ImGui::BeginChild("ShaderForkDirBrowser", ImVec2(360, 200), true)) {
+    if (ImGui::BeginChild("ShaderForkDirBrowser", Theme::dpi(ImVec2(360, 200)), true)) {
         if (ImGui::BeginTable("ShaderForkDirTree", 1, ImGuiTableFlags_Resizable)) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -183,7 +185,7 @@ void ShaderForkDialog::show() {
         ImGui::TextWrapped("  %s\n  %s", preview.vertPath.c_str(), preview.fragPath.c_str());
 
         if (m_forkIncludes && preview.includeFiles.empty()) {
-            ImGui::TextDisabled("  This shader uses no built-in .glsl includes");
+            textfit::wrappedDisabled("  This shader uses no built-in .glsl includes");
         } else if (m_forkIncludes) {
             ImGui::TextDisabled("  %zu include files under %s/",
                 preview.includeFiles.size(), preview.forkDir.c_str());

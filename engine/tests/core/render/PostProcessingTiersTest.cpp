@@ -265,4 +265,41 @@ TEST(PostProcessingTiers, GlitchBit){
     EXPECT_FLOAT_EQ(c.glitchBurstLength, 0.05f);
 }
 
+// Depth of field (docs/specs/depth-of-field.md, #74): its fields do nothing while it is off; on,
+// it keeps the uber pass on (an offscreen scene) without a bit of its own, so no uber variant
+// grows (its chain's prefilter and composite are the bloom programs 'Pre,Coc' and 'Coc')
+TEST(PostProcessingTiers, DepthOfFieldTier){
+    EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::BLOOM, 4, true), "Coc");
+    EXPECT_EQ(ShaderPool::getShaderPropertyCount(ShaderType::BLOOM), 5);
+
+    PostProcessingSettings s;
+    s.depthOfFieldFocusDistance = 3.0f;
+    s.depthOfFieldFocusRange = 0.5f;
+    s.depthOfFieldFalloff = 1.0f;
+    s.depthOfFieldRadius = 4.0f;
+    s.depthOfFieldNearBlur = false;
+    expectPreS13Defaults(RenderSystem::getPostProcessingTiers(s));
+
+    EXPECT_FALSE(RenderSystem::getPostProcessingTiers(s).depthOfField);
+
+    s.depthOfFieldEnabled = true;
+    PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(s);
+    EXPECT_TRUE(tiers.depthOfField);
+    EXPECT_TRUE(tiers.uber);
+    EXPECT_EQ(tiers.uberFeatures, UBER_UPSCALE);
+    // the in-shader grade and vignette move into the uber pass with it
+    s.vignetteEnabled = true;
+    EXPECT_EQ(featuresOf(s), UBER_VIGNETTE);
+
+    // out-of-range values clamp to the documented ranges
+    PostProcessingSettings c;
+    c.depthOfFieldFocusDistance = -5.0f;
+    c.depthOfFieldFalloff = 0.0f;
+    c.depthOfFieldRadius = 9.0f;
+    c.clamp();
+    EXPECT_FLOAT_EQ(c.depthOfFieldFocusDistance, 0.1f);
+    EXPECT_FLOAT_EQ(c.depthOfFieldFalloff, 0.01f);
+    EXPECT_FLOAT_EQ(c.depthOfFieldRadius, 4.0f);
+}
+
 }  // namespace PostProcessingTiersTest_cpp

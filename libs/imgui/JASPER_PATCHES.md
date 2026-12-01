@@ -32,3 +32,11 @@ So the text an input method is composing (げきあつ before it becomes 激熱)
   ImGui (the input method owns Enter, Esc, arrows and Backspace then); releases still pass.
 
 Drop this patch if upstream ImGui gains marked-text support.
+
+## The scrub cursor on drag fields
+
+So a `Drag*` field shows that dragging it changes the value (Unity's and Blender's horizontal resize
+cursor), `imgui_widgets.cpp`, `DragScalar()`: while the field is hovered or being dragged (not while
+it is a text input), `SetMouseCursor(ImGuiMouseCursor_ResizeEW)` before the frame is drawn.
+`ImGuiDragCursor.*` in `jasperengine-editor-tests` fails without it.
+

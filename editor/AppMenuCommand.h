@@ -187,7 +187,8 @@ namespace jasperengine::editor {
         ToggleVertexPaint,            // Window > Vertex Paint (V1 R101)
         AssetsCreateFogProfile,       // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
         ToggleLighting,               // Window > Rendering > Lighting (docs/specs/S104-baked-dynamic-lighting.md R66)
-        GenerateLighting              // the Lighting window's Generate Lighting, from the palette (S104 R66)
+        GenerateLighting,             // the Lighting window's Generate Lighting, from the palette (S104 R66)
+        RunCatalogCommand             // a catalog command with no menu command of its own (payload: its id)
     };
 
 }

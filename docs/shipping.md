@@ -129,7 +129,7 @@ the installed ones, with Remove and Install from file.
 | Windows | d3d11, glcore, vulkan | x64 | `<Game>.exe` (its icon and version resource patched in), `content/` |
 | Linux | glcore, gles3, vulkan | x64 | `<Game>` (executable), `<Game>.desktop`, the content |
 | macOS | metal, glcore | universal | `<Game>.app` (Info.plist, icon, signed when `codesign` or `rcodesign` is set up; warning `W-MAC-UNSIGNED` otherwise) |
-| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86, x86_64) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
+| Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86_64; no 32-bit x86: an old project's x86 is dropped with a warning) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
 
@@ -143,9 +143,12 @@ jasperengine-editor players remove <id>
 ```
 
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
-and `PLAYER_PLATFORM=android` for those), into `build/players/`; point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. A runtime is locked to the editor version
-it was built with, and reads the cooked content format of that version (`contentFormatVersion`,
+and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
+`PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Its build trees stay in the checkout
+(`build/players-build/`, and Gradle's `engine/workspaces/androidstudio/app/build/` for Android).
+A runtime is locked to the editor version it was built with, and reads the cooked content
+format of that version (`contentFormatVersion`,
 major.minor). A newer minor only adds what an older player skips: the editor does not use a
 runtime of an older minor than it cooks ("reads content format ..., older than the ... this
 editor writes: update the player runtime") unless the player-mismatch option asks for it (warning
@@ -175,7 +178,8 @@ navigation meshes. The build finds what the project reaches:
   build already cooks (moving, spawning prefabs, playing sounds and animations, physics, the
   light capacity, shadow and lit quality are all cooked);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
-  `require` of a computed name), or C++ scripts: every module.
+  `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
+  its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
 video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and
@@ -322,6 +326,11 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   logged. The key is checked before any packaging: a wrong store password, a wrong key password
   and an unknown alias each fail at once and say which.
 
+  What Google Play refuses is a warning, from a release build and from a source export: a Target
+  SDK below the level Play requires for new apps and updates (36 since 31 August 2026,
+  `W-ANDROID-TARGET-SDK`), and armeabi-v7a without arm64-v8a under Architectures
+  (`W-ANDROID-64-BIT`). The build goes on, for stores and sites outside Play.
+
   A source export is an Android Studio project (`workspaces/androidstudio`, `./gradlew assembleDebug`,
   `./gradlew bundleRelease`):
   - Its `debug` build type compiles the native code optimised with symbols (`RelWithDebInfo`) as a
@@ -366,6 +375,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   Build Settings shows each choice's download size, from the installed runtime's libraries.
   Unselect the ABIs a game does not need under Architectures (arm64-v8a covers nearly every
   device sold since 2017).
+
+  Both routes declare the app a game (`android:appCategory="game"`): an app targeting API 36 or
+  later that is not a game loses its orientation lock and fixed size on large screens (600 dp and
+  wider: tablets, foldables), while a game keeps the orientation Player settings give it.
 - **iOS** needs a Mac with a full Xcode (the Command Line Tools have no `xcodebuild`). The build
   uses `DEVELOPER_DIR` when set, else the active developer directory, else the Xcode in
   `/Applications` (the Mac's `xcode-select` setting is not changed). On other computers, or
@@ -382,7 +395,10 @@ Project Settings > Player > Target Platforms records where the game ships; Build
     and an unsigned archive; a signed `.ipa` has not been made in any test, as that needs an
     Apple developer account.
 - **macOS**: the bundle is signed ad hoc by `codesign` on a Mac, or by `rcodesign` anywhere
-  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon.
+  (Preferences > External Tools); an unsigned arm64 build does not start on Apple silicon. With
+  `JASPER_MACOS_SIGN_IDENTITY` set to a Developer ID Application identity, `codesign` signs with
+  the hardened runtime and a secure timestamp, which is what notarization checks; then notarize
+  and staple by hand (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
 - **Web**: the page runs the pthreads player when the page is cross-origin isolated (COOP/COEP
   headers, `_headers` for hosts that read it). On a host that sends no such headers it installs
   `coi-serviceworker.js` once, reloads, and runs the pthreads player; when the browser does not

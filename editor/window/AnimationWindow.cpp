@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "AnimationWindow.h"
+#include "util/TextFit.h"
 #include "AnimationWindowClip.h"
+#include "widget/CanvasNavigation.h"
 
 #include "imgui_internal.h"
 #include "external/IconsFontAwesome6.h"
@@ -2053,7 +2055,7 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
     // blend that Model::playAnimation produces at runtime.
     ImGui::Text("Blend to:");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(120);
+    ImGui::SetNextItemWidth(editor::Theme::dpi(120.0f));
     std::string targetLabel = "(select)";
     if (transitionTarget == selectedEntity) {
         transitionTarget = NULL_ENTITY; // can't blend a clip into itself
@@ -2120,7 +2122,7 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
     ImGui::Checkbox("Snap", &snapToGrid);
     ImGui::SameLine();
     if (snapToGrid) {
-        ImGui::SetNextItemWidth(50);
+        ImGui::SetNextItemWidth(editor::Theme::dpi(50.0f));
         ImGui::DragFloat("##snap_int", &snapInterval, 0.01f, 0.01f, 1.0f, "%.2f");
     }
 
@@ -2894,12 +2896,12 @@ bool editor::AnimationWindow::drawTracks(ImVec2 canvasPos, ImVec2 canvasSize, fl
                 }
                 ImGui::EndDisabled();
                 if (!withinExplicitSpan) {
-                    ImGui::TextDisabled("The clicked time is outside this block's explicit duration");
+                    editor::textfit::wrappedDisabled("The clicked time is outside this block's explicit duration");
                 } else if (!canKey) {
                     ImGui::TextDisabled(channel == 3 ? "The track needs a target with a Lattice"
                                                      : "The track needs a target with a Transform");
                 } else if (channel == 3) {
-                    ImGui::TextDisabled("Keys the points selected in the Scene view,\nelse the moved points and the track's own");
+                    editor::textfit::wrappedDisabled("Keys the points selected in the Scene view,\nelse the moved points and the track's own");
                 }
             } else {
                 ImGui::TextDisabled("No keyable channel on this action");
@@ -3312,7 +3314,7 @@ void editor::AnimationWindow::show() {
         }
         selectedEntity = NULL_ENTITY;
         selectedSceneId = 0;
-        ImGui::TextDisabled("No Animation in this scene. Select a GameObject to create an Animation Clip for it, or add an Animation component.");
+        editor::textfit::wrappedDisabled("No Animation in this scene. Select a GameObject to create an Animation Clip for it, or add an Animation component.");
         ImGui::End();
         if (wasOpen && !windowOpen) {
             setOpen(false);
@@ -3487,10 +3489,13 @@ void editor::AnimationWindow::show() {
 
     // Handle mouse wheel zoom before measuring horizontal overflow.
     preventScroll = mouseAboveTracks;
-    if (mouseAboveTracks && ImGui::GetIO().MouseWheel != 0) {
-        float zoomFactor = 1.0f + ImGui::GetIO().MouseWheel * 0.1f;
+    // a wheel or a pinch zooms the ruler, a two-finger drag scrolls the time along it
+    const CanvasNav rulerNav = canvasNavigation(ImGui::GetID("##ActionRulerNavigation"), mouseAboveTracks);
+    if (rulerNav.zoomNotches() != 0.0f) {
+        float zoomFactor = std::max(0.05f, 1.0f + rulerNav.zoomNotches() * 0.1f);
         pixelsPerSecond = std::clamp(pixelsPerSecond * zoomFactor, minPixelsPerSecond, maxPixelsPerSecond);
     }
+    if (rulerNav.panX != 0.0f) ImGui::SetScrollX(ImGui::GetScrollX() - rulerNav.panX);
 
     uint32_t maxDisplayTrack = 0;
     float blockContentWidth = 0.0f;

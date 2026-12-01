@@ -18,6 +18,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <string>
+
 namespace StreamMigrationsTest_cpp {
 
 using namespace jasperengine;
@@ -413,6 +416,28 @@ TEST(StreamMigrations, SceneV8AnimatorsKeepTheirRootDrift){
     // written back only when set
     EXPECT_FALSE(Stream::encodeAnimationPlayerComponent(AnimationPlayerComponent())["legacyRootDrift"]);
     EXPECT_TRUE(Stream::encodeAnimationPlayerComponent(Stream::decodeAnimationPlayerComponent(dancer))["legacyRootDrift"].as<bool>());
+}
+
+TEST(StreamMigrations, SceneV8FbxImportIdsNameUsedMaterials){
+    // A scene saved before the FBX Submesh Order (S94 F42) stored "1-<hash>" for parts the importer
+    // made in the Used Materials order, the only one then; that id reads as Material Slots now, so a
+    // project the migration keeps on Used Materials refused to export every such scene (exportfix A).
+    YAML::Node root = YAML::Load(jasperengine::editor::test::readText(jasperengine::editor::test::fixture("migrations/scene-v8-fbx-imports.scene")));
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Scene, root);
+    ASSERT_TRUE(result.migrated());
+    EXPECT_EQ(root["imports"]["assets/models/npc/shopkeeper@run.fbx"].as<std::string>(), "1-588905834d5f4e7d-aa19623c")
+        << "FbxImport.AnImportFromBeforeSlotOrderHasTheUsedMaterialsId pins the suffix";
+    EXPECT_EQ(root["imports"]["assets/models/props/crate.fbx"].as<std::string>(), "1-0123456789abcdef-5f0e1d2c")
+        << "an id with options names its order already";
+    const bool logged = std::any_of(result.log.lines.begin(), result.log.lines.end(), [](const std::string& line) {
+        return line.find("1 FBX model keeps the Used Materials submesh order") != std::string::npos;
+    });
+    EXPECT_TRUE(logged);
+
+    // a scene saved since keeps its ids as they are
+    YAML::Node newer = YAML::Load("{formatVersion: 9, imports: {a.fbx: 1-588905834d5f4e7d}, entities: []}");
+    StreamMigrations::migrate(DocumentKind::Scene, newer);
+    EXPECT_EQ(newer["imports"]["a.fbx"].as<std::string>(), "1-588905834d5f4e7d");
 }
 
 TEST(StreamMigrations, PrefabV9AnimationPlayersKeepTheirRootDrift){

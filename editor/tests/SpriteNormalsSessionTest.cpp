@@ -29,6 +29,7 @@
 #include "spritenormals/SpriteNormalsWatcher.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "texsynth/SynthesisSession.h"
+#include "texture/TextureImportSettings.h"
 #include "util/ProjectFileWrites.h"
 #include "util/SafeWrite.h"
 #include "util/Ambient2D.h"
@@ -962,6 +963,14 @@ namespace {
             if (fs::exists(f.absolute)) std::exit(9);
         }
         if (!history->redo() || spriteNormalsSessionReadAll(files[1].absolute) != files[1].bytes) std::exit(10);
+        // #93: the normal map imports as one (its meta written in the step; it had a bare meta,
+        // a colour texture), the height map stays as inference makes it
+        for (const sn::OutputFile& f : files) {
+            TextureImportSettings settings;
+            const bool stored = TextureImportSettings::load(f.absolute.string(), settings);
+            if (f.role == "normal" && (!stored || settings.type != TextureImportType::Normal || settings.srgb != false)) std::exit(11);
+            if (f.role != "normal" && stored && settings.type == TextureImportType::Normal) std::exit(12);
+        }
         std::fflush(stdout);
         // the forked editor ends without its static destructors: its jobs (thumbnails, imports)
         // may still read the App while it would be destroyed

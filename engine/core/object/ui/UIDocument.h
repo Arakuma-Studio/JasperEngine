@@ -112,8 +112,8 @@ namespace jasperengine{
         UIElement createElement(const std::string& tag) const;
         UIElement createTextNode(const std::string& text) const;
         std::string getTitle() const; void setTitle(const std::string& title);
-        // on the document element; returns an id for removeEventListener (0 if not added)
-        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false);
+        // on the document element; returns an id for removeEventListener (0 if not added); passive as UIElement's
+        uint64_t addEventListener(const std::string& type, std::function<void(UIEvent&)> fn, bool capture = false, bool passive = false);
         void removeEventListener(uint64_t listenerId);
         // initial is an object whose top-level keys are fixed; a loaded document that uses the
         // model (data-model="name") reloads; create data models first in init
@@ -173,6 +173,19 @@ namespace jasperengine{
         // ("sheetN" when unnamed); a file's, the file.
         UIStyleSheet addStyleSheet(const std::string& css, const std::string& name = std::string());
         UIStyleSheet addStyleSheetFile(const std::string& path);   // an asset path of a .css file
+
+        // --- #258: world anchors (UIDocumentSystem::setWorldAnchor) ---
+        // `element` of this document follows a world point: target's world position plus offset
+        // (offset itself when target is NULL_ENTITY) in targetScene, seen through its camera
+        // (targetScene's main camera when NULL_ENTITY). Each frame, after everything moved, its
+        // left and top become that point's document px; it is hidden while the point is behind the
+        // camera or the target is inactive. Give it position: absolute. False (logged) for an
+        // element of another document or a document drawn into a texture or the world
+        bool setWorldAnchor(const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera = NULL_ENTITY);
+        // lets the element go (it stays where it was); false when it had no anchor
+        bool clearWorldAnchor(const UIElement& element);
+        // the anchors of this document's elements
+        size_t getWorldAnchorCount() const;
     };
 
 }

@@ -3,6 +3,8 @@
 
 #include "GraphCanvas.h"
 
+#include "widget/CanvasNavigation.h"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -214,10 +216,11 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     list->PushClipRect(origin, regionMax, true);
     list->AddRectFilled(origin, regionMax, IM_COL32(38, 38, 42, 255));
 
-    // view: pan and zoom
-    if (hovered && io.MouseWheel != 0.0f){
+    // view: pan and zoom (a wheel or a pinch zooms at the pointer, a two-finger drag pans)
+    const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered);
+    if (nav.zoomNotches() != 0.0f){
         const ImVec2 before = toCanvas(mouse);
-        zoom = std::min(2.5f, std::max(0.2f, zoom * std::pow(1.15f, io.MouseWheel)));
+        zoom = std::min(2.5f, std::max(0.2f, zoom * std::pow(1.15f, nav.zoomNotches())));
         const ImVec2 after = toCanvas(mouse);
         pan = add(pan, sub(before, after));
     }
@@ -226,6 +229,9 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     if (panning){
         pan = sub(pan, mul(io.MouseDelta, 1.0f / zoom));
     }
+    pan = sub(pan, mul(ImVec2(nav.panX, nav.panY), 1.0f / zoom));
+    // a two-finger double tap frames the selection (everything without one)
+    if (nav.frame) frameSelected(nodes);
 
     // grid
     const float step = gridSize * zoom;

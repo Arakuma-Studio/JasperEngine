@@ -127,6 +127,28 @@ TEST(ShaderManifest, Textures){
     EXPECT_TRUE(env->cube);
 }
 
+// `linear` marks a texture the shader reads as data (#91), `lookup` one it reads texel by texel
+// (#340): the import infers sRGB off, and a lossless unmipmapped cook, from them
+TEST(ShaderManifest, LinearAndLookupTextures){
+    const ShaderManifest manifest = shaderManifestParse("// @shader mesh\n"
+                                                       "// @texture u_timeTexture white \"Timing map\" linear\n"
+                                                       "// @texture u_paletteTexture white \"Palette\" lookup\n"
+                                                       "// @texture u_baseTexture white \"Base\"\n");
+    EXPECT_FALSE(manifest.hasErrors());
+    const ShaderManifestTexture* timing = manifest.findTexture("u_timeTexture");
+    ASSERT_NE(timing, nullptr);
+    EXPECT_TRUE(timing->linear);
+    EXPECT_FALSE(timing->lookup);
+    EXPECT_EQ(timing->label, "Timing map");
+    const ShaderManifestTexture* palette = manifest.findTexture("u_paletteTexture");
+    ASSERT_NE(palette, nullptr);
+    EXPECT_TRUE(palette->lookup);
+    EXPECT_FALSE(palette->linear);
+    ASSERT_NE(manifest.findTexture("u_baseTexture"), nullptr);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->linear);
+    EXPECT_FALSE(manifest.findTexture("u_baseTexture")->lookup);
+}
+
 TEST(ShaderManifest, FeaturesAndKeywords){
     const ShaderManifest manifest = shaderManifestParse(decalSource);
     ASSERT_NE(manifest.findFeature("VERTEX_COLOR"), nullptr);
@@ -548,6 +570,26 @@ TEST(ShaderManifest, TextureMain){
     EXPECT_EQ(shaderManifestParse("// @shader mesh\n").getMainTexture(), nullptr);
     const ShaderManifest twice = shaderManifestParse("// @shader mesh\n// @texture u_a white main\n// @texture u_b white main\n");
     EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main texture already"));
+}
+
+// #358: the colour Mesh.color writes, marked main or else a colour named baseColor; one main
+// only, and only a colour
+TEST(ShaderManifest, PropertyMainColor){
+    const ShaderManifest marked = shaderManifestParse(
+        "// @shader mesh\n// @property baseColor color (1, 1, 1, 1)\n// @property tint color (1, 1, 1, 1) \"Tint\" main\n");
+    EXPECT_FALSE(marked.hasErrors());
+    ASSERT_NE(marked.getMainColor(), nullptr);
+    EXPECT_EQ(marked.getMainColor()->member, "tint");
+    EXPECT_EQ(marked.findProperty("tint")->label, "Tint");
+    const ShaderManifest named = shaderManifestParse("// @shader mesh\n// @property glow hdrcolor (1, 1, 1, 1)\n// @property baseColor color (1, 1, 1, 1)\n");
+    ASSERT_NE(named.getMainColor(), nullptr);
+    EXPECT_EQ(named.getMainColor()->member, "baseColor");
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property baseColor vector4 (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    EXPECT_EQ(shaderManifestParse("// @shader mesh\n// @property glow color (1, 1, 1, 1)\n").getMainColor(), nullptr);
+    const ShaderManifest twice = shaderManifestParse("// @shader mesh\n// @property a color (1, 1, 1, 1) main\n// @property b color (1, 1, 1, 1) main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(twice, true, "is the main colour already"));
+    const ShaderManifest notColour = shaderManifestParse("// @shader mesh\n// @property a float 1 main\n");
+    EXPECT_TRUE(shaderManifestHasDiagnostic(notColour, true, "only a color or hdrcolor property"));
 }
 
 }  // namespace ShaderManifestTest_cpp

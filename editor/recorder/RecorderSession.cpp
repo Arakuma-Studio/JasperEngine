@@ -121,6 +121,12 @@ namespace {
     // late, or never) this long before the recording stops waiting for them (a screenshot's settle)
     constexpr auto kLoadLimit = std::chrono::seconds(120);
     constexpr auto kSettleLimit = std::chrono::seconds(6);
+    // a recording no game frame comes to for this long fails, rather than wait for ever (an app
+    // paused, a game held by something else than the recorder)
+    constexpr auto kStallLimit = std::chrono::seconds(30);
+    // the errors logged during a take its result repeats (the newest), each cut to this length
+    constexpr size_t kConsoleErrors = 3;
+    constexpr size_t kConsoleErrorChars = 600;
 
 }
 
@@ -136,6 +142,10 @@ mcp::Json Result::sidecarJson() const {
     }
     if (estimatedBytes > 0) j["estimated_bytes"] = estimatedBytes;
     if (freeBytes >= 0) j["free_bytes"] = freeBytes;
+    if (requestedFrames >= 0) j["requested_frames"] = requestedFrames;
+    if (playEnded) j["play_ended"] = true;
+    if (!requested.empty()) j["renamed_from"] = requested.generic_string();
+    if (!consoleErrors.empty()) j["console_errors"] = consoleErrors;
     return j;
 }
 
@@ -175,6 +185,7 @@ struct RecorderSession::Sink {
     std::string ffmpeg;
     std::string encoder;
     fs::path movie;          // the final file: nothing is written under this name but the whole movie
+    fs::path requested;      // the name asked for (movie is another when it existed and overwrite is off)
     fs::path video;          // what FFmpeg writes
     fs::path muxed;          // what the second pass writes
     vcs::ProcessStream process;
@@ -261,7 +272,8 @@ struct RecorderSession::Sink {
             }
             return true;
         }
-        movie = uniquePath(outputFile(settings, project, names));
+        requested = outputFile(settings, project, names);
+        movie = settings.overwrite ? requested : uniquePath(requested);
         fs::create_directories(movie.parent_path(), ec);
         if (ec) {
             error = "the output folder cannot be created (" + movie.parent_path().string() + "): " + ec.message();
@@ -623,8 +635,9 @@ struct RecorderSession::Sink {
             fail("publish", diskFull());
             return;
         }
-        // (it was free at the start; something else may have taken it meanwhile)
-        movie = uniquePath(movie);
+        // (it was free at the start; something else may have taken it meanwhile). Overwrite: the
+        // complete file replaces the old one in one rename, so the name never holds half of either
+        if (!settings.overwrite) movie = uniquePath(movie);
         const io::WriteResult published = io::publishFile(finished, movie);
         if (!published.ok()) {
             fail("publish", writeReason(published.code, published.message));
@@ -632,6 +645,7 @@ struct RecorderSession::Sink {
         }
         result.output = movie;
         result.files = {movie};
+        if (movie != requested) result.requested = requested;
     }
 
     // the video so far under <name>.partial.<ext> when it decodes to the end, without an error
@@ -745,6 +759,8 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     outputSize(current, gw > 0 ? gw : 1920, gh > 0 ? gh : 1080, maxTexture, width, height);
     noteSizeDowngrade(gw > 0 ? gw : 1920, gh > 0 ? gh : 1080, maxTexture);
     frameRange(current, first, last);
+    working.requestedFrames = last >= 0 ? last - first + 1 : -1;
+    logCursor = Out::lastLogId();
     sink = std::make_unique<Sink>();
     sink->settings = current;
     sink->project = host.projectPath ? host.projectPath() : fs::path();
@@ -788,6 +804,10 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
         working.downgrades.push_back({"audio", "captured", "none", "Capture Audio needs the recording to start with Play"});
         audio = false;
     }
+    // (a pause menu is a fine take: said, not refused)
+    if (playing && host.isPlayPaused && host.isPlayPaused()) {
+        working.warnings.push_back("Play is paused: the game does not advance in this take (its UI does); resume Play to record the game");
+    }
     if (audio && !AudioSystem::beginDeterministic()) {
         AudioSystem::endDeterministic();
         working.warnings.push_back("the deterministic audio driver did not start: no audio");
@@ -818,10 +838,12 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     recorded = 0;
     frameIndex = -1;
     settleGivenUp = false;
+    debugViewScene = nullptr;
     drawn = FrameMarks();
     // the game frames from now on are the recording's (frame 0: the first one Play runs)
-    gameFramesAtStart = Engine::getGameFrames();
+    gameFramesAtStart = Engine::getTotalGameFrames();
     gameFramesSeen = gameFramesAtStart;
+    stallFrames = gameFramesAtStart;
     previousFixedUiTime = HtmlUIClock::getFixedTime();
     recordingUiStart = HtmlUIClock::now();
     // Documents may load before Play's first frame. Holding their origin throughout arming
@@ -833,8 +855,13 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     recordingGameTime = HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME);
     recordingGameFrame = 0;
     HtmlUIClock::setFixedGameTime(recordingGameTime);
+    // and the Unscaled Time (Pausable) clock (#254), by the unscaled step of each frame the game is not paused in
+    previousFixedPausableTime = HtmlUIClock::getFixedPausableTime();
+    recordingPausableTime = HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE);
+    HtmlUIClock::setFixedPausableTime(recordingPausableTime);
     animationClocksAligned = false;
     startTime = Clock::now();
+    lastAdvance = startTime;
     startedPlay = false;
     currentState = State::Arming;
     if ((!playing || fromPlayStart) && host.resetUiDocuments) host.resetUiDocuments();
@@ -896,23 +923,40 @@ void RecorderSession::beginRecording() {
 }
 
 void RecorderSession::prepareFrame() {
-    if (!recording() || !host.isPlaying() || Engine::isSimulationHeld() || Engine::isPaused()) return;
-    const uint64_t frames = Engine::getGameFrames();
+    if (!recording() || !host.isPlaying()) return;
+    applyDebugView();
+    if (Engine::isSimulationHeld() || Engine::isPaused()) return;
+    const uint64_t frames = Engine::getTotalGameFrames();
     const uint64_t index = frames >= gameFramesAtStart ? frames - gameFramesAtStart : 0;
     HtmlUIClock::setFixedTime(recordingUiStart + (double)index / current.frameRate + RECORDER_BOUNDARY_NUDGE);
     // game time moves by the scaled step of each recorded frame (Engine.timeScale read per frame)
     if (index > recordingGameFrame) {
         recordingGameTime += (double)(index - recordingGameFrame) * Engine::getTimeScale() / current.frameRate;
+        if (Engine::getTimeScale() > 0.0f)
+            recordingPausableTime += (double)(index - recordingGameFrame) / current.frameRate;
         recordingGameFrame = index;
     }
     HtmlUIClock::setFixedGameTime(recordingGameTime + RECORDER_BOUNDARY_NUDGE);
+    HtmlUIClock::setFixedPausableTime(recordingPausableTime + RECORDER_BOUNDARY_NUDGE);
     if (!animationClocksAligned) {
-        // frame zero: CSS and both anime clocks at their initial values
+        // frame zero: CSS and the anime clocks at their initial values
         // anime's timers start at the frame's unnudged time, as the documents' CSS does
         AnimEngine::instance().alignClockSources(HtmlUIClock::now() - RECORDER_BOUNDARY_NUDGE,
-                                                 HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME) - RECORDER_BOUNDARY_NUDGE);
+                                                 HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME) - RECORDER_BOUNDARY_NUDGE,
+                                                 HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE) - RECORDER_BOUNDARY_NUDGE);
         animationClocksAligned = true;
     }
+}
+
+// The shadow debug view asked for, on the game's scene from its first frame (a scene a game loads
+// later gets it when it becomes the game's)
+void RecorderSession::applyDebugView() {
+    if (current.shadowDebugView == 0 || !host.gameScene) return;
+    Scene* scene = host.gameScene();
+    if (!scene || scene == debugViewScene) return;
+    debugViewScene = scene;
+    debugViewBefore = static_cast<int>(scene->getShadowDebugView());
+    scene->setShadowDebugView(static_cast<ShadowDebugView>(current.shadowDebugView));
 }
 
 bool RecorderSession::assetsLoading() const {
@@ -967,7 +1011,7 @@ void RecorderSession::captureFrame() {
     const FrameMarks before = drawn;
     drawn = readMarks();
     const bool drawnReady = drawnWithAllReady(before, drawn);
-    const uint64_t frames = Engine::getGameFrames();
+    const uint64_t frames = Engine::getTotalGameFrames();
     // frames run while Play is not running (none should) are not the recording's
     if (!host.isPlaying()) {
         if (currentState == State::Arming) {
@@ -1070,6 +1114,29 @@ void RecorderSession::recordFrame() {
         return;
     }
     recorded++;
+    if (onProgress) onProgress(recorded);
+}
+
+// No game frame for kStallLimit, outside a hold (which has its own limits): the recording fails
+// saying what holds the game, rather than wait for ever
+void RecorderSession::checkStall() {
+    const Clock::time_point now = Clock::now();
+    const uint64_t frames = Engine::getTotalGameFrames();
+    if (holdingFrame || frames != stallFrames) {
+        stallFrames = frames;
+        lastAdvance = now;
+        return;
+    }
+    const auto limit = sink->faults.stallLimitMs >= 0 ? std::chrono::milliseconds(sink->faults.stallLimitMs)
+                                                      : std::chrono::duration_cast<std::chrono::milliseconds>(kStallLimit);
+    if (now - lastAdvance <= limit) return;
+    std::string why = "is the Game view drawn?";
+    if (Engine::isPaused()) why = "the app is paused (send_input app resume)";
+    else if (Engine::isSimulationHeld()) why = "the game is held (an input replay or a shot being read)";
+    char seconds[32];
+    std::snprintf(seconds, sizeof(seconds), "%.1f", (double)limit.count() / 1000.0);
+    sink->fail("stalled", "no game frame ran for " + std::string(seconds) + " s at frame " + std::to_string(std::max<int64_t>(frameIndex, 0)) + ": " + why);
+    finish();
 }
 
 void RecorderSession::update() {
@@ -1080,12 +1147,16 @@ void RecorderSession::update() {
             sink.reset();
             serial++;
             currentState = State::Idle;
-            if (result.ok) {
+            if (result.ok && result.playEnded) {
+                Out::warning("Recorded only %lld of %lld frames to %s: Play ended first", (long long)result.frames, (long long)result.requestedFrames,
+                             result.output.string().c_str());
+            } else if (result.ok) {
                 Out::success("Recorded %lld frames to %s", (long long)result.frames, result.output.string().c_str());
             } else {
                 Out::error("Recording failed: %s", result.error.c_str());
             }
             startWarning.clear();
+            onProgress = nullptr;
             if (onFinished) {
                 auto callback = std::move(onFinished);
                 onFinished = nullptr;
@@ -1111,23 +1182,46 @@ void RecorderSession::update() {
     // (a frame held for what it waits for is not recorded yet)
     const bool done = last >= 0 && frameIndex >= last && !holdingFrame;
     if (done || !host.isPlaying()) {
+        // Play ended on its own (a script crash) or by a stop before the frames asked for: a short take
+        if (!done && last >= 0) {
+            working.playEnded = true;
+            working.warnings.push_back("Play ended after " + std::to_string(recorded) + " of " + std::to_string(last - first + 1) + " frames");
+        }
+        // (before Play stops: the edit-time scene keeps its own view after it)
+        restoreDebugView();
         if (done && current.exitPlayMode && host.isPlaying() && host.stopPlay) host.stopPlay();
         finish();
+        return;
     }
+    if (sink) checkStall();
 }
 
 void RecorderSession::stop() {
     if (currentState == State::Arming || currentState == State::Recording) {
+        restoreDebugView();
         if (current.exitPlayMode && startedPlay && host.isPlaying() && host.stopPlay) host.stopPlay();
         finish();
     }
 }
 
+void RecorderSession::restoreDebugView() {
+    if (!debugViewScene) return;
+    // the game's scene still, or an edit-time one (Play reuses it): a scene the game loaded and
+    // let go is not touched
+    Scene* scene = debugViewScene;
+    debugViewScene = nullptr;
+    const bool alive = (host.gameScene && host.gameScene() == scene) || (host.isEditScene && host.isEditScene(scene));
+    if (alive) scene->setShadowDebugView(static_cast<ShadowDebugView>(debugViewBefore));
+}
+
 void RecorderSession::restoreEngine() {
+    restoreDebugView();
     releaseHold();
     HtmlUIClock::setFixedTime(previousFixedUiTime);
     HtmlUIClock::setFixedGameTime(previousFixedGameTime);
-    AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME));
+    HtmlUIClock::setFixedPausableTime(previousFixedPausableTime);
+    AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME),
+                                             HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
     Engine::setFixedDeltatime(previousFixedDelta);
     if (host.setGameRenderSize) host.setGameRenderSize(0, 0);
     if (audio) {
@@ -1147,6 +1241,13 @@ void RecorderSession::finish() {
     working.scene = sink ? sink->names.scene : std::string();
     working.take = current.take;
     working.startFrame = first;
+    // what went wrong in the game meanwhile, in its own words (a script error that ended Play)
+    working.consoleErrors.clear();
+    for (const LogEntry& entry : Out::getLogsSince(logCursor, 0, true)) {
+        if (entry.type != LogType::Error) continue;
+        working.consoleErrors.push_back(entry.message.size() > kConsoleErrorChars ? entry.message.substr(0, kConsoleErrorChars) + "..." : entry.message);
+        if (working.consoleErrors.size() > kConsoleErrors) working.consoleErrors.erase(working.consoleErrors.begin());
+    }
     const Clock::time_point started = startTime;
     Sink* s = sink.get();
     // the take after this one
@@ -1158,7 +1259,11 @@ void RecorderSession::finish() {
         }
         working.wallSeconds = std::chrono::duration<double>(Clock::now() - started).count();
         working.ok = working.error.empty() && working.frames > 0;
-        if (working.error.empty() && working.frames == 0) working.error = "no frame was recorded";
+        if (working.error.empty() && working.frames == 0) {
+            working.error = "no frame was recorded";
+            if (working.playEnded) working.error += ": Play ended before its first frame";
+            if (!working.consoleErrors.empty()) working.error += " (the last error logged: " + working.consoleErrors.back() + ")";
+        }
         // the sidecar next to what stayed: the output, or the partial (nothing is written at the
         // output's path of a failed recording)
         const fs::path& described = working.ok ? working.output : working.partial;

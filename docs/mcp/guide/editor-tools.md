@@ -63,7 +63,8 @@ with sRGB 0-1 colours, at most 8 keys of each. Errors name the path (`keys[2][4]
 ## Recording the game
 
 `record_game` records the Game view as a job: it enters Play when needed, runs the game at
-exactly 1/fps per frame (frame k is game time k/fps, the same on every machine) and writes:
+exactly 1/fps per frame (frame k is game time k/fps; `Time.time`, `Time.frameCount` and the
+shader clock start at 0 with Play, so two takes of a scene see the same clocks) and writes:
 
 - `format: "png"`: a sequence `Recordings/<Scene>_<Take>/frame_0000.png...` (no FFmpeg needed);
 - `"mp4"` (H.264) or `"mov"` (ProRes 422 HQ): through the user's FFmpeg (`JASPER_FFMPEG`,
@@ -74,8 +75,18 @@ the Recorder window's resolution); `audio: true` mixes the game's sound in (from
 only). The result is the sidecar (`frames, fps, width, height, encoder, scene, take,
 startFrame, warnings, wallSeconds`) with `files` or `movie`; `<output>.recording.json` holds the
 same. `report` compares the time taken with the `estimate` the job got at submit and lists its
-`fallbacks` (another encoder than libx264, a clamped size or fps, audio dropped): tell the user. `cancel_job` stops early and still finalises. A `play` `fixed_fps` is replaced while
-recording and restored after (`overrode_fixed_fps`).
+`fallbacks` (another encoder than libx264, a clamped size or fps, audio dropped, `output`: the
+movie's name was taken): tell the user. A movie whose name exists becomes `<name> (2)` unless
+`overwrite: true`. `get_job` reports `progress` (frames recorded of those asked). `cancel_job`
+stops early and still finalises. A `play` `fixed_fps` is replaced while recording and restored
+after (`overrode_fixed_fps`).
+
+The take fails when Play ends before its last frame (a script crash): the text names the last
+error, the frames recorded stay in the output. Recording a paused Play records the frozen game
+with its UI going on (a warning); `play action resume` first to record gameplay. A Lua file saved
+during a take reloads in it (at a frame the sidecar does not record). `shadows_debug_view:
+"shadow_factor"` records the main light's lit fraction as grey (a shadow mask); `"cascades"` tints
+each cascade, as the Scene view's debug view.
 
 Fresh recordings restart the recorded stack's HTML UI documents at the current UI epoch
 before Play initializes scripts. CSS and `anime` begin at their relative time zero, hold

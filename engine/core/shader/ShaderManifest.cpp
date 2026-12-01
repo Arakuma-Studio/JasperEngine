@@ -771,6 +771,12 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                         report(lineNumber, true, "@property instance= takes fx.x, fx.y, fx.z or fx.w, on a one-number property");
                         valid = false;
                     }
+                }else if (!args[a].quoted && lower(args[a].text) == "main"){
+                    if (!isColorKind(property.kind)){
+                        report(lineNumber, true, "@property '" + property.member + "' main: only a color or hdrcolor property is the main colour");
+                        valid = false;
+                    }
+                    property.main = true;
                 }else if (args[a].quoted && property.label.empty()){
                     property.label = args[a].text;
                 }else{
@@ -778,12 +784,20 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                     valid = false;
                 }
             }
+            if (valid && property.main){
+                for (const ShaderManifestProperty& other : properties){
+                    if (other.main){
+                        report(lineNumber, true, "@property '" + property.member + "' main: '" + other.member + "' is the main colour already");
+                        valid = false;
+                    }
+                }
+            }
             if (valid)
                 properties.push_back(property);
 
         }else if (directive == "texture"){
             if (args.size() < 2){
-                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [feature=F] [default[F]=<default>]");
+                report(lineNumber, true, "@texture takes <uniform> <default> [\"label\"] [cube] [main] [linear] [lookup] [feature=F] [default[F]=<default>]");
                 continue;
             }
             auto parseDefault = [](const std::string& name, ShaderTextureDefault& value){
@@ -835,6 +849,10 @@ void ShaderManifest::parse(const std::string& source, const std::string& file){
                     texture.cube = true;
                 }else if (!args[a].quoted && lower(args[a].text) == "main"){
                     texture.main = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "linear"){
+                    texture.linear = true;
+                }else if (!args[a].quoted && lower(args[a].text) == "lookup"){
+                    texture.lookup = true;
                 }else if (args[a].quoted && texture.label.empty()){
                     texture.label = args[a].text;
                 }else{
@@ -1315,6 +1333,17 @@ const ShaderManifestTexture* ShaderManifest::getMainTexture() const{
             return &texture;
     }
     return textures.empty() ? nullptr : &textures.front();
+}
+
+const ShaderManifestProperty* ShaderManifest::getMainColor() const{
+    const ShaderManifestProperty* named = nullptr;
+    for (const ShaderManifestProperty& property : properties){
+        if (property.main)
+            return &property;
+        if (!named && property.member == "baseColor" && isColorKind(property.kind))
+            named = &property;
+    }
+    return named;
 }
 
 const ShaderManifestPalette* ShaderManifest::findPalette(const std::string& uniform) const{
@@ -2014,6 +2043,25 @@ bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>
     if (path.empty())
         return false;
     textures.push_back({uniform, Texture(path)});
+    return true;
+}
+
+bool ShaderLibraryValues::setTexture(std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform, const Texture& texture){
+    for (size_t t = 0; t < textures.size(); t++){
+        if (textures[t].first != uniform)
+            continue;
+        if (texture.empty()){
+            textures.erase(textures.begin() + t);
+            return true;
+        }
+        if (textures[t].second == texture)
+            return false;
+        textures[t].second = texture;
+        return true;
+    }
+    if (texture.empty())
+        return false;
+    textures.push_back({uniform, texture});
     return true;
 }
 

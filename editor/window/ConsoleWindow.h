@@ -74,6 +74,7 @@ namespace jasperengine::editor {
         bool needsRebuild;
 
         ImGuiTextFilter filter;
+        bool focusSearchRequested = false;    // Ctrl+F: the search field takes the keyboard next frame
         bool searchMatchCase;
         bool severityFilters[SEVERITY_COUNT];
         // Category filter: every category seen, and those unticked
@@ -153,6 +154,8 @@ namespace jasperengine::editor {
         bool isListFocused() const { return listFocused; }
         bool hasSelectedMessage() const;
         void copySelectedMessage();
+        // Ctrl+F (Cmd+F): the search field takes the keyboard
+        void focusSearch() { focusSearchRequested = true; }
 
         // Toolbar toggles (MCP preferences)
         bool isClearOnPlay() const { return clearOnPlay; }

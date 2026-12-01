@@ -9,6 +9,7 @@
 #include "tools/W4Shared.h"
 
 #include "Project.h"
+#include "asset/AssetTypes.h"
 #include "animation/AnimationClipDocument.h"
 #include "graph/GraphDocument.h"
 #include "graph/GraphRegistry.h"
@@ -366,7 +367,7 @@ void McpAutoSync::walkDir(const std::string& rel, std::vector<Change>* changes, 
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (!isSkippedDirName(name) && entersFolder(*it, child)) walkDir(child, changes, depth + 1);
+            if (!isSkippedDirName(name) && !AssetTypes::isNestedProject(it->path()) && entersFolder(*it, child)) walkDir(child, changes, depth + 1);
             continue;
         }
         if (!tracks(child)) continue;
@@ -506,7 +507,7 @@ void McpAutoSync::checkDir(const std::string& rel, std::vector<Change>& changes)
         std::error_code typeEc;
         const std::string child = childOf(rel, name);
         if (it->is_directory(typeEc)) {
-            if (isSkippedDirName(name) || !entersFolder(*it, child)) continue;
+            if (isSkippedDirName(name) || AssetTypes::isNestedProject(it->path()) || !entersFolder(*it, child)) continue;
             presentDirs.insert(child);
             if (!dirs.count(child)) walkDir(child, &changes, 1);
             continue;
@@ -1048,7 +1049,6 @@ bool McpAutoSync::takeJournal(std::vector<Change>& found, bool settling) {
 }
 
 void McpAutoSync::afterCall(McpContext& ctx, const std::string& tool, std::chrono::system_clock::time_point start) {
-    if (writingCalls > 0) writingCalls--;
     bool rebased = false;
     if (tool == "sync_files" || !ensureRoot(ctx, &rebased) || rebased) return;
 

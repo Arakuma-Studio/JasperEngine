@@ -102,4 +102,34 @@ TEST(SpriteInlineFrames, SlicedDrawModeIsAdditive) {
     EXPECT_EQ(spriteNode(again)["someFutureKey"].as<int>(), 7);
 }
 
+// #549: a legacy sprite sized by its frame saves 0 x 0, so it follows its frames again once loaded
+// (it saved the size it took and kept it); a size set by hand saves as it is. #371: Flip Y
+// (mirrorY) is additive, written only when set.
+TEST(SpriteInlineFrames, FrameSizeSavesAsZeroAndFlipYIsAdditive) {
+    YAML::Node root = YAML::Load(readText(fixture("migrations/scene-v7-sprites.scene")));
+    root["formatVersion"] = StreamMigrations::currentVersion(DocumentKind::Scene);
+    DecodedScene decoded = decodeSceneText(YAML::Dump(root));
+    SpriteComponent& sprite = decoded.scene->scene->getComponent<SpriteComponent>(heroOf(decoded));
+    ASSERT_TRUE(sprite.sheet.empty());
+    // what MeshSystem::createSprite leaves on a sprite at 0 x 0 showing a 26 x 48 frame
+    sprite.width = sprite.autoWidth = 26;
+    sprite.height = sprite.autoHeight = 48;
+    {
+        YAML::Node saved = encodeScene(decoded);
+        EXPECT_EQ(spriteNode(saved)["width"].as<unsigned int>(), 0u);
+        EXPECT_EQ(spriteNode(saved)["height"].as<unsigned int>(), 0u);
+        EXPECT_FALSE(spriteNode(saved)["mirrorY"]);
+    }
+    sprite.width = 30;
+    sprite.mirrorY = true;
+    YAML::Node saved = encodeScene(decoded);
+    EXPECT_EQ(spriteNode(saved)["width"].as<unsigned int>(), 30u);
+    EXPECT_EQ(spriteNode(saved)["height"].as<unsigned int>(), 48u);
+    ASSERT_TRUE(spriteNode(saved)["mirrorY"]);
+    EXPECT_EQ(saved["formatVersion"].as<int>(), StreamMigrations::currentVersion(DocumentKind::Scene));
+    DecodedScene loaded = decodeSceneText(YAML::Dump(saved));
+    EXPECT_EQ(loaded.report.dropped(), 0u);
+    EXPECT_TRUE(loaded.scene->scene->getComponent<SpriteComponent>(heroOf(loaded)).mirrorY);
+}
+
 }  // namespace SpriteInlineFramesTest_cpp

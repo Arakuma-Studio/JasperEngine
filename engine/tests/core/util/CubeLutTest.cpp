@@ -424,13 +424,18 @@ TEST(CubeLut, ProposesEncoding){
         EXPECT_NE(reason.find(std::string(name) + ", which is not supported"), std::string::npos) << reason;
     }
 
-    // a setting other than AUTO is used as it is; a strip is always sRGB display colour
+    // a setting other than AUTO is used as it is, for a strip too (#354: a strip ignored it);
+    // a strip's AUTO is sRGB display colour
     const CubeLut log = parseFixture("arri_logc_look.cube");
     EXPECT_EQ(resolveEncoding(LutInputEncoding::CINEON, log), LutInputEncoding::CINEON);
     CubeLut strip = log;
     strip.fromStrip = true;
-    EXPECT_EQ(resolveEncoding(LutInputEncoding::LOGC3, strip), LutInputEncoding::SRGB);
-    EXPECT_EQ(stageOf(LutInputEncoding::LOGC3, strip), LutStage::DISPLAY);
+    EXPECT_EQ(resolveEncoding(LutInputEncoding::AUTO, strip), LutInputEncoding::SRGB);
+    EXPECT_EQ(stageOf(LutInputEncoding::AUTO, strip), LutStage::DISPLAY);
+    EXPECT_EQ(resolveEncoding(LutInputEncoding::LOGC3, strip), LutInputEncoding::LOGC3);
+    EXPECT_EQ(stageOf(LutInputEncoding::LOGC3, strip), LutStage::SCENE);
+    EXPECT_EQ(resolveEncoding(LutInputEncoding::GAMMA22, strip), LutInputEncoding::GAMMA22);
+    EXPECT_EQ(stageOf(LutInputEncoding::GAMMA22, strip), LutStage::DISPLAY);
 
     // display input is sRGB, or linear up to 1; a log curve, or linear over a scene range, is scene
     const CubeLut unit = parseFixture("unnamed_display.cube");
@@ -442,6 +447,56 @@ TEST(CubeLut, ProposesEncoding){
     for (LutInputEncoding encoding : {LutInputEncoding::LOGC3, LutInputEncoding::ACESCCT, LutInputEncoding::CINEON,
                                       LutInputEncoding::DAVINCI_INTERMEDIATE})
         EXPECT_EQ(stageOf(encoding, unit), LutStage::SCENE) << (int)encoding;
+}
+
+// #354: a strip read with each display encoding. Its cells hold f(x) = x^2 of their sRGB
+// coordinate (a strip baked in sRGB), so sRGB gives back the engine colour of f(sRGB(e)), and
+// GAMMA22 (the reading before strips followed sRGB) looks the cell up at the engine display colour
+// e itself and returns it as it is: f(e)
+TEST(CubeLut, StripHonoursDisplayEncoding){
+    PostColorLut::Strip image;
+    image.size = 16;
+    image.width = 16 * 16;
+    image.rgb.resize((size_t)image.width * image.size * 3);
+    auto cell = [](int i){ const float x = (float)i / 15.0f; return (uint8_t)std::lround(x * x * 255.0f); };
+    for (int y = 0; y < image.size; y++){
+        for (int x = 0; x < image.width; x++){
+            // Unity's layout: green from the bottom row up, blue the slice
+            uint8_t* p = &image.rgb[((size_t)y * image.width + x) * 3];
+            p[0] = cell(x % 16);
+            p[1] = cell(15 - y);
+            p[2] = cell(x / 16);
+        }
+    }
+    CubeLut strip;
+    PostColorLut::stripToCubeLut(image, strip);
+    ASSERT_TRUE(strip.fromStrip);
+
+    // a value on the grid in both readings: e = 1/3 is the cell 5 in the gamma reading
+    const float e = 5.0f / 15.0f;
+    const Vector3 engine(e, e, e);
+    const Vector3 gamma = applyDisplayStage(strip, LutInputEncoding::GAMMA22, engine);
+    const float expected = cell(5) / 255.0f;
+    EXPECT_NEAR(gamma.x, expected, 1e-4f);
+    EXPECT_NEAR(gamma.y, expected, 1e-4f);
+    EXPECT_NEAR(gamma.z, expected, 1e-4f);
+
+    // AUTO and SRGB agree for a strip, and differ from the gamma reading in the darks
+    const Vector3 automatic = applyDisplayStage(strip, LutInputEncoding::AUTO, engine);
+    const Vector3 srgb = applyDisplayStage(strip, LutInputEncoding::SRGB, engine);
+    EXPECT_FLOAT_EQ(automatic.x, srgb.x);
+    EXPECT_GT(std::fabs(srgb.x - gamma.x), 0.01f) << "sRGB " << srgb.x << ", gamma 2.2 " << gamma.x;
+
+    // through the baked colour LUT (the grade's display stage): a set encoding changes a strip's bake
+    PostProcessingSettings settings;
+    settings.colorGradingEnabled = true;
+    settings.lutContribution = 1.0f;
+    settings.lutTexture.path = "strip.png";
+    std::vector<uint8_t> automaticBake, gammaBake;
+    PostColorLut::bake(settings, &strip, PostColorLut::Stage::GRADE, 16, automaticBake);
+    settings.lutInputEncoding = LutInputEncoding::GAMMA22;
+    PostColorLut::bake(settings, &strip, PostColorLut::Stage::GRADE, 16, gammaBake);
+    EXPECT_NE(automaticBake, gammaBake);
 }
 
 // an identity table read in each log encoding gives the linear colour back over its range
@@ -459,7 +514,7 @@ TEST(CubeLut, LogEncodingsRoundTrip){
             EXPECT_NEAR(out.z, c.z, 1e-3f + c.z * 1e-3f) << (int)encoding;
         }
     }
-    for (LutInputEncoding encoding : {LutInputEncoding::SRGB, LutInputEncoding::LINEAR}){
+    for (LutInputEncoding encoding : {LutInputEncoding::SRGB, LutInputEncoding::LINEAR, LutInputEncoding::GAMMA22}){
         const Vector3 c(0.02f, 0.5f, 1.0f);
         const Vector3 out = applyDisplayStage(identity, encoding, c);
         EXPECT_NEAR(out.x, c.x, 1e-5f) << (int)encoding;

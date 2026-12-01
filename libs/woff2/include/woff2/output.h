@@ -9,6 +9,10 @@
 #ifndef WOFF2_WOFF2_OUT_H_
 #define WOFF2_WOFF2_OUT_H_
 
+// JasperEngine patch: newer libstdc++ (GCC 16) no longer brings uint8_t through the headers below
+#include <stdint.h>
+#include <stddef.h>
+
 #include <algorithm>
 #include <cstring>
 #include <memory>

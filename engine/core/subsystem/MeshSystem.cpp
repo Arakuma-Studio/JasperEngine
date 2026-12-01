@@ -64,6 +64,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <map>
 #include <mutex>
 #include <set>
@@ -752,6 +753,50 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
     submesh.needUpdateTexture = true;
 }
 
+uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material& to) {
+    uint64_t fields = 0;
+    auto flag = [&fields](bool changed, uint64_t bit) {
+        if (changed) fields |= bit;
+    };
+    // the groups applySubmeshOverride restores under one bit
+    flag(from.baseColorFactor != to.baseColorFactor, SubmeshOverride_BaseColorFactor);
+    flag(from.metallicFactor != to.metallicFactor, SubmeshOverride_MetallicFactor);
+    flag(from.roughnessFactor != to.roughnessFactor, SubmeshOverride_RoughnessFactor);
+    flag(from.alphaCutoff != to.alphaCutoff, SubmeshOverride_AlphaCutoff);
+    flag(from.foliageTransmission != to.foliageTransmission, SubmeshOverride_FoliageTransmission);
+    flag(from.emissiveFactor != to.emissiveFactor, SubmeshOverride_EmissiveFactor);
+    flag(from.alphaMode != to.alphaMode, SubmeshOverride_AlphaMode);
+    flag(!(from.name == to.name), SubmeshOverride_MaterialName);
+    flag(!(from.baseColorTexture == to.baseColorTexture) || from.baseColorTexCoord != to.baseColorTexCoord, SubmeshOverride_BaseColorTexture);
+    flag(!(from.emissiveTexture == to.emissiveTexture) || from.emissiveTexCoord != to.emissiveTexCoord, SubmeshOverride_EmissiveTexture);
+    flag(!(from.metallicRoughnessTexture == to.metallicRoughnessTexture) || from.metallicRoughnessTexCoord != to.metallicRoughnessTexCoord,
+         SubmeshOverride_MetallicRoughnessTexture);
+    flag(!(from.occlusionTexture == to.occlusionTexture) || from.occlusionTexCoord != to.occlusionTexCoord, SubmeshOverride_OcclusionTexture);
+    flag(!(from.normalTexture == to.normalTexture) || from.normalTexCoord != to.normalTexCoord, SubmeshOverride_NormalTexture);
+    flag(!(from.shader == to.shader), SubmeshOverride_Shader);
+    flag(!(from.shaderParams == to.shaderParams), SubmeshOverride_ShaderParams);
+    flag(!(from.shaderTextures == to.shaderTextures), SubmeshOverride_ShaderTextures);
+    flag(from.shaderFeatures != to.shaderFeatures, SubmeshOverride_ShaderFeatures);
+    flag(!(from.shaderGlobalBindings == to.shaderGlobalBindings), SubmeshOverride_ShaderGlobalBindings);
+    flag(!(from.shaderPalettes == to.shaderPalettes), SubmeshOverride_ShaderPalettes);
+    flag(from.blendMode != to.blendMode || from.getBlendFactors() != to.getBlendFactors(), SubmeshOverride_BlendMode);
+    flag(from.cullMode != to.cullMode, SubmeshOverride_CullMode);
+    flag(from.depthWrite != to.depthWrite, SubmeshOverride_DepthWrite);
+    flag(from.depthTest != to.depthTest, SubmeshOverride_DepthTest);
+    flag(from.depthOffsetFactor != to.depthOffsetFactor || from.depthOffsetUnits != to.depthOffsetUnits, SubmeshOverride_DepthOffset);
+    flag(from.sortPriority != to.sortPriority, SubmeshOverride_SortPriority);
+    flag(from.lighting != to.lighting, SubmeshOverride_Lighting);
+    flag(from.stencil != to.stencil, SubmeshOverride_Stencil);
+    flag(from.colorWrite != to.colorWrite, SubmeshOverride_ColorWrite);
+    flag(!(from.extraPass == to.extraPass), SubmeshOverride_ExtraPass);
+    flag(from.stochasticTiling != to.stochasticTiling || from.stochasticCellSize != to.stochasticCellSize ||
+         from.stochasticBlendSharpness != to.stochasticBlendSharpness || from.stochasticContrast != to.stochasticContrast ||
+         from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
+    flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
+    flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
+    return fields;
+}
+
 void MeshSystem::restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded) {
     MaterialPbrExtensions result = saved;
     const MaterialPbrExtensions& fresh = loaded.get();
@@ -905,6 +950,16 @@ bool MeshSystem::usesTextureRect(const Submesh& submesh){
     return submesh.hasTextureRect || textureRect != Rect(0.0f, 0.0f, 1.0f, 1.0f);
 }
 
+namespace{
+    // a normalized frame rect's size in texels of a texture (no rect: the whole of it)
+    void spriteFramePixels(const Rect& rect, unsigned int texWidth, unsigned int texHeight, unsigned int& width, unsigned int& height){
+        const float w = std::fabs(rect.getWidth()) > 0.0f ? std::fabs(rect.getWidth()) : 1.0f;
+        const float h = std::fabs(rect.getHeight()) > 0.0f ? std::fabs(rect.getHeight()) : 1.0f;
+        width = (unsigned int)std::max(1L, std::lround(w * (float)texWidth));
+        height = (unsigned int)std::max(1L, std::lround(h * (float)texHeight));
+    }
+}
+
 bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, CameraComponent& camera){
     // Check texture loading state BEFORE clearing the buffer to avoid leaving
     // the mesh with an empty vertex buffer when the texture is still loading.
@@ -942,12 +997,20 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
 
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
 
-    if (texWidth == 0 || texHeight == 0){
+    const bool textureSized = texWidth != 0 && texHeight != 0;
+    if (!textureSized){
         texWidth = sprite.width;
         texHeight = sprite.height;
     }
 
-    if (sprite.width == 0 && sprite.height == 0){
+    if (textureSized && ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized())){
+        // #549: a sprite at 0 x 0 is the size of the frame it shows, as a sheet sprite is
+        // (setSpriteFrameRect rebuilds it for a frame of another size)
+        unsigned int frameWidth = 0, frameHeight = 0;
+        spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, frameWidth, frameHeight);
+        sprite.width = sprite.autoWidth = frameWidth;
+        sprite.height = sprite.autoHeight = frameHeight;
+    }else if (sprite.width == 0 && sprite.height == 0){
         sprite.width = texWidth;
         sprite.height = texHeight;
     }
@@ -1695,12 +1758,25 @@ void MeshSystem::setSpriteFrameRect(MeshComponent& mesh, SpriteComponent& sprite
         frameRect = normalizeTileRect(frameRect, texture.getWidth(), texture.getHeight());
     }
 
-    if (changesSpriteInset(sprite, mesh.submeshes[0].textureRect, frameRect)){
+    if (changesSpriteInset(sprite, mesh.submeshes[0].textureRect, frameRect) || changesSpriteAutoSize(sprite, mesh, frameRect)){
         sprite.needUpdateSprite = true;
     }
 
     sprite.needUpdateFrameRect = false;
     mesh.submeshes[0].textureRect = frameRect;
+}
+
+bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect){
+    if (!sprite.isAutoSized() || !newRect.isNormalized())
+        return false;
+    const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
+    float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+    spriteSourceSize(sprite, mesh, textureW, textureH);
+    if (textureW <= 0.0f || textureH <= 0.0f)
+        return false;
+    unsigned int width = 0, height = 0;
+    spriteFramePixels(newRect, (unsigned int)textureW, (unsigned int)textureH, width, height);
+    return width != sprite.width || height != sprite.height;
 }
 
 namespace{
@@ -1729,6 +1805,28 @@ void MeshSystem::spriteSourceSize(const SpriteComponent& sprite, const MeshCompo
         width = (float)atlas->sourceWidth;
         height = (float)atlas->sourceHeight;
     }
+}
+
+int MeshSystem::shownInlineFrame(const SpriteComponent& sprite, const MeshComponent& mesh){
+    const Rect shown = sprite.needUpdateFrameRect ? sprite.pendingFrameRect : spriteSourceRect(sprite, mesh);
+    const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
+    float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+    spriteSourceSize(sprite, mesh, textureW, textureH);
+    for (unsigned int id = 0; id < sprite.numFramesRect; id++){
+        Rect rect = sprite.framesRect[id].rect;
+        if (!shown.isNormalized() || rect.isNormalized()){
+            // compare like with like
+        }else if (textureW > 0 && textureH > 0){
+            rect = Rect(rect.getX() / textureW, rect.getY() / textureH, rect.getWidth() / textureW, rect.getHeight() / textureH);
+        }
+        const float eps = 1e-4f;
+        if (std::fabs(rect.getX() - shown.getX()) < eps && std::fabs(rect.getY() - shown.getY()) < eps &&
+            std::fabs(std::fabs(rect.getWidth()) - std::fabs(shown.getWidth())) < eps &&
+            std::fabs(std::fabs(rect.getHeight()) - std::fabs(shown.getHeight())) < eps){
+            return (int)id;
+        }
+    }
+    return -1;
 }
 
 // createSprite sizes the inset by the frame, mirrored frames only flip the sign
@@ -3165,6 +3263,165 @@ void MeshSystem::remapMeshNodesByName(ModelComponent& model, const std::vector<i
     }
 }
 
+void MeshSystem::remapNodesByName(ModelComponent& model) {
+    const std::vector<tinygltf::Node>& nodes = model.gltfModel->nodes;
+    // the name a GameObject of node `idx` was given (buildGLTFNodeHierarchy names a nameless node)
+    auto namesNode = [&](int idx, Entity entity) {
+        const std::string name = scene->getEntityName(entity);
+        return name == nodes[idx].name || (nodes[idx].name.empty() && name == "Node " + std::to_string(idx));
+    };
+
+    // the node hierarchy holds every node (its bone and mesh mappings point into it); a generated
+    // skeleton only its bones. A saved GameObject that is gone (a scene the factories rebuilt) keeps
+    // its entry: the load makes what it needs, as before.
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    const std::map<int, Entity> saved = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+    // a hierarchy saved one GameObject per node: a node past them is new
+    bool unchanged = !hierarchy || saved.size() >= nodes.size();
+    for (auto it = saved.begin(); unchanged && it != saved.end(); ++it) {
+        if (scene->isEntityCreated(it->second) && (!isValidGLTFIndex(it->first, nodes) || !namesNode(it->first, it->second))) {
+            unchanged = false;
+        }
+    }
+    if (unchanged) {
+        return;
+    }
+
+    // Same index and name first, then the name alone, then the index for a GameObject the user
+    // renamed; a GameObject no node takes is left out of the mappings
+    std::map<int, Entity> paired;
+    std::vector<std::pair<int, Entity>> rest, gone;
+    for (const auto& [idx, entity] : saved) {
+        if (!scene->isEntityCreated(entity)) {
+            gone.emplace_back(idx, entity);
+        } else if (isValidGLTFIndex(idx, nodes) && namesNode(idx, entity)) {
+            paired[idx] = entity;
+        } else {
+            rest.emplace_back(idx, entity);
+        }
+    }
+    std::unordered_map<std::string, std::vector<int>> byName;
+    for (int idx = static_cast<int>(nodes.size()) - 1; idx >= 0; idx--) {
+        if (!nodes[idx].name.empty() && !paired.count(idx)) {
+            byName[nodes[idx].name].push_back(idx); // popped from the back: lowest index first
+        }
+    }
+    std::vector<std::pair<int, Entity>> unnamed;
+    bool moved = false;
+    for (const auto& [idx, entity] : rest) {
+        auto found = byName.find(scene->getEntityName(entity));
+        int target = -1;
+        while (found != byName.end() && !found->second.empty() && target < 0) {
+            const int candidate = found->second.back();
+            found->second.pop_back();
+            if (!paired.count(candidate)) target = candidate;
+        }
+        if (target >= 0) {
+            paired[target] = entity;
+            moved = moved || target != idx;
+        } else {
+            unnamed.emplace_back(idx, entity);
+        }
+    }
+    size_t lost = 0;
+    for (const auto& [idx, entity] : unnamed) {
+        if (isValidGLTFIndex(idx, nodes) && !paired.count(idx)) {
+            paired[idx] = entity;
+        } else {
+            lost++;
+        }
+    }
+    for (const auto& [idx, entity] : gone) {
+        if (!paired.count(idx)) paired[idx] = entity;
+    }
+
+    std::unordered_map<Entity, int> indexOf;
+    for (const auto& [idx, entity] : paired) {
+        indexOf[entity] = idx;
+    }
+    auto rekey = [&](std::map<int, Entity>& mapping) {
+        std::map<int, Entity> rekeyed;
+        for (const auto& [idx, entity] : mapping) {
+            auto found = indexOf.find(entity);
+            if (found != indexOf.end()) rekeyed[found->second] = entity;
+        }
+        mapping.swap(rekeyed);
+    };
+    if (hierarchy) {
+        model.nodesIdMapping = paired;
+        rekey(model.meshNodesMapping);
+        rekey(model.bonesIdMapping);
+    } else {
+        model.bonesIdMapping = paired;
+    }
+    model.bonesNameMapping.clear();
+    for (const auto& [idx, bone] : model.bonesIdMapping) {
+        model.bonesNameMapping[scene->getEntityName(bone)] = bone;
+    }
+
+    // what the saved GameObjects cannot cover: the joints of the file left without one
+    size_t missingJoints = 0;
+    std::string firstMissing;
+    for (const tinygltf::Skin& skin : model.gltfModel->skins) {
+        for (int joint : skin.joints) {
+            const std::map<int, Entity>& mapping = hierarchy ? model.nodesIdMapping : model.bonesIdMapping;
+            auto mapped = mapping.find(joint);
+            if (isValidGLTFIndex(joint, nodes) && (mapped == mapping.end() || !scene->isEntityCreated(mapped->second))) {
+                if (missingJoints++ == 0) firstMissing = nodes[joint].name;
+            }
+        }
+    }
+    if (lost > 0 || missingJoints > 0) {
+        Log::error("Model %s: its nodes changed since the scene was saved: %zu saved GameObject%s matched no node and "
+                   "%zu joint%s (first: \"%s\") have no GameObject; load the model again to rebuild its bones",
+                   model.filename.c_str(), lost, lost == 1 ? "" : "s", missingJoints, missingJoints == 1 ? "" : "s",
+                   firstMissing.c_str());
+    } else if (moved) {
+        Log::warn("Model %s: its nodes moved since the scene was saved: paired its GameObjects again by name", model.filename.c_str());
+    }
+}
+
+void MeshSystem::refreshBoneBinds(ModelComponent& model) {
+    const std::vector<tinygltf::Node>& nodes = model.gltfModel->nodes;
+    auto sameValue = [](const Vector3& a, const Vector3& b) {
+        return std::fabs(a.x - b.x) <= 1e-4f * std::max(1.0f, std::fabs(b.x)) && std::fabs(a.y - b.y) <= 1e-4f * std::max(1.0f, std::fabs(b.y)) &&
+               std::fabs(a.z - b.z) <= 1e-4f * std::max(1.0f, std::fabs(b.z));
+    };
+    for (const auto& [idx, bone] : model.bonesIdMapping) {
+        BoneComponent* boneComp = scene->findComponent<BoneComponent>(bone);
+        Transform* transform = scene->findComponent<Transform>(bone);
+        if (!boneComp || !transform || !isValidGLTFIndex(idx, nodes)) continue;
+        // the joint slot and inverse bind of the first skin listing it, as the loader's
+        for (size_t skinIndex = 0; skinIndex < model.gltfModel->skins.size(); skinIndex++) {
+            const std::vector<int>& joints = model.gltfModel->skins[skinIndex].joints;
+            auto joint = std::find(joints.begin(), joints.end(), idx);
+            if (joint != joints.end()) {
+                const size_t jointIndex = static_cast<size_t>(joint - joints.begin());
+                boneComp->index = static_cast<int>(jointIndex);
+                boneComp->offsetMatrix = getGLTFInverseBindMatrix(model, static_cast<int>(skinIndex), jointIndex);
+                break;
+            }
+        }
+        Vector3 position, scale;
+        Quaternion rotation;
+        getGLTFNodeMatrix(idx, model).decompose(position, scale, rotation);
+        // a bone still at the bind pose it was saved with follows the file's (a re-export, or the
+        // cook's Scale Factor); one posed since keeps its pose
+        const bool atBind = sameValue(transform->position, boneComp->bindPosition) && sameValue(transform->scale, boneComp->bindScale) &&
+                            std::fabs(transform->rotation.dot(boneComp->bindRotation)) >= 0.99999f;
+        if (atBind && !(sameValue(position, boneComp->bindPosition) && sameValue(scale, boneComp->bindScale) &&
+                        std::fabs(rotation.dot(boneComp->bindRotation)) >= 0.99999f)) {
+            transform->position = position;
+            transform->rotation = rotation;
+            transform->scale = scale;
+            transform->needUpdate = true;
+        }
+        boneComp->bindPosition = position;
+        boneComp->bindRotation = rotation;
+        boneComp->bindScale = scale;
+    }
+}
+
 bool MeshSystem::canEditModelHierarchy(const ModelComponent& model, std::string* reason) const {
     auto reject = [reason](const char* message) {
         if (reason) *reason = message;
@@ -3252,6 +3509,71 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
         return "";
     }
     return model.gltfModel->nodes[nodeIdx].name;
+}
+
+bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
+    out = SubmeshSource();
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
+    if (!mesh || submesh >= mesh->numSubmeshes || mesh->submeshes[submesh].sourcePrimitive < 0) {
+        return false;
+    }
+    // the model that built it: the GameObject itself, or the model a part belongs to (above it,
+    // unless the part was moved out)
+    auto owns = [&](const ModelComponent& model) {
+        auto has = [&](const std::map<int, Entity>& mapping) {
+            for (const auto& item : mapping)
+                if (item.second == meshEntity) return true;
+            return false;
+        };
+        return has(model.meshNodesMapping) || has(model.nodesIdMapping);
+    };
+    const ModelComponent* model = scene->findComponent<ModelComponent>(meshEntity);
+    for (Entity e = meshEntity; !model && e != NULL_ENTITY; ) {
+        const Transform* transform = scene->findComponent<Transform>(e);
+        e = transform ? transform->parent : NULL_ENTITY;
+        const ModelComponent* candidate = e != NULL_ENTITY ? scene->findComponent<ModelComponent>(e) : nullptr;
+        if (candidate && owns(*candidate)) model = candidate;
+    }
+    if (!model && scene->isComponentRegistered<ModelComponent>()) {
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size() && !model; i++)
+            if (owns(models->getComponentFromIndex(i))) model = &models->getComponentFromIndex(i);
+    }
+    if (!model) {
+        return false;
+    }
+    const Submesh& built = mesh->submeshes[submesh];
+    out.node = built.sourceNode;
+    out.primitive = built.sourcePrimitive;
+    if (model->gltfModel) {
+        const tinygltf::Model& gltf = *model->gltfModel;
+        if (!isValidGLTFIndex(built.sourceNode, gltf.nodes) || !isValidGLTFIndex(gltf.nodes[built.sourceNode].mesh, gltf.meshes)) {
+            return false;
+        }
+        const tinygltf::Mesh& gltfMesh = gltf.meshes[gltf.nodes[built.sourceNode].mesh];
+        if (!isValidGLTFIndex(built.sourcePrimitive, gltfMesh.primitives)) {
+            return false;
+        }
+        const tinygltf::Primitive& primitive = gltfMesh.primitives[built.sourcePrimitive];
+        if (isValidGLTFIndex(primitive.material, gltf.materials)) {
+            out.material = gltf.materials[primitive.material].name;
+        }
+        // an FBX import's slot (editor/util/GlbBuilder.cpp), and its material's name for an empty slot
+        if (primitive.extras.IsObject() && primitive.extras.Has("fbxMaterialSlot") && primitive.extras.Get("fbxMaterialSlot").IsNumber()) {
+            out.fbxSlot = primitive.extras.Get("fbxMaterialSlot").GetNumberAsInt();
+            if (out.material.empty() && primitive.extras.Has("fbxMaterial") && primitive.extras.Get("fbxMaterial").IsString()) {
+                out.material = primitive.extras.Get("fbxMaterial").Get<std::string>();
+            }
+        }
+        return true;
+    }
+    if (model->objModel) {
+        if (built.sourcePrimitive < static_cast<int>(model->objModel->materials.size())) {
+            out.material = model->objModel->materials[static_cast<size_t>(built.sourcePrimitive)].name;
+        }
+        return true;
+    }
+    return false;
 }
 
 std::map<int, Entity> MeshSystem::getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const {
@@ -3383,8 +3705,8 @@ bool MeshSystem::loadGLTFTexture(int textureIndex, ModelComponent& model, Textur
         auto applySampler = [&](){
             if (tex.sampler >= 0 && isValidGLTFIndex(tex.sampler, model.gltfModel->samplers)){
                 tinygltf::Sampler &sampler = model.gltfModel->samplers[tex.sampler];
-                texture.setMinFilter(convertFilter(sampler.minFilter));
-                texture.setMagFilter(convertFilter(sampler.magFilter));
+                texture.setMinFilter(convertFilter(sampler.minFilter, texture.getMinFilter()));
+                texture.setMagFilter(convertFilter(sampler.magFilter, texture.getMagFilter()));
                 texture.setWrapU(convertWrap(sampler.wrapS));
                 texture.setWrapV(convertWrap(sampler.wrapT));
             }else if (tex.sampler >= 0){
@@ -3784,7 +4106,7 @@ Entity MeshSystem::generateSketetalStructure(Entity entity, ModelComponent& mode
     return bone;
 }
 
-TextureFilter MeshSystem::convertFilter(int filter){
+TextureFilter MeshSystem::convertFilter(int filter, TextureFilter unset){
     if (filter==TINYGLTF_TEXTURE_FILTER_NEAREST){
         return TextureFilter::NEAREST;
     }else if (filter==TINYGLTF_TEXTURE_FILTER_LINEAR){
@@ -3799,7 +4121,9 @@ TextureFilter MeshSystem::convertFilter(int filter){
         return TextureFilter::LINEAR_MIPMAP_LINEAR;
     }
 
-    return TextureFilter::NEAREST;
+    // a sampler may leave its filters out (glTF lets the viewer choose; the FBX import's carry only
+    // the wrap modes): the texture keeps the filter it has, as one without a sampler does
+    return unset;
 }
 
 TextureWrap MeshSystem::convertWrap(int wrap){
@@ -4479,9 +4803,170 @@ void MeshSystem::updateTerrainAutoRanges(TerrainComponent& terrain){
 }
 
 // A generated primitive replaces the geometry: the mesh no longer shows its .mesh asset (S98 F1)
+// the 16-bit index layout the primitives write into: a mesh made from arrays with 32-bit indices
+// (createMesh) or a model leaves its own, a 4-byte stride and the submesh's index range
+static void resetPrimitiveIndices(MeshComponent& mesh){
+    mesh.indices.clear();
+    mesh.indices.setStride(sizeof(uint16_t));
+    mesh.indices.setRenderAttributes(true);
+    mesh.submeshes[0].attributes.erase(AttributeType::INDEX);
+}
+
 static void dropMeshAssetLink(MeshComponent& mesh){
     mesh.meshAsset.clear();
     mesh.loadedMeshAsset.clear();
+    resetPrimitiveIndices(mesh);
+}
+
+bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
+    std::string wanted = path;
+    std::replace(wanted.begin(), wanted.end(), '\\', '/');
+    while (wanted.compare(0, 2, "./") == 0)
+        wanted.erase(0, 2);
+    if (wanted.empty())
+        return false;
+    // asset paths are project-relative ("assets/..."): an assets-relative one finds them too
+    static const std::string assetsFolder = "assets/";
+    const std::string other = wanted.compare(0, assetsFolder.size(), assetsFolder) == 0 ? wanted.substr(assetsFolder.size()) : assetsFolder + wanted;
+    for (Scene* scene : Engine::getSceneLayers()){
+        if (!scene || !scene->isComponentRegistered<MeshComponent>())
+            continue;
+        auto meshes = scene->getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                const std::string& linked = mesh.submeshes[s].material.name.path;
+                if (!linked.empty() && (linked == wanted || linked == other)){
+                    out = mesh.submeshes[s].material;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
+                            const std::vector<Vector2>& uvs, const std::vector<Vector4>& colors, const std::vector<uint32_t>& indices,
+                            bool dynamic, std::string& error){
+    const size_t vertexCount = positions.size();
+    if (vertexCount == 0){
+        error = "positions is empty: give one Vector3 a vertex";
+        return false;
+    }
+    if (vertexCount > std::numeric_limits<uint32_t>::max()){
+        error = "too many vertices";
+        return false;
+    }
+    if (!normals.empty() && normals.size() != vertexCount){
+        error = "normals has " + std::to_string(normals.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    if (!uvs.empty() && uvs.size() != vertexCount){
+        error = "uvs has " + std::to_string(uvs.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    if (!colors.empty() && colors.size() != vertexCount){
+        error = "colors has " + std::to_string(colors.size()) + " values for " + std::to_string(vertexCount) + " positions: one a vertex, or none";
+        return false;
+    }
+    const size_t indexCount = indices.empty() ? vertexCount : indices.size();
+    if (indexCount % 3 != 0){
+        error = std::string(indices.empty() ? "positions" : "indices") + " has " + std::to_string(indexCount) +
+                " values: three a triangle";
+        return false;
+    }
+    for (size_t i = 0; i < indices.size(); i++){
+        if (indices[i] >= vertexCount){
+            error = "indices[" + std::to_string(i + 1) + "] is " + std::to_string(indices[i]) + ": indices are 0-based, below the " +
+                    std::to_string(vertexCount) + " positions";
+            return false;
+        }
+    }
+
+    // smooth normals from the triangles, each weighted by its area (the cross product's length)
+    std::vector<Vector3> computedNormals;
+    if (normals.empty()){
+        computedNormals.assign(vertexCount, Vector3(0.0f, 0.0f, 0.0f));
+        for (size_t i = 0; i < indexCount; i += 3){
+            const uint32_t a = indices.empty() ? (uint32_t)i : indices[i];
+            const uint32_t b = indices.empty() ? (uint32_t)i + 1 : indices[i + 1];
+            const uint32_t c = indices.empty() ? (uint32_t)i + 2 : indices[i + 2];
+            const Vector3 face = (positions[b] - positions[a]).crossProduct(positions[c] - positions[a]);
+            computedNormals[a] += face;
+            computedNormals[b] += face;
+            computedNormals[c] += face;
+        }
+        for (Vector3& normal : computedNormals){
+            const float length = normal.length();
+            normal = length > 0.0f ? normal / length : Vector3(0.0f, 1.0f, 0.0f);
+        }
+    }
+    const std::vector<Vector3>& vertexNormals = normals.empty() ? computedNormals : normals;
+
+    const size_t previousVertexBytes = mesh.buffer.getSize();
+    const size_t previousIndexBytes = mesh.indices.getSize();
+    const bool wasDynamic = mesh.buffer.getUsage() == BufferUsage::DYNAMIC && mesh.indices.getUsage() == BufferUsage::DYNAMIC;
+
+    dropMeshAssetLink(mesh);
+    mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+    mesh.numSubmeshes = 1;
+
+    mesh.buffer.clear();
+    mesh.buffer.addAttribute(AttributeType::POSITION, 3);
+    mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+    mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+    mesh.buffer.addAttribute(AttributeType::COLOR, 4);
+    const BufferUsage usage = dynamic ? BufferUsage::DYNAMIC : BufferUsage::IMMUTABLE;
+    mesh.buffer.setUsage(usage);
+    mesh.indices.setUsage(usage);
+
+    Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
+    Attribute* attTexcoord = mesh.buffer.getAttribute(AttributeType::TEXCOORD1);
+    Attribute* attNormal = mesh.buffer.getAttribute(AttributeType::NORMAL);
+    Attribute* attColor = mesh.buffer.getAttribute(AttributeType::COLOR);
+    for (size_t i = 0; i < vertexCount; i++){
+        mesh.buffer.addVector3(attVertex, positions[i]);
+        mesh.buffer.addVector2(attTexcoord, uvs.empty() ? Vector2(0.0f, 0.0f) : uvs[i]);
+        mesh.buffer.addVector3(attNormal, vertexNormals[i]);
+        mesh.buffer.addVector4(attColor, colors.empty() ? Vector4(1.0f, 1.0f, 1.0f, 1.0f) : colors[i]);
+    }
+    // (a load keeps a vertex count it has: Mesh.vertexCount answers the new one now)
+    mesh.vertexCount = (unsigned int)vertexCount;
+
+    // 16-bit indices as the primitives' while they reach every vertex, else 32-bit through the
+    // submesh's index range (as a large OBJ)
+    const bool wideIndices = vertexCount > (size_t)std::numeric_limits<uint16_t>::max() + 1;
+    Attribute* attIndex = mesh.indices.getAttribute(AttributeType::INDEX);
+    if (wideIndices){
+        std::vector<uint32_t> sequential;
+        if (indices.empty()){
+            sequential.resize(vertexCount);
+            std::iota(sequential.begin(), sequential.end(), 0u);
+        }
+        const std::vector<uint32_t>& values = indices.empty() ? sequential : indices;
+        mesh.indices.setStride(sizeof(uint32_t));
+        addSubmeshAttribute(mesh.submeshes[0], "indices", AttributeType::INDEX, 1, AttributeDataType::UNSIGNED_INT, values.size(), 0, false);
+        mesh.indices.setValues(0, attIndex, (unsigned int)values.size(), (char*)values.data(), sizeof(uint32_t));
+        mesh.indices.setRenderAttributes(false);
+    }else{
+        std::vector<uint16_t> narrow(indexCount);
+        for (size_t i = 0; i < indexCount; i++){
+            narrow[i] = (uint16_t)(indices.empty() ? i : indices[i]);
+        }
+        mesh.indices.setValues(0, attIndex, (unsigned int)narrow.size(), (char*)narrow.data(), sizeof(uint16_t));
+    }
+
+    calculateMeshAABB(mesh);
+
+    if (mesh.loaded){
+        // a GPU buffer keeps its usage and size: only a dynamic one of the same sizes is rewritten
+        if (dynamic && wasDynamic && mesh.buffer.getSize() == previousVertexBytes && mesh.indices.getSize() == previousIndexBytes)
+            mesh.needUpdateBuffer = true;
+        else
+            mesh.needReload = true;
+    }
+    return true;
 }
 
 // S104 R16: a primitive whose mesh contributes to baked lighting gets a lightmap UV set (TEXCOORD2,
@@ -5881,7 +6366,12 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     }
 
     // A reload can hit a file whose nodes moved, so pair the children by name before the
-    // index-keyed lookup below sends them to another node's geometry.
+    // index-keyed lookup below sends them to another node's geometry, and the node and bone
+    // GameObjects before the skins bind their joints through them (#588).
+    if (skipEntities && !preview && (!model.nodesIdMapping.empty() || !model.bonesIdMapping.empty())) {
+        remapNodesByName(model);
+        refreshBoneBinds(model);
+    }
     if (skipEntities && useChildEntities && model.nodesIdMapping.empty()) {
         remapMeshNodesByName(model, meshNodes);
     }
@@ -6075,6 +6565,8 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             mesh.submeshes[i].material = Material();
 
             mesh.submeshes[i].overrideFields = 0; // the slot may carry an edit from a past load
+            mesh.submeshes[i].sourceNode = nodeIdx;
+            mesh.submeshes[i].sourcePrimitive = static_cast<int>(p);
             mesh.submeshes[i].vertexCount = 0;
             mesh.submeshes[i].bakedLods.reset();
             mesh.submeshes[i].bakedLodRecipe = 0;
@@ -7108,6 +7600,8 @@ bool MeshSystem::loadOBJ(Entity entity, const std::string filename, bool asyncLo
 
         mesh.submeshes[i].overrideFields = 0;
         applyDefaultObjMaterial(mesh.submeshes[i]);
+        mesh.submeshes[i].sourceNode = -1;
+        mesh.submeshes[i].sourcePrimitive = static_cast<int>(i);
 
         if (!hasMaterials) {
             continue;
@@ -7680,6 +8174,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     CameraComponent& camera = scene->getComponent<CameraComponent>(scene->getCamera());
     if (sprite.automaticFlipY){
         changeFlipY(sprite.flipY, camera, mesh);
+        sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
     input.width = sprite.width;
@@ -7909,9 +8404,10 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         return false;
     }
     const SpritePage& page = sheet->pages[frame.page];
-    if (sprite.width == 0 && sprite.height == 0){
-        sprite.width = (unsigned int)sourceW;
-        sprite.height = (unsigned int)sourceH;
+    if ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized()){
+        // #549: the frame's size, as createSprite gives it
+        sprite.width = sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
+        sprite.height = sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
     }
     if (texture.getPath() != page.texture){
         texture.setAlphaBorderAuto(true);
@@ -7920,6 +8416,7 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
     }
     if (sprite.automaticFlipY){
         changeFlipY(sprite.flipY, *camera, mesh);
+        sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
     input.width = sprite.width;
@@ -8002,6 +8499,11 @@ bool MeshSystem::createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& me
         CameraComponent& camera = *cameraPtr;
         if (sprite.automaticFlipY){
             changeFlipY(sprite.flipY, camera, mesh);
+            sprite.flipY = sprite.flipY != sprite.mirrorY;
+        }
+        // a frame chosen before the texture's size was known: the quad is built for it (#549)
+        if (sprite.needUpdateFrameRect){
+            setSpriteFrameRect(mesh, sprite, sprite.pendingFrameRect);
         }
 
         if (createSprite(sprite, mesh, camera)){
@@ -8311,6 +8813,9 @@ void MeshSystem::update(double dt){
             createOrUpdateMeshPolygon(polygon, mesh);
         }
     }
+
+    // Decal Projectors: their Meshes from the surfaces in their boxes (MeshSystemDecal.cpp)
+    updateDecalProjectors();
 
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (int i = 0; i < terrains->size(); i++){

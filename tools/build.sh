@@ -15,6 +15,7 @@
 #                                      PLAYER_PLATFORM=linux (default; PLAYER_BACKENDS="glcore gles3 vulkan")
 #                                      or web (single-thread and pthreads) or android; PLAYER_FLAVOURS="release development";
 #                                      PLAYER_ZIP=1 also writes the archives into build/players/archives/;
+#                                      PLAYERS_OUT=<dir> puts the runtimes (and archives) there instead, in or out of the checkout;
 #                                      PLAYER_VARIANTS="full lite3d" the release variants (default: every one of
 #                                      engine/player/variants.json; the development flavour is the full player);
 #                                      android: PLAYER_ANDROID_ABIS=x86_64 builds only those ABIs (an emulator's)
@@ -45,7 +46,9 @@
 # <image-tag> and passes it, .github/actions/image).
 # unit-tests: UNIT_TEST_ARGS goes to both test binaries (e.g. --gtest_filter=Vector3.*), RUN=0
 # builds only, UNIT_SUITE=core or editor builds and runs one of the two; UNIT_SHARD=K/N runs shard K
-# of N of the tests UNIT_TEST_ARGS selects (whole suites, tools/ci/unit_split.py args);
+# of N of the tests UNIT_TEST_ARGS selects (whole suites, tools/ci/unit_split.py args); UNIT_PROCESSES=N
+# runs each binary's tests in N processes one after another, each a shard of them with its own
+# <result>-<k>.xml (the TSan lane: its runtime keeps the memory of everything a process ran);
 # UNIT_BUILD_PART=K/N compiles only part K of N of the test binary's objects and stops (CI's unit
 # jobs share their parts through ccache, tools/ci/unit_split.py objects); JASPER_TEST_UPDATE_GOLDEN=1
 # rewrites the core goldens (glcore only) and the reflection snapshot; JASPER_REFLECT_WRITE_FIXTURE=1
@@ -546,7 +549,26 @@ web)
 players)
     PLAYER_PLATFORM="${PLAYER_PLATFORM:-linux}"
     PLAYER_FLAVOURS="${PLAYER_FLAVOURS:-release development}"
-    PLAYERS_OUT=build/players
+    # PLAYERS_OUT: where the runtimes go (default build/players); a directory outside the checkout
+    # is mounted into the container. The build trees stay in the checkout (build/players-build, and
+    # Gradle's engine/workspaces/androidstudio/app/build)
+    mkdir -p "${PLAYERS_OUT:-$ROOT/build/players}"
+    PLAYERS_OUT_HOST="$(cd "${PLAYERS_OUT:-$ROOT/build/players}" && pwd -P)"
+    ROOT_REAL="$(cd "$ROOT" && pwd -P)"
+    if [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL" ]]; then
+        echo "PLAYERS_OUT is the checkout itself: name a directory inside it or outside" >&2; exit 2
+    elif [[ "$PLAYERS_OUT_HOST" == "$ROOT_REAL"/* ]]; then
+        PLAYERS_OUT="${PLAYERS_OUT_HOST#"$ROOT_REAL"/}"
+    elif [[ $IN_IMAGE == 1 ]]; then
+        PLAYERS_OUT="$PLAYERS_OUT_HOST"
+    else
+        [[ "$PLAYERS_OUT_HOST" != *:* ]] || { echo "PLAYERS_OUT cannot hold ':' (a Docker mount)" >&2; exit 2; }
+        MOUNT_FLAGS+=(-v "$PLAYERS_OUT_HOST:/players-out")
+        PLAYERS_OUT=/players-out
+    fi
+    # (expanded inside the container's bash -c)
+    [[ "$PLAYERS_OUT" =~ ^[A-Za-z0-9._/+-]+$ ]] || { echo "PLAYERS_OUT must be a path of [A-Za-z0-9._/+-] (got '$PLAYERS_OUT_HOST')" >&2; exit 2; }
+    echo "players: the runtimes go to $PLAYERS_OUT_HOST"
     ZIP_FLAG=""
     [[ "${PLAYER_ZIP:-0}" == 1 ]] && ZIP_FLAG="--zip $PLAYERS_OUT/archives"
     for flavour in $PLAYER_FLAVOURS; do
@@ -667,6 +689,8 @@ unit-tests)
     CORE_MIN=$CORE_MIN_TESTS
     EDITOR_MIN=$EDITOR_MIN_TESTS
     UNIT_SHARD="${UNIT_SHARD:-}"
+    UNIT_PROCESSES="${UNIT_PROCESSES:-1}"
+    [[ "$UNIT_PROCESSES" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PROCESSES is a positive number" >&2; exit 1; }
     UNIT_BUILD_PART="${UNIT_BUILD_PART:-}"
     for part in "$UNIT_SHARD" "$UNIT_BUILD_PART"; do
         [[ -z "$part" || "$part" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "UNIT_SHARD and UNIT_BUILD_PART are K/N, e.g. 1/2" >&2; exit 1; }
@@ -700,7 +724,7 @@ unit-tests)
         # <binary>: the test arguments, with UNIT_SHARD narrowed to that shard's suites
         test_args() {
             if [[ -n '$UNIT_SHARD' ]]; then
-                python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' -- ${UNIT_TEST_ARGS:-}
+                $TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' -- ${UNIT_TEST_ARGS:-}
             else
                 echo '${UNIT_TEST_ARGS:-}'
             fi
@@ -718,21 +742,31 @@ unit-tests)
         [[ '${RUN:-1}' == 0 || -n '$UNIT_BUILD_PART' ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
         status=0
+        # <binary> <result> <min tests> [env...]: its tests, gated; with UNIT_PROCESSES=N in N processes,
+        # each shard k of them in <result>-k.xml with its share of the minimum (the listing runs under
+        # TEST_WRAP too: a TSan binary needs it to start)
+        run_binary() {
+            local binary=\$1 result=\$2 min=\$3 base args out k rc=0
+            shift 3
+            base=\$(test_args \$binary) || return 1
+            for ((k = 1; k <= $UNIT_PROCESSES; k++)); do
+                out=$RESULTS/\$result.xml
+                args=\$base
+                if [[ $UNIT_PROCESSES -gt 1 ]]; then
+                    out=$RESULTS/\$result-\$k.xml
+                    args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard \$k/$UNIT_PROCESSES -- \$base) || { rc=1; continue; }
+                fi
+                rm -f \$out
+                env \"\$@\" tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:\$out \$args || rc=1
+                $GTEST_GATE --xml \$out --min-tests \$(( (min + $UNIT_PROCESSES - 1) / $UNIT_PROCESSES )) --max-skipped 0 || rc=1
+            done
+            return \$rc
+        }
         if [[ $CORE == 1 ]]; then
-            rm -f $RESULTS/$CORE_RESULT.xml
-            if args=\$(test_args $CORE_DIR/tests/core/jasperengine-core-tests); then
-                env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \
-                    $CORE_DIR/tests/core/jasperengine-core-tests --gtest_output=xml:$RESULTS/$CORE_RESULT.xml \$args || status=1
-            fi
-            $GTEST_GATE --xml $RESULTS/$CORE_RESULT.xml --min-tests $CORE_MIN --max-skipped 0 || status=1
+            run_binary $CORE_DIR/tests/core/jasperengine-core-tests $CORE_RESULT $CORE_MIN $VK_ENV || status=1
         fi
         if [[ $EDITOR == 1 ]]; then
-            rm -f $RESULTS/$EDITOR_RESULT.xml
-            if args=\$(test_args $EDITOR_DIR/jasperengine-editor-tests); then
-                tools/with-xvfb.sh $TEST_WRAP \
-                    $EDITOR_DIR/jasperengine-editor-tests --gtest_output=xml:$RESULTS/$EDITOR_RESULT.xml \$args || status=1
-            fi
-            $GTEST_GATE --xml $RESULTS/$EDITOR_RESULT.xml --min-tests $EDITOR_MIN --max-skipped 0 || status=1
+            run_binary $EDITOR_DIR/jasperengine-editor-tests $EDITOR_RESULT $EDITOR_MIN || status=1
         fi
         exit \$status
     "
@@ -841,8 +875,8 @@ android)
         PROJECT_ENV="JASPERENGINE_PROJECT_ROOT=/src/tools/test-projects/$ANDROID_PROJECT"
     fi
     if [[ -n "${ANDROID_ABIS:-}" ]]; then
-        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86|x86_64)(,(arm64-v8a|armeabi-v7a|x86|x86_64))*$ ]] \
-            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
+        [[ "$ANDROID_ABIS" =~ ^(arm64-v8a|armeabi-v7a|x86_64)(,(arm64-v8a|armeabi-v7a|x86_64))*$ ]] \
+            || { echo "ANDROID_ABIS must list arm64-v8a, armeabi-v7a, x86_64 (got $ANDROID_ABIS)" >&2; exit 1; }
         # app/build.gradle builds only these
         PROJECT_ENV="$PROJECT_ENV JASPERENGINE_ANDROID_ABIS=$ANDROID_ABIS"
     fi

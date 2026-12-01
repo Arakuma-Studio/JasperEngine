@@ -54,20 +54,23 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"OverallBuildProgress", 0x2336bf6fu},
         {"PhysicsMaterial", 0xbfd7eb57u},
         {"ControllerStateInfo", 0x4c569349u},
-        // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn)
-        {"Physics2D", 0x58f1655du},
+        // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
+        // raycastXY: numbers into a table)
+        {"Physics2D", 0x8b36388bu},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
-        // gameObject and destroy (bodies and joints draw nothing)
-        {"Rigidbody", 0x0fc8e85bu},
-        {"Rigidbody2D", 0x5cac3c70u},
+        // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
+        // forces, Rigidbody2D's contact counts
+        {"Rigidbody", 0x0cb722f9u},
+        // (#453's worldCenterOfMass and getPointVelocity reviewed: a body's centre and velocities)
+        {"Rigidbody2D", 0x6a5b60b3u},
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
         {"Contact3D", 0x1ed07a59u},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x0d4ce962u},
+        {"CharacterController", 0x39a05586u},
         {"CharacterController2D", 0x1552b032u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
@@ -100,15 +103,17 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // (S74's isIKReached, setIKSoften, setIKHingeAxis, setIKTwist, setIKAimOffset reviewed: an IK
         // constraint's shape and its last solve, bones only; mesh-space-rotation's
         // setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a layer's rotation space
-        // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes)
-        {"Animator", 0x687702ccu},
+        // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes;
+        // hasState reviewed: a controller query, setTrigger's max age a parameter's lifetime)
+        {"Animator", 0x334b5f8du},
         // (S94 applyRootMotion and legacyRootDrift reviewed: where the root goes, never what it draws with;
         // mesh-space-rotation's setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a
         // layer's rotation space where its mask starts or stops, bones only)
         {"AnimationPlayer", 0x55468727u},
         {"PoseAnimator", 0x9efa391cu},
         {"AnimationEvent", 0x3191cc4eu},
-        {"AnimationState", 0xd696bd82u},
+        // (trackCount, boundTracks reviewed: read-only binding counts)
+        {"AnimationState", 0x8918b0b4u},
         {"AnimatorStateInfo", 0x6a5a657eu},
         {"SceneManager", 0x0261a82cu},
         {"PrefabManager", 0x49a7b220u},
@@ -116,7 +121,10 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AssetRef", 0x0fdd37b1u},
         {"EntityRegistry", 0x6e532592u},
         {"EntityManager", 0x11ab3e29u},
-        {"EntityHandle", 0x51fd7a05u},
+        // (exists reviewed: whether the GameObject and its scene are still there, nothing drawn;
+        // #409's hasComponent and getComponent: a lookup, what the wrapper it returns does is that
+        // class's members)
+        {"EntityHandle", 0xbf73a3efu},
         {"Action", 0x17f3a2a8u},
         {"Tween", 0x54f157bbu},
         {"PositionTween", 0x65f4ac81u},
@@ -165,7 +173,9 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "boxCast", "boxCastAll", "capsuleCast", "capsuleCastAll", "checkBox", "checkCapsule",
             "checkSphere", "closestPoint", "overlapBox", "overlapBoxNonAlloc", "overlapCapsule",
             "overlapCapsuleNonAlloc", "overlapSphere", "overlapSphereNonAlloc", "queriesHitBackfaces",
-            "queriesHitTriggers", "sphereCast", "sphereCastAll"
+            "queriesHitTriggers", "sphereCast", "sphereCastAll",
+            // numbers in, the hit into a table
+            "raycastXYZ"
         }},
         // scene layers and loading, the canvas and input routing, time, threads, events (not the
         // texture or atmosphere quality setters, nor rendering into a framebuffer; the foliage distance only
@@ -198,17 +208,21 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getGlobalIlluminationColorLinear", "getAmbientLight2DColorLinear", "setGravity2D",
             "setGravity3D", "getPostProcessUniform", "isPostProcessPassEnabled", "canReceiveUIEvents",
             "getActionSystem", "getAudioSystem", "getPhysicsSystem", "getNavigationSystem", "getChangeTick",
-            "findEntitiesWith", "findChangedEntities", "markChanged", "camera", "backgroundColor",
+            "findEntitiesWith", "findChangedEntities", "markChanged",
+            "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
             "gravity2D", "gravity3D", "physicsInterpolation", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
-            "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor"}},
+            "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",
+            // the game-time clock shaders read (a value, never a variant) and a component lookup
+            "sceneTime", "sceneTimePaused", "hasComponent"}},
         // the hierarchy, the transform, visibility, destruction, and the components above that draw
         // nothing (not instantiate: a clone can land in a scene of other lighting; not
         // billboarding)
         {"GameObject", {
             "destroy", "destroyImmediate", "addChild", "removeChild", "removeParent", "moveToTop", "moveUp",
-            "moveDown", "moveToBottom", "setPosition", "getWorldPosition", "setRotation", "getWorldRotation",
+            "moveDown", "moveToBottom", "setPosition", "getWorldPosition", "getPositionXYZ", "getScaleXYZ",
+            "getWorldPositionXYZ", "setRotation", "getWorldRotation",
             "setScale", "getWorldScale", "setVisibleOnly", "updateTransform", "getRigidbody2D",
             "removeRigidbody2D", "getCharacterController2D", "removeCharacterController2D", "getRigidbody",
             "removeRigidbody", "getCharacterController", "removeCharacterController", "getBuoyancy",
@@ -221,7 +235,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "isUsingTarget", "useTarget", "setUp", "getUp", "getDirection", "getRight", "getWorldTarget",
             "getWorldDirection", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
-            "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay",
+            "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",
             "rightClip", "bottomClip", "topClip", "aspect", "yfov", "type", "target", "up", "cullingMask"}},
     };

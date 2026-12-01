@@ -278,6 +278,7 @@ namespace {
         // RenderSystem::checkLightsAndShadow
         const LightState lightState = scene->getLightState();
         environment.lights = lightState == LightState::ON || (lightState == LightState::AUTO && (facts & FACT_LIGHTS));
+        environment.lightsWithoutLight = lightState == LightState::ON && !(facts & FACT_LIGHTS);
         // the device tier in effect while collecting (QualityResolver, as RenderSystem reads them)
         environment.lightCapacity = RenderSystem::getLightCapacity(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()));
         environment.shadows = (facts & FACT_SHADOW_LIGHTS) != 0;
@@ -305,7 +306,9 @@ namespace {
         environment.sceneDepth = (facts & FACT_SCENE_DEPTH) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::MESH), {}) ||
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::POINTS), {}) ||
-            postProcessReadsDepth(scene);
+            postProcessReadsDepth(scene) ||
+            // depth of field's pre-pass (docs/specs/depth-of-field.md)
+            scene->getPostProcessing().depthOfFieldEnabled;
         environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
         // S57: capsule shadows of a scene enabling them; Tiled and contact shadows follow the
         // device's tier as well (lightingStates adds their other state); OIT a camera asking
@@ -339,6 +342,7 @@ namespace {
             (e.directionalLightsOnly ? (1ull << 32) : 0ull) |
             (e.areaLights ? (1ull << 36) : 0ull) | (e.iesProfiles ? (1ull << 37) : 0ull) |
             (e.ambient2D ? (1ull << 40) : 0ull) | (e.light2DSteps ? (1ull << 41) : 0ull) | (e.cavityNormals ? (1ull << 38) : 0ull) |
+            (e.lightsWithoutLight ? (1ull << 39) : 0ull) |
             // T3 R34: the tier a build may force
             (e.terrainForced ? (1ull << (static_cast<int>(e.terrainForcedTier) + 33)) : 0ull);
     }
@@ -413,6 +417,14 @@ namespace {
                     environment.shadowsHQ = highFilters && environment.shadows;
                     if (distinct.insert(environmentBits(environment)).second){
                         environments.push_back(environment);
+                    }
+                    // Light State On without a Light: a script adding one reaches the lit variants
+                    if (environment.lightsWithoutLight){
+                        MeshShaderEnvironment lit = environment;
+                        lit.lightsWithoutLight = false;
+                        if (distinct.insert(environmentBits(lit)).second){
+                            environments.push_back(lit);
+                        }
                     }
                     // a script setting maxLightsPerObject reaches the other capacity tiers
                     if (allLightCapacities && environment.lights){
@@ -1502,7 +1514,7 @@ const std::vector<std::string>& editor::ShaderVariantCollector::getScriptableEff
         "filmGrainEnabled", "sharpenEnabled", "bloomEnabled", "blurEnabled",
         "colorGradingEnabled", "monochromeEnabled", "vignetteEnabled", "ditherEnabled", "renderScale",
         "vhsEnabled", "halationEnabled", "filmDamageEnabled", "filmGrainType", "dynamicResolutionEnabled",
-        "glitchEnabled"
+        "glitchEnabled", "depthOfFieldEnabled"
     };
     return fields;
 }
@@ -1713,6 +1725,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     const bool cavity = scene->getPostProcessing().cavityEnabled;
     const bool scriptsSwitchCavity = scriptsName(getScriptableCavityFields()[0]);
     const bool scriptsPickCavityType = scriptsName(getScriptableCavityFields()[1]);
+    // depth of field's pre-pass: a script naming its switch may turn it on (depth programs for all)
+    if (scriptsName("depthOfFieldEnabled")){
+        const size_t own = environments.size();
+        for (size_t e = 0; e < own; e++){
+            if (environments[e].sceneDepth)
+                continue;
+            MeshShaderEnvironment other = environments[e];
+            other.sceneDepth = true;
+            environments.push_back(other);
+        }
+    }
     if (scriptsSwitchCavity){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
@@ -1751,6 +1774,23 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                 keys.insert(ShaderPool::getShaderKey(ShaderType::CAVITY, ShaderPool::getCavityProperties(candidate != CavityType::WORLD, candidate != CavityType::SCREEN)));
         }
     }
+    // #78: the background's vignette and dither under the in-shader colour: the scene's at this
+    // tier, or any tier when a script may switch effects (the uber pass's would take them over or
+    // leave them); a script naming the switches (none: all, as plausibleUberFeatures) may turn
+    // them on
+    {
+        const PostProcessingSettings& post = scene->getPostProcessing();
+        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(post);
+        const bool vignetteOrDither = (post.vignetteEnabled && post.vignetteIntensity > 0.0f) || post.ditherEnabled;
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        const bool scriptsSwitchBackground = scriptsSetPostProcessing && (!namesEffect || scriptsName("vignetteEnabled") ||
+                                                                          scriptsName("ditherEnabled"));
+        if ((vignetteOrDither && ((tiers.tailColor && tiers.tailGrade) || scriptsSetPostProcessing)) || scriptsSwitchBackground)
+            keys.insert(ShaderPool::getShaderKey(ShaderType::BACKGROUND, 0));
+    }
     if (scene->isSSREnabled()){
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR_BLUR, 0));
@@ -1775,6 +1815,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     // and the ones its scripts plausibly switch to; the bloom and blur chain's programs with them
     bool bloom = false;
     bool blur = false;
+    bool depthOfField = false;
     bool halation = false;
     // a Pixel Perfect Camera's Stretch Fill: the sharp bilinear upscale alone and with each set of
     // the post-processing's features (S41 R11)
@@ -1798,8 +1839,17 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         // halation without bloom runs its own prefilter and down pass (S13)
         halation = halation || ((features & UBER_HALATION) && !(features & UBER_BLOOM));
     }
-    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8 (RenderSystem::loadBloomProgram)
-    if (bloom || blur || halation){
+    // ShaderType::BLOOM bits: 'Pre' 1, 'Thr' 2, 'Ups' 4, 'Mix' 8, 'Coc' 16 (RenderSystem::loadBloomProgram)
+    // depth of field's chain and composite: the scene's, or a script naming its switch (no names: any switch)
+    {
+        bool namesEffect = false;
+        for (const std::string& name : scriptPostProcessingFields)
+            namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
+                                         getScriptableEffectFields().end();
+        depthOfField = scene->getPostProcessing().depthOfFieldEnabled ||
+                       (scriptsSetPostProcessing && (!namesEffect || scriptsName("depthOfFieldEnabled")));
+    }
+    if (bloom || blur || halation || depthOfField){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 0));
     }
     if (halation){
@@ -1812,6 +1862,13 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     if (blur){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u));
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+    }
+    // depth of field's chain: its weighted prefilter ('Pre,Coc'), the blur's down and up, and its
+    // composite ('Coc')
+    if (depthOfField){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 1u | 16u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 4u));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::BLOOM, 16u));
     }
     // a light casting 3D shadows copies the static shadow cache back and clears slots with the
     // shadow cache's program (RenderSystem::renderShadowMaps)

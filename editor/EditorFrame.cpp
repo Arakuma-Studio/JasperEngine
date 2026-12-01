@@ -12,10 +12,12 @@
 #include "Backend.h"
 #include "Engine.h"
 #include "window/PlayInput.h"
+#include "util/PointerGestures.h"
 #include "Log.h"
 #include "Platform.h"
 
 #include "window/EditorModal.h"
+#include "util/UiLayoutAudit.h"
 
 #include "imgui.h"
 #include "profiler/FrameTimes.h"
@@ -24,6 +26,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <optional>
+#include <string>
 #include <thread>
 
 #if defined(_WIN32)
@@ -107,7 +111,7 @@ bool EditorFrame::detectActivity(bool& redrawRequested){
 
     const bool activity =
         io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f ||
-        io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f ||
+        io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || PointerGestures::frame().any() ||
         ImGui::IsAnyMouseDown() || typing ||
         activeWidget || app->didRenderScene() ||
         app->hasPendingMainThreadTasks() || redrawRequested || appRedraw;
@@ -192,7 +196,16 @@ bool EditorFrame::run(EditorFrameState& state){
     platformNewFrame();
     // the system's CJK and emoji fonts join the editor's fonts between frames, once found
     app->applySystemFonts();
+    PointerGestures::beginFrame();
     ImGui::NewFrame();
+
+    // the frames after a scene opened or the game started do known long work (until the end of
+    // this frame)
+    std::optional<diag::BusyScope> busyFrame;
+    if (frameReady){
+        const std::string busyLabel = project->takeBusyFrame();
+        if (!busyLabel.empty()) busyFrame.emplace(busyLabel, 30'000);
+    }
 
     if (frameReady){
         JE_PROFILE_SCOPE("Scene Views");
@@ -224,6 +237,7 @@ bool EditorFrame::run(EditorFrameState& state){
         // the editor's own rendering: CPU time only (its renderer is not sokol's)
         JE_PROFILE_SCOPE("Editor Render");
         ImGui::Render();
+        UiLayoutAudit::flush();
         if (frameReady){
             frameSubmitted = renderer->endFrame(ImGui::GetDrawData(), state.width, state.height);
         }

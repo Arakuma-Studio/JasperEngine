@@ -555,6 +555,7 @@ bool PoseRigCache::get(const std::string& modelPath, const std::string& sidecarS
     if (skin) rig->setSkin(skin);
     const std::array<float, HUMAN_BONE_COUNT> twist = overrides.twistDegrees();
     if (!rig->build(skeleton, info.humanoid, error, &twist)) return false;
+    rig->setFingers(info.extra);
     info.skin = skin;
     info.rig = rig;
 

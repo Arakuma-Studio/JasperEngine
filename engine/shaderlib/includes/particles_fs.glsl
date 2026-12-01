@@ -191,4 +191,13 @@ vec4 particleSurfaceColor(){
     return color;
 }
 
+// PARTICLE_ALPHA_CLIP (a blended system that writes depth): a fragment that shows next to nothing
+// is dropped, so it writes no depth and hides nothing drawn after it. Call it with the final alpha
+void particleAlphaClip(float alpha){
+    #ifdef PARTICLE_ALPHA_CLIP
+        if (alpha < 0.1)
+            discard;
+    #endif
+}
+
 #endif

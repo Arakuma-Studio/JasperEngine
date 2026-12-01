@@ -29,6 +29,13 @@
 //   smoothstep(0, 1, tau / len)), so sampling is continuous across every bone's wrap time.
 // - In-betweens on a loop: the warm-up pass ends at frame `count`, the same instant as frame 0,
 //   so the write pass starts from that state at frame 0.
+// - Auto transitions (#116) are a cubic Hermite per segment instead of a scalar ease: in rotation
+//   space exp(a (m0 - v)) * exp(x v) * exp(b (m1 - v)) (v = log of the segment's rotation,
+//   a = x (1 - x)^2, b = x^2 (x - 1)), the hips position with the same basis. A key's rate is
+//   Catmull-Rom's central difference over its two segments (non-uniform: divided by their summed
+//   durations), so the motion is C1 through it; it is zero (the motion rests) at a key with a hold,
+//   at both ends of a one-shot and where a touching transition is not auto. Looseness does not
+//   stretch an auto transition (a longer one would overlap the next and break the continuity).
 // - autoTiming: the mean bone angle is over all 22 slots; a non-looping animation's first pose
 //   (no incoming motion) gets the base hold and its last pose (no outgoing segment) the
 //   animation's duration. Holds clamp to 0..5 s, durations to 0.02..1.0 s; what a clamp removes

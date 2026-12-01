@@ -6,6 +6,7 @@
 // modifiers are Unity's (Shift faster, Alt slower).
 
 #include "DocRow.h"
+#include "widget/CanvasNavigation.h"
 
 #include "external/IconsFontAwesome6.h"
 
@@ -417,9 +418,11 @@ DocRowResult docRowNumber(const char* id, double value, const DocRowOptions& opt
             result.delta = step;
             state.editing = false;
         }
-        // the wheel edits only the focused field; a burst is one step
-        if (ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
-            const double step = docRowStep(options) * (shift ? 10.0 : 1.0) * (alt ? 0.1 : 1.0) * (io.MouseWheel > 0 ? 1.0 : -1.0);
+        // the wheel edits only the focused field; a burst is one step. A trackpad's two-finger drag
+        // scrolls the list instead: rows passing under the pointer would take it
+        const float wheel = canvasMouseWheel();
+        if (ImGui::IsItemHovered() && wheel != 0.0f) {
+            const double step = docRowStep(options) * (shift ? 10.0 : 1.0) * (alt ? 0.1 : 1.0) * (wheel > 0 ? 1.0 : -1.0);
             if (!state.wheelBurst) {
                 state.wheelBurst = true;
                 state.wheelDelta = 0.0;

@@ -122,6 +122,19 @@ namespace jasperengine::editor{
         static bool remove(CommandHistory& history, const std::filesystem::path& projectPath, const std::string& name,
                            std::string* error);
 
+        // The data-only checks of every template (`check --pose-templates`, #118): the built-ins
+        // embedded in this editor and the files in <project>/pose-templates. Errors: a file that
+        // does not parse or has no "template" object. Warnings: parse warnings, joint limits off,
+        // angles outside the joint limits, a grounded pose with a leftover lift, no description.
+        // Paths: "editor/resources/pose-templates/<file>" for built-ins, project-relative for the
+        // others. `checked` gets the number of templates read.
+        struct CheckFinding{
+            std::string path;
+            std::string severity;           // "error" or "warning"
+            std::string message;
+        };
+        static std::vector<CheckFinding> check(const std::filesystem::path& projectPath, size_t* checked = nullptr);
+
         // Called after a template file was written or removed (save, remove, their undo/redo):
         // the MCP server sets it to its file sync (asset database, Project window)
         static void setFilesChangedHook(std::function<void(const std::vector<std::filesystem::path>&)> hook);

@@ -3,6 +3,7 @@
 
 #include "HierarchyWindow.h"
 #include "lighting/LightingWindow.h"
+#include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
 #include "command/type/LightPresetCmd.h"
 #include "pixelart/PaletteUse.h"
@@ -648,6 +649,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R27)
         {"Effects", "Fog Zone", ICON_FA_SMOG, T::FOG_ZONE, "Fog Zone", CREATE_IN_3D},
         {"Effects", "Volumetric Clouds", ICON_FA_CLOUD, T::VOLUMETRIC_CLOUDS, "Volumetric Clouds", CREATE_IN_3D},
+        // a mesh decal from the surfaces in its box (docs/specs/decal-projector.md)
+        {"Effects", "Decal Projector", ICON_FA_STAMP, T::DECAL_PROJECTOR, "Decal Projector", CREATE_IN_3D},
         // S49's pixel presets (editor/pixelart/particles): a nested submenu, the entity name the preset's label
         {"Effects/Pixel", "Spark", ICON_FA_FIRE, T::PIXEL_PARTICLE_SYSTEM, "Pixel Spark", CREATE_IN_WORLD},
         {"Effects/Pixel", "Smoke", ICON_FA_FIRE, T::PIXEL_PARTICLE_SYSTEM, "Pixel Smoke", CREATE_IN_WORLD},
@@ -1063,7 +1066,8 @@ void editor::HierarchyWindow::showToolbar(){
     ImGui::SameLine();
     showVcsToolbarToggle();
 
-    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), false, &matchCase);
+    UIUtils::searchInput("##structure_search", "Search  (t:Camera)", searchBuffer, sizeof(searchBuffer), focusSearchRequested, &matchCase);
+    focusSearchRequested = false;
 
     if (ImGui::BeginPopup("HierarchyCreateMenu")) {
         showCreateMenuItems(true, NULL_ENTITY, false);
@@ -1961,6 +1965,8 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     // the scene a child scene row selects into the Inspector: its running copy while listed
     const uint32_t childPropertiesSceneId = node.runtimeSceneId != 0 ? node.runtimeSceneId : node.childSceneId;
 
+    if (!node.isScene && !node.isChildScene) recordKeyRow(node);
+
     pushNodeImGuiId(node);
     if (showClippedRow(node, hasSearch)) {
         popNodeImGuiId(node);
@@ -2067,9 +2073,21 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (dimInactive) {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
     }
+    // the scene header's name ends before its ⋮ button (right-aligned below), with an ellipsis in a
+    // narrow panel and the whole name in a tooltip, instead of running under the button
+    bool headerCut = false;
+    const std::string headerName = nodeLabel;
+    if (node.isScene && !renamingNode) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float menuWidth = ImGui::CalcTextSize(ICON_FA_ELLIPSIS_VERTICAL).x + style.FramePadding.x * 2.0f;
+        const float arrowWidth = ImGui::GetFontSize() + style.FramePadding.x * 3.0f;
+        const float room = ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::CalcTextSize((node.icon + "  ").c_str()).x - menuWidth - style.ItemSpacing.x;
+        nodeLabel = textfit::line(nodeLabel, std::max(room, ImGui::GetFontSize()), &headerCut);
+    }
     bool nodeOpen = renamingNode
         ? ImGui::TreeNodeEx("##node", flags, "%s", node.icon.c_str())
         : ImGui::TreeNodeEx("##node", flags, "%s  %s", node.icon.c_str(), nodeLabel.c_str());
+    if (headerCut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", headerName.c_str());
     if (!node.isScene && !node.isChildScene) {
         entityRowStep = ImGui::GetItemRectSize().y + ImGui::GetStyle().ItemSpacing.y;
     }
@@ -3036,6 +3054,52 @@ void editor::HierarchyWindow::setNextOpenState(const TreeNode& node, bool hasSea
     if (revealOpenNodes.find(&node) != revealOpenNodes.end()) {
         ImGui::SetNextItemOpen(true);
     }
+
+    if (!node.isScene && !node.isChildScene && pendingToggle.entity == node.id && pendingToggle.sceneId == getNodeSceneId(node)) {
+        ImGui::SetNextItemOpen(pendingToggleOpen);
+        pendingToggle = {};
+    }
+}
+
+void editor::HierarchyWindow::recordKeyRow(const TreeNode& node) {
+    KeyRows& k = drawingKeyRows;
+    const uint32_t sceneId = getNodeSceneId(node);
+    const int depth = ImGui::GetCurrentWindow()->DC.TreeDepth;
+    HierarchyKeyRow row;
+    // the nearest row above that is shallower, in the same scene, is the parent
+    for (int i = static_cast<int>(k.rows.size()) - 1; i >= 0; i--) {
+        if (k.entities[static_cast<size_t>(i)].sceneId != sceneId) break;
+        if (k.depths[static_cast<size_t>(i)] < depth) {
+            row.parent = i;
+            break;
+        }
+    }
+    row.hasChildren = !node.children.empty();
+    if (row.hasChildren) {
+        auto collapsed = collapsedEntities.find(sceneId);
+        row.open = collapsed == collapsedEntities.end() || collapsed->second.find(node.id) == collapsed->second.end();
+    }
+    k.rows.push_back(row);
+    k.entities.push_back({sceneId, static_cast<Entity>(node.id)});
+    k.depths.push_back(depth);
+}
+
+bool editor::HierarchyWindow::navigateByKey(HierarchyKey key) {
+    int current = -1;
+    for (size_t i = 0; i < keyRows.entities.size(); i++) {
+        if (project->isSelectedEntity(keyRows.entities[i].sceneId, keyRows.entities[i].entity)) current = static_cast<int>(i);
+    }
+    const HierarchyKeyStep step = hierarchyKeyStep(keyRows.rows, current, key);
+    if (step.toggle >= 0) {
+        pendingToggle = keyRows.entities[static_cast<size_t>(step.toggle)];
+        pendingToggleOpen = step.open;
+    }
+    if (step.select >= 0) {
+        const EntitySelectionEntry target = keyRows.entities[static_cast<size_t>(step.select)];
+        applyEntitySelection(target.sceneId, target.entity, false, false);
+        revealEntity(target.sceneId, target.entity);
+    }
+    return step.select >= 0 || step.toggle >= 0;
 }
 
 bool editor::HierarchyWindow::showClippedRow(TreeNode& node, bool hasSearch) {
@@ -3866,7 +3930,8 @@ void editor::HierarchyWindow::show(bool covered){
     }
 
     showToolbar();
-    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+    // the arrow keys move the selection (hierarchy.select*), not ImGui's keyboard focus
+    ImGui::BeginChild("StructureScrollRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoNavInputs);
 
     {
         JE_PROFILE_SCOPE("Hierarchy Search Order");
@@ -3885,7 +3950,9 @@ void editor::HierarchyWindow::show(bool covered){
     ImGui::Indent(gutterWidth);
     {
         JE_PROFILE_SCOPE("Hierarchy Rows");
+        drawingKeyRows = {};
         showTreeNode(root);
+        keyRows = std::move(drawingKeyRows);
     }
     ImGui::Unindent(gutterWidth);
     {

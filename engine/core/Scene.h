@@ -507,6 +507,8 @@ namespace jasperengine{
         float getPhysics2DContactDampingRatio() const;
         void setPhysics2DContactPushSpeed(float contactPushSpeed);
         float getPhysics2DContactPushSpeed() const;
+        void setPhysics2DContactOffset(float contactOffset);
+        float getPhysics2DContactOffset() const;
         void setPhysics2DJointHertz(float jointHertz);
         float getPhysics2DJointHertz() const;
         void setPhysics2DJointDampingRatio(float jointDampingRatio);

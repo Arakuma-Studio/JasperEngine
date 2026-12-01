@@ -180,6 +180,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kSplineGrade;
     extern const EnumDesc kSplineConform;
     extern const EnumDesc kSplineCollision;
+    extern const EnumDesc kSplineChainSide;
     extern const EnumDesc kSplineInstantiateMode;
     extern const EnumDesc kSplineSpacingFit;
     extern const EnumDesc kSplinePlantMode;

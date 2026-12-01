@@ -24,6 +24,10 @@ namespace jasperengine{
         std::vector<Matrix4> inverseBindMatrices;
         // runtime: an Animator writes this skin's matrices (RenderSystem skips it; S21 R21)
         bool animatorDriven = false;
+        // runtime: and it writes every joint's Transform too (Write Bones All, or each joint
+        // exposed), so a joint a script moves after it (onPostUpdate) poses the skin from the
+        // Transforms in RenderSystem's late pass (#323)
+        bool animatorWritesJoints = false;
     };
 
     struct JASPERENGINE_API ModelComponent{

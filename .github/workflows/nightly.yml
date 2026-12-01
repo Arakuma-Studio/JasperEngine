@@ -102,7 +102,7 @@ jobs:
             image: linux
             ccache: nightly-tsan
             cap: 4G
-            run: SANITIZE=thread UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
           - name: Cooked texture formats (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux
@@ -394,15 +394,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # one editor for every shard
+  # one editor for every shard, stamped with the version of the release whose Linux players are of this
+  # commit (decide's players_version, when there is one): the version a runtime must be of for the editor
+  # to take it (editor/players/PlayerRuntimes.cpp find), so the shards run their games on that release's
+  # runtimes instead of compiling their own (tools/mcp/build_cache.py JASPER_MCP_RELEASE_PLAYERS)
   mcp-editor:
     name: Editor for the MCP shards
-    needs: runners
-    if: ${{ !inputs.dry_run }}
+    needs: [runners, decide]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-mcp-editor'] || 'ubuntu-latest' }}
     timeout-minutes: 120
     env:
-      JASPER_CI_REPRO: WERROR=1 SKIP_ENGINE=1 tools/build.sh linux
+      JASPERENGINE_VERSION: ${{ needs.decide.outputs.players_version }}
+      JASPER_CI_REPRO: >-
+        ${{ needs.decide.outputs.players_version && format('JASPERENGINE_VERSION={0} ', needs.decide.outputs.players_version) || ''
+        }}WERROR=1 SKIP_ENGINE=1 tools/build.sh linux
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -445,12 +451,21 @@ jobs:
           lane: nightly-editor
           status: ${{ job.status }}
 
+  # each shard's export tests run their games on the release's Linux runtimes when decide names a release
+  # of this commit (MCP_RELEASE_PLAYERS): fetched in the background while the shard runs (this run's are
+  # waited for while the release builds them; nothing here waits for the release job), a runtime that does
+  # not come built as before (tools/ci/nightly-mcp-players.sh, tools/mcp/build_cache.py)
   mcp:
     name: MCP shard ${{ matrix.shard }}
-    needs: [plan, mcp-editor]
-    if: ${{ needs.plan.outputs.mcp_shards != '[]' && needs.plan.outputs.mcp_shards != '' }}
+    needs: [plan, mcp-editor, decide]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.mcp-editor.result == 'success'
+      && needs.plan.outputs.mcp_shards != '[]' && needs.plan.outputs.mcp_shards != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read  # this run's player archives (gh run download)
     strategy:
       fail-fast: false
       # ~36 shards: the rest queue, and the other lanes still get runners (20 jobs at once)
@@ -461,7 +476,10 @@ jobs:
       # the nightly lane: the web project test_mesh_raycast.py loads is built, and the skips the allow
       # list says run in the nightly must run (mcp_shard.sh turns the slow opt-ins on itself)
       MCP_WEB_BUILD: '1'
-      JASPER_CI_REPRO: MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+      MCP_RELEASE_PLAYERS: ${{ needs.decide.outputs.players }}
+      JASPER_CI_REPRO: >-
+        ${{ needs.decide.outputs.players && format('MCP_RELEASE_PLAYERS=''{0}'' ', needs.decide.outputs.players) || ''
+        }}MCP_WEB_BUILD=1 tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -488,6 +506,7 @@ jobs:
       - name: MCP shard ${{ matrix.shard }}
         env:
           SHARD: ${{ matrix.shard }}
+          GH_TOKEN: ${{ github.token }}
         run: tools/ci/mcp_shard.sh "$SHARD" build/ci-plan
       - uses: ./.github/actions/report
         if: always()
@@ -512,6 +531,8 @@ jobs:
       actions: write  # xcode-cache-save deletes the older entry
     env:
       JASPER_CI_REPRO: tools/ci/macos.sh xcode ios
+      # (as ci.yml's macos: no cleanup after the install)
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -880,6 +901,11 @@ jobs:
     outputs:
       publish: ${{ steps.decide.outputs.publish }}
       version: ${{ steps.decide.outputs.version }}
+      # the release whose Linux players are of this commit, for the MCP shards (tools/ci/mcp_shard.sh
+      # MCP_RELEASE_PLAYERS): "run <run id> <version>" (this run's), "published <version>" (main did not
+      # move), else empty (they build their own); players_version stamps the shards' editor with it
+      players: ${{ steps.decide.outputs.players }}
+      players_version: ${{ steps.decide.outputs.players_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compare main with the newest nightly
@@ -900,13 +926,13 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ "$commit" == "$GITHUB_SHA" ]]; then
             echo "main is still $GITHUB_SHA, the commit of $newest: no nightly release" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
+            { echo "publish=false"; echo "players=published $newest"; echo "players_version=$newest"; } >> "$GITHUB_OUTPUT"
           elif [[ "$newest" == "$version" ]]; then
             echo "::warning::$version is published already (at $commit): main's $GITHUB_SHA waits for tomorrow's"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "main moved to $GITHUB_SHA since ${newest:-no nightly}: publishing $version" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
+            { echo "publish=true"; echo "players=run $GITHUB_RUN_ID $version"; echo "players_version=$version"; } >> "$GITHUB_OUTPUT"
           fi
 
   release:

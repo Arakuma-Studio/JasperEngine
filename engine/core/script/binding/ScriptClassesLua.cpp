@@ -77,6 +77,8 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <cctype>
+#include <cstdio>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -330,6 +332,40 @@ namespace {
         return nullptr;
     }
 
+    using ComponentTypeError = char[320];
+
+    bool sameIgnoringCase(const char* a, const char* b) {
+        for (; *a && *b; a++, b++) {
+            if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) {
+                return false;
+            }
+        }
+        return *a == *b;
+    }
+
+    // hasComponent / getComponent's className: a component wrapper's name (lua-api.md 1.2); null
+    // with the error naming the fix in `error` (raised by the caller once nothing owns memory)
+    const WrapperType* componentTypeArg(lua_State* L, int index, const char* caller, ComponentTypeError& error) {
+        if (lua_type(L, index) != LUA_TSTRING) {
+            std::snprintf(error, sizeof(ComponentTypeError), "%s: className must be a string, a component wrapper such as \"Mesh\"", caller);
+            return nullptr;
+        }
+        const char* name = lua_tostring(L, index);
+        if (const WrapperType* type = findWrapperType(name)) {
+            return type;
+        }
+        for (const WrapperType& type : wrapperTypes()) {
+            if (sameIgnoringCase(name, type.name)) {
+                std::snprintf(error, sizeof(ComponentTypeError), "%s: unknown component type '%s', did you mean \"%s\"?", caller, name, type.name);
+                return nullptr;
+            }
+        }
+        std::snprintf(error, sizeof(ComponentTypeError),
+                      "%s: '%s' is not a component type: use a component wrapper's name (\"Mesh\", \"Camera\", \"Rigidbody2D\"...); "
+                      "for a Lua script class use getScript", caller, name);
+        return nullptr;
+    }
+
     int findObjectsOfType(lua_State* L, bool all) {
         const char* caller = all ? "GameObject.findObjectsOfType" : "GameObject.findObjectOfType";
         const std::string className = classArg(L, 1, caller, false);
@@ -424,6 +460,56 @@ int LuaBinding::luaGetScript(lua_State* L) {
     if (pushScriptsOf(L, scene, entity, className, false, 0, 0, 1) == 0) {
         lua_pushnil(L);
     }
+    return 1;
+}
+
+int LuaBinding::luaHasComponent(lua_State* L) {
+    Scene* scene = nullptr;
+    Entity entity = NULL_ENTITY;
+    checkObject(L, "hasComponent", scene, entity);
+    ComponentTypeError error;
+    const WrapperType* type = componentTypeArg(L, 2, "hasComponent", error);
+    if (!type) {
+        return luaL_error(L, "%s", error);
+    }
+    lua_pushboolean(L, scene->isEntityCreated(entity) && type->has(scene, entity));
+    return 1;
+}
+
+int LuaBinding::luaGetComponent(lua_State* L) {
+    Scene* scene = nullptr;
+    Entity entity = NULL_ENTITY;
+    checkObject(L, "getComponent", scene, entity);
+    ComponentTypeError error;
+    const WrapperType* type = componentTypeArg(L, 2, "getComponent", error);
+    if (!type) {
+        return luaL_error(L, "%s", error);
+    }
+    if (!scene->isEntityCreated(entity) || !type->has(scene, entity) || !pushEntityHandleByType(L, scene, entity, type->name)) {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+int LuaBinding::luaSceneHasComponent(lua_State* L) {
+    Scene* scene = nullptr;
+    if (luabridge::isInstance<Scene>(L, 1)) {
+        auto result = luabridge::get<Scene*>(L, 1);
+        scene = result ? result.value() : nullptr;
+    }
+    if (!scene) {
+        return luaL_error(L, "Scene.hasComponent: call it with a colon on a scene (scene:hasComponent(entity, \"Mesh\"))");
+    }
+    if (!lua_isinteger(L, 2)) {
+        return luaL_error(L, "Scene.hasComponent: entity must be an integer (an Entity)");
+    }
+    const Entity entity = static_cast<Entity>(lua_tointeger(L, 2));
+    ComponentTypeError error;
+    const WrapperType* type = componentTypeArg(L, 3, "Scene.hasComponent", error);
+    if (!type) {
+        return luaL_error(L, "%s", error);
+    }
+    lua_pushboolean(L, entity != NULL_ENTITY && scene->isEntityCreated(entity) && type->has(scene, entity));
     return 1;
 }
 

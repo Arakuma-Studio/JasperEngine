@@ -8,13 +8,14 @@
 // Default Filter Mode) as the reference's min/mag filters, and the import's Pixels Per Unit for a
 // Sprite or Tilemap when it differs from the project's. The reference stays the truth for
 // sampling; the filtering rule reports references that drifted. Used by the Inspector's texture
-// fields and drops, the Project window's drags and MCP's create_entity / set_properties /
-// add_component.
+// fields, shader texture slots and drops, the Project window's drags and MCP's create_entity /
+// set_properties / add_component (shaderTextures included).
 
 #include "pixelart/PixelArtCheck.h"
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jasperengine {
@@ -38,6 +39,8 @@ namespace jasperengine::editor::pixelart {
     AssignmentDefaults assignmentDefaults(const Project& project, const std::string& texturePath);
     // the texture's filters set from them; false when the texture is no project image
     bool applyAssignmentFilters(const Project& project, Texture& texture);
+    // the same for the image a shader texture slot (`uniform` of shaderTextures) was just given
+    bool applyAssignmentFilters(const Project& project, std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform);
 
     // the importer's "Apply to N references": the references to the texture in the open scenes
     // whose filters differ from the import's Filter Mode, as filtering-fix changes (applyChanges)

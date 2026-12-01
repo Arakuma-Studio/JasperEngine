@@ -23,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -41,6 +42,9 @@ namespace {
     // the extensions on a primitive whose data the cook knows how to keep
     const char* const KEPT_PRIMITIVE_EXTENSIONS[] = {"KHR_materials_variants", "JE_mesh_lods"};
     const char* const MESHOPT_NAMES[] = {"KHR_meshopt_compression", "EXT_meshopt_compression"};
+    // the steepest edge the faceted check counts as soft (Unity's default Smoothing Angle): a fixed
+    // angle, so the record stays a function of the cache key (which has no angle under Normals Import)
+    constexpr float kFacetedAngle = 60.0f;
 
     size_t align4(size_t value){ return (value + 3) & ~size_t(3); }
 
@@ -375,12 +379,30 @@ namespace {
         bool smoothingGroupsNoted = false;
         // Generate Lightmap UVs, by primitive (an index into primitives)
         std::map<size_t, PrimitiveLightmap> lightmaps;
+        // each mesh's triangles as corners (positions, and normals while every primitive has
+        // them) for the Model Audit's surface checks, read before any pass changes them
+        struct SurfaceSoup {
+            std::vector<float> positions, normals;
+            bool hasNormals = true;
+        };
+        std::map<size_t, SurfaceSoup> surfaces;
+        // Scale Factor: the accessors outside the vertex streams that hold positions (inverse
+        // binds: their translations; translation keys: every value)
+        std::map<size_t, bool> scaledAccessors;     // accessor -> a MAT4 (only its translation scales)
+        bool scaleSkipNoted = false;
 
         bool isCancelled() const { return cancelled && cancelled(); }
         bool collect(std::string& error);
         void buildGroups();
         bool readGroup(Group& group, std::string& error);
         bool processGroup(Group& group, std::string& error);
+        void collectSurface(const Group& group, const std::vector<std::vector<uint32_t>>& lists);
+        // the same for a group the passes leave alone (its triangles as the file has them)
+        void collectLockedSurface(const Group& group);
+        void scaleNodes();
+        void scaleStream(Stream& stream) const;
+        void scaleOther(size_t accessor, std::vector<uint8_t>& data, const GltfAccessorLayout& layout);
+        void measureSurfaces();
         void applyRemap(Group& group, std::vector<std::vector<uint32_t>*>& lists, const std::vector<uint32_t>& remap, size_t count);
         bool finishIndices(std::string& error);
         void quantize(Group& group);
@@ -637,6 +659,8 @@ namespace {
             }
             if (stream.target < 0 && stream.semantic == "POSITION")
                 group.vertexCount = stream.layout.count;
+            if (stream.semantic == "POSITION")
+                scaleStream(stream);
         }
         if (group.vertexCount == 0 && !group.streams.empty())
             group.vertexCount = group.streams[0].layout.count;
@@ -1026,6 +1050,158 @@ namespace {
         }
     }
 
+    // Scale Factor scales the model about its origin, as Unity's does: positions (and their morph
+    // deltas), node translations, the inverse binds' translations and translation keys. Rotations
+    // and the nodes' own scales stay, so a skin binds as before: each joint's matrix and its
+    // inverse bind are the same matrices seen at another size.
+    void Cook::scaleNodes(){
+        if (settings.scaleFactor == 1.0f)
+            return;
+        const double factor = settings.scaleFactor;
+        Json& root = doc.json();
+        if (root.contains("nodes") && root["nodes"].is_array()){
+            for (Json& node : root["nodes"]){
+                if (node.contains("translation") && node["translation"].is_array())
+                    for (Json& value : node["translation"])
+                        if (value.is_number()) value = value.get<double>() * factor;
+                if (node.contains("matrix") && node["matrix"].is_array() && node["matrix"].size() == 16)
+                    for (size_t c = 12; c < 15; c++)
+                        if (node["matrix"][c].is_number()) node["matrix"][c] = node["matrix"][c].get<double>() * factor;
+            }
+        }
+        if (const Json* skins = GltfDocument::arrayOf(root, "skins")){
+            for (const Json& skin : *skins){
+                size_t accessor = 0;
+                if (GltfDocument::getIndex(skin, "inverseBindMatrices", accessor))
+                    scaledAccessors[accessor] = true;
+            }
+        }
+        if (const Json* animations = GltfDocument::arrayOf(root, "animations")){
+            for (const Json& animation : *animations){
+                const Json channels = animation.value("channels", Json::array());
+                const Json samplers = animation.value("samplers", Json::array());
+                for (const Json& channel : channels){
+                    size_t sampler = 0, output = 0;
+                    if (channel.value("target", Json::object()).value("path", std::string()) == "translation" &&
+                            GltfDocument::getIndex(channel, "sampler", sampler) && sampler < samplers.size() &&
+                            GltfDocument::getIndex(samplers[sampler], "output", output))
+                        scaledAccessors.emplace(output, false);
+                }
+            }
+        }
+    }
+
+    void Cook::scaleStream(Stream& stream) const{
+        if (settings.scaleFactor == 1.0f)
+            return;
+        // a quantized source's positions become floats: its integers cannot hold every size
+        std::vector<float> values = floatsOf(stream.data, stream.layout);
+        for (float& value : values)
+            value *= settings.scaleFactor;
+        stream.layout.componentType = gltf::FLOAT;
+        stream.layout.normalized = false;
+        stream.layout.elementSize = (size_t)stream.layout.components * sizeof(float);
+        stream.data.resize(values.size() * sizeof(float));
+        std::memcpy(stream.data.data(), values.data(), stream.data.size());
+    }
+
+    void Cook::scaleOther(size_t accessor, std::vector<uint8_t>& data, const GltfAccessorLayout& layout){
+        const auto scaled = scaledAccessors.find(accessor);
+        if (scaled == scaledAccessors.end())
+            return;
+        if (layout.componentType != gltf::FLOAT || layout.normalized){
+            if (!scaleSkipNoted){
+                scaleSkipNoted = true;
+                record.warnings.push_back(request.assetPath + ": Scale Factor left accessor " + std::to_string(accessor) +
+                                          " as it is: its values are not floats");
+            }
+            return;
+        }
+        const size_t components = (size_t)layout.components;
+        for (size_t e = 0; e < layout.count; e++){
+            for (size_t c = 0; c < components; c++){
+                // a matrix scales its translation (column-major: elements 12-14)
+                if (scaled->second && (c < 12 || c > 14))
+                    continue;
+                float value;
+                std::memcpy(&value, data.data() + (e * components + c) * sizeof(float), sizeof(float));
+                value *= settings.scaleFactor;
+                std::memcpy(data.data() + (e * components + c) * sizeof(float), &value, sizeof(float));
+            }
+        }
+    }
+
+    void Cook::collectSurface(const Group& group, const std::vector<std::vector<uint32_t>>& lists){
+        const std::vector<float> positions = positionsOf(group);
+        if (positions.empty())
+            return;
+        std::vector<float> normals;
+        for (const Stream& stream : group.streams)
+            if (stream.semantic == "NORMAL" && stream.target < 0 && stream.layout.components == 3)
+                normals = floatsOf(stream.data, stream.layout);
+        for (size_t i = 0; i < group.primitives.size() && i < lists.size(); i++){
+            const Primitive& primitive = primitives[group.primitives[i]];
+            if (primitive.mode != 4)
+                continue;   // strips and fans: what the audit counts is a triangle list's
+            SurfaceSoup& soup = surfaces[primitive.mesh];
+            soup.hasNormals = soup.hasNormals && !normals.empty();
+            for (uint32_t index : lists[i]){
+                soup.positions.insert(soup.positions.end(), positions.begin() + (std::ptrdiff_t)index * 3, positions.begin() + (std::ptrdiff_t)index * 3 + 3);
+                if (soup.hasNormals)
+                    soup.normals.insert(soup.normals.end(), normals.begin() + (std::ptrdiff_t)index * 3, normals.begin() + (std::ptrdiff_t)index * 3 + 3);
+            }
+            if (!soup.hasNormals)
+                soup.normals.clear();
+        }
+    }
+
+    void Cook::collectLockedSurface(const Group& group){
+        std::vector<std::vector<uint32_t>> lists(group.primitives.size());
+        for (size_t i = 0; i < group.primitives.size(); i++){
+            const Primitive& primitive = primitives[group.primitives[i]];
+            std::string ignored;
+            if (primitive.indices){
+                if (!doc.readIndices(*primitive.indices, lists[i], ignored))
+                    lists[i].clear();
+            }else{
+                for (size_t v = 0; v < group.vertexCount; v++)
+                    lists[i].push_back((uint32_t)v);
+            }
+            // what cannot be read as triangles of these vertices is not measured
+            const bool triangles = lists[i].size() % 3 == 0 &&
+                                   std::all_of(lists[i].begin(), lists[i].end(), [&](uint32_t index){ return index < group.vertexCount; });
+            if (!triangles)
+                lists[i].clear();
+        }
+        // the attributes of different counts that locked it: a position each vertex has, at least
+        for (const Stream& stream : group.streams)
+            if (stream.semantic == "POSITION" && stream.target < 0 && stream.layout.count != group.vertexCount)
+                return;
+        for (const Stream& stream : group.streams)
+            if (stream.semantic == "NORMAL" && stream.target < 0 && stream.layout.count != group.vertexCount)
+                return;
+        collectSurface(group, lists);
+    }
+
+    void Cook::measureSurfaces(){
+        const Json* meshes = GltfDocument::arrayOf(doc.json(), "meshes");
+        for (const auto& [mesh, soup] : surfaces){
+            std::string name = meshes && mesh < meshes->size() ? (*meshes)[mesh].value("name", std::string()) : std::string();
+            if (name.empty())
+                name = "mesh " + std::to_string(mesh);
+            // authored normals only: Normals Calculate makes them at the Smoothing Angle
+            const bool authored = settings.normals == ModelNormals::Import && soup.hasNormals;
+            const MeshSurfaceStats stats = ModelCooker::measureSurface(soup.positions, authored ? soup.normals : std::vector<float>(),
+                                                                       kFacetedAngle);
+            if (stats.openEdges > 0)
+                record.openMeshes.push_back(name + ": " + std::to_string(stats.openEdges) + " open edge" + (stats.openEdges == 1 ? "" : "s"));
+            if (stats.faceted())
+                record.facetedMeshes.push_back(name + ": " + std::to_string(stats.splitSoftEdges) + " of " + std::to_string(stats.softEdges) +
+                                               " soft edges drawn hard");
+        }
+        surfaces.clear();
+    }
+
     bool Cook::processGroup(Group& group, std::string& error){
         std::vector<std::vector<uint32_t>> lists(group.primitives.size());
         for (size_t i = 0; i < group.primitives.size(); i++){
@@ -1050,6 +1226,7 @@ namespace {
                 return true;
             }
         }
+        collectSurface(group, lists);
         // the folded MSFT_lod levels follow every pass with LOD 0, after it (its vertices first)
         std::vector<std::pair<size_t, size_t>> levelOf;     // lists past the primitives': (primitive, level)
         for (size_t i = 0; i < group.primitives.size(); i++){
@@ -1872,6 +2049,7 @@ namespace {
                 continue;
             if (!doc.readAccessorRaw(a, data[a], layouts[a], error))
                 return false;
+            scaleOther(a, data[a], layouts[a]);
         }
 
         // the views: a group's streams one each (interleaved when a mesh would need more
@@ -2265,11 +2443,14 @@ namespace {
             record.warnings.push_back("Shipped as it is: " + foreign.substr(1) + " refers to a bufferView from an extension the cook does not know");
             if (settings.generateLightmapUVs)
                 record.warnings.push_back("Generate Lightmap UVs did nothing: the file ships as it is");
+            if (settings.scaleFactor != 1.0f)
+                record.warnings.push_back("Scale Factor is not applied: the file ships as it is");
             return true;
         }
 
         if (!collect(error))
             return false;
+        scaleNodes();
         record.primitives = (int)primitives.size();
         buildGroups();
         record.before = sourceStats(error);
@@ -2287,6 +2468,8 @@ namespace {
         for (Group& group : groups){
             if (!group.locked && !processGroup(group, error))
                 return false;
+            if (group.locked)
+                collectLockedSurface(group);
             // the smoothing groups were for Normals Calculate: never shipped
             dropStreams(group, kSmoothingGroupSemantic);
             if (isCancelled()){
@@ -2298,6 +2481,7 @@ namespace {
                 record.warnings.push_back(meshLabel(root, first.mesh, first.index) + " kept its vertex order: " + group.lockReason);
             }
         }
+        measureSurfaces();
         if (!finishIndices(error))
             return false;
         // the model's size (the reference of every deviation)
@@ -2368,6 +2552,93 @@ bool ModelCooker::isCookableModel(const std::string& path){
     std::string extension = fs::path(path).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
     return extension == ".gltf" || extension == ".glb" || extension == ".fbx";
+}
+
+MeshSurfaceStats ModelCooker::measureSurface(const std::vector<float>& positions, const std::vector<float>& normals, float smoothingAngle){
+    MeshSurfaceStats stats;
+    const size_t corners = positions.size() / 3;
+    const size_t triangles = corners / 3;
+    // the corners welded by position, bit for bit (a file's split corners repeat it exactly; -0
+    // is 0)
+    struct PositionHash {
+        size_t operator()(const std::array<uint32_t, 3>& bits) const {
+            return (size_t)bits[0] * 73856093u ^ (size_t)bits[1] * 19349663u ^ (size_t)bits[2] * 83492791u;
+        }
+    };
+    std::unordered_map<std::array<uint32_t, 3>, uint32_t, PositionHash> welded;
+    welded.reserve(corners);
+    std::vector<uint32_t> ids(corners);
+    for (size_t c = 0; c < corners; c++){
+        std::array<uint32_t, 3> bits;
+        for (int k = 0; k < 3; k++){
+            const float value = positions[c * 3 + (size_t)k] + 0.0f;
+            std::memcpy(&bits[(size_t)k], &value, sizeof(float));
+        }
+        ids[c] = welded.emplace(bits, (uint32_t)welded.size()).first->second;
+    }
+    struct Use { uint32_t count = 0; size_t first = 0, second = 0; };
+    std::unordered_map<uint64_t, Use> edges;
+    edges.reserve(corners);
+    for (size_t t = 0; t < triangles; t++){
+        for (int k = 0; k < 3; k++){
+            const uint32_t a = ids[t * 3 + (size_t)k], b = ids[t * 3 + (size_t)(k + 1) % 3];
+            if (a == b)
+                continue;   // a degenerate triangle's
+            Use& use = edges[(uint64_t)std::min(a, b) << 32 | std::max(a, b)];
+            if (use.count == 0) use.first = t;
+            else if (use.count == 1) use.second = t;
+            use.count++;
+        }
+    }
+    auto faceNormal = [&](size_t t, float out[3]){
+        const float* p = positions.data() + t * 9;
+        const float u[3] = {p[3] - p[0], p[4] - p[1], p[5] - p[2]}, v[3] = {p[6] - p[0], p[7] - p[1], p[8] - p[2]};
+        out[0] = u[1] * v[2] - u[2] * v[1];
+        out[1] = u[2] * v[0] - u[0] * v[2];
+        out[2] = u[0] * v[1] - u[1] * v[0];
+        const float length = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+        if (length <= 0.0f)
+            return false;
+        for (int c = 0; c < 3; c++) out[c] /= length;
+        return true;
+    };
+    // the normal triangle t gives the corner welded as `id`
+    auto cornerNormal = [&](size_t t, uint32_t id) -> const float* {
+        for (size_t k = 0; k < 3; k++)
+            if (ids[t * 3 + k] == id) return normals.data() + (t * 3 + k) * 3;
+        return nullptr;
+    };
+    const bool withNormals = normals.size() == positions.size();
+    const float softest = std::cos(1.0f * 3.14159265358979f / 180.0f);
+    const float hardest = std::cos(std::min(smoothingAngle, 180.0f) * 3.14159265358979f / 180.0f);
+    for (const auto& [edge, use] : edges){
+        const uint32_t ends[2] = {(uint32_t)(edge >> 32), (uint32_t)(edge & 0xffffffffu)};
+        stats.edges++;
+        if (use.count == 1){
+            stats.openEdges++;
+            continue;
+        }
+        if (use.count != 2 || !withNormals)
+            continue;
+        float a[3], b[3];
+        if (!faceNormal(use.first, a) || !faceNormal(use.second, b))
+            continue;
+        const float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        if (dot >= softest || dot < hardest)
+            continue;
+        stats.softEdges++;
+        bool split = true;
+        for (uint32_t id : ends){
+            const float* n0 = cornerNormal(use.first, id);
+            const float* n1 = cornerNormal(use.second, id);
+            if (n0 && n1 && n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] >= 0.999f * std::sqrt((n0[0] * n0[0] + n0[1] * n0[1] + n0[2] * n0[2]) *
+                                                                                                 (n1[0] * n1[0] + n1[1] * n1[1] + n1[2] * n1[2])))
+                split = false;
+        }
+        if (split)
+            stats.splitSoftEdges++;
+    }
+    return stats;
 }
 
 ModelCooker::QuantizationBits ModelCooker::quantizationBits(MeshCompression compression){

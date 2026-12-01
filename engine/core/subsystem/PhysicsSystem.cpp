@@ -36,6 +36,8 @@
 #include "subsystem/VehicleSystem.h"
 #include "util/JoltPhysicsAux.h"
 #include "util/MeshTriangles.h"
+#include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/RagdollComponent.h"
 #include "pool/PhysicsMaterialPool.h"
 #include "physics/PhysicsMaterial.h"
@@ -43,6 +45,7 @@
 #include "script/ScriptMessages.h"
 
 #include <algorithm>
+#include <new>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -3158,8 +3161,11 @@ JPH::BodyID PhysicsSystem::createStaticBodyForShape(Entity entity, const JPH::Sh
     return body->body;
 }
 
+// A background job's half (VoxelSystem): Jolt's prepare takes no body lock and is the same through
+// either interface, so it reads none of the flags the main thread's step toggles (steppingWorld3D,
+// lock3DBodies), and it makes no world: createStaticBodyForShape made it before the job was queued
 JPH::BodyInterface::AddState PhysicsSystem::prepareBodies(std::span<JPH::BodyID> ids){
-    return getBodyInterface3D().AddBodiesPrepare(ids.data(), static_cast<int>(ids.size()));
+    return world3D.GetBodyInterfaceNoLock().AddBodiesPrepare(ids.data(), static_cast<int>(ids.size()));
 }
 
 void PhysicsSystem::finalizeBodies(std::span<JPH::BodyID> ids, JPH::BodyInterface::AddState state){
@@ -4380,6 +4386,133 @@ void PhysicsSystem::load(){
 #endif
 }
 
+void PhysicsSystem::loadForScripts(){
+#ifdef JASPERENGINE_PHYSICS_3D
+    // the models of colliders still loading, read on this thread (as the editor's synchronous
+    // model reloads do): a body made later is one the scripts' queries miss. Collected first, a
+    // model load makes and removes entities
+    std::vector<Entity> models;
+    auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+    for (size_t i = 0; i < bodies3d->size(); i++){
+        const Entity entity = bodies3d->getEntity(i);
+        for (const Collider3D& collider : bodies3d->getComponentFromIndex(i).colliders){
+            if (!isShapeSourceLoading(entity, collider)){
+                continue;
+            }
+            for (Entity current = collider.sourceEntity == NULL_ENTITY ? entity : collider.sourceEntity; current != NULL_ENTITY;){
+                const ModelComponent* model = scene->findComponent<ModelComponent>(current);
+                if (model && model->needUpdateModel && std::find(models.begin(), models.end(), current) == models.end()){
+                    models.push_back(current);
+                }
+                const Transform* transform = scene->findComponent<Transform>(current);
+                current = transform ? transform->parent : NULL_ENTITY;
+            }
+        }
+    }
+    for (Entity entity : models){
+        ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+        MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+        if (model && mesh && model->needUpdateModel){
+            const bool wasAsync = Engine::isAsyncLoading();
+            Engine::setAsyncLoading(false);
+            scene->getSystem<MeshSystem>()->createOrUpdateModel(entity, *model, *mesh);
+            Engine::setAsyncLoading(wasAsync);
+        }
+    }
+#endif
+    load();
+}
+
+void PhysicsSystem::restartWorlds(){
+#ifdef JASPERENGINE_PHYSICS_2D
+    if (!steppingWorld2D && b2World_IsValid(world2D)){
+        // the controllers hold the bodies they stand on
+        characters2D = std::make_unique<CharacterController2DSystem>(scene, this);
+        auto joints2d = scene->getComponentArray<Joint2DComponent>();
+        for (size_t i = 0; i < joints2d->size(); i++){
+            Joint2DComponent& joint = joints2d->getComponentFromIndex(i);
+            destroyJoint2D(joint);
+            joint.needUpdateJoint = true;
+        }
+        auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
+        for (size_t i = 0; i < bodies2d->size(); i++){
+            Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
+            destroyRigidbody2D(body);
+            body.needReloadBody = true;
+            // what the last run's steps left on the component starts again too
+            body.newBody = true;
+            body.followingPosition = body.followingRotation = body.followReached = false;
+            body.hasSyncedPose = false;
+            body.hasPendingVelocity = false;
+            body.hasMovePosition = body.hasMoveRotation = body.moveFromFixedStep = false;
+            body.moveStepsLeft = 0;
+            body.movingToTarget = body.moveSnap = false;
+        }
+        b2DestroyWorld(world2D);
+        world2D = b2_nullWorldId;
+        groundBody2D = b2_nullBodyId;
+        configuredJoints2D.clear();
+        pendingJointBreaks2D.clear();
+        pendingLayerRefresh2D.clear();
+        pendingRefilter2D.clear();
+        movedBodies2D.clear();
+        contacts2D = makeContactState2D();
+        contactTracker2D.clear();
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    if (!steppingWorld3D && world3DReady){
+        // the controllers' inner bodies and the vehicles' constraints first, while their bodies exist
+        characters3D.reset();
+        vehicles3D.reset();
+        auto joints3d = scene->getComponentArray<Joint3DComponent>();
+        for (size_t i = 0; i < joints3d->size(); i++){
+            Joint3DComponent& joint = joints3d->getComponentFromIndex(i);
+            destroyJoint3D(joint);
+            joint.needUpdateJoint = true;
+        }
+        auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+        for (size_t i = 0; i < bodies3d->size(); i++){
+            RigidbodyComponent& body = bodies3d->getComponentFromIndex(i);
+            destroyRigidbody(body);
+            body.needReloadBody = true;
+            body.newBody = true;
+            body.followingPosition = body.followingRotation = body.followReached = false;
+            body.hasSyncedPose = false;
+            body.hasPendingVelocity = false;
+            body.hasPendingType = false;
+            body.hasMovePosition = body.hasMoveRotation = body.moveFromFixedStep = false;
+            body.moveStepsLeft = 0;
+            body.movingToTarget = body.moveSnap = false;
+        }
+        flushPendingDestroys3D();
+        if (world3D.GetNumBodies() == 0){
+            world3D.~PhysicsSystem();
+            ::new (&world3D) JPH::PhysicsSystem();
+            world3DReady = false;
+            batchAdding3D.clear();
+            {
+                std::lock_guard<std::recursive_mutex> lock(callbackMutex3D);
+                contactOverrides3D.clear();
+                hasContactOverrides3D = false;
+            }
+            {
+                std::lock_guard<std::mutex> lock(debugContactsMutex3D);
+                debugContacts3D.clear();
+            }
+        }
+        pendingLayerRefresh3D.clear();
+        pendingJointBreaks3D.clear();
+        pendingTypeChanges3D.clear();
+        pendingFreezes3D.clear();
+        rawContacts3D->clear();
+        contactTracker3D.clear();
+        characters3D = std::make_unique<CharacterControllerSystem>(scene, this);
+        vehicles3D = std::make_unique<VehicleSystem>(scene, this);
+    }
+#endif
+}
+
 void PhysicsSystem::destroy(){
 
 }
@@ -4491,6 +4624,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                                                                                   b2Joint_GetBodyB(joint.joint), pointsToMeterScale2D));
                 }
             }
+            // where the platforms the 2D controllers stand on are before the step
+            characters2D->preStep();
             steppingWorld2D = true;
             {
                 // what the PreSolve and filter callbacks destroy goes after the step
@@ -4587,6 +4722,8 @@ void PhysicsSystem::fixedUpdate(double dt){
                 if (simulate){
                     bodyInterface.AddBody(body.body, body.type == BodyType::STATIC ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
                 }else{
+                    // what rests on it falls (Unity): Jolt leaves a sleeping body on a floor it removes asleep
+                    wakeAround3D(body.body);
                     bodyInterface.RemoveBody(body.body);
                 }
             }

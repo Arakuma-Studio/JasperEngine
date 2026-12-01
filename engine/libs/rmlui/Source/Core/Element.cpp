@@ -991,6 +991,16 @@ void Element::UpdateLocalStackingContext()
 		{
 			local_stacking_context = enable_local_stacking_context;
 
+			// Fork (#270): the members of the context we leave combine their transforms with another stacking parent
+			// now. With S16-F6 their states stay until dirtied, and our own transform update dirties only our stacking
+			// children, which are gone by then: a transform animation ending in 'none' left the subtree drawn and hit at
+			// its last pose.
+			if (!local_stacking_context)
+			{
+				for (Element* member : stacking_context)
+					member->DirtyTransformState(false, true);
+			}
+
 			// If we are no longer acting as a local stacking context, then we clear the list and are all set. Otherwise, we need to rebuild our
 			// local stacking context.
 			stacking_context.clear();
@@ -3398,6 +3408,7 @@ Element* Element::ClosestStackingContextContainer()
 
 void Element::DirtyDefinition(DirtyNodes dirty_nodes)
 {
+	ElementStyle::CountStyleChange();
 	switch (dirty_nodes)
 	{
 	case DirtyNodes::Self: dirty_definition = true; break;
