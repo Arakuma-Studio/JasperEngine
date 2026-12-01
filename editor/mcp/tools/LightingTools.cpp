@@ -701,7 +701,7 @@ void registerLightingTools(McpRegistry& registry) {
         tool.description = "Bake the scene's Mixed lights' static shadows as a job (edit mode): dirty re-traces only the stale lights "
                            "when only lights changed (else full), full everything, clear removes the bake. settings are written to "
                            "the scene first (one undo step). wait:false returns a job_id for get_job. Colour, intensity and effects "
-                           "need no bake.";
+                           "need no bake. Guide: jasper://docs/lighting.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"mode", withDefault(stringEnum("", {"dirty", "full", "clear"}), "dirty")},

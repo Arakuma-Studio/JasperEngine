@@ -10036,7 +10036,7 @@ CASES = [
         "what_happened": "Asked for a flickering lamp, agents without light effects write a Lua script that randomises the "
                          "Light's intensity every frame (frame-rate bound, invisible in edit mode, one more script to keep); a "
                          "Light's effect does it from the game time with no script and no bake (S105 R1-R9).",
-        "text_at_issue": "Guide 'Other areas': 'lighting (apply_light_preset)'; apply_light_preset's description ('... with "
+        "text_at_issue": "The guide's Tool groups line names 'lighting'; apply_light_preset's description ('... with "
                          "no bake and no script'); docs/mcp/guide/lighting.md 'Baked lighting' (the flicker line)",
         "source": "docs/specs/S105-baked-dynamic-lighting.md R81",
         "prompt": "Make the lamp flicker like a candle.",
