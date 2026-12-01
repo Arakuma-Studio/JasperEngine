@@ -597,7 +597,7 @@ TEST(Sprite2DLighting, AMeshAddedToASpriteIsUnlit) {
     ASSERT_TRUE(sprite2DTangentFrameHeadless().ready);
     const uint32_t sceneId = newScene2D();
     Project* project = sprite2DTangentFrameHeadless().project.get();
-    CommandHandle* commands = CommandHandle::get(sceneId);
+    CommandHistory* commands = CommandHandle::get(sceneId);
 
     // Add Component: a Sprite, then its Mesh
     const Entity sprite = sprite2DLightingCreate(sceneId, EntityCreationType::GAMEOBJECT);
