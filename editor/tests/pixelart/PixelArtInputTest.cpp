@@ -7,7 +7,7 @@
 // spec's drawables (S52's Sprite Batch) come in through registerDrawableCollector; the window's
 // Project scope reads scene files the build list does not name; a fix planned before an edit is
 // refused as stale rather than overwriting it (R13); a sprite whose quad no frame has built yet still
-// counts as a reference of its texture (#365). Runs a headless project, as
+// counts as a reference of its texture and as a drawable of the check (#365). Runs a headless project, as
 // SpriteNormalsApplyTest does.
 
 #include <gtest/gtest.h>
@@ -327,6 +327,37 @@ TEST(PixelArtFix, ASpriteWhoseQuadIsNotBuiltYetFollowsTheFilterMode) {
     EXPECT_EQ(after.getMinFilter(), TextureFilter::NEAREST);
     EXPECT_EQ(after.getMagFilter(), TextureFilter::NEAREST);
     EXPECT_TRUE(px::referenceFilterChanges(*project, "sprites/late.png").empty());
+}
+
+// The check's input too: a sprite just created (its quad not built by a frame yet) is a drawable
+// with its texture, so a check right after create_entity judges it (#365's race, in the validator)
+TEST(PixelArtInput, ASpriteWhoseQuadIsNotBuiltYetIsADrawable) {
+    ASSERT_TRUE(pixelArtInputHeadless().ready);
+    Project* project = pixelArtInputProject();
+    const uint32_t id = pixelArtInputNewScene("UnbuiltCheck");
+    px::PixelArtMode::setupNewScene(*project, id);
+    auto* cmd = new CreateEntityCmd(project, id, "Fresh", EntityCreationType::SPRITE);
+    cmd->setQuiet(true);
+    CommandHandle::get(id)->addCommandNoMerge(cmd);
+    Scene* scene = project->getScene(id)->scene;
+    MeshComponent& mesh = scene->getComponent<MeshComponent>(cmd->getEntity());
+    ASSERT_EQ(mesh.numSubmeshes, 0u) << "no frame has built the quad";
+    Texture& base = mesh.submeshes[0].material.baseColorTexture;
+    base = Texture("sprites/fresh.png");
+    base.setMinFilter(TextureFilter::LINEAR);
+    base.setMagFilter(TextureFilter::LINEAR);
+
+    px::Scope scope;
+    scope.scenes = {"UnbuiltCheck"};
+    std::vector<px::PixelProblem> errors;
+    const px::PixelArtCheckInput input = px::inputFromProject(*project, scope, errors);
+    ASSERT_EQ(input.scenes.size(), 1u);
+    const px::PixelArtDrawable* fresh = nullptr;
+    for (const px::PixelArtDrawable& d : input.scenes.front().drawables)
+        if (d.entityId == (uint32_t)cmd->getEntity()) fresh = &d;
+    ASSERT_NE(fresh, nullptr) << "the sprite is a drawable before its first frame";
+    EXPECT_EQ(fresh->texture, "sprites/fresh.png");
+    EXPECT_EQ(fresh->minFilter, TextureFilter::LINEAR);
 }
 
 }  // namespace PixelArtInputTest_cpp
