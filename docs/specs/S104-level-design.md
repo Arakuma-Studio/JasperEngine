@@ -1222,6 +1222,20 @@ beside M2 to M5; M7 needs M2 and M6.
   stamp never covers a cell, R22); stamp pivots between pixels or differing between a rule's stamps; random choices
   and noise; biome requirements; tiles hidden by another layer. Such rules are named `rule_inexact` or listed in the
   asset's `notes`, and their layers in the plan's `inexactLayers`.
+- **R68, D12 (import structure).** A file with several LDtk worlds imports under one plain root GameObject named
+  after the file, holding one Level World per world, so one root carries the Map Import component. A Level holds one
+  Grid per cell size, at the level's top-left corner. Generated prefabs go beside the map, generated scripts at the
+  root of the Lua folder, enum modules in `<lua>/enums/`, and the level script is `<MapStem>Level.lua`.
+- **R70, R80.** A re-import keeps each value's collision and navigation area in the `.tilerules`, as it keeps a
+  tileset's per-tile fields. No collider is added on import, because LDtk values carry no collision; the report says
+  so.
+- **R74, R75.** LDtk count limits per world or per layer become per-Level limits, and "discard oldest" becomes Move
+  Existing; both are reported. A field named like something every script has (`enabled`, `gameObject`) is left out
+  and reported, as are null array elements, Tile fields and the entity's editor tile. A background image in repeat
+  mode is drawn once, with a note. A rule layer whose level has no Values layer imports baked, with a note.
+- **R81 (Upgrade Import).** Upgrading an S50 LDtk Grid replaces it with the new Level in one undo step; what the user
+  had added to the old Grid is not carried over. A Tiled Grid converts in place. MCP reaches it through a new
+  `upgrade` parameter of `import_tilemap`, which is larger than §6.1's estimate and within its 1,500-character limit.
 - **Fan-out.** `engine/core/level/LevelQueries` carries Transform accessors (`localPositionOf`, `worldPositionOf`,
   `worldMatrixOf`, `parentOf`, `descendantsOf`, `setLocalPosition`) so the editor's level-design sources do not
   include `Transform.h`, whose rebuild fan-out is at `tools/check_fanout.py`'s limit.
