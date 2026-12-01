@@ -1,0 +1,399 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// VFX R21, R22, R80-R86, AC33, AC34, AC40: the library reads each kind's file format from the
+// three scopes, lists and searches them, names the nearest id on a miss, saves a Starter, Kit or
+// Layer Preset that reads back, moves deleted items to the trash, refuses denied terms, and its
+// entries drive edit_vfx's use, add_layer, apply_style and apply_color_scheme. Kits merge with fresh
+// ids and leave the effect's layers as they were.
+
+#include "vfx/VfxLibrary.h"
+#include "vfx/VfxOps.h"
+
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxLayerFields.h"
+
+#include "TempDir.h"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace VfxLibraryTest_cpp {
+
+using namespace jasperengine;
+namespace ev = jasperengine::editor::vfxedit;
+namespace fs = std::filesystem;
+
+namespace {
+
+    const char* const kVfxLibShockwave = R"({"format": "jasperengine.vfx.layerPreset", "version": 1,
+        "library": {"id": "shockwave", "name": {"en": "Shockwave"}, "tags": ["impact", "ring"], "synonyms": ["blast ring"],
+                    "provenance": {"source": "test"}},
+        "layer": {"type": "mesh", "duration": 0.6, "shape": "ring", "innerRadius": 0.9, "gradient": "fire"},
+        "gradients": {"fire": {"colorKeys": [[0, 0.5, 0.05, 0.02], [1, 1, 0.9, 0.5]], "alphaKeys": []}}})";
+
+    const char* const kVfxLibGlints = R"({"format": "jasperengine.vfx.layerPreset", "version": 1,
+        "library": {"id": "glints", "name": {"en": "Glints"}, "tags": ["sparkle"], "provenance": {"source": "test"}},
+        "layer": {"type": "mesh", "shape": "spikes"}})";
+
+    const char* const kVfxLibToonFire = R"({"format": "jasperengine.vfx.surfaceStyle", "version": 1,
+        "library": {"id": "toon_fire", "name": {"en": "Toon Fire"}, "tags": ["fire"], "provenance": {"source": "test"}},
+        "values": {"pattern": "clouds", "contrast": 1.15, "distortion": 0.7, "cutoff": 0.3, "fill": 0, "bands": 5,
+                   "additive": 0.35, "intensity": 1.35,
+                   "gradient": {"colorKeys": [[0, 0.478, 0.047, 0.02], [1, 1, 0.984, 0.878]], "alphaKeys": []}}})";
+
+    const char* const kVfxLibFire = R"({"format": "jasperengine.vfx.gradient", "version": 1,
+        "library": {"id": "fire", "name": {"en": "Fire"}, "provenance": {"source": "test"}},
+        "gradient": {"colorKeys": [[0, 0.5, 0.05, 0.02], [0.5, 1, 0.5, 0.1], [1, 1, 1, 0.8]], "alphaKeys": []}})";
+
+    const char* const kVfxLibBlood = R"({"format": "jasperengine.vfx.colorScheme", "version": 1,
+        "library": {"id": "blood", "name": {"en": "Blood"}, "provenance": {"source": "test"}}, "hue": 355, "saturation": 0.85})";
+
+    const char* const kVfxLibKit = R"({"format": "jasperengine.vfx", "version": 1, "duration": 1, "seed": 3,
+        "markers": {"hit": 0.2},
+        "paths": {"swing": {"template": "line"}},
+        "gradients": {"main": {"colorKeys": [[0, 1, 0.5, 0], [1, 1, 1, 1]], "alphaKeys": []}},
+        "layers": {
+            "blade": {"name": "Blade", "type": "ribbon", "order": 0, "start": {"at": "hit", "offset": 0.05}, "duration": 0.5,
+                      "placement": {"path": "swing"}, "gradient": "main"},
+            "flash": {"name": "Flash", "type": "screen", "order": 1, "start": {"at": "hit"}, "duration": 0.2}
+        },
+        "library": {"id": "kit/impact", "name": {"en": "Impact Kit"}, "tags": ["impact"], "provenance": {"source": "test"},
+                    "slots": {"marker": "hit", "path": "swing", "role": "main"}}})";
+
+    const char* const kVfxLibStarter = R"({"format": "jasperengine.vfx", "version": 1, "duration": 1.2,
+        "layers": {"core": {"name": "Core", "type": "mesh", "order": 0, "duration": 0.7, "shape": "sphere"}},
+        "library": {"id": "blast/test_burst", "name": {"en": "Test Burst"}, "tags": ["blast"], "provenance": {"source": "test"}}})";
+
+    const char* const kVfxLibEffect = R"({"format": "jasperengine.vfx", "version": 1, "duration": 1.5, "seed": 1,
+        "markers": {"impact": 0.12},
+        "paths": {"swing": {"template": "arc", "radius": 2}},
+        "gradients": {"main": {"colorKeys": [[0, 0.1, 0.1, 0.5], [1, 1, 1, 1]], "alphaKeys": []}},
+        "layers": {
+            "blade": {"name": "Blade", "type": "ribbon", "order": 0, "start": {"at": "impact"}, "duration": 0.8,
+                      "placement": {"path": "swing"}, "width": 1.1, "gradient": "main"},
+            "ring": {"name": "Ring", "type": "mesh", "order": 1, "start": 0.1, "duration": 0.7, "spin": 90}
+        }})";
+
+    std::map<std::string, std::string> vfxLibBuiltins(){
+        return {
+            {"layer-presets/shockwave.json", kVfxLibShockwave},
+            {"layer-presets/glints.json", kVfxLibGlints},
+            {"surface-styles/toon_fire.json", kVfxLibToonFire},
+            {"gradients/fire.json", kVfxLibFire},
+            {"color-schemes/blood.json", kVfxLibBlood},
+            {"kits/impact.vfx", kVfxLibKit},
+            {"starters/test_burst.vfx", kVfxLibStarter},
+        };
+    }
+
+    vfx::VfxDocument vfxLibDoc(const char* text = kVfxLibEffect){
+        vfx::VfxDocument doc;
+        std::vector<vfx::Issue> issues;
+        EXPECT_TRUE(vfx::VfxCodec::read(text, doc, issues));
+        return doc;
+    }
+
+    // what the caller's command does with a save's writes
+    void vfxLibCommit(const test::TempDir& tmp, const std::vector<ev::VfxLibraryWrite>& writes){
+        for (const ev::VfxLibraryWrite& w : writes){
+            const std::string relative = w.path.lexically_relative(tmp.path()).generic_string();
+            if (w.remove) fs::remove(w.path);
+            else tmp.write(relative, w.content);
+        }
+    }
+
+}
+
+TEST(VfxLibrary, ListsSearchesAndNamesTheNearest){
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::LayerPreset).size(), 2u);
+    EXPECT_TRUE(lib.problems().empty()) << lib.problems().front();
+
+    ev::VfxLibraryQuery query;
+    query.text = "blast";
+    std::vector<const ev::VfxLibraryEntry*> hits = lib.list(ev::VfxLibraryKind::LayerPreset, query);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits[0]->id, "shockwave");
+    query.text = "";
+    query.tags = {"sparkle"};
+    hits = lib.list(ev::VfxLibraryKind::LayerPreset, query);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits[0]->id, "glints");
+    query.tags.clear();
+    query.text = "zzz";
+    EXPECT_TRUE(lib.list(ev::VfxLibraryKind::LayerPreset, query).empty());
+
+    const ev::VfxLibraryEntry* kit = lib.find(ev::VfxLibraryKind::Kit, "kit/impact");
+    ASSERT_NE(kit, nullptr);
+    EXPECT_EQ(kit->family, "kit");
+    EXPECT_EQ(kit->name(), "Impact Kit");
+    ev::VfxLookupError error;
+    EXPECT_EQ(lib.find(ev::VfxLibraryKind::LayerPreset, "shockwav", &error), nullptr);
+    EXPECT_EQ(error.nearest, "shockwave");
+    EXPECT_EQ(error.valid.size(), 2u);
+
+    EXPECT_EQ(ev::VfxLibrary::useOp(*kit)["op"].get<std::string>(), "use");
+    EXPECT_EQ(ev::VfxLibrary::useOp(*kit)["kit"].get<std::string>(), "kit/impact");
+    EXPECT_EQ(ev::VfxLibrary::useOp(*lib.find(ev::VfxLibraryKind::LayerPreset, "glints"))["preset"].get<std::string>(), "glints");
+
+    // a file that does not read is left out and named
+    std::map<std::string, std::string> broken = vfxLibBuiltins();
+    broken["layer-presets/bad.json"] = R"({"format": "jasperengine.vfx.layerPreset", "version": 1, "library": {"id": "bad"},
+                                          "layer": {"type": "mesh", "shpae": "ring"}})";
+    lib.setBuiltinFiles(broken);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::LayerPreset).size(), 2u);
+    ASSERT_EQ(lib.problems().size(), 1u);
+    EXPECT_NE(lib.problems()[0].find("bad.json"), std::string::npos);
+}
+
+TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
+    test::TempDir tmp;
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    lib.setProject(tmp.path() / "project");
+    lib.setUserDir(tmp.path() / "user");
+    const vfx::VfxDocument doc = vfxLibDoc();
+
+    ev::VfxLibrarySaveRequest starter;
+    starter.kind = ev::VfxLibraryKind::Starter;
+    starter.scope = ev::VfxLibraryScope::Project;
+    starter.slug = "my_slash";
+    starter.nameEn = "My Slash";
+    starter.tags = {"slash"};
+    const ev::VfxLibraryWriteResult saved = lib.save(doc, starter);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    ASSERT_EQ(saved.writes.size(), 1u);
+    EXPECT_EQ(saved.writes[0].path.generic_string(),
+              (tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / "starters" / "my_slash.vfx").generic_string());
+    vfxLibCommit(tmp, saved.writes);
+
+    const ev::VfxLibraryEntry* entry = lib.find(ev::VfxLibraryKind::Starter, "project/my_slash");
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->scope, ev::VfxLibraryScope::Project);
+    EXPECT_EQ(entry->nameEn, "My Slash");
+    EXPECT_FALSE(entry->provenance.is_null());
+    vfx::VfxDocument back;
+    ASSERT_TRUE(ev::VfxLibrary::document(*entry, back));
+    EXPECT_EQ(back.library.id, "project/my_slash");
+    EXPECT_EQ(vfx::VfxCodec::layerToJson(*back.layers.find("blade")).dump(), vfx::VfxCodec::layerToJson(*doc.layers.find("blade")).dump());
+    const vfx::VfxDocument fresh = ev::documentFromStarter(back);
+    EXPECT_EQ(fresh.fromStarter, "project/my_slash");
+    EXPECT_FALSE(fresh.hasLibrary);
+    EXPECT_FALSE(lib.save(doc, starter).ok);
+
+    // a Kit of one layer keeps what it refers to and names its slots
+    ev::VfxLibrarySaveRequest kit = starter;
+    kit.kind = ev::VfxLibraryKind::Kit;
+    kit.scope = ev::VfxLibraryScope::User;
+    kit.slug = "edge";
+    kit.nameEn = "Edge Kit";
+    kit.layers = {"blade"};
+    const ev::VfxLibraryWriteResult kitSaved = lib.save(doc, kit);
+    ASSERT_TRUE(kitSaved.ok) << kitSaved.error;
+    vfxLibCommit(tmp, kitSaved.writes);
+    const ev::VfxLibraryEntry* kitEntry = lib.find(ev::VfxLibraryKind::Kit, "user/edge");
+    ASSERT_NE(kitEntry, nullptr);
+    vfx::VfxDocument kitDoc;
+    ASSERT_TRUE(ev::VfxLibrary::document(*kitEntry, kitDoc));
+    EXPECT_EQ(kitDoc.layers.size(), 1u);
+    EXPECT_TRUE(kitDoc.paths.contains("swing"));
+    EXPECT_TRUE(kitDoc.gradients.contains("main"));
+    EXPECT_TRUE(kitDoc.markers.contains("impact"));
+    EXPECT_EQ(kitDoc.library.unknown["slots"]["marker"].get<std::string>(), "impact");
+
+    // a Layer Preset of one layer reads back with its values and its role
+    ev::VfxLibrarySaveRequest preset = starter;
+    preset.kind = ev::VfxLibraryKind::LayerPreset;
+    preset.slug = "blade";
+    preset.nameEn = "Blade";
+    preset.layers = {"blade"};
+    const ev::VfxLibraryWriteResult presetSaved = lib.save(doc, preset);
+    ASSERT_TRUE(presetSaved.ok) << presetSaved.error;
+    vfxLibCommit(tmp, presetSaved.writes);
+    const ev::VfxLibraryEntry* presetEntry = lib.find(ev::VfxLibraryKind::LayerPreset, "project/blade");
+    ASSERT_NE(presetEntry, nullptr);
+    ev::VfxLayerPreset layer;
+    ASSERT_TRUE(ev::VfxLibrary::layerPreset(*presetEntry, layer));
+    EXPECT_FLOAT_EQ(vfx::numberOf(layer.layer, "width"), 1.1f);
+    EXPECT_TRUE(layer.gradients.contains("main"));
+    EXPECT_TRUE(layer.layer.placement.path.empty());
+    preset.layers = {"blade", "ring"};
+    EXPECT_FALSE(lib.save(doc, preset).ok);
+
+    // delete: built-ins refuse; a project item moves to the trash
+    EXPECT_FALSE(lib.deleteToTrash(ev::VfxLibraryKind::LayerPreset, "shockwave", 1000).ok);
+    const ev::VfxLibraryWriteResult removed = lib.deleteToTrash(ev::VfxLibraryKind::LayerPreset, "project/blade", 1000);
+    ASSERT_TRUE(removed.ok) << removed.error;
+    ASSERT_EQ(removed.writes.size(), 2u);
+    EXPECT_EQ(removed.writes[0].path.generic_string(),
+              (tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / ".trash" / "1000" / "layer-presets" / "blade.json").generic_string());
+    EXPECT_EQ(removed.writes[0].content, presetEntry->text);
+    EXPECT_TRUE(removed.writes[1].remove);
+    vfxLibCommit(tmp, removed.writes);
+    EXPECT_EQ(lib.find(ev::VfxLibraryKind::LayerPreset, "project/blade"), nullptr);
+    EXPECT_TRUE(tmp.exists("project/EditorSettings/VfxLibrary/.trash/1000/layer-presets/blade.json"));
+}
+
+TEST(VfxLibrary, DeniedTermsAreRefused){
+    EXPECT_EQ(ev::vfxDeniedTerm("Crescent Slash Remix"), "crescent slash");
+    EXPECT_EQ(ev::vfxDeniedTerm("made with VFX.LAB"), "vfx lab");
+    EXPECT_EQ(ev::vfxDeniedTerm("Moon Arc"), "");
+    // whole words only
+    EXPECT_EQ(ev::vfxDeniedTerm("Toon Blaster"), "");
+
+    test::TempDir tmp;
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    lib.setProject(tmp.path());
+    ev::VfxLibrarySaveRequest request;
+    request.kind = ev::VfxLibraryKind::Starter;
+    request.scope = ev::VfxLibraryScope::Project;
+    request.slug = "boom";
+    request.nameEn = "Toon Blast";
+    const ev::VfxLibraryWriteResult r = lib.save(vfxLibDoc(), request);
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("toon blast"), std::string::npos) << r.error;
+    request.nameEn = "Boom";
+    request.slug = "Boom!";
+    EXPECT_FALSE(lib.save(vfxLibDoc(), request).ok);
+
+    ev::VfxLibraryEntry entry;
+    entry.id = "manga/ink_slash";
+    entry.nameEn = "Brush Cut";
+    ASSERT_EQ(ev::vfxEntryDeniedTerms(entry).size(), 1u);
+    EXPECT_EQ(ev::vfxEntryDeniedTerms(entry)[0], "id: ink slash");
+}
+
+TEST(VfxLibrary, ProvenanceAndDeniedTerms){
+    // every built-in entry the editor ships (AC34)
+    ev::VfxLibrary lib;
+    for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS){
+        for (const ev::VfxLibraryEntry& e : lib.entries(kind)){
+            EXPECT_FALSE(e.provenance.is_null()) << e.builtinPath;
+            EXPECT_TRUE(ev::vfxEntryDeniedTerms(e).empty()) << e.builtinPath << ": " << ev::vfxEntryDeniedTerms(e).front();
+        }
+    }
+}
+
+TEST(VfxLibrary, BuiltinsReadClean){
+    ev::VfxLibrary lib;
+    for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS) lib.entries(kind);
+    for (const std::string& problem : lib.problems()) ADD_FAILURE() << problem;
+}
+
+TEST(VfxLibrary, MergeKeepsExistingLayers){
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    vfx::VfxDocument doc = vfxLibDoc();
+    const vfx::VfxDocument before = doc;
+    ev::VfxOpContext ctx;
+    ctx.library = &lib;
+    ev::VfxOpResult r;
+    ASSERT_TRUE(ev::applyOps(doc, vfx::Json::parse(R"([{"op": "use", "kit": "kit/impact", "at": "impact", "path": "swing", "role": "main"}])"),
+                             ctx, r))
+        << ev::vfxOpErrorText(r.error);
+
+    // the effect's layers are as they were
+    for (const auto& e : before.layers)
+        EXPECT_EQ(vfx::VfxCodec::layerToJson(*doc.layers.find(e.id)).dump(), vfx::VfxCodec::layerToJson(e.value).dump()) << e.id;
+    // the kit's, with fresh ids, on top, on the effect's marker, path and role
+    ASSERT_EQ(r.addedLayers, (std::vector<std::string>{"blade2", "flash"}));
+    const vfx::Layer& blade = *doc.layers.find("blade2");
+    EXPECT_EQ(blade.name, "Blade 2");
+    EXPECT_EQ(blade.order, 2);
+    EXPECT_EQ(blade.start.marker, "impact");
+    EXPECT_FLOAT_EQ(blade.start.offset, 0.05f);
+    EXPECT_EQ(blade.placement.path, "swing");
+    EXPECT_EQ(vfx::tokenOf(blade, "gradient"), "main");
+    EXPECT_EQ(doc.layers.find("flash")->order, 3);
+    EXPECT_TRUE(r.addedPaths.empty());
+    EXPECT_TRUE(r.addedGradients.empty());
+    EXPECT_EQ(doc.paths.size(), 1u);
+
+    // without slots mapped, its own path, role and marker come along under fresh ids
+    vfx::VfxDocument second = vfxLibDoc();
+    ASSERT_TRUE(ev::applyOps(second, vfx::Json::parse(R"([{"op": "use", "kit": "kit/impact", "at": 0.5, "scale": 2}])"), ctx, r))
+        << ev::vfxOpErrorText(r.error);
+    EXPECT_EQ(r.addedPaths, std::vector<std::string>{"swing2"});
+    EXPECT_EQ(r.addedGradients, std::vector<std::string>{"main2"});
+    EXPECT_EQ(r.addedMarkers, std::vector<std::string>{"hit"});
+    EXPECT_FLOAT_EQ(second.markers.find("hit")->time, 0.5f);
+    EXPECT_FLOAT_EQ(vfx::pathParam(*second.paths.find("swing2"), "length"), 10.0f);
+    EXPECT_EQ(second.layers.find("blade2")->placement.path, "swing2");
+
+    EXPECT_FALSE(ev::applyOps(second, vfx::Json::parse(R"([{"op": "use", "kit": "kit/impakt"}])"), ctx, r));
+    EXPECT_EQ(r.error.nearest, "kit/impact");
+}
+
+TEST(VfxLibrary, PresetsStylesAndSchemesThroughOps){
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    vfx::VfxDocument doc = vfxLibDoc();
+    ev::VfxOpContext ctx;
+    ctx.library = &lib;
+    ev::VfxOpResult r;
+    ASSERT_TRUE(ev::applyOps(doc, vfx::Json::parse(R"([
+        {"op": "add_layer", "preset": "shockwave"},
+        {"op": "apply_style", "layer": "Ring", "style": "toon_fire"},
+        {"op": "set_gradient", "id": "accent", "preset": "fire"},
+        {"op": "apply_color_scheme", "scheme": "blood"}])"), ctx, r))
+        << ev::vfxOpErrorText(r.error);
+    ASSERT_EQ(r.addedLayers.size(), 1u);
+    const vfx::Layer& wave = *doc.layers.find(r.addedLayers[0]);
+    EXPECT_EQ(wave.name, "Shockwave");
+    EXPECT_FLOAT_EQ(vfx::numberOf(wave, "innerRadius"), 0.9f);
+    EXPECT_FLOAT_EQ(wave.duration, 0.6f);
+    EXPECT_TRUE(doc.gradients.contains("fire"));
+    EXPECT_TRUE(doc.gradients.contains("accent"));
+    const vfx::Layer& ring = *doc.layers.find("ring");
+    EXPECT_EQ(vfx::tokenOf(ring, "pattern"), "clouds");
+    EXPECT_FLOAT_EQ(vfx::numberOf(ring, "bands"), 5.0f);
+    EXPECT_FLOAT_EQ(vfx::numberOf(ring, "spin"), 90.0f);
+
+    EXPECT_FALSE(ev::applyOps(doc, vfx::Json::parse(R"([{"op": "add_layer", "preset": "shockwav"}])"), ctx, r));
+    EXPECT_EQ(r.error.code, "unknown_preset");
+    EXPECT_EQ(r.error.nearest, "shockwave");
+    EXPECT_FALSE(ev::applyOps(doc, vfx::Json::parse(R"([{"op": "apply_style", "layer": "Blade", "style": "ton_fire"}])"), ctx, r));
+    EXPECT_EQ(r.error.nearest, "toon_fire");
+    EXPECT_FALSE(ev::applyOps(doc, vfx::Json::parse(R"([{"op": "apply_color_scheme", "scheme": "bloood"}])"), ctx, r));
+    EXPECT_EQ(r.error.code, "unknown_scheme");
+    EXPECT_EQ(r.error.nearest, "blood");
+    EXPECT_FALSE(ev::applyOps(doc, vfx::Json::parse(R"([{"op": "add_layer", "type": "screen", "name": "Hit"},
+                                                         {"op": "apply_style", "layer": "Hit", "style": "toon_fire"}])"), ctx, r));
+    EXPECT_EQ(r.error.code, "not_applicable");
+    EXPECT_EQ(r.error.opIndex, 1);
+}
+
+TEST(VfxLibrary, FavoritesAndRecentsRoundTrip){
+    ev::VfxLibraryPrefs prefs;
+    prefs.setFavorite(ev::VfxLibraryKind::Kit, "kit/impact", true);
+    prefs.setFavorite(ev::VfxLibraryKind::LayerPreset, "glints", true);
+    for (int i = 0; i < 10; i++) prefs.recordUse(ev::VfxLibraryKind::Starter, "s" + std::to_string(i));
+    prefs.recordUse(ev::VfxLibraryKind::Starter, "s5");
+    const ev::VfxLibraryPrefs back = ev::VfxLibraryPrefs::fromJson(prefs.toJson());
+    EXPECT_TRUE(back.isFavorite(ev::VfxLibraryKind::Kit, "kit/impact"));
+    EXPECT_FALSE(back.isFavorite(ev::VfxLibraryKind::Kit, "glints"));
+    EXPECT_EQ(back.favoritesOf(ev::VfxLibraryKind::LayerPreset), std::vector<std::string>{"glints"});
+    const std::vector<std::string>& recents = back.recentsOf(ev::VfxLibraryKind::Starter);
+    ASSERT_EQ(recents.size(), ev::VFX_LIBRARY_RECENTS);
+    EXPECT_EQ(recents.front(), "s5");
+    EXPECT_EQ(recents[1], "s9");
+
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    ev::VfxLibraryQuery query;
+    query.favoritesOnly = true;
+    query.favorites = back.favoritesOf(ev::VfxLibraryKind::LayerPreset);
+    const std::vector<const ev::VfxLibraryEntry*> hits = lib.list(ev::VfxLibraryKind::LayerPreset, query);
+    ASSERT_EQ(hits.size(), 1u);
+    EXPECT_EQ(hits[0]->id, "glints");
+}
+
+}  // namespace VfxLibraryTest_cpp
