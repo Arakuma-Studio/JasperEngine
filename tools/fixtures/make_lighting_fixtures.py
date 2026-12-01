@@ -176,10 +176,10 @@ async def make_room() -> None:
                                          select=False))["entity_id"])
         # a pillar between the candle and a ball that does not contribute: the ball takes the pillar's shadow from the
         # candle's depth tile, the moving-object path (dark in a game that lacks the depth-tile variant)
-        meshes.append((await ed.call("create_entity", scene=sid, type="cube", name="Pillar", position=[-2.5, 0.75, -0.5],
-                                     scale=[1, 1.5, 0.4], select=False))["entity_id"])
+        meshes.append((await ed.call("create_entity", scene=sid, type="cube", name="Pillar", position=[-2.5, 1, 0.2],
+                                     scale=[2, 2, 0.4], select=False))["entity_id"])
         await contribute(ed, sid, meshes)
-        await ed.call("create_entity", scene=sid, type="sphere", name="Hidden Ball", position=[-2.5, 0.4, -1.5], scale=[0.4, 0.4, 0.4],
+        await ed.call("create_entity", scene=sid, type="sphere", name="Hidden Ball", position=[-2.5, 0.8, -1.6], scale=[0.8, 0.8, 0.8],
                       select=False)
         # in the spot's cone, lit and shadowed as a moving object (it does not contribute)
         await ed.call("create_entity", scene=sid, type="sphere", name="Moving Ball", position=[2.5, 0.5, 0.5], scale=[0.5, 0.5, 0.5],
@@ -238,10 +238,10 @@ async def make_room() -> None:
     (target / "smoke-expect.txt").write_text(ROOM_EXPECT)
     (target / "smoke-shaders-expect.txt").write_text(ROOM_SHADERS)
     (target / "smoke-golden.json").write_text(json.dumps(
-        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.005,
+        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.002,
          "about": "the editor's frame of the start scene (record_game) at Device Tier Low, the tier the software-rendered game "
                   "detects; the game's own frame (SMOKE_PLAY=1) must match it: the game loads the cooked bake and its two Mixed "
-                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance)"},
+                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance, and the ball behind the pillar, lit, would be more than 0.2 %)"},
         indent=1) + "\n")
     print(f"[fixture] wrote {target}: {sorted(str(p.relative_to(target)) for p in target.rglob('*') if p.is_file())}")
 
