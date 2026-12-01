@@ -3544,6 +3544,16 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             }
             if (qaNode.size()) root["proceduralMaterialQa"] = qaNode;
         }
+        {
+            const vfxedit::VfxQaSettings& qa = project->getVfxQaSettings();
+            const vfxedit::VfxQaSettings defaults;
+            YAML::Node qaNode;
+            for (const vfxedit::VfxQaField& field : vfxedit::vfxQaFields()) {
+                if (field.real && qa.*field.real != defaults.*field.real) qaNode[field.yaml] = qa.*field.real;
+                if (field.whole && qa.*field.whole != defaults.*field.whole) qaNode[field.yaml] = qa.*field.whole;
+            }
+            if (qaNode.size()) root["vfxQa"] = qaNode;
+        }
         // Shader Creation (spec S32): the values away from their defaults, by its reflection table
         const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
@@ -4752,6 +4762,16 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             }
         }
         project->setProcMatQaSettings(procMatQa);
+        vfxedit::VfxQaSettings vfxQa;
+        if (node["vfxQa"] && node["vfxQa"].IsMap()) {
+            const YAML::Node qaNode = node["vfxQa"];
+            for (const vfxedit::VfxQaField& field : vfxedit::vfxQaFields()) {
+                if (!qaNode[field.yaml]) continue;
+                if (field.real) vfxQa.*field.real = std::clamp(YamlNumbers::as<float>(qaNode[field.yaml]), (float)field.minimum, (float)field.maximum);
+                else vfxQa.*field.whole = std::clamp(YamlNumbers::as<int>(qaNode[field.yaml]), (int)field.minimum, (int)field.maximum);
+            }
+        }
+        project->setVfxQaSettings(vfxQa);
     }
 
     {

@@ -1156,6 +1156,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_particleWorldBudget = (int)project->getParticleWorldBudget();
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
+    m_vfxQa = project->getVfxQaSettings();
     m_runtimeShadersEnabled = project->isRuntimeShadersEnabled();
     m_dynamicBatching = project->isDynamicBatching();
     m_mobilePbrTierIndex = findMobilePbrTierIndex(project->getMobilePbrTier());
@@ -2528,6 +2529,31 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 }
                 ImGui::PopID();
                 endSettingsRow((std::string(field.help) + " Changing these does not fix a material; checks report changed thresholds.").c_str());
+            }
+        }
+
+        // the thresholds of the Visual Effect checks (preview_vfx, the Designer's and the Inspector's Checks, check --vfx)
+        if (settingsui::sectionVisible("Visual Effect Checks")) {
+            ImGui::SeparatorText("Visual Effect Checks");
+            const vfxedit::VfxQaSettings defaults;
+            for (const vfxedit::VfxQaField& field : vfxedit::vfxQaFields()) {
+                if (!settingsui::beginRow(field.key)) continue;
+                const bool changed = field.real ? m_vfxQa.*field.real != defaults.*field.real : m_vfxQa.*field.whole != defaults.*field.whole;
+                if (projectBeginSettingsRow(field.label, changed)) {
+                    if (field.real) m_vfxQa.*field.real = defaults.*field.real;
+                    else m_vfxQa.*field.whole = defaults.*field.whole;
+                }
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::PushID(field.key);
+                if (field.real) {
+                    ImGui::DragFloat("##value", &(m_vfxQa.*field.real), 0.01f, (float)field.minimum, (float)field.maximum);
+                    m_vfxQa.*field.real = std::clamp(m_vfxQa.*field.real, (float)field.minimum, (float)field.maximum);
+                } else {
+                    ImGui::DragInt("##value", &(m_vfxQa.*field.whole), 1.0f, (int)field.minimum, (int)field.maximum);
+                    m_vfxQa.*field.whole = std::clamp(m_vfxQa.*field.whole, (int)field.minimum, (int)field.maximum);
+                }
+                ImGui::PopID();
+                endSettingsRow((std::string(field.help) + " Changing these does not fix an effect; checks report changed thresholds.").c_str());
             }
         }
 
@@ -6991,6 +7017,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)Project::maxParticleWorldBudget));
     m_project->setParticleQaSettings(m_particleQa);
     m_project->setProcMatQaSettings(m_procMatQa);
+    m_project->setVfxQaSettings(m_vfxQa);
     m_project->setRuntimeShadersEnabled(m_runtimeShadersEnabled);
     m_project->setDynamicBatching(m_dynamicBatching);
     m_project->setMobilePbrTier(mobilePbrTierValues[m_mobilePbrTierIndex]);
