@@ -54,6 +54,7 @@
 #include "vfx/VfxSwitch.h"
 #if JASPERENGINE_VFX_ENABLED
 #include "subsystem/VfxSystem.h"
+#include "vfx/VfxInstance.h"
 #endif
 #if JASPERENGINE_TERRAIN_WORLD
 #include "subsystem/TerrainWorldSystem.h"
@@ -1849,6 +1850,10 @@ void Engine::endCompositeFramebuffer(){
 }
 
 void Engine::clearPools(){
+#if JASPERENGINE_VFX_ENABLED
+    // first: cached Visual Effects hold pattern, media and ramp textures and their GPU buffers
+    vfx::VfxEffectAsset::collect(true);
+#endif
     // first: its assets' payload textures go back to the texture pools cleared next
     VertexAnimationPool::clear();
     // the global shader textures (Shader.setGlobalTexture) hold pool entries too
@@ -1873,6 +1878,10 @@ void Engine::clearPools(){
 }
 
 void Engine::clearUnusedPools(){
+#if JASPERENGINE_VFX_ENABLED
+    // effects no instance plays any more, before the textures they held
+    vfx::VfxEffectAsset::collect(false);
+#endif
     VertexAnimationPool::clearUnused();
     TexturePool::clearUnused();
     SoundPool::clearUnused();
