@@ -198,6 +198,19 @@ static void devicePlacement(const titledesigner::DocumentView& v, const titledes
     offsetY = cy;
 }
 
+bool TitleDesignerWindow::canvasRendersAgain() const {
+    if (!canvas || !doc.isOpen()) return false;
+    const titledesigner::DocumentView* v = viewOrNull();
+    const titledesigner::PreviewModeDef* mode = activePreviewMode();
+    if ((v && v->previewAs == "baked") || (mode && mode->draw)) return false;
+    if (titledesigner::canvasPoseSource().active && titledesigner::canvasPoseSource().active(doc)) return false;
+    // the view moved less than the settle ago: the visible window renders again once it settles
+    if (now() - lastViewChange < SETTLE_SECONDS) return true;
+    // a draft shown under Auto quality is replaced by the full render once nothing is interacting
+    const bool gesture = doc.gestureActive() || drag != Drag::None || panning;
+    return canvas->info().hasImage && canvas->info().draft && settings.quality == titledesigner::Quality::Auto && !gesture;
+}
+
 void TitleDesignerWindow::requestCanvasRender() {
     JE_PROFILE_SCOPE("TD requestCanvasRender");
     if (!canvas || !doc.isOpen()) return;
