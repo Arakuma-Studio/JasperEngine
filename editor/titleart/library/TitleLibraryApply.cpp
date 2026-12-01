@@ -9,6 +9,7 @@
 #include "TitleLibraryApply.h"
 
 #include "TitleLibraryImports.h"
+#include "TitleSfx.h"
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/type/RemoveFilesCmd.h"
@@ -19,6 +20,7 @@
 #include "titleart/TitleArtIO.h"
 #include "titleart/TitleArtSchema.h"
 #include "titleart/TitleEffectRegistry.h"
+#include "titleart/fonts/FontTables.h"
 
 #include <algorithm>
 #include <functional>
@@ -759,6 +761,11 @@ namespace {
             }
         }
         changes["carried_text"] = carried;
+        // an sfx template (VFX R17) scatters the letters of the text it now holds, not only its sample's
+        SfxStyle sfx;
+        if (sfxStyleOf(tmpl, sfx)) {
+            if (Json* layer = sfxTextLayer(ctx.doc)) (*layer)["chars"] = sfxChaosChars(sfx, titlefonts::utf8CodePoints(str(*layer, "text")).size());
+        }
         // the template's `cjk` member on its layers that now hold Japanese text (§6.3), as a look's
         if (tmpl.meta.contains("cjk") && tmpl.meta["cjk"].is_object()) {
             std::function<void(Json&)> walk = [&](Json& layers) {
