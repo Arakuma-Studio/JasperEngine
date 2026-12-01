@@ -6,6 +6,7 @@
 #include "EditorHost.h"
 #include "Project.h"
 #include "Theme.h"
+#include "VfxPreviewStage.h"
 #include "VfxReport.h"
 #include "VisualEffectDocument.h"
 #include "external/IconsFontAwesome6.h"
@@ -16,6 +17,7 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <memory>
@@ -218,10 +220,56 @@ void vfxedit::drawVfxAssetPage(Project* project, const fs::path& asset) {
     }
 }
 
-// The preview render lands with its own milestone (M2): until then this section draws nothing and
-// the page shows the rest.
+void vfxedit::drawVfxAssetPreview(Project* project, VisualEffectDocument& document) {
+    // one stage for the page, following the inspected document (its commits keep the clock and
+    // the preview seed); made again for another project
+    static VfxPreviewStage* stage = nullptr;
+    static Project* stageProject = nullptr;
+    static std::string stagePath;
+    if (!stage || stageProject != project) {
+        delete stage;
+        stage = new VfxPreviewStage(project);
+        stageProject = project;
+        stagePath.clear();
+    }
+    if (stagePath != document.absolutePath().string()) {
+        stagePath = document.absolutePath().string();
+        stage->setDocument(VisualEffectDocuments::find(document.absolutePath()));
+    }
 
-void vfxedit::drawVfxAssetPreview(Project*, VisualEffectDocument&) {
+    ImGui::Spacing();
+    ImGui::SeparatorText("Preview");
+    const float width = std::max(ImGui::GetContentRegionAvail().x, Theme::dpi(64.0f));
+    stage->draw(ImVec2(width, std::min(width * 9.0f / 16.0f, Theme::dpi(260.0f))));
+
+    // R60: play, pause, a scrub slider and Reroll
+    if (ImGui::Button(stage->isPlaying() ? ICON_FA_PAUSE : ICON_FA_PLAY)) {
+        if (stage->isPlaying()) stage->pause();
+        else stage->play();
+    }
+    UIProbe::item("asset.vfx.preview.play");
+    ImGui::SetItemTooltip(stage->isPlaying() ? "Pause" : "Play");
+    ImGui::SameLine();
+    const float rerollWidth = ImGui::CalcTextSize(ICON_FA_DICE " Reroll").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().x - rerollWidth - ImGui::GetStyle().ItemSpacing.x));
+    float time = (float)stage->getTime();
+    if (ImGui::SliderFloat("##vfx_preview_time", &time, 0.0f, (float)stage->getRunEnd(), "%.2f s")) {
+        stage->pause();
+        stage->seek(time);
+    }
+    UIProbe::item("asset.vfx.preview.scrub");
+    ImGui::SetItemTooltip("The preview's time: drag to scrub.");
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_DICE " Reroll")) stage->reroll();
+    UIProbe::item("asset.vfx.preview.reroll");
+    ImGui::SetItemTooltip("A new preview seed: the effect's own Seed is unchanged.");
+
+    static const char* const backgrounds[] = {"Dark", "Light", "Checker", "Scene Sky", "Plates"};
+    int background = (int)stage->getBackground();
+    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+    if (ImGui::Combo("Background##vfx_preview_background", &background, backgrounds, 5)) stage->setBackground((VfxStageBackground)background);
+    UIProbe::item("asset.vfx.preview.background");
+    ImGui::SetItemTooltip("Behind the preview: Scene Sky is the open scene's, Plates the effect's preview images.");
 }
 
 void vfxedit::drawVfxAssetChecks(Project* project, VisualEffectDocument& document) {
