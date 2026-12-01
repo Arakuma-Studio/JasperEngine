@@ -86,6 +86,8 @@ namespace {
             {{AssetType::VertexColors, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".vcolors"}},
             // Fog Profiles (docs/specs/S101-vapor.md R1): the file holds no GUID, its .meta does
             {{AssetType::FogProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".fogprofile"}},
+            // Visual Effects (docs/specs/VFX-visual-effects.md R105): their GUID in their JSON, as .titleart
+            {{AssetType::VisualEffect, AssetIdentity::InFile, AssetPathBase::Assets, false, false}, {".vfx"}},
         };
         return table;
     }

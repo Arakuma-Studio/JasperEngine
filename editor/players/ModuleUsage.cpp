@@ -41,6 +41,12 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "component/DialogueRunnerComponent.h"
+#include "component/VisualEffectComponent.h"
+#include "media/VideoFormats.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxDocument.h"
+#include "vfx/VfxDocumentOps.h"
+#include "vfx/VfxLayerFields.h"
 
 #include <algorithm>
 #include <cctype>
@@ -58,7 +64,7 @@ namespace {
 
     // the modules a dynamic access or C++ code can reach: every one the detection decides
     const std::vector<std::string>& detectedModules() {
-        static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "noise", "voxel", "terrainworld", "terrainedit", "dialogue", "inputscripts"};
+        static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "noise", "voxel", "terrainworld", "terrainedit", "dialogue", "inputscripts", "vfx"};
         return modules;
     }
 
@@ -291,6 +297,8 @@ namespace {
             if (scan.audioImportTable) add("soundlayer", "Audio clips", "import settings that change what a clip plays");
             for (const std::string& clip : scan.cueClips) add("soundlayer", clip, "animation clip with audio cues");
             for (const std::string& file : scan.dialogues) add("dialogue", file, "dialogue graph");
+            for (const std::string& file : scan.visualEffects) add("vfx", file, "Visual Effect");
+            for (const ModuleEvidence& need : scan.visualEffectNeeds) add(need.module, need.where, need.what);
             for (const std::string& source : scan.cppScripts)
                 for (const std::string& module : detectedModules()) add(module, source, "C++ script (it can use any engine code)");
             for (const ModuleContent& content : scan.contents) scanContent(content);
@@ -401,6 +409,7 @@ namespace {
                     add("soundlayer", content.label, "Mixer Snapshot action " + object);
                 if (has(registry->findComponent<UIDocumentComponent>(entity))) add("htmlui", content.label, "UI Document on " + object);
                 if (has(registry->findComponent<DialogueRunnerComponent>(entity))) add("dialogue", content.label, "Dialogue Runner on " + object);
+                if (has(registry->findComponent<VisualEffectComponent>(entity))) add("vfx", content.label, "Visual Effect on " + object);
                 // S81 R52: an enabled Realtime or Glyph Atlas title (Lua cannot make one, R67)
                 if (const TitleArtRendererComponent* title = registry->findComponent<TitleArtRendererComponent>(entity)) {
                     if (title->enabled && title->renderMode != TitleArtRenderMode::BAKED) {
@@ -489,6 +498,8 @@ namespace {
                     if (!member && (token.text == "Dialogue" || token.text == "DialogueRunner")) add("dialogue", where(token.line), token.text);
                     // InputRecording's functions are not in the Lua API description either; a replay comes only from it
                     if (!member && (token.text == "InputRecording" || token.text == "InputReplay")) add("inputscripts", where(token.line), token.text);
+                    // VFX R58: the bindings are core (stubs without the module), so the API description names no module
+                    if ((!member && token.text == "VisualEffect") || (member && token.text == "getVisualEffect")) add("vfx", where(token.line), token.text);
                     if (lower(token.text).find("video") != std::string::npos) addVideo(where(token.line), token.text);
                 } else if (token.kind == LuaToken::String) {
                     for (const std::string& word : wordsOf(token.text)) {
@@ -743,5 +754,31 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     }
     for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return Util::isDialogueFile(p); }))
         scan.dialogues.push_back(path.generic_string());
+    for (const fs::path& path : project->findProjectFiles([](const std::string& p) { return lower(fs::path(p).extension().string()) == ".vfx"; })) {
+        scan.visualEffects.push_back(path.generic_string());
+        vfx::VfxDocument document;
+        std::vector<vfx::Issue> issues;
+        if (!vfx::VfxCodec::read(read(path), document, issues)) continue;
+        for (ModuleEvidence& need : ModuleUsageDetector::visualEffectNeeds(document, path.generic_string())) scan.visualEffectNeeds.push_back(std::move(need));
+    }
     return scan;
+}
+
+std::vector<ModuleEvidence> ModuleUsageDetector::visualEffectNeeds(const vfx::VfxDocument& document, const std::string& where) {
+    std::vector<ModuleEvidence> needs;
+    auto need = [&needs, &where](const char* module, const std::string& what) {
+        for (const ModuleEvidence& e : needs) {
+            if (e.module == module) return;
+        }
+        needs.push_back({module, where, what});
+    };
+    for (const vfx::Layer* layer : vfx::orderedLayers(document)) {
+        if (!layer->known() || !layer->enabled) continue;
+        if (layer->type == vfx::LayerType::Lettering) need("titleart", "Lettering layer " + layer->name);
+        if (layer->type == vfx::LayerType::Media && VideoFormats::isVideoPath(vfx::tokenOf(*layer, "source"))) need("video", "video Media layer " + layer->name);
+    }
+    for (const auto& entry : document.markers) {
+        if (!entry.value.sound.empty()) need("soundlayer", "marker " + entry.id + "'s sound");
+    }
+    return needs;
 }

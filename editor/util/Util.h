@@ -230,6 +230,11 @@ namespace jasperengine::editor{
             return fileExtension(path) == ".fogprofile";
         }
 
+        // Visual Effects (docs/specs/VFX-visual-effects.md R105)
+        inline static bool isVfxFile(const std::string& path) {
+            return fileExtension(path) == ".vfx";
+        }
+
         // The Animator's assets (S21): controllers, avatar masks, montages
         inline static bool isAnimatorControllerFile(const std::string& path) {
             return fileExtension(path) == ".controller";
@@ -302,7 +307,7 @@ namespace jasperengine::editor{
                    isHtmlFile(path) || isCssFile(path) || isColorLutFile(path) || isParticleEffectFile(path) || isPoseAnimationFile(path) ||
                    isAnimationClipFile(path) || isAnimatorAssetFile(path) ||
                    isShakePresetFile(path) || isPaletteFile(path) || isTitleArtFile(path) || isMeshAssetFile(path) ||
-                   isIesFile(path);
+                   isIesFile(path) || isVfxFile(path);
         }
 
         inline static bool isScriptFile(const std::string& path) {

@@ -198,6 +198,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("assets.createPhysicsMaterial", "Create Physics Material", AppMenuCommand::AssetsCreatePhysicsMaterial);
     b.menu("assets.createPhysicsMaterial2D", "Create Physics Material 2D", AppMenuCommand::AssetsCreatePhysicsMaterial2D);
     b.menu("assets.createTitleArt", "Create Title Art", AppMenuCommand::AssetsCreateTitleArt);
+    b.menu("assets.createVisualEffect", "Create Visual Effect", AppMenuCommand::AssetsCreateVisualEffect).description =
+        "A new .vfx Visual Effect: two seconds on an arc path, no layers yet";
     b.menu("titleArt.bakeAll", "Title Art: Bake All", AppMenuCommand::TitleArtBakeAll);
     b.menu("assets.createNoiseGraph", "Create Noise Graph", AppMenuCommand::AssetsCreateNoiseGraph).description =
         "A Blank Noise Graph in the current folder; the Project window's Create menu offers the presets too";
@@ -311,6 +313,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Generate and edit normal maps for 2D sprites";
     b.menu("window.titleDesigner", "Title Designer", AppMenuCommand::ToggleTitleDesigner).description =
         "Design Title Art: stylized titles and logos";
+    b.menu("window.visualEffectDesigner", "Visual Effect Designer", AppMenuCommand::ToggleVisualEffectDesigner).description =
+        "Author a Visual Effect: timed layers on a path, a timeline, a preview and its checks";
     b.menu("window.physicsPlacement", "Physics Placement", AppMenuCommand::TogglePhysicsPlacement);
     b.menu("window.spritePreview", "Sprite Preview", AppMenuCommand::ToggleSpritePreview).description =
         "Play an .aseprite file's tags, with onion skin, slices and its import side by side";
@@ -705,6 +709,23 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     // S87 R51: rebindable, no default keys
     b.add("titleDesigner.nextLanguage", "Next Language", C::TitleDesigner);
     b.add("titleDesigner.previousLanguage", "Previous Language", C::TitleDesigner);
+
+    // the Visual Effect Designer, while it has focus (docs/specs/VFX-visual-effects.md R77)
+    b.group = "Visual Effect Designer";
+    b.add("vfxDesigner.playPause", "Play / Pause", C::VfxDesigner, "Space");
+    b.add("vfxDesigner.orbitTool", "Orbit Tool", C::VfxDesigner, "V");
+    b.add("vfxDesigner.drawPathTool", "Draw Path Tool", C::VfxDesigner, "D");
+    b.add("vfxDesigner.stepBack", "Previous Frame", C::VfxDesigner, ",").repeat = true;
+    b.add("vfxDesigner.stepForward", "Next Frame", C::VfxDesigner, ".").repeat = true;
+    b.add("vfxDesigner.home", "Go to Start", C::VfxDesigner, "Home");
+    b.add("vfxDesigner.end", "Go to End", C::VfxDesigner, "End");
+    b.add("vfxDesigner.addMarker", "Add Marker", C::VfxDesigner, "M");
+    b.add("vfxDesigner.deleteSelection", "Delete", C::VfxDesigner, "Delete", "Backspace");
+    b.add("vfxDesigner.duplicate", "Duplicate Layers", C::VfxDesigner, "Ctrl+D");
+    b.add("vfxDesigner.copy", "Copy Layers", C::VfxDesigner, "Ctrl+C");
+    b.add("vfxDesigner.paste", "Paste Layers", C::VfxDesigner, "Ctrl+V");
+    b.add("vfxDesigner.selectAll", "Select All Layers", C::VfxDesigner, "Ctrl+A");
+    b.add("vfxDesigner.frameSelection", "Frame Selection", C::VfxDesigner, "F");
     b.group = "Sound Browser";
     b.add("audioCaptures.playMoment", "Play Moment", C::AudioCaptures, "Enter");
     b.add("audioCaptures.stop", "Stop", C::AudioCaptures, "Escape");

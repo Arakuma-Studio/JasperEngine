@@ -97,6 +97,9 @@
 #include "pixelart/PaletteQuantize.h"
 #include "pixelart/PaletteSwap.h"
 #include "pixelart/Glitch.h"
+#if JASPERENGINE_VFX_ENABLED
+#include "vfx/VfxRender.h"
+#endif
 #include <cstddef>
 #include <memory>
 #include <algorithm>
@@ -1175,6 +1178,11 @@ void RenderSystem::destroy(){
     destroyCanvasLayers();
     // the Outline renders (made again on their next draw)
     releaseAllOutlineRenders();
+#if JASPERENGINE_VFX_ENABLED
+    // the Visual Effects' screen programs (made again on their next draw)
+    if (vfxScreenGpu)
+        vfxScreenGpu->release();
+#endif
 
     // Before the transform traversal below, which the camera entities are part of.
     while (!mirrorCameras.empty()){
@@ -5953,7 +5961,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
         uberRender.applyUniformBlock(uberSlotFSParams, sizeof(fs_uber_t), &fs_uber);
         uberRender.draw(0, 3, 1);
     }
-    drawOverlayDocuments(destination, pip);
+    drawOverlayDocuments(destination, pip, source);
     uberPassRender.endRenderPass();
 
     // where a later pass into the same destination (a layer scene's) reads the blurred scene: the
@@ -12810,6 +12818,12 @@ bool RenderSystem::readsSceneColor(const TransparentRenderData& renderData, Came
                 return false;
             break;
         }
+#if JASPERENGINE_VFX_ENABLED
+        case TransparentRenderType::VFX:
+            // a Particles layer whose shader reads the scene colour; the item was queued only when
+            // this camera sees it (vfxItemVisible), and it has no entity transform to test again
+            return renderData.vfx && (renderData.vfx->sceneInputs & ShaderRequire_SceneColor);
+#endif
         default:
             return false;
     }
@@ -12850,6 +12864,10 @@ AABB RenderSystem::transparentBounds(const TransparentRenderData& renderData) co
                             Vector3(state.boundsMax[0], state.boundsMax[1], state.boundsMax[2]));
             }
             return AABB();
+#if JASPERENGINE_VFX_ENABLED
+        case TransparentRenderType::VFX:
+            return renderData.vfx ? renderData.vfx->bounds : AABB();
+#endif
         default:
             return AABB();
     }
@@ -12884,6 +12902,9 @@ void RenderSystem::setSceneInputUser(Entity entity, bool points, uint32_t inputs
         usage |= user.second;
     for (const auto& user : sceneInputParticles)
         usage |= user.second;
+#if JASPERENGINE_VFX_ENABLED
+    usage |= vfxSceneInputUsage;
+#endif
     sceneInputUsage = usage;
 }
 
@@ -13078,6 +13099,17 @@ uint32_t RenderSystem::findPassSceneInputs(CameraComponent& camera, int instance
             continue;
         inputs |= user.second;
     }
+#if JASPERENGINE_VFX_ENABLED
+    // the Visual Effects this camera sees
+    if (vfxSource){
+        for (const vfx::VfxQueueItem& item : vfxSource->vfxQueueItems()){
+            const uint32_t itemInputs = item.sceneInputs & ShaderRequire_SceneInputs;
+            if ((inputs | itemInputs) == inputs || !item.drawable || !vfxItemVisible(item, camera, camera.cullingMask))
+                continue;
+            inputs |= itemInputs;
+        }
+    }
+#endif
     return inputs;
 }
 
@@ -13789,7 +13821,8 @@ void RenderSystem::renderSSR(CameraComponent& camera, FramebufferRender* destina
         ssrPassRender.applyViewport(targetViewRect());
     }
     drawSSRComposite(targetFormatFor(destination ? PIP_RTT : PIP_DEFAULT), reflection, prefiltered);
-    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT);
+    // (an Impact Frame reads the scene the composite read)
+    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT, &rv().sceneColorFramebuffer.getRender().getColorTexture());
     ssrPassRender.endRenderPass();
 }
 
@@ -14128,7 +14161,7 @@ void RenderSystem::renderBlit(TextureRender* source, Rect viewport, const Vector
         blitRender.applyUniformBlock(blitSlotParams, sizeof(fs_blit_t), &fs_blit);
         blitRender.draw(0, 3, 1);
     }
-    drawOverlayDocuments(destination, blitPip);
+    drawOverlayDocuments(destination, blitPip, source);
     fixedResPassRender.endRenderPass();
 }
 
@@ -14143,7 +14176,14 @@ bool RenderSystem::writesView(const FramebufferRender* destination) const{
     return target && destination == &target->getRender();
 }
 
-void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip){
+void RenderSystem::drawOverlayDocuments(const FramebufferRender* destination, PipelineType pip, TextureRender* vfxFrame){
+#if JASPERENGINE_VFX_ENABLED
+    // the Visual Effects' flashes and overlays first: under the documents (R34)
+    if (vfxScreenPending && writesView(destination))
+        drawVfxScreen(targetViewRect(), pip, 1, !destination && !targetFramebuffer() && Engine::isOpenGL(), vfxFrame);
+#else
+    (void)vfxFrame;
+#endif
     if (!overlayDocumentsPending || !writesView(destination))
         return;
     overlayDocumentsPending = false;
@@ -14484,7 +14524,7 @@ void RenderSystem::renderPostProcessCopy(TextureRender* source, FramebufferRende
         blitRender.applyUniformBlock(blitSlotParams, sizeof(fs_blit_t), &fs_blit);
         blitRender.draw(0, 3, 1);
     }
-    drawOverlayDocuments(destination, PIP_RTT);
+    drawOverlayDocuments(destination, PIP_RTT, source);
     postProcessPassRender.endRenderPass();
 }
 
@@ -14549,7 +14589,7 @@ TextureRender* RenderSystem::renderPostProcess(FramebufferRender* destination, b
             pass.render.draw(0, 3, 1);
         }
         if (writeDestination)
-            drawOverlayDocuments(destination, PIP_RTT);
+            drawOverlayDocuments(destination, PIP_RTT, input);
         postProcessPassRender.endRenderPass();
 
         if (writeDestination){
@@ -15620,6 +15660,9 @@ bool RenderSystem::drawRibbon(T& component, const Matrix4& modelMatrix, const Ve
                            scene->getInheritedShaderUniforms(ShaderType::LINES, component.customShader.path),
                            component.needUpdateShaderUniforms, component.shaderGlobalBindings, component.globalsVersionSeen, frameTime, frameSceneTime, passResolution);
     applyFrameBlock(render, component.libraryBindings);
+    // a library shader requiring the scene depth (a Visual Effect ribbon's Soft Intersection);
+    // nothing for one that reads none
+    applySceneInputs(render, component.libraryBindings);
     render.draw(0, ribbon.indexCount, 1);
 
     return true;
@@ -18721,7 +18764,12 @@ void RenderSystem::updateSwapchainRedirect(){
         // with an object reading it (or one gone a short while ago), the camera may draw into
         // one blitted to the screen, decided each frame by what it sees (updateSceneColorRedirect);
         // so does an Outline on a swapchain without stencil (S94 F-PB2), whose masks need one
+        // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
+#if JASPERENGINE_VFX_ENABLED
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget() || vfxImpactPossible());
+#else
         sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget());
+#endif
     }else{
         sceneColorRedirectAllowed = false;
         msaaRedirect = false;
@@ -18809,6 +18857,11 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
         seen = true;
+#if JASPERENGINE_VFX_ENABLED
+    // a live Impact Frame reads the finished frame: the blit to the swapchain hands it over
+    if (!seen && vfxImpactPossible() && vfx::ScreenCollector::instance().impactLive())
+        seen = true;
+#endif
 
     // kept some frames after the last one seen: an object at the edge of the view does not
     // switch it every frame (each switch remakes the matrices with the other Y flip)
@@ -19610,6 +19663,9 @@ void RenderSystem::update(double dt){
     // program for the scene depth) and the scene camera's pipelines (offscreen for a colour
     // reader) are decided from them
     predictSceneInputUsers();
+#if JASPERENGINE_VFX_ENABLED
+    refreshVfxSceneInputs();
+#endif
     updateSceneInputPrograms();
 
     // the pipeline mask below depends on the redirect
@@ -19629,6 +19685,10 @@ void RenderSystem::update(double dt){
         }
     }
     uint16_t pipelines = getScenePipelines();
+#if JASPERENGINE_VFX_ENABLED
+    // what the Visual Effects' ribbons load with (drawVfxRibbon)
+    vfxPipelines = pipelines;
+#endif
     updateParticleRenders(pipelines);
     // UI elements and UI particles under a FLATTEN Canvas Group draw into an offscreen layer:
     // with any group in the scene (a script can switch one to FLATTEN) they also load the
@@ -22011,6 +22071,21 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (!distanceSort && !pass.reflection)
         drawOutlines(camera, cameraTransform, colorPip, passMsaa, cullingMask, instanceView, lodView);
 
+#if JASPERENGINE_VFX_ENABLED
+    // the Visual Effects this camera sees: one item each, its layers in its own order (D2); a
+    // scene without any reads one null pointer
+    if (vfxSource){
+        for (const vfx::VfxQueueItem& item : vfxSource->vfxQueueItems()){
+            if (!item.drawable || !vfxItemVisible(item, camera, cullingMask))
+                continue;
+            TransparentRenderData data{TransparentRenderType::VFX, item.owner, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                       transparentSortDistance(camera, cameraTransform, item.sortPoint), item.sortPriority, transparentOrder++};
+            data.vfx = &item;
+            transparentRenders.push_back(data);
+        }
+    }
+#endif
+
     //---------Draw transparent renderers----------
     // layered around the pass's waters (WaterLayering.h): nothing to do without one
     std::vector<WaterLayer> passWaters;
@@ -22131,6 +22206,11 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }else if (renderData.type == TransparentRenderType::UI_DOCUMENT){
             worldDocuments->drawWorldDocument(renderData.entity, camera, targetFormatFor(colorPip, passMsaa), isRenderingFlipped(camera));
         }
+#if JASPERENGINE_VFX_ENABLED
+        else if (renderData.type == TransparentRenderType::VFX){
+            drawVfxItem(*renderData.vfx, camera, cameraTransform, colorPip, passMsaa);
+        }
+#endif
     }
     endQueueDrawBatch();
 
@@ -22173,6 +22253,30 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         documentsAboveLayers.canvasWidth = overlayCanvasWidth;
         documentsAboveLayers.canvasHeight = overlayCanvasHeight;
     }
+#if JASPERENGINE_VFX_ENABLED
+    // the Visual Effects' flashes and overlays (R34, R53): only while one is live, for the base
+    // scene's main camera on the view; drawn by the pass that writes the view, under its documents
+    vfxScreenPending = isMainCamera && !pass.renderToTexture && !documentsSceneView && isBaseLayer() &&
+        vfx::ScreenCollector::instance().anyLive();
+    if (vfxScreenPending && !laterOutputPass){
+        // this pass writes the view: an Impact Frame reads a copy of it (one copy, only while live;
+        // a multisampled pass is not split for one: drawn without it)
+        TextureRender* vfxFrame = nullptr;
+        if (vfx::ScreenCollector::instance().impactLive() && colorTarget && passMsaa == 1){
+            camera.render.endRenderPass();
+            vfxFrame = copySceneColor(&colorTarget->getColorTexture(), colorPassViewport, sceneInputTargetWidth, sceneInputTargetHeight);
+            camera.render.resumeRenderPass(colorTarget);
+            if (colorPassViewportApplied){
+                camera.render.applyViewport(colorPassViewport);
+            }
+            if (vfxFrame)
+                vfxScreenCopies++;
+        }
+        // (a UI element's scissor may still be set: the screen covers the whole view)
+        camera.render.applyScissor(colorPassViewport);
+        drawVfxScreen(colorPassViewport, colorPip, passMsaa, targetFormatFor(colorPip, passMsaa).swapchain && Engine::isOpenGL(), vfxFrame);
+    }
+#endif
     if (drawDocuments && !overlayDocumentsPending && !aboveLayers){
         camera.render.applyScissor(colorPassViewport);
         const bool throughCamera = documentsSceneView || scene->getHtmlUiRenderMode() == UIRenderMode::CAMERA;
@@ -22333,8 +22437,11 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (useMsaaRedirect){
         renderBlit(&rv().msaaResolveFramebuffer.getRender().getColorTexture(), targetViewRect(), barsColor);
     }
-    // (a pass above that wrote the view drew the held documents)
+    // (a pass above that wrote the view drew the held documents and the screen effects)
     overlayDocumentsPending = false;
+#if JASPERENGINE_VFX_ENABLED
+    vfxScreenPending = false;
+#endif
     passHidesEditorHidden = false;
 }
 
@@ -23823,3 +23930,308 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
 }
 
 #endif
+
+// ---------------------------------------------------------------------------------------
+// Visual Effects (vfx/VfxRender.h; docs/specs/VFX-visual-effects.md D2, R18, R19, R34, R50, R53)
+// ---------------------------------------------------------------------------------------
+
+#if JASPERENGINE_VFX_ENABLED
+
+namespace {
+
+    // a layer's texture as bound now: its GPU texture, else the stand-in while it loads
+    TextureRender* vfxTextureRenderOf(Texture* texture, TextureRender* standIn){
+        if (!texture)
+            return standIn;
+        TextureRender* render = texture->getRender(standIn);
+        return (render && render->isCreated()) ? render : standIn;
+    }
+
+    // the @feature defines of a ribbon's features (library:vfx_ribbon)
+    void vfxRibbonFeatureNames(uint32_t features, std::vector<std::string>& names){
+        names.clear();
+        if (features & vfx::SurfaceFeature_Pattern)
+            names.push_back("PATTERN");
+        if (features & vfx::SurfaceFeature_Distortion)
+            names.push_back("DISTORTION");
+        if (features & vfx::SurfaceFeature_Soft)
+            names.push_back("SOFT");
+    }
+
+}
+
+void RenderSystem::setVfxQueueSource(vfx::VfxQueueSource* source){
+    vfxSource = source;
+}
+
+void RenderSystem::refreshVfxSceneInputs(){
+    uint32_t inputs = 0;
+    if (vfxSource){
+        for (const vfx::VfxQueueItem& item : vfxSource->vfxQueueItems())
+            inputs |= item.sceneInputs;
+    }
+    inputs &= ShaderRequire_SceneInputs;
+    if (inputs == vfxSceneInputUsage)
+        return;
+    vfxSceneInputUsage = inputs;
+    // the usage of every reader, as setSceneInputUser makes it
+    uint32_t usage = inputs;
+    for (const auto& user : sceneInputMeshes)
+        usage |= user.second;
+    for (const auto& user : sceneInputPoints)
+        usage |= user.second;
+    for (const auto& user : sceneInputParticles)
+        usage |= user.second;
+    sceneInputUsage = usage;
+}
+
+bool RenderSystem::vfxImpactPossible() const{
+    return vfxSource && vfxSource->mayDrawImpactFrames();
+}
+
+bool RenderSystem::vfxItemVisible(const vfx::VfxQueueItem& item, CameraComponent& camera, uint32_t cullingMask){
+    if (item.owner != NULL_ENTITY){
+        if (!scene->isEntityCreated(item.owner) || !isLayerVisible(item.owner, cullingMask))
+            return false;
+    }else if (cullingMask != LAYER_MASK_EVERYTHING && !(cullingMask & (1u << (uint32_t)(item.layer & 31)))){
+        // a spawned effect: no entity to look up, its own layer
+        return false;
+    }
+    return item.bounds.isNull() || isInsideCamera(camera, item.bounds);
+}
+
+void RenderSystem::drawVfxItem(const vfx::VfxQueueItem& item, CameraComponent& camera, Transform& cameraTransform, PipelineType colorPip, int passMsaa){
+    vfx::VfxDrawContext context(*this, camera, cameraTransform, colorPip, passMsaa);
+    item.drawable->drawVfx(context);
+}
+
+PipelineState RenderSystem::vfxPipelineState(const CameraComponent& camera, PipelineType pipType, int msaaSamples, bool depthWrite, bool color) const{
+    PipelineState state;
+    state.target = targetFormatFor(pipType, msaaSamples);
+    // every colour layer: (rgb * a, a * (1 - additive)) over the target, whatever its additive (AC8)
+    state.blend = color ? BlendMode::PREMULTIPLIED : BlendMode::NONE;
+    // (the swapchain's colour pipelines never write its alpha)
+    state.writeMask = !color ? ColorWriteMask::NONE : (state.target.swapchain ? ColorWriteMask::RGB : ColorWriteMask::RGBA);
+    state.depthCompare = camera.depthTest ? CompareFunc::LESS_EQUAL : CompareFunc::ALWAYS;
+    state.depthWrite = depthWrite;
+    state.cullBack = false;
+    return state;
+}
+
+bool RenderSystem::loadVfxSurfaceLayer(vfx::SurfaceLayerGpu& layer, uint8_t kindValue, uint32_t features){
+    const vfx::DrawKind kind = (vfx::DrawKind)kindValue;
+    vfx::SurfaceGeometry* geometry = layer.geometry.get();
+    if (!geometry || !geometry->upload())
+        return false;
+    const uint64_t properties = vfx::shaderPropertiesOf(kind, postColorVariants);
+    const bool sameVariant = layer.shader && layer.kind == kind && layer.features == features && layer.shaderProperties == properties;
+    if (sameVariant && layer.loaded && layer.geometryRevision == geometry->getRevision())
+        return true;
+    if (!sameVariant){
+        if (layer.shader){
+            layer.shader.reset();
+            ShaderPool::remove(ShaderType::MESH, layer.shaderProperties, layer.customShaderId);
+        }
+        layer.kind = kind;
+        layer.features = features;
+        layer.shaderProperties = properties;
+        layer.failed = false;
+        layer.customShaderId = ShaderPool::registerCustomShader(vfx::shaderReferenceOf(kind, features));
+    }
+    layer.render.destroy();
+    layer.loaded = false;
+    // asked again until it is created: a background build finishes in a later get()
+    layer.shader = ShaderPool::get(ShaderType::MESH, properties, layer.customShaderId);
+    if (!layer.shader || !layer.shader->isCreated()){
+        if (!layer.failed && ShaderPool::isShaderBuildFailed(ShaderType::MESH, properties, layer.customShaderId)){
+            Log::error("Visual Effects: the shader '%s' failed to compile: its layer is not drawn", vfx::shaderReferenceOf(kind, features).c_str());
+            layer.failed = true;
+        }
+        return false;
+    }
+
+    ObjectRender& render = layer.render;
+    render.beginLoad(PrimitiveType::TRIANGLES);
+    render.setShader(layer.shader.get());
+    ShaderData& shaderData = layer.shader->shaderData;
+
+    // the object block (model, normal, mvp) and the custom blocks, the manifest's defaults until a
+    // draw writes its values
+    layer.slotVSParams = shaderData.getUniformBlockIndex(UniformBlockType::PBR_VS_PARAMS);
+    layer.sizeVSParams = 0;
+    shaderData.getUniformBlockMembers("u_vs_pbrParams", layer.sizeVSParams);
+    const std::string reference = vfx::shaderReferenceOf(kind, features);
+    const std::shared_ptr<const ShaderManifest> manifest = findManifest(ShaderReference::getBase(reference));
+    static const ShaderUniformValues noValues;
+    layer.customVSParams.resolve(shaderData, "u_vs_customParams");
+    layer.customFSParams.resolve(shaderData, "u_fs_customParams");
+    layer.customVSParams.writeValues(noValues, nullptr, manifest.get());
+    layer.customFSParams.writeValues(noValues, nullptr, manifest.get());
+    layer.resolveMembers();
+
+    // the frame block, scene inputs and post colour; the layer's own textures are bound per draw
+    vfxNoTextures.clear();
+    vfxLoadDefines = ShaderReference::getFeatures(reference);
+    if (!loadShaderLibraryBindings(layer.libraryBindings, shaderData, render, vfxNoTextures, manifest.get(), vfxLoadDefines))
+        return false;
+    layer.slotRamp = shaderData.getTextureIndexByName("u_vfxRamp");
+    layer.slotPattern = shaderData.getTextureIndexByName("u_pattern");
+    layer.slotDistortion = shaderData.getTextureIndexByName("u_distortionPattern");
+    layer.slotCardTexture = shaderData.getTextureIndexByName("u_cardTexture");
+
+    // SurfaceVertex: position, normal, uv (an input the variant does not read has no slot)
+    BufferRender* vertices = &geometry->getVertexBuffer();
+    const unsigned int stride = (unsigned int)sizeof(vfx::SurfaceVertex);
+    render.addAttribute(shaderData.getAttrIndex(AttributeType::POSITION), vertices, 3, AttributeDataType::FLOAT, stride,
+                        offsetof(vfx::SurfaceVertex, position), false, false);
+    render.addAttribute(shaderData.getAttrIndex(AttributeType::NORMAL), vertices, 3, AttributeDataType::FLOAT, stride,
+                        offsetof(vfx::SurfaceVertex, normal), false, false);
+    render.addAttribute(shaderData.getAttrIndex(AttributeType::TEXCOORD1), vertices, 2, AttributeDataType::FLOAT, stride,
+                        offsetof(vfx::SurfaceVertex, uv), false, false);
+    render.setIndex(&geometry->getIndexBuffer(), AttributeDataType::UNSIGNED_INT, 0);
+
+    // the library shader's BLEND_* define shapes its colour; the pipeline is each draw's (one state
+    // for every additive value)
+    RenderState blendState;
+    blendState.blend = kind == vfx::DrawKind::Occluder ? BlendMode::NONE : BlendMode::PREMULTIPLIED;
+    layer.libraryBindings.postColorBlend = postColorBlendOf(blendState, true);
+    if (!render.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::UINT32))
+        return false;
+    layer.geometryRevision = geometry->getRevision();
+    layer.loaded = true;
+    return true;
+}
+
+bool RenderSystem::drawVfxMeshLayer(vfx::SurfaceLayerGpu& layer, const Matrix4& model, const PipelineState& state, CameraComponent& camera){
+    ObjectRender& render = layer.render;
+    // (a pipeline still being created or warmed draws nothing this frame, spec S32)
+    if (!render.beginDraw(state))
+        return false;
+    applyFrameBlock(render, layer.libraryBindings);
+    applySceneInputs(render, layer.libraryBindings);
+    // the object block of this camera: offscreen GL targets flip Y (updateMVP)
+    Matrix4 viewProjection = camera.viewProjectionMatrix;
+    if (isRenderingFlipped(camera)){
+        static const Matrix4 flipYMatrix = Matrix4::scaleMatrix(Vector3(1, -1, 1));
+        viewProjection = flipYMatrix * viewProjection;
+    }
+    const Matrix4 objectBlock[3] = {model, model.inverse().transpose(), viewProjection * model};
+    applyObjectBlock(render, layer.slotVSParams, layer.sizeVSParams, layer.shaderProperties, objectBlock);
+    applyCustomUniforms(render, layer.customVSParams, frameTime, frameSceneTime, passResolution);
+    applyCustomUniforms(render, layer.customFSParams, frameTime, frameSceneTime, passResolution);
+    render.draw(0, layer.geometry->getIndexCount(), 1);
+    return true;
+}
+
+bool RenderSystem::drawVfxSurface(vfx::SurfaceLayerGpu& layer, const vfx::SurfaceDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples){
+    const uint32_t features = draw.surface.features & (vfx::SurfaceFeature_Pattern | vfx::SurfaceFeature_Distortion |
+                                                       vfx::SurfaceFeature_Soft | vfx::SurfaceFeature_Wobble);
+    if (!loadVfxSurfaceLayer(layer, (uint8_t)vfx::DrawKind::Surface, features))
+        return false;
+    layer.write(draw);
+    TextureRender* ramp = draw.surface.ramp ? draw.surface.ramp->getTexture() : nullptr;
+    layer.render.addTexture(layer.slotRamp, ShaderStageType::FRAGMENT, ramp ? ramp : &emptyWhite);
+    layer.render.addTexture(layer.slotPattern, ShaderStageType::FRAGMENT, vfxTextureRenderOf(draw.surface.pattern, &emptyGray));
+    layer.render.addTexture(layer.slotDistortion, ShaderStageType::FRAGMENT, vfxTextureRenderOf(draw.surface.distortionPattern, &emptyGray));
+    return drawVfxMeshLayer(layer, draw.model, vfxPipelineState(camera, pipType, msaaSamples, false, true), camera);
+}
+
+bool RenderSystem::drawVfxCard(vfx::SurfaceLayerGpu& layer, const vfx::CardDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples){
+    const uint32_t features = draw.features & (vfx::CardFeature_LumaKey | vfx::CardFeature_ChromaKey | vfx::CardFeature_Cutout |
+                                               vfx::CardFeature_FrameBlend);
+    if (!loadVfxSurfaceLayer(layer, (uint8_t)vfx::DrawKind::Card, features))
+        return false;
+    layer.write(draw);
+    layer.render.addTexture(layer.slotCardTexture, ShaderStageType::FRAGMENT, vfxTextureRenderOf(draw.texture, &emptyWhite));
+    // Hides Effects Behind It: alpha tested, writing depth, so the effects drawn after it are hidden
+    const bool cutout = (features & vfx::CardFeature_Cutout) != 0;
+    return drawVfxMeshLayer(layer, draw.model, vfxPipelineState(camera, pipType, msaaSamples, cutout, true), camera);
+}
+
+bool RenderSystem::drawVfxOccluder(vfx::SurfaceLayerGpu& layer, const vfx::OccluderDraw& draw, CameraComponent& camera, PipelineType pipType, int msaaSamples){
+    if (!loadVfxSurfaceLayer(layer, (uint8_t)vfx::DrawKind::Occluder, 0))
+        return false;
+    // depth only (R19): drawn inside its instance's item, never in a depth, shadow, SSAO or
+    // G-buffer gather (no MeshComponent), so it hides only what draws after it in this pass
+    return drawVfxMeshLayer(layer, draw.model, vfxPipelineState(camera, pipType, msaaSamples, true, false), camera);
+}
+
+bool RenderSystem::drawVfxRibbon(vfx::RibbonLayerGpu& layer, const vfx::RibbonDraw& draw, CameraComponent& camera, Transform& camTransform, PipelineType pipType){
+    if (layer.ribbon.indexCount == 0 || layer.ribbon.vertices.empty())
+        return true;
+    const uint32_t features = draw.surface.features & (vfx::SurfaceFeature_Pattern | vfx::SurfaceFeature_Distortion | vfx::SurfaceFeature_Soft);
+    // a ribbon with its vertex colour, no built-in texture, widths in world units
+    const uint64_t variant = ShaderPool::getLinesProperties(false, true, true, false, false);
+    const uint16_t pipelines = vfxPipelines != 0 ? vfxPipelines : getScenePipelines();
+    if (!layer.loaded || layer.needReload || layer.features != features || layer.loadedPipelines != pipelines ||
+            layer.shaderProperties != (variant | postColorProperty(ShaderType::LINES)) ||
+            layer.ribbon.vertices.size() > layer.ribbon.maxVertices || layer.ribbon.indices.size() > layer.ribbon.maxIndices){
+        // its GPU objects again, at the strip's size (its shader too when its features changed),
+        // as the Line Renderer's reload does
+        if (layer.features != features && layer.shader){
+            layer.shader.reset();
+            ShaderPool::remove(ShaderType::LINES, layer.shaderProperties, layer.customShaderId);
+        }
+        layer.render.destroy();
+        layer.buffer.getRender()->destroyBuffer();
+        layer.ribbon.indexBuffer.getRender()->destroyBuffer();
+        layer.loaded = false;
+        layer.needReload = false;
+        layer.features = features;
+        vfxRibbonFeatureNames(features, layer.shaderFeatures);
+        // (no entity: the templates take none; false while the shader builds, tried again next draw)
+        if (!loadRibbonRender(NULL_ENTITY, layer, pipelines, variant, BufferUsage::DYNAMIC))
+            return false;
+        layer.loaded = true;
+        layer.loadedPipelines = pipelines;
+        layer.resolveMembers();
+        ShaderData& shaderData = layer.shader->shaderData;
+        layer.slotRamp = shaderData.getTextureIndexByName("u_vfxRamp");
+        layer.slotPattern = shaderData.getTextureIndexByName("u_pattern");
+        layer.slotDistortion = shaderData.getTextureIndexByName("u_distortionPattern");
+    }
+    layer.write(draw);
+    // its own textures, over the manifest defaults the load bound (no shaderTextures entry: kept
+    // between draws, rebound per draw)
+    TextureRender* ramp = draw.surface.ramp ? draw.surface.ramp->getTexture() : nullptr;
+    layer.render.addTexture(layer.slotRamp, ShaderStageType::FRAGMENT, ramp ? ramp : &emptyWhite);
+    layer.render.addTexture(layer.slotPattern, ShaderStageType::FRAGMENT, vfxTextureRenderOf(draw.surface.pattern, &emptyGray));
+    layer.render.addTexture(layer.slotDistortion, ShaderStageType::FRAGMENT, vfxTextureRenderOf(draw.surface.distortionPattern, &emptyGray));
+    return drawRibbon(layer, draw.model, Vector3(0.0f, 0.0f, 1.0f), false, camera, camTransform, pipType);
+}
+
+void RenderSystem::drawVfxScreen(const Rect& viewport, PipelineType pip, int msaaSamples, bool flipRows, TextureRender* frame){
+    if (!vfxScreenPending)
+        return;
+    vfxScreenPending = false;
+    const vfx::ScreenCollector& collector = vfx::ScreenCollector::instance();
+    uint32_t features = collector.features();
+    // an output pass with no frame to read draws the rest without the Impact Frame
+    if (!frame)
+        features &= ~(uint32_t)vfx::ScreenFeature_Impact;
+    if (features == 0)
+        return;
+    if (!vfxScreenGpu)
+        vfxScreenGpu = std::make_unique<vfx::ScreenPassGpu>();
+    vfx::ScreenPassGpu::Program* program = vfxScreenGpu->get(features);
+    if (!program)
+        return;
+
+    vfx::vfx_screen_fs_t block;
+    vfx::fillScreenBlock(collector, viewport.getWidth(), viewport.getHeight(), flipRows, block);
+    PipelineState state;
+    state.target = targetFormatFor(pip, msaaSamples);
+    state.blend = BlendMode::PREMULTIPLIED;
+    state.writeMask = state.target.swapchain ? ColorWriteMask::RGB : ColorWriteMask::RGBA;
+    state.depthCompare = CompareFunc::ALWAYS;
+    state.depthWrite = false;
+    if (!program->render.beginDraw(state))
+        return;
+    if (features & vfx::ScreenFeature_Impact)
+        program->render.addTexture(program->slotFrame, ShaderStageType::FRAGMENT, frame);
+    program->render.applyUniformBlock(program->slotParams, sizeof(block), &block);
+    program->render.draw(0, 3, 1);
+    vfxScreenDraws++;
+}
+
+#endif // JASPERENGINE_VFX_ENABLED

@@ -75,6 +75,7 @@
 #include "component/TerrainWorldComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/TitleArtRendererComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
@@ -506,6 +507,11 @@ namespace {
         title.animationTimeKeyed = true;
     }
 
+    // VFX R27: a written time seeks the Visual Effect there (in Edit mode too)
+    void visualEffectTimeKeyed(Scene*, Entity, VisualEffectComponent& effect){
+        effect.timeKeyed = true;
+    }
+
     // the document's Exposed parameter of an "overrides.<name>" row, null when it has none
     const titleart::TitleArtExposedParam* titleArtExposed(EntityRegistry* registry, Entity entity, const std::string& name){
         TitleArtRendererComponent* title = registry && registry->isComponentRegistered<TitleArtRendererComponent>()
@@ -797,6 +803,11 @@ namespace {
         rows.push_back(fieldRow<TA, Vector4, &TA::tintColor>("titleart", "tintColor", "Tint Color", "", C4, SRGB));
         rows.push_back({"titleart", "overrides.<member>", "Parameter", "", PropertyKind::None, 0, false, false, ID, false,
                         &hasTitleArtOverride, &readTitleArtOverride, &writeTitleArtOverride, nullptr, nullptr});
+
+        // the Visual Effect (VFX R27): its time seeks, as titleart.animationTime does
+        using VE = VisualEffectComponent;
+        rows.push_back(enabledRow<VE>("visualeffect"));
+        rows.push_back(fieldRow<VE, float, &VE::time, &visualEffectTimeKeyed>("visualeffect", "time", "Time", "", F));
 
         // the canvas group rows' functions (filled here: the table holds plain pointers)
         for (Row& row : rows){

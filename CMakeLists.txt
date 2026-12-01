@@ -494,6 +494,39 @@ string(APPEND vfx_looks_header "static const VfxLookEmbeddedFile vfx_look_embedd
 file(WRITE "${GENERATED_DIR}/vfx_looks.h.in" "${vfx_looks_header}")
 configure_file("${GENERATED_DIR}/vfx_looks.h.in" "${GENERATED_DIR}/vfx_looks.h" COPYONLY)
 
+# The Visual Effects library (editor/resources/vfx/<kind folder>/, VFX R21, R22, R80-R86; formats in
+# editor/resources/vfx/README.md; Starters in family folders), its denied terms and the built-in
+# pattern and sprite images (tools/vfx/gen_patterns.py, R55), embedded in the editor by their path
+# under editor/resources/vfx (editor/vfx/VfxLibrary.cpp, the only includer). The Looks are embedded above.
+set(VFX_LIBRARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/vfx")
+file(GLOB VFX_LIBRARY_FILES CONFIGURE_DEPENDS
+    "${VFX_LIBRARY_DIR}/layer-presets/*.json"
+    "${VFX_LIBRARY_DIR}/surface-styles/*.json"
+    "${VFX_LIBRARY_DIR}/gradients/*.json"
+    "${VFX_LIBRARY_DIR}/color-schemes/*.json"
+    "${VFX_LIBRARY_DIR}/kits/*.vfx"
+    "${VFX_LIBRARY_DIR}/starters/*/*.vfx"
+    "${VFX_LIBRARY_DIR}/patterns/*.png"
+    "${VFX_LIBRARY_DIR}/sprites/*.png"
+    "${VFX_LIBRARY_DIR}/denied_terms.txt")
+list(SORT VFX_LIBRARY_FILES)
+set(vfx_library_header "// Generated from editor/resources/vfx by CMakeLists.txt. Do not edit.\n#pragma once\n\n")
+set(vfx_library_entries "")
+set(vfx_library_index 0)
+foreach(vfx_library_file IN LISTS VFX_LIBRARY_FILES)
+    file(RELATIVE_PATH vfx_library_path "${VFX_LIBRARY_DIR}" "${vfx_library_file}")
+    file(READ "${vfx_library_file}" vfx_library_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," vfx_library_bytes "${vfx_library_hex}")
+    string(APPEND vfx_library_header "static const unsigned char vfx_library_${vfx_library_index}[] = {${vfx_library_bytes}0x00};\n")
+    string(APPEND vfx_library_entries "    { \"${vfx_library_path}\", vfx_library_${vfx_library_index}, sizeof(vfx_library_${vfx_library_index}) - 1 },\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_library_file}")
+    math(EXPR vfx_library_index "${vfx_library_index} + 1")
+endforeach()
+string(APPEND vfx_library_header "\nstruct VfxLibraryEmbeddedFile { const char* path; const unsigned char* data; unsigned int size; };\n")
+string(APPEND vfx_library_header "static const VfxLibraryEmbeddedFile vfx_library_embedded_files[] = {\n${vfx_library_entries}    { nullptr, nullptr, 0 }\n};\n")
+file(WRITE "${GENERATED_DIR}/vfx_library.h.in" "${vfx_library_header}")
+configure_file("${GENERATED_DIR}/vfx_library.h.in" "${GENERATED_DIR}/vfx_library.h" COPYONLY)
+
 # Pixel particle presets (editor/pixelart/particles/*.particles, S49 R20) embedded in the editor
 # (editor/pixelart/particles/PixelParticlePresets.cpp, the only includer)
 file(GLOB PIXEL_PARTICLE_PRESET_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/pixelart/particles/*.particles")
@@ -659,6 +692,10 @@ set(JASPERENGINE_NOISE_ALL_BACKENDS ON CACHE BOOL "" FORCE)
 # The editor's Dialogue window, preview and run_dialogue run the dialogue runtime (dialogue-graphs.md D6)
 if(DEFINED JASPERENGINE_DIALOGUE AND NOT JASPERENGINE_DIALOGUE)
     message(FATAL_ERROR "The editor needs JASPERENGINE_DIALOGUE: only players can leave it out")
+endif()
+# The editor's Scene view, Inspector test strip and Visual Effect Designer play effects (VFX R58)
+if(DEFINED JASPERENGINE_VFX AND NOT JASPERENGINE_VFX)
+    message(FATAL_ERROR "The editor needs JASPERENGINE_VFX: only players can leave it out")
 endif()
 # The editor's Record Input, play {input}, send_input {file} and record_game run input scripts
 if(DEFINED JASPERENGINE_INPUT_SCRIPTS AND NOT JASPERENGINE_INPUT_SCRIPTS)
@@ -856,6 +893,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/ShippingCommands.cpp
     ${EDITOR_DIR}/cli/ToolchainsCommand.cpp
     ${EDITOR_DIR}/cli/TitleArtCli.cpp
+    ${EDITOR_DIR}/cli/VfxLibraryCli.cpp
     ${EDITOR_DIR}/cook/RuntimeFieldsEmitter.cpp
     ${EDITOR_DIR}/cook/GameConfig.cpp
     ${EDITOR_DIR}/cook/SceneCooker.cpp
@@ -1101,6 +1139,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/PaletteTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilemapGridTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilesetTools.cpp
+    ${EDITOR_DIR}/mcp/tools/VfxTools.cpp
+    ${EDITOR_DIR}/mcp/tools/VfxToolsRender.cpp
 
     ${EDITOR_DIR}/util/ShaderHeaderBuilder.cpp
     ${EDITOR_DIR}/util/BidiText.cpp
@@ -1138,6 +1178,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reload/handlers/Voxel.cpp
     ${EDITOR_DIR}/reload/handlers/Palettes.cpp
     ${EDITOR_DIR}/reload/handlers/FogProfiles.cpp
+    ${EDITOR_DIR}/reload/handlers/VisualEffects.cpp
     ${EDITOR_DIR}/reload/handlers/Common.cpp
     ${EDITOR_DIR}/reload/handlers/Fonts.cpp
     ${EDITOR_DIR}/reload/handlers/Graphs.cpp
@@ -1419,6 +1460,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/SceneWindow.cpp
     ${EDITOR_DIR}/window/ParticleEffectOverlay.cpp
     ${EDITOR_DIR}/window/ParticleEffectWindow.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerWindow.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerTimeline.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerProperties.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerLayers.cpp
     ${EDITOR_DIR}/window/ParticleModuleRows.cpp
     ${EDITOR_DIR}/window/PrefabStageBar.cpp
     ${EDITOR_DIR}/window/ExternalChangeBar.cpp
@@ -1649,6 +1694,40 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/particles/ParticleSheetBake.cpp
     ${EDITOR_DIR}/vfx/VfxBakeAlpha.cpp
     ${EDITOR_DIR}/vfx/VfxSheetWriter.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectDocument.cpp
+    ${EDITOR_DIR}/vfx/VfxAssetInspector.cpp
+    ${EDITOR_DIR}/vfx/VfxColorScheme.cpp
+    ${EDITOR_DIR}/vfx/VfxLibrary.cpp
+    ${EDITOR_DIR}/vfx/VfxOps.cpp
+    ${EDITOR_DIR}/vfx/VfxStroke.cpp
+    ${EDITOR_DIR}/vfx/VfxVariations.cpp
+    ${EDITOR_DIR}/vfx/VfxQaSettings.cpp
+    ${EDITOR_DIR}/vfx/VfxTiming.cpp
+    ${EDITOR_DIR}/vfx/VfxReport.cpp
+    ${EDITOR_DIR}/vfx/VfxChecks.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectOverrides.cpp
+    ${EDITOR_DIR}/vfx/VfxExport.cpp
+    ${EDITOR_DIR}/vfx/VfxBuiltinResources.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectInspector.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectCreate.cpp
+    ${EDITOR_DIR}/vfx/VisualEffectReflect.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewMath.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewScene.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewRender.cpp
+    ${EDITOR_DIR}/vfx/VfxPreviewStage.cpp
+    ${EDITOR_DIR}/vfx/VfxThumbnails.cpp
+    ${EDITOR_DIR}/vfx/VfxScenePathTool.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxViewportMath.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxViewportTools.cpp
+    ${EDITOR_DIR}/vfx/VfxBake.cpp
+    ${EDITOR_DIR}/vfx/VfxLibraryVerify.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanelLogic.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxBakePanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxPanelImage.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerPrefs.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerSelection.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerModel.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
@@ -2171,6 +2250,19 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails ${JASPERENGINE_EDITOR_TITLEART_DIR}/thumbnails
         VERBATIM)
 endif()
+# The Visual Effects library's pre-rendered thumbnails (VFX R79, `vfx-library bake-thumbnails`) beside
+# the editor, read in place (vfxedit::vfxThumbnailsDir) like Title Art's; a tile whose thumbnail is
+# missing or stale renders live
+if(APPLE)
+    set(JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR $<TARGET_BUNDLE_CONTENT_DIR:jasperengine-editor>/Resources/vfx/thumbnails)
+else()
+    set(JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR $<TARGET_FILE_DIR:jasperengine-editor>/vfx/thumbnails)
+endif()
+if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails)
+    add_custom_command(TARGET jasperengine-editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails ${JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR}
+        VERBATIM)
+endif()
 
 set(JASPERENGINE_EDITOR_INSTALL_TARGETS jasperengine-editor)
 
@@ -2340,6 +2432,14 @@ endif()
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/titleart/fonts DESTINATION ${JASPERENGINE_TITLEART_INSTALL_DIR})
 if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails)
     install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/titleart/thumbnails DESTINATION ${JASPERENGINE_TITLEART_INSTALL_DIR})
+endif()
+# The Visual Effects library's thumbnails beside the editor (VFX R79)
+if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails)
+    if(APPLE)
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails DESTINATION bin/${JASPERENGINE_BUNDLE_NAME}.app/Contents/Resources/vfx)
+    else()
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails DESTINATION bin/vfx)
+    endif()
 endif()
 
 # The starter library beside the editor: the editor reads it in place (FileUtils::getSoundLibraryDir),

@@ -186,6 +186,8 @@ namespace jasperengine::editor {
         ToggleTestRunner,             // Window > General > Test Runner (project-test-runner R38)
         ToggleVertexPaint,            // Window > Vertex Paint (V1 R101)
         AssetsCreateFogProfile,       // Assets > Create > Fog Profile (docs/specs/S101-vapor.md R26)
+        AssetsCreateVisualEffect,     // Assets > Create > Visual Effect (docs/specs/VFX-visual-effects.md R59)
+        ToggleVisualEffectDesigner,   // Window > Visual Effects > Visual Effect Designer (VFX R78)
         RunCatalogCommand             // a catalog command with no menu command of its own (payload: its id)
     };
 

@@ -81,6 +81,7 @@ namespace jasperengine::editor{
     class TextureSynthesisWindow;
     class AudioMixerWindow;
     class ParticleEffectWindow;
+    class VisualEffectDesignerWindow;
     class SoundBrowserWindow;
     class GraphEditorWindow;
     class ProceduralMaterialWindow;
@@ -289,6 +290,7 @@ namespace jasperengine::editor{
         TextureSynthesisWindow* textureSynthesisWindow;
         AudioMixerWindow* audioMixerWindow;
         ParticleEffectWindow* particleEffectWindow;
+        VisualEffectDesignerWindow* vfxDesignerWindow = nullptr;
         SoundBrowserWindow* soundBrowserWindow;
         GraphEditorWindow* graphEditorWindow;
         ProceduralMaterialWindow* proceduralMaterialWindow;
@@ -760,6 +762,7 @@ namespace jasperengine::editor{
         PoseAnimationWindow* getPoseAnimationWindow() const;
         AnimatorWindow* getAnimatorWindow() const { return animatorWindow; }
         ParticleEffectWindow* getParticleEffectWindow() const { return particleEffectWindow; }
+        VisualEffectDesignerWindow* getVisualEffectDesignerWindow() const { return vfxDesignerWindow; }
         GraphEditorWindow* getGraphEditorWindow() const { return graphEditorWindow; }
         ProceduralMaterialWindow* getProceduralMaterialWindow() const { return proceduralMaterialWindow; }
         AvatarWindow* getAvatarWindow() const;
@@ -796,6 +799,7 @@ namespace jasperengine::editor{
         void openAudioMixerWindow(const std::filesystem::path& mixer = {}) override;
         void openParticleEffect(const std::string& assetPath) override;
         void openParticleEffectSubtree(uint32_t sceneId, uint32_t root) override;
+        void openVisualEffect(Project* project, const std::filesystem::path& absolutePath) override;
         void openBuildReport(const std::filesystem::path& report) override;
         void openMeshAudit() override;
         void openConsole() override;

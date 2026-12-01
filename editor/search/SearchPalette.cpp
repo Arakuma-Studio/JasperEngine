@@ -83,7 +83,7 @@ namespace {
         {"Scene", "window.scene"}, {"Game", "window.game"}, {"Inspector", "window.inspector"}, {"Hierarchy", "window.hierarchy"},
         {"Project", "window.project"}, {"Console", "window.console"}, {"Animation", "window.animation"},
         {"Pose Animation", "window.poseAnimation"}, {"Animator", "window.animator"}, {"Vertex Animation Baker", "window.vertexAnimationBaker"},
-        {"Audio Mixer", "window.audioMixer"}, {"Particle Effect", "window.particleEffect"}, {"Sound Browser", "window.soundBrowser"}, {"Audio Captures", "window.audioCaptures"},
+        {"Audio Mixer", "window.audioMixer"}, {"Particle Effect", "window.particleEffect"}, {"Visual Effect Designer", "window.visualEffectDesigner"}, {"Sound Browser", "window.soundBrowser"}, {"Audio Captures", "window.audioCaptures"},
         {"Color Picker", "window.colorPicker"},
         {"Terrain", "window.terrain"}, {"Noise Graph", "window.noiseGraph"}, {"Voxel Volume", "window.voxelVolume"}, {"Voxel Slice", "window.voxelSlice"},
         {"Input Actions", "window.inputActions"}, {"Navigation", "window.navigation"},

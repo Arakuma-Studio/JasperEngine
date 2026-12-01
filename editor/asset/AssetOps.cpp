@@ -15,6 +15,12 @@
 #include "pose/HumanoidMapIO.h"
 #include "project/SceneFileIdentity.h"
 #include "titleart/TitleArtBake.h"
+#include "vfx/VfxExport.h"
+#include "vfx/VisualEffectDocument.h"
+#include "io/AtomicFile.h"
+#include "util/ProjectChecks.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxLayerFields.h"
 
 #include <algorithm>
 #include <set>
@@ -43,6 +49,20 @@ namespace {
                 const std::string newName = name.compare(0, oldName.size(), oldName) == 0 ? to.filename().string() + name.substr(oldName.size()) : name;
                 const fs::path rest = file.parent_path().lexically_relative(from.parent_path());
                 pairs.push_back({file, (to.parent_path() / rest / newName).lexically_normal()});
+            }
+        }
+        // a Visual Effect's bake files (and their metas) follow it, renamed after it (VFX R44, R105);
+        // a copy leaves them, as a title's
+        if (derived && fs::is_regular_file(from, ec) && from.extension() == ".vfx") {
+            const std::vector<std::string> fromNames = vfxedit::bakeFileNames(from);
+            const std::vector<std::string> toNames = vfxedit::bakeFileNames(to);
+            for (size_t i = 0; i < fromNames.size() && i < toNames.size(); i++) {
+                const fs::path bake = from.parent_path() / fromNames[i];
+                if (!fs::is_regular_file(bake, ec)) continue;
+                const fs::path bakeTo = to.parent_path() / toNames[i];
+                pairs.push_back({bake, bakeTo});
+                const fs::path bakeMeta = AssetTypes::metaPathFor(bake);
+                if (fs::is_regular_file(bakeMeta, ec)) pairs.push_back({bakeMeta, AssetTypes::metaPathFor(bakeTo)});
             }
         }
         // a String Table's translations follow it (game-ui-localization.md R41): <stem>.<lang>.translation
@@ -143,6 +163,155 @@ namespace {
 
 }
 
+namespace {
+
+    // VFX R105: the paths a .vfx holds follow a moved file or folder. Each pair is a form a path
+    // may be written in (project-relative, assets-relative) before and after the move.
+    struct VfxRelink {
+        std::vector<std::pair<std::string, std::string>> forms;
+
+        bool apply(std::string& value) const {
+            if (value.empty()) return false;
+            const std::string current = FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(value).lexically_normal());
+            for (const auto& [before, after] : forms) {
+                if (current == before) {
+                    value = after;
+                    return true;
+                }
+                if (current.size() > before.size() && current.compare(0, before.size() + 1, before + "/") == 0) {
+                    value = after + current.substr(before.size());
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // every string of an inline emitter or of its overrides
+        bool applyJson(vfx::Json& json) const {
+            bool changed = false;
+            if (json.is_string()) {
+                std::string value = json.get<std::string>();
+                if (apply(value)) {
+                    json = value;
+                    changed = true;
+                }
+            } else if (json.is_object() || json.is_array()) {
+                for (vfx::Json& item : json) changed = applyJson(item) || changed;
+            }
+            return changed;
+        }
+
+        // a marker's sound, every layer's Asset fields, a Particles layer's effect, inline emitter
+        // and overrides, and the preview's plates
+        bool applyDocument(vfx::VfxDocument& document) const {
+            bool changed = false;
+            for (auto& marker : document.markers) changed = apply(marker.value.sound) || changed;
+            for (auto& entry : document.layers) {
+                vfx::Layer& layer = entry.value;
+                if (!layer.known()) continue;
+                for (auto& [key, value] : layer.values) {
+                    const vfx::FieldDesc* field = vfx::findField(layer.type, key);
+                    std::string* path = std::get_if<std::string>(&value);
+                    if (field && field->type == vfx::FieldType::Asset && path) changed = apply(*path) || changed;
+                }
+                changed = apply(layer.effect) || changed;
+                changed = applyJson(layer.inlineEmitter) || changed;
+                changed = applyJson(layer.overrides) || changed;
+            }
+            changed = apply(document.preview.backdrop) || changed;
+            changed = apply(document.preview.foreground) || changed;
+            return changed;
+        }
+    };
+
+    bool vfxIsAtOrUnder(const std::string& path, const std::string& root) {
+        return path == root || (path.size() > root.size() && path.compare(0, root.size() + 1, root + "/") == 0);
+    }
+
+    // The .vfx files (absolute, where they are before the move) naming `from` or what lies under
+    // it: the referrer index's visual_effect_asset edges; every .vfx while the index is building
+    std::vector<fs::path> vfxReferrersOf(Project& project, const fs::path& from) {
+        std::vector<fs::path> files;
+        AssetIndex& index = project.getAssetIndex();
+        if (!index.isReady()) {
+            for (const fs::path& file : ProjectChecks::findProjectFiles(project.getProjectPath(), {".vfx"})) files.push_back(file.lexically_normal());
+            return files;
+        }
+        const std::string relative = relativeTo(project, from);
+        std::vector<Guid> referrers;
+        index.forEachEdge([&](const DepEdge& edge) {
+            if (edge.kind != DepEdgeKind::VisualEffectAsset || !vfxIsAtOrUnder(edge.targetPath, relative)) return;
+            if (std::find(referrers.begin(), referrers.end(), edge.referrer) == referrers.end()) referrers.push_back(edge.referrer);
+        });
+        for (const Guid& referrer : referrers) {
+            const std::string path = index.referrerPath(referrer);
+            if (!path.empty()) files.push_back((project.getProjectPath() / FileUtils::pathFromUtf8(path)).lexically_normal());
+        }
+        return files;
+    }
+
+    // Rewrites the paths naming `from` inside `referrers` (found before the move) to `to`, after it:
+    // the files written, open documents reloaded, the index told. A newer version's file is left
+    // as it is (it is read-only), and so is one that does not read.
+    void vfxRelinkReferrers(Project& project, const std::vector<fs::path>& referrers, const fs::path& from, const fs::path& to, Result& result) {
+        if (referrers.empty()) return;
+        const fs::path oldAbsolute = from.lexically_normal();
+        const fs::path newAbsolute = to.lexically_normal();
+        VfxRelink relink;
+        relink.forms.push_back({relativeTo(project, oldAbsolute), relativeTo(project, newAbsolute)});
+        const std::string oldAsset = FileUtils::pathToGenericUtf8(project.normalizeToAssetsRelative(oldAbsolute));
+        const std::string newAsset = FileUtils::pathToGenericUtf8(project.normalizeToAssetsRelative(newAbsolute));
+        if (oldAsset != relink.forms[0].first && !oldAsset.empty() && oldAsset.rfind("..", 0) != 0 && !FileUtils::pathFromUtf8(oldAsset).is_absolute()) {
+            relink.forms.push_back({oldAsset, newAsset});
+        }
+        std::vector<fs::path> written;
+        for (const fs::path& before : referrers) {
+            // a referrer inside the moved folder is at its new place now
+            const fs::path rest = before.lexically_relative(oldAbsolute);
+            const fs::path file = vfxIsAtOrUnder(FileUtils::pathToGenericUtf8(before), FileUtils::pathToGenericUtf8(oldAbsolute))
+                                      ? (rest == "." ? newAbsolute : newAbsolute / rest).lexically_normal()
+                                      : before;
+            if (std::find(written.begin(), written.end(), file) != written.end()) continue;
+            std::string text;
+            if (!ProjectChecks::readFile(file, text)) continue;
+            vfx::VfxDocument document;
+            std::vector<vfx::Issue> issues;
+            if (!vfx::VfxCodec::read(text, document, issues) || !vfx::VfxCodec::canSave(document) || !relink.applyDocument(document)) continue;
+            const io::WriteResult write = io::writeFileAtomic(file, vfx::VfxCodec::write(document));
+            if (!write.ok()) {
+                Out::warning("%s still names %s: %s", relativeTo(project, file).c_str(), relink.forms[0].first.c_str(), write.message.c_str());
+                continue;
+            }
+            written.push_back(file);
+            addWritten(result, project, file);
+            project.getAssetIndex().updateReferrer(relativeTo(project, file));
+        }
+        if (!written.empty()) vfxedit::VisualEffectDocuments::filesChanged(written, vfxedit::VfxChangeOrigin::History);
+    }
+
+    // A renamed effect's bake PNG was renamed with it (withMeta); its index names the image the
+    // player loads (BakedSheet::image), so it names the new one
+    void vfxRenameBakeImage(Project& project, const fs::path& from, const fs::path& to, Result& result) {
+        std::error_code ec;
+        if (to.extension() != ".vfx" || !fs::is_regular_file(to, ec) || from.stem() == to.stem()) return;
+        const std::vector<std::string> oldNames = vfxedit::bakeFileNames(from);
+        const std::vector<std::string> newNames = vfxedit::bakeFileNames(to);
+        const fs::path index = to.parent_path() / newNames[1];
+        std::string text;
+        if (!ProjectChecks::readFile(index, text)) return;
+        vfx::Json root = vfx::Json::parse(text, nullptr, false);
+        if (!root.is_object() || !root.contains("image") || !root["image"].is_string() || root["image"].get<std::string>() != oldNames[0]) return;
+        root["image"] = newNames[0];
+        const io::WriteResult write = io::writeFileAtomic(index, root.dump(1, ' ') + "\n");
+        if (!write.ok()) {
+            Out::warning("%s still names %s: %s", relativeTo(project, index).c_str(), oldNames[0].c_str(), write.message.c_str());
+            return;
+        }
+        addWritten(result, project, index);
+    }
+
+}
+
 std::string AssetOps::moveRefusal(const fs::path& from, const fs::path& to) {
     if (intoItself(from, to)) {
         return "Can't move " + movedName(from) + " into itself: pick a folder outside it.";
@@ -237,6 +406,8 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     project.bindLoadedAssetRefs();
     result.textReferencesBroken = textReferencesInto(project, from);
     const bool shaders = isShaderOrDirectory(from) || isShaderOrDirectory(to);
+    // the .vfx files naming it, while the index still has its old path
+    const std::vector<fs::path> vfxReferrers = vfxReferrersOf(project, from);
 
     // the file, then its meta; a failure puts back what moved
     const auto pairs = withMeta(from, to);
@@ -270,6 +441,10 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     // go with their files
     project.remapClipFilePath(from, to);
     project.remapInspectedAsset(from, to);
+    // the paths inside the Visual Effects that name it follow (the undo's move back rewrites them
+    // again, so both are one step)
+    vfxRelinkReferrers(project, vfxReferrers, from, to, result);
+    vfxRenameBakeImage(project, from, to, result);
     if (shaders) {
         project.invalidateCustomShaders();
     }

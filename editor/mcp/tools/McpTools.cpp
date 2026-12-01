@@ -100,6 +100,7 @@ const ToolModule TOOL_MODULES[] = {
     {registerSpriteTools, "Sprites: Aseprite import, atlases, drawing", "sprites"},   // S44 (S45, S47)
     {registerPixelFontTools, "Pixel art: font previews", "pixel_art"},   // S51
     {registerLocalizationTools, "Localization: String Tables", "localization"},   // game-ui-localization.md
+    {registerVfxTools, "Visual Effects", "vfx"},   // docs/specs/VFX-visual-effects.md R90-R99
 };
 
 // JASPER_MCP_SELFTEST_GROUP: one tool in the test-only group "selftest", for the tests of

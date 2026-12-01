@@ -130,6 +130,7 @@ bool editor::AssetStrippingPlan::isStrippable(const std::string& projectRelative
         case AssetType::VertexAnimation: case AssetType::AnimatorController: case AssetType::AvatarMask:
         case AssetType::AnimationMontage: case AssetType::AsepriteSprite: case AssetType::Tileset: case AssetType::SoundEvent:
         case AssetType::TitleArt: case AssetType::VoxelVolume: case AssetType::Mesh:
+        case AssetType::VisualEffect:
             return true;
         default:
             return false;

@@ -6,6 +6,7 @@
 #include "audio/SoundLibraryCli.h"
 #include "cli/CallCommand.h"
 #include "cli/TitleArtCli.h"
+#include "cli/VfxLibraryCli.h"
 #include "cli/CommandLine.h"
 #include "cli/ProceduralMaterialCommand.h"
 #include "cli/TestCommand.h"
@@ -90,6 +91,7 @@ int runEditor(int argc, char* argv[]) {
         return editor::SoundLibraryCli::runSoundLibrary(argc - 1, argv + 1, argv[0]);
     }
     if (argc >= 2 && std::strcmp(argv[1], "title-library") == 0) return editor::TitleLibraryCli::run(argc - 1, argv + 1, argv[0]);
+    if (argc >= 2 && std::strcmp(argv[1], "vfx-library") == 0) return editor::VfxLibraryCli::run(argc - 1, argv + 1, argv[0]);
     if (argc >= 2 && std::strcmp(argv[1], "check") == 0) {
         return editor::CommandLine::runCheckCommand(argc - 1, argv + 1, argv[0]);
     }

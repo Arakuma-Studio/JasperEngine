@@ -19,6 +19,9 @@
 #include "tilemap/Tileset.h"
 #include "voxel/VoxelFile.h"
 #include "voxel/VoxelGenerator.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxLayerFields.h"
+#include "vfx/VfxPatterns.h"
 
 #include "json.hpp"
 #include "particles/ParticleEffectCodec.h"
@@ -60,7 +63,8 @@ namespace {
 
     // 2: .titleart documents are referrers (S80)
     // 3: HTML UI paths from the assets root, and the UI images scripts name (#261)
-    constexpr int indexCacheVersion = 3;
+    // 4: .vfx Visual Effects are referrers (VFX R105)
+    constexpr int indexCacheVersion = 4;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -175,6 +179,7 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::ParticleEffect:
         case AssetType::AnimatorController: case AssetType::AnimationMontage:
         case AssetType::TitleArt:
+        case AssetType::VisualEffect:
         case AssetType::SoundEvent:
         // its values' references (S95 REQ-22): textures, prefabs, other Data Assets
         case AssetType::DataAsset:
@@ -480,6 +485,88 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                     const AssetDatabase::Resolution resolution = database.lookupPath(edge.targetPath);
                     if (resolution.found()) edge.target = resolution.guid;
                     if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
+                }
+                break;
+            }
+            case AssetType::VisualEffect: {
+                // what its layers and markers name (assets-relative paths, the JSON path as field):
+                // every Asset field of the layer field tables, a Particles layer's `effect` and
+                // what its inline emitter's modules name, a marker's Sound Event. The `preview`
+                // backdrop and foreground are left out: previews only, never in a game (R9).
+                std::string text;
+                if (!assetio::readFile(full, text)) break;
+                vfx::VfxDocument document;
+                std::vector<vfx::Issue> issues;
+                if (!vfx::VfxCodec::read(text, document, issues)) break;
+                auto addVfxRef = [&](const std::string& path, const std::string& guid, AssetType expected, const std::string& field) {
+                    if (path.empty()) return;
+                    DepEdge edge;
+                    edge.referrer = referrer;
+                    edge.kind = DepEdgeKind::VisualEffectAsset;
+                    edge.field = field;
+                    edge.expected = expected;
+                    if (Guid::isValidText(guid)) edge.target = Guid::parse(guid);
+                    edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, path);
+                    // a path written from the project root still names its file
+                    if (!database.lookupPath(edge.targetPath).found() && database.lookupPath(path).found()) edge.targetPath = path;
+                    if (edge.target.isNull()) {
+                        const AssetDatabase::Resolution resolution = database.lookupPath(edge.targetPath);
+                        if (resolution.found()) edge.target = resolution.guid;
+                    }
+                    if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
+                };
+                for (const auto& entry : document.markers) {
+                    addVfxRef(entry.value.sound, std::string(), AssetType::SoundEvent, "markers." + entry.id + ".sound");
+                }
+                for (const auto& entry : document.layers) {
+                    const vfx::Layer& layer = entry.value;
+                    if (!layer.known()) continue;
+                    const std::string prefix = "layers." + entry.id + ".";
+                    for (const vfx::FieldDesc& field : vfx::fieldsOf(layer.type)) {
+                        if (field.type != vfx::FieldType::Asset) continue;
+                        const std::string& path = vfx::tokenOf(layer, field.key);
+                        AssetType expected = AssetType::Unknown;
+                        switch (field.assetKind) {
+                            case vfx::AssetKind::Texture: expected = AssetType::Texture; break;
+                            case vfx::AssetKind::TextureOrVideo: expected = Util::isImageFile(path) ? AssetType::Texture : AssetType::Unknown; break;
+                            case vfx::AssetKind::TitleArt: expected = AssetType::TitleArt; break;
+                            case vfx::AssetKind::Particles: expected = AssetType::ParticleEffect; break;
+                            case vfx::AssetKind::SoundEvent: expected = AssetType::SoundEvent; break;
+                            // videos and .shake presets have no asset type: path edges
+                            case vfx::AssetKind::Video: case vfx::AssetKind::Shake: case vfx::AssetKind::None: break;
+                        }
+                        addVfxRef(path, std::string(), expected, prefix + field.key);
+                    }
+                    // a built-in Pattern is the project's texture at its path (VFX R55, D7)
+                    if (vfx::findField(layer.type, "pattern")) {
+                        if (const char* pattern = vfx::builtinPatternPath(vfx::tokenOf(layer, "pattern"))) {
+                            addVfxRef(pattern, std::string(), AssetType::Texture, prefix + "pattern");
+                        }
+                    }
+                    if (layer.type != vfx::LayerType::Particles) continue;
+                    addVfxRef(layer.effect, std::string(), AssetType::ParticleEffect, prefix + "effect");
+                    auto addEmitterRefs = [&](particles::ParticleEffectDocument& emitter, const std::string& part) {
+                        particles::ParticleModules::visitAssets(emitter, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind kind, const std::string& field) {
+                            const AssetType expected = kind == particles::ParticleModules::AssetKind::Model ? AssetType::Model
+                                                     : kind == particles::ParticleModules::AssetKind::Effect ? AssetType::ParticleEffect
+                                                     : kind == particles::ParticleModules::AssetKind::SoundEvent ? AssetType::SoundEvent
+                                                     : kind == particles::ParticleModules::AssetKind::Palette ? AssetType::Palette : AssetType::Texture;
+                            addVfxRef(path, guid, expected, prefix + part + field);
+                        });
+                    };
+                    if (layer.inlineEmitter.is_object()) {
+                        particles::ParticleEffectDocument emitter;
+                        std::vector<particles::Diagnostic> diagnostics;
+                        // (an emitter with errors still names its assets)
+                        particles::ParticleEffectCodec::fromJson(layer.inlineEmitter, emitter, diagnostics);
+                        addEmitterRefs(emitter, "inline.");
+                    }
+                    // what the overrides set, over an emitter that names nothing: the paths they bring
+                    if (layer.overrides.is_object() && !layer.overrides.empty()) {
+                        particles::ParticleEffectDocument patched;
+                        std::vector<particles::Diagnostic> diagnostics;
+                        if (particles::ParticleEffectCodec::applyMergePatch(patched, layer.overrides, diagnostics)) addEmitterRefs(patched, "overrides.");
+                    }
                 }
                 break;
             }

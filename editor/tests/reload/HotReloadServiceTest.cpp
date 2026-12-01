@@ -24,6 +24,8 @@
 #include "texture/Texture.h"
 #include "Log.h"
 #include "util/PngWriter.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VisualEffectDocument.h"
 
 #include <gtest/gtest.h>
 
@@ -341,6 +343,36 @@ TEST_F(HotReloadServiceTests, EditorWritesAndDeletesReachAnOpenGraph) {
     graph::GraphRegistry::get().unregisterKind("reload_test");
 }
 
+// VFX AC43: another program's write of a .vfx reloads its open document; the document's listeners
+// and the observers (previews, live instances) hear it as a change on disk
+TEST_F(HotReloadServiceTests, VisualEffectChangeReloadsItsOpenDocument) {
+    std::string error;
+    std::shared_ptr<vfxedit::VisualEffectDocument> document =
+        vfxedit::VisualEffectDocuments::create(&project, "assets/fx/blast.vfx", nullptr, "", &error);
+    ASSERT_TRUE(document) << error;
+    vfxedit::VfxChangeOrigin heard = vfxedit::VfxChangeOrigin::Person;
+    const int listener = document->addListener([&](vfxedit::VfxChangeOrigin origin) { heard = origin; });
+    int observed = 0;
+    const int observer = vfxedit::VisualEffectDocuments::addObserver([&](const fs::path&, vfxedit::VfxChangeOrigin) { observed++; });
+
+    vfx::VfxDocument changed = document->doc();
+    changed.duration = 0.75f;
+    hotReloadServiceWriteText(document->absolutePath(), vfx::VfxCodec::write(changed));
+    service.apply(ChangeSet::fromPaths({document->absolutePath()}), ApplyOptions());
+    settle();
+    EXPECT_EQ(document->doc().duration, 0.75f) << "the open document took the file";
+    EXPECT_EQ(heard, vfxedit::VfxChangeOrigin::Disk);
+    EXPECT_EQ(observed, 1);
+    HotReloadService::Record record;
+    ASSERT_TRUE(service.lastRecordOf("assets/fx/blast.vfx", record));
+    EXPECT_EQ(record.kind, "vfx");
+    EXPECT_TRUE(record.ok);
+
+    vfxedit::VisualEffectDocuments::removeObserver(observer);
+    document->removeListener(listener);
+    vfxedit::VisualEffectDocuments::closeAll();
+}
+
 TEST(ModelReloadTests, HierarchyMismatchIsReportedNotRebuilt) {
     editor::test::ensureEngine();
     TempDir dir;
@@ -381,6 +413,7 @@ TEST(HotReloadKinds, FilesByKind) {
     EXPECT_EQ(reload::kindOf("a/b.scene"), "scene");
     EXPECT_EQ(reload::kindOf("a/b.prefab"), "prefab");
     EXPECT_EQ(reload::kindOf("a/b.shake"), "animation") << "Shake Presets: read again, their problems reported";
+    EXPECT_EQ(reload::kindOf("a/b.vfx"), "vfx");
     EXPECT_EQ(reload::kindOf("project.yaml"), "project");
     EXPECT_EQ(reload::kindOf("a/b.bin"), "");
     EXPECT_TRUE(reload::isEditorOwnedFile("assets/terrain_maps/terrain_edit_height.png"));

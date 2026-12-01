@@ -148,7 +148,10 @@ namespace jasperengine::editor{
         // GameObject > 3D Object > Cone and Quad: a cone 1 across and 1 high, and Unity's Quad
         // (1 x 1, upright, facing +Z)
         CONE,
-        QUAD
+        QUAD,
+        // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
+        // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
+        VISUAL_EFFECT
     };
 
     class CreateEntityCmd: public Command{
@@ -175,6 +178,8 @@ namespace jasperengine::editor{
         int addedUnderwaterPass = -1;
         // TITLE_ART_*: the .titleart it shows (project-relative), and the step's name when set
         std::string titleArtPath;
+        // VISUAL_EFFECT: the .vfx it plays (assets-relative), "" for none
+        std::string visualEffectPath;
         std::string description;
 
         // Component type -> property name -> property setter function
@@ -211,6 +216,8 @@ namespace jasperengine::editor{
         // TITLE_ART_*: the title it shows; the step is "Create Title Art (<stem>)" (S81 R6)
         void setTitleArt(const std::string& projectRelativePath);
         void setDescription(const std::string& text) { description = text; }
+        // VISUAL_EFFECT: the effect it plays; the step is "Create Visual Effect (<stem>)"
+        void setVisualEffect(const std::string& assetsRelativePath);
 
         template<typename T>
         void addProperty(ComponentType componentType, const std::string& propertyName, T value) {

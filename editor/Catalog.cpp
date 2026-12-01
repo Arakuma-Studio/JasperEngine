@@ -29,6 +29,7 @@
 #include "component/TextEffectComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "titleart/runtime/TitleArtOverrides.h"
+#include "vfx/VisualEffectOverrides.h"
 #include "object/ParticleSystem.h"
 #include "subsystem/ActionSystem.h"
 #include "script/ScriptRuntime.h"
@@ -44,6 +45,7 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/VertexColorsComponent.h"
+#include "component/VisualEffectComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "lattice/LatticeTypes.h"
 #include "pose/PoseAnimatorRuntime.h"
@@ -1533,6 +1535,13 @@ void editor::Catalog::copyPropertyValue(EntityRegistry* sourceRegistry, Entity s
         const TitleArtRendererComponent* source = sourceRegistry->findComponent<TitleArtRendererComponent>(sourceEntity);
         TitleArtRendererComponent* target = targetRegistry->findComponent<TitleArtRendererComponent>(targetEntity);
         if (source && target) copyTitleArtOverride(*source, *target, overrideName);
+        return;
+    }
+    // one exposed parameter's entry of a Visual Effect, the same way (VFX R30, AC49)
+    if (compType == ComponentType::VisualEffectComponent && splitVisualEffectOverrideProperty(property, overrideName)) {
+        const VisualEffectComponent* source = sourceRegistry->findComponent<VisualEffectComponent>(sourceEntity);
+        VisualEffectComponent* target = targetRegistry->findComponent<VisualEffectComponent>(targetEntity);
+        if (source && target) copyVisualEffectOverride(*source, *target, overrideName);
         return;
     }
 
