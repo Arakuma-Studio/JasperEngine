@@ -443,6 +443,31 @@ static std::string gltfCookedImagePath(const std::string& modelFilename, const t
     return !path.empty() && CookedTextures::find(path, entry) ? path : std::string();
 }
 
+// An external image of a glTF in the assets directory, by its asset path, cooked or not: the
+// path a save writes must not depend on whether a background cook has finished (an image not
+// cooked yet loads by its path as any project texture's first load does, which cooks or reads it).
+// Empty for embedded images and the ones outside the assets directory or missing there.
+static std::string gltfExternalImagePath(const std::string& modelFilename, const tinygltf::Image& image){
+    const std::string cooked = gltfCookedImagePath(modelFilename, image);
+    if (!cooked.empty())
+        return cooked;
+    if (image.uri.empty() || tinygltf::IsDataURI(image.uri))
+        return std::string();
+    std::string uri;
+    if (!tinygltf::URIDecode(image.uri, &uri, nullptr) || uri.empty())
+        return std::string();
+    const size_t slash = modelFilename.find_last_of("/\\");
+    const std::string joined = (slash == std::string::npos ? std::string() : modelFilename.substr(0, slash + 1)) + uri;
+    const std::string path = CookedTextures::normalize(joined);
+    if (path.empty())
+        return std::string();
+    std::string assets = System::instance().getAssetPath();
+    if (!assets.empty() && assets.back() != '/' && assets.back() != '\\')
+        assets += '/';
+    std::error_code ec;
+    return std::filesystem::is_regular_file(std::filesystem::path(assets + path), ec) ? path : std::string();
+}
+
 // tinygltf's warnings less the ones about external images that ship cooked only (not found,
 // not loaded): those load from their cooked file; and less stb's "Unknown image format" for the
 // KTX2 and WebP images decodeGLTFImage decodes itself (it reports their own failures)
@@ -3715,10 +3740,10 @@ bool MeshSystem::loadGLTFTexture(int textureIndex, ModelComponent& model, Textur
         };
 
         tinygltf::Image &image = model.gltfModel->images[tex.source];
-        // an external image with a cook: loaded from it by path, like any project texture
-        const std::string cookedPath = gltfCookedImagePath(model.filename, image);
-        if (!cookedPath.empty()){
-            texture = Texture(cookedPath);
+        // an external image in the assets directory: loaded by its path, like any project texture
+        const std::string externalPath = gltfExternalImagePath(model.filename, image);
+        if (!externalPath.empty()){
+            texture = Texture(externalPath);
             applySampler();
             return true;
         }

@@ -10,9 +10,11 @@
 #include "Scene.h"
 #include "object/Model.h"
 #include "pool/TextureDataPool.h"
+#include "texture/CookedTextures.h"
 #include "subsystem/MeshSystem.h"
 
 #include "TempDir.h"
+#include "TestSystem.h"
 
 #include <gtest/gtest.h>
 
@@ -235,6 +237,56 @@ TEST(GltfTexturePixels, ASamplerWithoutFiltersKeepsTheDefaultFilter){
         EXPECT_EQ(nearest.getMagFilter(), TextureFilter::NEAREST);
     }
     Engine::setDefaultTextureFilter(TextureFilter::LINEAR);
+}
+
+// An external image of a glTF in the assets directory is its path whether its cook has finished or
+// not: a scene saved while the editor's cook of it was still pending wrote the image as the model's
+// embedded data (source: id) and a later save its path (source: path), so the file depended on the
+// cook's timing (test_golden_resave_pbr_extended_export). The cook is held by the cook cache's
+// provider, as the editor's answers before the cook is done.
+TEST(GltfTexturePixels, AnExternalImageIsItsPathCookedOrNot){
+    test::TempDir dir;
+    static const unsigned char PNG[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9c, 0x63, 0x38, 0x91, 0x62, 0xf4, 0x1f, 0x00, 0x05, 0xb4, 0x02, 0x5e, 0x1f, 0x3a, 0xfb, 0xcb, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+    dir.write("models/external.png", std::string(reinterpret_cast<const char*>(PNG), sizeof(PNG)));
+    std::string gltf = FILTERLESS_SAMPLER_GLTF;
+    const std::string dataUri = "\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4kWL0HwAFtAJeHzr7ywAAAABJRU5ErkJggg==\"";
+    const size_t at = gltf.find(dataUri);
+    ASSERT_NE(at, std::string::npos);
+    gltf.replace(at, dataUri.size(), "\"external.png\"");
+    const std::string path = dir.write("models/external.gltf", gltf).string();
+    test::TestSystem::get().setAssetPath(dir.str());
+
+    auto load = [&](bool cooked) {
+        CookedTextures::setProvider([cooked](const std::string& assetPath, CookedTextureEntry& out){
+            if (!cooked || assetPath != "models/external.png") return false;
+            out = CookedTextureEntry();
+            out.width = out.height = 1;
+            out.format = "RGBA8";
+            return true;
+        }, CookedTextures::activeFamily());
+        Scene scene;
+        Model model(&scene);
+        std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();
+        EXPECT_TRUE(meshSystem->loadGLTF(model.getEntity(), path, false, false, false));
+        return baseColorsOfSubmeshes(scene);
+    };
+    const std::vector<Texture> pending = load(false);
+    const std::vector<Texture> cooked = load(true);
+    CookedTextures::setProvider(nullptr, CookedTextures::defaultFamily());
+    test::TestSystem::get().setAssetPath("");
+
+    ASSERT_EQ(pending.size(), 2u);
+    ASSERT_EQ(cooked.size(), 2u);
+    for (size_t i = 0; i < 2; i++){
+        EXPECT_EQ(pending[i].getPath(0), "models/external.png") << "cook pending: submesh " << i;
+        EXPECT_EQ(cooked[i].getPath(0), "models/external.png") << "cooked: submesh " << i;
+        EXPECT_TRUE(pending[i] == cooked[i]) << "the same texture either way: submesh " << i << ": '" << pending[i].getId() << "' vs '"
+                                             << cooked[i].getId() << "'";
+    }
 }
 
 }  // namespace GltfTexturePixelsTest_cpp
