@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/teal",
-  "name": {
-    "en": "Teal",
-    "ja": "ティール"
-  },
-  "tags": ["teal", "ward", "element"],
-  "synonyms": ["cyan", "spirit", "ward"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `teal` of presets.js:273"
+  "library": {
+    "id": "teal",
+    "name": {
+      "en": "Teal",
+      "ja": "ティール"
+    },
+    "tags": ["teal", "ward", "element"],
+    "synonyms": ["cyan", "spirit", "ward"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `teal` of presets.js:273"
+    }
   },
   "gradient": {
     "colorKeys": [

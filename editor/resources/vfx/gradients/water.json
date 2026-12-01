@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/water",
-  "name": {
-    "en": "Water",
-    "ja": "水"
-  },
-  "tags": ["water", "liquid", "element"],
-  "synonyms": ["aqua", "sea", "splash"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `wa` of presets.js:517"
+  "library": {
+    "id": "water",
+    "name": {
+      "en": "Water",
+      "ja": "水"
+    },
+    "tags": ["water", "liquid", "element"],
+    "synonyms": ["aqua", "sea", "splash"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `wa` of presets.js:517"
+    }
   },
   "gradient": {
     "colorKeys": [

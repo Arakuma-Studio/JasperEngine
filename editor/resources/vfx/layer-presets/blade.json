@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "ribbon/blade",
-  "name": {
-    "en": "Blade",
-    "ja": "斬撃の刃"
-  },
-  "tags": ["ribbon", "slash", "melee", "arc"],
-  "synonyms": ["slash", "sword trail", "swing", "crescent"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "A4 4.3 Blade: width 1-1.15 -> 1.08, travel .28-.3 -> .29, tailDelay .5-.52 -> .51; the rest of the surface as the melee slash's blade (presets.js:164), as tools/fixtures/vfx/reference_slash.vfx"
+  "library": {
+    "id": "blade",
+    "name": {
+      "en": "Blade",
+      "ja": "斬撃の刃"
+    },
+    "tags": ["ribbon", "slash", "melee", "arc"],
+    "synonyms": ["slash", "sword trail", "swing", "crescent"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Blade: width 1-1.15 -> 1.08, travel .28-.3 -> .29, tailDelay .5-.52 -> .51; the rest of the surface as the melee slash's blade (presets.js:164), as tools/fixtures/vfx/reference_slash.vfx"
+    }
   },
   "layer": {
     "name": "Blade",
@@ -58,9 +60,15 @@
     "additive": 0.9,
     "gradient": "main"
   },
-  "slots": {
-    "marker": true,
-    "path": "travel",
-    "role": "main"
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.082, 0.133, 0.722],
+        [0.4, 0.184, 0.49, 1],
+        [0.78, 0.561, 0.953, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    }
   }
 }

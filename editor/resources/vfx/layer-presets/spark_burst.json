@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "particles/spark_burst",
-  "name": {
-    "en": "Spark Burst",
-    "ja": "火花の爆発"
-  },
-  "tags": ["particles", "sparks", "impact", "burst"],
-  "synonyms": ["sparks", "spark spray", "hit sparks"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "A4 4.3 Spark burst as Analytic S20 modules: count 130-210 -> 170, outward speed [2-4, 6-11] -> [3, 8.5], gravity 2.5-9 -> 5.8 as a constant force, drag 1.3-3.6 -> 2.4, size [.03, .1] shrinking (down), stretch .045-.05 as Stretched Billboard speed scale .05, life [.35, .95] (presets.js:205, :245); the streak sprite becomes the untextured soft disc stretched along the velocity"
+  "library": {
+    "id": "spark_burst",
+    "name": {
+      "en": "Spark Burst",
+      "ja": "火花の爆発"
+    },
+    "tags": ["particles", "sparks", "impact", "burst"],
+    "synonyms": ["sparks", "spark spray", "hit sparks"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Spark burst as Analytic S20 modules: count 130-210 -> 170, outward speed [2-4, 6-11] -> [3, 8.5], gravity 2.5-9 -> 5.8 as a constant force, drag 1.3-3.6 -> 2.4, size [.03, .1] shrinking (down), stretch .045-.05 as Stretched Billboard speed scale .05, life [.35, .95] (presets.js:205, :245); the streak sprite is the built-in vfx/sprites/streak.png"
+    }
   },
   "layer": {
     "name": "Spark Burst",
@@ -110,14 +112,21 @@
           "renderMode": "stretchedBillboard",
           "speedScale": 0.05,
           "lengthScale": 1,
+          "texture": "vfx/sprites/streak.png",
           "blend": "additive"
         }
       ]
     }
   },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "accent"
+  "gradients": {
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.22, 0.561, 0.953, 1],
+        [0.6, 0.184, 0.49, 1],
+        [1, 0.082, 0.133, 0.722]
+      ],
+      "alphaKeys": []
+    }
   }
 }

@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/electric",
-  "name": {
-    "en": "Electric",
-    "ja": "電撃"
-  },
-  "tags": ["electric", "energy", "element"],
-  "synonyms": ["lightning", "thunder", "zap"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `blue` of presets.js:161"
+  "library": {
+    "id": "electric",
+    "name": {
+      "en": "Electric",
+      "ja": "電撃"
+    },
+    "tags": ["electric", "energy", "element"],
+    "synonyms": ["lightning", "thunder", "zap"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `blue` of presets.js:161"
+    }
   },
   "gradient": {
     "colorKeys": [

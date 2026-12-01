@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/fire",
-  "name": {
-    "en": "Fire",
-    "ja": "炎"
-  },
-  "tags": ["fire", "warm", "element"],
-  "synonyms": ["flame", "burn", "heat"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `fire` of presets.js:177"
+  "library": {
+    "id": "fire",
+    "name": {
+      "en": "Fire",
+      "ja": "炎"
+    },
+    "tags": ["fire", "warm", "element"],
+    "synonyms": ["flame", "burn", "heat"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `fire` of presets.js:177"
+    }
   },
   "gradient": {
     "colorKeys": [
