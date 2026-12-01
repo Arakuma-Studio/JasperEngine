@@ -546,12 +546,24 @@ namespace {
 
         uint64_t stateHash() const override{
             uint64_t hash = vfx::frameStateHash(frameState);
-            for (const VfxiLayer& layer : layerStates){
-                const uint64_t emitter = layer.emitter && layer.emitter->clock >= 0.0 ? layer.emitter->state.runtime.stateHash() : 0u;
+            const auto mix = [&hash](uint64_t value){
                 for (int k = 0; k < 8; k++){
-                    hash ^= (emitter >> (k * 8)) & 0xffu;
+                    hash ^= (value >> (k * 8)) & 0xffu;
                     hash *= 1099511628211ull;
                 }
+            };
+            for (const VfxiLayer& layer : layerStates){
+                if (!layer.emitter || layer.emitter->clock < 0.0){
+                    mix(0u);
+                    continue;
+                }
+                // a Simulated emitter's particles; an Analytic one's state is its seed and time
+                const particles::EmitterRuntime& runtime = layer.emitter->state.runtime;
+                uint64_t clockBits = 0;
+                std::memcpy(&clockBits, &layer.emitter->clock, sizeof(clockBits));
+                mix(runtime.stateHash());
+                mix(runtime.seedValue());
+                mix(clockBits);
             }
             return hash;
         }
@@ -626,10 +638,12 @@ namespace {
             return data && data->compiled().loop;
         }
 
+        // back to 0: the next update advances from there (a marker at 0 fires), the emitters
+        // starting over exactly
         void restartClock(){
             clockSeconds = 0.0;
             lastClock = 0.0;
-            seekPending = true;
+            seekPending = false;
         }
 
         // the layers' per-instance state for the asset's current revision (once per revision)
@@ -1258,7 +1272,7 @@ namespace {
 
         double clockSeconds = 0.0;
         double lastClock = 0.0;
-        bool seekPending = true;
+        bool seekPending = false;
 
         std::vector<VfxiNamedValue> namedValues;
         std::vector<VfxiNamedGradient> namedGradients;
