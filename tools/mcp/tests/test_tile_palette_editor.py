@@ -1106,13 +1106,11 @@ def overlaps(a: dict, b: dict) -> bool:
 
 
 async def dock_rules_window(ed: Editor, sid: int) -> None:
-    """The floating Tile Rules window dragged by its title bar onto the middle of the Inspector's panel
-    (the tallest; in the short bottom panel the window's lists would be clipped): docked there as a
-    tab, it no longer covers the Scene view"""
-    # the floating Tile Palette sits over the Inspector's middle, where the dock target is drawn
-    await close_window(ed, PALETTE)
+    """The floating Tile Rules window dragged by its title bar onto the middle of the Hierarchy's panel
+    (taller than the bottom one, where the window's lists would be clipped, and leaving the Inspector
+    in view): docked there as a tab, it no longer covers the Scene view"""
     view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
-    panel = (await ed.call("focus_window", window="inspector"))["rect"]
+    panel = (await ed.call("focus_window", window="hierarchy"))["rect"]
     await ui_input.frames(ed, 4)
     close = await ui(ed).find("#CLOSE", RULES_WINDOW)
     ed.check(close is not None, "the floating Tile Rules window's title bar")
@@ -1186,9 +1184,7 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     await ed.call("respond_dialog", choice="cancel")
     ed.check(await no_dialog(ed), "Cancel closed it")
 
-    # R110: the selected rule's cells outlined in the Scene view (the top row: 6 cells), the window
-    # docked first so it covers none of the view
-    await dock_rules_window(ed, sid)
+    # R110: the selected rule's cells outlined in the Scene view (the top row: 6 cells)
     await click_item(ed, f"##rule{edge}", RULES_WINDOW)
     count = None
     for _ in range(20):
@@ -1204,8 +1200,8 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     await ed.call("select_entities", scene=sid, entities=[walls])
     await ed.call("run_command", id="tilePalette.paint")
     rect = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
-    # the cell is brought to a corner of the view outside the Tile Rules window (docked, it covers
-    # none; floating, it would cover part)
+    # the floating Tile Rules window covers part of the view: the cell is brought to a corner of the
+    # view outside it
     win = (await ui(ed).find("##coverageActive", RULES_WINDOW))["window_rect"]
     spot = None
     for fx, fy in ((0.12, 0.15), (0.88, 0.15), (0.12, 0.85), (0.88, 0.85), (0.5, 0.15), (0.5, 0.85)):
@@ -1235,6 +1231,18 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     await rules_shot(ed, "coverage")
     await ed.call("undo", scope="project")
     await until_tile(ed, sid, 2, 1, 5, "undo brought Ground back")
+
+    # R110 with the window docked beside the Scene view: the outline in full sight
+    await dock_rules_window(ed, sid)
+    await click_item(ed, f"##rule{edge}", RULES_WINDOW)
+    count = None
+    for _ in range(20):
+        count = outlined_cells(ed)
+        if count == 6:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check_eq(count, 6, "docked, the edge rule's cells are outlined")
+    await rules_shot(ed, "scene-outline-docked")
 
 
 def tile_ids(tiles: list) -> list:
@@ -2032,17 +2040,19 @@ async def test_layer_inspector_rows(ed: Editor):
             await ui_input.frames(ed, 2)
         ed.fail(f"the Tile Rules window edits {shown!r}, not ...{want}")
 
-    await ui(ed).click_revealed("Edit Rules", "Inspector")
-    await editing("ground@16x16.tilerules|Main")
-    await click_item(ed, "##layer1", RULES_WINDOW)
-    await editing("ground@16x16.tilerules|Shadow")
-    await ed.call("focus_window", window="inspector")
-    await ui_input.frames(ed, 4)
-    await ui(ed).click_revealed("Edit Rules", "Inspector")
-    await editing("ground@16x16.tilerules|Main")
-    await vshot(ed, "values-edit-rules")
-    await close_rules_window(ed)
-    await ed.call("undo", scope="project")
+    try:
+        await ui(ed).click_revealed("Edit Rules", "Inspector")
+        await editing("ground@16x16.tilerules|Main")
+        await click_item(ed, "##layer1", RULES_WINDOW)
+        await editing("ground@16x16.tilerules|Shadow")
+        await ed.call("focus_window", window="inspector")
+        await ui_input.frames(ed, 4)
+        await ui(ed).click_revealed("Edit Rules", "Inspector")
+        await editing("ground@16x16.tilerules|Main")
+        await vshot(ed, "values-edit-rules")
+    finally:
+        await close_rules_window(ed)
+        await ed.call("undo", scope="project")
     ed.check_eq([layer["name"] for layer in json.loads((ed.project / rules).read_text())["layers"]], ["Main"], "undo took Shadow back")
     await ed.call("select_entities", scene=sid, entities=[V["values"]])
     await ui_input.frames(ed, 6)
