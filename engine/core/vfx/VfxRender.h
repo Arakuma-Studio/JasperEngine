@@ -60,6 +60,7 @@
 #include "texture/Material.h"
 #include "texture/Texture.h"
 #include "component/LineRendererComponent.h"
+#include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxFrame.h"
 
 #include <cstdint>
@@ -89,9 +90,6 @@ namespace vfx {
         Vector2 uv;
     };
     static_assert(sizeof(SurfaceVertex) == 8 * sizeof(float), "SurfaceVertex is 8 packed floats");
-
-    // R51: a Ribbon layer's strip
-    constexpr size_t kRibbonMaxVertices = 8192;
 
     // Static geometry on the GPU (immutable buffers), shareable by the layers of every instance
     // of a document. set() replaces it; the next draw uploads it and the layers drawing it load
