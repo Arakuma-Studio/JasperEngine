@@ -401,11 +401,22 @@ namespace {
         return at;
     }
 
-    // how far a point is from the path, walking it densely
+    // how far a point is from the path, walking it densely, then finely around the nearest step: the
+    // coarse walk alone is only exact to half a step (1.6e-3 on a 6.3 m path)
     float analyticDistanceToPath(const ParticlePath& path, const Vector3& p){
         float best = 3.0e38f;
-        for (int i = 0; i <= 2000; i++)
-            best = std::min(best, (analyticPathAt(path, (float)i / 2000.0f) - p).length());
+        int nearest = 0;
+        for (int i = 0; i <= 2000; i++){
+            const float d = (analyticPathAt(path, (float)i / 2000.0f) - p).length();
+            if (d < best){
+                best = d;
+                nearest = i;
+            }
+        }
+        for (int i = -200; i <= 200; i++){
+            const float u = std::clamp(((float)nearest + (float)i / 200.0f) / 2000.0f, 0.0f, 1.0f);
+            best = std::min(best, (analyticPathAt(path, u) - p).length());
+        }
         return best;
     }
 
