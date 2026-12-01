@@ -163,6 +163,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -332,6 +333,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -504,6 +506,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -673,6 +676,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]

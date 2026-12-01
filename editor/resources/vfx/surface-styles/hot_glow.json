@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/hot_glow",
-  "name": {
-    "en": "Hot Glow",
-    "ja": "ホットグロー"
-  },
-  "tags": ["glow", "solid", "bright"],
-  "synonyms": ["glow", "bright", "neon"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Hot glow' (presets.js:105); keeps the layer's gradient"
+  "library": {
+    "id": "hot_glow",
+    "name": {
+      "en": "Hot Glow",
+      "ja": "ホットグロー"
+    },
+    "tags": ["glow", "solid", "bright"],
+    "synonyms": ["glow", "bright", "neon"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Hot glow' (presets.js:105); keeps the layer's gradient"
+    }
   },
   "values": {
     "pattern": "none",
@@ -27,6 +29,5 @@
     "gradientSource": "life",
     "additive": 1,
     "intensity": 3
-  },
-  "keepsGradient": true
+  }
 }

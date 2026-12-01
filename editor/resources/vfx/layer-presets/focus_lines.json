@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "overlay/focus_lines",
-  "name": {
-    "en": "Focus Lines",
-    "ja": "集中線"
-  },
-  "tags": ["overlay", "manga", "lines", "impact"],
-  "synonyms": ["concentration lines", "action lines", "radial lines"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "Focus lines anchored on the impact point (presets.js:547): density 170, inner .6, variation .4, thickness .55, skip .2, 12 re-rolls a second, 1.5 s; the manga ink colour of presets.js:558"
+  "library": {
+    "id": "focus_lines",
+    "name": {
+      "en": "Focus Lines",
+      "ja": "集中線"
+    },
+    "tags": ["overlay", "manga", "lines", "impact"],
+    "synonyms": ["concentration lines", "action lines", "radial lines"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Focus lines anchored on the impact point (presets.js:547): density 170, inner .6, variation .4, thickness .55, skip .2, 12 re-rolls a second, 1.5 s; the manga ink colour of presets.js:558"
+    }
   },
   "layer": {
     "name": "Focus Lines",
@@ -38,10 +40,5 @@
     "innerVariation": 0.4,
     "skip": 0.2,
     "anchor": "world"
-  },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "main"
   }
 }

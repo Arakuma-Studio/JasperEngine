@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/water",
-  "name": {
-    "en": "Water",
-    "ja": "ウォーター"
-  },
-  "tags": ["water", "liquid", "waves"],
-  "synonyms": ["liquid", "splash", "aqua"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Water' (presets.js:100)"
+  "library": {
+    "id": "water",
+    "name": {
+      "en": "Water",
+      "ja": "ウォーター"
+    },
+    "tags": ["water", "liquid", "waves"],
+    "synonyms": ["liquid", "splash", "aqua"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Water' (presets.js:100)"
+    }
   },
   "values": {
     "pattern": "waves",
@@ -38,6 +40,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

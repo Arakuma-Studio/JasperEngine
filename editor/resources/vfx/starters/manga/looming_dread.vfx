@@ -236,7 +236,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/shard.png",
             "blend": "additive"
           }
         ]
@@ -327,6 +327,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.04,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]

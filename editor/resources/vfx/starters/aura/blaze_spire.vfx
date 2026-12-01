@@ -261,7 +261,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/diamond.png",
             "blend": "additive"
           }
         ]
@@ -452,6 +452,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -484,7 +485,8 @@
       "yaw": 22.9,
       "pitch": 16.7,
       "distance": 10.5
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "aura/blaze_spire",

@@ -10,6 +10,7 @@
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
 #include "vfx/VfxLayerFields.h"
+#include "vfx/VfxPatterns.h"
 
 #include "vfx_library.h"
 
@@ -207,20 +208,38 @@ namespace {
         }
     }
 
+    // a scope folder's item files, sorted: directly in it, and for Starters also one level down in
+    // family folders (starters/<family>/<slug>.vfx, as the built-ins are laid out)
+    std::vector<fs::path> vfxLibScopeFiles(const fs::path& dir, VfxLibraryKind kind){
+        std::vector<fs::path> files;
+        const char* extension = vfxLibraryKindExtension(kind);
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) return files;
+        for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)){
+            if (e.is_regular_file(ec) && e.path().extension() == extension){
+                files.push_back(e.path());
+            }else if (kind == VfxLibraryKind::Starter && e.is_directory(ec) && e.path().filename().string()[0] != '.'){
+                std::error_code inner;
+                for (const fs::directory_entry& f : fs::directory_iterator(e.path(), inner)){
+                    if (f.is_regular_file(inner) && f.path().extension() == extension) files.push_back(f.path());
+                }
+            }
+        }
+        std::sort(files.begin(), files.end());
+        return files;
+    }
+
     // the scope folder's listing (names, sizes, times): a rescan reads the files again when it changed
-    std::string vfxLibSignature(const fs::path& dir, const char* extension){
-        std::vector<std::string> rows;
+    std::string vfxLibSignature(const fs::path& dir, VfxLibraryKind kind){
         std::error_code ec;
         if (!fs::is_directory(dir, ec)) return std::string();
-        for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)){
-            if (!e.is_regular_file(ec) || e.path().extension() != extension) continue;
-            const auto size = e.file_size(ec);
-            const auto time = e.last_write_time(ec).time_since_epoch().count();
-            rows.push_back(e.path().filename().string() + "|" + std::to_string((unsigned long long)size) + "|" + std::to_string((long long)time));
+        std::string out = "\n";
+        for (const fs::path& file : vfxLibScopeFiles(dir, kind)){
+            const auto size = fs::file_size(file, ec);
+            const auto time = fs::last_write_time(file, ec).time_since_epoch().count();
+            out += file.lexically_relative(dir).generic_string() + "|" + std::to_string((unsigned long long)size) + "|" +
+                   std::to_string((long long)time) + "\n";
         }
-        std::sort(rows.begin(), rows.end());
-        std::string out;
-        for (const std::string& r : rows) out += r + "\n";
         return out;
     }
 
@@ -365,6 +384,9 @@ bool VfxLibrary::indexEntry(VfxLibraryKind kind, VfxLibraryScope scope, const st
             error = issues.empty() ? std::string("not a Visual Effect") : issues.back().message;
             return false;
         }
+        // a built-in is written once and must read clean (a project or user file keeps what this
+        // build does not know, as the codec does)
+        if (scope == VfxLibraryScope::BuiltIn && !vfxLibClean(issues, &error)) return false;
         if (doc.hasLibrary){
             libraryId = doc.library.id;
             out.nameEn = doc.library.nameEn;
@@ -419,28 +441,28 @@ void VfxLibrary::readBuiltins(VfxLibraryKind kind, KindState& s){
 
 void VfxLibrary::scanScope(VfxLibraryKind kind, VfxLibraryScope scope, ScopeState& s){
     const fs::path dir = scopeDir(scope, kind);
-    const char* extension = vfxLibraryKindExtension(kind);
-    const std::string signature = dir.empty() ? std::string() : vfxLibSignature(dir, extension);
+    const std::string signature = dir.empty() ? std::string() : vfxLibSignature(dir, kind);
     if (s.scanned && signature == s.signature) return;
     s.entries.clear();
     s.signature = signature;
     s.scanned = true;
     if (signature.empty()) return;
-    std::vector<fs::path> files;
-    std::error_code ec;
-    for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)){
-        if (e.is_regular_file(ec) && e.path().extension() == extension) files.push_back(e.path());
-    }
-    std::sort(files.begin(), files.end());
-    for (const fs::path& file : files){
+    for (const fs::path& file : vfxLibScopeFiles(dir, kind)){
         std::string text;
         std::string error;
         VfxLibraryEntry e;
-        e.id = std::string(vfxLibraryScopeName(scope)) + "/" + file.stem().string();
+        // in a family folder: "<scope>/<family>/<slug>", that folder its family
+        const bool inFamily = file.parent_path() != dir;
+        const std::string family = inFamily ? file.parent_path().filename().string() : std::string();
+        e.id = std::string(vfxLibraryScopeName(scope)) + "/" + (inFamily ? family + "/" : std::string()) + file.stem().string();
         e.file = file;
         if (!vfxLibReadFile(file, text)) error = "cannot be read";
-        if (error.empty() && indexEntry(kind, scope, text, e, error)) s.entries.push_back(std::move(e));
-        else loadProblems.push_back(file.generic_string() + ": " + error);
+        if (error.empty() && indexEntry(kind, scope, text, e, error)){
+            if (inFamily) e.family = family;
+            s.entries.push_back(std::move(e));
+        }else{
+            loadProblems.push_back(file.generic_string() + ": " + error);
+        }
     }
 }
 
@@ -680,16 +702,6 @@ VfxLibraryWriteResult VfxLibrary::save(const vfx::VfxDocument& doc, const VfxLib
         result.error = "The item needs an English name.";
         return result;
     }
-    std::vector<std::string> texts = {r.nameEn, r.nameJa};
-    texts.insert(texts.end(), r.tags.begin(), r.tags.end());
-    texts.insert(texts.end(), r.synonyms.begin(), r.synonyms.end());
-    for (const std::string& text : texts){
-        const std::string term = vfxDeniedTerm(text);
-        if (!term.empty()){
-            result.error = "\"" + text + "\" holds the denied term \"" + term + "\" (a trademark or another tool's name): rename it.";
-            return result;
-        }
-    }
     const fs::path file = dir / (r.slug + vfxLibraryKindExtension(r.kind));
     std::error_code ec;
     if (!r.overwrite && fs::exists(file, ec)){
@@ -814,7 +826,7 @@ VfxLibraryWriteResult VfxLibrary::deleteToTrash(VfxLibraryKind kind, std::string
         return result;
     }
     const fs::path trash = scopeRoot(e->scope) / VFX_LIB_TRASH / std::to_string((long long)unixSeconds) /
-                           vfxLibraryKindFolder(kind) / e->file.filename();
+                           vfxLibraryKindFolder(kind) / e->file.lexically_relative(scopeDir(e->scope, kind));
     result.id = e->id;
     result.writes.push_back({trash, e->text, false});
     result.writes.push_back({e->file, std::string(), true});
@@ -856,6 +868,19 @@ std::vector<std::string> vfxEntryDeniedTerms(const VfxLibraryEntry& entry){
     for (size_t i = 0; i < entry.tags.size(); i++) check("tags[" + std::to_string(i) + "]", entry.tags[i]);
     for (size_t i = 0; i < entry.synonyms.size(); i++) check("synonyms[" + std::to_string(i) + "]", entry.synonyms[i]);
     return hits;
+}
+
+bool vfxBuiltinResource(std::string_view resourcePath, std::string& bytes){
+    if (!vfx::isBuiltinResourcePath(resourcePath)) return false;
+    // "vfx/patterns/clouds.png" is editor/resources/vfx/patterns/clouds.png, embedded as "patterns/clouds.png"
+    const std::string_view embedded = resourcePath.substr(std::string_view("vfx/").size());
+    for (const VfxLibraryEmbeddedFile* f = vfx_library_embedded_files; f->path; f++){
+        if (embedded == f->path){
+            bytes.assign(reinterpret_cast<const char*>(f->data), f->size);
+            return true;
+        }
+    }
+    return false;
 }
 
 void setVfxDeniedTermsForTesting(const std::string& text){

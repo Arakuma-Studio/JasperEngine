@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "particles/smoke_puff",
-  "name": {
-    "en": "Smoke Puff",
-    "ja": "煙の塊"
-  },
-  "tags": ["particles", "smoke", "dust", "toon"],
-  "synonyms": ["smoke", "dust cloud", "puff", "poof"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "A4 4.3 Toon smoke as Analytic S20 modules: count 16-34 -> 25 in three bursts .05 s apart (burst spread .06-.15), size [.35-.7, .7-1.4] -> [.5, 1.05] growing cv(0,.3,.275,.95,1,1), alpha cv(0,.95,.65,.85,1,0), outward [.8, 2] with drag 1.8 and a slow rise, life [1, 1.8], alpha blend (presets.js:236, :343); the smoke sprite becomes the untextured soft disc; dissolve and shade have no Analytic module"
+  "library": {
+    "id": "smoke_puff",
+    "name": {
+      "en": "Smoke Puff",
+      "ja": "煙の塊"
+    },
+    "tags": ["particles", "smoke", "dust", "toon"],
+    "synonyms": ["smoke", "dust cloud", "puff", "poof"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Toon smoke as Analytic S20 modules: count 16-34 -> 25 in three bursts .05 s apart (burst spread .06-.15), size [.35-.7, .7-1.4] -> [.5, 1.05] growing cv(0,.3,.275,.95,1,1), alpha cv(0,.95,.65,.85,1,0), outward [.8, 2] with drag 1.8 and a slow rise, life [1, 1.8], alpha blend (presets.js:236, :343); the smoke sprite is the built-in vfx/sprites/smoke.png; dissolve and shade have no Analytic module"
+    }
   },
   "layer": {
     "name": "Smoke Puff",
@@ -124,14 +126,21 @@
         {
           "type": "renderer",
           "renderMode": "billboard",
+          "texture": "vfx/sprites/smoke.png",
           "blend": "alpha"
         }
       ]
     }
   },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "smoke"
+  "gradients": {
+    "smoke": {
+      "colorKeys": [
+        [0, 0.09, 0.082, 0.11],
+        [0.4, 0.227, 0.208, 0.251],
+        [0.8, 0.541, 0.518, 0.565],
+        [1, 0.839, 0.824, 0.859]
+      ],
+      "alphaKeys": []
+    }
   }
 }

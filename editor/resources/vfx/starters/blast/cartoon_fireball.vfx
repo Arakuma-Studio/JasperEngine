@@ -186,6 +186,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -404,6 +405,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -531,7 +533,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/diamond.png",
             "blend": "additive"
           }
         ]
@@ -545,7 +547,8 @@
       "yaw": 31.5,
       "pitch": 20.1,
       "distance": 11
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "blast/cartoon_fireball",

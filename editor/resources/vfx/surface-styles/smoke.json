@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/smoke",
-  "name": {
-    "en": "Smoke",
-    "ja": "スモーク"
-  },
-  "tags": ["smoke", "dark", "toon"],
-  "synonyms": ["fog", "mist", "soot"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Smoke' (presets.js:99)"
+  "library": {
+    "id": "smoke",
+    "name": {
+      "en": "Smoke",
+      "ja": "スモーク"
+    },
+    "tags": ["smoke", "dark", "toon"],
+    "synonyms": ["fog", "mist", "soot"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Smoke' (presets.js:99)"
+    }
   },
   "values": {
     "pattern": "clouds",
@@ -36,6 +38,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

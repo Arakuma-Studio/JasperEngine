@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/toon_fire",
-  "name": {
-    "en": "Toon Fire",
-    "ja": "トゥーンファイア"
-  },
-  "tags": ["fire", "toon", "flames"],
-  "synonyms": ["cartoon fire", "cel fire", "flame"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Toon fire' (presets.js:96), noise -> pattern, gradMap noise -> pattern source"
+  "library": {
+    "id": "toon_fire",
+    "name": {
+      "en": "Toon Fire",
+      "ja": "トゥーンファイア"
+    },
+    "tags": ["fire", "toon", "flames"],
+    "synonyms": ["cartoon fire", "cel fire", "flame"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Toon fire' (presets.js:96), noise -> pattern, gradMap noise -> pattern source"
+    }
   },
   "values": {
     "pattern": "clouds",
@@ -38,6 +40,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/halftone",
-  "name": {
-    "en": "Halftone",
-    "ja": "ハーフトーン"
-  },
-  "tags": ["dots", "manga", "comic"],
-  "synonyms": ["dots", "comic", "screentone"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Halftone' (presets.js:103); keeps the layer's gradient"
+  "library": {
+    "id": "halftone",
+    "name": {
+      "en": "Halftone",
+      "ja": "ハーフトーン"
+    },
+    "tags": ["dots", "manga", "comic"],
+    "synonyms": ["dots", "comic", "screentone"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Halftone' (presets.js:103); keeps the layer's gradient"
+    }
   },
   "values": {
     "pattern": "dots",
@@ -28,6 +30,5 @@
     "gradientSource": "life",
     "additive": 1,
     "intensity": 2.2
-  },
-  "keepsGradient": true
+  }
 }

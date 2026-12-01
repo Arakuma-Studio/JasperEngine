@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/arcane",
-  "name": {
-    "en": "Arcane",
-    "ja": "秘術"
-  },
-  "tags": ["arcane", "magic", "element"],
-  "synonyms": ["magic", "mystic", "void"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `pink` of presets.js:139"
+  "library": {
+    "id": "arcane",
+    "name": {
+      "en": "Arcane",
+      "ja": "秘術"
+    },
+    "tags": ["arcane", "magic", "element"],
+    "synonyms": ["magic", "mystic", "void"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `pink` of presets.js:139"
+    }
   },
   "gradient": {
     "colorKeys": [

@@ -95,6 +95,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -501,6 +502,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.04,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -672,6 +674,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.045,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -685,7 +688,8 @@
       "yaw": 12.6,
       "pitch": 15.5,
       "distance": 11
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "projectile/surge_cannon",

@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/smoke",
-  "name": {
-    "en": "Smoke",
-    "ja": "煙"
-  },
-  "tags": ["smoke", "grey", "element"],
-  "synonyms": ["soot", "ash", "fog"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the Smoke style's greys (presets.js:99) at positions 0, .4, .8, with a light grey end that is original"
+  "library": {
+    "id": "smoke",
+    "name": {
+      "en": "Smoke",
+      "ja": "煙"
+    },
+    "tags": ["smoke", "grey", "element"],
+    "synonyms": ["soot", "ash", "fog"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the Smoke style's greys (presets.js:99) at positions 0, .4, .8, with a light grey end that is original"
+    }
   },
   "gradient": {
     "colorKeys": [

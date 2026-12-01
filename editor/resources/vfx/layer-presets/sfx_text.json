@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "lettering/sfx_text",
-  "name": {
-    "en": "Sound Effect Text",
-    "ja": "擬音文字"
-  },
-  "tags": ["lettering", "manga", "sfx", "text"],
-  "synonyms": ["onomatopoeia", "sound effect", "comic text", "sfx"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "Manga punctuation text: T0+.02 for 1.45 s, scale 1.15, offset to the side of the impact (presets.js:545); the word and template are what Add Layer makes the title from (R17)"
+  "library": {
+    "id": "sfx_text",
+    "name": {
+      "en": "Sound Effect Text",
+      "ja": "擬音文字"
+    },
+    "tags": ["lettering", "manga", "sfx", "text"],
+    "synonyms": ["onomatopoeia", "sound effect", "comic text", "sfx"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Manga punctuation text: T0+.02 for 1.45 s, scale 1.15, offset to the side of the impact (presets.js:545); the word and template are what Add Layer makes the title from (R17)"
+    }
   },
   "layer": {
     "name": "Sound Effect Text",
@@ -30,10 +32,5 @@
     "template": "sfx/impact",
     "animation": "SFX",
     "scale": 1.15
-  },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "main"
   }
 }

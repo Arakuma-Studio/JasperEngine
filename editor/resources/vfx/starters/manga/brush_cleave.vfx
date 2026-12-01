@@ -311,6 +311,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/drop.png",
             "blend": "additive"
           }
         ]

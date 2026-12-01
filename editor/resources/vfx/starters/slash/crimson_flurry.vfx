@@ -241,6 +241,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -435,6 +436,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -629,6 +631,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.05,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -795,7 +798,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/star.png",
             "blend": "additive"
           }
         ]
@@ -809,7 +812,8 @@
       "yaw": 6.9,
       "pitch": 25.8,
       "distance": 8.8
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "slash/crimson_flurry",

@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/plasma",
-  "name": {
-    "en": "Plasma",
-    "ja": "プラズマ"
-  },
-  "tags": ["energy", "magic", "glow"],
-  "synonyms": ["energy", "arcane", "magic"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Plasma' (presets.js:97)"
+  "library": {
+    "id": "plasma",
+    "name": {
+      "en": "Plasma",
+      "ja": "プラズマ"
+    },
+    "tags": ["energy", "magic", "glow"],
+    "synonyms": ["energy", "arcane", "magic"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Plasma' (presets.js:97)"
+    }
   },
   "values": {
     "pattern": "flames",
@@ -38,6 +40,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

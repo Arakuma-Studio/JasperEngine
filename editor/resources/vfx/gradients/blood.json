@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/blood",
-  "name": {
-    "en": "Blood",
-    "ja": "血"
-  },
-  "tags": ["blood", "red", "element"],
-  "synonyms": ["crimson", "red", "gore"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `red` of presets.js:434"
+  "library": {
+    "id": "blood",
+    "name": {
+      "en": "Blood",
+      "ja": "血"
+    },
+    "tags": ["blood", "red", "element"],
+    "synonyms": ["crimson", "red", "gore"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `red` of presets.js:434"
+    }
   },
   "gradient": {
     "colorKeys": [

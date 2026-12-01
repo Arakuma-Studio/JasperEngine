@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/ice",
-  "name": {
-    "en": "Ice",
-    "ja": "氷"
-  },
-  "tags": ["ice", "cold", "element"],
-  "synonyms": ["frost", "snow", "freeze"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `ice` of presets.js:289"
+  "library": {
+    "id": "ice",
+    "name": {
+      "en": "Ice",
+      "ja": "氷"
+    },
+    "tags": ["ice", "cold", "element"],
+    "synonyms": ["frost", "snow", "freeze"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `ice` of presets.js:289"
+    }
   },
   "gradient": {
     "colorKeys": [

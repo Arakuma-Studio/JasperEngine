@@ -5,7 +5,6 @@
   "duration": 3.6,
   "loop": true,
   "seed": 1,
-  "markers": {},
   "gradients": {
     "main": {
       "colorKeys": [
@@ -225,6 +224,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -310,6 +310,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/ring.png",
             "blend": "additive"
           }
         ]
@@ -393,6 +394,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/glow.png",
             "blend": "additive"
           }
         ]

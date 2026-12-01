@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "particles/debris",
-  "name": {
-    "en": "Debris",
-    "ja": "破片"
-  },
-  "tags": ["particles", "debris", "rocks", "impact"],
-  "synonyms": ["rocks", "chips", "rubble", "shards"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "Rocks and chips as Analytic S20 modules (presets.js:348, :543): count 44-70 -> 57, speed [2.5, 7] up and out, gravity 6-9.5 -> 7.8 as a constant force, drag .5-2 -> 1.2, size [.065, .185], spin 8-9 -> 8.5 rad/s (490 deg/s), alpha cv(0,1,.85,1,1,0), life [.7, 1.35], alpha blend; the shard sprite becomes the untextured square; shade has no Analytic module"
+  "library": {
+    "id": "debris",
+    "name": {
+      "en": "Debris",
+      "ja": "破片"
+    },
+    "tags": ["particles", "debris", "rocks", "impact"],
+    "synonyms": ["rocks", "chips", "rubble", "shards"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Rocks and chips as Analytic S20 modules (presets.js:348, :543): count 44-70 -> 57, speed [2.5, 7] up and out, gravity 6-9.5 -> 7.8 as a constant force, drag .5-2 -> 1.2, size [.065, .185], spin 8-9 -> 8.5 rad/s (490 deg/s), alpha cv(0,1,.85,1,1,0), life [.7, 1.35], alpha blend; the shard sprite is the built-in vfx/sprites/shard.png; shade has no Analytic module"
+    }
   },
   "layer": {
     "name": "Debris",
@@ -107,15 +109,21 @@
         {
           "type": "renderer",
           "renderMode": "billboard",
-          "untexturedShape": "square",
+          "texture": "vfx/sprites/shard.png",
           "blend": "alpha"
         }
       ]
     }
   },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "smoke"
+  "gradients": {
+    "smoke": {
+      "colorKeys": [
+        [0, 0.09, 0.082, 0.11],
+        [0.4, 0.227, 0.208, 0.251],
+        [0.8, 0.541, 0.518, 0.565],
+        [1, 0.839, 0.824, 0.859]
+      ],
+      "alphaKeys": []
+    }
   }
 }

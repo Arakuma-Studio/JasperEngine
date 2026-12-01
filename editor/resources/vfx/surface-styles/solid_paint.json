@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/solid_paint",
-  "name": {
-    "en": "Solid Paint",
-    "ja": "ソリッドペイント"
-  },
-  "tags": ["solid", "flat", "toon"],
-  "synonyms": ["flat color", "cel", "paint"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Solid paint' (presets.js:104); keeps the layer's gradient"
+  "library": {
+    "id": "solid_paint",
+    "name": {
+      "en": "Solid Paint",
+      "ja": "ソリッドペイント"
+    },
+    "tags": ["solid", "flat", "toon"],
+    "synonyms": ["flat color", "cel", "paint"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Solid paint' (presets.js:104); keeps the layer's gradient"
+    }
   },
   "values": {
     "pattern": "none",
@@ -26,6 +28,5 @@
     "gradientSource": "v",
     "additive": 0,
     "intensity": 1.1
-  },
-  "keepsGradient": true
+  }
 }

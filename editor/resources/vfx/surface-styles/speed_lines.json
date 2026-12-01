@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/speed_lines",
-  "name": {
-    "en": "Speed Lines",
-    "ja": "スピードライン"
-  },
-  "tags": ["streaks", "motion", "speed"],
-  "synonyms": ["streaks", "motion blur", "wind"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Speed lines' (presets.js:101)"
+  "library": {
+    "id": "speed_lines",
+    "name": {
+      "en": "Speed Lines",
+      "ja": "スピードライン"
+    },
+    "tags": ["streaks", "motion", "speed"],
+    "synonyms": ["streaks", "motion blur", "wind"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Speed lines' (presets.js:101)"
+    }
   },
   "values": {
     "pattern": "streaks",
@@ -36,6 +38,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

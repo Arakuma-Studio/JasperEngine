@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxsurfacestyle",
+  "format": "jasperengine.vfx.surfaceStyle",
   "version": 1,
-  "id": "surface/crystal",
-  "name": {
-    "en": "Crystal",
-    "ja": "クリスタル"
-  },
-  "tags": ["crystal", "ice", "cells"],
-  "synonyms": ["ice", "glass", "gem", "hex"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "STYLES 'Crystal' (presets.js:102)"
+  "library": {
+    "id": "crystal",
+    "name": {
+      "en": "Crystal",
+      "ja": "クリスタル"
+    },
+    "tags": ["crystal", "ice", "cells"],
+    "synonyms": ["ice", "glass", "gem", "hex"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "STYLES 'Crystal' (presets.js:102)"
+    }
   },
   "values": {
     "pattern": "cells",
@@ -37,6 +39,5 @@
       ],
       "alphaKeys": []
     }
-  },
-  "keepsGradient": false
+  }
 }

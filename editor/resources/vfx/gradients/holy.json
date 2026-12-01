@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxgradient",
+  "format": "jasperengine.vfx.gradient",
   "version": 1,
-  "id": "gradient/holy",
-  "name": {
-    "en": "Holy",
-    "ja": "聖"
-  },
-  "tags": ["holy", "light", "element"],
-  "synonyms": ["light", "divine", "gold"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "the local `holy` of presets.js:374"
+  "library": {
+    "id": "holy",
+    "name": {
+      "en": "Holy",
+      "ja": "聖"
+    },
+    "tags": ["holy", "light", "element"],
+    "synonyms": ["light", "divine", "gold"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "the local `holy` of presets.js:374"
+    }
   },
   "gradient": {
     "colorKeys": [

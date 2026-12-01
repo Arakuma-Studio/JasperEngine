@@ -267,7 +267,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/diamond.png",
             "blend": "additive"
           }
         ]
@@ -371,9 +371,9 @@
       },
       "duration": 0.2,
       "placement": {
+        "position": [0, 0.3, 0],
         "path": "fall",
-        "at": 1,
-        "position": [0, 0.3, 0]
+        "at": 1
       },
       "inline": {
         "version": 1,
@@ -471,6 +471,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
             "blend": "alpha"
           }
         ]
@@ -611,9 +612,9 @@
       },
       "duration": 0.1,
       "placement": {
+        "position": [0, 0.2, 0],
         "path": "fall",
-        "at": 1,
-        "position": [0, 0.2, 0]
+        "at": 1
       },
       "inline": {
         "version": 1,
@@ -699,6 +700,7 @@
             "renderMode": "stretchedBillboard",
             "speedScale": 0.045,
             "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
             "blend": "additive"
           }
         ]
@@ -714,9 +716,9 @@
       },
       "duration": 0.1,
       "placement": {
+        "position": [0, 0.2, 0],
         "path": "fall",
-        "at": 1,
-        "position": [0, 0.2, 0]
+        "at": 1
       },
       "inline": {
         "version": 1,
@@ -799,7 +801,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/shard.png",
             "blend": "alpha"
           }
         ]
@@ -813,7 +815,8 @@
       "yaw": 28.6,
       "pitch": 17.2,
       "distance": 14
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "strike/skyfall_boulder",

@@ -201,7 +201,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
-            "untexturedShape": "square",
+            "texture": "vfx/sprites/cross.png",
             "blend": "additive"
           }
         ]
@@ -296,6 +296,7 @@
           {
             "type": "renderer",
             "renderMode": "billboard",
+            "texture": "vfx/sprites/glow.png",
             "blend": "additive"
           }
         ]
@@ -346,7 +347,8 @@
       "yaw": 28.6,
       "pitch": 21.2,
       "distance": 8.5
-    }
+    },
+    "look": "look/anime_glow"
   },
   "library": {
     "id": "aura/verdant_renewal",

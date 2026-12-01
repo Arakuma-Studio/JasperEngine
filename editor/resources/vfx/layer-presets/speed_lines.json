@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "overlay/speed_lines",
-  "name": {
-    "en": "Speed Lines",
-    "ja": "スピード線"
-  },
-  "tags": ["overlay", "manga", "lines", "motion"],
-  "synonyms": ["motion lines", "rush lines", "dash lines"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "Speed lines: density between the starters' 34-60 -> 46, thickness .4-.5 -> .45, inner .2-.45 -> .3, skip .25-.4 -> .3, scroll 2-8 -> 6, no re-roll (presets.js:559, :582, :607)"
+  "library": {
+    "id": "speed_lines",
+    "name": {
+      "en": "Speed Lines",
+      "ja": "スピード線"
+    },
+    "tags": ["overlay", "manga", "lines", "motion"],
+    "synonyms": ["motion lines", "rush lines", "dash lines"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Speed lines: density between the starters' 34-60 -> 46, thickness .4-.5 -> .45, inner .2-.45 -> .3, skip .25-.4 -> .3, scroll 2-8 -> 6, no re-roll (presets.js:559, :582, :607)"
+    }
   },
   "layer": {
     "name": "Speed Lines",
@@ -35,10 +37,5 @@
     "skip": 0.3,
     "boilRate": 0,
     "scrollSpeed": 6
-  },
-  "slots": {
-    "marker": false,
-    "path": "none",
-    "role": "main"
   }
 }

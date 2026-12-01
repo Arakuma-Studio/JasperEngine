@@ -1,19 +1,21 @@
 {
-  "format": "jasperengine.vfxlayerpreset",
+  "format": "jasperengine.vfx.layerPreset",
   "version": 1,
-  "id": "overlay/screentone",
-  "name": {
-    "en": "Screentone",
-    "ja": "スクリーントーン"
-  },
-  "tags": ["overlay", "manga", "tone", "halftone"],
-  "synonyms": ["tone", "halftone", "dots"],
-  "provenance": {
-    "source": "vfx.lab",
-    "upstream": "js/presets.js",
-    "commit": "336b3a5",
-    "license": "MIT",
-    "note": "Screentone of presets.js:546: opacity .55, angle -90, dot size 1, 1.5 s; its tone ramp [.55, 1.15] is held to this field's 0..1 range as [.5, 1]"
+  "library": {
+    "id": "screentone",
+    "name": {
+      "en": "Screentone",
+      "ja": "スクリーントーン"
+    },
+    "tags": ["overlay", "manga", "tone", "halftone"],
+    "synonyms": ["tone", "halftone", "dots"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Screentone of presets.js:546: opacity .55, angle -90, dot size 1, 1.5 s; its tone ramp [.55, 1.15] is held to this field's 0..1 range as [.5, 1]"
+    }
   },
   "layer": {
     "name": "Screentone",
@@ -32,10 +34,5 @@
     ],
     "angle": -90,
     "gradientRange": [0.5, 1]
-  },
-  "slots": {
-    "marker": true,
-    "path": "none",
-    "role": "main"
   }
 }
