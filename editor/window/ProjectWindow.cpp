@@ -139,6 +139,7 @@
 #include "htmlui/VideoImporter.h"
 #include "EditorHost.h"
 #include "vfx/VisualEffectDocument.h"
+#include "vfx/VfxThumbnails.h"
 #include "unity/UnityControllerImport.h"
 
 #include "imgui_internal.h"
@@ -642,6 +643,9 @@ editor::FileType editor::ProjectWindow::classifyThumbnailFileType(const fs::path
     }
     if (editor::Util::isTitleArtFile(extension)) {
         return editor::FileType::TITLE_ART;
+    }
+    if (editor::Util::isVfxFile(extension)) {
+        return editor::FileType::VISUAL_EFFECT;
     }
     if (editor::PaletteWindow::isPaletteFile(filePath)) {
         return editor::FileType::PALETTE;
@@ -1180,6 +1184,9 @@ void editor::ProjectWindow::cancelPrefabThumbnails() {
     std::queue<ThumbnailRequest> emptyPose;
     std::swap(poseThumbnailQueue, emptyPose);
     poseThumbnailer.cancel();
+    std::queue<ThumbnailRequest> emptyVfx;
+    std::swap(vfxThumbnailQueue, emptyVfx);
+    if (vfxThumbnails) vfxThumbnails->cancelFiles();
     if (hasActivePrefabThumbnail) {
         if (Scene* scene = prefabRender.getScene()) {
             Engine::removeScene(scene);
@@ -3378,7 +3385,8 @@ editor::FileEntry editor::ProjectWindow::makeFileEntry(const fs::path& path, con
 
         if (fileEntry.type == FileType::IMAGE || fileEntry.type == FileType::MATERIAL || fileEntry.type == FileType::MODEL ||
             fileEntry.type == FileType::PREFAB || fileEntry.type == FileType::POSE_ANIMATION || fileEntry.type == FileType::TITLE_ART ||
-            fileEntry.type == FileType::AUDIO || fileEntry.type == FileType::PALETTE || fileEntry.type == FileType::TILESET) {
+            fileEntry.type == FileType::AUDIO || fileEntry.type == FileType::PALETTE || fileEntry.type == FileType::TILESET ||
+            fileEntry.type == FileType::VISUAL_EFFECT) {
             queueThumbnailGeneration(path, fileEntry.type);
         }
         // its asset labels (S25)
@@ -4008,6 +4016,11 @@ void editor::ProjectWindow::queueThumbnailGeneration(const fs::path& filePath, F
         if (type == FileType::TITLE_ART) {
             // the main thread renders these (processTitleArtThumbnails, through TitlePreviewQueue)
             titleArtThumbnailQueue.push(thumbFile);
+            return;
+        }
+        if (type == FileType::VISUAL_EFFECT) {
+            // the main thread renders these (processVfxThumbnails, through the preview renderer)
+            vfxThumbnailQueue.push(thumbFile);
             return;
         }
         if (type == FileType::PREFAB) {
@@ -4959,6 +4972,7 @@ void editor::ProjectWindow::show() {
 
     processPoseThumbnails();
     processTitleArtThumbnails();
+    processVfxThumbnails();
 
     // Process completed thumbnails
     while (true) {
@@ -5777,6 +5791,27 @@ void editor::ProjectWindow::processPoseThumbnails() {
         completedThumbnailQueue.push(request);
     });
     poseThumbnailer.process();
+}
+
+void editor::ProjectWindow::processVfxThumbnails() {
+    if (vfxThumbnailQueue.empty()) return;
+    if (!vfxThumbnails) vfxThumbnails = std::make_unique<vfxedit::VfxThumbnails>(project);
+    while (!vfxThumbnailQueue.empty()) {
+        ThumbnailRequest request = vfxThumbnailQueue.front();
+        vfxThumbnailQueue.pop();
+        // VFX R59: the frame at the effect's busiest time
+        vfxThumbnails->requestFile(request.path, project->getThumbnailPath(request.path), 128, [this, request](bool ok) {
+            {
+                std::lock_guard<std::mutex> lock(thumbnailMutex);
+                pendingThumbnailRequests.erase(thumbnailRequestKey(request.path));
+                if (request.generation != thumbnailGeneration) return;
+            }
+            if (!ok) return;   // a document that does not read or a render that failed: the file keeps its icon
+            evictThumbnailTexture(project->getThumbnailPath(request.path).string());
+            std::lock_guard<std::mutex> completedLock(completedThumbnailMutex);
+            completedThumbnailQueue.push(request);
+        });
+    }
 }
 
 void editor::ProjectWindow::processTitleArtThumbnails() {
