@@ -91,6 +91,7 @@
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
 
+#include <unordered_set>
 #include <algorithm>
 #include <limits>
 #include <cctype>
@@ -1977,12 +1978,56 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
                 "{\"cube\": [front, back, left, right, up, down] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
+    // a texture node copied from a .material or scene file: its camelCase keys are the tool's
+    // snake_case ones, and its bookkeeping (the 2D type, the source kind, the GUID the path is
+    // resolved to again, releaseDataAfterLoad) needs no translation by the caller (#509)
+    static const std::map<std::string, std::string> fileKeys = {
+        {"minFilter", "min_filter"}, {"magFilter", "mag_filter"}, {"wrapU", "wrap_u"}, {"wrapV", "wrap_v"},
+        {"alphaBorder", "alpha_border"}, {"svgScale", "svg_scale"}};
+    if (value.contains("textureType") || value.contains("source") || value.contains("guid") || value.contains("releaseDataAfterLoad") ||
+        std::any_of(fileKeys.begin(), fileKeys.end(), [&value](const auto& key) { return value.contains(key.first); })) {
+        Json converted = Json::object();
+        int releaseData = -1;   // as the path gives it, unless the node says
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            const std::string& key = it.key();
+            if (key == "textureType") {
+                if (!it.value().is_string() || (it.value().get<std::string>() != "2D" && it.value().get<std::string>() != "2d")) {
+                    error = "textureType " + it.value().dump() + ": only a 2D texture node is taken here (a cube map: {\"cube\": ...}).";
+                    return false;
+                }
+            } else if (key == "source") {
+                if (!it.value().is_string() || it.value().get<std::string>() != "path") {
+                    error = "source " + it.value().dump() + ": only a texture node with source: path is taken here (give its image path).";
+                    return false;
+                }
+            } else if (key == "guid") {
+                // the GUID of path: the editor finds it again when it stores the path
+            } else if (key == "releaseDataAfterLoad") {
+                if (!it.value().is_boolean()) {
+                    error = "releaseDataAfterLoad must be true or false.";
+                    return false;
+                }
+                releaseData = it.value().get<bool>() ? 1 : 0;
+            } else {
+                const auto alias = fileKeys.find(key);
+                const std::string name = alias != fileKeys.end() ? alias->second : key;
+                if (converted.contains(name)) {
+                    error = "the texture gives " + name + " twice (" + key + " is its file name).";
+                    return false;
+                }
+                converted[name] = it.value();
+            }
+        }
+        if (!textureFromJson(project, scene, converted, out, camera, error)) return false;
+        if (releaseData >= 0) out.setReleaseDataAfterLoad(releaseData == 1);
+        return true;
+    }
     static const std::set<std::string> keys = {"path", "cube", "camera", "fluid", "video", "id", "min_filter", "mag_filter", "wrap_u",
                                                "wrap_v", "alpha_border", "svg_scale"};
     for (auto it = value.begin(); it != value.end(); ++it) {
         if (!keys.count(it.key())) {
             error = "unknown texture key \"" + it.key() + "\"; valid: path, cube, camera, fluid, video, min_filter, mag_filter, "
-                    "wrap_u, wrap_v, alpha_border, svg_scale.";
+                    "wrap_u, wrap_v, alpha_border, svg_scale (or a .material file's minFilter, magFilter, wrapU, wrapV, alphaBorder, svgScale).";
             return false;
         }
     }
@@ -4014,6 +4059,13 @@ Json McpValues::videoStatusToJson(Scene* scene, Entity entity) {
     return out;
 }
 
+Json McpValues::layoutCanvas(Scene* scene) {
+    UISystem* ui = scene ? scene->findSystem<UISystem>().get() : nullptr;
+    if (!ui) return nullptr;
+    const Vector2 canvas = ui->getCanvasSize();
+    return Json::array({std::lround(canvas.x), std::lround(canvas.y)});
+}
+
 Json McpValues::canvasGroupStateToJson(Scene* scene, Entity entity) {
     if (!scene || !scene->isEntityCreated(entity) || !scene->findComponent<RectTransformComponent>(entity)) return nullptr;
     const CanvasGroupState state = scene->getSystem<UISystem>()->getCanvasGroupState(entity);
@@ -4710,8 +4762,39 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                             for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, component)) {
                                 names.push_back(name);
                             }
+                            // a nested property given by its last part ({"mesh": {"sortPriority": 1}}): the paths that end
+                            // with it, their indices as [i] (#499)
+                            std::vector<std::string> nested;
+                            auto addNested = [&nested](std::string path) {
+                                std::string generic;
+                                for (size_t i = 0; i < path.size(); i++) {
+                                    if (path[i] == '[') {
+                                        const size_t close = path.find(']', i);
+                                        if (close != std::string::npos) {
+                                            generic += "[i]";
+                                            i = close;
+                                            continue;
+                                        }
+                                    }
+                                    generic += path[i];
+                                }
+                                if (std::find(nested.begin(), nested.end(), generic) == nested.end()) nested.push_back(generic);
+                            };
+                            if (edit.property.find('.') == std::string::npos) {
+                                for (const std::string& name : names) {
+                                    if (name.size() > edit.property.size() && name.compare(name.size() - edit.property.size(), std::string::npos, edit.property) == 0 &&
+                                        name[name.size() - edit.property.size() - 1] == '.') addNested(name);
+                                }
+                            }
+                            // the per-renderer draw order is the mesh's own Order in Layer; a material keeps its sortPriority
+                            const bool meshSort = component == ComponentType::MeshComponent && edit.property == "sortPriority";
+                            if (meshSort) addNested("submeshes[0].material.sortPriority");
+                            std::string nestedText;
+                            for (const std::string& path : nested) nestedText += (nestedText.empty() ? "" : ", ") + path;
+                            const std::string suggestion = nested.empty() ? NearestIdentifierSuffix(edit.property, names)
+                                : " (it is part of " + nestedText + (meshSort ? "; the renderer's Order in Layer is sortingOrder" : "") + ")";
                             error = "Unknown property \"" + edit.property + "\" of " + componentLabel + " on " + label +
-                                    NearestIdentifierSuffix(edit.property, names) + ". Properties: " + propertyNamesText(scene, entity, component) +
+                                    suggestion + ". Properties: " + propertyNamesText(scene, entity, component) +
                                     " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
                             // the Vertex Animator's edit-mode Preview is a runtime flag, never saved
                             // (no undo step, no scene change): its route is Lua
@@ -4790,6 +4873,37 @@ void McpValues::refreshTransforms(SceneProject* scene) {
     for (size_t i = 0; i < transforms->size(); i++) {
         render->updateTransform(transforms->getComponentFromIndex(i), transforms->getEntity(i));
     }
+}
+
+Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
+    if (!scene || !scene->isEntityCreated(entity)) return nullptr;
+    auto transforms = scene->getComponentArray<Transform>();
+    const Transform* root = scene->findComponent<Transform>(entity);
+    // the GameObject and every child below it (Transform order has parents first)
+    std::unordered_set<Entity> subtree = {entity};
+    if (transforms) {
+        for (size_t i = 0; i < transforms->size(); i++) {
+            if (subtree.count(transforms->getComponentFromIndex(i).parent)) subtree.insert(transforms->getEntity(i));
+        }
+    }
+    const Matrix4 toLocal = root ? root->modelMatrix.inverse() : Matrix4();
+    AABB local;
+    AABB world;
+    for (Entity member : subtree) {
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(member);
+        // (ZERO: no geometry yet, a model still loading or an empty mesh)
+        if (!mesh || mesh->aabb.isNull() || mesh->aabb.isInfinite() || mesh->aabb == AABB::ZERO) continue;
+        const Transform* transform = scene->findComponent<Transform>(member);
+        const Matrix4 model = transform ? transform->modelMatrix : Matrix4();
+        world.merge(model * mesh->aabb);
+        local.merge(toLocal * model * mesh->aabb);
+    }
+    if (world.isNull()) return nullptr;
+    auto box = [](const AABB& b) {
+        return Json{{"center", toJson(b.getCenter())}, {"size", toJson(b.getSize())},
+                    {"min", toJson(b.getMinimum())}, {"max", toJson(b.getMaximum())}};
+    };
+    return Json{{"local", box(local)}, {"world", box(world)}};
 }
 
 void McpStepsCmd::refresh() {

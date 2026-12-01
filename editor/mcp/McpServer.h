@@ -48,6 +48,7 @@ namespace jasperengine::editor::mcp {
         bool toolGroupsSet = false;       // --tool-groups given (else settings mcp.tool_groups)
         std::vector<std::string> toolGroups;
         bool ignoreLock = false;          // --ignore-lock: open a project another editor holds
+        bool serveStdio = true;           // false: --no-stdio, only HTTP (stdin closing does not quit)
     };
 
     McpLaunchOptions& mcpLaunchOptions();
@@ -221,6 +222,11 @@ namespace jasperengine::editor::mcp {
         // A short description of the dialog blocking edits (empty if none)
         std::string blockingDialogMessage() const;
 
+        // The project is loading (startup or a switch; main thread, from App::reportLoadingProgress):
+        // the calls waiting for it in the main-thread queue get notifications/progress with the
+        // load's status line, at most once a second (a client may reset its timeout on them)
+        void reportProjectLoading(const std::string& status);
+
         // --- busy policy (main thread) ---
         // Why `activity` can't run now: a running job holding what it needs (JobBusy), or an
         // export started in the Build Settings window. Empty when it can run. forAgent adds
@@ -292,6 +298,10 @@ namespace jasperengine::editor::mcp {
         std::set<std::string> initialToolGroups;
 
         // In-flight requests by session id + JSON-RPC id, for notifications/cancelled
+        // reportProjectLoading: when the current load's first and last reports came
+        std::chrono::steady_clock::time_point loadingFirstReport{};
+        std::chrono::steady_clock::time_point loadingLastReport{};
+        std::chrono::steady_clock::time_point loadingLastNotice{};
         mutable std::mutex inflightMutex;
         std::map<std::string, std::weak_ptr<McpCall>> inflight;
         // the replies of in-flight requests, by key: an HTTP session's log notifications ride

@@ -174,8 +174,15 @@ bool SoundSlicer::detect(const AudioAnalysis::Signal& signal, const Options& opt
     return true;
 }
 
+std::string SoundSlicer::defaultType(const std::string& sourceType) {
+    const SoundTypes::SoundType* type = SoundTypes::find(sourceType);
+    if (type && std::string(type->kind) == SoundTypes::LOOP) return "";
+    return sourceType;
+}
+
 bool SoundSlicer::plan(const fs::path& source, const std::string& sourceRel, const std::string& sourceSha256, const AudioAnalysis::Signal& signal,
-                       const std::vector<Slice>& slices, const std::vector<int>& pick, const fs::path& eventFile, std::vector<File>& files, std::string& error) {
+                       const std::vector<Slice>& slices, const std::vector<int>& pick, const std::string& type, const fs::path& eventFile,
+                       std::vector<File>& files, std::string& error) {
     files.clear();
     std::vector<int> picked = pick;
     if (picked.empty()) {
@@ -199,9 +206,7 @@ bool SoundSlicer::plan(const fs::path& source, const std::string& sourceRel, con
     const std::string stem = eventFile.stem().string();
     const fs::path directory = eventFile.parent_path();
 
-    AudioImportSettings sourceSettings;
     std::string unread;
-    if (!AudioImportSettings::load(source, sourceSettings, unread)) sourceSettings = AudioImportSettings();
     AudioProvenance sourceProvenance;
     if (!AudioProvenance::load(source, sourceProvenance, unread)) sourceProvenance = AudioProvenance();
     const YAML::Node labels = SetAssetMetaCmd::read(source, "labels");
@@ -228,7 +233,7 @@ bool SoundSlicer::plan(const fs::path& source, const std::string& sourceRel, con
         file.wavBytes = WavWriter::pcm16(interleaved, signal.channels, signal.sampleRate);
 
         AudioImportSettings settings;
-        settings.type = sourceSettings.type;
+        settings.type = type;
         settings.fadeInMs = s.fadeInMs;
         settings.fadeOutMs = s.fadeOutMs;
         AudioProvenance provenance;

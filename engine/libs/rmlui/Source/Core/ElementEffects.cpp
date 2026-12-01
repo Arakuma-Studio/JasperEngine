@@ -313,7 +313,15 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 	if (render_stage == RenderStage::Enter)
 		shape_clipped = (has_mask && filters.empty() && backdrop_filters.empty() && !(group && group_opacity) &&
 			blend == Style::MixBlendMode::Normal && ShapeClips(shape_clips));
-	const bool layer = (!filters.empty() || (has_mask && !shape_clipped) || (group && group_opacity) || blend != Style::MixBlendMode::Normal);
+	if (render_stage == RenderStage::Enter)
+	{
+		float scale = 1.f;
+		RenderManager* render_manager = element->GetRenderManager();
+		colour_scaled = (!has_mask && !group && blend == Style::MixBlendMode::Normal && render_manager && ColourScale(scale) &&
+			render_manager->SetColourScale(scale));
+	}
+	const bool layer = ((!filters.empty() && !colour_scaled) || (has_mask && !shape_clipped) || (group && group_opacity) ||
+		blend != Style::MixBlendMode::Normal);
 
 	if (!decorators.empty())
 	{
@@ -328,6 +336,13 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 					decorator.decorator->RenderElement(element, decorator.decorator_data);
 			}
 		}
+	}
+
+	if (colour_scaled && render_stage == RenderStage::Exit)
+	{
+		if (RenderManager* render_manager = element->GetRenderManager())
+			render_manager->SetColourScale(1.f);
+		colour_scaled = false;
 	}
 
 	if (!layer && backdrop_filters.empty() && !shape_clipped)
@@ -561,6 +576,31 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 			render_manager->SetScissorRegion(initial_scissor_region);
 		}
 	}
+}
+
+// Fork (#268): brightness() darkening an element with no children (a press tint) scales the colour of each of its draws,
+// which gives the layer's pixels: the scale commutes with blending (premultiplied colours, alpha kept).
+bool ElementEffects::ColourScale(float& scale) const
+{
+	if (filters.empty() || !backdrop_filters.empty() || !decorators.empty() || element->GetNumChildren(true) > 0)
+		return false;
+	scale = 1.f;
+	for (const FilterEntry& filter : filters)
+	{
+		float factor = 1.f;
+		if (!filter.filter->GetColourScale(factor))
+			return false;
+		scale *= factor;
+	}
+	// (a brightening scale is clamped per pixel by the filter: not the same over overlapping draws)
+	if (!(scale >= 0.f && scale <= 1.f))
+		return false;
+	Vector2f dimensions;
+	float ratio = 0.f;
+	if (element->GetIntrinsicDimensions(dimensions, ratio))
+		return false;
+	ElementBackgroundBorder* background_border = element->GetElementBackgroundBorder();
+	return background_border && background_border->ImagesPaintWithoutLayers(element);
 }
 
 // Whether drawing the element or its subtree may push a layer (a filter, backdrop filter, mask, group opacity or text shadow

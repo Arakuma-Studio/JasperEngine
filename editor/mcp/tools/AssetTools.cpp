@@ -698,8 +698,18 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
                 Texture texture;
                 texture.setPath(stored);
                 material.*member = texture;
+            } else if (value.is_object()) {
+                // {path, min_filter, ...}, or the node the .material file writes (#509)
+                Texture texture;
+                Entity camera = NULL_ENTITY;
+                std::string why;
+                if (!McpValues::textureFromJson(project, nullptr, value, texture, camera, why)) {
+                    error = key + ": " + why;
+                    return false;
+                }
+                material.*member = texture;
             } else {
-                error = key + " must be a project-relative image path or null.";
+                error = key + " must be a project-relative image path, a texture object ({path, min_filter, ...}) or null.";
                 return false;
             }
         }

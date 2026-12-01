@@ -814,6 +814,14 @@ bool Mesh::isAllowGpuInstancing() const{
     return getFirstMesh().mesh->allowGpuInstancing;
 }
 
+void Mesh::setRenderOnTop(bool renderOnTop){
+    setOnAll(getTargetMeshes(), &MeshComponent::renderOnTop, renderOnTop, false);
+}
+
+bool Mesh::isRenderOnTop() const{
+    return getFirstMesh().mesh->renderOnTop;
+}
+
 void Mesh::setLodFadeMode(LodFadeMode mode){
     // a mesh that may fade loads its fade shaders (RenderSystem::prepareLodFade)
     setOnAll(getTargetMeshes(), &MeshComponent::lodFadeMode, mode, true);

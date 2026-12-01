@@ -89,10 +89,10 @@ def main() -> int:
     children = []
     try:
         repo = root / "repo"
-        for d in ("engine", "tools/players", "tools/performance", "tools/ci", "tools/mcp", "docker"):
+        for d in ("engine", "tools/players", "tools/performance", "tools/ci", "tools/mcp", "tools/toolchains", "docker"):
             (repo / d).mkdir(parents=True)
         (repo / "engine" / "a.cpp").write_text("int a;\n")
-        for f in ("tools/ci/check-notices.py", "NOTICE.md", "LICENSE", "docker/linux.Dockerfile"):
+        for f in ("tools/ci/check-notices.py", "NOTICE.md", "LICENSE", "docker/linux.Dockerfile", "tools/toolchains/linux-clang.json"):
             (repo / f).write_text("x\n")
         shutil.copy(HERE / "build_cache.py", repo / "tools/mcp/build_cache.py")
         script = root / "fake_build.sh"
@@ -220,6 +220,19 @@ def main() -> int:
         local_players = root / "local" / "linux-x64-glcore-release" / "players"
         ok(runtime_of(out_h).startswith("RUNTIME") and runtime_of(out_i).startswith("RUNTIME") and builds() == n + 1
            and local_players.is_dir() and not local_players.is_symlink(), "the local cache builds once and reuses")
+
+        # the engine library a compiled game links (S102 AC8, R17): the compile-path files always compile it;
+        # the others link the run's archives strictly, or with a fallback when they are another version's
+        env_of = build_cache.engine_library_env
+        libs = {"JASPER_ENGINE_LIBS_DIR": "/archives"}
+        ok(env_of(True, libs) == env_of(True, {}) == {"JASPER_ENGINE_LIBRARY": "local"},
+           "a compile-path file compiles the engine, archives or not")
+        ok(env_of(False, libs) == {"JASPER_ENGINE_LIBRARY": "prebuilt"},
+           "another compile test links the run's archives, and fails rather than compile")
+        ok(env_of(False, {**libs, "JASPER_ENGINE_LIBS_ANY_VERSION": "1"}) == {"JASPER_ENGINE_LIBRARY": "auto"},
+           "with the last nightly's archives (R17) a fingerprint mismatch falls back to compiling")
+        ok(env_of(False, {}) == {} and env_of(False, {"JASPER_ENGINE_LIBS_DIR": ""}) == {},
+           "without archives the editor chooses")
         # a release's runtimes (tools/ci/nightly-mcp-players.sh's pending and status.json)
         def release(name: str, archives: dict[str, str], pending: list[str] | None = None, why: str = "") -> Path:
             directory = root / name

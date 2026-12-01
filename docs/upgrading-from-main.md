@@ -189,7 +189,9 @@ Two more that origin/main has are fixed in this editor (also found by the upgrad
   at shipped. Now it opens out of the build, as Unity leaves Build Settings alone: Build Settings
   shows it greyed with **Add Open Scenes**, and `edit_build_scenes add` adds it. The workspace
   reopens it with the project. A scene a listed scene uses as a child scene, and one `create_scene`
-  makes, are in the build as before.
+  makes (unless `in_build: false`), are in the build as before. Taking a scene out of the build
+  (Build Settings, `edit_build_scenes remove`) leaves an open one open with its changes; a closed one
+  leaves the editor until it is opened again.
 - **Stop writes no scene file.** origin/main's Stop saved the shader variants a Play session drew
   with into the played scenes' files. They go to the shader warm-up list (`ShaderWarmup.json` next to
   `project.yaml`; commit it), written only when it gains a variant; builds read it whatever

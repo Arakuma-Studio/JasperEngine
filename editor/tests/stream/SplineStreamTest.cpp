@@ -68,6 +68,10 @@ TEST(SplineStream, ComponentsReEncodeIdentically){
     SplineExtrudeComponent extrude;
     extrude.shape = SplineExtrudeShape::Custom;
     extrude.customProfile = {{Vector2(-1, 0), false, true}, {Vector2(0, 0.5f), true, false}, {Vector2(1, 0), false, true}};
+    // (#408) a point's own V and material, the UV offset
+    extrude.customProfile[1].v = 0.45f;
+    extrude.customProfile[1].materialIndex = 2;
+    extrude.uvOffset = Vector2(0.1f, 0.9f);
     extrude.corners = SplineCornerStyle::Round;
     extrude.collision = SplineCollision::Mesh;
     extrude.flow = true;

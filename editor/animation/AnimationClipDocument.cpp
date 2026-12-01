@@ -15,6 +15,7 @@
 #include "animation/ModelSubClips.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
+#include "util/ProjectFileWrites.h"
 #include "pool/AnimationClipPool.h"
 #include "subsystem/MeshSystem.h"
 #include "util/FileUtils.h"
@@ -859,8 +860,7 @@ bool AnimationClipDocument::writeUndoable(const std::string& newText, const std:
     const bool written = project->getProjectCommandHistory()->addCommand(command);
     committing = wasCommitting;
     if (!written){
-        return fail(error, "writing '" + relativePath + "' failed (" +
-                    (failure->empty() ? std::string("permissions, a read-only disk, or a parent path that is a file") : *failure) + ")");
+        return fail(error, "writing '" + relativePath + "' failed (" + ProjectFileWrites::writeFailureReason(*failure) + ")");
     }
     return true;
 }

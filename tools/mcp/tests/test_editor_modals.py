@@ -105,6 +105,8 @@ SITES = {
     ("tilemap/TilesetEditorWindow.cpp", "Apply Terrain Template###TilesetTemplate"): "not driven here: test_tile_palette_editor.py's test_tileset_editor_peering_and_template opens and answers it",
     ("window/HierarchyWindow.cpp", "Import Tile Map###HierarchyTilemapImport"): "not driven: a .tmj/.tmx/.ldtk dropped in the Hierarchy opens it; import_tilemap gives the same report for agents",
     ("window/dialog/PixelArtPresetDialog.cpp", "POPUP_NAME"): "not driven here: a button of Project Settings > Pixel Art opens it; test_pixel_art_check_window.py's test_preset_dialog answers it",
+    ("window/dialog/ProjectSettingsWindow.cpp", "New Plugin Folder"): "not driven: Project Settings > Native Plugins > New Plugin Folder... opens it; native_plugins creates a plugin folder for agents",
+    ("toolchains/ToolchainInstallTask.cpp", "LICENCE_TITLE"): "not driven: S103's Android SDK install shows Google's licence text it downloads, and waits for the answer; it needs the network and an install task",
     ("window/dialog/CreateTerrainDialog.cpp", "Create Terrain##CreateTerrainModal"): "not driven: from the Hierarchy's create menu and the Terrain window's empty state; create_entity type terrain, then edit_terrain create, does the same for agents (TerrainGenerateSeamTest drives its presets)",
     ("terrainworld/TerrainWorldPanel.cpp", "Create Terrain World##CreateTerrainWorldModal"): "not driven: from the Hierarchy's create menu and the Terrain World panel; edit_terrain_world create does the same for agents (test_terrain_world)",
     ("terrainworld/TerrainWorldPanel.cpp", "Convert to Terrain World##ConvertTerrainWorldModal"): "not driven: from a Terrain's Inspector; edit_terrain_world create.from_terrain does the same for agents (test_terrain_world)",
@@ -207,8 +209,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # Create Voxel Volume: 88; S82's Expose as Parameter and Replace the whole title: 90; S50's Apply
     # Terrain Template and the Hierarchy's map import preview: 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
-    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99
-    ed.check_eq(sum(found.values()), 99, "the 99 sites")
+    # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99;
+    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101
+    ed.check_eq(sum(found.values()), 101, "the 101 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

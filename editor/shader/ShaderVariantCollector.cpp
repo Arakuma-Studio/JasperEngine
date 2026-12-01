@@ -598,14 +598,18 @@ namespace {
         probe.size = size;
 
         // Loaded as a scene loads it, into a scene of its own (the node meshes the file makes
-        // are its children), then released as closing that scene would
-        Scene scene(EntityPool::System);
+        // are its children), then released as closing that scene would. The model's entities are
+        // content: user ids, as in the scene it comes from (the 1000 system ids are the editor's
+        // own; a model with many nodes and animations took them all and logged an error at every
+        // Play start). Its animations make no entities: the probe reads meshes only.
+        Scene scene;
         Entity entity = scene.createEntity();
         scene.addComponent<Transform>(entity, {});
         scene.addComponent<MeshComponent>(entity, {});
         ModelComponent modelComponent;
         modelComponent.mergeStaticMeshes = mergeStaticMeshes;
         modelComponent.needUpdateModel = false;
+        modelComponent.animationEntities = false;
         scene.addComponent<ModelComponent>(entity, modelComponent);
 
         std::shared_ptr<MeshSystem> meshSystem = scene.getSystem<MeshSystem>();

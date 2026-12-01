@@ -940,6 +940,8 @@ const FieldEntry kStruct_SplineProfilePoint_fields[] = {
     JE_RF(SplineProfilePoint, position, 0x2c603753u, Vector2),
     JE_RF(SplineProfilePoint, hard, 0x624475f0u, Bool),
     JE_RF(SplineProfilePoint, grounded, 0x20a281f3u, Bool),
+    JE_RF(SplineProfilePoint, v, 0x326040c5u, Float),
+    JE_RF(SplineProfilePoint, materialIndex, 0x878a205cu, Int),
 };
 const StructTable kStruct_SplineProfilePoint{"SplineProfilePoint", kStruct_SplineProfilePoint_fields, std::size(kStruct_SplineProfilePoint_fields)};
 void Codec<SplineProfilePoint>::write(Writer& w, const SplineProfilePoint& value) { writeStruct(w, kStruct_SplineProfilePoint, &value); }
@@ -1136,6 +1138,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, lodEnabled, 0xe14c9cceu, Bool),
     JE_RF(MeshComponent, lodBias, 0xa7883134u, Float),
     JE_RF(MeshComponent, allowGpuInstancing, 0x6e2e5003u, Bool),
+    JE_RF(MeshComponent, renderOnTop, 0x3804b44au, Bool),
     JE_RF(MeshComponent, sortingLayer, 0x3b86e957u, Int),
     JE_RF(MeshComponent, sortingOrder, 0x0084eb92u, Int),
     JE_RF(MeshComponent, lodFadeMode, 0xb8aa480cu, Enum),
@@ -1453,6 +1456,9 @@ const FieldEntry kBody_AudioSourceComponent_fields[] = {
     JE_RF(AudioSourceComponent, effects, 0x3ab94640u, Array),
     JE_RF(AudioSourceComponent, spatialBlend, 0x292dbcfdu, Float),
     JE_RF(AudioSourceComponent, slot, 0x851121bau, Int),
+    JE_RF(AudioSourceComponent, occlusion, 0xa4191723u, Bool),
+    JE_RF(AudioSourceComponent, occlusionVolume, 0xd1d4a0fdu, Float),
+    JE_RF(AudioSourceComponent, occlusionCutoff, 0xf8299946u, Float),
 };
 const StructTable kBody_AudioSourceComponent{"audiosource", kBody_AudioSourceComponent_fields, std::size(kBody_AudioSourceComponent_fields)};
 
@@ -2465,6 +2471,7 @@ const FieldEntry kBody_SplineExtrudeComponent_fields[] = {
     JE_RF(SplineExtrudeComponent, flowSpeed, 0xc4e52d08u, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreU, 0xfa795b8bu, Float),
     JE_RF(SplineExtrudeComponent, tilesPerMetreV, 0xfb795d1eu, Float),
+    JE_RF(SplineExtrudeComponent, uvOffset, 0x0ff4a6cdu, Vector2),
     JE_RF(SplineExtrudeComponent, levelCourseV, 0xa18ff17au, Bool),
     JE_RF(SplineExtrudeComponent, corners, 0x94c91f51u, Enum),
     JE_RF(SplineExtrudeComponent, endCaps, 0x0dbae8e3u, Bool),
@@ -3061,6 +3068,23 @@ const FieldEntry kBody_DecalProjectorComponent_fields[] = {
 };
 const StructTable kBody_DecalProjectorComponent{"decalprojector", kBody_DecalProjectorComponent_fields, std::size(kBody_DecalProjectorComponent_fields)};
 
+const FieldEntry kBody_AudioListenerComponent_fields[] = {
+    JE_RF(AudioListenerComponent, enabled, 0x694c4b02u, Bool),
+};
+const StructTable kBody_AudioListenerComponent{"audiolistener", kBody_AudioListenerComponent_fields, std::size(kBody_AudioListenerComponent_fields)};
+
+const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
+    JE_RF(AudioReverbZoneComponent, enabled, 0xf0d99db4u, Bool),
+    JE_RF(AudioReverbZoneComponent, minDistance, 0x30342466u, Float),
+    JE_RF(AudioReverbZoneComponent, maxDistance, 0x387b13c0u, Float),
+    JE_RF(AudioReverbZoneComponent, outputGroup, 0x7ca174b5u, String),
+    JE_RF(AudioReverbZoneComponent, wet, 0xac2bd3b9u, Float),
+    JE_RF(AudioReverbZoneComponent, roomSize, 0xec9f23f9u, Float),
+    JE_RF(AudioReverbZoneComponent, damp, 0xcde562b5u, Float),
+    JE_RF(AudioReverbZoneComponent, width, 0xde64eb81u, Float),
+};
+const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3193,6 +3217,8 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
     JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
+    JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
+    JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
     JE_RF_COMPONENTS_END
 };
 

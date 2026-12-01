@@ -581,6 +581,14 @@
    "label": "Doppler",
    "path": "dopplerFactor",
    "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
+   "read_only": false
   }
  ],
  "audio_source_3d#1": [
@@ -806,6 +814,14 @@
    "kind": "FloatPositive",
    "label": "Doppler",
    "path": "dopplerFactor",
+   "read_only": false
+  },
+  {
+   "component": "audiosource",
+   "group": "3D Audio Source Settings",
+   "kind": "Bool",
+   "label": "Occlusion",
+   "path": "occlusion",
    "read_only": false
   }
  ],
@@ -1866,6 +1882,14 @@
    "kind": "Bool",
    "label": "Allow GPU Instancing",
    "path": "allowGpuInstancing",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
    "read_only": false
   },
   {
@@ -4747,6 +4771,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -4976,6 +5008,14 @@
    "kind": "Bool",
    "label": "Allow GPU Instancing",
    "path": "allowGpuInstancing",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
    "read_only": false
   },
   {
@@ -7689,6 +7729,14 @@
   {
    "component": "mesh",
    "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
    "kind": "Enum",
    "label": "Sorting Layer",
    "path": "sortingLayer",
@@ -7835,6 +7883,14 @@
    "group": "",
    "kind": "Bool",
    "label": "Flip Y",
+   "path": "mirrorY",
+   "read_only": false
+  },
+  {
+   "component": "sprite",
+   "group": "",
+   "kind": "Bool",
+   "label": "Texture Flip Y",
    "path": "flipY",
    "read_only": false
   },
@@ -8072,6 +8128,14 @@
    "kind": "Bool",
    "label": "Allow GPU Instancing",
    "path": "allowGpuInstancing",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
    "read_only": false
   },
   {
@@ -8652,6 +8716,14 @@
    "kind": "Bool",
    "label": "Allow GPU Instancing",
    "path": "allowGpuInstancing",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "",
+   "kind": "Bool",
+   "label": "Render On Top",
+   "path": "renderOnTop",
    "read_only": false
   },
   {

@@ -64,7 +64,7 @@ namespace {
         }
 
         // a quad at x..x+1, y..y+1
-        void add(Entity entity, const BatchKey& k, float x, float y, uint64_t sortKey = 0, uint32_t vertices = 4){
+        void add(Entity entity, const BatchKey& k, float x, float y, uint64_t sortKey = 0, uint32_t vertices = 4, float z = 0.0f, float depth = 0.0f){
             BatchItem item;
             item.entity = entity;
             item.sortKey = sortKey;
@@ -72,6 +72,8 @@ namespace {
             item.minY = y;
             item.maxX = x + 1.0f;
             item.maxY = y + 1.0f;
+            item.minZ = z;
+            item.maxZ = z + depth;
             item.vertexCount = vertices;
             item.indexCount = 6;
             BatchHead head;
@@ -134,6 +136,37 @@ TEST_F(DrawBatcherTest, ReorderJoinsPastDisjointObjectsOnly){
     ASSERT_EQ(recorder.runs.size(), 3u);
     EXPECT_EQ(recorder.runs[2].head, 3u);
     EXPECT_EQ(recorder.runs[2].openedBy, BatchBreak::PIPELINE);
+}
+
+// #369: a perspective camera along Z reorders past disjoint objects of the object's own Z plane
+// only: out of it (or with depth) a disjoint XY box may still cover it on screen
+TEST_F(DrawBatcherTest, ReorderPlaneJoinsInsideOneZPlaneOnly){
+    batcher.beginPass(BatchMode::REORDER_PLANE, 8);
+    add(1, key(10), 0, 0);
+    add(2, key(20), 2, 0);
+    add(3, key(10), 4, 0);
+    add(4, key(20), 6, 0);
+    batcher.flush();
+    ASSERT_EQ(recorder.runs.size(), 2u);
+    EXPECT_EQ(batcher.getStats().reordered, 1u);
+
+    // B nearer the camera: A does not jump past it
+    recorder.runs.clear();
+    batcher.beginPass(BatchMode::REORDER_PLANE, 8);
+    add(1, key(10), 0, 0);
+    add(2, key(20), 2, 0, 0, 4, 5.0f);
+    add(3, key(10), 4, 0);
+    batcher.flush();
+    EXPECT_EQ(recorder.runs.size(), 3u);
+
+    // an object with depth (not in one plane) does not jump either
+    recorder.runs.clear();
+    batcher.beginPass(BatchMode::REORDER_PLANE, 8);
+    add(1, key(10), 0, 0);
+    add(2, key(20), 2, 0);
+    add(3, key(10), 4, 0, 0, 4, 0.0f, 1.0f);
+    batcher.flush();
+    EXPECT_EQ(recorder.runs.size(), 3u);
 }
 
 TEST_F(DrawBatcherTest, ReorderStaysInsideItsSortBucket){

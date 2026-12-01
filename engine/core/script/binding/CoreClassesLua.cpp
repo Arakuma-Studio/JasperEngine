@@ -2609,6 +2609,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .beginNamespace("MaterialPassOrder")
         .addVariable("AFTER", MaterialPassOrder::AFTER)
         .addVariable("BEFORE", MaterialPassOrder::BEFORE)
+        .addVariable("TRANSPARENT", MaterialPassOrder::TRANSPARENT_QUEUE)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)

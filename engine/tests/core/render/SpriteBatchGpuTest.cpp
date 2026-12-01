@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "component/TextComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Light2D.h"
@@ -473,6 +474,105 @@ TEST_F(SpriteBatchGpu, FarFromTheOriginKeepsItsPrecision){
         sprite("sprite-batch-far", coin, 100000.0f + (float)(i % 5) * 40.0f + 10.0f, 50000.0f + (float)(i / 5) * 50.0f + 10.0f, 24, 24);
     ASSERT_TRUE(render());
     expectSameImage(0, 1);
+}
+
+// #369: a level wider than a cell: the sprites around x = 2048 (a fixed lattice's cell edge) are
+// one run, the cells being laid around the camera
+TEST_F(SpriteBatchGpu, ARunAroundTheCameraSpansTheWorldCellEdge){
+    JASPER_REQUIRE_GPU();
+    camera.setType(CameraType::CAMERA_ORTHO);
+    camera.setOrtho(-128.0f, 128.0f, -128.0f, 128.0f, -100.0f, 100.0f);
+    camera.setPosition(2048.0f, 0.0f, 10.0f);
+    camera.setTarget(2048.0f, 0.0f, 0.0f);
+    camera.setDepthTest(false);
+    camera.activate();
+    const TextureData tile = batchChecker(90, 200, 120);
+    for (int i = 0; i < 16; i++)
+        sprite("sprite-batch-cell-edge", tile, 2048.0f - 120.0f + (float)(i % 8) * 30.0f, -60.0f + (float)(i / 8) * 60.0f, 24, 24);
+    ASSERT_TRUE(render());
+    expectSameImage(0, 1);
+    EXPECT_EQ(onStats.breaks[(size_t)BatchBreak::ORIGIN_CELL], 0u);
+}
+
+// #369: a perspective camera looking along Z over a flat 2D scene reorders as a 2D camera does
+// (the sprites lie in one plane); a sprite out of that plane is not jumped past
+TEST_F(SpriteBatchGpu, APerspectiveCameraAlongZReordersInOnePlane){
+    JASPER_REQUIRE_GPU();
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setPosition(128.0f, 128.0f, 300.0f);
+    camera.setTarget(128.0f, 128.0f, 0.0f);
+    camera.setFarClip(1000.0f);
+    camera.setDepthTest(false);
+    camera.setTransparentSort(false);
+    camera.activate();
+    const TextureData a = batchChecker(240, 60, 60);
+    const TextureData b = batchChecker(60, 60, 240);
+    for (int i = 0; i < 16; i++)
+        sprite(i % 2 ? "sprite-batch-pb" : "sprite-batch-pa", i % 2 ? b : a, (float)(i % 8) * 30.0f + 10.0f, (float)(i / 8) * 40.0f + 90.0f);
+    ASSERT_TRUE(render());
+    uint32_t draws = 0;
+    frame(true, &draws);
+    EXPECT_EQ(draws, 2u) << describe();
+    EXPECT_EQ(stats().reordered, 7u);
+    expectSameImage(0, 2);
+
+    // the blue ones nearer the camera: no red one jumps past them
+    for (size_t i = 1; i < sprites.size(); i += 2)
+        sprites[i]->setPosition(sprites[i]->getPosition().x, sprites[i]->getPosition().y, 20.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> batched = frame(true, &draws);
+    EXPECT_EQ(stats().reordered, 0u) << describe();
+    const BatchDifference d = batchCompare(frame(false), batched);
+    EXPECT_GT(d.lit, 200u);
+    EXPECT_EQ(d.over1, 0u) << "max channel difference " << d.maxDiff;
+}
+
+namespace {
+
+    // the pixels of a frame a Text's white faces cover: green, which neither the dark view nor the
+    // red outline has (an antialiased edge keeps its green over either)
+    size_t batchWhitePixels(const std::vector<uint8_t>& rgba){
+        size_t count = 0;
+        for (size_t i = 0; i + 3 < rgba.size(); i += 4){
+            if (rgba[i + 1] > 128)
+                count++;
+        }
+        return count;
+    }
+
+}
+
+// #377: a Text's outline is drawn under every face of the string, not glyph by glyph over the
+// face of the glyph before; a soft shadow gets padding past the old 64 atlas pixels
+TEST_F(SpriteBatchGpu, TextOutlineDrawsUnderEveryFace){
+    JASPER_REQUIRE_GPU();
+    camera2D();
+    Text label(&scene);
+    label.setText("MMMM");
+    label.setFontSize(40);
+    label.setColor(1.0f, 1.0f, 1.0f, 1.0f);
+    label.setPosition(10.0f, 120.0f, 0.0f);
+    label.setOutlineWidth(10.0f);
+    // an invisible outline first: the faces as they are
+    label.setOutlineColor(Vector4(1.0f, 0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(render());
+    const size_t faces = batchWhitePixels(frame(true));
+    ASSERT_GT(faces, 300u) << "the text draws its faces";
+
+    label.setOutlineColor(Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(render());
+    const size_t outlined = batchWhitePixels(frame(true));
+    // (a few edge pixels of the faces antialias against the outline under them instead of the dark
+    // view: 96 % stay; glyph by glyph, each outline over its neighbour's face, about 85 % do)
+    EXPECT_GE(outlined * 100, faces * 94) << "a glyph's outline covers its neighbour's face: " << outlined << " of " << faces;
+    EXPECT_EQ(batchWhitePixels(frame(false)), outlined) << "batched and alone draw alike";
+
+    label.setOutlineWidth(0.0f);
+    label.setShadowEnabled(true);
+    label.setShadowSoftness(90.0f);
+    ASSERT_TRUE(render());
+    EXPECT_GT(label.getComponent<TextComponent>().sdfPadding, 64) << "the padding stops at 64 atlas pixels";
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 TEST_F(SpriteBatchGpu, SettledSpritesShowDirectWrites){

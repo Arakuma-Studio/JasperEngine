@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "UISystem.h"
+#include "profiler/Profile.h"
 #include "localization/Localization.h"
 #include "component/ActionComponent.h"
 #include "component/TweenComponent.h"
@@ -273,8 +274,9 @@ STBTextOptions UISystem::getTextOptions(const TextComponent& text) const{
         if (!std::isfinite(extent))
             extent = 0.0f;
         int padding = (int)std::ceil(extent * options.rasterScale) + 2;
-        // steps of 4 pixels, so dragging a width does not make an atlas per value
-        padding = std::clamp(((padding + 3) / 4) * 4, 4, 64);
+        // steps of 4 pixels, so dragging a width does not make an atlas per value; at most 128
+        // (an atlas of 32 px glyphs grows 4 x 4 times there): a softer or wider one stops at it
+        padding = std::clamp(((padding + 3) / 4) * 4, 4, 128);
         options.sdfPadding = padding;
     }else if (rasterSize != fontSize){
         options.rasterScale = rasterSize / fontSize;
@@ -2313,13 +2315,90 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
 }
 
 void UISystem::setAnchorReferenceSize(float width, float height){
+    viewReferenceWidth = width;
+    viewReferenceHeight = height;
+    // a pushed stored layout stays at the stored reference until it is popped
+    if (storedLayoutDepth > 0 && hasViewOnlyLayout())
+        return;
     this->anchorReferenceWidth = width;
     this->anchorReferenceHeight = height;
 }
 
 void UISystem::clearAnchorReferenceSize(){
+    viewReferenceWidth = 0;
+    viewReferenceHeight = 0;
+    storedReferenceWidth = 0;
+    storedReferenceHeight = 0;
     this->anchorReferenceWidth = 0;
     this->anchorReferenceHeight = 0;
+}
+
+void UISystem::setStoredReferenceSize(float width, float height){
+    storedReferenceWidth = width;
+    storedReferenceHeight = height;
+    if (storedLayoutDepth > 0){
+        anchorReferenceWidth = hasViewOnlyLayout() && width > 0.0f ? width : viewReferenceWidth;
+        anchorReferenceHeight = hasViewOnlyLayout() && height > 0.0f ? height : viewReferenceHeight;
+    }
+}
+
+bool UISystem::hasViewOnlyLayout() const{
+    return (storedReferenceWidth > 0.0f && storedReferenceWidth != viewReferenceWidth) ||
+           (storedReferenceHeight > 0.0f && storedReferenceHeight != viewReferenceHeight);
+}
+
+void UISystem::relayoutForReference(){
+    JE_PROFILE_SCOPE("UI Stored Layout");
+    // anchors and the layout groups that hold them settle in one update, a nested group's
+    // sizes in the next: two, as a frame drawn after each would
+    update(0);
+    update(0);
+}
+
+void UISystem::pushStoredLayout(){
+    if (storedLayoutDepth++ > 0 || !hasViewOnlyLayout())
+        return;
+    anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
+    anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    relayoutForReference();
+}
+
+void UISystem::popStoredLayout(){
+    if (storedLayoutDepth == 0 || --storedLayoutDepth > 0)
+        return;
+    if (anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight)
+        return;
+    // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
+    // it was made in, before the view's moves it
+    {
+        JE_PROFILE_SCOPE("UI Stored Layout");
+        update(0);
+    }
+    anchorReferenceWidth = viewReferenceWidth;
+    anchorReferenceHeight = viewReferenceHeight;
+    relayoutForReference();
+}
+
+void UISystem::anchorOffsetsForRect(Entity entity, const Vector3& localPosition, const Vector2& size,
+                                    int& left, int& top, int& right, int& bottom){
+    const RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+    const Transform& transform = scene->getComponent<Transform>(entity);
+    // as the layout turns a moved or resized element back into offsets (UISystem::update)
+    float rawPosX = localPosition.x;
+    float rawPosY = localPosition.y;
+    if (transform.parent != NULL_ENTITY)
+        convertLocalParentSpaceToLayoutSpace(transform.parent, findNearestLayoutParent(transform.parent), rawPosX, rawPosY);
+    rawPosX -= layout.positionOffset.x;
+    rawPosY -= layout.positionOffset.y;
+    const Rect reference = getAnchorReferenceRect(layout, transform, false);
+    const float abAnchorLeft = (reference.getWidth() * layout.anchorPointLeft) + reference.getX();
+    const float abAnchorRight = (reference.getWidth() * layout.anchorPointRight) + reference.getX();
+    const float abAnchorTop = (reference.getHeight() * layout.anchorPointTop) + reference.getY();
+    const float abAnchorBottom = (reference.getHeight() * layout.anchorPointBottom) + reference.getY();
+    left = static_cast<int>(rawPosX - abAnchorLeft);
+    top = static_cast<int>(rawPosY - abAnchorTop);
+    right = static_cast<int>(size.x - (abAnchorRight - abAnchorLeft) + static_cast<float>(left));
+    bottom = static_cast<int>(size.y - (abAnchorBottom - abAnchorTop) + static_cast<float>(top));
 }
 
 float UISystem::getAnchorReferenceWidth() const{

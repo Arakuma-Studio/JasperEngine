@@ -535,6 +535,11 @@ namespace SoLoud
 		// JasperEngine patch: the iOS audio session the miniaudio backend asks for: 0 miniaudio's own
 		// default, 1 ambient, 2 solo ambient, 3 playback (set before init; only iOS builds set it)
 		unsigned int mIosSessionCategory = 0;
+		// JasperEngine patch: the frames mixed since the backend's init (mix_internal adds them under the
+		// audio mutex: read them under it too), and the frames the backend's device buffers between a
+		// mix and its output as the backend reports them (miniaudio: period x periods; 0 for the others)
+		unsigned long long mMixedFrames = 0;
+		unsigned int mBackendLatencyFrames = 0;
 		// Global volume. Applied before clipping.
 		float mGlobalVolume;
 		// Post-clip scaler. Applied after clipping.

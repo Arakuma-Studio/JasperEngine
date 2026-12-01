@@ -13,6 +13,9 @@
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "audio/AudioMixer.h"
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
@@ -947,6 +950,140 @@ TEST_F(SoundEventRuntimeTest, HandleFollowsItsTargetStopsWhenDestroyedAndSetting
     EXPECT_TRUE(follows.isValid());
 }
 
+// #460, #461: a free voice's distance model and Spatial Blend, as an AudioSource's 3D settings
+TEST_F(SoundEventRuntimeTest, AudioPlayDistanceOptionsReachTheVoice) {
+    const Entity cameraEntity = scene->createEntity();
+    scene->addComponent<Transform>(cameraEntity, Transform());
+    CameraComponent camera;
+    camera.autoResize = false;
+    camera.type = CameraType::CAMERA_PERSPECTIVE;
+    scene->addComponent<CameraComponent>(cameraEntity, camera);
+    scene->setCamera(cameraEntity);
+    scene->getComponent<CameraComponent>(cameraEntity).worldTarget = Vector3(0, 0, -1);
+    scene->getComponent<CameraComponent>(cameraEntity).steadyWorldUp = Vector3(0, 1, 0);
+    writeSoundEventTone(root / "assets" / "long.wav", 3.0);
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    auto data = [&soloud](unsigned int handle) {
+        const int voice = soloud.getVoiceFromHandle_internal(handle);
+        EXPECT_GE(voice, 0);
+        return voice >= 0 ? soloud.m3dData[voice] : SoLoud::AudioSourceInstance3dData();
+    };
+
+    // the default: Unity's PlayClipAtPoint (inverse distance from 1 to 1000 units, rolloff 1)
+    PlayOptions plain;
+    plain.position = Vector3(0, 0, -10);
+    ASSERT_TRUE(Audio::play("long.wav", plain).isValid());
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_TRUE(starts()[0].spatial);
+    EXPECT_FLOAT_EQ(data(starts()[0].handle).m3dMinDistance, 1.0f);
+    EXPECT_FLOAT_EQ(data(starts()[0].handle).m3dMaxDistance, 1000.0f);
+    EXPECT_EQ(data(starts()[0].handle).m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::INVERSE_DISTANCE);
+
+    PlayOptions far;
+    far.position = Vector3(0, 0, -10);
+    far.minDistance = 5.0f;
+    far.maxDistance = 50.0f;
+    far.rolloff = 0.5f;
+    far.attenuation = AudioSourceAttenuation::LINEAR_DISTANCE;
+    ASSERT_TRUE(Audio::play("long.wav", far).isValid());
+    ASSERT_EQ(starts().size(), 2u);
+    const SoLoud::AudioSourceInstance3dData given = data(starts()[1].handle);
+    EXPECT_FLOAT_EQ(given.m3dMinDistance, 5.0f);
+    EXPECT_FLOAT_EQ(given.m3dMaxDistance, 50.0f);
+    EXPECT_FLOAT_EQ(given.m3dAttenuationRolloff, 0.5f);
+    EXPECT_EQ(given.m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::LINEAR_DISTANCE);
+
+    // an event's spatial is the base each option replaces
+    SoundEventDef event = def(SoundEventMode::Sequence, 1);
+    event.clips[0].clip.path = "long.wav";
+    SoundEventSpatial spatial;
+    spatial.minDistance = 2.0f;
+    spatial.maxDistance = 30.0f;
+    spatial.attenuation = AudioSourceAttenuation::EXPONENTIAL_DISTANCE;
+    event.spatial = spatial;
+    const std::string name = install(event);
+    PlayOptions wider;
+    wider.position = Vector3(0, 0, -10);
+    wider.maxDistance = 100.0f;
+    ASSERT_TRUE(Audio::play(name, wider).isValid());
+    ASSERT_EQ(starts().size(), 3u);
+    const SoLoud::AudioSourceInstance3dData merged = data(starts()[2].handle);
+    EXPECT_FLOAT_EQ(merged.m3dMinDistance, 2.0f);
+    EXPECT_FLOAT_EQ(merged.m3dMaxDistance, 100.0f);
+    EXPECT_EQ(merged.m3dAttenuationModel, (unsigned int)SoLoud::AudioSource::EXPONENTIAL_DISTANCE);
+
+    // Spatial Blend: 0 plays 2D at full volume; 0.5 a 2D voice at half its 3D attenuation, 1 / (1 + 9) at 10 units
+    PlayOptions flat;
+    flat.position = Vector3(0, 0, -10);
+    flat.spatialBlend = 0.0f;
+    ASSERT_TRUE(Audio::play("long.wav", flat).isValid());
+    ASSERT_EQ(starts().size(), 4u);
+    EXPECT_FALSE(starts()[3].spatial);
+    EXPECT_FLOAT_EQ(starts()[3].gain, 1.0f);
+    PlayOptions half;
+    half.position = Vector3(0, 0, -10);
+    half.spatialBlend = 0.5f;
+    SoundHandle blended = Audio::play("long.wav", half);
+    ASSERT_TRUE(blended.isValid());
+    ASSERT_EQ(starts().size(), 5u);
+    EXPECT_FALSE(starts()[4].spatial);
+    EXPECT_NEAR(starts()[4].gain, 1.0f + (0.1f - 1.0f) * 0.5f, 1e-4);
+    // it follows the listener's distance while it plays
+    blended.setPosition(Vector3(0, 0, -1));
+    step();
+    step();
+    EXPECT_NEAR(soloud.getVolume(starts()[4].handle), 1.0f, 1e-3) << "within minDistance: no attenuation";
+
+    PlayOptions wrong;
+    wrong.position = Vector3(0, 0, -10);
+    wrong.minDistance = 0.0f;
+    EXPECT_FALSE(Audio::play("long.wav", wrong).isValid());
+    wrong.minDistance = 10.0f;
+    wrong.maxDistance = 5.0f;
+    EXPECT_FALSE(Audio::play("long.wav", wrong).isValid());
+}
+
+// #596: a clip entry that is another Sound Event plays that event's own pick, its draws added to the entry's
+TEST_F(SoundEventRuntimeTest, ANestedEventPlaysItsOwnPickUnderTheOuterInstance) {
+    SoundEventDef inner = def(SoundEventMode::Sequence, 3);
+    inner.clips.erase(inner.clips.begin());
+    inner.volumeMin = inner.volumeMax = -6.0f;
+    install(inner, "inner.soundevent");
+    SoundEventDef outer = def(SoundEventMode::Layer, 1);
+    SoundEventClip nested;
+    nested.clip.path = "inner.soundevent";
+    nested.pitchSemitones = 12.0f;
+    outer.clips.push_back(nested);
+    const std::string name = install(outer, "outer.soundevent");
+
+    SoundHandle first = Audio::play(name);
+    ASSERT_TRUE(first.isValid());
+    EXPECT_EQ(first.getVoiceCount(), 2);
+    EXPECT_TRUE(Audio::play(name).isValid());
+    ASSERT_EQ(starts().size(), 4u);
+    EXPECT_EQ(starts()[0].clip, "c0.wav");
+    EXPECT_EQ(starts()[1].clip, "c1.wav") << "the inner sequence's first";
+    EXPECT_EQ(starts()[3].clip, "c2.wav") << "and its next: the nested event keeps its own sequence";
+    EXPECT_EQ(starts()[1].instance, starts()[0].instance) << "one instance of the outer event";
+    EXPECT_EQ(starts()[1].variation, 1) << "the outer entry it came from";
+    EXPECT_NEAR(starts()[1].gain, std::pow(10.0f, -6.0f / 20.0f), 1e-5) << "the inner draw";
+    EXPECT_FLOAT_EQ(starts()[1].pitch, 2.0f) << "the entry's +12 semitones";
+    EXPECT_EQ(rejects("missing_clip"), 0u);
+
+    // an event that names itself: that entry is skipped, the others play
+    SoundEventDef looped = def(SoundEventMode::Layer, 1);
+    SoundEventClip self;
+    self.clip.path = "looped.soundevent";
+    looped.clips.push_back(self);
+    const std::string loopedName = install(looped, "looped.soundevent");
+    lines.clear();
+    SoundHandle once = Audio::play(loopedName);
+    ASSERT_TRUE(once.isValid());
+    EXPECT_EQ(once.getVoiceCount(), 1);
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_EQ(starts()[0].clip, "c0.wav");
+}
+
 TEST_F(SoundEventRuntimeTest, DelayedPlayStartsLaterHandleValidMeanwhile) {
     PlayOptions options;
     options.delay = 0.1f;
@@ -1044,5 +1181,151 @@ TEST_F(SoundEventRuntimeTest, SceneTeardownEndsItsFreeVoices) {
     EXPECT_FALSE(handle.isValid());
     EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
 }
+
+
+// ---- S104 (docs/specs/S104-audio-listener-occlusion-reverb.md): the Audio Listener, Audio Reverb Zones, occlusion
+
+namespace {
+
+    class AudioSpatialTest : public SoundEventRuntimeTest {
+    protected:
+        Entity camera = NULL_ENTITY;
+
+        void SetUp() override {
+            SoundEventRuntimeTest::SetUp();
+            camera = at(Vector3(0, 0, 0));
+            CameraComponent component;
+            component.autoResize = false;
+            component.type = CameraType::CAMERA_PERSPECTIVE;
+            scene->addComponent<CameraComponent>(camera, component);
+            scene->setCamera(camera);
+            scene->getComponent<CameraComponent>(camera).worldTarget = Vector3(0, 0, -1);
+            scene->getComponent<CameraComponent>(camera).steadyWorldUp = Vector3(0, 1, 0);
+            writeSoundEventTone(root / "assets" / "long.wav", 3.0);
+        }
+
+        Entity at(const Vector3& position) {
+            const Entity entity = scene->createEntity();
+            Transform transform;
+            transform.position = position;
+            transform.worldPosition = position;
+            scene->addComponent<Transform>(entity, transform);
+            return entity;
+        }
+
+        Vector3 soloudListener() const {
+            const SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+            return Vector3(soloud.m3dPosition[0], soloud.m3dPosition[1], soloud.m3dPosition[2]);
+        }
+    };
+
+}
+
+// R1: an Audio Listener hears instead of the camera; without it the camera does again
+TEST_F(AudioSpatialTest, AnAudioListenerHearsInsteadOfTheCamera) {
+    const Entity player = at(Vector3(5, 0, 0));
+    scene->addComponent<AudioListenerComponent>(player, AudioListenerComponent());
+    PlayOptions options;
+    options.position = Vector3(5, 0, -3);
+    ASSERT_TRUE(Audio::play("long.wav", options).isValid());
+    ASSERT_EQ(starts().size(), 1u);
+    EXPECT_TRUE(starts()[0].spatial);
+    step();
+    EXPECT_EQ(soloudListener(), Vector3(5, 0, 0));
+    AudioSystem::ListenerStatus status = AudioSystem::getListenerStatus();
+    EXPECT_TRUE(status.component);
+    EXPECT_EQ(status.entity, player);
+
+    scene->getComponent<AudioListenerComponent>(player).enabled = false;
+    step();
+    EXPECT_EQ(soloudListener(), Vector3(0, 0, 0)) << "a disabled listener: the camera hears";
+    status = AudioSystem::getListenerStatus();
+    EXPECT_FALSE(status.component);
+    EXPECT_EQ(status.entity, camera);
+}
+
+// R3: the strongest zone sets its group's Reverb by the listener's distance; leaving puts the mixer's values back
+TEST_F(AudioSpatialTest, AReverbZoneSetsItsGroupsReverbByTheListenersDistance) {
+    std::string error;
+    ASSERT_TRUE(AudioMixer::loadFromText(R"({"format": "jasperengine.mixer", "version": 1, "groups": [
+        {"id": "00000001", "name": "Master", "parent": null},
+        {"id": "5fx00001", "name": "SFX", "parent": "00000001", "effects": [{"id": "e0000001", "type": "reverb", "wet": 0}]}]})",
+                                          "m.mixer", &error)) << error;
+    ASSERT_TRUE(Audio::play("long.wav").isValid());
+    const Entity cave = at(Vector3(0, 0, -12));
+    AudioReverbZoneComponent zone;
+    zone.minDistance = 10.0f;
+    zone.maxDistance = 15.0f;
+    zone.outputGroup = "SFX";
+    zone.wet = 0.5f;
+    zone.roomSize = 0.9f;
+    scene->addComponent<AudioReverbZoneComponent>(cave, zone);
+    run(0.1);
+    float wet = -1.0f;
+    float room = -1.0f;
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/wet", wet));
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/roomSize", room));
+    EXPECT_NEAR(wet, 0.5f * (1.0f - 2.0f / 5.0f), 1e-4) << "12 units: weight 0.6";
+    EXPECT_NEAR(room, 0.9f, 1e-4);
+    const AudioSystem::ReverbZoneStatus status = AudioSystem::getReverbZoneStatus();
+    EXPECT_EQ(status.entity, cave);
+    EXPECT_NEAR(status.weight, 0.6f, 1e-4);
+    EXPECT_TRUE(status.hasReverb);
+
+    scene->getComponent<Transform>(cave).worldPosition = Vector3(0, 0, -100);
+    run(0.1);
+    EXPECT_FALSE(AudioMixer::isTargetOverridden("e0000001/wet")) << "outside every zone the mixer's value is back";
+    ASSERT_TRUE(AudioMixer::getTarget("e0000001/wet", wet));
+    EXPECT_FLOAT_EQ(wet, 0.0f);
+    EXPECT_EQ(AudioSystem::getReverbZoneStatus().entity, NULL_ENTITY);
+}
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// R4, R5: a collider between the listener and the source lowers its volume and its Low Pass cutoff; gone, they come back
+TEST_F(AudioSpatialTest, AColliderBetweenListenerAndSourceOccludesIt) {
+    AudioSource source(scene, true);
+    source.getComponent<Transform>().worldPosition = Vector3(0, 0, -10);
+    AudioSourceComponent& audio = source.getComponent<AudioSourceComponent>();
+    audio.occlusion = true;
+    audio.occlusionVolume = 0.5f;
+    audio.occlusionCutoff = 800.0f;
+    AudioSourceEffectDef lowpass;
+    lowpass.type = "lowpass";
+    lowpass.params["cutoff"] = 22000.0f;
+    audio.effects.push_back(lowpass);
+    source.loadSound("long.wav");
+    source.setLooping(true);
+    source.play();
+    step();
+    const unsigned int handle = source.getComponent<AudioSourceComponent>().handle;
+    ASSERT_NE(handle, 0u);
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    // open: the Low Pass at its top cutoff (22000 Hz, held below the clip's Nyquist by the filter)
+    const float open = soloud.getFilterParameter(handle, 0, 2);
+    EXPECT_GT(open, 15000.0f) << "on the effect chain though open";
+
+    const Entity wall = at(Vector3(0, 0, -5));
+    RigidbodyComponent body;
+    body.type = BodyType::STATIC;
+    Collider3D box;
+    box.type = Collider3DType::BOX;
+    box.width = box.height = box.depth = 2.0f;
+    body.colliders = {box};
+    scene->addComponent<RigidbodyComponent>(wall, body);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    const AudioSourceComponent& occluded = source.getComponent<AudioSourceComponent>();
+    EXPECT_FLOAT_EQ(occluded.occlusionAmount, 1.0f);
+    EXPECT_NEAR(soloud.getVolume(handle), 0.5f, 1e-3);
+    EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), 800.0f, 1.0f);
+
+    scene->destroyEntity(wall);
+    scene->fixedUpdate(0.02f);
+    run(0.5);
+    EXPECT_FLOAT_EQ(source.getComponent<AudioSourceComponent>().occlusionAmount, 0.0f);
+    EXPECT_NEAR(soloud.getVolume(handle), 1.0f, 1e-3);
+    EXPECT_NEAR(soloud.getFilterParameter(handle, 0, 2), open, 1.0f);
+}
+#endif
 
 }  // namespace SoundEventRuntimeTest_cpp

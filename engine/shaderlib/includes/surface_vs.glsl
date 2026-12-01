@@ -37,7 +37,9 @@
 // amount by it, or a faded instance keeps a dot of that size.
 //
 // A required input the mesh lacks gets a fallback: the normal is the model's +Y, a UV is
-// 0 and the colour white. SURFACE_NO_VERTEX_COLOR (defined before including) keeps the
+// 0 and the colour white. The hooks below see the mesh's normal and uv only when the manifest
+// requires them: @require vertexnormals / vertexuv1 feed the vertex stage alone (no v_normal,
+// no v_uv1); without either the hook gets the fallback (check_shader warns when it reads it). SURFACE_NO_VERTEX_COLOR (defined before including) keeps the
 // vertex colour attribute out of v_color (the instance colour still applies); the
 // attribute is then read only for v_rawColor (SURFACE_RAW_COLOR) and, when the shader also
 // defines SURFACE_DISPLACE_COLOR, for the displacement hook's colour (white otherwise).

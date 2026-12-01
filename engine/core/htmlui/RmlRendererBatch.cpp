@@ -5,10 +5,11 @@
 //
 // 1. Clip scopes: the commands under each clip mask list. A list whose every draw lies inside the
 //    inner region of its shapes (the rectangle without its corner boxes, straight edges that fall
-//    on pixel boundaries may be crossed) draws no mask: the scissor clips to the shapes' bounds.
-//    Else up to two rounded rectangles (Set, then Intersect) under the content's own transform,
-//    with nothing but geometry under them, are clipped in the fragment shader (u_fs_htmluiClip).
-//    Everything else draws its masks into the stencil as before.
+//    on pixel boundaries may be crossed; a turned draw by its bounds) draws no mask: the scissor
+//    clips to the shapes' bounds. Else up to two rounded rectangles (Set, then Intersect) under
+//    one transform, with nothing but geometry under them, are clipped in the fragment shader
+//    (u_fs_htmluiClip), the geometry drawn under any other transform without perspective mapped
+//    into the shapes' space there. Everything else draws its masks into the stencil as before.
 // 2. Runs: consecutive geometry drawn with the same layer, pipeline state, transform, analytic
 //    clip and texture (untextured geometry joins a texture with a white texel block) and a
 //    scissor that clips none of it differently becomes one draw. The translation is baked into
@@ -142,6 +143,79 @@ namespace {
         return std::memcmp(ma.data(), mb.data(), sizeof(float) * 16) == 0;
     }
 
+    // A 2D affine map of document px (x' = a * x + b * y + t), the part of a transform the z = 0
+    // plane draws with; false with perspective
+    struct Affine2D {
+        Rml::Vector2f a{1.0f, 0.0f}, b{0.0f, 1.0f}, t{0.0f, 0.0f};
+    };
+
+    bool affineOf(const Rml::Matrix4f* transform, Affine2D& out){
+        out = Affine2D();
+        if (!transform)
+            return true;
+        const Rml::Vector4f p0 = (*transform) * Rml::Vector4f(0.0f, 0.0f, 0.0f, 1.0f);
+        const Rml::Vector4f px = (*transform) * Rml::Vector4f(1.0f, 0.0f, 0.0f, 1.0f);
+        const Rml::Vector4f py = (*transform) * Rml::Vector4f(0.0f, 1.0f, 0.0f, 1.0f);
+        if (std::fabs(p0.w) < 1e-6f || std::fabs(px.w - p0.w) > 1e-6f || std::fabs(py.w - p0.w) > 1e-6f)
+            return false;
+        const float w = 1.0f / p0.w;
+        out.t = Rml::Vector2f(p0.x, p0.y) * w;
+        out.a = Rml::Vector2f(px.x, px.y) * w - out.t;
+        out.b = Rml::Vector2f(py.x, py.y) * w - out.t;
+        return true;
+    }
+
+    // Content drawn under `content` and an analytic clip whose shapes are under `mask`: the map
+    // from the content's document px into the masks' (q = x * p.x + y * p.y + offset), when both
+    // are free of perspective: the shaders evaluate the shapes at q (a scroll's overshoot
+    // translate, a shine moving or skewed under its clip, an image turning inside one)
+    struct ClipSpaceMap {
+        bool valid = false;
+        Rml::Vector2f x, y, offset;
+    };
+
+    ClipSpaceMap relativeClipMap(const Rml::Matrix4f* mask, const Rml::Matrix4f* content){
+        ClipSpaceMap map;
+        Affine2D m, c;
+        if (!affineOf(mask, m) || !affineOf(content, c))
+            return map;
+        const float det = m.a.x * m.b.y - m.b.x * m.a.y;
+        if (!(std::fabs(det) > 1e-12f))
+            return map;
+        const float inv = 1.0f / det;
+        auto toMask = [&](Rml::Vector2f v){
+            return Rml::Vector2f((m.b.y * v.x - m.b.x * v.y) * inv, (m.a.x * v.y - m.a.y * v.x) * inv);
+        };
+        map.valid = true;
+        map.x = toMask(c.a);
+        map.y = toMask(c.b);
+        map.offset = toMask(c.t - m.t);
+        return map;
+    }
+
+    // the bounds in target px of a rectangle of document px drawn under any transform without
+    // perspective, or one whose corners all lie in front of the eye (the drawn quad lies within)
+    bool transformedBounds(const Rml::Matrix4f& transform, Rml::Vector2f pixel, float x0, float y0, float x1, float y1, RectF& out){
+        const float xs[4] = {x0, x1, x1, x0};
+        const float ys[4] = {y0, y0, y1, y1};
+        for (int i = 0; i < 4; i++){
+            const Rml::Vector4f p = transform * Rml::Vector4f(xs[i], ys[i], 0.0f, 1.0f);
+            if (!(p.w > 1e-6f))
+                return false;
+            const float x = p.x / p.w * pixel.x, y = p.y / p.w * pixel.y;
+            if (i == 0){
+                out.x0 = out.x1 = x;
+                out.y0 = out.y1 = y;
+                continue;
+            }
+            out.x0 = std::min(out.x0, x);
+            out.x1 = std::max(out.x1, x);
+            out.y0 = std::min(out.y0, y);
+            out.y1 = std::max(out.y1, y);
+        }
+        return true;
+    }
+
     // a matrix that only moves x and y (z is not drawn): its offset
     bool translationOf(const Rml::Matrix4f& matrix, Rml::Vector2f& offset){
         const float* m = matrix.data();
@@ -232,9 +306,24 @@ const RmlRenderer::ClipParams& RmlRenderer::currentClipParams(const HtmlUITextur
     const bool analytic = activeClipScope >= 0 && activeClipScope < (int)clipScopes.size() &&
                           clipScopes[(size_t)activeClipScope].mode == ScopeMode::ANALYTIC;
     const HtmlUITexture::Sample sample = texture ? texture->sample : HtmlUITexture::Sample::RGBA;
-    if (!analytic && sample == HtmlUITexture::Sample::RGBA)
+    if (!analytic && sample == HtmlUITexture::Sample::RGBA && colourScale == 1.0f)
         return noClip;
     clipScratch = analytic ? clipScopes[(size_t)activeClipScope].clip : noClip;
+    clipScratch.scale[0] = colourScale;
+    if (analytic){
+        // drawn under another element transform than the masks' (planned to be free of
+        // perspective): the shaders map the fragment into the masks' space
+        const int maskTransform = clipScopes[(size_t)activeClipScope].maskTransform;
+        const Rml::Matrix4f* mask = maskTransform < 0 ? nullptr : &commandMatrices[(size_t)maskTransform];
+        const Rml::Matrix4f* content = replayTransform < 0 ? nullptr : &commandMatrices[(size_t)replayTransform];
+        if (!sameMatrix(mask, content)){
+            const ClipSpaceMap map = relativeClipMap(mask, content);
+            if (map.valid){
+                const float rows[2][4] = {{map.x.x, map.y.x, map.offset.x, 0.0f}, {map.x.y, map.y.y, map.offset.y, 0.0f}};
+                std::memcpy(clipScratch.map, rows, sizeof(rows));
+            }
+        }
+    }
     switch (sample){
     case HtmlUITexture::Sample::RGBA:
         clipScratch.params[1] = 0.0f;
@@ -354,6 +443,7 @@ HtmlUIPrimitive RmlRenderer::toInstance(const Rml::BoxPrimitive& primitive, Rml:
     switch (primitive.kind){
     case Rml::BoxPrimitive::Kind::Box:
         instance.params[0] = (float)HtmlUIPrimitive::BOX;
+        instance.params[1] = std::min(std::max(primitive.opacity, 0.0f), 1.0f);
         for (int side = 0; side < 4; side++){
             instance.d[side] = std::max(primitive.border_widths[side], 0.0f);
             instance.e[side] = std::max(primitive.fill_insets[side], 0.0f);
@@ -401,6 +491,18 @@ HtmlUIPrimitive RmlRenderer::toInstance(const Rml::BoxPrimitive& primitive, Rml:
     }
     }
     return instance;
+}
+
+bool RmlRenderer::SetColourScale(float scale){
+    // (#268) a brightness() folded into the draws: every program that draws the element's
+    // geometry takes it (u_fs_htmluiClip's scale, the gradients' stops); RmlUi folds no effect
+    scale = std::min(std::max(scale, 0.0f), 1.0f);
+    if (recording){
+        recordCommand(CommandType::COLOUR_SCALE).x = scale;
+        return true;
+    }
+    colourScale = scale;
+    return true;
 }
 
 bool RmlRenderer::SupportsGradientPrimitive(Rml::CompiledShaderHandle handle){
@@ -712,9 +814,13 @@ void RmlRenderer::planClipScopes(){
             regions.push_back(region);
         }
 
-        // one polygon per scope fits u_fs_htmluiClip
+        // one polygon per scope fits u_fs_htmluiClip; the shapes of one space
         if (polygons > 1)
             analytic = false;
+        for (const Mask& mask : masks){
+            if (!sameMatrix(matrixOf(mask.transform), matrixOf(masks[0].transform)))
+                analytic = false;
+        }
 
         // the content: up to the next clip change
         int contentTransform = t;
@@ -727,22 +833,32 @@ void RmlRenderer::planClipScopes(){
             }
             return true;
         };
+        // U129, U163, U164: content under a transform of its own (a scroll's overshoot translate, a
+        // shine moving under its clip or the clip's turned ancestor, a turning image) keeps the
+        // analytic clip unless one of the two has perspective (currentClipParams maps it)
+        int checkedTransform = -2;
         auto checkBounds = [&](const Rml::Rectanglef& b, Rml::Vector2f translation){
-            if (analytic){
-                for (const Mask& mask : masks){
-                    if (!sameMatrix(matrixOf(mask.transform), matrixOf(contentTransform)))
-                        analytic = false;
-                }
+            if (analytic && contentTransform != checkedTransform){
+                checkedTransform = contentTransform;
+                const Rml::Matrix4f* mask = matrixOf(masks[0].transform);
+                if (!sameMatrix(mask, matrixOf(contentTransform)) && !relativeClipMap(mask, matrixOf(contentTransform)).valid)
+                    analytic = false;
             }
             if (!elidable)
                 return;
+            const float x0 = b.Left() + translation.x, y0 = b.Top() + translation.y;
+            const float x1 = b.Right() + translation.x, y1 = b.Bottom() + translation.y;
             const AxisMap map = axisMapOf(matrixOf(contentTransform));
-            if (!map.valid){
+            RectF drawn;
+            if (map.valid){
+                drawn = mapRect(map, pixel, x0, y0, x1, y1);
+            }else if (!transformedBounds(commandMatrices[(size_t)contentTransform], pixel, x0, y0, x1, y1, drawn)){
                 elidable = false;
                 return;
             }
-            if (!admitted(mapRect(map, pixel, b.Left() + translation.x, b.Top() + translation.y, b.Right() + translation.x,
-                                  b.Bottom() + translation.y)))
+            // U164: a turned draw (a spinning image) lies within its bounds: inside the shapes'
+            // regions, the scissor clips it as the masks would
+            if (!admitted(drawn))
                 elidable = false;
         };
         auto checkGeometry = [&](RmlGeometry* geometry, Rml::Vector2f translation){
@@ -816,6 +932,7 @@ void RmlRenderer::planClipScopes(){
                 elidable = analytic = false;
                 break;
             case CommandType::CLIP_ENABLE:
+            case CommandType::COLOUR_SCALE:
                 break;
             }
         }
@@ -834,6 +951,7 @@ void RmlRenderer::planClipScopes(){
             scope.scissor = Rml::Rectanglei::FromCorners(p0, Rml::Math::Max(p0, Rml::Vector2i((int)x1, (int)y1)));
         }else if (analytic && primitivesFrame){
             scope.mode = ScopeMode::ANALYTIC;
+            scope.maskTransform = masks[0].transform;
             if (squareMasks){
                 // the rectangles' intersection, target px (a layer composite's clip)
                 RectF r = regions[0].rect;
@@ -919,6 +1037,7 @@ void RmlRenderer::planRuns(){
     bool stencil = false;
     uint8_t ref = 0;
     int scope = -1;          // the current scope, any mode
+    float scale = 1.0f;      // the colour scale (COLOUR_SCALE)
     BatchRun* run = nullptr;
     uint32_t chunkItemsUsed = 0;
     uint32_t transformIds = 0;
@@ -1017,7 +1136,8 @@ void RmlRenderer::planRuns(){
                 return RunBreak::COMMAND;
             if (run->kind != kind)
                 return RunBreak::KIND;
-            if (run->layer != layer || run->stencil != stencil || (stencil && run->stencilRef != ref) || run->scope != analyticScope)
+            if (run->layer != layer || run->stencil != stencil || (stencil && run->stencilRef != ref) || run->scope != analyticScope ||
+                run->colourScale != scale)
                 return RunBreak::CLIP;
             if (run->transformId != runTransformId)
                 return RunBreak::TRANSFORM;
@@ -1061,6 +1181,8 @@ void RmlRenderer::planRuns(){
             run->stencilRef = ref;
             run->scope = analyticScope;
             run->transformId = runTransformId;
+            run->elementTransform = folded ? -1 : transformIndex;
+            run->colourScale = scale;
             run->transform = (folded || transformIndex < 0) ? projection : projection * commandMatrices[(size_t)transformIndex];
             run->firstChunk = (uint32_t)batchChunks.size();
             run->firstMember = (uint32_t)batchMembers.size();
@@ -1131,6 +1253,10 @@ void RmlRenderer::planRuns(){
         }
         case CommandType::SCISSOR_ENABLE:
             scissorOn = c.flag != 0;
+            emit((uint32_t)ci);
+            break;
+        case CommandType::COLOUR_SCALE:
+            scale = c.x;
             emit((uint32_t)ci);
             break;
         case CommandType::SCISSOR_REGION:
@@ -1501,10 +1627,15 @@ void RmlRenderer::drawRun(const BatchRun& run){
         stencil.ref = run.stencilRef;
     }
     const PipelineState state = layerState(BlendMode::PREMULTIPLIED, ColorWriteMask::RGBA, stencil);
-    const int previousScope = activeClipScope;
+    const int previousScope = activeClipScope, previousTransform = replayTransform;
+    const float previousScale = colourScale;
     activeClipScope = run.scope;
+    replayTransform = run.elementTransform;
+    colourScale = run.colourScale;
     const ClipParams clipParams = currentClipParams(run.texture);
     activeClipScope = previousScope;
+    replayTransform = previousTransform;
+    colourScale = previousScale;
 
     // the run's chunks, contiguous ones of a page in one draw
     uint32_t c = run.firstChunk;

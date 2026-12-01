@@ -1007,7 +1007,8 @@ bool RenderSystem::renderOitAccumulation(CameraComponent& camera, Transform& cam
     lighting.oitParams = Vector4(std::max(camera.oitWeightScale, 1e-4f), 0.0f, 0.0f, 0.0f);
     const PipelineType accumulationPip = (msaaSamples > 1) ? PIP_MSAA : PIP_RTT;
     for (const TransparentRenderData& renderData : renders){
-        if (renderData.type != TransparentRenderType::MESH)
+        // (an entry of extra passes alone: its mesh's own entry accumulates the submeshes)
+        if (renderData.type != TransparentRenderType::MESH || renderData.extraPasses)
             continue;
         bool any = false;
         for (unsigned int i = 0; i < renderData.mesh->numSubmeshes && !any; i++)

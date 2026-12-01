@@ -1380,14 +1380,24 @@ bus holds, as in the app pause but apart from it; a source a script paused stays
 `unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
-`getVoiceCount()`.
+`getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
+driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
+its backend reports it; 0 without a device but that path).
+
+```lua run
+assert(AudioSystem.getDspTime() >= 0)
+assert(AudioSystem.getOutputLatency() >= 0)
+```
 
 `Audio` (static, free voices with no AudioSource): `Audio.play(eventOrClip [, opts])` -> `SoundHandle`
 (a Sound Event by GUID or `.soundevent` path, or a clip path; `opts = {target = GameObject (3D, follows
 it, stops when it is destroyed), position = Vector3 (3D, fixed), scene = Scene (the owner: it holds
 and stops with it; default the target's, else the main scene), volume = 1, pitch = 1, group = "SFX"
 (default the event's, else Master), delay = 0 (s), unscaled = false (the delay's time), loop = false
-(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop)}`; an unknown
+(a clip loops until `stop()` or its owner scene stops it; a Sound Event keeps its own loop), and for a voice with
+`target` or `position` its distance model as an AudioSource's: minDistance = 1, maxDistance = 1000, rolloff = 1,
+attenuation = `AudioSourceAttenuation.INVERSE_DISTANCE` (each replaces that value of the event's `spatial`),
+spatialBlend = 1 (0 plays 2D; between them a 2D voice with that share of its 3D gain and pan)}`; an unknown
 name gives an invalid handle and one warning per name per Play), `Audio.stopAll([group])` -> integer
 (the voices of `Audio.play`, triggers and one-shots, all or those on `group` or below it;
 `AudioSystem.stopAll()` also stops the sources' main voices). Inside a physics callback they run at
@@ -1409,7 +1419,10 @@ ignoreListenerPause = false}`; the playing track again does nothing; false for a
 `Audio.stopMusic([fade [, {sync}]])`, `Audio.advanceMusic()` -> bool (the section ends at its next loop end),
 `Audio.playStinger(eventOrClip [, sync = "beat"])` -> `SoundHandle` (on the next beat or bar, owned by the music),
 `Audio.getMusic()` -> string, `Audio.getMusicTime()` -> seconds, `Audio.getMusicPosition()` -> `{section, bar, beat,
-beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.onMusicBeat` (bar, beat) and
+beatFraction, bpm, beatsPerBar}` or nil (no music or no tempo). `Audio.setMusicVolume(volume [, seconds])` and
+`Audio.setMusicPitch(pitch [, seconds])` change the music live (a duck, a slow motion): on the playing track and every
+later one, reached linearly over unscaled `seconds` (default 0); the pitch moves the beats, the callbacks and
+`getMusicTime` with it. `Audio.getMusicVolume()`, `Audio.getMusicPitch()` (1 and 1 at each Play's start). `Audio.onMusicBeat` (bar, beat) and
 `Audio.onMusicSection` (section, clip) are called in the frame whose mix holds them: frame-accurate; a stinger or a
 synced switch is the sample-exact way. A time that is negative or not a number, or an unknown `sync`, is refused
 with one warning.
@@ -1418,6 +1431,9 @@ with one warning.
 assert(Audio.getMusic() == "")
 assert(Audio.getMusicPosition() == nil)
 assert(Audio.advanceMusic() == false)
+Audio.setMusicPitch(0.82)
+assert(math.abs(Audio.getMusicPitch() - 0.82) < 1e-6)
+Audio.setMusicPitch(1)
 Audio.onMusicBeat:add("doc", function(bar, beat) end)
 Audio.onMusicBeat:remove("doc")
 ```
@@ -1444,7 +1460,12 @@ Audio.stopAll("SFX")
 ```
 
 `AudioListener` (static, Unity's): `pause` (rw: every source but the `ignoreListenerPause` ones
-holds; a pause menu), `volume` (rw, 0..1, everything).
+holds; a pause menu), `volume` (rw, 0..1, everything). Where sounds are heard from is a component:
+`go:addAudioListener()` / `getAudioListener()` / `removeAudioListener()` (an `AudioListenerComponent`, `enabled`);
+without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZone()` / `removeAudioReverbZone()`
+(an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
+`width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
+0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
@@ -2332,6 +2353,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights`, `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
 | `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
+| `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
 | `vertexCount` | ro (Unity's `Mesh.vertexCount`) |
 | `setGeometry{positions, normals, uvs, colors, indices, dynamic}` | method: the mesh's geometry from arrays at runtime (Unity's `Mesh.vertices`, `normals`, `uv`, `colors`, `triangles`): one triangle submesh, each array a list of vectors or a flat list of numbers (3, 3, 2, 4 a vertex). Left out: smooth normals from the triangles, uv (0, 0), white (`colors` are linear and tint as a model's vertex colours do), the vertices in order. `indices` are 0-based, three a triangle, counter-clockwise from the front; 32-bit past 65,536 vertices. `dynamic = true` for geometry rebuilt often: while the vertex and index counts stay, the GPU buffers are rewritten in place. An array that does not fit is an error naming it. On a `Mesh(scene)` or a Primitive; it replaces what a Primitive made |
@@ -2414,7 +2436,9 @@ factors) with `blendOpAlpha` for the alpha channel: Unity's `Blend DstColor SrcC
 `extraPass` (`MaterialPass`, edited in place on the copy, then `setMaterial`): one more draw
 of the submesh after its mesh's main draws (`order = MaterialPassOrder.BEFORE`: ahead of
 them; on a mesh of several submeshes every After pass draws after all of its submeshes and
-every Before pass ahead of all of them, in submesh order) with its own
+every Before pass ahead of all of them, in submesh order; `TRANSPARENT`: in the transparent
+queue, sorted at the object's distance by the material's `sortPriority`, after every opaque
+draw) with its own
 `shader` (`""`: none), the same state fields as the material plus `stencil` and `colorWrite`,
 and the same parameter/texture/feature methods (`setShaderCubeTexture` included), resolved
 against its own shader; e.g.
@@ -3265,8 +3289,11 @@ Clips that vary (footsteps, hits: no repeats, random pitch and volume) need no s
 
 Methods: `play()`, `pause()`, `stop()`, `seek(t)`, `loadSound(path)` (the old clip stays cached, so
 switching back decodes nothing), `destroySound()` (stops it and frees its clip when nothing else holds
-it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`,
-`getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
+it), `isPlaying()`, `isPaused()`, `isStopped()`, `getLength()` (0 until `loadState` is Loaded), `getPlayingTime()`
+(the mixed position, read once a frame), `getPlaybackTime()` (where the speaker is now: read live, less the start
+delay and `AudioSystem.getOutputLatency()` at its pitch; a rhythm game's clock), `playScheduled(dspTime)` (Unity's
+PlayScheduled: its first sample at that `AudioSystem.getDspTime()`; sample-accurate on the deterministic driver, within
+a mix block on a device; two stems scheduled at one time start together), `getGameObject()`, `setMinMaxDistance(min, max)`, `setInaudibleBehavior(mustTick, kill)`,
 `getAudioSourceComponent()`. `AudioSource(scene)` makes a 2D source on a new GameObject,
 `AudioSource(scene, true)` a 3D one; `getGameObject()` always works (an entity without a Transform
 gets one and stays 2D).
@@ -4140,7 +4167,7 @@ a:setOnComplete(function() Log.print("arrived") end)   -- Once only
 | `getLength()`, `evaluate(t)` (t 0-1), `evaluateAtDistance(d)`, `getPosition(t)`, `tToDistance(t)`, `distanceToT(d)` | |
 | `getClosestPoint(v)`, `getClosestPointXZ(x, z)`, `getSignedDistance(v)` (to the tube: < 0 inside), `getSignedDistanceXZ(x, z)` (a closed spline's inside is < 0), `getSignedDistanceBandXZ(x, z)` (a ring, never a disc) | |
 | `sampleUniform(n)` (frames), `resample(spacing)`, `simplify(tolerance)` (knots removed) | |
-| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
+| SplineExtrude `shape` (`SplineExtrudeShape`), `widthSource`, `width`, `edgeDrop`, `edgeInset`, `crownRise`, `shoulderWidth`, `shoulderDrop`, `thickness`, `height`, `grade` (`SplineGrade`), `stepHeight`, `tubeSides`, `maxHalfWidth`, `waterEdgeDrop`, `flow`, `flowSpeed`, `tilesPerMetreU/V`, `uvOffset` (Vector2, added after the tiling), `levelCourseV`, `corners` (`SplineCornerStyle`), `endCaps`, `endTaper`, `lateralOffset`, `verticalOffset`, `conform` (`SplineConform`), `slopeBlend`, `stationSpacing`, `collision` (`SplineCollision`) | rw; `vertexCount`, `chunkCount`, `pending` ro; `rebuild()` |
 | SplineInstantiate `mode` (`SplineInstantiateMode`), `spacing`, `fit` (`SplineSpacingFit`), `postPitch`, `spanMaxStretch`, `fenceGrade`, `crestPitch`, `lateralOffset`, `verticalOffset`, `spacingJitter`, `yawJitter`, `lateralJitter`, `scaleRange` (Vector2), `dropout`, `seed`, `endTrim`, `plantMode` (`SplinePlantMode`), `maxTilt`, `conform`, `slopeBlend`, `stationSpacing` | rw; `addItem(path, weight)`, `clearItems()`, `itemCount`, `instanceCount`, `pending`, `rebuild()` |
 | SplineAnimate `spline` (the GameObject with the Spline), `method` (`SplineAnimateMethod`), `duration`, `speed`, `loop` (`SplineLoop`), `easing` (`SplineEasing`), `alignment` (`SplineAlignment`), `startOffset` (0-1), `lateralOffset`, `verticalOffset`, `playOnAwake` | rw |
 | `play()`, `pause()`, `restart()`, `playing`, `completed`, `normalizedTime`, `distance` (rw: moves the follower) | constant world speed along the curve; a 2D spline turns the follower about Z |
@@ -4315,7 +4342,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialCullMode` | `AUTO`, `BACK`, `FRONT`, `OFF` |
 | `MaterialDepthWrite` | `AUTO`, `ENABLED`, `DISABLED` |
 | `MaterialDepthTest` | `AUTO`, `LESS`, `LESS_EQUAL`, `EQUAL`, `GREATER_EQUAL`, `GREATER`, `NOT_EQUAL`, `ALWAYS` |
-| `MaterialPassOrder` | `AFTER`, `BEFORE` |
+| `MaterialPassOrder` | `AFTER`, `BEFORE`, `TRANSPARENT` |
 | `MaterialStencilCompare` | `AUTO`, `DISABLED`, `NEVER`, `LESS`, `EQUAL`, `LESS_EQUAL`, `GREATER`, `NOT_EQUAL`, `GREATER_EQUAL`, `ALWAYS` |
 | `MaterialStencilOp` | `KEEP`, `ZERO`, `REPLACE`, `INCR_CLAMP`, `DECR_CLAMP`, `INVERT`, `INCR_WRAP`, `DECR_WRAP` |
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |

@@ -16,6 +16,7 @@
 #include "SceneBackup.h"
 #include "diag/CrashHandler.h"
 #include "Project.h"
+#include "toolchains/Toolchains.h"
 #include "export/SizeBudget.h"
 #include "util/TitleArtLanguage.h"
 #include "localization/StringTableDocument.h"
@@ -43,6 +44,7 @@
 #include "reflect/Reflect.h"
 #include "input/InputActions.h"
 #include "players/PlayerRuntimes.h"
+#include "export/EngineLibrary.h"
 #include "texture/TextureCookQueue.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureImportSettings.h"
@@ -55,6 +57,7 @@
 #include "export/AssetStripping.h"
 #include "util/CxxStandards.h"
 #include "util/FileUtils.h"
+#include "util/NativeExportAndroid.h"
 #include "util/NativePlugins.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
@@ -1575,6 +1578,10 @@ std::vector<Setting> mcpSettingsTable() {
         nameChoice("player.build_method", "Build Settings > Build Method: auto (a prebuilt player unless the project needs native code), prebuilt or compile.",
                    {"auto", "prebuilt", "compile"}, [](Project& p) { return p.getBuildMethod(); },
                    [](Project& p, const std::string& v) { p.setBuildMethod(v); });
+        nameChoice("player.engine_library", "Build Settings > Engine Library of a compiled build: auto (the prebuilt engine library when it "
+                   "fits, else the engine compiles), prebuilt (fail when it cannot be used) or local (always compile the engine).",
+                   {"auto", "prebuilt", "local"}, [](Project& p) { return p.getEngineLibrary(); },
+                   [](Project& p, const std::string& v) { p.setEngineLibrary(v); });
         add(boolSetting("player.pack_content", "Prebuilt builds keep their content in one content.jpak (the web always packs it).",
                         [](Project& p) { return p.isPackContent(); }, [](Project& p, bool v) { p.setPackContent(v); }));
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
@@ -1964,6 +1971,12 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradleProperties; },
                             [](const std::string& v) { return (v.find('=') == std::string::npos || v.find('=') == 0 || v.find('\n') != std::string::npos)
                                 ? std::string("is not a key=value line") : std::string(); }));
+        add(stringListField("android.gradle_plugins", "Native plugins: Gradle plugins \"plugin.id:version\" (com.google.gms.google-services:4.4.2), "
+                            "declared at the root and applied to the app module; their config files (google-services.json) go at the top "
+                            "of plugins/native/android.",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().gradlePlugins; },
+                            [](const std::string& v) { return NativeExportAndroid::gradlePluginLine(v).empty()
+                                ? std::string("is not a Gradle plugin (plugin.id:version)") : std::string(); }));
         add(stringListField("android.extra_permissions", "Native plugins: <uses-permission> by full name (com.google.android.gms.permission.AD_ID).",
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
@@ -4791,6 +4804,29 @@ std::vector<Setting> mcpSettingsTable() {
         };
         toolPreference("preferences.android_sdk_path", "androidSdk", "External Tools: the Android SDK of prebuilt Android builds (\"\" = ANDROID_HOME / ANDROID_SDK_ROOT).");
         toolPreference("preferences.jdk_path", "jdk", "External Tools: the JDK (keytool, jarsigner, java) of Android builds (\"\" = JAVA_HOME / PATH).");
+        toolPreference("preferences.gradle_path", "gradle", "External Tools: your own Gradle for Android template builds, used unpinned (\"\" = the pinned Gradle the editor installs).");
+        {
+            // S102 R20, finding 5: the pinned Clang toolchain unless the user picks the system's compiler
+            Setting s;
+            s.key = "preferences.linux_compiler";
+            s.type = "enum";
+            s.values = {"pinned", "system"};
+            s.preference = true;
+            s.description = "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain the editor installs, the "
+                            "players' own. system: the system's compiler, which the build reports as unpinned.";
+            s.get = [](SettingsContext&) {
+                return Json(AppSettings::getExternalToolPath("linuxCompiler") == "system" ? "system" : "pinned");
+            };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value.get<std::string>() != "pinned" && value.get<std::string>() != "system")) {
+                    error = "must be pinned or system";
+                    return false;
+                }
+                if (apply) AppSettings::setExternalToolPath("linuxCompiler", value.get<std::string>() == "system" ? "system" : "");
+                return true;
+            };
+            add(s);
+        }
         toolPreference("preferences.adb_path", "adb", "External Tools: adb of Build And Run on Android devices (\"\" = the Android SDK's platform-tools, then PATH).");
         toolPreference("preferences.steamcmd_path", "steamcmd", "External Tools: SteamCMD for Steam uploads (\"\" = STEAMCMD_HOME / PATH).");
         toolPreference("preferences.rcodesign_path", "rcodesign", "External Tools: rcodesign, which signs macOS builds on any computer (\"\" = PATH).");
@@ -4933,6 +4969,7 @@ const Placement placements[] = {
     {"player.include_tests", "Player", "Publishing Settings", "Include Tests", "tests run_tests run-tests development"},
     {"player.pack_native_resources", "Player", "Publishing Settings", "Native Resource Pack", "resources pak"},
     {"player.build_method", "Player", "Publishing Settings", "Build Method", "prebuilt compile player"},
+    {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
@@ -5170,6 +5207,7 @@ const Placement placements[] = {
     {"android.gradle_dependencies", "Native Plugins", "Android", "Gradle Dependencies", "android gradle dependencies sdk api implementation"},
     {"android.gradle_repositories", "Native Plugins", "Android", "Maven Repositories", "android gradle maven repository url"},
     {"android.gradle_properties", "Native Plugins", "Android", "Gradle Properties", "android gradle properties"},
+    {"android.gradle_plugins", "Native Plugins", "Android", "Gradle Plugins", "android gradle plugins google-services firebase crashlytics"},
     {"android.extra_permissions", "Native Plugins", "Android", "Extra Permissions", "android uses-permission permissions"},
     {"android.manifest_xml", "Native Plugins", "Android", "Manifest XML", "android manifest xml queries uses-feature"},
     {"android.manifest_application_xml", "Native Plugins", "Android", "Application XML", "android manifest application xml meta-data activity provider"},
@@ -5208,6 +5246,8 @@ const Placement placements[] = {
     {"preferences.ffmpeg_path", "External Tools", "Video Import", "FFmpeg", "video av1"},
     {"preferences.android_sdk_path", "External Tools", "Shipping", "Android SDK", "android sdk aapt2 apksigner build-tools"},
     {"preferences.jdk_path", "External Tools", "Shipping", "JDK", "java keytool jarsigner"},
+    {"preferences.gradle_path", "External Tools", "Shipping", "Gradle", "gradle android template wrapper"},
+    {"preferences.linux_compiler", "External Tools", "Toolchains", "Linux Compiler", "linux clang gcc system compiler toolchain pinned"},
     {"preferences.adb_path", "External Tools", "Shipping", "adb", "android device emulator run device platform-tools"},
     {"preferences.steamcmd_path", "External Tools", "Shipping", "SteamCMD", "steam upload steampipe"},
     {"preferences.rcodesign_path", "External Tools", "Shipping", "rcodesign", "macos signing codesign"},
@@ -5550,6 +5590,26 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             for (const PlayerInfo& info : PlayerRuntimes::list()) players.push_back(Json{{"id", info.id}, {"engine_version", info.engineVersion}});
             return players;
         }, "The installed prebuilt player runtimes: Remove, Install from file... (install_player_runtime installs one)."));
+    addOrAbort(registry, uiRow("preferences.engine_libraries", "External Tools", "Shipping", "Engine Libraries",
+        "prebuilt engine library c++ scripts download install remove",
+        [](SettingsContext&) {
+            Json libraries = Json::array();
+            for (const EngineLibraryInfo& info : EngineLibrary::list())
+                libraries.push_back(Json{{"id", EngineLibrary::qualifiedId(info.id)}, {"engine_version", info.engineVersion}});
+            return libraries;
+        }, "The installed prebuilt engine libraries: Remove, Install from file... (jasperengine-editor players download enginelib-<id>)."));
+    // S102 R11, S103 R1: the pinned toolchains and the vendor ones, each with its state and what fixes it
+    addOrAbort(registry, uiRow("preferences.toolchains", "External Tools", "Toolchains", "Toolchains",
+        "android sdk ndk jdk gradle emsdk emscripten clang linux visual studio xcode install licence",
+        [](SettingsContext&) {
+            Json tools = Json::array();
+            for (const toolchains::Probe& p : toolchains::probeAll(toolchains::toolIds())) {
+                Json item{{"tool", p.tool}, {"status", toolchains::statusCode(p.status)}, {"pinned", p.pinned}};
+                if (!p.next.empty()) item["next"] = p.next;
+                tools.push_back(item);
+            }
+            return tools;
+        }, "The toolchains native builds need, installed with Install (the CLI: jasperengine-editor toolchains install <tool>)."));
     const char* general = "General";
     addOrAbort(registry, uiRow("preferences.editor_vsync", general, "", "Editor VSync", "vertical sync refresh",
         [](SettingsContext&) { return Json(AppSettings::getEditorVSyncEnabled()); }));

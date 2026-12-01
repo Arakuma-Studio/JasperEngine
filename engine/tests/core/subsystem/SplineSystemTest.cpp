@@ -121,6 +121,42 @@ TEST_F(SplineSystemTest, ExtrudeBuildsEngineOwnedChunks){
     EXPECT_FALSE(system->getGeneratedBounds(owner).isNull());
 }
 
+// #408: a Custom profile naming materials gives the Mesh a material slot per index and every chunk
+// a submesh per material, each drawn with its slot's material
+TEST_F(SplineSystemTest, CustomProfileMaterialsBecomeSubmeshes){
+    const Entity owner = road(5, 10.0f, SplineExtrudeShape::Custom);
+    SplineExtrudeComponent& extrude = scene->getComponent<SplineExtrudeComponent>(owner);
+    extrude.customProfile = {{Vector2(-1.0f, 0.0f)}, {Vector2(-0.8f, 0.0f)}, {Vector2(0.8f, 0.0f)}, {Vector2(1.0f, 0.0f)}};
+    // the curbs (outer faces) material 1, the asphalt 0, atlas columns across
+    extrude.customProfile[0].materialIndex = 1;
+    extrude.customProfile[2].materialIndex = 1;
+    for (size_t i = 0; i < extrude.customProfile.size(); i++)
+        extrude.customProfile[i].v = 0.25f * (float)i;
+    system->update(0.016);
+    system->rebuildNow(owner);
+    system->update(0.016);
+    MeshComponent& template_ = scene->getComponent<MeshComponent>(owner);
+    ASSERT_EQ(template_.numSubmeshes, 2u) << "the Mesh has no slot for material 1";
+    template_.submeshes[1].material.baseColorFactor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    system->update(0.016);
+    const std::vector<Entity> chunks = system->getGeneratedEntities(owner);
+    ASSERT_FALSE(chunks.empty());
+    for (Entity chunk : chunks){
+        const MeshComponent& mesh = scene->getComponent<MeshComponent>(chunk);
+        ASSERT_EQ(mesh.numSubmeshes, 2u);
+        unsigned int indices = 0;
+        for (unsigned int s = 0; s < 2; s++){
+            auto range = mesh.submeshes[s].attributes.find(AttributeType::INDEX);
+            ASSERT_NE(range, mesh.submeshes[s].attributes.end()) << "submesh " << s << " has no index range";
+            EXPECT_GT(range->second.getCount(), 0u);
+            indices += range->second.getCount();
+        }
+        EXPECT_EQ(indices, mesh.indices.getCount()) << "every triangle in one submesh";
+        EXPECT_TRUE(mesh.submeshes[1].material.baseColorFactor == Vector4(1.0f, 0.0f, 0.0f, 1.0f)) << "slot 1's material";
+        EXPECT_FALSE(mesh.submeshes[0].material.baseColorFactor == mesh.submeshes[1].material.baseColorFactor);
+    }
+}
+
 TEST_F(SplineSystemTest, OnlyTheChunksAChangeTouchesRebuild){
     // ~400 units: several 64-unit chunks; moving the last knot leaves the first chunks as they were
     const Entity owner = road(41, 10.0f);

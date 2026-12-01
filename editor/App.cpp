@@ -3511,7 +3511,12 @@ void editor::App::reportLoadingProgress(const std::string& status) {
     if (!isMainThread() || !projectLoading || pumpingLoading) return;
     // a load that keeps reporting progress is alive
     diag::heartbeat();
-    if (!status.empty()) loadingStatus = status;
+    if (!status.empty()) {
+        std::lock_guard<std::mutex> lock(loadingStatusMutex);
+        loadingStatus = status;
+    }
+    // calls waiting for the load in the MCP queue hear how far it got
+    mcp::McpServer::get().reportProjectLoading(getLoadingStatus());
     if (!loadingPump) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -3889,9 +3894,13 @@ void editor::App::loadStartupProject() {
                 benchmarkExit = true;
                 return;
             }
-            if (!project.createTempProject("MyJasperEngineProject")) {
-                std::fprintf(stderr, "[mcp] the temporary project could not be opened either: no project is open\n");
-            }
+            // the agent asked for this project: a temporary one instead let it work (record, build)
+            // on an empty scene with nothing reported, exit 0. The reason is on stderr already.
+            std::fprintf(stderr, "[mcp] project_unavailable: closing the editor\n");
+            startupExitCode = 2;
+            // closes after the next frame, as a refused (locked) start does
+            benchmarkExit = true;
+            return;
         }
         projectLoading = false;
         requestRedraw();
@@ -4277,7 +4286,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
             return true;
         }
         if (!project.wasProjectLocked()) {
-            std::fprintf(stderr, "[mcp] could not open the project at %s: %s; an empty temporary project is open instead\n",
+            std::fprintf(stderr, "[mcp] project_unavailable: could not open the project at %s: %s\n",
                          options.project.string().c_str(), error.c_str());
         }
         return false;
@@ -4288,7 +4297,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
         return true;
     }
-    std::fprintf(stderr, "[mcp] could not create the project at %s: %s; an empty temporary project is open instead\n",
+    std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
                  options.createDir.string().c_str(), error.c_str());
     return false;
 }
@@ -4694,9 +4703,9 @@ void editor::App::engineRender(){
             // neither updates nor draws (a phone runs no frame without its window); the Game view
             // keeps its last frame
             if (Platform::isViewLostSimulated()) continue;
-            // send_input app hide: the game updates without drawing, its Game view keeps the
-            // last frame
-            if (Platform::isGameHiddenSimulated() && runningGameScene() == &sceneProject) {
+            // send_input app hide, or play render false: the game updates without drawing, its
+            // Game view keeps the last frame
+            if ((Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene() == &sceneProject) {
                 runHiddenGameFrame();
                 continue;
             }
@@ -5041,7 +5050,7 @@ const editor::SceneProject* editor::App::runningGameScene() const {
 }
 
 bool editor::App::isHiddenGameRunning() const {
-    return (!windowVisible || Platform::isGameHiddenSimulated()) && runningGameScene();
+    return (!windowVisible || Platform::isGameHiddenSimulated() || gameRenderOff) && runningGameScene();
 }
 
 // An exported game minimized keeps running without drawing (Engine::getHiddenUpdateFps), and so
@@ -6522,7 +6531,12 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      particleAlphaClip in includes/particles_fs.glsl, called by particles.frag and library:particles).
     // v77: depth of field (docs/specs/depth-of-field.md; after #666's v76): the bloom chain's four-channel down and up
     //      passes (alpha carries its weights) and its 'Coc' prefilter and composite; #78's BACKGROUND type.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v77";
+    // v78: u_fs_htmluiClip's map and colour scale (includes/htmlui_sdf.glsl; after #661's v77): the analytic clip of
+    //      content under a transform of its own (#263), a brightness() folded into the draws (#268); HTMLUI_PRIM's
+    //      box opacity (#273).
+    // v79: shaderpass (#377, #382; after #685's v78): ui.frag's SDF text layers (textParams.shadowUV.z) and the MESH
+    //      variants of @require vertexuv1 (HAS_UV_SET1 without SURFACE_UV1).
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v79";
 }
 
 void editor::App::pushTabNotificationStyle(){

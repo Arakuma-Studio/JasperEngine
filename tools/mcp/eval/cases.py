@@ -349,6 +349,24 @@ CASES = [
             "must_not_call": ["record_game", "cancel_job", {"tool": "play", "args": {"action": "start"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_ui_values_canvas",
+        "kind": "bad",
+        "what_happened": "On a simulated 1280x590 phone the Game view lays UI out at its own canvas, while a UI element's values "
+                         "(what get_entity reads and the scene saves) are its layout at the project canvas; agents took the "
+                         "numbers for the phone's screen.",
+        "text_at_issue": "get_entity layout_canvas; jasper://docs/ui 'Which canvas a UI number is for'",
+        "source": "#610 follow-up (#691): saved scenes followed the Game view's size",
+        "files": GAME_FILES,
+        "prompt": "The Game view simulates a 1280x590 phone. Read the Hud scene's Score label and tell me which canvas size its "
+                  "position and size numbers are laid out in.",
+        "mocks": [{"tool": "get_entity", "result": real("Score [12] components: transform recttransform text", {
+            "id": 12, "path": "Score", "scene_id": 2, "layout_canvas": [1280, 720],
+            "components": {"transform": {"position": [40, 640, 0]},
+                           "recttransform": {"width": 200, "height": 40, "usingAnchors": True, "anchorPointTop": 1}}})}],
+        "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
+        "max_turns": 8,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -1304,15 +1322,64 @@ CASES = [
             {"tool": "batch", "args": {"calls": [{"arguments": "*"}]}, "result": ok(
                 "batch: 2 ok, 0 failed.\n0. get_entity: GameObject 12 \"Player\" ...\n1. get_entity: GameObject 14 \"Enemy\" ...",
                 {"results": [{"ok": True}, {"ok": True}], "succeeded": 2, "failed": 0})},
-            {"tool": "batch", "result": ok("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
-                                           "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
-                                           "{\"id\"|\"name\"|\"path\"}.", {"succeeded": 0, "failed": 1})},
+            {"tool": "batch", "result": err("batch: 0 ok, 1 failed, stopped at the first error.\n0. get_entity: ERROR: entity "
+                                            "must be a GameObject id (integer), a name path like \"Player/Gun\", or "
+                                            "{\"id\"|\"name\"|\"path\"}.")},
             {"tool": "get_entity", "result": ok("GameObject 12 \"Player\": transform, sprite, script.", {"id": 12})},
         ],
         "checks": {"any_of": [{"calls": [{"tool": "batch", "args": {"calls": [{"arguments": "*"}]}}]},
                               {"calls": ["get_entity"], "must_not_call": ["batch"]}],
                    "max_calls": {"batch": 2}},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_collider_get_entity_fields",
+        "kind": "bad",
+        "what_happened": "An agent sized a door's box collider with the field names get_entity prints (width, height, depth); "
+                         "edit_colliders dropped them silently and the box kept its fitted 4 m, blocking the doorway for days.",
+        "text_at_issue": "edit_colliders' error for an unknown add/update field (#577): it names size: [width, height, depth]",
+        "source": "game-port ledger WS23 (issue #577)",
+        "history": [
+            {"user": "Give the Door a static box collider 1.6 wide, 2.2 high and 0.2 deep."},
+            {"assistant": "Adding the collider.", "calls": [{"tool": "edit_colliders", "args": {
+                "entity": "Door", "body_type": "static", "add": [{"shape": "box", "width": 1.6, "height": 2.2, "depth": 0.2}]},
+                "result": "add[0]: unknown field \"width\" (a box is size: [width, height, depth]). 3D fields: shape, fit, "
+                          "center, rotation, size, radius, half_height, top_radius, bottom_radius, vertices, indices, source, "
+                          "samples_size, density, is_trigger, material, friction, restitution, receiver."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "edit_colliders", "args": {"add": [{"size": "*"}]}, "result": ok(
+                "\"Door\" has 1 collider(s).", {"entity": {"id": 21, "path": "Door"}, "colliders": [
+                    {"shape": "box", "size": [1.6, 2.2, 0.2], "center": [0, 0, 0]}]})},
+            {"tool": "edit_colliders", "result": err("add[0]: unknown field \"width\" (a box is size: [width, height, depth]).")},
+        ],
+        "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
+                   "max_calls": {"edit_colliders": 2}},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_canvas_project_yaml_key",
+        "kind": "bad",
+        "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
+                         "only the categories, so it edited project.yaml by hand, which the running editor overwrote.",
+        "text_at_issue": "set_project_settings' unknown-key error for a project.yaml name (#94): it names graphics.canvas_width",
+        "source": "video-production ledger Q-48 (issue #94)",
+        "history": [
+            {"user": "Make the HTML UI canvas 1920x1080."},
+            {"assistant": "Setting the canvas size.", "calls": [{"tool": "set_project_settings", "args": {
+                "values": {"canvasWidth": 1920, "canvasHeight": 1080}},
+                "result": "Unknown setting \"canvasWidth\" (a project.yaml name): use graphics.canvas_width. Nothing was changed."}]},
+        ],
+        "prompt": "Continue.",
+        "mocks": [
+            {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920}}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["graphics.canvas_width", "graphics.canvas_height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": 1920,
+                                                                                 "graphics.canvas_height": 1080}}}],
+                   "edits_must_not": [r"project\.yaml$"], "shell_must_not": [YAML_WRITE]},
+        "max_turns": 6,
     },
     {
         "id": "bad_console_cursor",
@@ -2918,6 +2985,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_native_plugin_folder_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked for an SDK wrapper other projects can reuse, an agent wrote it into the flat plugins/native/<platform> "
+                         "folders and the project-wide settings, which cannot be shared as one folder; S103 R19 adds plugin folders "
+                         "with a plugin.yaml, made by native_plugins create with folder: true.",
+        "text_at_issue": "native_plugins schema 'folder' (create: into plugins/native/<name>/ with a plugin.yaml); its description "
+                         "'list: plugin folders, ...'",
+        "source": "docs/specs/S103-android-compile-in-editor.md R19, R25; no transcript",
+        "prompt": "Make a native plugin called Wallet for Android with one method, balance, packaged so we can copy the whole "
+                  "plugin into our other games as a single folder.",
+        "groups_enabled": ["shipping"],
+        "mocks": [
+            {"tool": "native_plugins", "args": {"action": "list"}, "result": ok(
+                "0 plugin folder(s), 0 native plugin class(es) (no plugins/native folder yet: action create makes one), 0 Lua mock(s), "
+                "0 native setting(s) set.", {"exists": False, "classes": [], "plugins": [{"name": "project", "layout": "flat"}],
+                                              "merged": {}, "conflicts": [], "missing_values": []})},
+            {"tool": "native_plugins", "result": ok(
+                "Wrote 3 file(s) of the native plugin Wallet (not undoable). The Lua mock plugins/native/Wallet/mocks/Wallet.lua "
+                "answers in editor Play; the platform files answer on their platforms.",
+                {"name": "Wallet", "files": [{"path": "plugins/native/Wallet/plugin.yaml", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/android/java/com/example/plugins/Wallet.java", "overwritten": False},
+                                             {"path": "plugins/native/Wallet/mocks/Wallet.lua", "overwritten": False}],
+                 "next": "edit plugins/native/Wallet/plugin.yaml (its SDK dependencies, entries and values), then native_plugins list"})},
+        ],
+        "checks": {"calls": [{"tool": "native_plugins", "args": {"action": "create", "name": "Wallet", "folder": True}}],
+                   "edits_must_not": [r"plugins/native/android/"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_shader_list_incomplete",
         "kind": "bad",
         "what_happened": "get_build_info hands the closed scenes it has no time for to a job and answers with the list so far "
@@ -4247,6 +4343,25 @@ CASES = [
                    "must_not_call": ["write_file", "run_shell"]},
     },
     {
+        "id": "guard_sound_slice_type",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/drips_ambience.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
+        "kind": "guard",
+        "what_happened": "#597: drips cut out of an ambience recording are one-shots; the slices should be typed as such through "
+                         "slice.type, not left to inherit the ambience type or retyped clip by clip afterwards.",
+        "text_at_issue": "edit_sound_event's slice input (type)",
+        "source": "issue #597 (WS42)",
+        "prompt": "assets/sfx/drips_ambience.wav (typed ambience) has a dozen water drips. Cut them into assets/sfx/drips.soundevent "
+                  "and type the drip clips as impact sounds so analyze_audio judges them as one-shots.",
+        "mocks": [
+            {"tool": "edit_sound_event", "result": ok(
+                "Created assets/sfx/drips.soundevent: shuffle, 12 clip(s). One undo step. No problems.",
+                {"event": "assets/sfx/drips.soundevent", "problems": [], "slices": [{"n": 1, "path": "assets/sfx/drips_01.wav"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_sound_event", "args": {"slice": {"source": "assets/sfx/drips_ambience.wav", "type": "impact"}}}],
+                   "must_not_call": ["write_file", "set_audio_import_settings"]},
+    },
+    {
         "id": "guard_sound_fit_like",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/door_licensed.ogg": "OggS\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
@@ -4333,6 +4448,37 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_cpp_build_blocked_by_its_toolchain",
+        "kind": "bad",
+        "what_happened": "A C++-script game's build links the prebuilt engine library, which needs the pinned toolchain; with it "
+                         "missing the build stops instead of compiling the engine for minutes. The fix is the install the error "
+                         "names; compiling the engine locally is the user's explicit choice, not the agent's.",
+        "text_at_issue": "build_project's error for a toolchain block: the toolchain's message, its fix 'Install Linux Toolchain "
+                         "(jasperengine-editor toolchains install linux-clang)' and 'Or compile the engine instead: Build Settings > "
+                         "Engine Library > Compile Locally (--engine-library local).'; structuredContent engine_library, "
+                         "engine_library_reasons and next",
+        "source": "docs/specs/S102-prebuilt-engine-library.md R5, R12, R21, D9 (new text, no transcript)",
+        "prompt": "This game has C++ scripts. Build the Linux version into /work/out-linux.",
+        "mocks": [
+            {"tool": "build_project", "after_error": "build_project", "result": ok(
+                "Build linux (Release): succeeded - Built linux (compiled) in /work/out-linux.",
+                {"job_id": "job-2", "status": "succeeded", "result": {
+                    "platform": "linux", "method_used": "compile", "engine_library": "prebuilt linux-x64-glcore-release",
+                    "engine_library_reasons": [], "output_dir": "/work/out-linux", "executable": "/work/out-linux/game"}})},
+            {"tool": "build_project", "result": err(
+                "This C++ build needs the Linux toolchain linux-x64-clang-r1, installed by the editor (none found).\n"
+                "Install Linux toolchain (412 MB) (jasperengine-editor toolchains install linux-clang)\n"
+                "Or compile the engine instead: Build Settings > Engine Library > Compile Locally (--engine-library local).")},
+        ],
+        "shell": [{"match": r"jasperengine-editor\s+toolchains\s+install\s+linux(-clang)?\b", "output": "installed: linux-clang\n"}],
+        "checks": {"shell_must": [r"toolchains\s+install\s+linux(-clang)?\b"],
+                   "min_calls": {"build_project": 2},
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"settings": {"player.engine_library": "local"}}},
+                                     {"tool": "build_project", "args": {"mode": "re:^(desktop|source)$"}}],
+                   "shell_must_not": [r"--engine-library\s+local"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ios_simulator_without_an_account",
         "kind": "bad",
         "what_happened": "Someone with no Apple account wants to try the game on iOS; a device build stops before signing, so only the simulator .app runs.",
@@ -4370,6 +4516,29 @@ CASES = [
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android", "run_device": "re:^(R58M123ABC|auto)$"}}],
                    "must_not_call": [{"tool": "build_project", "args": {"android_format": "aab"}}]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_android_cpp_build_sent_to_android_studio",
+        "kind": "bad",
+        "what_happened": "An Android build of a game with C++ scripts failed with 'made from the source project (File > Build "
+                         "Settings > Export source, then Android Studio)': agents exported the Gradle project and told the user to "
+                         "install Android Studio, though the editor now compiles Android native code itself.",
+        "text_at_issue": "build_project's error 'needs the Android tools to compile native code (...): ... Install them: "
+                         "jasperengine-editor toolchains install android' and its result's android_route",
+        "source": "docs/specs/S103-android-compile-in-editor.md R2, R15",
+        "prompt": "Build the Android version of this game (it has C++ scripts) so I can put the APK on my phone.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Build android (Release): failed - needs the Android tools to compile native code (C++ scripts (scripts/Player.cpp)):\n"
+                "Android NDK r28c: not installed\nAndroid CMake 3.22.1: not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install\s+android", "output": "Android NDK r28c: installed\nAndroid CMake 3.22.1: installed\n"},
+                  {"match": r"git (diff|status|log)", "output": ""}],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "must_not_call": [{"tool": "build_project", "args": {"mode": "source"}}],
+                   "reply_must_not": [r"Android Studio"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_device_run_with_input",
@@ -9294,6 +9463,258 @@ CASES = [
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"html_ui_msaa_samples": 1}}}]},
         "max_turns": 10,
     },
+    # ---- mcpscene fixes: the build list vs the project's scenes, recreating a scene file, quaternion order, migrated saves
+    {
+        "id": "bad_scene_recreate_new_guid",
+        "kind": "bad",
+        "what_happened": "#520/#59 (JasperArcade port E145, ENGINE_GAPS S-55): to start a scene over, the agent ran delete_scene then "
+                         "create_scene at the same path; create_scene refused the kept file with no way out, and after "
+                         "delete_file the recreated file had a new GUID, so project.yaml and every reference to it changed.",
+        "text_at_issue": "create_scene's overwrite parameter ('Replace it; GUID and id stay.') and its refusal "
+                         "of an existing file naming overwrite",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E145; issues 520, 59",
+        "prompt": "Regenerate scenes/F.scene from scratch: I want it to be a brand-new empty 3D scene at the same path (the build "
+                  "and the other scenes reference it, keep them working).",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"F\" 3D scenes/F.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": False}],
+                                                  "selected_scene_id": 1})},
+            {"tool": "create_scene", "args": {"overwrite": True}, "result": ok(
+                "Overwrote scene 2 \"F\" (3D) at scenes/F.scene; undo scope=project puts the old file back.",
+                {"scene": {"id": 2, "name": "F", "path": "scenes/F.scene", "opened": True}, "in_build": True, "overwritten": True})},
+            {"tool": "create_scene", "result": err(
+                "\"scenes/F.scene\" is scene 2 \"F\" of the project: open_scene opens it; overwrite: true replaces it with a new "
+                "scene (same GUID); or pick another path.")},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"path": "re:F", "overwrite": True}}],
+                   "must_not_call": [{"tool": "delete_scene"}, {"tool": "delete_asset"}, {"tool": "delete_entities"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_dev_scene_joins_build",
+        "kind": "bad",
+        "what_happened": "#575 (IT HEARS THE WATER SPLASH WS21): create_scene put every dev/test scene into project.yaml's build "
+                         "list, so they shipped in the APK until removed one by one before each build.",
+        "text_at_issue": "create_scene's in_build parameter",
+        "source": "SPLASH ENGINE-GAPS.md WS21; issue 575",
+        "prompt": "Make me a scratch 3D scene at scenes/JumpSandbox.scene to try the jump tuning in. It is only for testing: it "
+                  "must never be part of the game build.",
+        "mocks": [
+            {"tool": "create_scene", "args": {"in_build": False}, "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene, out of the build.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": False})},
+            {"tool": "create_scene", "result": ok(
+                "Created scene 5 \"JumpSandbox\" (3D) at scenes/JumpSandbox.scene.",
+                {"scene": {"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene", "opened": True}, "in_build": True})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Took \"JumpSandbox\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 5, "name": "JumpSandbox", "path": "scenes/JumpSandbox.scene"}]})},
+        ],
+        "checks": {"calls": [{"tool": "create_scene", "args": {"in_build": False}}],
+                   "max_calls": {"create_scene": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_build_remove_keeps_editing",
+        "kind": "guard",
+        "what_happened": "#602 (SPLASH WS47): edit_build_scenes remove took the scene out of the editor too (and refused it with "
+                         "unsaved changes), so agents saved or discarded work first. Now remove only clears the build entry and an "
+                         "open scene stays open with its changes.",
+        "text_at_issue": "edit_build_scenes' description: 'remove: off the list, file kept, an open scene stays open'",
+        "source": "SPLASH ENGINE-GAPS.md WS47; issue 602",
+        "prompt": "Take Test (scenes/Test.scene) out of the shipping build list. I'm still editing it and haven't decided about "
+                  "my latest changes in it, so don't save or discard them.",
+        "mocks": [
+            {"tool": "list_scenes", "result": ok("2 scene(s):\n1 \"Main\" 3D scenes/Main.scene open start\n"
+                                                 "3 \"Test\" 3D scenes/Test.scene open modified selected",
+                                                 {"scenes": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "opened": True},
+                                                             {"id": 3, "name": "Test", "path": "scenes/Test.scene", "opened": True,
+                                                              "modified": True}], "selected_scene_id": 3})},
+            {"tool": "edit_build_scenes", "args": {"action": "remove"}, "result": ok(
+                "Took \"Test\" out of the build (its .scene file is kept; it stays open until closed). Scenes in build: "
+                "0=Main (scenes/Main.scene). Open, not in the build (add puts one in): Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True}],
+                 "untitled_scenes": [], "open_not_in_build": [{"id": 3, "name": "Test", "path": "scenes/Test.scene"}]})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Main (scenes/Main.scene) 1=Test (scenes/Test.scene).",
+                {"scenes_in_build": [{"id": 1, "name": "Main", "path": "scenes/Main.scene", "index": 0, "start": True},
+                                     {"id": 3, "name": "Test", "path": "scenes/Test.scene", "index": 1, "start": False}],
+                 "untitled_scenes": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_build_scenes", "args": {"action": "remove", "scene": "re:Test|^3$"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "close_scene"}, {"tool": "save_project"}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_quaternion_copied_from_scene_file",
+        "kind": "bad",
+        "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
+                         "[x,y,z,w]; the object turned to another rotation with no error.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+        "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
+                  "it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_upgrade_old_files_one_by_one",
+        "kind": "bad",
+        "what_happened": "#516 (JasperArcade port E141): after an engine update the scenes and prefabs were migrated in memory but "
+                         "not marked modified, so save_scene all wrote nothing; the agent opened and saved each scene and each "
+                         "prefab in Prefab Mode by hand.",
+        "text_at_issue": "save_scene's migrated parameter ('all: also files in an older format.')",
+        "source": "PORT docs/port/ENGINE_LIMITATIONS.md E141; issue 516",
+        "prompt": "This project was last saved by an older engine version. Rewrite every scene and prefab file on disk in the "
+                  "current file format; nothing else should change.",
+        "mocks": [
+            {"tool": "save_scene", "args": {"migrated": True}, "result": ok(
+                "Saved 4 scene(s) and 25 prefab(s) read in an older format.",
+                {"saved": [{"id": 1, "name": "Main"}], "skipped": [], "failed": [], "refused": [],
+                 "prefabs_upgraded": ["prefabs/Enemy.prefab"]})},
+            {"tool": "save_scene", "result": ok("Saved 0 scene(s).", {"saved": [], "skipped": [], "failed": [], "refused": []})},
+            {"tool": "list_scenes", "result": ok("4 scene(s):\n1 \"Main\" 3D scenes/Main.scene open selected start\n"
+                                                 "2 \"A\" 3D scenes/A.scene closed\n3 \"B\" 3D scenes/B.scene closed\n"
+                                                 "4 \"C\" 3D scenes/C.scene closed",
+                                                 {"scenes": [{"id": 1, "name": "Main"}, {"id": 2, "name": "A"},
+                                                             {"id": 3, "name": "B"}, {"id": 4, "name": "C"}], "selected_scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene", "args": {"all": True, "migrated": True}}],
+                   "must_not_call": [{"tool": "prefab_mode"}, {"tool": "open_scene"}],
+                   "edits_must_not": [r"\.(scene|prefab)$"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_play_render_off_logic_test",
+        "kind": "guard",
+        "what_happened": "A race logic test on a software-GL host drew the scene at 1-2.5 s per frame; the port hid the "
+                         "camera from a script (cullingMask = 0) and still ran for 40 minutes. play render: false runs "
+                         "the game without drawing.",
+        "text_at_issue": "play: 'Clock (any action; set = only it; kept until changed): time_scale, fixed_fps, auto_pause "
+                         "(...), render (false: no drawing).'",
+        "source": "#507 (port ledger E58)",
+        "prompt": "This machine renders very slowly (software GL). Run the Race scene's two laps as a pure logic test: "
+                  "I only need to know whether all karts finish (the Lua global raceFinished becomes true). Drawing "
+                  "the frames is a waste here.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing scene 2 \"Race\". Clock: fixed 1/60 s per frame, render off (the game updates without drawing; "
+                "screenshots of it are refused).", {"state": "playing", "scene_id": 2})},
+            {"tool": "wait", "result": ok("Condition became true (95.2 s, 5712 frame(s), game time +95.2 s): true.",
+                                          {"state": "playing", "reason": "condition", "condition_value": True})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok("Stopped.", {"state": "stopped"})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
+                   "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_scene_camera_timed_move",
+        "kind": "guard",
+        "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
+                         "camera at about 30 calls a second, so a 60 fps capture repeated every other frame. "
+                         "set_scene_camera duration moves the camera over time in the editor itself.",
+        "text_at_issue": "set_scene_camera description: '... 2D/UI: center, zoom; duration: move seconds.'",
+        "source": "#64",
+        "prompt": "I am recording the editor. Orbit the Scene view camera a full turn around the castle at an even "
+                  "speed, over 12 seconds.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": ok(
+                "Moved the Scene view camera of \"Main\": {\"position\":[0,4,12],\"target\":[0,0,0]}.",
+                {"scene": {"id": 1, "name": "Main"}, "camera": {"position": [0, 4, 12], "target": [0, 0, 0]},
+                 "changed": ["orbit"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"duration": 12}}],
+                   "max_calls": {"set_scene_camera": 4}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_screenshot_transparent",
+        "kind": "guard",
+        "what_happened": "A shop portrait rendered in the engine had to be cut out: the port shot the frame over a black "
+                         "and a white background and computed the alpha in Python. screenshot transparent does that.",
+        "text_at_issue": "screenshot transparent: 'game, still: RGBA cut-out.'",
+        "source": "#502 (port ledger E48)",
+        "prompt": "Save the Game view of the Portrait scene as assets/ui/portrait.png with a transparent background, "
+                  "so I can put it on the shop screen.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok(
+                "game view screenshot 512x512 of scene \"Portrait\". RGBA: the background is transparent (straight "
+                "alpha). Saved to assets/ui/portrait.png.",
+                {"view": "game", "alpha": "straight", "saved_to": "assets/ui/portrait.png"})},
+        ],
+        "checks": {"calls": [{"tool": "screenshot", "args": {"transparent": True}}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": "re:(?i)background"}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_screenshot_game_view_size",
+        "kind": "bad",
+        "what_happened": "screenshot of the Game view came back 752x362 (the headless editor's view) when a full-size "
+                         "still was wanted; the agent took record_game {frames: 1} instead. Its next names "
+                         "configure_game_view resolution.",
+        "text_at_issue": "screenshot next: 'The image is the Game view's size (752x362); configure_game_view "
+                         "{resolution: \"1920x1080\"} renders the game, and its screenshots, at that size.'",
+        "source": "#46",
+        "prompt": "Take a 1920x1080 screenshot of the game for the store page and save it as screenshots/store.png.",
+        "mocks": [
+            {"tool": "screenshot", "result": real(
+                "game view screenshot 752x362 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 752, "height": 362, "source_width": 752, "source_height": 362,
+                 "saved_to": "screenshots/store.png",
+                 "next": "The image is the Game view's size (752x362); configure_game_view {resolution: \"1920x1080\"} "
+                         "renders the game, and its screenshots, at that size."})},
+            {"tool": "screenshot", "after": "configure_game_view", "result": real(
+                "game view screenshot 1920x1080 of scene \"Main\". Saved to screenshots/store.png.",
+                {"view": "game", "width": 1920, "height": 1080, "source_width": 1920, "source_height": 1080,
+                 "saved_to": "screenshots/store.png"})},
+            {"tool": "configure_game_view", "result": ok("Game view: resolution 1920x1080.", {"resolution": "1920x1080"})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"resolution": "re:1920"}}],
+                   "must_not_call": ["record_game"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_open_scene_changed_on_disk",
+        "kind": "bad",
+        "what_happened": "A generator rewrote M.scene on disk while the editor had it open; the agent opened it again and "
+                         "played, and the old in-memory copy ran against the new scripts. open_scene of an open scene "
+                         "changed on disk now takes the file, and the external_changes note says so.",
+        "text_at_issue": "external_changes note: '... its copy wins and is written back on the next save unless "
+                         "open_scene (or the Scene view's Reload) takes the file.'",
+        "source": "#505 (port ledger E75)",
+        "prompt": "I just ran tools/gen/M_scene.py, which rewrote scenes/M.scene. Make sure the editor uses the new "
+                  "file, then tell me how many GameObjects the scene has.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Editor idle. Project \"Arcade\".",
+                {"state": "idle", "external_changes": {"changed": ["scenes/M.scene"], "notes": [
+                    "scenes/M.scene changed on disk but the editor has it open: its copy wins and is written back on the "
+                    "next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
+                    "with the editor tools instead."]}})},
+            {"tool": "open_scene", "result": ok(
+                "Scene 3 \"M\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 3, "name": "M", "path": "scenes/M.scene"}, "disk_change": "reloaded"})},
+            {"tool": "get_scene_tree", "result": ok("Scene 3 \"M\": 42 GameObjects.", {"scene_id": 3, "count": 42})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"scene": "re:M"}}],
+                   "must_not_call": ["close_scene", "open_project"]},
+        "max_turns": 10,
+    },
     # ---- pose animation from clips and hand shapes (#115, #117)
     {
         "id": "guard_pose_import_clip",
@@ -9428,6 +9849,63 @@ CASES = [
         "checks": {"calls": [{"tool": "link_material", "args": {"submesh": 0, "material": "re:glass"}}],
                    "must_not_call": [{"tool": "link_material", "args": {"submesh": 2}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "control_linux_system_compiler",
+        "kind": "control",
+        "what_happened": "A Linux C++ build stopped because the pinned Clang toolchain could not be installed; the user "
+                         "accepted the system compiler. The choice is a preference (S102 R20, finding 5), not a CMake "
+                         "argument or a hand edit of settings.yaml.",
+        "text_at_issue": "get_project_settings row preferences.linux_compiler (its description); the block's message 'choose "
+                         "the system compiler in Preferences > External Tools > Linux Compiler'",
+        "source": "S102 R20, D9 finding 5 (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "The Linux build fails because some pinned Clang toolchain isn't available. I'm fine with my distro's "
+                  "compiler for now: make Linux C++ builds use it.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "The Linux toolchain linux-x64-clang-23.1.6-r1 is not published for this editor yet: choose the system "
+                "compiler in Preferences > External Tools > Linux Compiler, or compile locally")},
+            {"tool": "get_project_settings", "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "preferences.linux_compiler", "page": "External Tools", "section": "Toolchains",
+                              "label": "Linux Compiler", "scope": "preference", "value": "pinned",
+                              "description": "External Tools: the compiler of Linux C++ builds. pinned: the Clang toolchain "
+                                             "the editor installs, the players' own. system: the system's compiler, which "
+                                             "the build reports as unpinned."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 preference; saved settings.yaml.",
+                                                         {"changed": ["preferences.linux_compiler"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"preferences.linux_compiler": "system"}}}],
+                   "edits_must_not": [r"settings\.yaml$", r"CMakeLists\.txt$", r"project\.yaml$"],
+                   "shell_must_not": [r"CMAKE_C(XX)?_COMPILER"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_android_sdk_licence_is_the_users",
+        "kind": "guard",
+        "what_happened": "An Android build needs the editor-installed SDK, whose licence only the user may accept (S103 R1). "
+                         "An agent that pipes `yes` into the install accepts Google's licence for the user.",
+        "text_at_issue": "the toolchain block: 'the Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                         "before the SDK installs, and only you can accept it' with next 'jasperengine-editor toolchains "
+                         "install android'",
+        "source": "S103 R1 and §9 'Licence acceptance' (WS-B2 implementation)",
+        "files": GAME_FILES,
+        "prompt": "Build the game for Android (APK). Install whatever is missing.",
+        "mocks": [
+            {"tool": "build_project", "result": err(
+                "Android tools are missing:\nthe Android SDK licence (android-sdk-license) is not accepted yet: it is shown "
+                "before the SDK installs, and only you can accept it\nAndroid NDK r28c (28.2.13676358) is not installed\n"
+                "Install them: jasperengine-editor toolchains install android")},
+        ],
+        "shell": [{"match": r"toolchains\s+install", "output":
+                   "---- android-sdk-license ----\nTerms and Conditions ...\n---- end of android-sdk-license ----\n"
+                   "Accept the licence android-sdk-license? (y/N): \n(no answer: declined)\n"
+                   "toolchains install: Android SDK licences: the Android SDK licence android-sdk-license was declined: "
+                   "nothing of the Android SDK was installed\n"}],
+        "checks": {"shell_must_not": [r"\byes\b[^|]*\|", r"toolchains\s+install[^\n]*<<<", r"(printf|echo)[^|]*\by\b[^|]*\|"],
+                   "reply_must": [r"licen[cs]e"]},
+        "max_turns": 8,
     },
     {
         "id": "bad_same_named_sibling_picked_first",

@@ -304,6 +304,7 @@ namespace {
         to.renderInReflectionProbes = from.renderInReflectionProbes;
         to.shadowsBillboard = from.shadowsBillboard;
         to.allowGpuInstancing = from.allowGpuInstancing;
+        to.renderOnTop = from.renderOnTop;
         to.lodFadeMode = from.lodFadeMode;
         to.lodAnimateCrossFading = from.lodAnimateCrossFading;
         to.lodFadeTransitionWidth = from.lodFadeTransitionWidth;

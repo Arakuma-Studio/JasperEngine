@@ -900,6 +900,8 @@ namespace jasperengine{
 			// a mesh split by sort priority (MeshComponent::splitPriorities): the submeshes of
 			// this entry's priority; all otherwise
 			uint32_t submeshMask = 0xFFFFFFFFu;
+			// the entry of the mesh's TRANSPARENT-order extra passes (submeshMask: theirs), no main draw
+			bool extraPasses = false;
 		};
 
 		// opaque mesh of a 3D pass, drawn front to back so early depth rejects covered fragments
@@ -2564,8 +2566,13 @@ namespace jasperengine{
 		// depth pre-passes, its blended ones in the transparent queue
 		// OIT: an OIT camera's accumulation pass (its submeshes with an OIT render; the other
 		// queues leave them out while passOit)
-		enum class SubmeshQueue { ALL, OPAQUE, TRANSPARENT, OIT };
+		// EXTRA_PASSES: a transparent-queue entry of the TRANSPARENT-order extra passes alone
+		// (MaterialPassOrder::TRANSPARENT_QUEUE; no main draw)
+		enum class SubmeshQueue { ALL, OPAQUE, TRANSPARENT, OIT, EXTRA_PASSES };
 		SubmeshQueue passSubmeshQueue = SubmeshQueue::ALL;
+		// the colour pass being drawn sorts by distance: its TRANSPARENT-order extra passes are
+		// transparent-queue entries of their own (else they draw as AFTER)
+		bool passQueuesExtraPasses = false;
 		// the submeshes the draw being made draws (a visible list's entry: OpaqueRenderData::
 		// submeshMask), and whether that list culled it already (spec S55 R4: drawMesh and
 		// drawMeshDepth test the frustum again otherwise)
@@ -3485,6 +3492,12 @@ namespace jasperengine{
 		int mainTerrainView() const;
 		// model, normal and mvp matrices of an object, in one block (scratch when copied)
 		const Matrix4* objectMatrices(Transform& transform, Matrix4 (&scratch)[3]);
+	public:
+		// a Render On Top mesh's MVP (MeshComponent::renderOnTop): its depth in the front
+		// RENDER_ON_TOP_DEPTH_SHARE of the view's depth range (public: tested)
+		static constexpr float RENDER_ON_TOP_DEPTH_SHARE = 0.01f;
+		static Matrix4 renderOnTopMVP(const Matrix4& mvp);
+	private:
 		const Matrix4& objectMVP(Transform& transform) const;
 		const Matrix4& objectModel(Transform& transform) const;
 	public:
@@ -3618,6 +3631,8 @@ namespace jasperengine{
 			// what the placement read
 			Matrix4 placedWith;
 			bool placedValid = false;
+			// the cell lattice it was placed on (batchCellAnchorSerial)
+			uint32_t placedAnchorSerial = 0;
 			int32_t cell[3] = {0, 0, 0};
 			float lo[3] = {0.0f, 0.0f, 0.0f};
 			float hi[3] = {0.0f, 0.0f, 0.0f};
@@ -3656,6 +3671,16 @@ namespace jasperengine{
 		};
 
 		static constexpr float BATCH_CELL_SIZE = 4096.0f;
+		// the origin of the cell lattice (cell i's centre: anchor + i x BATCH_CELL_SIZE), a multiple
+		// of BATCH_CELL_SIZE / 4 kept within a quarter cell of the main camera (moved, with
+		// batchCellAnchorSerial bumped, when the camera leaves that), so a view rarely spans two
+		// cells: a run never does (ORIGIN_CELL), and a lattice fixed on the world origin broke every
+		// wide level's runs at +-2048 whatever the view
+		double batchCellAnchor[3] = {0.0, 0.0, 0.0};
+		uint32_t batchCellAnchorSerial = 1;
+		void updateBatchCellAnchor(const Vector3& eye);
+		// the world position of a cell's centre
+		Vector3 batchCellOrigin(const int32_t cell[3]) const;
 		static constexpr uint32_t BATCH_MAX_MESH_VERTICES = 64;
 		static constexpr uint32_t BATCH_MAX_UI_VERTICES = 256;
 		static constexpr uint32_t BATCH_QUADS = 16384;

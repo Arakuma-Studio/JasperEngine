@@ -8,6 +8,7 @@
 #include "audio/AudioImportRegistry.h"
 #include "audio/AudioMeter.h"
 #include "audio/ClipSource.h"
+#include "audio/SoundEventDocument.h"
 #include "pool/SoundPool.h"
 #include "util/FileUtils.h"
 
@@ -44,6 +45,48 @@ namespace {
         return std::make_shared<AudioClipSource>(std::move(wav), settings->second, bytes.data(), bytes.size());
     }
 
+    // The picks of the nested events a rendition takes, in order: a game's next plays of each from a
+    // fresh state under the seed (SoundEventLibrary::preview is the same list however long it is asked)
+    struct NestedPicks {
+        std::map<std::string, std::vector<SoundEventPick>> picks;
+        std::map<std::string, size_t> taken;
+
+        SoundEventPick next(const SoundEventDef& def, const std::string& key, uint64_t seed) {
+            std::vector<SoundEventPick>& list = picks[key];
+            size_t& at = taken[key];
+            if (at >= list.size()) list = SoundEventLibrary::preview(def, key, seed, (int)std::max<size_t>(16, list.size() * 2));
+            return list[at++];
+        }
+    };
+
+    // a rendition's voices: a nested event's entry is its own next pick, its draws added (as AudioSystem plays it)
+    void expandRender(const SoundEventDef& def, const SoundEventPick& pick, const SoundEventRender::Voice& base, std::vector<std::string>& chain,
+                      const SoundEventRender::Input& input, uint64_t seed, NestedPicks& nested, std::vector<SoundEventRender::Voice>& out) {
+        for (const int index : pick.clips) {
+            if (index < 0 || index >= (int)def.clips.size()) continue;
+            const SoundEventClip& clip = def.clips[index];
+            SoundEventRender::Voice voice;
+            voice.variation = base.variation >= 0 ? base.variation : index;
+            voice.clip = clip.clip.path;
+            voice.pitchSemitones = base.pitchSemitones + pick.pitchSemitones + (double)clip.pitchSemitones;
+            voice.volumeDb = base.volumeDb + pick.volumeDb + (double)clip.volumeDb;
+            voice.delayMs = base.delayMs + pick.delayMs + (double)clip.delayMs;
+            const std::string name = SoundEventLibrary::nestedName(clip);
+            const auto child = name.empty() ? input.nested.end() : input.nested.find(name);
+            if (child == input.nested.end()) {
+                out.push_back(std::move(voice));
+                continue;
+            }
+            const std::string& key = child->second.first;
+            if ((int)chain.size() > SoundEventLibrary::MAX_NESTING || std::find(chain.begin(), chain.end(), key) != chain.end()) continue;
+            const SoundEventDef& childDef = child->second.second;
+            const SoundEventPick childPick = nested.next(childDef, key, seed);
+            chain.push_back(key);
+            expandRender(childDef, childPick, voice, chain, input, seed, nested, out);
+            chain.pop_back();
+        }
+    }
+
     void measureInto(const std::vector<float>& samples, double& lufs, double& peak) {
         if (samples.empty()) return;
         // a momentary block is 400 ms: a shorter clip is measured with silence after it
@@ -62,12 +105,17 @@ SoundEventRender::Input SoundEventRender::prepare(const Project& project, const 
     Input input;
     input.assetsRoot = fs::absolute(project.getAssetsPath());
     input.cacheDirectory = AudioAnalysis::cacheDirectory(project.getProjectPath());
-    for (const SoundEventClip& clip : event.clips) {
+    auto settingsOf = [&project, &input](const SoundEventClip& clip) {
         ClipImportSettings settings;
         std::string error;
         const fs::path asset = project.resolveAssetPath(FileUtils::pathFromUtf8(clip.clip.path));
         if (AudioImportRegistry::resolve(project, asset, settings, error)) input.settings[clip.clip.path] = settings;
-        input.clipFiles.push_back(asset.lexically_normal());
+        return asset.lexically_normal();
+    };
+    for (const SoundEventClip& clip : event.clips) input.clipFiles.push_back(settingsOf(clip));
+    for (auto& [name, nested] : SoundEventDocument::nested(project, event, nullptr)) {
+        for (const SoundEventClip& clip : nested.def.clips) settingsOf(clip);
+        input.nested.emplace(name, std::make_pair(nested.key, std::move(nested.def)));
     }
     return input;
 }
@@ -85,8 +133,9 @@ bool SoundEventRender::render(const SoundEventDef& event, const std::string& key
     soloud.setPostClipScaler(1.0f);
     soloud.setGlobalVolume(1.0f);
 
-    std::vector<std::shared_ptr<SoLoud::AudioSource>> sources(event.clips.size());
-    for (size_t i = 0; i < event.clips.size(); i++) sources[i] = loadRenderClip(event.clips[i].clip.path, input);
+    // by clip path, loaded once: the event's and those of the events nested in it
+    std::map<std::string, std::shared_ptr<SoLoud::AudioSource>> sources;
+    NestedPicks nested;
 
     const size_t maxFrames = (size_t)std::llround(MAX_SECONDS * SAMPLE_RATE);
     std::vector<float> block((size_t)BLOCK_FRAMES * CHANNELS);
@@ -95,31 +144,33 @@ bool SoundEventRender::render(const SoundEventDef& event, const std::string& key
         rendition.playIndex = pick.playIndex;
         std::vector<SoLoud::handle> playing;
         size_t passEnd = 0;
-        for (size_t layer = 0; layer < pick.clips.size(); layer++) {
-            const int index = pick.clips[layer];
-            const SoundEventClip& clip = event.clips[index];
-            Voice voice;
-            voice.variation = index;
+        std::vector<Voice> voices;
+        std::vector<std::string> chain = {key};
+        Voice base;
+        base.variation = -1;
+        expandRender(event, pick, base, chain, input, seed, nested, voices);
+        for (size_t layer = 0; layer < voices.size(); layer++) {
+            Voice voice = voices[layer];
             voice.layer = (int)layer;
-            voice.clip = clip.clip.path;
-            voice.pitchSemitones = pick.pitchSemitones + (double)clip.pitchSemitones;
-            voice.volumeDb = pick.volumeDb + (double)clip.volumeDb;
-            voice.delayMs = std::max(pick.delayMs + (double)clip.delayMs, 0.0);
-            if (!sources[index]) {
+            voice.delayMs = std::max(voice.delayMs, 0.0);
+            auto found = sources.find(voice.clip);
+            if (found == sources.end()) found = sources.emplace(voice.clip, loadRenderClip(voice.clip, input)).first;
+            const std::shared_ptr<SoLoud::AudioSource>& source = found->second;
+            if (!source) {
                 voice.error = "the clip did not load";
                 rendition.voices.push_back(voice);
                 continue;
             }
             const double speed = std::pow(2.0, voice.pitchSemitones / 12.0);
             const unsigned int delay = (unsigned int)std::llround(voice.delayMs * SAMPLE_RATE / 1000.0);
-            const SoLoud::handle handle = soloud.play(*sources[index], (float)std::pow(10.0, voice.volumeDb / 20.0), 0.0f, true);
+            const SoLoud::handle handle = soloud.play(*source, (float)std::pow(10.0, voice.volumeDb / 20.0), 0.0f, true);
             soloud.setRelativePlaySpeed(handle, (float)speed);
             soloud.setLooping(handle, event.loop);
-            soloud.setLoopPoint(handle, SoundPool::getLoopPoint(sources[index].get(), 0.0));
+            soloud.setLoopPoint(handle, SoundPool::getLoopPoint(source.get(), 0.0));
             if (delay > 0) soloud.setDelaySamples(handle, delay);
             soloud.setPause(handle, false);
             voice.played = true;
-            passEnd = std::max(passEnd, (size_t)delay + (size_t)std::llround(SoundPool::getLength(sources[index].get()) / speed * SAMPLE_RATE));
+            passEnd = std::max(passEnd, (size_t)delay + (size_t)std::llround(SoundPool::getLength(source.get()) / speed * SAMPLE_RATE));
             playing.push_back(handle);
             rendition.voices.push_back(voice);
         }

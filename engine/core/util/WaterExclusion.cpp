@@ -21,8 +21,10 @@ using namespace jasperengine;
 
 namespace{
 
-    // snapping the hull's input: cells per side of its bounds
+#ifdef JASPERENGINE_PHYSICS_3D
+    // snapping the hull's input (Jolt's hull builder): cells per side of its bounds
     constexpr int WATER_HULL_GRID = 1024;
+#endif
 
     uint8_t waterHullUnorm8(float value){
         return (uint8_t)std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f);

@@ -28,10 +28,12 @@ usage() {
     exit 2
 }
 
-# "<tag> <draft>" of every nightly release, newest first
+# "<tag> <draft>" of every nightly release, newest first. Only nightly-YYYYMMDD: prune never sees a stable
+# release or the permanent toolchain releases (toolchain-*, docs/specs/S102-prebuilt-engine-library.md R18)
 nightlies() {
-    gh release list --repo "$REPO" --limit 500 --json tagName,isDraft \
-        --jq '.[] | select(.tagName | test("'"$NIGHTLY"'")) | "\(.tagName) \(.isDraft)"' | sort -r
+    local tag draft
+    gh release list --repo "$REPO" --limit 500 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"' \
+        | while read -r tag draft; do if [[ "$tag" =~ $NIGHTLY ]]; then echo "$tag $draft"; fi; done | sort -r
 }
 
 newest_nightly() {

@@ -47,9 +47,12 @@ Other fields: `set_properties` on the components (`knots[3].position`, `items[0]
 - Extrude: `widthSource` radius|constant (`width`), Bevel `edgeDrop/edgeInset`, Crown
   `crownRise/shoulderWidth/shoulderDrop`, Rectangle `thickness/height/grade` (racked|stepped,
   `stepHeight`, `levelCourseV`), Tube `tubeSides`, Custom `customProfile [{p:[x,y], hard,
-  grounded}]` (x in half-widths), `corners` none|mitre|round (Linear splines; past 120 degrees a
-  mitre is built round), `endCaps`, `endTaper`, offsets, `tilesPerMetreU/V` (U = draped length,
-  closed loops snap to whole tiles), `conform` none|terrain_height|terrain_height_and_slope,
+  grounded, v, material}]` (x in half-widths; `v`: the point's V as given, a texture atlas laid
+  out across the section such as a road's curb columns, else from the perimeter; `material`
+  0-7: the face from the point to the next draws with the Mesh's submesh of that index, the
+  Mesh getting that many material slots), `corners` none|mitre|round (Linear splines; past 120
+  degrees a mitre is built round), `endCaps`, `endTaper`, offsets, `tilesPerMetreU/V` (U =
+  draped length, closed loops snap to whole tiles), `uvOffset` [u, v] (added after the tiling), `conform` none|terrain_height|terrain_height_and_slope,
   `stationSpacing`, `collision` none|mesh|chain_2d.
 - Instantiate: Spacing `spacing`, `fit` fit_to_length|fixed_pitch; Tile fits pieces end to end by
   their bounds (a piece runs along its longer horizontal axis, near-square along Z); Fence

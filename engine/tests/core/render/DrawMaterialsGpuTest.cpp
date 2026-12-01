@@ -6,15 +6,18 @@
 //     Color is a 2x multiply of the target);
 //   RenderQueueGpu: a mesh whose submeshes differ in sort priority draws each priority in its
 //     place (F6, AC6: an opaque hull at priority 1 with depth write off draws after an opaque
-//     plane drawn later at priority 0, which erased it before);
+//     plane drawn later at priority 0, which erased it before); a Render On Top mesh draws over
+//     the world and still hides itself (#379);
 //   MaterialPropertyBlockGpu: Property Overrides win over the material (F7, AC7) for a library
 //     shader's parameter and texture and the built-in Lit's colour, a submesh's over the Mesh's;
 //   RenderShadowGpu: a project shader's own depth program (@depth, <name>_depth.*) clips its
 //     shadow (F10, AC10);
 //   ShaderVariantGpu: @require vertexnormals feeds a_normal without the v_normal varying
-//     (F13, AC13);
+//     (F13, AC13), @require vertexuv1 a_texcoord1 without v_uv1 (#382);
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
 //     (F12, AC12);
+//   ExtraPassGpu: a material's extra pass takes the Mesh's shader uniforms and the material's
+//     global bindings (#374), and its TRANSPARENT order draws it in the transparent queue (#375);
 //   ShaderVariantGpu.MeshColourReachesTheShadersMainColour: Mesh.color writes a shader's main
 //     colour @property (#358); LibraryShaderMainTextureTakesTheBaseColourTexture: an unset main
 //     @texture draws the material's base colour texture (#47); ToonAlphaClipAndNormalMap:
@@ -29,6 +32,7 @@
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "object/Primitive.h"
+#include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
@@ -174,6 +178,7 @@ namespace {
     class RenderShadowGpu : public DrawMaterialsScene {};
     class ShaderVariantGpu : public DrawMaterialsScene {};
     class TextureReadyGpu : public DrawMaterialsScene {};
+    class ExtraPassGpu : public DrawMaterialsScene {};
 
     // the library's sources, as a project fork would copy them
     std::string drawLibrarySource(const std::string& key){
@@ -436,6 +441,238 @@ TEST_F(ShaderVariantGpu, VertexNormalsWithoutVarying){
     const MeshComponent& mesh = box.getComponent<MeshComponent>();
     ASSERT_TRUE(mesh.submeshes[0].shader);
     EXPECT_NE(mesh.submeshes[0].shader->shaderData.getAttrIndex(AttributeType::NORMAL), -1) << "no a_normal input";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/VertexUV: shows its uv from the vertex stage (@require vertexuv1), its fragment
+    // stage reads no v_uv1
+    bool readVertexUV(const std::string& path, std::string& content){
+        if (path == "shaders/VertexUV.vert"){
+            content = "#version 450\n#define SURFACE_VERTEX\n#include \"includes/surface_vs.glsl\"\n"
+                      "out vec3 v_uvColor;\n"
+                      "void surfaceVertex(vec3 worldPosition, vec3 worldNormal, vec4 color, vec2 uv){ v_uvColor = vec3(uv, 0.0); }\n";
+            return true;
+        }
+        if (path == "shaders/VertexUV.frag"){
+            content = "#version 450\n// @shader mesh\n// @require vertexuv1\n// @state blend=opaque\n"
+                      "in vec3 v_uvColor;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(vec4(v_uvColor, 1.0)); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #382: the vertex stage reads the plane's UVs (they differ across it), not the 0 a shader that
+// does not require them gets; it builds with no v_uv1 read in the fragment stage
+TEST_F(ShaderVariantGpu, VertexUVWithoutVarying){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readVertexUV);
+    ShaderManifests::clearForks();
+    std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/VertexUV");
+    ASSERT_TRUE(manifest && manifest->present);
+    EXPECT_FALSE(manifest->hasErrors());
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    plane.setReceiveLights(false);
+    Material material = plane.getMaterial();
+    material.shader = "shaders/VertexUV";
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel a = at(Vector3(-1.5f, 0.0f, -1.5f));
+    const DrawPixel b = at(Vector3(1.5f, 0.0f, 1.5f));
+    EXPECT_GT(std::abs(a.r - b.r) + std::abs(a.g - b.g), 120) << "uv reads 0: a " << a.r << "," << a.g << " b " << b.r << "," << b.g;
+    const MeshComponent& mesh = plane.getComponent<MeshComponent>();
+    ASSERT_TRUE(mesh.submeshes[0].shader);
+    EXPECT_NE(mesh.submeshes[0].shader->shaderData.getAttrIndex(AttributeType::TEXCOORD1), -1) << "no a_texcoord1 input";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // an extra pass drawing library:unlit over its whole submesh, whatever the depth
+    MaterialPass unlitPass(MaterialPassOrder order){
+        MaterialPass pass;
+        pass.shader = "library:unlit";
+        pass.blendMode = MaterialBlendMode::NONE;
+        pass.depthTest = MaterialDepthTest::ALWAYS;
+        pass.depthWrite = MaterialDepthWrite::DISABLED;
+        pass.order = order;
+        return pass;
+    }
+
+}
+
+// #374: the pass's member it does not set takes the Mesh's shader uniform (a value per object),
+// and a member the material binds to a shader global follows the global, as the main draw's do
+TEST_F(ExtraPassGpu, UniformsFallBackToMeshAndGlobals){
+    JASPER_REQUIRE_GPU();
+    Primitive quad(&scene);
+    quad.createPlane(2.0f, 2.0f);
+    quad.setReceiveLights(false);
+    Material material = quad.getMaterial();
+    material.baseColorFactor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    material.extraPass = unlitPass(MaterialPassOrder::AFTER);
+    quad.setMaterial(material);
+    quad.setShaderUniform("baseColor", Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(settle());
+    const DrawPixel fallback = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_LT(fallback.r, 40) << "the pass drew its manifest default, not the Mesh's value";
+    EXPECT_GT(fallback.g, 200);
+    EXPECT_LT(fallback.b, 40);
+
+    ShaderGlobals::setVector(ShaderGlobals::propertyToID("extraPassTestColor"), Vector4(0.0f, 0.0f, 1.0f, 1.0f));
+    material.shaderGlobalBindings = {{"baseColor", "extraPassTestColor"}};
+    quad.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel bound = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_LT(bound.r, 40);
+    EXPECT_LT(bound.g, 40) << "the pass ignored the material's global binding";
+    EXPECT_GT(bound.b, 200);
+
+    // a change of the global alone reaches it
+    ShaderGlobals::setVector(ShaderGlobals::propertyToID("extraPassTestColor"), Vector4(1.0f, 0.0f, 1.0f, 1.0f));
+    ASSERT_TRUE(settle());
+    const DrawPixel changed = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(changed.r, 200);
+    EXPECT_GT(changed.b, 200);
+    ShaderGlobals::resetToDefaults();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #375: an After pass of an opaque floor is painted over by an opaque quad drawn later (sort
+// priority 1); a TRANSPARENT pass draws in the transparent queue, after it
+TEST_F(ExtraPassGpu, TransparentOrderDrawsAfterOpaques){
+    JASPER_REQUIRE_GPU();
+    Primitive floor(&scene);
+    floor.createPlane(8.0f, 8.0f);
+    floor.setReceiveLights(false);
+    Material material = floor.getMaterial();
+    material.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    MaterialPass veil = unlitPass(MaterialPassOrder::AFTER);
+    veil.shaderParams = {{"baseColor", Vector4(0.0f, 1.0f, 0.0f, 1.0f)}};
+    material.extraPass = veil;
+    floor.setMaterial(material);
+    Primitive blocker(&scene);
+    blocker.createPlane(1.0f, 1.0f);
+    blocker.setPosition(0.0f, 1.0f, 0.0f);
+    blocker.setReceiveLights(false);
+    Material red = blocker.getMaterial();
+    red.baseColorFactor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    red.sortPriority = 1;
+    blocker.setMaterial(red);
+    ASSERT_TRUE(settle());
+    const DrawPixel after = at(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_GT(after.r, 200) << "the After pass draws right after its floor, under the later quad";
+    EXPECT_LT(after.g, 40);
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "the pass covers the floor";
+
+    veil.order = MaterialPassOrder::TRANSPARENT_QUEUE;
+    material.extraPass = veil;
+    floor.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const DrawPixel queued = at(Vector3(0.0f, 1.0f, 0.0f));
+    EXPECT_LT(queued.r, 40) << "the TRANSPARENT pass was not drawn after the opaque queue";
+    EXPECT_GT(queued.g, 200);
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "the pass is drawn once, in the transparent queue";
+
+    // a camera that does not sort (hierarchy order) draws it as After: still drawn
+    camera.setTransparentSort(false);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(2.5f, 0.0f, 0.0f)).g, 200) << "a camera without sorting dropped the pass";
+    EXPECT_GT(at(Vector3(0.0f, 1.0f, 0.0f)).r, 200) << "in hierarchy order the quad drawn later covers it";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #379: a Render On Top mesh draws over the wall in front of it, its own nearer quad (submesh 0,
+// drawn first) still hiding its farther one where they overlap
+TEST_F(RenderQueueGpu, RenderOnTopKeepsSelfOcclusion){
+    JASPER_REQUIRE_GPU();
+    Mesh item(&scene);
+    MeshComponent& mesh = item.getComponent<MeshComponent>();
+    makeTwoQuadMesh(mesh, 0.3f, 0.5f, 0.8f, 0.0f);
+    item.setReceiveLights(false);
+    Material nearQuad;
+    nearQuad.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    Material farQuad = nearQuad;
+    farQuad.baseColorFactor = Vector4(0.0f, 0.0f, 1.0f, 1.0f);
+    item.setMaterial(0, nearQuad);
+    item.setMaterial(1, farQuad);
+    Primitive wall(&scene);
+    wall.createPlane(8.0f, 8.0f);
+    wall.setPosition(0.0f, 2.0f, 0.0f);
+    wall.setReceiveLights(false);
+    wall.setColor(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(0.0f, 2.0f, 0.0f)).r, 200) << "the wall in front hides the item";
+
+    item.setRenderOnTop(true);
+    EXPECT_TRUE(mesh.renderOnTop);
+    ASSERT_TRUE(settle());
+    const DrawPixel centre = at(Vector3(0.0f, 0.5f, 0.0f));
+    EXPECT_LT(centre.r, 40) << "the item is not drawn over the wall";
+    EXPECT_GT(centre.g, 200) << "its farther quad covers its nearer one: no self-occlusion";
+    const DrawPixel rim = at(Vector3(0.6f, 0.0f, 0.0f));
+    EXPECT_GT(rim.b, 200) << "its farther quad, outside the nearer one";
+    EXPECT_GT(at(Vector3(0.7f, 2.0f, 0.0f)).r, 200) << "the wall past the item";
+
+    // the clip-space remap: in order, inside the front share of the depth range
+    const Matrix4 mvp = scene.getComponent<CameraComponent>(scene.getCamera()).viewProjectionMatrix;
+    const Matrix4 top = RenderSystem::renderOnTopMVP(mvp);
+    auto ndcZ = [](const Matrix4& m, const Vector3& p){ const Vector4 c = m * Vector4(p.x, p.y, p.z, 1.0f); return c.z / c.w; };
+    EXPECT_LT(ndcZ(top, Vector3(0.0f, 0.5f, 0.0f)), ndcZ(top, Vector3(0.0f, 0.0f, 0.0f)));
+    EXPECT_LE(ndcZ(top, Vector3(0.0f, -50.0f, 0.0f)), -1.0f + 2.0f * RenderSystem::RENDER_ON_TOP_DEPTH_SHARE + 1e-4f);
+    item.setRenderOnTop(false);
+    ASSERT_TRUE(settle());
+    EXPECT_GT(at(Vector3(0.0f, 2.0f, 0.0f)).r, 200) << "off again: the wall hides it";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/FlatClass: a varying of its own declared flat (#330), from the vertex colour
+    bool readFlatClass(const std::string& path, std::string& content){
+        if (path == "shaders/FlatClass.vert"){
+            content = "#version 450\n#define SURFACE_VERTEX\n#include \"includes/surface_vs.glsl\"\n"
+                      "flat out vec3 v_class;\n"
+                      "void surfaceVertex(vec3 worldPosition, vec3 worldNormal, vec4 color, vec2 uv){ v_class = color.rgb; }\n";
+            return true;
+        }
+        if (path == "shaders/FlatClass.frag"){
+            content = "#version 450\n// @shader mesh\n// @require color\n// @state blend=opaque\n"
+                      "in vec4 v_color;\nflat in vec3 v_class;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(vec4(v_class * v_color.a, 1.0)); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #330: the surface path takes a fork's own flat varyings (SURFACE_VERTEX): a quad whose four
+// vertices carry one colour draws that colour, built on every backend's cross-compile
+TEST_F(ShaderVariantGpu, FlatVaryingOfItsOwn){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readFlatClass);
+    ShaderManifests::clearForks();
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    plane.setReceiveLights(false);
+    plane.setColor(0.0f, 1.0f, 0.0f);
+    Material material = plane.getMaterial();
+    material.shader = "shaders/FlatClass";
+    material.baseColorFactor = Vector4(0.0f, 1.0f, 0.0f, 1.0f);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    const MeshComponent& mesh = plane.getComponent<MeshComponent>();
+    EXPECT_NE(mesh.submeshes[0].customShaderId, 0u) << "the shader did not build";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

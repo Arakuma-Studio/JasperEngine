@@ -48,13 +48,18 @@ namespace jasperengine::editor {
         static bool detect(const AudioAnalysis::Signal& signal, const Options& options, const std::string& kind, std::vector<Slice>& slices,
                            std::string& error);
 
+        // The type the slices of a source of `sourceType` get when slice.type is not given: the source's,
+        // but none for a looped kind (ambience, music), whose loudness target would misjudge a take cut
+        // out of it; untyped, analyze_audio judges a slice by its measured kind.
+        static std::string defaultType(const std::string& sourceType);
+
         // <event dir>/<event stem>_<nn>.wav and .meta for the picked slices (1-based; empty: all): PCM16
-        // at the source's rate and channels; each .meta has the source's type, labels and licence,
+        // at the source's rate and channels; each .meta has `type` ("" none), the source's labels and licence,
         // and provenance.sliced_from {path, sha256, start_frame, end_frame}. False + the reason, before anything
         // is made: a pick out of range, a target that exists, more than SLICE_MAX_BYTES in all.
         static bool plan(const std::filesystem::path& source, const std::string& sourceRel, const std::string& sourceSha256,
                          const AudioAnalysis::Signal& signal, const std::vector<Slice>& slices, const std::vector<int>& pick,
-                         const std::filesystem::path& eventFile, std::vector<File>& files, std::string& error);
+                         const std::string& type, const std::filesystem::path& eventFile, std::vector<File>& files, std::string& error);
 
         // A source's length a slice call takes: false + the reason past SLICE_MAX_SOURCE_SECONDS
         static bool checkSource(const AudioAnalysis::Signal& signal, std::string& error);

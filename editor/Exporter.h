@@ -63,6 +63,9 @@ namespace jasperengine::editor {
     };
 
     struct PlayerInfo;
+    struct EngineLibraryRequest;
+    struct EngineLibrarySelection;
+    struct EngineLibraryEnvironment;
 
     struct ExportConfig {
         ExportMode mode = ExportMode::SourceCode;
@@ -128,6 +131,17 @@ namespace jasperengine::editor {
         // Patch And Run (R6, D6): cook the content into the build cache as a build does, up to its
         // content manifest, and stop there: no package, no signing, the output folder untouched
         bool contentOnly = false;
+        // S102: what a compiled build links (Auto: the project's build.engineLibrary), and where a
+        // development editor's local archives are (--engine-libs-dir; else JASPER_ENGINE_LIBS_DIR)
+        EngineLibraryMode engineLibrary = EngineLibraryMode::Auto;
+        fs::path engineLibsDir;
+        // S103 R12: build the project's Android template again (Rebuild Android Template, build
+        // --rebuild-android-template)
+        bool rebuildAndroidTemplate = false;
+        // S103 AC7: the template route's package made by a full Gradle build of the template's project
+        // (the build's libraries, content and per-build values) instead of the repack (build
+        // --android-full-gradle)
+        bool androidFullGradle = false;
     };
 
     // A build of `profileName`: its platform, Graphics API, Development Build and output folder
@@ -143,6 +157,10 @@ namespace jasperengine::editor {
         std::vector<std::string> carried;
         // W-NATIVE-MOCK: plugins only a Lua mock answers on the platform
         std::vector<std::string> nativeWarnings;
+        // an Android Compile build's route (docs/specs/S103-android-compile-in-editor.md R2) and the
+        // reasons that send it to the template route (a subset of `reasons`)
+        AndroidRoute androidRoute = AndroidRoute::None;
+        std::vector<std::string> androidTemplateReasons;
     };
 
     // What a Player build produced (the CLI's, MCP's and UI's report)
@@ -190,6 +208,17 @@ namespace jasperengine::editor {
         // S98 REQ-10: what Asset Stripping (and Exclude From Build) left out
         size_t strippedCount = 0;
         uint64_t strippedBytes = 0;
+        // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
+        // "built <fingerprint>", the template route's) and the ABIs it built
+        AndroidRoute androidRoute = AndroidRoute::None;
+        std::string androidTemplate;
+        std::vector<std::string> androidAbis;
+        // S102 R12, R15: a compiled build's engine library: "prebuilt" or "local" ("" none compiled),
+        // the archive's id, why it is not the prebuilt one, and what an agent runs next (a block's fix)
+        std::string engineLibrary;
+        std::string engineLibraryId;
+        std::vector<std::string> engineLibraryReasons;
+        std::string engineLibraryNext;
     };
 
     struct ExportProgress {
@@ -223,6 +252,11 @@ namespace jasperengine::editor {
 
     struct ExporterTestAccess;
 
+    namespace androidnative {
+        struct NativeTools;
+    }
+    namespace NativePluginMerge { struct Effective; }
+
     class Exporter {
         friend struct ExporterTestAccess;
 
@@ -243,6 +277,13 @@ namespace jasperengine::editor {
         std::vector<uint32_t> profileListedScenes;
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
+        bool prepareBuildProfileSettings();
+        // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
+        // the main thread): what the plugin folders contribute, their Gradle modules and config files
+        std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
+        bool prepareNativePlugins();
+        // the platform whose native-plugin errors fail this build ("all" for Export as project)
+        std::string nativePluginsPlatform() const;
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
@@ -339,6 +380,8 @@ namespace jasperengine::editor {
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
         std::vector<std::string> compiledModules() const;
+        // those Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or the project)
+        static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
         void reportModules(const std::vector<std::string>& shipped);
         // the staging directory the build is written to, and its content root inside it
         fs::path stagingDir;
@@ -352,6 +395,30 @@ namespace jasperengine::editor {
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
         bool keepBuildSymbols(const fs::path& executable);
+        // An Android Compile build (docs/specs/S103-android-compile-in-editor.md R3-R6, export/
+        // ExporterAndroid.cpp): runExport's generation into the shared tree, then per ABI the native
+        // library (instead of the desktop configure and build), then the player template repacked
+        bool androidCompile = false;
+        std::shared_ptr<androidnative::NativeTools> androidTools;
+        // per ABI: the stripped libraries the package carries, and a release bundle's debug metadata
+        std::map<std::string, std::vector<fs::path>> androidLibraries;
+        std::map<std::string, fs::path> androidDebugMetadata;
+        std::vector<std::string> androidAbis;
+        // per ABI, its engine library archive or the shared tree (S102 R5)
+        std::vector<AndroidAbiEngineLibrary> androidEngineLibraries;
+        void runAndroidCompile(const BuildMethodChoice& choice);
+        bool selectAndroidEngineLibraries();
+        void recordAndroidEngineLibraries();
+        bool buildAndroidLibraries();
+        // false with `refusal` holding configure's lines when the archive was refused (R7)
+        bool buildAndroidAbi(const std::string& abi, const fs::path& engineLibrary, std::vector<std::string>& refusal);
+        bool androidPrefabPackages(const std::string& abi, std::map<std::string, fs::path>& packageDirs);
+        // the staging folder and the content at the assets root, then the fast route's repack of the
+        // player template (R6) or the template route's of the project's template (R11, WS-E2)
+        bool stageAndroidCompileContent();
+        bool packageAndroidCompile();
+        bool repackAndroidTemplate(const BuildMethodChoice& choice);
+        std::string androidNdkRevision() const;
 
         // Lua sources copyLua() shipped (where they are on disk: the assets walk may reach them
         // through a link), so copyAssets() can skip them
@@ -484,8 +551,26 @@ namespace jasperengine::editor {
         // service worker, and the page's choice between the two
         bool collectWebThreadsArtifacts();
 
-        // the build tree configureBuild and runBuild work in ("build", or "build-threads")
+        // the build tree configureBuild and runBuild work in ("build", or "build-threads"), with
+        // "-prebuilt" when it links a prebuilt engine library: the engine's own objects stay in the other
         std::string buildDirName = "build";
+        fs::path buildTreeDir() const { return config.targetDir / (buildDirName + (prebuiltEngine ? "-prebuilt" : "")); }
+        // S102: a compiled build's engine library (selectEngineLibrary): linked from prebuiltEngineDir,
+        // with its variant's modules (kept by a fallback: the tree was generated with them); a configure
+        // that refuses its fingerprint falls back (R7)
+        bool prebuiltEngine = false;
+        fs::path prebuiltEngineDir;
+        std::vector<std::string> prebuiltModules;
+        bool selectEngineLibrary();
+        // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
+        bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
+        // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
+        bool applyIosEngineLibrary(std::string& xcodeProject, const fs::path& xcodeDir);
+        // R7: the prebuilt configure refused the archive: the reason, and the build continues in the shared tree
+        void fallBackFromPrebuiltEngine(const std::string& reason);
+        // the pinned Linux toolchain's CMake arguments (R18, R20) for a Desktop build on Linux, unless
+        // Preferences chose a compiler; none before engine/cmake/JasperLinuxClang.cmake exists
+        std::vector<std::string> linuxToolchainArgs() const;
         // CMake options of that tree beyond the export's
         std::string extraCMakeArgs;
         bool collectSourceResourcePack();
@@ -729,6 +814,9 @@ namespace jasperengine::editor {
         static BuildMethodChoice chooseBuildMethod(Project* project, const ExportConfig& config, const PlayerInfo* player);
         // the runtime id a Player build of this config uses
         static std::string playerIdFor(const ExportConfig& config, bool development);
+        // S102: what a compiled build of `project` for that target would ask of the engine libraries,
+        // before its scenes are read (the modules Project Settings allow: a C++-script game's)
+        static EngineLibraryRequest engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development);
         bool exportProject(Project* project, const ExportConfig& config);
         bool generateShaders(const ExportConfig& config);
         void cancelExport();
@@ -738,6 +826,23 @@ namespace jasperengine::editor {
         // Sets every CLANG_CXX_LANGUAGE_STANDARD of an Xcode project to gnu++<standard>;
         // false when the project has none
         static bool applyXcodeCxxStandard(std::string& pbxproj, int standard);
+        // S102 R9: the Xcode workspace's "JasperEngine iOS" app links the prebuilt engine library
+        // (`framework`, SRCROOT-relative) instead of building jasperengine-ios and its libraries: it
+        // compiles the archive's per-game units (engine-relative) itself, with the archive's engine
+        // definitions and include directories (its fingerprint's), and a build phase refuses an
+        // Xcode older than `xcodeFloor`. False with the reason when the template lacks what it edits
+        struct XcodeEngineLibrary {
+            std::string framework;                      // "ios/JasperEngine.xcframework"
+            std::vector<std::string> perGameUnits;      // "core/pool/ShaderPool.cpp"
+            std::vector<std::string> definitions;       // "JASPERENGINE_PHYSICS_3D", "JASPERENGINE_VOXEL=1"
+            std::vector<std::string> includes;          // engine-relative: "core", "libs/rmlui/Include"
+            std::string xcodeFloor = "26.1.1";
+        };
+        static bool applyXcodeEngineLibrary(std::string& pbxproj, const XcodeEngineLibrary& library, std::string& error);
+        // the archive's fingerprint inputs (lib/fingerprint.txt): its engine unit's definitions and
+        // its engine-relative include directories
+        static void readEngineLibraryCompileInputs(const std::string& fingerprintText, std::vector<std::string>& definitions,
+                                                   std::vector<std::string>& includes);
         // The system frameworks the engine links on iOS (true) or macOS: every Apple build path
         // links them (engine/CMakeLists.txt keeps the iOS list too, AppleTemplatesTest)
         static const std::vector<std::string>& appleEngineFrameworks(bool ios);
@@ -765,6 +870,9 @@ namespace jasperengine::editor {
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
+        // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdsKit/ads.js",
+        // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones
+        static std::vector<std::string> webNativeFolderFiles(const fs::path& nativeRoot);
         static std::string webNativeScripts(const std::vector<std::string>& scriptUrls, const std::vector<std::string>& files);
         // What emcmake.py adds to a CMake configure: the Emscripten toolchain file, node as the
         // cross-compiling emulator, and on Windows a generator (emscriptenWindowsGeneratorArgs).

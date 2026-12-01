@@ -914,6 +914,8 @@ namespace jasperengine::editor{
         std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
         std::vector<std::string> gradleRepositories;   // Maven repository URLs
         std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
+        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
+        std::vector<std::string> gradlePlugins;
         std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
         std::string manifestXml;               // raw XML inside <manifest>, before <application>
         std::string manifestApplicationXml;    // raw XML inside <application>
@@ -1153,6 +1155,9 @@ namespace jasperengine::editor{
         // test root as tests/ (export: includeTests, default off; release builds leave it out)
         bool includeTests = false;
         std::string buildMethod = "auto";
+        // Build Settings > Engine Library (docs/specs/S102-prebuilt-engine-library.md R11, R15): auto, prebuilt or local
+        // (build.engineLibrary, default auto)
+        std::string engineLibrary = "auto";
         bool packContent = false;
         // Project Settings > Player > Strip Engine Code (docs/specs/S34-player-size.md R7): builds leave
         // out the engine modules the project cannot reach (export: stripEngineCode, default on)
@@ -1181,6 +1186,8 @@ namespace jasperengine::editor{
         // the project's additions to the Apple privacy manifest (iOS and macOS): apple.privacy
         ApplePrivacy::Manifest applePrivacy;
         AndroidProjectSettings androidProjectSettings;
+        // the per-project values of the drop-in native plugins (S103 R21): plugin -> value -> text
+        std::map<std::string, std::map<std::string, std::string>> nativePluginValues;
         CommandHistory projectHistory;
         uint64_t selectionGesture = 1;
         bool selectionGestureHeld = false;
@@ -1721,7 +1728,11 @@ namespace jasperengine::editor{
         void collectInvolvedScenes(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds);
         void collectStartActiveScenes(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds);
 
-        uint32_t createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId);
+        // forcedId: the id of the scene a file kept (create_scene overwrite), free in the project
+        uint32_t createNewSceneInternal(std::string sceneName, SceneType type, uint32_t previousSceneId,
+                                        uint32_t forcedId = NULL_PROJECT_SCENE);
+        // removeScene; allowLast lets the project's only scene go while another takes its place
+        void removeSceneInternal(uint32_t sceneId, bool allowLast);
         bool createProjectInDirectory(const std::filesystem::path& path, const std::string& projectName, bool deleteIfExists);
 
         // Above zero while a non-interactive API runs: alertUser() only logs
@@ -2337,6 +2348,8 @@ namespace jasperengine::editor{
         // Build Settings > Build Method (S30 R29): auto, prebuilt or compile; Pack Content
         const std::string& getBuildMethod() const { return buildMethod; }
         void setBuildMethod(const std::string& method) { buildMethod = method; }
+        const std::string& getEngineLibrary() const { return engineLibrary; }
+        void setEngineLibrary(const std::string& mode) { engineLibrary = mode; }
         bool isPackContent() const { return packContent; }
         void setPackContent(bool enabled) { packContent = enabled; }
         bool isStripEngineCode() const { return stripEngineCode; }
@@ -2413,6 +2426,10 @@ namespace jasperengine::editor{
         void setApplePrivacy(const ApplePrivacy::Manifest& privacy);
         AndroidProjectSettings& getAndroidProjectSettings();
         const AndroidProjectSettings& getAndroidProjectSettings() const;
+        // Project Settings > Native Plugins > <plugin>: the values its plugin.yaml declares
+        // (project.yaml nativePlugins); edit with NativePluginValuesCmd
+        const std::map<std::string, std::map<std::string, std::string>>& getNativePluginValues() const;
+        void setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
@@ -2720,6 +2737,8 @@ namespace jasperengine::editor{
         // updateRender: the registry draws (its meshes reload what changed). document: names the
         // scene or prefab in one warning when values saved in it were replaced. True when one changed.
         bool applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender = false, const std::string& document = {}) const;
+        // the GUIDs of a material's references by path alone, as a load resolves them
+        void resolveMaterialRefGuids(Material& material) const;
 
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
@@ -2812,9 +2831,20 @@ namespace jasperengine::editor{
         // closePrevious closes the scene selected before, `unsaved` deciding its changes.
         // Returns its id, NULL_PROJECT_SCENE when nothing was created; a saveAs that fails
         // after creating it returns the id of the (untitled) scene with `error` set.
+        // inBuild false keeps it out of the build (project.yaml does not list it, as a file opened
+        // without being listed, S98 REQ-28).
         uint32_t createSceneNow(const std::string& name, SceneType type, const std::filesystem::path& saveAs = {},
                                 bool closePrevious = false, UnsavedChoice unsaved = UnsavedChoice::Cancel,
-                                std::string* error = nullptr);
+                                std::string* error = nullptr, bool inBuild = true);
+        // createSceneNow over an existing .scene file (Unity's new scene saved over a scene asset):
+        // the new scene of `type` is written there at once and keeps the file's GUID and scene id
+        // (child-scene references stay valid). A project scene on that file is replaced where it
+        // stands: its place in the build list, start scene and inBuild (unless `inBuild` is given);
+        // a file the project does not list joins it as createSceneNow's (inBuild default true).
+        // `name` empty: the replaced scene's name. Refused while a scene plays and for a scene with
+        // unsaved changes. Returns the scene's id, NULL_PROJECT_SCENE (and `error`) on failure.
+        uint32_t overwriteSceneNow(const std::string& name, SceneType type, const std::filesystem::path& path,
+                                   std::optional<bool> inBuild = std::nullopt, std::string* error = nullptr);
         // Opens a .scene file and selects it; one project.yaml does not list opens out of the
         // build (inBuild false, S98 REQ-28) and writes only the workspace. An open one is only
         // selected. closePrevious closes the scene selected before
@@ -2849,6 +2879,13 @@ namespace jasperengine::editor{
         // Scenes, edit_build_scenes add), its child scenes with it; project.yaml is written. False
         // when nothing changed (unknown, untitled, or listed already)
         bool addSceneToBuild(uint32_t sceneId);
+        // Takes a scene out of the build (Build Settings unchecked, edit_build_scenes remove):
+        // project.yaml stops listing it, its file stays. An open one stays open with its unsaved
+        // changes, as a file opened without being listed (S98 REQ-28); a closed one holds nothing
+        // in memory and leaves the editor (opening its file brings it back). project.yaml is
+        // written. Refused, with the reason in `error`, during Play, for an untitled scene, one
+        // not in the build, the build's last scene and a child scene of a scene in the build.
+        bool removeSceneFromBuild(uint32_t sceneId, std::string* error = nullptr);
         // The open scenes of a file project.yaml does not list, in tab order
         std::vector<uint32_t> getOpenScenesNotInBuild() const;
         // One file per scene (docs/data-safety.md, "Scene files and identity"). The key two spellings of

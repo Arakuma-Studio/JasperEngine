@@ -15,10 +15,12 @@
 #include "pixelart/PixelPerfectEditor.h"
 #include "animation/AnimatorEditorHooks.h"
 #include "graph/GraphEditorHooks.h"
+#include "component/RectTransformComponent.h"
 #include "component/CameraComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/Transform.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/SpriteComponent.h"
@@ -67,7 +69,6 @@
 #include "window/CodeEditor.h"
 #include "window/ScriptValueEditor.h"
 #include "subsystem/UIDocumentSystem.h"
-#include "subsystem/UISystem.h"
 #include "subsystem/RenderSystem.h"
 #include "component/ButtonComponent.h"
 #include "htmlui/HtmlUiImportPanel.h"
@@ -188,6 +189,7 @@
 #include "soloud.h"
 #include "soloud_wav.h"
 
+#include <optional>
 #include <map>
 #include <type_traits>
 #include <cstdio>
@@ -8553,6 +8555,10 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     instancingSettings.help = "Let this mesh draw in one instanced draw with the opaque meshes of the same mesh, material and shader "
                               "while Project Settings > Graphics > GPU Instancing is on (the image stays the same). Turn off to draw it alone.";
     propertyRow(RowPropertyType::Bool, cpType, "allowGpuInstancing", "Allow GPU Instancing", sceneProject, entities, instancingSettings);
+    RowSettings onTopSettings;
+    onTopSettings.help = "Draw this mesh over the world (a held item, a jump scare close to the lens) while its own faces still hide "
+                         "each other. Its shadows and the depth effects see it where it is. For opaque meshes.";
+    propertyRow(RowPropertyType::Bool, cpType, "renderOnTop", "Render On Top", sceneProject, entities, onTopSettings);
     drawSortingRows(cpType, sceneProject, entities);
 
     RowSettings reflectionProbeSettings;
@@ -10606,7 +10612,40 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         propertyRow(RowPropertyType::FloatPositive, cpType, "attenuationRolloffFactor", "Rolloff", sceneProject, entities, floatSettings);
         propertyRow(RowPropertyType::FloatPositive, cpType, "dopplerFactor", "Doppler", sceneProject, entities, floatSettings);
 
+        // occlusion (S104 R4, R5, R8)
+        RowSettings occlusionSettings = compactSettings;
+        occlusionSettings.help = "A collider between the listener and this source muffles it: a ray a few times a second through the physics world.";
+        propertyRow(RowPropertyType::Bool, cpType, "occlusion", "Occlusion", sceneProject, entities, occlusionSettings);
+        bool occluding = false;
+        bool withoutLowPass = false;
+        for (Entity entity : entities) {
+            const AudioSourceComponent& audio = sceneProject->scene->getComponent<AudioSourceComponent>(entity);
+            if (!audio.occlusion) continue;
+            occluding = true;
+            const bool lowPass = std::any_of(audio.effects.begin(), audio.effects.end(),
+                                             [](const AudioSourceEffectDef& effect) { return effect.type == "lowpass" && !effect.bypass; });
+            withoutLowPass = withoutLowPass || !lowPass;
+        }
+        if (occluding) {
+            RowSettings volumeSettings = floatSettings;
+            volumeSettings.floatMin = 0.0f;
+            volumeSettings.floatMax = 1.0f;
+            volumeSettings.help = "Its volume factor when fully occluded.";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "occlusionVolume", "Occluded Volume", sceneProject, entities, volumeSettings);
+            RowSettings cutoffSettings = compactSettings;
+            cutoffSettings.format = "%.0f Hz";
+            cutoffSettings.stepSize = 10.0f;
+            cutoffSettings.help = "The cutoff its Low Pass effect falls to when fully occluded.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "occlusionCutoff", "Occluded Cutoff", sceneProject, entities, cutoffSettings);
+        }
+
         endTable();
+
+        if (occluding && withoutLowPass) {
+            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+            ImGui::SameLine();
+            ImGui::TextWrapped("Occlusion lowers only the volume: add an Audio Low Pass Filter (Add Component) for it to muffle.");
+        }
     }
 
     // S97 WP-B: the source's own effects (Unity's filter components, below the source)
@@ -14178,6 +14217,139 @@ void editor::InspectorWindow::runDeferredCommands(){
     }
 }
 
+namespace {
+
+    // #610 follow-up: the Inspector shows a selected UI element's stored layout (the project
+    // canvas) while the views lay it out at the Game view's canvas. The scene is laid out at the
+    // stored reference only when something changed since the last time (an edit, the selection,
+    // either canvas): its selected values are kept and put in place for the Inspector's draw,
+    // then the view's are put back. An edit made in the draw is settled in the stored layout.
+    struct InspectorStoredValues {
+        Entity entity = NULL_ENTITY;
+        RectTransformComponent rect;
+        Transform transform;
+    };
+
+    struct InspectorStoredCache {
+        Scene* scene = nullptr;
+        uint64_t signature = 0;
+        std::vector<InspectorStoredValues> values;
+    };
+
+    InspectorStoredCache& inspectorStoredCache() {
+        static InspectorStoredCache cache;
+        return cache;
+    }
+
+    bool inspectorSameLayout(const RectTransformComponent& a, const RectTransformComponent& b) {
+        return a.width == b.width && a.height == b.height && a.anchorPointLeft == b.anchorPointLeft && a.anchorPointTop == b.anchorPointTop &&
+               a.anchorPointRight == b.anchorPointRight && a.anchorPointBottom == b.anchorPointBottom &&
+               a.anchorOffsetLeft == b.anchorOffsetLeft && a.anchorOffsetTop == b.anchorOffsetTop &&
+               a.anchorOffsetRight == b.anchorOffsetRight && a.anchorOffsetBottom == b.anchorOffsetBottom &&
+               a.positionOffset == b.positionOffset && a.pivot == b.pivot && a.anchorPreset == b.anchorPreset && a.usingAnchors == b.usingAnchors;
+    }
+
+    bool inspectorSameTransform(const Transform& a, const Transform& b) {
+        return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale && a.parent == b.parent;
+    }
+
+    // what the layout depends on and gives, for the scene's UI elements, the selection and both canvases
+    uint64_t inspectorLayoutSignature(Scene* scene, UISystem* ui, const std::vector<Entity>& selection) {
+        uint64_t hash = 1469598103934665603ull;
+        auto mix = [&hash](const void* data, size_t size) {
+            const unsigned char* bytes = static_cast<const unsigned char*>(data);
+            for (size_t i = 0; i < size; i++) {
+                hash ^= bytes[i];
+                hash *= 1099511628211ull;
+            }
+        };
+        auto rects = scene->getComponentArray<RectTransformComponent>();
+        for (size_t i = 0; i < rects->size(); i++) {
+            const Entity entity = rects->getEntity(i);
+            const RectTransformComponent& r = rects->getComponentFromIndex(i);
+            const int ints[] = {(int)r.width, (int)r.height, r.anchorOffsetLeft, r.anchorOffsetTop, r.anchorOffsetRight, r.anchorOffsetBottom,
+                                (int)r.anchorPreset, r.usingAnchors ? 1 : 0};
+            const float floats[] = {r.anchorPointLeft, r.anchorPointTop, r.anchorPointRight, r.anchorPointBottom,
+                                    r.positionOffset.x, r.positionOffset.y, r.pivot.x, r.pivot.y};
+            mix(&entity, sizeof(entity));
+            mix(ints, sizeof(ints));
+            mix(floats, sizeof(floats));
+            if (const Transform* transform = scene->findComponent<Transform>(entity)) {
+                const float t[] = {transform->position.x, transform->position.y, transform->position.z, transform->rotation.w,
+                                   transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->scale.x,
+                                   transform->scale.y, transform->scale.z};
+                mix(t, sizeof(t));
+                mix(&transform->parent, sizeof(transform->parent));
+            }
+        }
+        for (Entity entity : selection) mix(&entity, sizeof(entity));
+        const Vector2 sizes[] = {ui->getViewReferenceSize(), ui->getStoredReferenceSize()};
+        mix(sizes, sizeof(sizes));
+        return hash;
+    }
+
+    class InspectorStoredLayout {
+    public:
+        InspectorStoredLayout(Scene* scene, UISystem* ui, const std::vector<Entity>& selection): scene(scene), ui(ui) {
+            InspectorStoredCache& cache = inspectorStoredCache();
+            const uint64_t signature = inspectorLayoutSignature(scene, ui, selection);
+            if (cache.scene != scene || cache.signature != signature) {
+                // something changed: the stored layout of the selection, laid out once
+                cache.values.clear();
+                ui->pushStoredLayout();
+                for (Entity entity : selection) {
+                    const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(entity);
+                    const Transform* transform = scene->findComponent<Transform>(entity);
+                    if (rect && transform) cache.values.push_back({entity, *rect, *transform});
+                }
+                ui->popStoredLayout();
+                cache.scene = scene;
+                cache.signature = inspectorLayoutSignature(scene, ui, selection);
+            }
+            // the stored values in place for the draw; the view's kept to put back
+            for (const InspectorStoredValues& stored : cache.values) {
+                RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(stored.entity);
+                Transform* transform = scene->findComponent<Transform>(stored.entity);
+                if (!rect || !transform) continue;
+                view.push_back({stored.entity, *rect, *transform});
+                shown.push_back(stored);
+                *rect = stored.rect;
+                *transform = stored.transform;
+            }
+        }
+
+        ~InspectorStoredLayout() {
+            bool edited = false;
+            for (const InspectorStoredValues& stored : shown) {
+                const RectTransformComponent* rect = scene->findComponent<RectTransformComponent>(stored.entity);
+                const Transform* transform = scene->findComponent<Transform>(stored.entity);
+                edited = edited || !rect || !transform || !inspectorSameLayout(*rect, stored.rect) || !inspectorSameTransform(*transform, stored.transform);
+            }
+            if (edited) {
+                // an edit in the stored layout: settled there, then the view's laid out again
+                ui->pushStoredLayout();
+                ui->popStoredLayout();
+                inspectorStoredCache().scene = nullptr;
+                return;
+            }
+            for (const InspectorStoredValues& kept : view) {
+                *scene->findComponent<RectTransformComponent>(kept.entity) = kept.rect;
+                *scene->findComponent<Transform>(kept.entity) = kept.transform;
+            }
+        }
+
+        InspectorStoredLayout(const InspectorStoredLayout&) = delete;
+        InspectorStoredLayout& operator=(const InspectorStoredLayout&) = delete;
+
+    private:
+        Scene* scene;
+        UISystem* ui;
+        std::vector<InspectorStoredValues> view;     // the view's values, put back after the draw
+        std::vector<InspectorStoredValues> shown;    // the stored values the draw showed
+    };
+
+}
+
 void editor::InspectorWindow::show(){
     runDeferredCommands();
     if (materialAsset && !materialAsset->path.empty() && ImGui::GetFrameCount() > materialAssetFrame + 1) {
@@ -14338,6 +14510,16 @@ void editor::InspectorWindow::show(){
     }
 
     std::vector<Entity> entities = project->getSelectedEntities(sceneProject->id);
+    // #610: a UI element's rows show what the scene holds (its layout at the project canvas, as a
+    // save writes it), not the Game view's layout, and an edit here is made in that layout
+    std::optional<InspectorStoredLayout> storedLayout;
+    if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene) {
+        UISystem* ui = sceneProject->scene->findSystem<UISystem>().get();
+        const bool layoutSelected = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
+            return sceneProject->scene->findComponent<RectTransformComponent>(entity) != nullptr;
+        });
+        if (ui && ui->hasViewOnlyLayout() && layoutSelected) storedLayout.emplace(sceneProject->scene, ui, entities);
+    }
     layoutDrawing.sceneId = sceneProject->id;
     layoutDrawing.entities = entities;
 

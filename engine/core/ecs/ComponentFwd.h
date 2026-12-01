@@ -77,6 +77,8 @@ namespace jasperengine{
     struct SimulationCullingComponent;
     struct DialogueRunnerComponent;
     struct AudioSnapshotComponent;
+    struct AudioListenerComponent;
+    struct AudioReverbZoneComponent;
     struct TitleArtRendererComponent;
     struct ScaleTracksComponent;
     struct ScaleTweenComponent;

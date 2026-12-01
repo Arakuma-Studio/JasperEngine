@@ -12,11 +12,13 @@
 
 #include "McpTools.h"
 
+#include "App.h"
 #include "AppSettings.h"
 #include "EditorHost.h"
 #include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
 #include "mcp/McpCall.h"
+#include "mcp/McpContext.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 #include "util/CrashGroups.h"
@@ -58,6 +60,13 @@ void getEditorHealthTool(const CallPtr& call) {
     if (health.stalledMs > 0) text += " (main thread quiet for " + std::to_string(health.stalledMs) + " ms)";
     if (!health.busyScopes.empty()) text += "; busy: " + health.busyScopes.back();
     if (!health.enabled) text += ". The hang watchdog is off, so this is not measured.";
+    // #503: an editor still opening its project answers other calls only once it is open
+    const App& app = call->ctx().app();
+    if (app.isProjectLoading()) {
+        const std::string status = app.getLoadingStatus();
+        data["project_loading"] = status;
+        text += ". It is opening the project (" + status + "): other calls wait and run once it is open";
+    }
     call->ok(text + ".", data);
 }
 

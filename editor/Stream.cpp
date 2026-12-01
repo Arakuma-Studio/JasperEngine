@@ -57,6 +57,9 @@
 #include "pool/SoundPool.h"
 #include "pool/ShaderPool.h"
 #include "subsystem/MeshSystem.h"
+#include "jobs/JobSystem.h"
+#include "thread/MainThreadQueue.h"
+#include "subsystem/UISystem.h"
 #include "System.h"
 #include "util/CameraTextureLink.h"
 #include "util/Color.h"
@@ -94,6 +97,27 @@
 #include <stdexcept>
 
 using namespace jasperengine;
+
+namespace {
+
+    // #610: what is written of a scene, a GameObject or a component is its layout at the stored
+    // reference (the project canvas), not at the Game view's canvas the editor shows it at. The
+    // outermost encode on the main thread lays the scene out there for its length (an encode on
+    // a worker is covered by its caller: Project::saveSceneToPathAsync)
+    class StoredLayoutScope {
+    public:
+        explicit StoredLayoutScope(const EntityRegistry* registry): stored(systemOf(registry)) {}
+
+    private:
+        static UISystem* systemOf(const EntityRegistry* registry) {
+            if (jobs::isExecutingJob() || !MainThreadQueue::isMainThread()) return nullptr;
+            const Scene* scene = dynamic_cast<const Scene*>(registry);
+            return scene ? const_cast<Scene*>(scene)->findSystem<UISystem>().get() : nullptr;
+        }
+        UISystem::StoredLayout stored;
+    };
+
+}
 
 // The meaning of a key's property bits changed once since keys were written to files: MESH bit
 // 5 was 'Pcf' (USE_SHADOWS_PCF) until July 2026, then unnamed (stripped as keys were read), and
@@ -3208,6 +3232,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             root["export"] = exportNode;
         }
     }
+    // S102 R15: optional, written only when it is not auto
+    if (project->getEngineLibrary() != "auto") root["build"]["engineLibrary"] = project->getEngineLibrary();
 
     {
         // Player > Resolution and Presentation (non-defaults only)
@@ -3452,10 +3478,22 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(androidNode, "gradleDependencies", android.gradleDependencies);
         encodeStringList(androidNode, "gradleRepositories", android.gradleRepositories);
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
+        encodeStringList(androidNode, "gradlePlugins", android.gradlePlugins);
         encodeStringList(androidNode, "extraPermissions", android.extraPermissions);
         if (!android.manifestXml.empty()) androidNode["manifestXml"] = android.manifestXml;
         if (!android.manifestApplicationXml.empty()) androidNode["manifestApplicationXml"] = android.manifestApplicationXml;
         if (androidNode.size()) root["android"] = androidNode;
+    }
+
+    // the drop-in native plugins' per-project values (S103 R21): written only when there are some
+    if (!project->getNativePluginValues().empty()) {
+        YAML::Node pluginsNode;
+        for (const auto& [plugin, values] : project->getNativePluginValues()) {
+            YAML::Node valuesNode;
+            for (const auto& [name, value] : values) valuesNode[name] = value;
+            if (valuesNode.size()) pluginsNode[plugin] = valuesNode;
+        }
+        if (pluginsNode.size()) root["nativePlugins"] = pluginsNode;
     }
 
     if (project->getStartSceneId() != NULL_PROJECT_SCENE) {
@@ -3682,6 +3720,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
 
     return root;
+}
+
+bool editor::Stream::decodeNativePlistValue(const YAML::Node& node, NativePlistValue& out) {
+    return decodePlistValue(node, out);
 }
 
 void editor::Stream::decodeProject(Project* project, const YAML::Node& node, const Workspace& workspace) {
@@ -4304,6 +4346,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setTargetPlatforms(targets);
     }
 
+    if (node["build"] && node["build"].IsMap() && node["build"]["engineLibrary"] && node["build"]["engineLibrary"].IsScalar()) {
+        const std::string mode = node["build"]["engineLibrary"].as<std::string>();
+        project->setEngineLibrary(mode == "prebuilt" || mode == "local" ? mode : "auto");
+    }
+
     if (node["export"] && node["export"].IsMap()) {
         const YAML::Node& exportNode = node["export"];
 
@@ -4632,9 +4679,24 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         android.gradleDependencies = decodeStringList(androidNode["gradleDependencies"]);
         android.gradleRepositories = decodeStringList(androidNode["gradleRepositories"]);
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);
+        android.gradlePlugins = decodeStringList(androidNode["gradlePlugins"]);
         android.extraPermissions = decodeStringList(androidNode["extraPermissions"]);
         if (androidNode["manifestXml"]) android.manifestXml = androidNode["manifestXml"].as<std::string>();
         if (androidNode["manifestApplicationXml"]) android.manifestApplicationXml = androidNode["manifestApplicationXml"].as<std::string>();
+    }
+
+    {
+        std::map<std::string, std::map<std::string, std::string>> pluginValues;
+        if (node["nativePlugins"] && node["nativePlugins"].IsMap()) {
+            for (const auto& pluginEntry : node["nativePlugins"]) {
+                if (!pluginEntry.second.IsMap()) continue;
+                std::map<std::string, std::string>& values = pluginValues[pluginEntry.first.as<std::string>()];
+                for (const auto& valueEntry : pluginEntry.second) {
+                    if (valueEntry.second.IsScalar()) values[valueEntry.first.as<std::string>()] = valueEntry.second.as<std::string>();
+                }
+            }
+        }
+        project->setNativePluginValues(pluginValues);
     }
 
     if (node["startSceneId"]) {
@@ -4947,6 +5009,7 @@ YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const Scen
 }
 
 YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(sceneProject->scene);
     // a scene file: without the values loading computes (S29 R20)
     reflect::DocumentEncodeScope document;
     YAML::Node root;
@@ -5457,6 +5520,7 @@ static const std::pair<ShaderType, const char*> defaultShaderUniformKeys[] = {
 };
 
 YAML::Node editor::Stream::encodeScene(Scene* scene) {
+    StoredLayoutScope storedLayout(scene);
     YAML::Node sceneNode;
 
     sceneNode["backgroundColor"] = encodeVector4(scene->getBackgroundColor());
@@ -5886,6 +5950,7 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
 }
 
 YAML::Node editor::Stream::encodeEntitySelection(const std::vector<Entity>& entities, const EntityRegistry* registry, const Project* project, const SceneProject* sceneProject) {
+    StoredLayoutScope storedLayout(registry);
     if (entities.empty()) {
         return YAML::Node();
     }
@@ -5931,6 +5996,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
 
 YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistry* registry,
         const Project* project, const SceneProject* sceneProject, bool ignoreContainingPrefab) {
+    StoredLayoutScope storedLayout(registry);
     std::map<Entity, YAML::Node> entityNodes;
 
     auto importedPrefabPath = [&](Entity candidate) {
@@ -6762,6 +6828,7 @@ bool editor::Stream::isGeneratedUI(const EntityRegistry* registry, Signature sig
 }
 
 YAML::Node editor::Stream::encodeComponents(const Entity entity, const EntityRegistry* registry, Signature signature) {
+    StoredLayoutScope storedLayout(registry);
     YAML::Node compNode = encodeComponentsLive(entity, registry, signature);
     // what the file held that this editor could not read goes back in; whole unknown
     // components only with a full encode (a single component's copy leaves them out)

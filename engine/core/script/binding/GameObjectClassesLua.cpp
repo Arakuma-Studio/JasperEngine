@@ -10,6 +10,8 @@
 #include "object/spline/SplineExtrude.h"
 #include "object/spline/SplineInstantiate.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/PanelComponent.h"
@@ -2108,6 +2110,31 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             if (!luaTransform(self)) return std::nullopt;
             return self->getNormalMatrix(); })
         .addFunction("updateTransform", &GameObject::updateTransform)
+        // Unity's Audio Listener and Audio Reverb Zone (S104 R10): nil without one; add returns the one it has
+        .addFunction("getAudioListener", [] (GameObject* self) -> AudioListenerComponent* {
+            return self->getScene()->findComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("addAudioListener", [] (GameObject* self) -> AudioListenerComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AudioListenerComponent>(self->getEntity())) scene->addComponent<AudioListenerComponent>(self->getEntity(), {});
+            return scene->findComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("removeAudioListener", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AudioListenerComponent>(self->getEntity())) scene->removeComponent<AudioListenerComponent>(self->getEntity());
+        })
+        .addFunction("getAudioReverbZone", [] (GameObject* self) -> AudioReverbZoneComponent* {
+            return self->getScene()->findComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
+        .addFunction("addAudioReverbZone", [] (GameObject* self) -> AudioReverbZoneComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->addComponent<AudioReverbZoneComponent>(self->getEntity(), {});
+            return scene->findComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
+        .addFunction("removeAudioReverbZone", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->removeComponent<AudioReverbZoneComponent>(self->getEntity());
+        })
 #ifdef JASPERENGINE_PHYSICS_2D
         // the Mixer Snapshot action's component (S40 R24), nil without one
         .addFunction("getAudioSnapshotComponent", [] (GameObject* self) -> AudioSnapshotComponent* {
@@ -2809,6 +2836,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)
         .addProperty("lodBias", &Mesh::getLodBias, &Mesh::setLodBias)
         .addProperty("allowGpuInstancing", &Mesh::isAllowGpuInstancing, &Mesh::setAllowGpuInstancing)
+        .addProperty("renderOnTop", &Mesh::isRenderOnTop, &Mesh::setRenderOnTop)
         .addProperty("fadeMode", &Mesh::getLodFadeMode, &Mesh::setLodFadeMode)
         .addProperty("animateCrossFade", &Mesh::isLodAnimateCrossFading, &Mesh::setLodAnimateCrossFading)
         .addProperty("fadeTransitionWidth", &Mesh::getLodFadeTransitionWidth, &Mesh::setLodFadeTransitionWidth)
@@ -5481,6 +5509,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("seek", &AudioSource::seek)
         .addFunction("getLength", &AudioSource::getLength)
         .addFunction("getPlayingTime", &AudioSource::getPlayingTime)
+        .addFunction("getPlaybackTime", &AudioSource::getPlaybackTime)
+        .addFunction("playScheduled", &AudioSource::playScheduled)
         // read-only: the loaded clip's channels as it plays (1 under Force To Mono), 0 with no clip
         .addProperty("channels", &AudioSource::getChannels)
         .addFunction("isPlaying", &AudioSource::isPlaying)

@@ -9,6 +9,11 @@ Filter::~Filter() {}
 
 void Filter::ExtendInkOverflow(Element* /*element*/, Rectanglef& /*scissor_region*/) const {}
 
+bool Filter::GetColourScale(float& /*scale*/) const
+{
+	return false;
+}
+
 FilterInstancer::FilterInstancer() {}
 
 FilterInstancer::~FilterInstancer() {}

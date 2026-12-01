@@ -10,7 +10,14 @@ scenes in the build, and opening a scene file leaves it alone (test_open_unliste
   get_build_info leaves it out; the workspace reopens it with the project, still out of the build;
 - edit_build_scenes add puts it in; a listed scene that takes an unlisted one as a child scene
   brings it into the build; closing an unlisted scene takes it out of the editor;
-- create_scene still adds a new scene to the build.
+- create_scene still adds a new scene to the build, unless in_build is false
+  (test_build_list_is_not_the_project);
+- edit_build_scenes remove takes a scene out of the build only: an open one stays open with its
+  unsaved changes, a closed one leaves the editor and open_scene brings it back.
+
+create_scene overwrite replaces a scene file keeping its GUID and scene id, one project undo step
+(test_create_scene_overwrite_keeps_identity); save_scene all migrated writes the scenes and prefabs
+read in an older format, which a migration does not mark modified (test_save_all_migrated).
 """
 
 import re
@@ -18,7 +25,7 @@ import shutil
 
 import yaml
 
-from harness import Editor
+from harness import Editor, REPO
 
 EDITOR = {"create": True}
 CI = True
@@ -225,7 +232,8 @@ async def test_open_unlisted_scene_stays_out():
 
             listed = await ed.call("edit_build_scenes")
             ed.check("Extra" not in build_list_names(listed), f"not in the build: {listed}")
-            ed.check_eq(open_list_names(listed), ["Extra"], f"listed as open, not in the build: {listed}")
+            # remove left both open, out of the build (#602)
+            ed.check_eq(open_list_names(listed), ["Extra", "Other"], f"listed as open, not in the build: {listed}")
             ed.check("not in the build" in (await ed.call_raw("edit_build_scenes", {})).text, "the text says so")
             info = await ed.call("get_build_info")
             ed.check("Extra" not in [s["name"] for s in info["scenes"]], f"no build has it: {info['scenes']}")
@@ -271,3 +279,132 @@ async def test_open_unlisted_scene_stays_out():
         for editor in (first, second):
             if editor and editor.scratch:
                 shutil.rmtree(editor.scratch.root, ignore_errors=True)
+
+
+# -- the build list and the project's scenes ------------------------------------------------
+
+
+def file_identity(path) -> tuple:
+    text = path.read_text()
+    guid = re.search(r"^guid: (\w+)$", text, re.M)
+    sid = re.search(r"^id: (\d+)$", text, re.M)
+    return (guid.group(1) if guid else None, int(sid.group(1)) if sid else None)
+
+
+async def test_build_list_is_not_the_project(ed: Editor):
+    """#575: create_scene in_build=false keeps a dev scene out of Scenes in Build. #602: edit_build_scenes
+    remove leaves an open scene open with its unsaved changes (red before: the scene left the editor, or
+    remove was refused for the changes); a closed one leaves the editor and open_scene brings it back."""
+    project_file = ed.project / "project.yaml"
+    await ed.call("create_scene", name="BuildMain", type="3D", path="scenes/BuildMain")
+    dev = await ed.call("create_scene", name="DevOnly", type="3D", path="scenes/DevOnly", in_build=False)
+    ed.check_eq(dev["in_build"], False, f"the result says it is out of the build: {dev}")
+    ed.check("scenes/DevOnly.scene" not in project_file.read_text(), "project.yaml does not list the dev scene")
+    listed = await ed.call("edit_build_scenes")
+    ed.check("DevOnly" not in build_list_names(listed) and "DevOnly" in open_list_names(listed), f"open, not in the build: {listed}")
+
+    level = (await ed.call("create_scene", name="BuildLevel", type="3D", path="scenes/BuildLevel"))["scene"]["id"]
+    ed.check("scenes/BuildLevel.scene" in project_file.read_text(), "create_scene lists a scene by default")
+    await ed.call("create_entity", scene=level, type="cube", name="Unsaved")
+    removed = await ed.call("edit_build_scenes", action="remove", scene=level)
+    ed.check("BuildLevel" not in build_list_names(removed), f"out of the build: {removed}")
+    ed.check("scenes/BuildLevel.scene" not in project_file.read_text(), "project.yaml no longer lists it")
+    scenes = await scene_ids(ed)
+    ed.check("BuildLevel" in scenes and scenes["BuildLevel"].get("opened"), f"still open in the editor: {scenes.get('BuildLevel')}")
+    names = [n["name"] for n in (await ed.call("get_scene_tree", scene=level, format="json"))["nodes"]]
+    ed.check("Unsaved" in names, f"its unsaved change is kept: {names}")
+    await ed.call("save_scene", scene=level)
+    ed.check("Unsaved" in (ed.project / "scenes/BuildLevel.scene").read_text(), "it saves to its file")
+    ed.check("scenes/BuildLevel.scene" not in project_file.read_text(), "and stays out of the build")
+
+    closed = (await ed.call("create_scene", name="BuildClosed", type="3D", path="scenes/BuildClosed"))["scene"]["id"]
+    await ed.call("select_scene", scene="BuildMain")
+    await ed.call("close_scene", scene=closed)
+    await ed.call("edit_build_scenes", action="remove", scene="BuildClosed")
+    ed.check("BuildClosed" not in await scene_ids(ed), "a closed scene leaves the editor")
+    ed.check((ed.project / "scenes/BuildClosed.scene").is_file(), "its file is kept")
+    reopened = await ed.call("open_scene", scene="scenes/BuildClosed.scene")
+    ed.check_eq(reopened["scene"]["id"], closed, "open_scene brings it back with its id")
+    ed.check("BuildClosed" in open_list_names(await ed.call("edit_build_scenes")), "out of the build")
+
+
+async def test_create_scene_overwrite_keeps_identity(ed: Editor):
+    """#59: create_scene on a file delete_scene kept names the way out (red before: "exists already; open
+    it with open_scene"). #520: overwrite replaces the file keeping its GUID and scene id, in its place in
+    the build list (red before: no overwrite, and a recreated file had a new GUID)."""
+    project_file = ed.project / "project.yaml"
+    first = (await ed.call("create_scene", name="Again", type="3D", path="scenes/Again"))["scene"]["id"]
+    await ed.call("create_entity", scene=first, type="cube", name="OldContent")
+    await ed.call("save_scene", scene=first)
+    scene_file = ed.project / "scenes/Again.scene"
+    guid, sid = file_identity(scene_file)
+    ed.check(guid and sid == first, f"the file carries a GUID and the id: {guid} {sid}")
+
+    await ed.check_error("create_scene", path="scenes/Again", contains="overwrite")
+    deleted = await ed.call("delete_scene", scene=first)
+    ed.check("overwrite" in deleted.get("next", ""), f"delete_scene says how to reuse the kept file: {deleted}")
+    message = await ed.check_error("create_scene", path="scenes/Again", contains="not in the project")
+    ed.check("overwrite" in message and "delete_scene" in message, f"the error names the kept file and overwrite: {message}")
+
+    made = await ed.call("create_scene", path="scenes/Again", type="2D", overwrite=True)
+    ed.check(made.get("overwritten"), f"the result says it overwrote: {made}")
+    ed.check_eq(file_identity(scene_file), (guid, sid), "the file keeps its GUID and scene id")
+    ed.check("OldContent" not in scene_file.read_text() and "scene_2d" in scene_file.read_text(), "a new 2D scene")
+    ed.check(guid in project_file.read_text(), "project.yaml's filepathGuid is the same GUID")
+    await ed.call("undo", scope="project")
+    ed.check("OldContent" in scene_file.read_text(), "project undo puts the old file back")
+    ed.check(sid not in [s["id"] for s in (await ed.call("list_scenes"))["scenes"]], "and the scene out of the project again")
+
+    # a project scene: replaced where it stands in the build list, start scene kept
+    order = ["OverA", "OverB", "OverC"]
+    for name in order:
+        await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}")
+    await ed.call("create_entity", scene="OverB", type="cube", name="BContent")
+    await ed.call("save_scene", scene="OverB")
+    await ed.call("edit_build_scenes", action="set_start", scene="OverB")
+    before = build_list_names(await ed.call("edit_build_scenes"))
+    b_file = ed.project / "scenes/OverB.scene"
+    b_identity = file_identity(b_file)
+    replaced = await ed.call("create_scene", path="scenes/OverB", overwrite=True)
+    ed.check_eq(replaced["scene"]["id"], b_identity[1], "the same scene id")
+    ed.check_eq(replaced["scene"]["name"], "OverB", "the replaced scene's name by default")
+    ed.check_eq(file_identity(b_file), b_identity, "the same GUID")
+    ed.check_eq(build_list_names(await ed.call("edit_build_scenes")), before, "the same place in the build list")
+    ed.check(replaced["scene"]["start_scene"], f"still the start scene: {replaced['scene']}")
+    ed.check("BContent" not in b_file.read_text(), "new content")
+    await ed.call("undo", scope="project")
+    names = [n["name"] for n in (await ed.call("get_scene_tree", scene="OverB", format="json"))["nodes"]]
+    ed.check("BContent" in names, f"undo reloads the old content: {names}")
+
+
+async def test_save_all_migrated(ed: Editor):
+    """#516: a scene and a prefab read in an older format are migrated in memory and not marked modified,
+    so save_scene all leaves them; all + migrated writes them in the current format, a closed scene too
+    (red before: no migrated, the files stayed at their old versions)."""
+    fixtures = REPO / "editor" / "tests" / "fixtures" / "migrations"
+    (ed.project / "old").mkdir(exist_ok=True)
+    shutil.copy(fixtures / "scene-v0.scene", ed.project / "old" / "OpenOld.scene")
+    closed_text = (fixtures / "scene-v0.scene").read_text().replace("id: 4102", "id: 4103", 1).replace("name: Old", "name: ClosedOld", 1)
+    (ed.project / "old" / "ClosedOld.scene").write_text(closed_text)
+    shutil.copy(REPO / "tools" / "fixtures" / "prefab-runtime" / "prefabs" / "Wheel.prefab", ed.project / "old" / "Wheel.prefab")
+
+    def version(path, key="formatVersion"):
+        found = re.search(rf"^{key}: (\d+)$", path.read_text(), re.M)
+        return int(found.group(1)) if found else 0
+
+    opened = (await ed.call("open_scene", scene="old/OpenOld.scene"))["scene"]["id"]
+    await ed.call("edit_build_scenes", action="add", scene="old/ClosedOld.scene")
+    ed.check(not (await scene_ids(ed))["ClosedOld"].get("opened"), "ClosedOld is in the project, closed")
+    listed = {s["id"]: s for s in (await ed.call("list_scenes"))["scenes"]}
+    ed.check(not listed[opened].get("modified"), f"a migrated scene is not modified: {listed[opened]}")
+    await ed.call("save_scene", all=True)
+    ed.check_eq(version(ed.project / "old" / "OpenOld.scene"), 0, "save_scene all leaves the migrated scene")
+
+    saved = await ed.call("save_scene", all=True, migrated=True)
+    ed.check(version(ed.project / "old" / "OpenOld.scene") > 0, "the open scene is written in the current format")
+    ed.check(version(ed.project / "old" / "ClosedOld.scene") > 0, "the closed one too")
+    ed.check(version(ed.project / "old" / "Wheel.prefab", "version") > 3, "and the prefab no scene uses")
+    ed.check("old/Wheel.prefab" in saved["prefabs_upgraded"], f"the result lists the prefab: {saved}")
+    ed.check(not (await scene_ids(ed))["ClosedOld"].get("opened"), "the closed scene is closed again")
+    again = await ed.call("save_scene", all=True, migrated=True)
+    ed.check_eq((again["saved"], again["prefabs_upgraded"]), ([], []), f"nothing older is left: {again}")
