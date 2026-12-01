@@ -622,9 +622,10 @@ L_ZOOM = 1.0
 
 
 def evidence104(ed: Editor) -> Path:
-    # (as test_level_editor.py: kept under build/ when no directory is given, so a run in the build
-    # image leaves them where the host can fetch them)
-    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or harness.REPO / "build" / "test-results" / "evidence") / "s104"
+    # JASPER_MCP_EVIDENCE_DIR reaches the image (tools/build.sh forwards JASPER_MCP_*); JE_EVIDENCE_DIR on the
+    # host; else under build/, as test_level_editor.py keeps them, where the host can fetch them
+    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_MCP_EVIDENCE_DIR")
+                  or harness.REPO / "build" / "test-results" / "evidence") / "s104"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -1658,6 +1659,54 @@ async def test_objects_tab_takes_a_dragged_prefab_and_makes_object_layers(ed: Ed
     ed.check(bool(await ui(ed).find(f"##layerRow.{made['name']}", PALETTE)), "its row in the layers list")
     ed.check(bool(await ui(ed).find("##objectFilter", PALETTE)), "made active: the Objects tab shows")
 
+
+async def test_import_dialog_options_reach_the_importer(ed: Editor):
+    """S104 R117, AC26 (the import dialog): a .ldtk dragged into the Scene view opens the import dialog
+    with Linked, Levels, Levels as Prefabs, Auto-layers, the object mapping and the tilesets folder, and
+    the report; the options it is answered with (one level, Rules, a prefab for Door) are the
+    importer's"""
+    folder = ed.project / "assets" / "art"
+    (folder / "art").mkdir(parents=True, exist_ok=True)
+    for image in ("terrain.png", "props.png", "sky.png"):
+        (folder / "art" / image).write_bytes(pngdiff.encode(64, 64, bytes([90, 140, 60, 255] * (64 * 64))))
+    source = Path(__file__).resolve().parents[3] / "editor/tests/fixtures/tilemaps/ldtk_levels.ldtk"
+    (folder / "dialog_levels.ldtk").write_text(source.read_text())
+    await ed.call("sync_files", full=True)
+    sid = (await ed.call("create_scene", name="Import Dialog", type="2d"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    gate = (await ed.call("create_entity", scene=sid, name="Gate"))["entity_id"]
+    await ed.call("create_prefab", scene=sid, entity=gate, path="prefabs/Gate.prefab")
+    await close_window(ed, PALETTE)
+    start = await project_entry(ed, "dialog_levels.ldtk")
+    view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    await ui(ed).drag(start, ui(ed).at(view, (view["width"] / 2, view["height"] / 2)))
+    dialog = None
+    for _ in range(80):
+        dialog = (await ed.call("editor_status")).get("dialog")
+        if dialog and "Import Map" in dialog.get("title", ""):
+            break
+        await ui_input.frames(ed, 2)
+    ed.check(dialog and "Import Map" in dialog.get("title", ""), f"the drop opened the import dialog: {dialog}")
+    fields = {f["name"]: f for f in dialog.get("fields", [])}
+    for name in ("linked", "level", "levels_as_prefabs", "auto_layers", "tilesets_dir", "prefab.Player", "prefab.Door"):
+        ed.check(name in fields, f"the dialog has {name}: {sorted(fields)}")
+    ed.check("Cave" in fields["level"].get("options", []), f"one level or all: {fields['level']}")
+    ed.check("not imported" in dialog.get("message", ""), f"the report: {dialog.get('message')}")
+    await shot104(ed, "import-dialog")
+    await ed.call("respond_dialog", choice="ok", values={"level": "Cave", "auto_layers": "Rules", "prefab.Door": "prefabs/Gate.prefab"})
+    cave = []
+    for _ in range(40):
+        cave = (await ed.call("find_entities", scene=sid, name="Cave")).get("entities", [])
+        if cave:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check_eq(len(cave), 1, "the one level chosen was imported")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Start"))["count"], 0, "and no other")
+    mapimport = (await ed.call("get_entity", scene=sid, entity=cave[0]["id"], components=["mapimport"]))["components"]["mapimport"]
+    ed.check_eq(mapimport.get("autoLayers"), "rules", f"Auto-layers reached the importer: {mapimport}")
+    gates = [e for e in (await ed.call("find_entities", scene=sid, name="Gate")).get("entities", []) if "/Cave/" in "/" + e.get("path", "")]
+    ed.check_eq(len(gates), 1, "Cave's Door is an instance of the prefab the mapping named")
+    await shot104(ed, "import-dialog-imported")
 
 # ---- S104 values (docs/specs/S104-level-design.md O1, R94, R96, R98 to R100, R104, R111, R134; the
 # values parts of AC24): O1's fixed flow from an empty scene (a sheet dragged into the Scene view, the

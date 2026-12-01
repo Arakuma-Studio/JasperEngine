@@ -217,6 +217,7 @@
 #include "tilemap/TilemapConvert.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "imgui.h"
 #include <set>
@@ -3331,6 +3332,16 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         ~RowTint(){ if (pushed) ImGui::PopStyleColor(); }
     } rowTint{rowRecorded};
     if (rowRecorded) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImLerp(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), rowAnimated ? 0.55f : 0.78f));
+
+    // S104 R80: what a linked map owns (a Level's or an object's place, the fields' script
+    // properties) is read-only here; MCP refuses it with locked_linked
+    const bool mapOwned = (cpType == ComponentType::Transform || cpType == ComponentType::LevelComponent || cpType == ComponentType::ScriptComponent) &&
+        std::any_of(entities.begin(), entities.end(), [&](Entity entity){ return tilemapimport::fileOwned(project, sceneProject, entity, cpType, id); });
+    struct MapOwnedRow{
+        bool locked;
+        ~MapOwnedRow(){ if (locked) ImGui::EndDisabled(); }
+    } mapOwnedRow{mapOwned};
+    if (mapOwned) ImGui::BeginDisabled(true);
 
     constexpr float compThreshold = 1e-4;
     constexpr float zeroThreshold = 1e-4;
@@ -13618,6 +13629,15 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
 
                     std::string propertyId = "scripts[" + std::to_string(scriptIdx) + "]." + prop.name;
                     std::string displayName = prop.displayName.empty() ? prop.name : prop.displayName;
+                    // S104 R80: a field of a linked map, read-only (its own drawers too)
+                    const bool mapOwnedField = std::any_of(entities.begin(), entities.end(), [&](Entity entity){
+                        return tilemapimport::fileOwned(project, sceneProject, entity, cpType, propertyId);
+                    });
+                    struct MapOwnedField{
+                        bool locked;
+                        ~MapOwnedField(){ if (locked) ImGui::EndDisabled(); }
+                    } mapOwnedFieldLock{mapOwnedField};
+                    if (mapOwnedField) ImGui::BeginDisabled(true);
                     drawScriptPropertyAttributes(prop);
 
                     RowPropertyType propType = scriptPropertyTypeToRowPropertyType(prop.type);
@@ -15087,6 +15107,16 @@ void editor::InspectorWindow::drawGridComponent(ComponentType cpType, SceneProje
     }
     ImGui::EndDisabled();
     if (grid.importSource.empty()) ImGui::SetItemTooltip("This Grid was not imported from a Tiled or LDtk map");
+    // S104 R81: an earlier import keeps S50's mapping until it is upgraded (one undo step)
+    if (tilemapimport::isEarlierImport(scene, gridEntity)) {
+        ImGui::SameLine();
+        if (ImGui::Button("Upgrade Import")) {
+            const tilemapimport::MapImportResult upgraded = tilemapimport::upgradeImport(project, sceneId, gridEntity);
+            if (!upgraded.ok) Out::error("Upgrade Import: %s", upgraded.problem.message.c_str());
+            else if (upgraded.root != NULL_ENTITY) project->setSelectedEntity(sceneId, upgraded.root);
+        }
+        ImGui::SetItemTooltip("Imports the map again with Levels, Values layers and objects (S50's mapping: terrain sets and overlay layers)");
+    }
 }
 
 void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
@@ -15139,8 +15169,8 @@ void editor::InspectorWindow::drawTilemapLayerComponent(ComponentType cpType, Sc
     auto system = scene->getSystem<TilemapSystem>();
     const Entity gridEntity = system ? system->findGrid(layerEntity) : NULL_ENTITY;
     const GridComponent* grid = gridEntity != NULL_ENTITY ? scene->findComponent<GridComponent>(gridEntity) : nullptr;
-    const bool linked = grid && grid->linked;
-    if (linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: unlink the Grid or edit the source map");
+    const bool linked = (grid && grid->linked) || tilemapimport::linkedCells(scene, layerEntity);
+    if (linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: unlink the import or edit the source map");
 
     ImGui::BeginDisabled(linked);
     if (ImGui::Button("Clear")) {

@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "tilemap/import/LevelImportApply.h"
 #include "util/CppIdentifier.h"
 #include "window/TerrainQualityPanel.h"
 #include "pixelart/PixelArtMode.h"
@@ -5526,6 +5527,16 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
 
         if (opened && !isNewScene) {
             removeMissingChildSceneReferences(*targetScene);
+        }
+
+        // S104 R80: a linked map that changed while the scene was closed re-imports now; after the
+        // load, as one undo step of the scene (none when nothing changed)
+        if (opened && !isNewScene) {
+            const uint32_t openedId = targetScene->id;
+            editor::getEditorHost().enqueueMainThreadTask([this, openedId]() {
+                SceneProject* openedScene = getScene(openedId);
+                if (openedScene && openedScene->scene && !isAnyScenePlaying()) tilemapimport::reimportLinkedOnOpen(*this, openedId);
+            });
         }
 
         // The path answers again, so it is no longer one the project only knows by

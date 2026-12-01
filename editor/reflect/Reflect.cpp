@@ -146,6 +146,7 @@ const char* reflect::assetKindName(AssetKind kind) {
         case AssetKind::VertexColors: return "vertex_colors";
         case AssetKind::FogProfile: return "fog_profile";
         case AssetKind::TileRules: return "tile_rules";
+        case AssetKind::MapSource: return "map_source";
     }
     return "";
 }

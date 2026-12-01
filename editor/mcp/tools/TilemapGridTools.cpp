@@ -42,6 +42,7 @@
 #include "tilemap/TilemapConvert.h"
 #include "tilemap/TilesetEdit.h"
 #include "tilemap/TilesetPool.h"
+#include "tilemap/import/LevelImportApply.h"
 #include "util/Base64.h"
 #include "util/ProjectFileWrites.h"
 
@@ -1245,7 +1246,7 @@ bool resolveGridTarget(GridEdit& e, Entity entity, Problem& error, bool allowNoL
     if (grid != NULL_ENTITY) {
         const GridComponent& gridComponent = scene->getComponent<GridComponent>(grid);
         e.spec = gridSpecOf(gridComponent);
-        e.linked = gridComponent.linked;
+        e.linked = gridComponent.linked || tilemapimport::linkedCells(scene, grid);
     }
     std::vector<Entity> layers = grid != NULL_ENTITY ? gridLayers(e.sceneProject, grid) : std::vector<Entity>{entity};
     if (layers.empty() && !allowNoLayer) {

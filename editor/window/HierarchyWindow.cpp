@@ -94,7 +94,7 @@
 #include "component/GridComponent.h"
 #include "reflect/Reflect.h"
 #include "tilemap/CreateTilemap.h"
-#include "tilemap/import/TilemapImportApply.h"
+#include "tilemap/import/MapImportDialog.h"
 #include "tilemap/LevelEdit.h"
 #include "window/EditorModal.h"
 #include "command/type/MoveEntityOrderCmd.h"
@@ -1589,80 +1589,6 @@ void editor::HierarchyWindow::createTilemapGrid(const CreateMenuEntry& entry, En
     if (tilesets.size() > 1) tilemap::CreateTilemapDialog::get().chooseTileset(project, sceneProject->id, createLayer->getEntity(), tilesets);
 }
 
-// a Tiled or LDtk map dropped here (R46, R63): the plan's report, Import makes it one undo step
-void editor::HierarchyWindow::openTilemapImportPreview(const std::string& mapFile, Entity parent) {
-    tilemapImport = TilemapImportPreview();
-    tilemapImport.file = mapFile;
-    tilemapImport.parent = parent;
-    tilemapImport.opening = true;
-    std::vector<tilemapimport::ImportProblem> problems;
-    tilemapImport.loaded = tilemapimport::loadPlan(project, std::filesystem::path(mapFile), tilemapImport.plan, problems);
-    if (!tilemapImport.loaded) {
-        tilemapImport.error = problems.empty() ? std::string("The map could not be read") : problems.front().message;
-    } else {
-        tilemapimport::ImportTarget target;
-        target.project = project;
-        target.sceneId = project->getSelectedSceneId();
-        target.parent = parent;
-        target.mapFile = std::filesystem::path(mapFile);
-        tilemapImport.report = tilemapimport::previewReport(tilemapImport.plan, target);
-    }
-}
-
-void editor::HierarchyWindow::showTilemapImportPreview() {
-    if (tilemapImport.opening) {
-        ImGui::OpenPopup("Import Tile Map###HierarchyTilemapImport");
-        tilemapImport.opening = false;
-    }
-    if (!EditorModal::begin("Import Tile Map###HierarchyTilemapImport", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    const std::string title = "Import " + std::filesystem::path(tilemapImport.file).filename().string();
-    ImGui::TextUnformatted(title.c_str());
-    ImGui::Separator();
-    bool canImport = false;
-    if (!tilemapImport.loaded) {
-        EditorModal::error(tilemapImport.error);
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", tilemapImport.error.c_str());
-    } else {
-        const tilemapimport::ImportReport& report = tilemapImport.report;
-        const tilemapimport::ImportCounts& counts = report.counts;
-        const std::string summary = std::to_string(counts.grids) + " Grid(s), " + std::to_string(counts.layers) + " layer(s), " +
-            std::to_string(counts.tilesets) + " tileset(s), " + std::to_string(counts.tiles) + " tile(s)";
-        EditorModal::message(summary);
-        ImGui::TextUnformatted(summary.c_str());
-        for (const tilemapimport::ImportReport::Grid& grid : report.grids) {
-            ImGui::BulletText("Grid %s: %d layer(s)", grid.name.c_str(), (int)grid.layers.size());
-        }
-        for (const tilemapimport::ImportReport::Tileset& tileset : report.tilesets) {
-            ImGui::BulletText("Tileset %s (%s)", tileset.name.c_str(), tileset.file.c_str());
-        }
-        for (const tilemapimport::ImportSkipped& skipped : report.skipped) {
-            ImGui::TextDisabled("Skipped: %s (%s) x%d", skipped.kind.c_str(), skipped.name.c_str(), skipped.count);
-        }
-        for (const std::string& warning : report.warnings) ImGui::TextColored(Theme::Colors::WarningText, "%s", warning.c_str());
-        canImport = true;
-    }
-    ImGui::Separator();
-    ImGui::BeginDisabled(!canImport);
-    if (EditorModal::button("Import", "ok")) {
-        tilemapimport::ImportTarget target;
-        target.project = project;
-        target.sceneId = project->getSelectedSceneId();
-        target.parent = tilemapImport.parent;
-        target.mapFile = std::filesystem::path(tilemapImport.file);
-        const tilemapimport::ImportResult result = tilemapimport::apply(tilemapImport.plan, target);
-        if (!result.ok) {
-            Out::error("Import %s: %s", tilemapImport.file.c_str(), result.problem.message.c_str());
-        } else if (!result.grids.empty()) {
-            project->setSelectedEntity(target.sceneId, result.grids.front());
-        }
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-}
-
 void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::string>& filePaths, Entity parent) {
     for (const std::string& filePath : filePaths) {
         std::filesystem::path path(filePath);
@@ -1672,7 +1598,8 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             if (!project->isInsideAssetsPath(path)) {
                 Backend::getApp().registerOutsideAssetsAlert(filePath);
             } else {
-                openTilemapImportPreview(filePath, parent);
+                // S104 R117: the import dialog (options, mapping, report)
+                tilemapimport::MapImportDialog::get().open(project, project->getSelectedSceneId(), filePath, parent);
             }
             continue;
         }
@@ -4028,7 +3955,6 @@ void editor::HierarchyWindow::show(bool covered){
         JE_PROFILE_SCOPE("Hierarchy Popups");
         showReplacePrefabPopup();
         showRestructurePopup();
-        showTilemapImportPreview();
     }
 
     ImGui::End();

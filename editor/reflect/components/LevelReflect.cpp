@@ -109,8 +109,7 @@ namespace {
     };
 
     constexpr FieldDesc kMapImportFields[] = {
-        // a map file is any asset until map files have an asset kind of their own (R143)
-        JE_FIELD(MapImportComponent, source, .flags = OmitIfDefault, .asset = AssetKind::Any,
+        JE_FIELD(MapImportComponent, source, .flags = OmitIfDefault, .asset = AssetKind::MapSource,
                  .tooltip = "The Tiled or LDtk file it was imported from."),
         JE_FIELD(MapImportComponent, linked,
                  .tooltip = "A change of the file imports it again; what the file owns is read-only meanwhile."),

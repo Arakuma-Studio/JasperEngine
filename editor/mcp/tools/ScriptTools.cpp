@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // W4: Lua/C++ scripts, compile check, code editor sync
+#include "tilemap/import/LevelImportApply.h"
 #include "util/CppIdentifier.h"
 #include "sprite/SpriteSheetPool.h"
 #include "sprite/SpriteSheetSources.h"
@@ -1091,6 +1092,14 @@ void setScriptPropertiesTool(const CallPtr& call) {
         if (!data.ref) {
             delete multi;
             call->fail("Script " + entry.className + " has no property \"" + it.key() + "\". Properties: " + available() + ".");
+            return;
+        }
+        // S104 R80: a field of a linked map is the map's
+        if (tilemapimport::fileOwned(project, target.scene, target.entity, ComponentType::ScriptComponent, key)) {
+            delete multi;
+            const std::string message = tilemapimport::lockedLinkedMessage(it.key());
+            call->fail(message, Json{{"errors", Json::array({Json{{"kind", "locked_linked"}, {"field", "values." + it.key()}, {"message", message},
+                                                                  {"fix", "edit the source map, or set the import root's mapimport.linked to false"}}})}});
             return;
         }
         // an enum takes only its names (S104 R44): a typed error naming them

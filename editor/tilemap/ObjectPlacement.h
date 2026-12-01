@@ -147,6 +147,9 @@ namespace jasperengine::editor::objectplacement {
         Entity chainFrom = NULL_ENTITY;
         // the undo step's name; "" gives "Place <prefab>" or "Place Objects"
         std::string undoName;
+        // a map import (R73): what the file holds, as it holds it: each item at its `dropped`
+        // point whatever the snap, and no limit (R51) or chain (R52) applies
+        bool exact = false;
     };
 
     struct PlacedObject {

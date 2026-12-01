@@ -10,6 +10,10 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/import/TiledImporter.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapFromAseprite.cpp
     ${EDITOR_DIR}/tilemap/import/TilemapImportApply.cpp
+    # S104 M9: the map import's level-design apply, its generated scripts and its dialog
+    ${EDITOR_DIR}/tilemap/import/LevelImportApply.cpp
+    ${EDITOR_DIR}/tilemap/import/LevelImportScripts.cpp
+    ${EDITOR_DIR}/tilemap/import/MapImportDialog.cpp
     ${EDITOR_DIR}/scenetool/SceneTool.cpp
     ${EDITOR_DIR}/tilemap/TilePageTextures.cpp
     ${EDITOR_DIR}/tilemap/CreateTilemap.cpp
