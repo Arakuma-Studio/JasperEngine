@@ -13815,7 +13815,8 @@ void RenderSystem::renderSSR(CameraComponent& camera, FramebufferRender* destina
         ssrPassRender.applyViewport(targetViewRect());
     }
     drawSSRComposite(targetFormatFor(destination ? PIP_RTT : PIP_DEFAULT), reflection, prefiltered);
-    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT);
+    // (an Impact Frame reads the scene the composite read)
+    drawOverlayDocuments(destination, destination ? PIP_RTT : PIP_DEFAULT, &rv().sceneColorFramebuffer.getRender().getColorTexture());
     ssrPassRender.endRenderPass();
 }
 
@@ -22265,6 +22266,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             if (vfxFrame)
                 vfxScreenCopies++;
         }
+        // (a UI element's scissor may still be set: the screen covers the whole view)
+        camera.render.applyScissor(colorPassViewport);
         drawVfxScreen(colorPassViewport, colorPip, passMsaa, targetFormatFor(colorPip, passMsaa).swapchain && Engine::isOpenGL(), vfxFrame);
     }
 #endif
