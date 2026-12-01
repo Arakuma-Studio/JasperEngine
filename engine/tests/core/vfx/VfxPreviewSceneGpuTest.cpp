@@ -83,6 +83,8 @@ namespace {
     protected:
         void SetUp() override{
             VfxPreviewScene::setInEditorFrame(true);
+            // what an earlier test's frames submitted lasts until a frame updates
+            vfx::ScreenCollector::instance().clear();
         }
 
         void TearDown() override{

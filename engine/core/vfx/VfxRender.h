@@ -546,10 +546,11 @@ namespace vfx {
         Vector2 center = Vector2(0.5f, 0.5f);
     };
 
-    // This frame's screen requests of every instance (engine-level: the screen pass is one).
-    // Submissions stamp the frame (Engine::getFrameIndex): a frame with none has nothing live
-    // without being cleared. Caps (R18): four line overlays, one Screentone, one Impact Frame,
-    // the strongest by opacity kept; one Flash, the largest amount (R34).
+    // The screen requests of every instance (engine-level: the screen pass is one) since the last
+    // update phase began: Engine clears it as a frame's updates start, so a frame that draws
+    // without updating (paused, held) redraws what its last update submitted, and an update that
+    // submits nothing leaves nothing live. Caps (R18): four line overlays, one Screentone, one
+    // Impact Frame, the strongest by opacity kept; one Flash, the largest amount (R34).
     class JASPERENGINE_API ScreenCollector {
     public:
         static constexpr int MAX_LINE_OVERLAYS = 4;
@@ -559,10 +560,10 @@ namespace vfx {
         void submitFlash(const ScreenFlash& flash);
         void submitOverlay(const ScreenOverlay& overlay);
 
-        // something to draw this frame
+        // something to draw
         bool anyLive() const;
         bool impactLive() const;
-        // the ScreenFeature bits of this frame's draw (0: none)
+        // the ScreenFeature bits of the draw (0: none)
         uint32_t features() const;
         const ScreenFlash* getFlash() const;
         const ScreenOverlay* getImpact() const;
@@ -570,15 +571,11 @@ namespace vfx {
         // the line overlays kept, strongest first
         int getLineCount() const;
         const ScreenOverlay& getLine(int index) const;
-        // overlays and flashes this frame that the caps (or a larger flash) left out
+        // overlays and flashes since the last clear that the caps (or a larger flash) left out
         uint32_t getDropped() const;
         void clear();
 
     private:
-        void beginFrame();
-        bool current() const;
-
-        uint64_t frame = UINT64_MAX;
         bool hasFlash = false;
         ScreenFlash flash;
         bool hasImpact = false;

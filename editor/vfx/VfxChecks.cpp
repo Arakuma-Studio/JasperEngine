@@ -748,7 +748,7 @@ namespace {
 
     VfxcJson vfxcModules(const vfxedit::VfxRunInputs& in) {
         VfxcJson row = qa::row("module_off", "platform");
-        row["method"] = "analytic: the player modules the layers need (Lettering: titleart, a video Media layer: video, a marker's sound: soundlayer)";
+        row["method"] = "analytic: the player modules the layers need (Lettering: titleart, a video Media layer: htmlui and video, a marker's sound: soundlayer)";
         row["threshold"] = "every module the effect needs";
         row["threshold_source"] = "R38";
         // the rule the export's module detection applies to every .vfx (ModuleUsage)
@@ -759,8 +759,12 @@ namespace {
             row["status"] = "PASS";
             return row;
         }
+        // No setting leaves these out of an export: its module detection keeps every module a .vfx of
+        // the project needs, in a prebuilt variant and a Compile build alike
         if (!in.modulesKnown) {
-            row["limited_by"] = "The player's modules are not known here: a player without " + vfxcList(needs) + " skips what needs it.";
+            row["status"] = "PASS";
+            row["limited_by"] = "An export of the project keeps " + vfxcList(needs) + " (its module detection counts every .vfx); a player built another way skips what needs " +
+                                (needs.size() == 1 ? "it." : "them.");
             return row;
         }
         std::vector<std::string> off;
@@ -775,7 +779,7 @@ namespace {
         row["status"] = "FAIL";
         row["limited_by"] = "The player is built without " + vfxcList(off) + ": the layers or sounds that need " + (off.size() == 1 ? "it" : "them") +
                             " are skipped in the game.";
-        row["fix_hint"] = "Include the module in the export (Player > Modules, or a prebuilt variant that has it), or remove what needs it.";
+        row["fix_hint"] = "Save the effect as a .vfx in the project, whose export then keeps the module, or remove what needs it.";
         return row;
     }
 

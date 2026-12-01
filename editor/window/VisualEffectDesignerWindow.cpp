@@ -556,7 +556,16 @@ VisualEffectDesignerWindow::Json VisualEffectDesignerWindow::state() const {
         }
         s["hidden"] = hidden;
     }
-    if (tools) s["tool"] = tools->tool() == vfxedit::VfxViewportTools::Tool::DrawPath ? "draw_path" : "orbit";
+    if (tools) {
+        s["tool"] = tools->tool() == vfxedit::VfxViewportTools::Tool::DrawPath ? "draw_path" : "orbit";
+        // what the last Draw Path gave add_path {stroke}, so a caller can replay it through edit_vfx
+        const vfxedit::VfxViewportTools::Stroke& stroke = tools->lastStroke();
+        if (!stroke.path.empty()) {
+            Json points = Json::array();
+            for (const Vector3& point : stroke.points) points.push_back(Json::array({point.x, point.y, point.z}));
+            s["last_stroke"] = {{"path", stroke.path}, {"points", std::move(points)}};
+        }
+    }
     // the rows, front first
     Json rows = Json::array();
     const std::vector<const vfx::Layer*> ordered = vfx::orderedLayers(doc);
