@@ -326,8 +326,9 @@ entities:
 
 
 async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
-    """S104 AC19 (R81, R141): a scene imported under S50 re-imports with S50's mapping (layers by name,
-    no Map Import) until import_tilemap upgrade converts the Grid in one undo step"""
+    """S104 AC19 (R81, R141): a scene imported under S50 stays an earlier import (S50's link, no Map
+    Import) until import_tilemap upgrade converts the Grid in one undo step, its layer matched by name.
+    The S50 re-import itself is TilemapImportApplyTest's (unit)"""
     folder = ed.project / "assets/maps"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "tiles.png").write_bytes(pngdiff.encode(32, 16, bytes([200, 100, 50, 255] * (32 * 16))))
@@ -338,21 +339,16 @@ async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
     grid = (await ed.call("find_entities", scene=sid, name="s50"))["entities"][0]["id"]
     loaded = (await ed.call("get_entity", scene=sid, entity=grid, components=["grid"]))["components"]["grid"]
     ed.check(loaded.get("linked") and "s50.tmj" in json.dumps(loaded.get("importSource")), f"the fixture's S50 link loaded: {loaded}")
-    # another size too: a change inside the file system's time granularity is still seen
-    (folder / "s50.tmj").write_text(json.dumps(tiled_map([2, 2, 2, 0]), indent=1))
-    synced = await ed.call("sync_files", paths=[S50_MAP])
-    ed.check("s50.tmj" in json.dumps(synced), f"sync_files saw the change: {str(synced)[:400]}")
-
-    async def reimported():
-        return (await ed.call("get_tilemap", scene=sid, entity=grid))["tiles"] == 3
-    await poll(ed, reimported, "the S50 Grid re-imported on the change")
-    ed.check("mapimport" not in await components_of(ed, sid, grid), "S50's mapping: no Map Import")
-    ed.check_eq((await ed.call("find_entities", scene=sid, name="Ground"))["count"], 1, "its layer matched by name")
+    ed.check("mapimport" not in await components_of(ed, sid, grid), "an earlier import: no Map Import")
+    preview = await ed.call("import_tilemap", file=S50_MAP, scene=sid, upgrade=grid)
+    ed.check(preview["preview"] and "output: true" in preview["next"], f"upgrade previews first: {preview.get('next')}")
+    ed.check("mapimport" not in await components_of(ed, sid, grid), "a preview changes nothing")
 
     steps = len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"])
     upgraded = await ed.call("import_tilemap", file=S50_MAP, scene=sid, upgrade=grid, output=True)
     ed.check("Upgraded" in json.dumps(upgraded) or upgraded.get("root"), f"upgraded: {str(upgraded)[:300]}")
     ed.check("mapimport" in await components_of(ed, sid, grid), "the Grid carries the Map Import now")
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Ground"))["count"], 1, "its layer kept, matched by name")
     gridc = (await ed.call("get_entity", scene=sid, entity=grid, components=["grid"]))["components"]["grid"]
     ed.check(not gridc.get("importSource"), f"S50's link moved to the Map Import: {gridc.get('importSource')}")
     ed.check_eq(len((await ed.call("get_undo_history", scene=sid, scope="scene", limit=200))["entries"]), steps + 1, "one undo step")
