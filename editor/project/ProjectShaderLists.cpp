@@ -43,7 +43,9 @@ namespace {
     bool readsIntoShaderKeys(const std::string& path) {
         return editor::Util::isPrefabFile(path) || editor::Util::isModelFile(path) || editor::Util::isMaterialFile(path) ||
                editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::Util::isHtmlFile(path) ||
-               editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path);
+               editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path) ||
+               // a Visual Effect's variants (Project::collectRequiredShaderKeys)
+               fs::path(path).extension() == ".vfx";
     }
 
     // The file's stamp under the name it has wherever the project is: a copy of the project (a
