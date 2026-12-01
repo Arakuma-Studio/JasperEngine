@@ -16,6 +16,7 @@
 #include "window/ProjectWindow.h"
 #include "window/SpriteNormalsWindow.h"
 #include "window/TitleDesignerWindow.h"
+#include "window/VisualEffectDesignerWindow.h"
 #include "titleart/anim/TitleAnimationPanel.h"
 #include "window/PixelArtCleanupWindow.h"
 #include "window/TerrainEditWindow.h"
@@ -1063,8 +1064,28 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
         job->fail("No project is open.");
         return;
     }
-    if (request.view != "game" && request.view != "scene" && request.view != "editor" && request.view != "title_designer") {
-        job->fail("view must be game, scene, editor or title_designer.");
+    if (request.view != "game" && request.view != "scene" && request.view != "editor" && request.view != "title_designer" &&
+        request.view != "vfx_designer") {
+        job->fail("view must be game, scene, editor, title_designer or vfx_designer.");
+        return;
+    }
+    if (request.view == "vfx_designer") {
+        // the editor framebuffer cropped to the Visual Effect Designer's rect, its tab fronted first (VFX R78)
+        VisualEffectDesignerWindow* designer = call->ctx().app().getVisualEffectDesignerWindow();
+        designer->requestFocus();
+        call->afterFrames(3, [job, designer]() {
+            ImVec2 min, max;
+            if (!designer->windowRect(min, max)) {
+                job->fail("The Visual Effect Designer is not shown (minimized editor?).");
+                return;
+            }
+            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+            job->req.cropX = min.x - origin.x;
+            job->req.cropY = min.y - origin.y;
+            job->req.cropWidth = max.x - min.x;
+            job->req.cropHeight = max.y - min.y;
+            captureEditor(job);
+        });
         return;
     }
     if (request.view == "title_designer") {
@@ -1180,9 +1201,10 @@ void screenshotTool(const CallPtr& call) {
         call->fail("transparent is for view \"game\" (the scene through its camera, its background made transparent).");
         return;
     }
-    if (request.view != "game" && request.view != "scene" && request.view != "editor" && request.view != "title_designer") {
+    if (request.view != "game" && request.view != "scene" && request.view != "editor" && request.view != "title_designer" &&
+        request.view != "vfx_designer") {
         call->fail("view must be \"game\" (the Game view: the running game, or the scene through its game camera), "
-                   "\"scene\" (a Scene view with gizmos), \"editor\" (the whole editor window) or \"title_designer\" (that window).");
+                   "\"scene\" (a Scene view with gizmos), \"editor\" (the whole editor window), \"title_designer\" or \"vfx_designer\" (that window).");
         return;
     }
     w3::captureView(call, request, [call](w3::CaptureResult result) {
@@ -2095,6 +2117,130 @@ bool focusTitleDesigner(const CallPtr& call, TitleDesignerWindow* designer) {
     return true;
 }
 
+// focus_window vfx_designer's object (VFX R78): its keys applied in this order, each through the
+// window's scripted API; an unknown key fails listing the valid ones
+bool focusVfxDesigner(const CallPtr& call, VisualEffectDesignerWindow* designer) {
+    static const std::vector<std::string> keys = {"path", "select", "select_path", "search", "tool", "hide", "solo", "duration", "reorder", "add_layer",
+                                                  "drag", "drag_marker", "set", "curve_chip", "reset_group", "open_particles", "in_context",
+                                                  "checks", "fix", "command", "play", "time", "step"};
+    auto valid = []() {
+        std::string list;
+        for (const std::string& key : keys) list += (list.empty() ? "" : ", ") + key;
+        return list;
+    };
+    const Json options = call->args().value("vfx_designer", Json::object());
+    if (!options.is_object()) {
+        call->fail("vfx_designer must be an object with any of: " + valid() + ".");
+        return false;
+    }
+    for (auto it = options.begin(); it != options.end(); ++it) {
+        if (std::find(keys.begin(), keys.end(), it.key()) == keys.end()) {
+            call->fail("vfx_designer." + it.key() + " is not a key: valid are " + valid() + ".");
+            return false;
+        }
+    }
+    designer->requestFocus();
+    std::string error;
+    auto fail = [&](const std::string& key, const std::string& message) {
+        call->fail("vfx_designer." + key + ": " + message, {{"state", designer->state()}});
+        return false;
+    };
+    auto strings = [](const Json& value) {
+        std::vector<std::string> out;
+        if (value.is_string() && !value.get<std::string>().empty()) out.push_back(value.get<std::string>());
+        if (value.is_array()) {
+            for (const Json& item : value) {
+                if (item.is_string()) out.push_back(item.get<std::string>());
+            }
+        }
+        return out;
+    };
+    if (options.contains("path") && (!options["path"].is_string() || !designer->open(FileUtils::pathFromUtf8(options["path"].get<std::string>()), &error))) {
+        return fail("path", error.empty() ? "a .vfx path of the project" : error);
+    }
+    if (options.contains("select") && !designer->selectLayers(strings(options["select"]), &error)) return fail("select", error);
+    if (options.contains("select_path") && !designer->selectPath(options.value("select_path", std::string()), &error)) return fail("select_path", error);
+    if (options.contains("search")) designer->setSearch(options.value("search", std::string()));
+    if (options.contains("tool") && !designer->setTool(options.value("tool", std::string()), &error)) return fail("tool", error);
+    if (options.contains("hide")) {
+        const Json& hide = options["hide"];
+        if (!hide.is_object() || !designer->setLayerHidden(hide.value("layer", std::string()), hide.value("hidden", true), &error)) {
+            return fail("hide", error.empty() ? "{layer, hidden}" : error);
+        }
+    }
+    if (options.contains("solo") && !designer->setSolo(options.value("solo", std::string()), &error)) return fail("solo", error);
+    if (options.contains("duration") && (!options["duration"].is_number() || !designer->setDuration(options["duration"].get<float>(), &error))) {
+        return fail("duration", error.empty() ? "seconds above 0" : error);
+    }
+    if (options.contains("reorder") && !designer->reorderLayers(strings(options["reorder"]), &error)) return fail("reorder", error);
+    if (options.contains("add_layer")) {
+        const Json& add = options["add_layer"];
+        const std::string kind = add.is_string() ? add.get<std::string>() : add.is_object() ? add.value("type", add.value("preset", std::string())) : std::string();
+        if (kind.empty() || !designer->addLayer(kind, add.is_object() ? add.value("text", std::string()) : std::string(),
+                                                add.is_object() ? add.value("template", std::string()) : std::string(), &error)) {
+            return fail("add_layer", error.empty() ? "{type | preset, text?, template?}" : error);
+        }
+    }
+    if (options.contains("drag")) {
+        const Json& drag = options["drag"];
+        if (!drag.is_object() || !drag.contains("by") || !drag["by"].is_number() ||
+            !designer->dragBar(drag.value("layer", std::string()), drag.value("edge", std::string("body")), drag["by"].get<float>(),
+                               drag.value("cancel", false), drag.value("detach", false), &error)) {
+            return fail("drag", error.empty() ? "{layer, by (seconds), edge?: body | start | end, cancel?, detach?}" : error);
+        }
+    }
+    if (options.contains("drag_marker")) {
+        const Json& drag = options["drag_marker"];
+        if (!drag.is_object() || !drag.contains("by") || !drag["by"].is_number() ||
+            !designer->dragMarker(drag.value("marker", std::string()), drag["by"].get<float>(), drag.value("cancel", false), &error)) {
+            return fail("drag_marker", error.empty() ? "{marker, by (seconds), cancel?}" : error);
+        }
+    }
+    if (options.contains("set")) {
+        const Json& set = options["set"];
+        if (!set.is_object() || !set.contains("value") || !designer->setField(set.value("field", std::string()), set["value"], &error)) {
+            return fail("set", error.empty() ? "{field, value} (null resets)" : error);
+        }
+    }
+    if (options.contains("curve_chip")) {
+        const Json& chip = options["curve_chip"];
+        if (!chip.is_object() || !designer->applyCurveChip(chip.value("field", std::string()), chip.value("chip", std::string()), &error)) {
+            return fail("curve_chip", error.empty() ? "{field, chip}" : error);
+        }
+    }
+    if (options.contains("reset_group") && !designer->resetGroup(options.value("reset_group", std::string()), &error)) return fail("reset_group", error);
+    if (options.contains("open_particles") && !designer->openInParticleEffect(options.value("open_particles", std::string()), &error)) {
+        return fail("open_particles", error);
+    }
+    if (options.contains("in_context") && !designer->setInContext(options.value("in_context", false), &error)) return fail("in_context", error);
+    if (options.contains("checks")) {
+        const Json& checks = options["checks"];
+        const int frames = checks.is_number_integer() ? checks.get<int>() : checks.is_object() ? checks.value("frames", 6) : 6;
+        if (!designer->runChecks(frames, &error)) return fail("checks", error);
+    }
+    if (options.contains("fix") && (!options["fix"].is_number_integer() || !designer->applyFix(options["fix"].get<int>(), &error))) {
+        return fail("fix", error.empty() ? "the index of a fix in state.checks" : error);
+    }
+    if (options.contains("command")) {
+        const std::string command = options.value("command", std::string());
+        if (!designer->runCommand(command)) return fail("command", command + " cannot run now (a vfxDesigner.* command; the window needs an effect).");
+    }
+    if (options.contains("play")) {
+        if (options.value("play", false)) designer->play();
+        else designer->pause();
+    }
+    if (options.contains("time")) {
+        if (!options["time"].is_number()) return fail("time", "seconds of the clip");
+        designer->pause();
+        designer->setTime(options["time"].get<double>());
+    }
+    if (options.contains("step")) {
+        if (!options["step"].is_number_integer()) return fail("step", "a whole number of frames (negative: back)");
+        designer->stepFrames(options["step"].get<int>());
+    }
+    return true;
+}
+
 void focusWindowTool(const CallPtr& call) {
     const Json& args = call->args();
     McpContext& ctx = call->ctx();
@@ -2113,6 +2259,10 @@ void focusWindowTool(const CallPtr& call) {
     }
     if (args.contains("title_designer") && window != "title_designer") {
         call->fail("title_designer: only for window \"title_designer\".");
+        return;
+    }
+    if (args.contains("vfx_designer") && window != "vfx_designer") {
+        call->fail("vfx_designer: only for window \"vfx_designer\".");
         return;
     }
     // a docked panel has no close here: the call used to answer "Focused" and leave it open
@@ -2270,10 +2420,13 @@ void focusWindowTool(const CallPtr& call) {
     } else if (window == "title_designer") {
         imguiName = TitleDesignerWindow::WINDOW_NAME;
         if (!focusTitleDesigner(call, app.getTitleDesignerWindow())) return;
+    } else if (window == "vfx_designer") {
+        imguiName = VisualEffectDesignerWindow::WINDOW_NAME;
+        if (!focusVfxDesigner(call, app.getVisualEffectDesignerWindow())) return;
     } else {
         call->fail("window must be one of: scene, game, console, hierarchy, inspector, project, animation, animator, particle_effect, pose_animation, terrain, mcp, "
                    "systems, jobs_memory, crash_reports, profiler, frame_debugger, preferences, undo_history, play_mode_changes, texture_synthesis, "
-                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, graph_editor.");
+                   "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, vfx_designer, graph_editor.");
         return;
     }
     // A window opened just now exists after its next draw.
@@ -2316,6 +2469,7 @@ void focusWindowTool(const CallPtr& call) {
                 data["rows"] = rows;
             }
             if (window == "title_designer") data["state"] = call->ctx().app().getTitleDesignerWindow()->state();
+            if (window == "vfx_designer") data["state"] = call->ctx().app().getVisualEffectDesignerWindow()->state();
             if (window == "pose_animation") {
                 data["state"] = poseWindowState(call);
                 if (w) data["pos"] = {w->Pos.x - ImGui::GetMainViewport()->Pos.x, w->Pos.y - ImGui::GetMainViewport()->Pos.y};
@@ -2709,7 +2863,7 @@ void registerViewTools(McpRegistry& registry) {
             "whole window. canvas_rect_in_image maps image -> send_input coords; a device: overlay, "
             "safe_area_in_image.";
         tool.inputSchema = object({
-            {"view", withDefault(stringEnum("", {"game", "scene", "editor", "title_designer"}), "game")},
+            {"view", withDefault(stringEnum("", {"game", "scene", "editor", "title_designer", "vfx_designer"}), "game")},
             {"scene", sceneRef("scene view: its tab; stopped game: preview it (selects it).")},
             {"max_width", w3::maxWidthArgSchema(8192, 1024)},
             {"save_path", string("Also write the PNG here (project-relative).")},
@@ -2794,7 +2948,7 @@ void registerViewTools(McpRegistry& registry) {
             {"window", stringEnum("", {"scene", "game", "console", "hierarchy", "inspector", "project", "animation", "animator", "particle_effect", "pose_animation",
                                        "terrain", "mcp", "systems", "jobs_memory", "crash_reports", "profiler", "frame_debugger", "preferences",
                                        "undo_history", "play_mode_changes", "texture_synthesis", "vertex_animation_baker", "sprite_normals",
-                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "graph_editor"})},
+                                       "pixel_art_cleanup", "skinning_editor", "title_designer", "vfx_designer", "graph_editor"})},
             {"scene", sceneRef("window scene's tab.")},
             {"console", object({
                 {"hidden_categories", array(string(""), "Categories the filter hides.")},
@@ -2806,7 +2960,8 @@ void registerViewTools(McpRegistry& registry) {
             {"profiler", object({{"load", string(".jetrace.json path.")}})},
             {"path", string("graph_editor: its file")},
             {"pose", anyObject("")},
-            {"title_designer", anyObject("")}
+            {"title_designer", anyObject("")},
+            {"vfx_designer", anyObject("")}
         }, {"window"});
         tool.annotations.idempotent = true;
         tool.handler = focusWindowTool;
