@@ -184,6 +184,7 @@ struct VfxViewportTools::Impl {
     ImVec2 pressMouse;
     // Stroke
     std::vector<Vector3> samples;
+    Stroke last;
     // Depth
     float depthStart = 0.0f;
     float depthPress = 0.0f;
@@ -288,6 +289,10 @@ std::string VfxViewportTools::takeMessage(){
     std::string out = std::move(impl->message);
     impl->message.clear();
     return out;
+}
+
+const VfxViewportTools::Stroke& VfxViewportTools::lastStroke() const{
+    return impl->last;
 }
 
 bool VfxViewportTools::cancel(){
@@ -782,6 +787,10 @@ bool VfxViewportTools::update(const VfxDesignerContext& context){
                 break;
             }
             const VfxCommitResult r = m.document->commit(next, "Draw Path");
+            if (r.ok){
+                m.last.path = drawn.path;
+                m.last.points = m.samples;
+            }
             m.endGesture();
             if (!r.ok){
                 m.say(r.message);
