@@ -1148,4 +1148,82 @@ beside M2 to M5; M7 needs M2 and M6.
 
 ## Deviations
 
-None yet.
+- **R94 (plain textures).** A texture dropped on empty Scene-view space still makes a Sprite, as before, unless it is a
+  tile sheet: Sprite Mode Grid, a `name@WxH` file name, or a `.tileset` beside it. A `.tileset` or `.tilerules` dropped
+  in the Scene view, and any image or tileset dropped in the Hierarchy, open Create Tilemap. O1's sheet is therefore
+  named like `tiles@16x16.png`. The prefill is the existing tileset's slicing when one exists, else the largest square
+  size that divides both sides when 16 does not.
+- **R102 (first layer).** With no tileset in the project no picker opens (the palette's own message applies); with
+  several, a "Choose Tileset" modal opens after the creation step and its choice is an undo step of its own.
+- **R95.** The active layer follows the Hierarchy selection only when the selection changes, so a layer chosen in the
+  list, by a key or by Alt+click stays chosen.
+- **R47, R137 (override address).** Single script properties were already stored one by one, by script index; what
+  broke was a reordered or added script, and list or prefab-typed properties copying the whole component. The address
+  is now `scripts[<Class>].<property>` (`Enemy#1` for a second script of a class; the index form is still read).
+- **R43 to R45 (authoring mistakes).** A key on a type it does not apply to, an unknown gizmo, min above max, or a
+  default outside its range or enum stops the script's properties from loading in the editor, as a wrong-typed default
+  does; the runtime reader warns and leaves the field out. `step` is the Inspector's drag increment only. Attributes
+  are read from the script file, never from the stored record. An exported game's `je-dataassets.json` gains an
+  optional `enums` map.
+- **R45, R91, R113 (error marks).** With Field Gizmos off and nothing selected nothing is gathered, so the error mark
+  shows on the objects whose gizmos are drawn (selected ones, or all with the toggle on). The Inspector's error mark
+  is always shown, and `check_level` lists every one. Gizmos draw in Edit mode only.
+- **R46, R120 (points).** A point is an offset from the GameObject's world position (its rotation and scale do not
+  apply), in the nearest Grid's plane.
+- **R53 (delete).** No dialog: a delete sets the references to the deleted GameObject to None and writes a Console
+  warning naming each one; one undo restores the GameObject and every reference.
+- **R17, R19, §6.5 (solver).** A turned stamp's cells turn as cells and then scale by the tile size (the same result as
+  §6.5 for square tiles). The hash's variant is the transform's three bits, not its position in the variant list, so
+  turning `mirror` on does not re-roll the base art; chance always uses variant 0. Noise uses the rule's own noise
+  seed only. `solve` returns false, leaving the output untouched, on a staggered or hexagon Grid or a missing rule
+  layer. `offset` is written `[x, y]`.
+- **R27 (coverage).** `no_tile_for_value` includes cells whose only matching rule picked a tile the tileset lacks.
+- **R29, R30 (templates).** Piece names are `blob_<mask>`, `sides_<i>`, `corner_*`, `edge_*` and `full`; rules added by
+  hand to a template's group are kept after its rules on regeneration. A terrain set converts to one rule per distinct
+  peering with its tiles as weighted alternatives (one rule per tile would let the first of two equal tiles always
+  win). Rules made through MCP take salts derived from the asset and the call, so a preview equals its write.
+- **R122 (`force`).** Removing a value with `force: true` removes the rules that use it.
+- **R4 (bounds).** On isometric Grids the bounds are the rectangle of cells `levels::cellRect` gives, which
+  approximates "the cell's centre is inside". In a `create` call that also writes values under a Level, the clipping is
+  applied at commit.
+- **R7.** An empty cell, and a cell outside the bounds, is the walkable area; the NavGrid's "Cells Without Tiles"
+  setting is not used for a Values source.
+- **R9, R136.** The first-write warning is logged only when a Rule layer reads the layer. Without a value table,
+  numeric value writes are allowed and names fail. In an uncooked scene a Values layer loads its `.tilerules` for the
+  table; R91's "loads no `.tilerules`" holds for games, which read the cooked table.
+- **R60, R61, R91 (focus).** A Level World follows its focuses when streaming is Neighbours, or Confine Camera is on,
+  or a script subscribed to one of its events; with none of these it does no per-frame work. `focus` and the Map
+  Import ids are `Entity` fields with the reflection's entity kind, not `EntityReference`. Horizontal layouts run left
+  to right with tops on y = 0, Vertical top to bottom with left edges on x = 0; `levelAt` without a depth takes the
+  depth nearest 0. Lua also has `removeFocus`, `WorldLevel.world`, `level:cellRect(grid)` and `level:contains(point)`.
+- **R92 (thumbnails).** A Level under 48 pixels wide shows its cached thumbnail as an opaque quad over its layers; the
+  layers are still drawn underneath (skipping them needs an editor-only render flag the engine does not have).
+- **R116.** The frames are an overlay with its own hit-testing, not a scene tool; they show while no scene tool is
+  active. In Horizontal and Vertical layouts a resize snaps to whole cells.
+- **R119 (level ops).** `add_level`, `move_level` and `resize_level` run in a call of their own; a Level gets content
+  from a following `edit_tilemap {create: {parent: <Level>}}`. `add_level` beside a Level that has no Level World puts
+  the new Level under that Level's parent and never creates a Level World.
+- **R96, R112 (objects).** Box, Line, Flood and Select refuse on an Object Layer with a status line. A prefab drop
+  snaps in 2D and UI Scene views only. The `placement` block is the prefab file's top-level `placement:` key
+  (`editor/project/PREFABS.md`, section 20).
+- **R119, R124 (`values`).** `values_layer` is the kind of both wrong-op errors; the fix names the other op.
+- **R121.** `get_tilemap` on a Rule layer solves its region at read time, so the answer does not depend on what the
+  Scene view has built.
+- **R104.** The active layer's value overlay shows while a tile tool is up; Show Values shows every Values layer at
+  any time. The status pill prints a hyphen-minus, as the cell coordinates already did.
+- **R128 (`check_level`).** `movement`, `start` and `targets` are refused unless `rules` names `reachable`. A Rule
+  layer whose coverage cannot be computed (no Values source, a missing asset, an unsupported layout) gets a WARN
+  `coverage_unavailable`. For `collision`, colliding values are `solid` and `one_way`. For `reachable`, a start in the
+  air falls to the first standable cell, and a target in the air counts as reached from a reached cell at most
+  `jump_height` rows below it.
+- **R71 (LDtk rules that cannot be exact).** The importer reports, and never imports as exact: a checker whose
+  shifted axis has a modulo other than 2; a rule without break-on-match whose mirrored patterns are equal (LDtk draws
+  both, a Tile Rules pattern is tried once); a stamp with an opaque tile (it hides lower rules in LDtk; a Tile Rules
+  stamp never covers a cell, R22); stamp pivots between pixels or differing between a rule's stamps; random choices
+  and noise; biome requirements; tiles hidden by another layer. Such rules are named `rule_inexact` or listed in the
+  asset's `notes`, and their layers in the plan's `inexactLayers`.
+- **Fan-out.** `engine/core/level/LevelQueries` carries Transform accessors (`localPositionOf`, `worldPositionOf`,
+  `worldMatrixOf`, `parentOf`, `descendantsOf`, `setLocalPosition`) so the editor's level-design sources do not
+  include `Transform.h`, whose rebuild fan-out is at `tools/check_fanout.py`'s limit.
+- **Measurement.** Mobile and web timings are not measured (no devices on the build hosts); the desktop budgets gate
+  through `perfSlack()`, as S50's.
