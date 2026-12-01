@@ -87,3 +87,42 @@ async def test_lua_moves_a_parameter_in_play(ed: Editor):
                  f"the component holds the value heard: {harness.find_key(runtime, 'components')}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_listener_reverb_zone_and_occlusion(ed: Editor):
+    # S104 (#613): the Audio Listener and Audio Reverb Zone components and a source's occlusion, driven and read over MCP
+    r = await ed.call_raw("audio_mixer", {"action": "edit", "ops": [
+        {"op": "add_group", "name": "SFX"}, {"op": "add_effect", "group": "SFX", "type": "reverb", "wet": 0}]})
+    ed.check(not r.is_error, f"the mixer: {r.text[:300]}")
+    await ed.call("create_entity", name="Player", type="empty")
+    await ed.call("add_component", entity="Player", component="audiolistener")
+    await ed.call("create_entity", name="Cave", type="empty")
+    await ed.call("add_component", entity="Cave", component="Audio Reverb Zone")
+    await ed.call("set_properties", entity="Cave", values={"audioreverbzone": {"minDistance": 50, "maxDistance": 60, "outputGroup": "SFX", "wet": 0.4}})
+    await ed.call("set_properties", entity="Radio", values={"audiosource": {"occlusion": True, "occlusionVolume": 0.3, "spatialBlend": 1}})
+    cave = await ed.call("get_entity", entity="Cave")
+    zone = next(v for k, v in cave["components"].items() if k.lower().replace(" ", "").startswith("audioreverbzone"))
+    ed.check_eq((zone["minDistance"], zone["maxDistance"], zone["outputGroup"]), (50, 60, "SFX"), f"{zone}")
+    radio = audio_of(await ed.call("get_entity", entity="Radio"))
+    ed.check_eq((radio["occlusion"], radio["occlusionVolume"]), (True, 0.3), f"{radio}")
+
+    await ed.call("play", action="start", auto_pause=False)
+    try:
+        await ed.call("wait", seconds=0.3)
+        audio = (await ed.call("get_play_state"))["audio"]
+        ed.check_eq(audio["listener"]["by"], "audio_listener", f"{audio.get('listener')}")
+        ed.check(audio["listener"]["entity"]["path"].endswith("Player"), f"{audio['listener']}")
+        zone = audio.get("reverb_zone")
+        ed.check(zone and zone["weight"] == 1 and zone["group"] == "SFX" and zone["has_reverb"], f"inside the zone: {zone}")
+        got = (await ed.call("eval_lua", code="""
+            local go = GameObject.find('Player')
+            go:getAudioListener().enabled = false
+            local zone = GameObject.find('Cave'):getAudioReverbZone()
+            return {zone.wet, zone.outputGroup, object('Radio', 'AudioSource'):getAudioSourceComponent().occlusion}""")
+        )["values"][0]
+        ed.check(abs(got[0] - 0.4) < 1e-6 and got[1:] == ["SFX", True], f"the Lua fields: {got}")
+        await ed.call("wait", seconds=0.2)
+        audio = (await ed.call("get_play_state"))["audio"]
+        ed.check(audio.get("listener", {}).get("by") != "audio_listener", f"a disabled listener: the camera hears: {audio.get('listener')}")
+    finally:
+        await ed.call("play", action="stop")

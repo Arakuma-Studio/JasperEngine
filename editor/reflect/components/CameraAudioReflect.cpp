@@ -7,6 +7,8 @@
 
 #include "audio/SoundEvent.h"
 #include "pool/SoundPool.h"
+#include "component/AudioListenerComponent.h"
+#include "component/AudioReverbZoneComponent.h"
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/CameraComponent.h"
@@ -296,8 +298,41 @@ namespace {
                  .updateFlags = kAudio, .min = 0.0f, .max = 1.0f, .step = 0.01f, .format = "%.2f", .tooltip = "0 = 2D, 1 = 3D"),
         JE_FIELD(AudioSourceComponent, slot, .flags = OmitIfDefault | Hidden, .updateFlags = kAudio, .min = 0.0f,
                  .tooltip = "A further Audio Source of its parent GameObject (1, 2, ...); 0 = the GameObject's own."),
+        // S104 (docs/specs/S104-audio-listener-occlusion-reverb.md R4, R5), written only when set
+        JE_FIELD(AudioSourceComponent, occlusion, .flags = OmitIfDefault, .updateFlags = kAudio,
+                 .tooltip = "A collider between the listener and this source muffles it (a ray a few times a second)."),
+        JE_FIELD(AudioSourceComponent, occlusionVolume, .ops = &ops::FiniteFloat, .flags = OmitIfDefault | OmitIfNonFinite, .updateFlags = kAudio,
+                 .min = 0.0f, .max = 1.0f, .step = 0.01f, .format = "%.2f", .label = "Occluded Volume",
+                 .tooltip = "Its volume factor when fully occluded."),
+        JE_FIELD(AudioSourceComponent, occlusionCutoff, .ops = &ops::FiniteFloat, .flags = OmitIfDefault | OmitIfNonFinite, .updateFlags = kAudio,
+                 .unit = Unit::Hertz, .min = 10.0f, .max = 22000.0f, .step = 10.0f, .format = "%.0f", .label = "Occluded Cutoff",
+                 .tooltip = "The cutoff its Low Pass effect falls to when fully occluded (add a Low Pass effect for it to muffle)."),
         JE_FIELD(AudioSourceComponent, length, .flags = Transient | NoDefault | ReadOnly | Hidden, .unit = Unit::Seconds),
         JE_FIELD(AudioSourceComponent, playingTime, .flags = Transient | NoDefault | ReadOnly | Hidden, .unit = Unit::Seconds),
+    };
+
+    // ---------------------------------------------------------------- Audio Listener, Audio Reverb Zone (S104)
+
+    constexpr FieldDesc kAudioListenerFields[] = {
+        JE_FIELD(AudioListenerComponent, enabled),
+    };
+
+    constexpr FieldDesc kAudioReverbZoneFields[] = {
+        JE_FIELD(AudioReverbZoneComponent, enabled),
+        JE_FIELD(AudioReverbZoneComponent, minDistance, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Meters, .min = 0.0f,
+                 .step = 0.1f, .format = "%.2f", .tooltip = "The full effect within this distance of the GameObject."),
+        JE_FIELD(AudioReverbZoneComponent, maxDistance, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Meters, .min = 0.0f,
+                 .step = 0.1f, .format = "%.2f", .tooltip = "No effect past this distance; it fades in between."),
+        JE_FIELD(AudioReverbZoneComponent, outputGroup, .flags = OmitIfDefault, .label = "Output",
+                 .tooltip = "The mixer group (by name; empty: Master) whose Reverb effect the zone sets. Add a Reverb effect to it."),
+        JE_FIELD(AudioReverbZoneComponent, wet, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .min = 0.0f, .max = 1.0f, .step = 0.01f,
+                 .format = "%.2f", .tooltip = "The Reverb's wet level at full effect."),
+        JE_FIELD(AudioReverbZoneComponent, roomSize, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .min = 0.0f, .max = 1.0f, .step = 0.01f,
+                 .format = "%.2f"),
+        JE_FIELD(AudioReverbZoneComponent, damp, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .min = 0.0f, .max = 1.0f, .step = 0.01f,
+                 .format = "%.2f"),
+        JE_FIELD(AudioReverbZoneComponent, width, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .min = 0.0f, .max = 1.0f, .step = 0.01f,
+                 .format = "%.2f"),
     };
 
     // ---------------------------------------------------------------- Mixer Snapshot action (S40 R18)
@@ -370,6 +405,20 @@ const ComponentDesc kAudioSnapshotDesc{
     .body = JE_STRUCT_DESC(AudioSnapshotComponent, "AudioSnapshotComponent", kAudioSnapshotFields),
     .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(AudioSnapshotComponent),
     .postDecode = &audioSnapshotPostDecode,
+};
+
+const ComponentDesc kAudioListenerDesc{
+    .type = ComponentType::AudioListenerComponent, .cppName = "AudioListenerComponent", .key = "audiolistener", .displayName = "Audio Listener",
+    .icon = ICON_FA_HEADPHONES,
+    .body = JE_STRUCT_DESC(AudioListenerComponent, "AudioListenerComponent", kAudioListenerFields),
+    .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AudioListenerComponent),
+};
+
+const ComponentDesc kAudioReverbZoneDesc{
+    .type = ComponentType::AudioReverbZoneComponent, .cppName = "AudioReverbZoneComponent", .key = "audioreverbzone",
+    .displayName = "Audio Reverb Zone", .icon = ICON_FA_TOWER_BROADCAST,
+    .body = JE_STRUCT_DESC(AudioReverbZoneComponent, "AudioReverbZoneComponent", kAudioReverbZoneFields),
+    .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AudioReverbZoneComponent),
 };
 
 const ComponentDesc kAudioSourceDesc{

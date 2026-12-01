@@ -290,6 +290,55 @@ TEST_F(MusicPlayerTest, PositionAgreesWithTheGrid) {
     EXPECT_FALSE(Audio::getMusicPosition().has_value()) << "no tempo: no position";
 }
 
+// #459: the music's own volume and pitch, live, on the playing track and on those after a switch
+TEST_F(MusicPlayerTest, MusicVolumeAndPitchApplyLiveAndAcrossSwitches) {
+    ASSERT_TRUE(Audio::playMusic("a.wav"));
+    run(5);
+    const std::vector<AudioVoiceLine> first = starts("music");
+    ASSERT_EQ(first.size(), 1u);
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+
+    Audio::setMusicVolume(0.5f);
+    EXPECT_FLOAT_EQ(Audio::getMusicVolume(), 0.5f);
+    EXPECT_NEAR(soloud.getVolume(first[0].handle), 0.5f, 1e-6) << "seconds 0: at once";
+    Audio::setMusicVolume(0.0f, 1.0f);
+    run(25);
+    EXPECT_NEAR(Audio::getMusicVolume(), 0.25f, 1e-4) << "linear over unscaled time";
+    EXPECT_NEAR(soloud.getVolume(first[0].handle), 0.25f, 1e-4);
+    Audio::setMusicVolume(0.5f);
+
+    // pitch 2: the track plays twice as fast, and its time and beats follow it
+    const double before = Audio::getMusicTime();
+    Audio::setMusicPitch(2.0f);
+    EXPECT_NEAR(soloud.getRelativePlaySpeed(first[0].handle), 2.0f, 1e-6);
+    run(25);
+    EXPECT_NEAR(Audio::getMusicTime() - before, 2.0 * 25 * FRAME / MUSIC_PLAYER_RATE, 1e-6);
+    std::optional<MusicPosition> position = Audio::getMusicPosition();
+    ASSERT_TRUE(position.has_value());
+    EXPECT_EQ(position->beat, (int)std::floor(Audio::getMusicTime() * 2.0) % 4 + 1) << "120 bpm: two beats a second of the track";
+
+    // a switch keeps both on the incoming track
+    MusicOptions options;
+    options.crossfade = 0.2f;
+    ASSERT_TRUE(Audio::playMusic("b.wav", options));
+    const std::vector<AudioVoiceLine> music = starts("music");
+    ASSERT_EQ(music.size(), 2u);
+    EXPECT_FLOAT_EQ(music[1].pitch, 2.0f);
+    run(20);
+    EXPECT_NEAR(soloud.getVolume(music[1].handle), 0.5f, 1e-4);
+    EXPECT_NEAR(soloud.getRelativePlaySpeed(music[1].handle), 2.0f, 1e-6);
+
+    EXPECT_EQ(MusicPlayer::status().pitch, 2.0f);
+    Audio::setMusicPitch(0.0f);
+    Audio::setMusicVolume(-1.0f);
+    EXPECT_FLOAT_EQ(Audio::getMusicPitch(), 2.0f) << "refused";
+    EXPECT_FLOAT_EQ(Audio::getMusicVolume(), 0.5f) << "refused";
+
+    MusicPlayer::reset();
+    EXPECT_FLOAT_EQ(Audio::getMusicVolume(), 1.0f);
+    EXPECT_FLOAT_EQ(Audio::getMusicPitch(), 1.0f);
+}
+
 TEST_F(MusicPlayerTest, RefusedArgumentsDoNothing) {
     MusicOptions options;
     options.sync = "downbeat";

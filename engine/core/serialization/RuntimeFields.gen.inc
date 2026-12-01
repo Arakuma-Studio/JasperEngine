@@ -1436,6 +1436,9 @@ const FieldEntry kBody_AudioSourceComponent_fields[] = {
     JE_RF(AudioSourceComponent, effects, 0x3ab94640u, Array),
     JE_RF(AudioSourceComponent, spatialBlend, 0x292dbcfdu, Float),
     JE_RF(AudioSourceComponent, slot, 0x851121bau, Int),
+    JE_RF(AudioSourceComponent, occlusion, 0xa4191723u, Bool),
+    JE_RF(AudioSourceComponent, occlusionVolume, 0xd1d4a0fdu, Float),
+    JE_RF(AudioSourceComponent, occlusionCutoff, 0xf8299946u, Float),
 };
 const StructTable kBody_AudioSourceComponent{"audiosource", kBody_AudioSourceComponent_fields, std::size(kBody_AudioSourceComponent_fields)};
 
@@ -3045,6 +3048,23 @@ const FieldEntry kBody_DecalProjectorComponent_fields[] = {
 };
 const StructTable kBody_DecalProjectorComponent{"decalprojector", kBody_DecalProjectorComponent_fields, std::size(kBody_DecalProjectorComponent_fields)};
 
+const FieldEntry kBody_AudioListenerComponent_fields[] = {
+    JE_RF(AudioListenerComponent, enabled, 0x694c4b02u, Bool),
+};
+const StructTable kBody_AudioListenerComponent{"audiolistener", kBody_AudioListenerComponent_fields, std::size(kBody_AudioListenerComponent_fields)};
+
+const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
+    JE_RF(AudioReverbZoneComponent, enabled, 0xf0d99db4u, Bool),
+    JE_RF(AudioReverbZoneComponent, minDistance, 0x30342466u, Float),
+    JE_RF(AudioReverbZoneComponent, maxDistance, 0x387b13c0u, Float),
+    JE_RF(AudioReverbZoneComponent, outputGroup, 0x7ca174b5u, String),
+    JE_RF(AudioReverbZoneComponent, wet, 0xac2bd3b9u, Float),
+    JE_RF(AudioReverbZoneComponent, roomSize, 0xec9f23f9u, Float),
+    JE_RF(AudioReverbZoneComponent, damp, 0xcde562b5u, Float),
+    JE_RF(AudioReverbZoneComponent, width, 0xde64eb81u, Float),
+};
+const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3177,6 +3197,8 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(VertexColorsComponent, "vertexcolors", 0x1504a1dfu),
     JE_RF_COMPONENT(FogZoneComponent, "fogzone", 0x7df84fedu),
     JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
+    JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
+    JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
     JE_RF_COMPONENTS_END
 };
 

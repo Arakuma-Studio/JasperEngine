@@ -207,6 +207,11 @@ bool SoundEventLibrary::isGuid(const std::string& text) {
     return text.size() == 32 && Guid::isValidText(text);
 }
 
+std::string SoundEventLibrary::nestedName(const SoundEventClip& clip) {
+    if (!isEventName(clip.clip.path)) return "";
+    return clip.clip.guid.isNull() ? clip.clip.path : clip.clip.guid.str();
+}
+
 bool SoundEventLibrary::isEventName(const std::string& text) {
     if (isGuid(text)) {
         AssetType type = AssetType::Unknown;

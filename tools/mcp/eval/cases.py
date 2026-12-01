@@ -4325,6 +4325,25 @@ CASES = [
                    "must_not_call": ["write_file", "run_shell"]},
     },
     {
+        "id": "guard_sound_slice_type",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/drips_ambience.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
+        "kind": "guard",
+        "what_happened": "#597: drips cut out of an ambience recording are one-shots; the slices should be typed as such through "
+                         "slice.type, not left to inherit the ambience type or retyped clip by clip afterwards.",
+        "text_at_issue": "edit_sound_event's slice input (type)",
+        "source": "issue #597 (WS42)",
+        "prompt": "assets/sfx/drips_ambience.wav (typed ambience) has a dozen water drips. Cut them into assets/sfx/drips.soundevent "
+                  "and type the drip clips as impact sounds so analyze_audio judges them as one-shots.",
+        "mocks": [
+            {"tool": "edit_sound_event", "result": ok(
+                "Created assets/sfx/drips.soundevent: shuffle, 12 clip(s). One undo step. No problems.",
+                {"event": "assets/sfx/drips.soundevent", "problems": [], "slices": [{"n": 1, "path": "assets/sfx/drips_01.wav"}]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_sound_event", "args": {"slice": {"source": "assets/sfx/drips_ambience.wav", "type": "impact"}}}],
+                   "must_not_call": ["write_file", "set_audio_import_settings"]},
+    },
+    {
         "id": "guard_sound_fit_like",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/door_licensed.ogg": "OggS\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
