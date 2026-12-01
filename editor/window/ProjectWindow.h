@@ -67,7 +67,8 @@ namespace jasperengine::editor {
         TILESET,            // .tileset (the Tileset Editor; a thumbnail of its tiles)
         TITLE_ART,          // .titleart (the Inspector's summary; the Title Designer, S82): its fresh output or a render
         MESH_ASSET,         // .mesh (S98 F1; get_asset_info, the Mesh Renderer's Mesh field): an icon
-        IES_PROFILE         // .ies (S99: the Inspector's polar plot and metadata)
+        IES_PROFILE,        // .ies (S99: the Inspector's polar plot and metadata)
+        VISUAL_EFFECT       // .vfx (VFX R59: an icon; double-click opens it through EditorHost::openVisualEffect)
     };
 
     struct FileEntry {
@@ -194,6 +195,9 @@ namespace jasperengine::editor {
         // a wireframe for .mesh files (S98 F1)
         Texture meshAssetIcon;
         std::vector<uint8_t> meshAssetIconPixels;
+        // a slash arc with sparks for .vfx files (VFX R59)
+        Texture visualEffectIcon;
+        std::vector<uint8_t> visualEffectIconPixels;
         std::vector<uint8_t> animationClipIconPixels;
         // and a crowd of three figures for .vat files (vertex animation spec 5.3)
         Texture vertexAnimationIcon;
@@ -636,6 +640,8 @@ namespace jasperengine::editor {
         void assetsCreateFogProfile(const fs::path& directory);
         // Assets > Create > Title Art (S80 R7): "New Title Art.titleart", baked at once
         void assetsCreateTitleArt(const fs::path& directory);
+        // a .vfx (VFX R59): VisualEffectDocuments::create's starting document, one undo step
+        void assetsCreateVisualEffect(const fs::path& directory);
         void assetsCreateProceduralMaterial(const fs::path& directory);
         // dialogue-graphs.md R22: Create > Dialogue
         void assetsCreateDialogue(const fs::path& directory);

@@ -198,6 +198,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("assets.createPhysicsMaterial", "Create Physics Material", AppMenuCommand::AssetsCreatePhysicsMaterial);
     b.menu("assets.createPhysicsMaterial2D", "Create Physics Material 2D", AppMenuCommand::AssetsCreatePhysicsMaterial2D);
     b.menu("assets.createTitleArt", "Create Title Art", AppMenuCommand::AssetsCreateTitleArt);
+    b.menu("assets.createVisualEffect", "Create Visual Effect", AppMenuCommand::AssetsCreateVisualEffect).description =
+        "A new .vfx Visual Effect: two seconds on an arc path, no layers yet";
     b.menu("titleArt.bakeAll", "Title Art: Bake All", AppMenuCommand::TitleArtBakeAll);
     b.menu("assets.createNoiseGraph", "Create Noise Graph", AppMenuCommand::AssetsCreateNoiseGraph).description =
         "A Blank Noise Graph in the current folder; the Project window's Create menu offers the presets too";

@@ -138,6 +138,7 @@
 #include "util/ProjectUtils.h"
 #include "htmlui/VideoImporter.h"
 #include "EditorHost.h"
+#include "vfx/VisualEffectDocument.h"
 #include "unity/UnityControllerImport.h"
 
 #include "imgui_internal.h"
@@ -327,6 +328,28 @@ static void makeMeshAssetFileIcon(int size, std::vector<uint8_t>& rgba) {
     }
     // one face split in two triangles: geometry, not a model file
     image.drawLine(front[0][0] * s, front[0][1] * s, front[2][0] * s, front[2][1] * s, 1.5f * s, edge);
+    rgba = image.getPixels();
+}
+
+// a .vfx Visual Effect (VFX R59): a slash arc on a dark card, with sparks at its tip
+static void makeVisualEffectFileIcon(int size, std::vector<uint8_t>& rgba) {
+    editor::PoseImage image(size, size);
+    const float s = static_cast<float>(size) / 64.0f;
+    auto px = [s](float v) { return static_cast<int>(v * s); };
+    image.fillRect(px(4), px(8), px(56), px(48), editor::PoseColor::hex(0x2B2F36));
+    const editor::PoseColor glow = editor::PoseColor::hex(0x7A5CFF);
+    const editor::PoseColor core = editor::PoseColor::hex(0xE8E0FF);
+    const editor::PoseColor spark = editor::PoseColor::hex(0xFFD36E);
+    // the arc as short segments, thick at its middle and thin at its ends
+    const float points[7][2] = {{12, 46}, {16, 34}, {23, 25}, {32, 19}, {41, 17}, {49, 19}, {54, 23}};
+    const float widths[6] = {2.0f, 4.0f, 6.0f, 6.0f, 4.0f, 2.0f};
+    for (int i = 0; i < 6; i++) {
+        image.drawLine(points[i][0] * s, points[i][1] * s, points[i + 1][0] * s, points[i + 1][1] * s, (widths[i] + 3.0f) * s, glow);
+        image.drawLine(points[i][0] * s, points[i][1] * s, points[i + 1][0] * s, points[i + 1][1] * s, widths[i] * 0.5f * s, core);
+    }
+    image.fillCircle(50 * s, 30 * s, 3.0f * s, spark);
+    image.fillCircle(44 * s, 36 * s, 2.5f * s, spark);
+    image.fillCircle(53 * s, 40 * s, 2.0f * s, spark);
     rgba = image.getPixels();
 }
 
@@ -1349,6 +1372,8 @@ ImU32 editor::ProjectWindow::fileSeparatorColor(const FileEntry& fe) const{
             return ImGui::GetColorU32(ImVec4(0.42f, 0.73f, 0.44f, 1.0f));
         case FileType::MESH_ASSET:
             return ImGui::GetColorU32(ImVec4(0.56f, 0.72f, 0.91f, 1.0f));
+        case FileType::VISUAL_EFFECT:
+            return ImGui::GetColorU32(ImVec4(0.48f, 0.36f, 1.00f, 1.0f));
         case FileType::NONE:
         default:
             return ImGui::GetColorU32(ImVec4(0.50f, 0.50f, 0.50f, 1.0f));
@@ -3306,6 +3331,9 @@ editor::FileEntry editor::ProjectWindow::makeFileEntry(const fs::path& path, con
         }else if (Util::isMeshAssetFile(fileEntry.extension)){
             fileEntry.type = FileType::MESH_ASSET;
             fileEntry.icon = meshAssetIcon.getRender();
+        }else if (Util::isVfxFile(fileEntry.extension)){
+            fileEntry.type = FileType::VISUAL_EFFECT;
+            fileEntry.icon = visualEffectIcon.getRender();
         }else if (Util::isLuaFile(fileEntry.extension)){
             fileEntry.type = FileType::LUA;
             fileEntry.icon = luaIcon.getRender();
@@ -4922,6 +4950,7 @@ void editor::ProjectWindow::show() {
         proceduralIcon(paletteIcon, paletteIconPixels, "editor:resources:palette_icon", makePaletteFileIcon);
         proceduralIcon(tilesetIcon, tilesetIconPixels, "editor:resources:tileset_icon", makeTilesetFileIcon);
         proceduralIcon(meshAssetIcon, meshAssetIconPixels, "editor:resources:mesh_asset_icon", makeMeshAssetFileIcon);
+        proceduralIcon(visualEffectIcon, visualEffectIconPixels, "editor:resources:visual_effect_icon", makeVisualEffectFileIcon);
 
         scanDirectory(project->getProjectPath().string());
 
@@ -5308,6 +5337,21 @@ void editor::ProjectWindow::assetsCreateTitleArt(const fs::path& directory) {
     }
     // it bakes at once, so a texture exists to place (R7)
     TitleArtAutoBake::get().requestBake(project, created->absolutePath(), {}, false);
+    selectCreated(directory, relative.filename().string(), true);
+}
+
+void editor::ProjectWindow::assetsCreateVisualEffect(const fs::path& directory) {
+    if (!fs::is_directory(directory)) {
+        Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
+        return;
+    }
+    focusProjectPanel(this);
+    const fs::path relative = uniqueRelativePath(directory, "New Visual Effect", vfx::kVfxExtension);
+    std::string error;
+    if (!vfxedit::VisualEffectDocuments::create(project, relative.generic_string(), nullptr, "Create Visual Effect", &error)) {
+        Backend::getApp().registerAlert("Create Visual Effect", error);
+        return;
+    }
     selectCreated(directory, relative.filename().string(), true);
 }
 
@@ -5901,6 +5945,12 @@ void editor::ProjectWindow::openFile(const FileEntry& file, const fs::path& file
         project->setInspectedAsset(filePath.lexically_normal());
         std::string error;
         if (!Backend::getApp().getTitleDesignerWindow()->open(filePath, &error)) Backend::getApp().registerAlert("Title Designer", error);
+    } else if (file.type == FileType::VISUAL_EFFECT) {
+        // the Visual Effect Designer once it exists; the asset is selected either way (VFX R59)
+        selectedFiles.clear();
+        selectedFiles.insert(file.name);
+        lastSelectedFile = file.name;
+        editor::getEditorHost().openVisualEffect(project, filePath.lexically_normal());
     } else if (file.type == FileType::NOISE_GRAPH) {
         Backend::getApp().getNoiseGraphWindow()->openGraph(filePath);
     } else if (file.type == FileType::VERTEX_ANIMATION) {
@@ -6085,6 +6135,7 @@ void editor::ProjectWindow::createAsset(AssetCreateKind kind, const fs::path& di
         case AssetCreateKind::ShakePreset: assetsCreateShakePreset(directory); break;
         case AssetCreateKind::FogProfile: assetsCreateFogProfile(directory); break;
         case AssetCreateKind::TitleArt: assetsCreateTitleArt(directory); break;
+        case AssetCreateKind::VisualEffect: assetsCreateVisualEffect(directory); break;
         case AssetCreateKind::ProceduralMaterial: assetsCreateProceduralMaterial(directory); break;
         case AssetCreateKind::SpriteAtlas: assetsCreateSpriteAtlas(directory); break;
         case AssetCreateKind::Palette: assetsCreatePalette(directory); break;
