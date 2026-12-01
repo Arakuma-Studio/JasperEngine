@@ -8,14 +8,17 @@
 //   PostProcessingPresets.h) and lettering templates are the Title Library's `sfx` family: not here.
 // - Scopes (as the Title Library's, S84): Built-in (editor/resources/vfx/<kind folder>/, embedded
 //   in the editor: vfx_library.h), Project (<project>/EditorSettings/VfxLibrary/<kind folder>/)
-//   and User (<config dir>/vfx-library/<kind folder>/). Each scope root has a `.trash/` folder that
-//   deleted items move to (`.trash/<unix seconds>/<kind folder>/<file>`).
+//   and User (<config dir>/vfx-library/<kind folder>/). Starters may sit in family folders
+//   (starters/<family>/<slug>.vfx) in every scope, as the built-ins do. Each scope root has a
+//   `.trash/` folder that deleted items move to (`.trash/<unix seconds>/<kind folder>/<file>`, its
+//   family folder kept).
 // - Ids: a built-in's is its file's `library.id` (`<family>/<slug>` for Starters and Kits, a flat
 //   slug for the others; the file name when it has none); a project item is `project/<slug>`, a
-//   user item `user/<slug>`, the slug its file name. Lookups are exact; a miss names the nearest.
+//   user item `user/<slug>`, the slug its file name (`project/<family>/<slug>` in a family
+//   folder, that folder its family). Lookups are exact; a miss names the nearest.
 // - Scans: a scope's folder is listed again on each call and re-read when its listing (names,
 //   sizes, times) changed; built-ins are parsed once. A file that does not read is left out and
-//   listed in problems().
+//   listed in problems(); a built-in must also read without a warning.
 // - Writes: none. save() and deleteToTrash() return the files to write (and remove) for the
 //   caller's undoable command; every write goes through io::writeFileAtomic or WriteFilesCmd.
 // - Search: every word of the query (ASCII folded to lower case) must be in the id, a name (en,
@@ -23,7 +26,11 @@
 //   first), then by name.
 // - Denied terms (AC34): the Title Library's list (tools/titleart/denied_terms.txt, franchise and
 //   brand names) and ours (editor/resources/vfx/denied_terms.txt: the reference tool's product and
-//   starter names), matched as whole words; save() refuses a name, tag or synonym holding one.
+//   starter names), matched as whole words. They bind the built-ins (VfxLibrary tests walk them);
+//   a project or user save takes any name.
+// - Built-in images: the pattern textures and particle sprites (vfx/VfxPatterns.h) are embedded
+//   with the library; vfxBuiltinResource gives their bytes for the caller to write into a
+//   project's assets under the same path.
 // - Thread-safety: main thread.
 
 #pragma once
@@ -220,6 +227,11 @@ namespace jasperengine::editor::vfxedit {
     std::vector<std::string> vfxEntryDeniedTerms(const VfxLibraryEntry& entry);
     // tests: our list from this text instead of the embedded denied_terms.txt ("" restores it)
     void setVfxDeniedTermsForTesting(const std::string& text);
+
+    // The PNG bytes of a built-in image by its resource path ("vfx/patterns/clouds.png",
+    // "vfx/sprites/star.png": vfx::builtinPatternPath, vfx::isBuiltinResourcePath); false when the
+    // editor has none of that name
+    bool vfxBuiltinResource(std::string_view resourcePath, std::string& bytes);
 
     // The Designer's personal library state (R78 keeps it in its per-user view state): favourites
     // ("<kind name>:<id>", starred order) and recents per kind (8, newest first).

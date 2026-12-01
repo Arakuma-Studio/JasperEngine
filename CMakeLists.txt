@@ -495,8 +495,9 @@ file(WRITE "${GENERATED_DIR}/vfx_looks.h.in" "${vfx_looks_header}")
 configure_file("${GENERATED_DIR}/vfx_looks.h.in" "${GENERATED_DIR}/vfx_looks.h" COPYONLY)
 
 # The Visual Effects library (editor/resources/vfx/<kind folder>/, VFX R21, R22, R80-R86; formats in
-# editor/resources/vfx/README.md) and its denied terms, embedded in the editor by their path under
-# editor/resources/vfx (editor/vfx/VfxLibrary.cpp, the only includer). The Looks are embedded above.
+# editor/resources/vfx/README.md; Starters in family folders), its denied terms and the built-in
+# pattern and sprite images (tools/vfx/gen_patterns.py, R55), embedded in the editor by their path
+# under editor/resources/vfx (editor/vfx/VfxLibrary.cpp, the only includer). The Looks are embedded above.
 set(VFX_LIBRARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/vfx")
 file(GLOB VFX_LIBRARY_FILES CONFIGURE_DEPENDS
     "${VFX_LIBRARY_DIR}/layer-presets/*.json"
@@ -504,7 +505,9 @@ file(GLOB VFX_LIBRARY_FILES CONFIGURE_DEPENDS
     "${VFX_LIBRARY_DIR}/gradients/*.json"
     "${VFX_LIBRARY_DIR}/color-schemes/*.json"
     "${VFX_LIBRARY_DIR}/kits/*.vfx"
-    "${VFX_LIBRARY_DIR}/starters/*.vfx"
+    "${VFX_LIBRARY_DIR}/starters/*/*.vfx"
+    "${VFX_LIBRARY_DIR}/patterns/*.png"
+    "${VFX_LIBRARY_DIR}/sprites/*.png"
     "${VFX_LIBRARY_DIR}/denied_terms.txt")
 list(SORT VFX_LIBRARY_FILES)
 set(vfx_library_header "// Generated from editor/resources/vfx by CMakeLists.txt. Do not edit.\n#pragma once\n\n")
