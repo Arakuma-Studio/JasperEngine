@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 23f1d9ba1683f109a83c0f1a9c53c448
-id: 1970751845
+guid: 608ec3ded260923e247054155d89f527
+id: 2295836639
 name: Room
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -38,7 +38,7 @@ scene:
   fixedResolutionFilter: nearest
   enableUIEvents: not_set
 sceneType: scene_3d
-mainCamera: 1012
+mainCamera: 1014
 shaderKeys:
   - type: mesh
     properties: 1112
@@ -65,45 +65,45 @@ shaderKeys:
   - type: mesh
     properties: 2276332667992
   - type: mesh
-    properties: 1112
+    properties: 1152921504606848088
   - type: mesh
-    properties: 8589935704
+    properties: 1152921513196782680
   - type: mesh
-    properties: 68719477848
+    properties: 1152921573326324824
   - type: mesh
-    properties: 77309412440
+    properties: 1152921581916259416
   - type: mesh
-    properties: 1099511628888
+    properties: 1152922604118475864
   - type: mesh
-    properties: 1108101563480
+    properties: 1152922612708410456
   - type: mesh
-    properties: 1168231105624
+    properties: 1152922672837952600
   - type: mesh
-    properties: 1176821040216
+    properties: 1152922681427887192
   - type: mesh
-    properties: 2199023256664
+    properties: 1152923703630103640
   - type: mesh
-    properties: 2207613191256
+    properties: 1152923712220038232
   - type: mesh
-    properties: 2267742733400
+    properties: 1152923772349580376
   - type: mesh
-    properties: 2276332667992
+    properties: 1152923780939514968
   - type: mesh
-    properties: 1112
+    properties: 3458764513820542040
   - type: mesh
-    properties: 8589935704
+    properties: 3458764522410476632
   - type: mesh
-    properties: 68719477848
+    properties: 3458764582540018776
   - type: mesh
-    properties: 77309412440
+    properties: 3458764591129953368
   - type: mesh
-    properties: 1099511628888
+    properties: 3458765613332169816
   - type: mesh
-    properties: 1108101563480
+    properties: 3458765621922104408
   - type: mesh
-    properties: 1168231105624
+    properties: 3458765682051646552
   - type: mesh
-    properties: 1176821040216
+    properties: 3458765690641581144
   - type: sky
   - type: depth
   - type: depth
@@ -149,64 +149,64 @@ shaderKeys:
     properties: 2276332667992
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1112
+    properties: 1152921504606848088
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 8589935704
+    properties: 1152921513196782680
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 68719477848
+    properties: 1152921573326324824
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 77309412440
+    properties: 1152921581916259416
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1099511628888
+    properties: 1152922604118475864
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1108101563480
+    properties: 1152922612708410456
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1168231105624
+    properties: 1152922672837952600
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1176821040216
+    properties: 1152922681427887192
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 2199023256664
+    properties: 1152923703630103640
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 2207613191256
+    properties: 1152923712220038232
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 2267742733400
+    properties: 1152923772349580376
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 2276332667992
+    properties: 1152923780939514968
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1112
+    properties: 3458764513820542040
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 8589935704
+    properties: 3458764522410476632
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 68719477848
+    properties: 3458764582540018776
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 77309412440
+    properties: 3458764591129953368
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1099511628888
+    properties: 3458765613332169816
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1108101563480
+    properties: 3458765621922104408
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1168231105624
+    properties: 3458765682051646552
     customShader: builtin:lit#USE_LIT_QUALITY
   - type: mesh
-    properties: 1176821040216
+    properties: 3458765690641581144
     customShader: builtin:lit#USE_LIT_QUALITY
 entities:
   - type: Entity
@@ -1045,12 +1045,12 @@ entities:
         windingOrder: ccw
   - type: Entity
     entity: 1009
-    name: Moving Ball
+    name: Pillar
     components:
       transform:
-        position: [2.5, 0.5, 0.5]
+        position: [-2.5, 1, 0.2]
         rotation: [1, 0, 0, 0]
-        scale: [0.5, 0.5, 0.5]
+        scale: [2, 2, 0.4]
         visible: true
         billboardRotation: [1, 0, 0, 0]
         billboard: false
@@ -1058,8 +1058,147 @@ entities:
         cylindricalBillboard: false
       mesh:
         enabled: true
-        meshAsset: scenes/Room/Moving Ball.mesh
-        meshAssetGuid: 2dd38ee7e95a57f1676fa5f69155dc7c
+        buffer:
+          type: vertex_buffer
+          usage: immutable
+          stride: 56
+          size: 1344
+          count: 24
+          renderAttributes: true
+          instanceBuffer: false
+          attributes:
+            - type: position
+              dataType: float
+              bufferName: ""
+              elements: 3
+              offset: 0
+              count: 24
+              normalized: true
+              perInstance: false
+            - type: texcoord1
+              dataType: float
+              bufferName: ""
+              elements: 2
+              offset: 12
+              count: 24
+              normalized: true
+              perInstance: false
+            - type: texcoord2
+              dataType: float
+              bufferName: ""
+              elements: 2
+              offset: 48
+              count: 24
+              normalized: true
+              perInstance: false
+            - type: normal
+              dataType: float
+              bufferName: ""
+              elements: 3
+              offset: 20
+              count: 24
+              normalized: true
+              perInstance: false
+            - type: color
+              dataType: float
+              bufferName: ""
+              elements: 4
+              offset: 32
+              count: 24
+              normalized: true
+              perInstance: false
+          data: AAAAvwAAAL8AAAA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/AACAPAAA+D4AAAA/AAAAvwAAAD8AAIA/AACAPwAAAAAAAAAAAACAPwAAgD8AAIA/AACAPwAAgD+rqqI+AAD4PgAAAD8AAAA/AAAAPwAAgD8AAAAAAAAAAAAAAAAAAIA/AACAPwAAgD8AAIA/AACAP6uqoj4AAIA8AAAAvwAAAD8AAAA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/AACAPAAAgDwAAAC/AAAAvwAAAL8AAAAAAACAPwAAAAAAAAAAAACAvwAAgD8AAIA/AACAPwAAgD+rqrI+AAD4PgAAAD8AAAC/AAAAvwAAgD8AAIA/AAAAAAAAAAAAAIC/AACAPwAAgD8AAIA/AACAP6uqJj8AAPg+AAAAPwAAAD8AAAC/AACAPwAAAAAAAAAAAAAAAAAAgL8AAIA/AACAPwAAgD8AAIA/q6omPwAAgDwAAAC/AAAAPwAAAL8AAAAAAAAAAAAAAAAAAAAAAACAvwAAgD8AAIA/AACAPwAAgD+rqrI+AACAPAAAAL8AAAC/AAAAPwAAAAAAAIA/AACAvwAAAAAAAAAAAACAPwAAgD8AAIA/AACAP6uqLj8AAPg+AAAAvwAAAD8AAAA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AACAPwAAgD8AAIA/q6ouPwAAgDwAAAC/AAAAPwAAAL8AAIA/AAAAAAAAgL8AAAAAAAAAAAAAgD8AAIA/AACAPwAAgD8AAHw/AACAPAAAAL8AAAC/AAAAvwAAgD8AAIA/AACAvwAAAAAAAAAAAACAPwAAgD8AAIA/AACAPwAAfD8AAPg+AAAAPwAAAL8AAAA/AAAAAAAAgD8AAIA/AAAAAAAAAAAAAIA/AACAPwAAgD8AAIA/AACAPAAAfD8AAAA/AAAAPwAAAD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAIA/AACAPwAAgD8AAIA8AAAEPwAAAD8AAAA/AAAAvwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAIA/AACAP6uqoj4AAAQ/AAAAPwAAAL8AAAC/AACAPwAAgD8AAIA/AAAAAAAAAAAAAIA/AACAPwAAgD8AAIA/q6qiPgAAfD8AAAC/AAAAPwAAAD8AAAAAAACAPwAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD+rqrI+AAB8PwAAAD8AAAA/AAAAPwAAgD8AAIA/AAAAAAAAgD8AAAAAAACAPwAAgD8AAIA/AACAP6uqJj8AAHw/AAAAPwAAAD8AAAC/AACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAgD8AAIA/q6omPwAABD8AAAC/AAAAPwAAAL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD+rqrI+AAAEPwAAAL8AAAC/AAAAPwAAAAAAAAAAAAAAAAAAgL8AAAAAAACAPwAAgD8AAIA/AACAP6uqLj8AAAQ/AAAAPwAAAL8AAAA/AACAPwAAAAAAAAAAAACAvwAAAAAAAIA/AACAPwAAgD8AAIA/AAB8PwAABD8AAAA/AAAAvwAAAL8AAIA/AACAPwAAAAAAAIC/AAAAAAAAgD8AAIA/AACAPwAAgD8AAHw/AAB8PwAAAL8AAAC/AAAAvwAAAAAAAIA/AAAAAAAAgL8AAAAAAACAPwAAgD8AAIA/AACAP6uqLj8AAHw/
+          vertexSize: 56
+        indices:
+          type: index_buffer
+          usage: immutable
+          stride: 2
+          size: 72
+          count: 36
+          renderAttributes: true
+          instanceBuffer: false
+          attributes:
+            - type: index
+              dataType: unsigned_short
+              bufferName: ""
+              elements: 1
+              offset: 0
+              count: 36
+              normalized: true
+              perInstance: false
+          data: AAABAAIAAAACAAMABAAGAAUABAAHAAYACAAJAAoACAAKAAsADAAOAA0ADAAPAA4AEAARABIAEAASABMAFAAWABUAFAAXABYA
+        eBuffers: ~
+        submeshes:
+          - material:
+              baseColorFactor: [1, 1, 1, 1]
+              metallicFactor: 1
+              roughnessFactor: 1
+              alphaCutoff: 0.5
+              foliageTransmission: 0
+              alphaMode: AUTO
+              emissiveFactor: [0, 0, 0]
+              baseColorTexCoord: 0
+              metallicRoughnessTexCoord: 0
+              occlusionTexCoord: 0
+              emissiveTexCoord: 0
+              normalTexCoord: 0
+              name: ""
+            textureRect: [0, 0, 1, 1]
+            primitiveType: triangles
+            vertexCount: 36
+            faceCulling: true
+            textureShadow: false
+            hasTexCoord1: true
+            hasTexCoord2: true
+            hasNormalMap: false
+            hasTangent: false
+            hasVertexColor3: false
+            hasVertexColor4: true
+            hasTextureRect: false
+            hasSkinning: false
+            hasMorphTarget: false
+            hasMorphNormal: false
+            hasMorphTangent: false
+        bonesMatrix:
+          []
+        normAdjustJoint: 1
+        normAdjustWeight: 1
+        aabb:
+          min: [-0.5, -0.5, -0.5]
+          max: [0.5, 0.5, 0.5]
+        verticesAABB:
+          min: [-0.5, -0.5, -0.5]
+          max: [0.5, 0.5, 0.5]
+        receiveLights: true
+        receiveIBL: false
+        castShadows: true
+        receiveShadows: true
+        lodEnabled: true
+        lodBias: 1
+        renderInReflectionProbes: true
+        shadowsBillboard: true
+        contributeBakedLighting: true
+        transparent: false
+        autoTransparency: true
+        cullingMode: back
+        windingOrder: ccw
+  - type: Entity
+    entity: 1010
+    name: Hidden Ball
+    components:
+      transform:
+        position: [-2.5, 0.8, -1.6]
+        rotation: [1, 0, 0, 0]
+        scale: [0.8, 0.8, 0.8]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      mesh:
+        enabled: true
+        meshAsset: scenes/Room/Hidden Ball.mesh
+        meshAssetGuid: 9b5c78d861565423e74464bd439b8460
         submeshes:
           - material:
               baseColorFactor: [1, 1, 1, 1]
@@ -1107,7 +1246,70 @@ entities:
         cullingMode: back
         windingOrder: ccw
   - type: Entity
-    entity: 1010
+    entity: 1011
+    name: Moving Ball
+    components:
+      transform:
+        position: [2.5, 0.5, 0.5]
+        rotation: [1, 0, 0, 0]
+        scale: [0.5, 0.5, 0.5]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      mesh:
+        enabled: true
+        meshAsset: scenes/Room/Hidden Ball.mesh
+        meshAssetGuid: 9b5c78d861565423e74464bd439b8460
+        submeshes:
+          - material:
+              baseColorFactor: [1, 1, 1, 1]
+              metallicFactor: 1
+              roughnessFactor: 1
+              alphaCutoff: 0.5
+              foliageTransmission: 0
+              alphaMode: AUTO
+              emissiveFactor: [0, 0, 0]
+              baseColorTexCoord: 0
+              metallicRoughnessTexCoord: 0
+              occlusionTexCoord: 0
+              emissiveTexCoord: 0
+              normalTexCoord: 0
+              name: ""
+            textureRect: [0, 0, 1, 1]
+            primitiveType: triangles
+            faceCulling: true
+            textureShadow: false
+            hasTexCoord1: true
+            hasTexCoord2: false
+            hasNormalMap: false
+            hasTangent: false
+            hasVertexColor3: false
+            hasVertexColor4: true
+            hasTextureRect: false
+            hasSkinning: false
+            hasMorphTarget: false
+            hasMorphNormal: false
+            hasMorphTangent: false
+        bonesMatrix:
+          []
+        normAdjustJoint: 1
+        normAdjustWeight: 1
+        receiveLights: true
+        receiveIBL: false
+        castShadows: true
+        receiveShadows: true
+        lodEnabled: true
+        lodBias: 1
+        renderInReflectionProbes: true
+        shadowsBillboard: true
+        transparent: false
+        autoTransparency: true
+        cullingMode: back
+        windingOrder: ccw
+  - type: Entity
+    entity: 1012
     name: Candle Light
     components:
       transform:
@@ -1140,7 +1342,7 @@ entities:
         effect: candle
         effectSpeed: 0
   - type: Entity
-    entity: 1011
+    entity: 1013
     name: Spot Light
     components:
       transform:
@@ -1172,7 +1374,7 @@ entities:
         bakeMode: mixed
         bakeBounce: true
   - type: Entity
-    entity: 1012
+    entity: 1014
     name: Main Camera
     components:
       transform:

@@ -7,9 +7,9 @@ apply_light_preset, bake_lighting, save_scene; tools/mcp/harness.py), so making 
 run of the feature too:
 
 - tools/fixtures/lighting/room (AC18, AC24, AC25, AC27): one scene, Room. A floor, four walls and a
-  dividing wall with a doorway (built-in primitives that contribute), a Mixed Point light with the
-  `candle` preset on one side and a Mixed Spot light with bounce on the other, a ball that does not
-  contribute (the moving-object path), a camera, and its committed final bake at a low texel
+  dividing wall with a doorway and a pillar (built-in primitives that contribute), a Mixed Point light with the
+  `candle` preset on one side and a Mixed Spot light with bounce on the other, two balls that do not
+  contribute (the moving-object path; one behind the pillar, in its depth-tile shadow from the candle), a camera, and its committed final bake at a low texel
   density. The candle's Effect Speed is 0, so it holds the level it has at time 0 and the game's
   frame is the editor's at any time (recorded at Device Tier Low, the tier the smoke test's software-rendered player
   detects). A Lua script on the camera logs once both lights are BAKED in
@@ -90,10 +90,10 @@ return BakedRoomCheck
 
 ROOM_SHADERS = """# tools/smoke-test.sh: text the names of the shaders the export generates must hold (make_lighting_fixtures.py):
 # the baked variants ship, so the game compiles none at run time. A name ends in its last bit before " (":
-# "Bk1 (" a variant whose last bit is MESH bit 60 (depth tiles alone: the ball, which does not contribute),
-# "Bk2 (" one whose last bit is bit 61 (the receivers' masks, with bit 60 their bounce)
+# "Bk1 (" ends a depth-tile variant (MESH field 1: the balls, which do not contribute), "Bk1Bk2 (" a variant of
+# masks with bounce (field 3: the receivers, lit by the Spot light's bounce)
 Bk1 (
-Bk2 (
+Bk1Bk2 (
 """
 
 ROOM_EXPECT = """# tools/smoke-test.sh: lines the exported game logs (tools/fixtures/make_lighting_fixtures.py)
@@ -174,7 +174,13 @@ async def make_room() -> None:
                                       ("Dividing Wall", [0, 1.5, 1], [0.2, 3, 6])):
             meshes.append((await ed.call("create_entity", scene=sid, type="cube", name=name, position=position, scale=scale,
                                          select=False))["entity_id"])
+        # a pillar between the candle and a ball that does not contribute: the ball takes the pillar's shadow from the
+        # candle's depth tile, the moving-object path (dark in a game that lacks the depth-tile variant)
+        meshes.append((await ed.call("create_entity", scene=sid, type="cube", name="Pillar", position=[-2.5, 1, 0.2],
+                                     scale=[2, 2, 0.4], select=False))["entity_id"])
         await contribute(ed, sid, meshes)
+        await ed.call("create_entity", scene=sid, type="sphere", name="Hidden Ball", position=[-2.5, 0.8, -1.6], scale=[0.8, 0.8, 0.8],
+                      select=False)
         # in the spot's cone, lit and shadowed as a moving object (it does not contribute)
         await ed.call("create_entity", scene=sid, type="sphere", name="Moving Ball", position=[2.5, 0.5, 0.5], scale=[0.5, 0.5, 0.5],
                       select=False)
@@ -232,10 +238,10 @@ async def make_room() -> None:
     (target / "smoke-expect.txt").write_text(ROOM_EXPECT)
     (target / "smoke-shaders-expect.txt").write_text(ROOM_SHADERS)
     (target / "smoke-golden.json").write_text(json.dumps(
-        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.005,
+        {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.002,
          "about": "the editor's frame of the start scene (record_game) at Device Tier Low, the tier the software-rendered game "
                   "detects; the game's own frame (SMOKE_PLAY=1) must match it: the game loads the cooked bake and its two Mixed "
-                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance)"},
+                  "lights shade as in the editor (S104 AC27; measured 0.00 % over the tolerance, and the ball behind the pillar, lit, would be more than 0.2 %)"},
         indent=1) + "\n")
     print(f"[fixture] wrote {target}: {sorted(str(p.relative_to(target)) for p in target.rglob('*') if p.is_file())}")
 
