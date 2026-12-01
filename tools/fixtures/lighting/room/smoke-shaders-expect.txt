@@ -1,0 +1,6 @@
+# tools/smoke-test.sh: text the names of the shaders the export generates must hold (make_lighting_fixtures.py):
+# the baked variants ship, so the game compiles none at run time. A name ends in its last bit before " (":
+# "Bk1 (" a variant whose last bit is MESH bit 60 (depth tiles alone: the ball, which does not contribute),
+# "Bk2 (" one whose last bit is bit 61 (the receivers' masks, with bit 60 their bounce)
+Bk1 (
+Bk2 (
