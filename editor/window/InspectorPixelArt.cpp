@@ -82,17 +82,34 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
     RowSettings colorSettings;
     colorSettings.colorSrgb = true;
 
-    beginTable(cpType, getLabelSize("Upscale Render Texture"), "pixelperfectcamera");
+    beginTable(cpType, getLabelSize("Assets Pixels Per Unit"), "pixelperfectcamera");
     if (!useCanvas){
         propertyRow(RowPropertyType::UInt, cpType, "referenceWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "referenceHeight", "Height", sceneProject, entities, sizeSettings);
     }
+    // S41 addendum A (#350): the world alone on the grid, the canvas and HTML UI the project's
+    RowSettings keepSettings;
+    keepSettings.help = "Puts the world on whole pixels over the project's view and leaves the canvas, input and HTML UI at the project's "
+                        "resolution. Draws as Integer (Expand) without bars or a render texture; works on a perspective camera (its "
+                        "z = 0 plane).";
+    propertyRow(RowPropertyType::Bool, cpType, "keepProjectCanvas", "Keep Project Canvas", sceneProject, entities, keepSettings);
+    RowSettings ppuSettings;
+    ppuSettings.secondColSize = 6 * ImGui::GetFontSize();
+    ppuSettings.help = "Texels per world unit of the art this camera shows (one base pixel). 0: the project's Pixels Per Unit (" +
+                       std::to_string(project->getPixelsPerUnit()) + ").";
+    propertyRow(RowPropertyType::UInt, cpType, "assetsPixelsPerUnit", "Assets Pixels Per Unit", sceneProject, entities, ppuSettings);
+    // Upscale Mode, Upscale Render Texture and Letterbox Color do not apply while it keeps the canvas
+    const bool kept = component.keepProjectCanvas;
+    ImGui::BeginDisabled(kept);
     propertyRow(RowPropertyType::Enum, cpType, "upscaleMode", "Upscale Mode", sceneProject, entities, modeSettings);
     propertyRow(RowPropertyType::Bool, cpType, "upscaleRenderTexture", "Upscale Render Texture", sceneProject, entities, textureSettings);
+    ImGui::EndDisabled();
     propertyRow(RowPropertyType::Bool, cpType, "pixelSnapping", "Pixel Snapping", sceneProject, entities, snapSettings);
     propertyRow(RowPropertyType::Enum, cpType, "rotationMode", "Rotation", sceneProject, entities, rotationSettings);
     propertyRow(RowPropertyType::Bool, cpType, "subpixelSmoothing", "Subpixel Smoothing", sceneProject, entities, smoothingSettings);
+    ImGui::BeginDisabled(kept);
     propertyRow(RowPropertyType::Color4L, cpType, "letterboxColor", "Letterbox Color", sceneProject, entities, colorSettings);
+    ImGui::EndDisabled();
     endTable();
 
     if (entities.size() != 1)

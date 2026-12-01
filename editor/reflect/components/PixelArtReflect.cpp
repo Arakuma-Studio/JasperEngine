@@ -68,6 +68,13 @@ namespace {
         JE_FIELD(PixelPerfectCameraComponent, subpixelSmoothing, .flags = OmitIfDefault,
                  .tooltip = "Scrolls by whole screen pixels between base pixels: the image moves, the art stays on its grid."),
         JE_FIELD(PixelPerfectCameraComponent, letterboxColor, .flags = OmitIfDefault | ColorSRGB, .label = "Letterbox Color"),
+        // S41 addendum A (#350): written only when on (a scene of before is unchanged)
+        JE_FIELD(PixelPerfectCameraComponent, keepProjectCanvas, .flags = OmitIfDefault, .label = "Keep Project Canvas",
+                 .tooltip = "Puts the world on whole pixels over the project's view and leaves the canvas, input and HTML UI at the "
+                            "project's resolution (Unity's Screen Space - Overlay). Draws as Integer (Expand), without bars or a render "
+                            "texture. Works on a perspective camera too: its z = 0 plane."),
+        JE_FIELD(PixelPerfectCameraComponent, assetsPixelsPerUnit, .flags = OmitIfDefault, .max = 256.0f, .label = "Assets Pixels Per Unit",
+                 .tooltip = "Texels per world unit of the art this camera shows (one base pixel). 0: the project's Pixels Per Unit."),
         JE_PROXY(PixelPerfectCameraComponent, "pixelRatio", layout.scale, .flags = kLayoutValue, .label = "Current Pixel Ratio"),
         JE_PROXY(PixelPerfectCameraComponent, "baseWidth", layout.baseWidth, .flags = kLayoutValue, .unit = Unit::Pixels),
         JE_PROXY(PixelPerfectCameraComponent, "baseHeight", layout.baseHeight, .flags = kLayoutValue, .unit = Unit::Pixels),

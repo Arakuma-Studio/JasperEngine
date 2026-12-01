@@ -2964,7 +2964,9 @@ every sprite, tile, UI element and particle on whole base pixels.
 - rw: `enabled`, `referenceResolution` (`Vector2`, `(0, 0)` = the project canvas), `upscaleMode`
   (`PixelUpscaleMode.INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL`), `upscaleRenderTexture`,
   `pixelSnapping`, `rotationMode` (`PixelRotation.STEPS_90`, `ON_GRID`), `subpixelSmoothing`,
-  `letterboxColor` (`Vector4`).
+  `letterboxColor` (`Vector4`), `keepProjectCanvas` (the world alone on the grid over the project's
+  view; the canvas and HTML UI keep the project's resolution; a perspective camera's z = 0 plane),
+  `assetsPixelsPerUnit` (0 = the project's Pixels Per Unit).
 - ro, the layout of this frame: `pixelRatio` (k), `baseResolution`, `targetResolution`
   (`Vector2`), `viewport` (`Rect`, screen pixels), `snappedPosition` (`Vector3`, where the camera
   draws from), `subpixelOffset` (`Vector2`, base pixels), `cropped`.
