@@ -29,7 +29,7 @@ RESULTS="${CI_RESULTS:-build/test-results}"
 # does. A script that runs another one for its step exports it, so the log names the outer command.
 if [[ -z "${CI_LOG_COMMAND:-}" ]]; then
     CI_LOG_COMMAND=""
-    for _name in ARCHS EDITOR_TESTS EDITOR_TESTS_BUILD ENGINE_DEBUG_INFO JASPERENGINE_VERSION TEST_SUITES TEST_TIMEOUT WERROR XCODE_CAS XCODE_JOBS CMAKE_GENERATOR; do
+    for _name in ARCHS EDITOR_TESTS EDITOR_TESTS_BUILD ENGINE_DEBUG_INFO GTEST_FILTER JASPERENGINE_VERSION TEST_SUITES TEST_TIMEOUT WERROR XCODE_CAS XCODE_JOBS CMAKE_GENERATOR; do
         [[ -n "${!_name:-}" ]] && CI_LOG_COMMAND+="$_name=$(printf '%q' "${!_name}") "
     done
     unset _name
@@ -97,6 +97,24 @@ ci_msvc() {
     [[ -f "$(dirname "$cl")/link.exe" ]] || { echo "no link.exe beside $cl" >&2; exit 1; }
     MSVC_LINKER_ARGS=("-DCMAKE_LINKER=$(ci_native "$(dirname "$cl")/link.exe")")
     command -v ninja >/dev/null 2>&1 || { echo "ninja is not on PATH (Visual Studio's CMake tools or choco install ninja)" >&2; exit 1; }
+}
+
+# The tests step's googletest filter: the CPU suites (-*Gpu*: no device on these runners), only GTEST_FILTER's
+# tests when it is set (the CI report's reproduce line: the flag overrides the variable googletest reads)
+ci_gtest_filter() {
+    if [[ -z "${GTEST_FILTER:-}" ]]; then
+        echo "-*Gpu*"
+    elif [[ "$GTEST_FILTER" == *-* ]]; then
+        echo "$GTEST_FILTER:*Gpu*"
+    else
+        echo "$GTEST_FILTER-*Gpu*"
+    fi
+}
+
+# The gate's least test count for a suite: tools/build.sh's <NAME>; one with GTEST_FILTER (a filter matching
+# nothing still fails the gate)
+ci_min_tests() {
+    if [[ -n "${GTEST_FILTER:-}" ]]; then echo 1; else sed -n "s/^$1=//p" tools/build.sh; fi
 }
 
 ci_native() {

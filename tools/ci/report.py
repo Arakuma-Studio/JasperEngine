@@ -219,6 +219,14 @@ def narrow_gtest(base: str, result_stem: str, test: str) -> str:
         env = [pair for pair in env if pair[0] != "UNIT_SHARD"]
         current = dict(env).get("UNIT_TEST_ARGS", "")
         set_env(env, "UNIT_TEST_ARGS", with_filter(current, test))
+    elif script := re.match(r"tools/ci/(?:windows|macos)\.sh(?=\s|$)", rest):
+        # the lane's command is the bare script (it builds, then tests): its tests step, one suite
+        suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
+        if suite:
+            set_env(env, "TEST_SUITES", suite)
+        set_env(env, "GTEST_FILTER", test)
+        if not re.match(re.escape(script.group(0)) + r"\s+tests(\s|$)", rest):
+            rest = f"{script.group(0)} tests"
     elif "--gtest_filter=" in rest:
         rest = with_filter(rest, test)
     else:
