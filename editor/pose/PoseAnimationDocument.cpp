@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
+#include "util/ProjectFileWrites.h"
 #include "util/ProjectChecks.h"
 #include "util/FileUtils.h"
 
@@ -294,7 +295,7 @@ bool editor::PoseAnimationDocument::writeUndoable(const std::string& newText, co
     const bool written = project->getProjectCommandHistory()->addCommand(command);
     committing = false;
     if (!written){
-        return fail(error, "writing '" + relativePath + "' failed (permissions, a read-only disk, or a parent path that is a file)");
+        return fail(error, "writing '" + relativePath + "' failed (" + ProjectFileWrites::writeFailureReason(std::string()) + ")");
     }
     return true;
 }

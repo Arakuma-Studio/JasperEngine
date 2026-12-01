@@ -7,6 +7,8 @@
 #include "StreamPreserved.h"
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_set>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -18,6 +20,16 @@ namespace {
 
     std::string suggestionText(const std::string& suggestion) {
         return suggestion.empty() ? std::string() : " (did you mean \"" + suggestion + "\"?)";
+    }
+
+    // The migration lines already in the Console: a file read in an older format is migrated on
+    // every read (each Play reads the prefabs again), and its line says the same each time
+    std::mutex loadReportMigrationMutex;
+    std::unordered_set<std::string> loadReportMigrationLines;
+
+    bool firstMigrationLine(const LoadIssue& issue) {
+        std::lock_guard<std::mutex> lock(loadReportMigrationMutex);
+        return loadReportMigrationLines.insert(issue.file + "\n" + issue.message).second;
     }
 
     std::string fileName(const std::string& path) {
@@ -186,7 +198,7 @@ void editor::logLoadReport(const LoadReport& report) {
     size_t problems = 0;
     for (const LoadIssue& issue : report.issues) {
         if (issue.fate == LoadIssueFate::Info) {
-            Out::info(issue.consoleLine());
+            if (issue.kind != LoadIssueKind::Migrated || firstMigrationLine(issue)) Out::info(issue.consoleLine());
             continue;
         }
         problems++;

@@ -101,8 +101,9 @@ void finishBatch(const std::shared_ptr<BatchState>& state) {
                 (item.value("ok", false) ? ": " : ": ERROR: ") + item.value("text", std::string());
     }
 
-    // The batch itself ran: failures are in results[i].ok (and the text)
-    ToolResult result = ToolResult::success(text, data);
+    // a failed call makes the batch an error result (its results kept, as check_shader's): a client
+    // keyed on isError, or the CLI's exit code, saw a batch that lost work as a success (#578)
+    ToolResult result = state->failed > 0 ? ToolResult::error(text, data) : ToolResult::success(text, data);
     result.images = std::move(state->images);
     state->call->reply(std::move(result));
 }
@@ -972,8 +973,8 @@ void registerCoreTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Batch";
         tool.description =
-            "Run tool calls in order in one round-trip: results [{ok, text, structured}], succeeded, failed (the "
-            "batch itself doesn't fail: check failed). undo_group: one linked undo step (one Ctrl+Z) over the "
+            "Run tool calls in order in one round-trip: results [{ok, text, structured}], succeeded, failed (an "
+            "error when a call failed). undo_group: one linked undo step (one Ctrl+Z) over the "
             "histories it changed, named undo_name; undo/redo or Play start/stop inside prevent it. Not nestable.";
         tool.inputSchema = object({
             {"calls", Json{

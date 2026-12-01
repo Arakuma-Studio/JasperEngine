@@ -389,6 +389,8 @@ bool addCatalogProperties(Project* project, SceneProject* scene, Entity entity, 
             }
             error = Catalog::getComponentName(component, true) + " has no property \"" + it.key() + "\"" +
                     (names.empty() ? std::string(" (or the GameObject lacks the component).") : ". Properties: " + joinNames(names) + ".");
+            // the effect's own fields (simulationSpace, the modules) live in its asset, not on the component
+            if (component == ComponentType::ParticleSystemComponent) error += " Effect fields (simulationSpace, modules): edit_particle_effect.";
             return false;
         }
         std::string valueError;
@@ -1770,6 +1772,39 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
     return out;
 }
 
+// The fields edit_colliders' add/update items take: the appliers read only these, so any other key
+// (get_entity's width/height/depth/position) was dropped and the shape kept its fitted size
+bool checkColliderFields(const Json& args, bool is2D, std::string& error) {
+    static const std::vector<std::string> fields2D = {
+        "shape", "fit", "center", "size", "offset", "radius", "point_a", "point_b", "points", "loop", "density", "friction",
+        "restitution", "material", "sensor", "is_trigger", "hit_events", "contact_events", "pre_solve_events", "sensor_events",
+        "category_bits", "mask_bits", "group_index", "receiver"};
+    static const std::vector<std::string> fields3D = {
+        "shape", "fit", "center", "rotation", "size", "radius", "half_height", "top_radius", "bottom_radius", "vertices", "indices",
+        "source", "samples_size", "density", "is_trigger", "material", "friction", "restitution", "receiver"};
+    const std::vector<std::string>& fields = is2D ? fields2D : fields3D;
+    for (const char* list : {"update", "add"}) {
+        if (!has(args, list) || !args[list].is_array()) continue;
+        for (size_t i = 0; i < args[list].size(); i++) {
+            const Json& spec = args[list][i];
+            if (!spec.is_object()) continue;
+            for (auto it = spec.begin(); it != spec.end(); ++it) {
+                const std::string& key = it.key();
+                if (std::find(fields.begin(), fields.end(), key) != fields.end() || (key == "index" && std::string(list) == "update")) continue;
+                std::string hint;
+                if (key == "width" || key == "height" || key == "depth") hint = is2D ? " (a box is size: [width, height])" : " (a box is size: [width, height, depth])";
+                else if (key == "position" || (!is2D && key == "offset")) hint = " (the shape's offset from the GameObject is center)";
+                std::string valid;
+                for (const std::string& field : fields) valid += (valid.empty() ? "" : ", ") + field;
+                error = std::string(list) + "[" + std::to_string(i) + "]: unknown field \"" + key + "\"" + hint + ". " +
+                        (is2D ? "2D" : "3D") + " fields: " + (std::string(list) == "update" ? "index, " : "") + valid + ".";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Removes, updates and adds collider shapes on an array copy; then writes every slot that changed
 template<typename Shape, typename Apply>
 bool editShapes(const Json& args, std::vector<Shape>& shapes, size_t maxShapes, Apply apply, std::string& error) {
@@ -1928,6 +1963,13 @@ void editCollidersTool(const CallPtr& call) {
     if (has(args, "decompose")) {
         decomposeColliderTool(call, target, is2D);
         return;
+    }
+    {
+        std::string unknown;
+        if (!checkColliderFields(args, is2D, unknown)) {
+            call->fail(unknown);
+            return;
+        }
     }
     const bool editing = has(args, "add") || has(args, "update") || has(args, "remove") || boolOr(args, "clear", false) ||
                          has(args, "body_type") || has(args, "body");
@@ -6423,6 +6465,9 @@ void getModelInfoTool(const CallPtr& call) {
     Json info = modelInfoJson(target, target.entity);
     if (!boolOr(call->args(), "include_bones", true)) info.erase("bones");
     addModelFileInfo(target, target.entity, info);
+    // its size in edit mode too (#510): the meshes of the model's GameObjects, null while it loads
+    if (target.scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(target.scene);
+    info["bounds"] = McpValues::meshBoundsJson(scene, target.entity);
     // the model cook of its file (S53 R23)
     {
         Project* project = call->ctx().project();
@@ -6433,8 +6478,11 @@ void getModelInfoTool(const CallPtr& call) {
     }
     // V1 R124: per submesh, what has vertex colors and what is painted (edit_mesh_colors' targets)
     if (Json colors = vertexColorTargetsJson(call->ctx().project(), target.sceneId(), target.entity); !colors.is_null()) info["vertex_colors"] = colors;
+    std::string size;
+    if (info["bounds"].is_object()) size = " World size " + info["bounds"]["world"]["size"].dump() + ".";
     call->ok("Model \"" + scene->getEntityName(target.entity) + "\": " + std::to_string(info["meshes"].size()) + " mesh(es), " +
-             std::to_string(info["bone_count"].get<size_t>()) + " bone(s), " + std::to_string(info["animations"].size()) + " animation(s).", info);
+             std::to_string(info["bone_count"].get<size_t>()) + " bone(s), " + std::to_string(info["animations"].size()) + " animation(s)." +
+             size, info);
 }
 
 void setModelTool(const CallPtr& call) {

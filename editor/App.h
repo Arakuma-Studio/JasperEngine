@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <atomic>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -180,8 +181,11 @@ namespace jasperengine::editor{
         bool frameRequested = false;
 
         // Active during startup and project changes; scene editing waits until loading finishes.
-        bool projectLoading = true;
+        // Read by the MCP transports' threads too (get_editor_health), as is the status line.
+        std::atomic<bool> projectLoading{true};
         bool pumpingLoading = false;
+        bool gameRenderOff = false;
+        mutable std::mutex loadingStatusMutex;
         std::string loadingStatus = "Starting...";
         std::function<void(bool)> loadingPump;
         std::function<void()> pendingProjectChange;
@@ -624,7 +628,11 @@ namespace jasperengine::editor{
         // the template creation's state for MCP: running, and the last one's error ("" ok)
         bool isCreatingFromTemplate() const { return hubCreation != nullptr || hubCreationOpening; }
         const std::string& templateCreationError() const { return hubCreationError; }
-        const std::string& getLoadingStatus() const { return loadingStatus; }
+        // any thread
+        std::string getLoadingStatus() const {
+            std::lock_guard<std::mutex> lock(loadingStatusMutex);
+            return loadingStatus;
+        }
         void setLoadingPump(std::function<void(bool render)> pump);
         void reportLoadingProgress(const std::string& status = {}) override;
 
@@ -690,9 +698,13 @@ namespace jasperengine::editor{
         // hide): one update without drawing when its hidden clock is due, as an exported game
         // runs minimized. False when there was no game to update or no update due
         bool runHiddenGameFrame();
-        // a running game updates without drawing now (the window hidden or the game hidden by
-        // send_input)
+        // a running game updates without drawing now (the window hidden, the game hidden by
+        // send_input, or its rendering turned off)
         bool isHiddenGameRunning() const;
+        // Play without rendering (MCP play render: false, #507): the running game updates as a hidden
+        // one does, but stays visible to itself (no visibility event); its views keep their last frame
+        void setGameRenderOff(bool off) { gameRenderOff = off; }
+        bool isGameRenderOff() const { return gameRenderOff; }
         // seconds until the hidden game's next update (0: due)
         double hiddenGameSecondsUntilDue() const { return hiddenGameClock.secondsUntilDue(); }
         bool hasPendingMainThreadTasks();

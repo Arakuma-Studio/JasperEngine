@@ -730,6 +730,15 @@ Avoiding conflicts:
 
 ## Deviations
 
+- **REQ-28, the build list and the editor's scenes (issues 575, 602).** `create_scene` takes
+  `in_build` (default true, so a new scene still joins the build as REQ-28 decided): false keeps a
+  dev or test scene out of `scenes:` from the start, as a file opened without being listed.
+  Taking a scene out of the build (`edit_build_scenes remove`, unchecking it in Build Settings) now
+  only clears its build entry (`Project::removeSceneFromBuild`): an open scene stays open, with its
+  unsaved changes, out of the build, and a closed one, which holds nothing in memory, leaves the
+  editor until it is opened again. Before, remove took the scene out of the editor and was refused
+  while it had unsaved changes, and Build Settings locked an open scene. Removing the build's last
+  scene and a child scene of a scene in the build are refused.
 - **F1 brought into scope (WP-7, E1): the `.mesh` asset.** The coordinator moved F1 out of the
   follow-ups. Decisions, each Unity's behaviour unless noted:
   - **Format.** A binary file (`engine/core/model/MeshAsset.h`): magic `JMSH`, u16 major and minor

@@ -284,6 +284,10 @@ async def test_player_settings_round_trip_and_play_start(ed: Editor):
         msg = await ed.call("set_project_settings", values={key: True}, expect_error=True)
         ed.check_in("renamed", msg)
         ed.check_in(hint, msg)
+    # a project.yaml key names its setting (#94: only the categories were listed)
+    for key, setting in (("canvasWidth", "graphics.canvas_width"), ("canvasHeight", "graphics.canvas_height")):
+        msg = await ed.call("set_project_settings", values={key: 1920}, expect_error=True)
+        ed.check_in(setting, msg)
     bad = await ed.call("set_project_settings", values={"player.allowed_orientations": []}, expect_error=True)
     ed.check_in("non-empty", bad)
 

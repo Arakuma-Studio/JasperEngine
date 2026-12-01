@@ -3,7 +3,7 @@ until the group is on; inspect_models reads every model from its header and cook
 writes nothing and predicts exactly what the applied settings cook; set_model_import_settings is one
 undo step and a cook job (wait false returns a job id); bad settings name the valid keys and write
 nothing; setting is refused while playing; check_render_budgets fails (isError, so `call` exits 1)
-with the offenders when a budget is exceeded, passes within it, and refuses without a budget; a
+with the offenders when a budget is exceeded, passes within it, and refuses a desktop one without a budget; a
 model that requires an extension the engine cannot read reports the loader's error (S53 R5).
 
 The project is a copy of tools/fixtures/textures with a generated grid model added (a pure
@@ -152,8 +152,9 @@ async def test_job_and_refused_while_playing(ed: Editor):
 
 async def test_render_budgets(ed: Editor):
     ed.require_tools(*TOOLS)
-    message = await ed.call("check_render_budgets", scene="Main", platform="mobile", expect_error=True)
-    ed.check("No render budget for mobile" in message and "set_project_settings" in message, message)
+    # desktop has no default budget; mobile and web have one (#593, test_render_stats.py)
+    message = await ed.call("check_render_budgets", scene="Main", platform="desktop", expect_error=True)
+    ed.check("No render budget for desktop" in message and "set_project_settings" in message, message)
     await ed.call("set_project_settings", values={"quality.render_budgets.mobile.triangles": 1, "quality.render_budgets.mobile.draw_calls": 1000})
     r = await ed.call_raw("check_render_budgets", {"scene": "Main", "platform": "mobile"})
     ed.check(r.is_error, f"over budget is an error: {r.text}")

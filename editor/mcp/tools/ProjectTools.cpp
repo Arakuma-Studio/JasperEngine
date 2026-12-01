@@ -915,6 +915,28 @@ std::string unknownKeyMessage(const std::string& key) {
     if (renamed != renamedSettings().end()) {
         return "\"" + key + "\" was renamed: use " + renamed->second + ".";
     }
+    // a project.yaml key (canvasWidth, scalingMode...): the setting whose last part is its snake_case
+    if (key.find('.') == std::string::npos) {
+        std::string snake;
+        for (char c : key) {
+            if (std::isupper(static_cast<unsigned char>(c))) {
+                if (!snake.empty()) snake += '_';
+                snake += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            } else {
+                snake += c;
+            }
+        }
+        std::string matches;
+        int count = 0;
+        for (const Setting& s : settingsTable()) {
+            const size_t dot = s.key.rfind('.');
+            if (dot == std::string::npos || s.key.compare(dot + 1, std::string::npos, snake) != 0) continue;
+            matches += (matches.empty() ? "" : ", ") + s.key;
+            count++;
+        }
+        // a generic word (enabled) names too many settings to point at one
+        if (count > 0 && count <= 3) return "Unknown setting \"" + key + "\" (a project.yaml name): use " + matches + ".";
+    }
     std::string text = "Unknown setting \"" + key + "\".";
     const std::string category = categoryOf(key);
     std::string sameCategory;
@@ -1257,21 +1279,14 @@ void editBuildScenesTool(const CallPtr& call) {
             call->fail("Scene \"" + sceneName + "\" is not in the build (it is only open).");
             return;
         }
-        if (project->getScenes().size() <= 1) {
-            call->fail("The project's last scene can't be removed.");
+        // an open scene stays open, unsaved changes and all; a closed one leaves the editor
+        const bool wasOpen = scene->opened;
+        if (!project->removeSceneFromBuild(sceneId, &error)) {
+            call->fail(error);
             return;
         }
-        if (project->hasSceneUnsavedChanges(sceneId)) {
-            call->fail("Scene \"" + sceneName + "\" has unsaved changes: save or discard them first (it would lose them).");
-            return;
-        }
-        project->removeScene(sceneId);
-        if (project->getScene(sceneId)) {
-            call->fail("The scene could not be removed (see the console).");
-            return;
-        }
-        project->saveProjectFile();
-        reply("Removed \"" + sceneName + "\" from the project (its .scene file is kept). ");
+        reply("Took \"" + sceneName + "\" out of the build (its .scene file is kept" +
+              (wasOpen ? "; it stays open until closed). " : "; open_scene opens it again). "));
         return;
     }
 
@@ -1751,8 +1766,8 @@ void registerProjectTools(McpRegistry& registry) {
         tool.name = "edit_build_scenes";
         tool.title = "Edit Scenes in Build";
         tool.description =
-            "Edit Scenes in Build (index 0 = start scene). add: also a .scene path not in the project yet. remove: "
-            "off the list, file kept (refused if unsaved or the last scene). Not undoable.";
+            "Scenes in Build (index 0 = start scene). add: also a .scene path not in the project. remove: off the "
+            "list, file kept, an open scene stays open. Not undoable.";
         tool.inputSchema = object({
             {"action", withDefault(stringEnum("", {"list", "add", "remove", "move", "set_start"}), "list")},
             {"scene", sceneRef("Required unless list.")},

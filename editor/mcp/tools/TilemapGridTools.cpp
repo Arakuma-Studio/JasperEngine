@@ -1471,6 +1471,17 @@ bool editTilemapGrid(const CallPtr& call) {
     const bool createNew = !hasArg(args, "entity");
     if (createNew) {
         e.createGrid = true;
+        // the registry checks only the top-level keys: a Grid setting given inside create was dropped
+        if (hasArg(args, "create") && args["create"].is_object()) {
+            for (auto it = args["create"].begin(); it != args["create"].end(); ++it) {
+                const std::string& key = it.key();
+                if (key == "name" || key == "parent" || key == "position") continue;
+                const bool topLevel = key == "cell_size" || key == "layout" || key == "texture" || key == "tileset";
+                failTyped(call, makeProblem("unknown_property", "create." + key, "create takes name, parent and position",
+                                            topLevel ? "pass " + key + " beside create, as an argument of edit_tilemap" : "remove " + key));
+                return true;
+            }
+        }
         if (hasArg(args, "layout")) {
             const std::string layout = args["layout"].is_string() ? lowered(args["layout"].get<std::string>()) : "";
             if (layout == "rectangle") e.spec.layout = TileGridLayout::Rectangle;

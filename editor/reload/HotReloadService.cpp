@@ -877,13 +877,8 @@ void HotReloadService::reloadFromDisk(uint32_t sceneId) {
         return;
     }
     auto reloadNow = [this, sceneId]() {
-        if (!project) return;
         std::string error;
-        if (!project->reloadSceneFromDisk(sceneId, &error)) {
-            JE_LOG_ERROR(logCategoryAsset(), "[Hot Reload] %s", error.c_str());
-            return;
-        }
-        externallyChangedScenes.erase(sceneId);
+        if (!reloadFromDiskNow(sceneId, error)) JE_LOG_ERROR(logCategoryAsset(), "[Hot Reload] %s", error.c_str());
     };
     if (scene->isModified) {
         getEditorHost().registerConfirmAlert("Reload " + scene->name,
@@ -891,6 +886,16 @@ void HotReloadService::reloadFromDisk(uint32_t sceneId) {
         return;
     }
     reloadNow();
+}
+
+bool HotReloadService::reloadFromDiskNow(uint32_t sceneId, std::string& error) {
+    if (!project) {
+        error = "No project is open.";
+        return false;
+    }
+    if (!project->reloadSceneFromDisk(sceneId, &error)) return false;
+    externallyChangedScenes.erase(sceneId);
+    return true;
 }
 
 void HotReloadService::reloadProjectFile() {

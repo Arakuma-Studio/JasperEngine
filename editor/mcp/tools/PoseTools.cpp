@@ -1994,10 +1994,8 @@ void editPoseAnimationTool(const CallPtr& call) {
     call->ok(text, out);
 }
 
-// A nested object schema: no additionalProperties (the handler checks the keys, and tool
-// definitions are paid for in every agent session)
+// A nested object schema that closes its keys (S31 conventions: additionalProperties false)
 Json obj(const Json& properties, const std::vector<std::string>& required = {}) {
-    // nested objects close their keys (S31 conventions: additionalProperties false)
     Json out = {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
     if (!required.empty()) out["required"] = required;
     return out;
@@ -2539,7 +2537,9 @@ void registerPoseTools(McpRegistry& registry) {
         tool.inputSchema = object({
             {"path", assetPath("")},
             {"create", obj({{"preview_model", assetPath("")}, {"preset", string("")}, {"template", string("")}})},
-            {"ops", array(obj({{"op", stringEnum("", opNames())}}, {"op"}), "")},
+            // open items: each op has its own fields, which applyOp checks (closed, every op
+            // field failed the CLI's schema check)
+            {"ops", array(object({{"op", stringEnum("", opNames())}}, {"op"}, true), "")},
             {"bake", obj({{"model", entityRef()}, {"name", string("Default: the file name.")}, {"clip", any("true or an .anim path.")}}, {"model"})},
             {"scene", sceneRef()}
         });
