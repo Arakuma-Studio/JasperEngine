@@ -931,3 +931,88 @@ are where the look is judged.
   catalogue commands, so the window's `PanelClaims` claim owns every edit verb it answers.
 - **Reopening.** Whether the window was open, and on which effect, is per project in
   `.jasperengine/user/visual-effect-designer.yaml`, not in the editor's panel visibility settings.
+
+### Built-in images (R55, D7, Risk 7)
+
+- **Patterns are pre-generated.** `tools/vfx/gen_patterns.py` writes the seven patterns as committed
+  256 x 256 PNGs (`editor/resources/vfx/patterns/`), embedded in the editor. The editor never generates
+  one from `engine/core/noise`: when an effect names a pattern, its commit writes the image into the
+  project as an ordinary texture (`vfx/patterns/<name>.png`), and an export ships it as one. A project
+  without a `.vfx` gets none, so R57 holds; Risk 7's unpatterned draw while a pattern generates never
+  happens.
+- **Built-in particle sprites, not in the spec.** Eleven sprites (`editor/resources/vfx/sprites/`:
+  cross, diamond, drop, glow, heart, ring, shard, smoke, star, streak, vein), from the same script and
+  copied into a project the same way, because the starters' particle layers need shaped sprites to
+  read as the reference effects do.
+
+### Fields and library data (R12 to R18, R82)
+
+- **Fields beyond R12 to R18**, from the reference's own defaults: Ribbon gains Mode (Travel, or Full,
+  which shows the whole path and hides Travel, Tail Delay and Path Ease), Edge Power, Edge Bias and a
+  Visibility Curve; Mesh gains Wobble Tiling, Wobble Speed and Fresnel Power; the Surface group gains
+  Skew, Edge Width and Pattern Texture (the asset a Pattern of `texture` reads). Ribbon also gains
+  Segments (8 to 512, default 160), the strip's length resolution that R51's cap counts.
+- **Lettering stores Text and Template.** R17's inputs are layer fields, so an edit or a paste keeps
+  what the title was made from.
+- **Overlay's Scroll is keyed `scrollSpeed`**, not `scroll`, its display name's camelCase.
+- **Kits have no `slots` member.** A built-in Kit's slots are its first marker, path and role in file
+  order. A saved Kit may name them in `library.slots`; the codec warns about that member, and a
+  built-in must read without a warning.
+- **Particle layers are all Analytic.** All 90 particle emitters of the Starters, Kits and Layer
+  Presets are Analytic. The reference's flicker, halo, dissolve and turbulence have no Analytic module
+  and are left out, rather than moved to Simulated emitters as Risk 4's default would; no built-in
+  carries the `simulated_layer` warning.
+- **The Title Library's `sfx` family** holds R17's six templates and no Looks, unlike S84 R23's
+  families, and raises S84's template count from 73 to 79.
+
+### Agent tools (R90 to R93)
+
+- **`list_vfx_library` lists `gradients`** (R86's element gradients) as a tenth kind, and `set_gradient`
+  takes a `preset`.
+- **`add_path`'s `id` is optional**; a fresh one is made.
+- **`compare: rev:<n>` covers this editor session's revisions only.** Earlier revisions are not kept
+  on disk.
+- **No overdraw map.** `preview_vfx` accepts `overdraw_map` and renders no map, and the Designer has
+  no Overdraw view toggle (R62). The report's overdraw is analytic: each live layer's bounds on a
+  64 x 64 grid over the run's framing.
+- **`mode: scene` draws a private copy.** The instance renders in the private preview scene through a
+  copy of the scene's main camera, its post-processing and its sky, without the scene's objects, so
+  level geometry does not hide it. A Spline path binding draws the authored path there.
+- **The preview functions return `not_ready:`** while shaders, textures or pipelines load, instead of
+  blocking; the Designer, the Inspector, thumbnails, `preview_vfx`'s job and the bake retry on a later
+  frame.
+
+### Designer and editor (R75, R79, R84, R105, R107)
+
+- **In Context plays in the Scene view.** It drives the selected GameObject's own instance through
+  `PreviewOwner` on the Designer's clock; the Designer's viewport keeps its private stage.
+- **Save To Library writes without an undo step**, through `io::writeFileAtomic`, and saves no
+  thumbnail: a project or user item's tile renders through the thumbnail queue.
+- **Built-in thumbnails are staged beside the editor binary** (`vfx/thumbnails/`, on macOS in
+  `Contents/Resources/`), from `editor/resources/vfx/thumbnails/`, not embedded.
+- **A moved or renamed asset's paths inside `.vfx` files** are rewritten by `io::writeFileAtomic`
+  inside the move command, not as `WriteFilesCmd` items; the undo's move back rewrites them again.
+
+### Runtime (R16, R34, R38, Risk 6)
+
+- **Lettering draws a title's bake or flipbook, else a Realtime render** at the title's own
+  resolution. It has no Glyph Atlas path.
+- **Impact Frame reads the frame before the last output pass (Risk 6).** `vfx_screen` draws inside the
+  pass that writes the view (the uber pass, the post-process chain's or SSR's composite), after its draw
+  and under the HTML UI documents. An Impact Frame reads that pass's input, so its image lacks that
+  last pass's effect. A multisampled camera pass that writes the view itself draws no Impact Frame;
+  the lines and flashes still draw.
+- **`ModuleUsage` counts what `.vfx` files need.** A compiled game that has Lettering, marker sounds or
+  video Media in an effect keeps `titleart`, `soundlayer` or `video`, so R38's skip only happens in a
+  player built without them.
+
+### Acceptance tests named differently
+
+- AC7, AC26's Baked check and AC54's draw counts are `VfxInstanceGpu.ReferenceEffectsAtThreeTimes`,
+  `VfxInstanceGpu.BakedMatchesLive` and `VfxInstanceGpu.DrawCounts`.
+- AC22's `VfxLayersGpu` is `VfxGpu.OverlayKindsDrawInTheirInk`, `VfxGpu.CardKeysCutTheirTexels`,
+  `VfxGpu.OccluderHidesTheSurfaceBehindIt`, `VfxInstanceGpu.OccluderHidesARibbon` and
+  `VfxInstanceGpu.RealtimeLetteringFollowsItsAnimation`.
+- AC23's `VfxLooksGpu` is `LookPassesGpu` (the two passes, and nothing when unlisted) with
+  `PostProcessingPresets.ShippedLooksParse` and `PostProcessingPresets.ApplyingALookIsOneUndoStep`.
+- AC52's unit test is `VfxModulesOff`.
