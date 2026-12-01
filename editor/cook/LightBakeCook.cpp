@@ -26,7 +26,7 @@ namespace {
     constexpr int kLightBakeZstdLevel = 3;
 
     std::mutex unbakedLightsMutex;
-    cook::UnbakedLightsFn unbakedLightsProvider;
+    editor::cook::UnbakedLightsFn unbakedLightsProvider;
 
     // The lights of a scene that may ship with baked data: Mixed point and spot lights (R10, R13),
     // less those the editor's staleness names
@@ -39,7 +39,7 @@ namespace {
             if (light.type != LightType::POINT && light.type != LightType::SPOT) continue;
             baked.insert(lights->getEntity(i));
         }
-        cook::UnbakedLightsFn provider;
+        editor::cook::UnbakedLightsFn provider;
         {
             std::lock_guard<std::mutex> lock(unbakedLightsMutex);
             provider = unbakedLightsProvider;
@@ -71,7 +71,7 @@ void editor::cook::setUnbakedLightsProvider(UnbakedLightsFn provider) {
     unbakedLightsProvider = std::move(provider);
 }
 
-std::map<std::string, cook::LightBakeShipment> editor::cook::planLightBakes(const std::vector<LightBakeScene>& scenes) {
+std::map<std::string, editor::cook::LightBakeShipment> editor::cook::planLightBakes(const std::vector<LightBakeScene>& scenes) {
     std::map<std::string, LightBakeShipment> plan;
     for (const LightBakeScene& entry : scenes) {
         if (!entry.scene || entry.lightBake.empty()) continue;
