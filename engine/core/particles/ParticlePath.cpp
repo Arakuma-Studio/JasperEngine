@@ -161,8 +161,9 @@ ParticlePath ParticlePath::fromSpline(const spline::SplineData& path, uint32_t s
     if (!path.isValid() || !(total > 0.0f) || !std::isfinite(total))
         return unitSegment();
     const bool ring = path.effectivelyClosed();
-    // a closed spline's last frame repeats its first: one more, dropped
-    std::vector<spline::SplineFrame> frames;
+    // a closed spline's last frame repeats its first: one more, dropped. The frames reuse one
+    // buffer a thread, so rebinding a path that moves every frame allocates nothing after the first
+    thread_local std::vector<spline::SplineFrame> frames;
     spline::sampleUniform(path, ring ? wanted + 1 : wanted, frames);
     if (frames.size() < wanted)
         return unitSegment();

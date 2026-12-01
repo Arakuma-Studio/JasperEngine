@@ -376,7 +376,10 @@ void EmitterRuntime::setPath(const spline::SplineData& source, uint32_t samples)
 }
 
 void EmitterRuntime::clearPath(){
-    boundPath.reset();
+    // the copy keeps its storage (the unit segment in it), so a path bound and cleared over and
+    // over allocates once
+    if (boundPath)
+        *boundPath = defaultParticlePath();
     if (analyticProgram && analyticProgram->valid)
         AnalyticParticles::setPath(*analyticProgram, defaultParticlePath());
     for (const auto& c : children){

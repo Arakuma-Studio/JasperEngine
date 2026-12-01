@@ -238,7 +238,7 @@ namespace jasperengine { namespace particles {
         void setPath(const ParticlePath& newPath);
         // the spline sampled evenly by arc length (`samples` 2 to 32), in the spline's space
         void setPath(const spline::SplineData& source, uint32_t samples = kPathDefaultSamples);
-        // back to the unit segment
+        // back to the unit segment (the copy's storage is kept for the next bind)
         void clearPath();
         const ParticlePath& path() const { return boundPath ? *boundPath : defaultParticlePath(); }
 
@@ -423,7 +423,7 @@ namespace jasperengine { namespace particles {
         static constexpr float kTeleportDistance = 100.0f;
         bool teleportWarned = false;
 
-        // the bound path (setPath); null: the unit segment
+        // the bound path (setPath; the unit segment after clearPath); null: never bound, the unit segment
         std::unique_ptr<ParticlePath> boundPath;
 
         // Analytic: the program of this seed, the emitter time emission stopped at (1e30: on)
