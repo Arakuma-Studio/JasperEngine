@@ -461,12 +461,15 @@ bool VfxPreviewScene::effectReady(std::string& waitingFor){
     if (!effect)
         return true;
     // R56: the variants the effect draws with, both post colour states (the look decides which)
-    if (warmEffect != effect.get() || warmRevision != effect->revision()){
+    // a current bake (on disk, or one held in memory) may draw the Baked quad (R37)
+    const bool currentBake = effect->hasCurrentBake();
+    if (warmEffect != effect.get() || warmRevision != effect->revision() || warmBake != currentBake){
         warmKeys.clear();
-        vfx::collectShaderKeys(effect->document(), false, warmKeys);
-        vfx::collectShaderKeys(effect->document(), true, warmKeys);
+        vfx::collectShaderKeys(effect->document(), false, warmKeys, currentBake);
+        vfx::collectShaderKeys(effect->document(), true, warmKeys, currentBake);
         warmEffect = effect.get();
         warmRevision = effect->revision();
+        warmBake = currentBake;
     }
     const size_t pending = vfx::requestWarmUp(warmKeys);
     if (pending > 0){
