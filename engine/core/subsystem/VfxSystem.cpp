@@ -247,8 +247,8 @@ std::shared_ptr<vfx::VfxEffectAsset> VfxSystem::loadEffect(const std::string& pa
     // R56: its first load requests its shader variants, so its first play does not wait on them
     if (warmedEffects.insert(path).second){
         PendingWarmUp pending;
-        vfx::collectShaderKeys(effect->document(), false, pending.keys);
-        vfx::collectShaderKeys(effect->document(), true, pending.keys);
+        vfx::collectShaderKeys(effect->document(), false, pending.keys, effect->hasCurrentBake());
+        vfx::collectShaderKeys(effect->document(), true, pending.keys, effect->hasCurrentBake());
         if (!pending.keys.empty()) warmUps[path] = std::move(pending);
     }
     if (vfx::documentScreenFeatures(effect->document()) & vfx::ScreenFeature_Impact) impactFrames = true;
