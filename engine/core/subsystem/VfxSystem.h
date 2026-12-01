@@ -164,7 +164,7 @@ namespace jasperengine{
             int loop = -1;
             int renderMode = -1;
         };
-        struct ComponentState{
+        struct VfxComponentState{
             std::unique_ptr<vfx::VfxInstance> instance;
             Bound bound;
             bool started = false;       // Play On Awake ran
@@ -177,6 +177,13 @@ namespace jasperengine{
             float lastTime = -1.0f;     // Drive Time: the time last sought
             FunctionSubscribe<void()> onFinished;
             std::map<std::string, FunctionSubscribe<void(const std::string&)>, std::less<>> onMarker;
+
+            // every script event above: clearSubscriptions at Stop and removeSubscriptionsByTag on
+            // a reload walk them (tools/check_event_clears.py keeps it whole)
+            template<typename F> void forEachEvent(F&& f) {
+                f(onFinished);
+                for (auto& entry : onMarker) f(entry.second);
+            }
         };
         struct SpawnSlot{
             std::unique_ptr<vfx::VfxInstance> instance;
@@ -191,7 +198,7 @@ namespace jasperengine{
             std::set<ShaderKey> keys;
         };
 
-        std::unordered_map<Entity, ComponentState> components;
+        std::unordered_map<Entity, VfxComponentState> components;
         std::vector<SpawnSlot> spawns;
         // free spawn slots by asset path (their instances keep that effect), and any free slot
         std::map<std::string, std::vector<uint32_t>, std::less<>> freeByAsset;
@@ -204,22 +211,22 @@ namespace jasperengine{
         bool impactFrames = false;
         uint64_t seedState = 0;
 
-        ComponentState* stateOf(Entity entity);
-        const ComponentState* stateOf(Entity entity) const;
+        VfxComponentState* stateOf(Entity entity);
+        const VfxComponentState* stateOf(Entity entity) const;
         // the component's instance, made and bound on first use (null without an effect that loads)
-        vfx::VfxInstance* ensureInstance(Entity entity, VisualEffectComponent& component, ComponentState& state);
+        vfx::VfxInstance* ensureInstance(Entity entity, VisualEffectComponent& component, VfxComponentState& state);
         std::shared_ptr<vfx::VfxEffectAsset> loadEffect(const std::string& path);
-        void bindComponent(Entity entity, VisualEffectComponent& component, ComponentState& state);
+        void bindComponent(Entity entity, VisualEffectComponent& component, VfxComponentState& state);
         void applyBindings(const std::vector<VisualEffectPathBinding>& paths, vfx::VfxInstance& instance, Bound& bound, bool force);
         bool splineToWorld(Entity splineEntity, spline::SplineData& out, uint64_t* version, Matrix4* matrix);
         void applyOverride(vfx::VfxInstance& instance, const VisualEffectOverride& entry);
         void startPlay(vfx::VfxInstance& instance, uint32_t fixedSeed, bool autoSeed);
         uint32_t nextSeed();
 
-        void updateComponent(Entity entity, VisualEffectComponent& component, ComponentState& state, double dt, const vfx::VfxUpdate& frame);
+        void updateComponent(Entity entity, VisualEffectComponent& component, VfxComponentState& state, double dt, const vfx::VfxUpdate& frame);
         void updateSpawn(uint32_t index, SpawnSlot& slot, double dt, const vfx::VfxUpdate& frame);
         void endSpawn(uint32_t index, SpawnSlot& slot);
-        void routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, ComponentState* state);
+        void routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, VfxComponentState* state);
         void pushItem(vfx::VfxInstance& instance, Entity owner);
         bool frameCamera(vfx::VfxUpdate& frame);
         bool anyCameraSees(const vfx::VfxInstance& instance);

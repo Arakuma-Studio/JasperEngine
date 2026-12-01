@@ -207,27 +207,21 @@ bool VfxSystem::mayDrawImpactFrames() const{
 }
 
 void VfxSystem::clearSubscriptions(){
-    for (auto& [entity, state] : components){
-        state.onFinished.clear();
-        for (auto& [name, event] : state.onMarker) event.clear();
-    }
+    for (auto& entry : components) entry.second.forEachEvent([](auto& event) { event.clear(); });
 }
 
 void VfxSystem::removeSubscriptionsByTag(const std::string& substring){
-    for (auto& [entity, state] : components){
-        state.onFinished.removeByTagSubstring(substring);
-        for (auto& [name, event] : state.onMarker) event.removeByTagSubstring(substring);
-    }
+    for (auto& entry : components) entry.second.forEachEvent([&substring](auto& event) { event.removeByTagSubstring(substring); });
 }
 
 // ==================================================================== binding
 
-VfxSystem::ComponentState* VfxSystem::stateOf(Entity entity){
+VfxSystem::VfxComponentState* VfxSystem::stateOf(Entity entity){
     auto it = components.find(entity);
     return it != components.end() ? &it->second : nullptr;
 }
 
-const VfxSystem::ComponentState* VfxSystem::stateOf(Entity entity) const{
+const VfxSystem::VfxComponentState* VfxSystem::stateOf(Entity entity) const{
     auto it = components.find(entity);
     return it != components.end() ? &it->second : nullptr;
 }
@@ -342,7 +336,7 @@ void VfxSystem::applyBindings(const std::vector<VisualEffectPathBinding>& paths,
     }
 }
 
-vfx::VfxInstance* VfxSystem::ensureInstance(Entity entity, VisualEffectComponent& component, ComponentState& state){
+vfx::VfxInstance* VfxSystem::ensureInstance(Entity entity, VisualEffectComponent& component, VfxComponentState& state){
     if (!state.instance){
         if (!vfxServices().createInstance) return nullptr;
         state.instance = vfxServices().createInstance();
@@ -352,7 +346,7 @@ vfx::VfxInstance* VfxSystem::ensureInstance(Entity entity, VisualEffectComponent
     return state.instance && state.instance->effect() ? state.instance.get() : nullptr;
 }
 
-void VfxSystem::bindComponent(Entity entity, VisualEffectComponent& component, ComponentState& state){
+void VfxSystem::bindComponent(Entity entity, VisualEffectComponent& component, VfxComponentState& state){
     vfx::VfxInstance& instance = *state.instance;
     Bound& bound = state.bound;
     bool rebound = false;
@@ -392,7 +386,7 @@ void VfxSystem::bindComponent(Entity entity, VisualEffectComponent& component, C
 void VfxSystem::play(Entity entity){
     VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
     if (!component) return;
-    ComponentState& state = components[entity];
+    VfxComponentState& state = components[entity];
     // bound before it counts as playing, so binding the effect does not start a play of its own
     vfx::VfxInstance* instance = ensureInstance(entity, *component, state);
     state.started = true;
@@ -403,11 +397,11 @@ void VfxSystem::play(Entity entity){
 }
 
 void VfxSystem::pause(Entity entity){
-    if (ComponentState* state = stateOf(entity)) state->paused = true;
+    if (VfxComponentState* state = stateOf(entity)) state->paused = true;
 }
 
 void VfxSystem::stop(Entity entity){
-    ComponentState* state = stateOf(entity);
+    VfxComponentState* state = stateOf(entity);
     if (!state) return;
     state->playing = false;
     state->paused = false;
@@ -417,24 +411,24 @@ void VfxSystem::stop(Entity entity){
 void VfxSystem::seek(Entity entity, double seconds){
     VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
     if (!component) return;
-    ComponentState& state = components[entity];
+    VfxComponentState& state = components[entity];
     // R26, R33: a seek fires no marker
     if (vfx::VfxInstance* instance = ensureInstance(entity, *component, state)) instance->setTime(std::max(0.0, seconds));
     if (paused) state.editShown = true;
 }
 
 bool VfxSystem::isPlaying(Entity entity) const{
-    const ComponentState* state = stateOf(entity);
+    const VfxComponentState* state = stateOf(entity);
     return state && state->playing && !state->paused;
 }
 
 bool VfxSystem::isPaused(Entity entity) const{
-    const ComponentState* state = stateOf(entity);
+    const VfxComponentState* state = stateOf(entity);
     return state && state->paused;
 }
 
 double VfxSystem::getTime(Entity entity) const{
-    const ComponentState* state = stateOf(entity);
+    const VfxComponentState* state = stateOf(entity);
     return state && state->instance ? state->instance->time() : 0.0;
 }
 
@@ -493,7 +487,7 @@ FunctionSubscribe<void(const std::string&)>* VfxSystem::getOnMarker(Entity entit
 }
 
 vfx::VfxInstance* VfxSystem::getInstance(Entity entity){
-    ComponentState* state = stateOf(entity);
+    VfxComponentState* state = stateOf(entity);
     return state ? state->instance.get() : nullptr;
 }
 
@@ -502,7 +496,7 @@ vfx::VfxInstance* VfxSystem::getInstance(Entity entity){
 void VfxSystem::previewPlay(Entity entity){
     VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
     if (!component) return;
-    ComponentState& state = components[entity];
+    VfxComponentState& state = components[entity];
     state.previewing = true;
     state.editShown = true;
     if (vfx::VfxInstance* instance = ensureInstance(entity, *component, state)) startPlay(*instance, component->seed, component->autoRandomSeed);
@@ -511,7 +505,7 @@ void VfxSystem::previewPlay(Entity entity){
 void VfxSystem::previewSeek(Entity entity, double seconds){
     VisualEffectComponent* component = scene->findComponent<VisualEffectComponent>(entity);
     if (!component) return;
-    ComponentState& state = components[entity];
+    VfxComponentState& state = components[entity];
     // a scrub holds the instance at that time: it stops advancing
     state.previewing = false;
     state.editShown = true;
@@ -519,14 +513,14 @@ void VfxSystem::previewSeek(Entity entity, double seconds){
 }
 
 void VfxSystem::previewStop(Entity entity){
-    ComponentState* state = stateOf(entity);
+    VfxComponentState* state = stateOf(entity);
     if (!state) return;
     state->previewing = false;
     state->editShown = false;
 }
 
 bool VfxSystem::isPreviewing(Entity entity) const{
-    const ComponentState* state = stateOf(entity);
+    const VfxComponentState* state = stateOf(entity);
     return state && state->previewing;
 }
 
@@ -664,7 +658,7 @@ bool VfxSystem::simulationFrozen(Entity entity) const{
     return false;
 }
 
-void VfxSystem::routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, ComponentState* state){
+void VfxSystem::routeEvents(vfx::VfxInstance& instance, const Vector3& origin, bool screenEffects, VfxComponentState* state){
     // R33: crossed going forward this update (the instance never reports a seek's); the sound
     // plays where the instance is
     for (const vfx::VfxMarkerEvent& marker : instance.markers()){
@@ -688,7 +682,7 @@ void VfxSystem::pushItem(vfx::VfxInstance& instance, Entity owner){
     item.owner = owner;
 }
 
-void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component, ComponentState& state, double dt, const vfx::VfxUpdate& frame){
+void VfxSystem::updateComponent(Entity entity, VisualEffectComponent& component, VfxComponentState& state, double dt, const vfx::VfxUpdate& frame){
     const bool active = component.enabled && scene->isEntityActiveInHierarchy(entity);
     if (!active){
         // a disabled Visual Effect stops; Play On Awake plays it again when it comes back
