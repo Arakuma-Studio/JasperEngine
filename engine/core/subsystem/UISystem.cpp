@@ -2314,13 +2314,64 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
 }
 
 void UISystem::setAnchorReferenceSize(float width, float height){
+    viewReferenceWidth = width;
+    viewReferenceHeight = height;
+    // a pushed stored layout stays at the stored reference until it is popped
+    if (storedLayoutDepth > 0 && hasViewOnlyLayout())
+        return;
     this->anchorReferenceWidth = width;
     this->anchorReferenceHeight = height;
 }
 
 void UISystem::clearAnchorReferenceSize(){
+    viewReferenceWidth = 0;
+    viewReferenceHeight = 0;
+    storedReferenceWidth = 0;
+    storedReferenceHeight = 0;
     this->anchorReferenceWidth = 0;
     this->anchorReferenceHeight = 0;
+}
+
+void UISystem::setStoredReferenceSize(float width, float height){
+    storedReferenceWidth = width;
+    storedReferenceHeight = height;
+    if (storedLayoutDepth > 0){
+        anchorReferenceWidth = hasViewOnlyLayout() && width > 0.0f ? width : viewReferenceWidth;
+        anchorReferenceHeight = hasViewOnlyLayout() && height > 0.0f ? height : viewReferenceHeight;
+    }
+}
+
+bool UISystem::hasViewOnlyLayout() const{
+    return (storedReferenceWidth > 0.0f && storedReferenceWidth != viewReferenceWidth) ||
+           (storedReferenceHeight > 0.0f && storedReferenceHeight != viewReferenceHeight);
+}
+
+void UISystem::relayoutForReference(){
+    // anchors and the layout groups that hold them settle in one update, a nested group's
+    // sizes in the next: two, as a frame drawn after each would
+    update(0);
+    update(0);
+}
+
+void UISystem::pushStoredLayout(){
+    if (storedLayoutDepth++ > 0 || !hasViewOnlyLayout())
+        return;
+    anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
+    anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    relayoutForReference();
+}
+
+void UISystem::popStoredLayout(){
+    if (storedLayoutDepth == 0 || --storedLayoutDepth > 0)
+        return;
+    if (anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight)
+        return;
+    // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
+    // it was made in, before the view's moves it
+    update(0);
+    anchorReferenceWidth = viewReferenceWidth;
+    anchorReferenceHeight = viewReferenceHeight;
+    relayoutForReference();
 }
 
 float UISystem::getAnchorReferenceWidth() const{

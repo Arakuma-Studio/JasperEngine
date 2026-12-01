@@ -1944,7 +1944,11 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
     const float frameWidth = uiScaled ? scale.uiWidth : (float)gameCanvasWidth;
     const float frameHeight = uiScaled ? scale.uiHeight : (float)gameCanvasHeight;
 
-    scene->getSystem<UISystem>()->setAnchorReferenceSize(frameWidth, frameHeight);
+    UISystem* ui = scene->getSystem<UISystem>().get();
+    ui->setAnchorReferenceSize(frameWidth, frameHeight);
+    // what a save, a copy or a read of the scene's values gets: the layout at the project canvas,
+    // whatever the Game view is (the view only shows it at its own)
+    ui->setStoredReferenceSize(uiScaled ? scale.uiWidth : (float)canvasWidth, uiScaled ? scale.uiHeight : (float)canvasHeight);
 
     UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
     if (scale.scaled){
@@ -9239,6 +9243,9 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     stopCameraShakePreviews();
 
     sceneProject->playState = ScenePlayState::SAVING;
+    // the worker encodes the scene while the frames go on: it is laid out at the stored reference
+    // (the project canvas) until the save ends, so the file does not depend on the Game view (#610)
+    sceneProject->scene->getSystem<UISystem>()->pushStoredLayout();
     fs::path savePath = path;
     // the save reads component arrays (this scene's, the other open scenes' scripts, the
     // prefabs') while the frames go on: their holes are closed before it starts, by this thread
@@ -9275,6 +9282,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 if (sceneProject->playState == ScenePlayState::SAVING) {
                     sceneProject->playState = ScenePlayState::STOPPED;
                 }
+                if (sceneProject->scene) sceneProject->scene->getSystem<UISystem>()->popStoredLayout();
             }
 
             if (callback) callback(success);
