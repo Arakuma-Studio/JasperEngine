@@ -1016,6 +1016,7 @@ are where the look is judged.
 - AC23's `VfxLooksGpu` is `LookPassesGpu` (the two passes, and nothing when unlisted) with
   `PostProcessingPresets.ShippedLooksParse` and `PostProcessingPresets.ApplyingALookIsOneUndoStep`.
 - AC52's unit test is `VfxModulesOff`.
+
 ### Follow-up decisions (reviewers' open items)
 
 - **R36.** Simulation Culling acts on a Visual Effect as on an Animator: Culled freezes it (no time,
