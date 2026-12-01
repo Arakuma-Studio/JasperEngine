@@ -13,6 +13,7 @@
 #include "particles/ParticleKernels.h"
 #include "particles/ParticleModules.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -377,6 +378,305 @@ TEST(AnalyticParticles, PickingBoundsAreTheLiveParticles){
         EXPECT_LE(hi[k], p.boundsMax[k]);
     }
     EXPECT_LT(hi[0] - lo[0], p.boundsMax[0] - p.boundsMin[0]) << "tighter than the culling box";
+}
+
+// ---------------------------------------------------------------- the path (VFX R11, R103)
+
+namespace {
+
+    // nine samples on a quarter circle of radius 4 in XZ, normals up
+    ParticlePath analyticArcPath(){
+        Vector3 points[9], normals[9];
+        for (int i = 0; i < 9; i++){
+            const float a = 1.57079633f * (float)i / 8.0f;
+            points[i] = Vector3(4.0f * std::cos(a), 0.0f, 4.0f * std::sin(a));
+            normals[i] = Vector3(0.0f, 1.0f, 0.0f);
+        }
+        return ParticlePath::fromPoints(points, normals, 9, false);
+    }
+
+    Vector3 analyticPathAt(const ParticlePath& path, float u){
+        Vector3 at, tangent, normal;
+        pathFrame(path.samples, path.info, u, at, tangent, normal);
+        return at;
+    }
+
+    // how far a point is from the path, walking it densely
+    float analyticDistanceToPath(const ParticlePath& path, const Vector3& p){
+        float best = 3.0e38f;
+        for (int i = 0; i <= 2000; i++)
+            best = std::min(best, (analyticPathAt(path, (float)i / 2000.0f) - p).length());
+        return best;
+    }
+
+    // a Path shape on the path itself (radius 0), still particles, a rate of 30 or a burst of 12
+    ParticleEffectDocument analyticPathEffect(SimulationMode mode, ShapeMultiMode arcMode){
+        ParticleEffectDocument d;
+        d.simulationMode = mode;
+        d.looping = false;
+        d.duration = 4.0f;
+        d.tickRate = 30;
+        d.main.startLifetime = MinMaxCurve(10.0f);
+        d.main.startSpeed = MinMaxCurve(0.0f);
+        d.emission.rateOverTime = MinMaxCurve(30.0f);
+        if (arcMode == ShapeMultiMode::BurstSpread){
+            d.emission.rateOverTime = MinMaxCurve(0.0f);
+            Burst b;
+            b.count = MinMaxCurve(12.0f);
+            d.emission.bursts = {b};
+        }
+        d.shape.shape = ShapeType::Path;
+        d.shape.radius = 0.0f;
+        d.shape.arcMode = arcMode;
+        d.shape.arcSpeed = MinMaxCurve(0.4f);
+        return d;
+    }
+
+    // where on the path the Path shape bears particle `index` born at `birth` (the arc mode's rule)
+    float analyticExpectedU(ShapeMultiMode mode, uint32_t seed, uint32_t index, float birth, float spread){
+        const float phase = birth * 0.4f;
+        switch (mode){
+            case ShapeMultiMode::Loop: return phase - std::floor(phase);
+            case ShapeMultiMode::PingPong: {
+                const float m = phase - std::floor(phase * 0.5f) * 2.0f;
+                return m > 1.0f ? 2.0f - m : m;
+            }
+            case ShapeMultiMode::BurstSpread: return spread;
+            case ShapeMultiMode::Random:
+            default: return random01((seed ^ randomSalt((uint32_t)ModuleId::Shape, 0)) ^ 0x27d4eb2fu, index);
+        }
+    }
+
+}
+
+// R103: the shape and the module are appended, so every saved value and random stream keeps its
+// meaning (a reordered enum fails here first); the GPU's kind 10 is SpawnShapeKind::Path
+TEST(AnalyticParticles, PathValuesAreAppended){
+    EXPECT_EQ((int)ModuleId::PixelArt, 23);
+    EXPECT_EQ((int)ModuleId::FollowPath, 24);
+    EXPECT_EQ((int)ModuleId::Count, 25);
+    EXPECT_EQ((int)ShapeType::Mesh, 8);
+    EXPECT_EQ((int)ShapeType::Path, 9);
+    EXPECT_EQ((int)SpawnShapeKind::Mesh, 9);
+    EXPECT_EQ((int)SpawnShapeKind::Path, 10) << "includes/particles_analytic_vs.glsl reads the Path shape as kind 10";
+    EXPECT_EQ(sizeof(PathBlock), 44u * 16u) << "D5: 32 samples and 12 vectors, under 64";
+    const ModuleDesc* follow = ParticleModules::find("followPath");
+    ASSERT_NE(follow, nullptr);
+    EXPECT_EQ(follow->id, ModuleId::FollowPath);
+    const FieldDesc* shape = ParticleModules::find("shape")->fields.find("shape");
+    ASSERT_NE(shape, nullptr);
+    ASSERT_NE(shape->findOption("path"), nullptr);
+    EXPECT_EQ(shape->findOption("path")->value, (uint8_t)ShapeType::Path);
+    // by name in the file, as every value
+    ParticleEffectDocument d;
+    std::vector<Diagnostic> diagnostics;
+    ASSERT_TRUE(ParticleEffectCodec::read(R"({"version": 1, "modules": [{"type": "shape", "shape": "path", "arcMode": "loop"},
+                                                                       {"type": "followPath", "orbit": 2}]})", d, diagnostics))
+        << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(d.shape.shape, ShapeType::Path);
+    EXPECT_TRUE(d.followPath.present);
+    EXPECT_EQ(d.followPath.orbit, 2.0f);
+    EXPECT_EQ(d.followPath.travel, FollowPathModule().travel);
+    const std::string written = ParticleEffectCodec::write(d);
+    EXPECT_NE(written.find("\"path\""), std::string::npos) << written;
+    EXPECT_NE(written.find("\"followPath\""), std::string::npos) << written;
+}
+
+// R11: Analytic takes the Path shape with all four arc modes (and still refuses them on another
+// shape), a Loop speed of one value a play, and Follow Path baked over the life
+TEST(AnalyticParticles, PathShapeTakesEveryArcMode){
+    for (ShapeMultiMode mode : {ShapeMultiMode::Random, ShapeMultiMode::Loop, ShapeMultiMode::PingPong, ShapeMultiMode::BurstSpread}){
+        auto effect = ParticleCompiler::compile(analyticPathEffect(SimulationMode::Analytic, mode));
+        EXPECT_TRUE(effect->valid) << (int)mode << ": " << ParticleEffectCodec::format(effect->diagnostics);
+    }
+    ParticleEffectDocument circle = analyticPathEffect(SimulationMode::Analytic, ShapeMultiMode::Loop);
+    circle.shape.shape = ShapeType::Circle;
+    EXPECT_TRUE(analyticParticlesHasDiagnostic(ParticleCompiler::compile(circle)->diagnostics, "analytic_unsupported", "modules.shape.arcMode"));
+    ParticleEffectDocument curved = analyticPathEffect(SimulationMode::Analytic, ShapeMultiMode::Loop);
+    curved.shape.arcSpeed = MinMaxCurve::fromCurve(Curve::linear(0.0f, 1.0f));
+    EXPECT_TRUE(analyticParticlesHasDiagnostic(ParticleCompiler::compile(curved)->diagnostics, "analytic_unsupported", "modules.shape.arcSpeed"));
+    ParticleEffectDocument follow = analyticPathEffect(SimulationMode::Analytic, ShapeMultiMode::Random);
+    follow.followPath.present = true;
+    EXPECT_TRUE(ParticleCompiler::compile(follow)->valid);
+    follow.followPath.travel = MinMaxCurve::twoConstants(0.0f, 1.0f);
+    EXPECT_TRUE(analyticParticlesHasDiagnostic(ParticleCompiler::compile(follow)->diagnostics, "analytic_unsupported", "modules.followPath.travel"));
+}
+
+// R11: the Path shape bears every particle on the bound path, where its arc mode says: at random
+// (the shape's stream), at the Loop or Ping-Pong phase of its birth, or spread over its burst; in
+// both modes. Simulated births fall half a tick after Analytic's (n / rate), the Loop's offset
+TEST(AnalyticParticles, PathShapeEmitsOnTheBoundPathInEveryArcMode){
+    const ParticlePath path = analyticArcPath();
+    const float length = path.length();
+    const uint32_t seed = 7;
+    for (ShapeMultiMode mode : {ShapeMultiMode::Random, ShapeMultiMode::Loop, ShapeMultiMode::PingPong, ShapeMultiMode::BurstSpread}){
+        const bool phased = mode == ShapeMultiMode::Loop || mode == ShapeMultiMode::PingPong;
+        const float tolerance = phased ? 0.4f / 30.0f * length : 1.0e-4f;
+        ParticleEffectDocument d = analyticPathEffect(SimulationMode::Simulated, mode);
+        Sim sim(d, seed);
+        sim.runtime.setPath(path);
+        sim.ticks(30);
+        ASSERT_GE(sim.count(), 12u) << (int)mode;
+        for (uint32_t i = 0; i < sim.count(); i++){
+            const Vector3 at(sim.ch(ChPosX, i), sim.ch(ChPosY, i), sim.ch(ChPosZ, i));
+            const uint32_t n = sim.chu(ChSpawnIndex, i);
+            EXPECT_LT(analyticDistanceToPath(path, at), 1.0e-3f) << "Simulated, mode " << (int)mode << ", particle " << n;
+            const float u = analyticExpectedU(mode, seed, n, (float)n / 30.0f, (float)n / 12.0f);
+            EXPECT_LT((at - analyticPathAt(path, u)).length(), tolerance) << "Simulated, mode " << (int)mode << ", particle " << n;
+        }
+        d.simulationMode = SimulationMode::Analytic;
+        AnalyticProgram p = programOf(d, seed);
+        AnalyticParticles::setPath(p, path);
+        AnalyticParticles::setTime(p, 1.0, 1.0e30);
+        uint32_t alive = 0;
+        for (uint32_t s = 0; s < p.slotCount; s++){
+            const AnalyticParticle a = AnalyticParticles::evaluate(p, s);
+            if (!a.alive) continue;
+            alive++;
+            const bool burst = a.index >= 0x40000000u;
+            const uint32_t j = a.index & 0x00ffffffu;
+            const float u = analyticExpectedU(mode, seed, a.index, burst ? 0.0f : (float)a.index / 30.0f, (float)j / 12.0f);
+            EXPECT_LT((a.position - analyticPathAt(path, u)).length(), 1.0e-4f) << "Analytic, mode " << (int)mode << ", slot " << s;
+        }
+        EXPECT_GE(alive, 12u) << (int)mode;
+    }
+}
+
+// R11: Follow Path's closed form (the twin) is the Simulated integration's sum of steps: Travel,
+// Radius and Orbit in the path's frame, from a point (no Path shape) and from the Path shape's
+// ring, the same particle (spawn index n, born at n / rate) at the same age
+TEST(AnalyticParticles, FollowPathMatchesTheSimulatedIntegration){
+    const ParticlePath path = analyticArcPath();
+    for (bool onPath : {false, true}){
+        ParticleEffectDocument d;
+        d.looping = false;
+        d.duration = 4.0f;
+        d.tickRate = 60;
+        d.main.startLifetime = MinMaxCurve(1.0f);
+        d.main.startSpeed = MinMaxCurve(0.0f);
+        d.emission.rateOverTime = MinMaxCurve(10.0f);
+        if (onPath){
+            d.shape.shape = ShapeType::Path;
+            d.shape.radius = 0.3f;
+        }else{
+            d.shape.enabled = false;
+        }
+        d.followPath.present = true;
+        d.followPath.travel = MinMaxCurve::fromCurve(Curve::linear(0.0f, 0.6f));
+        d.followPath.radius = MinMaxCurve::fromCurve(Curve::linear(0.0f, 0.5f));
+        d.followPath.orbit = 1.5f;
+        Sim sim(d, 3);
+        sim.runtime.setPath(path);
+        sim.ticks(90);
+        d.simulationMode = SimulationMode::Analytic;
+        AnalyticProgram p = programOf(d, 3);
+        AnalyticParticles::setPath(p, path);
+        ASSERT_GT(p.rateSlots, 0u);
+        uint32_t compared = 0;
+        float moved = 0.0f;
+        for (uint32_t i = 0; i < sim.count(); i++){
+            const uint32_t n = sim.chu(ChSpawnIndex, i);
+            const float age = sim.ch(ChAge, i);
+            const AnalyticParticle a = AnalyticParticles::evaluateAt(p, n % p.rateSlots, (double)n / 10.0 + (double)age);
+            ASSERT_TRUE(a.alive) << "particle " << n;
+            ASSERT_EQ(a.index, n);
+            const Vector3 simulated(sim.ch(ChPosX, i), sim.ch(ChPosY, i), sim.ch(ChPosZ, i));
+            EXPECT_LT((simulated - a.position).length(), 2.0e-3f) << (onPath ? "on the path" : "from a point") << ", particle " << n << " at age " << age;
+            moved = std::max(moved, a.position.length());
+            compared++;
+        }
+        EXPECT_GE(compared, 8u);
+        EXPECT_GT(moved, 1.0f) << "the particles travel";
+    }
+}
+
+// R17 on the path: a looping Analytic effect with the Path shape's Loop and Follow Path is periodic
+// with its duration, bit for bit (the phase is the birth's in the loop), an hour in included
+TEST(AnalyticParticles, PathLoopsAreExactlyPeriodic){
+    ParticleEffectDocument d = analyticPathEffect(SimulationMode::Analytic, ShapeMultiMode::Loop);
+    d.looping = true;
+    d.prewarm = true;
+    d.main.startLifetime = MinMaxCurve::twoConstants(0.8f, 1.6f);
+    d.emission.rateOverTime = MinMaxCurve(6.0f);
+    d.shape.arcSpeed = MinMaxCurve(0.5f);   // twice along the path a loop
+    d.shape.radius = 0.25f;
+    d.followPath.present = true;
+    d.followPath.orbit = 2.0f;
+    AnalyticProgram p = programOf(d, 13);
+    AnalyticParticles::setPath(p, analyticArcPath());
+    std::mt19937 rng(23);
+    std::uniform_real_distribution<double> when(10.0, 1000.0);
+    int alive = 0;
+    for (int i = 0; i < 40; i++){
+        const double t = when(rng);
+        for (uint32_t s = 0; s < p.slotCount; s++){
+            const AnalyticParticle a = AnalyticParticles::evaluateAt(p, s, t);
+            ASSERT_TRUE(analyticParticlesSameBits(a, AnalyticParticles::evaluateAt(p, s, t + d.duration))) << "slot " << s << " at " << t;
+            alive += a.alive ? 1 : 0;
+        }
+    }
+    EXPECT_GT(alive, 40);
+    const double hour = 3600.37;
+    for (uint32_t s = 0; s < p.slotCount; s++)
+        ASSERT_TRUE(analyticParticlesSameBits(AnalyticParticles::evaluateAt(p, s, hour), AnalyticParticles::evaluateAt(p, s, std::fmod(hour, (double)d.duration))));
+}
+
+// R11: an effect run alone (a .particles previewed with no host) is on the unit segment along +X;
+// binding a path compiles nothing and keeps the particles, the newborn are on it, clearPath goes
+// back, and an Analytic runtime's block takes the bound path through every reset
+TEST(AnalyticParticles, WithoutABoundPathTheUnitSegmentIsUsed){
+    const ParticlePath unit = ParticlePath::unitSegment();
+    EXPECT_EQ(unit.count(), kPathDefaultSamples);
+    EXPECT_FALSE(unit.closed());
+    ParticleEffectDocument d = analyticPathEffect(SimulationMode::Analytic, ShapeMultiMode::Random);
+    AnalyticProgram p = programOf(d, 2);
+    EXPECT_EQ(std::memcmp(p.path.samples, unit.samples, sizeof(unit.samples)), 0);
+    AnalyticParticles::setTime(p, 1.0, 1.0e30);
+    uint32_t alive = 0;
+    for (uint32_t s = 0; s < p.slotCount; s++){
+        const AnalyticParticle a = AnalyticParticles::evaluate(p, s);
+        if (!a.alive) continue;
+        alive++;
+        EXPECT_NEAR(a.position.y, 0.0f, 1.0e-5f);
+        EXPECT_NEAR(a.position.z, 0.0f, 1.0e-5f);
+        EXPECT_GE(a.position.x, -1.0e-5f);
+        EXPECT_LE(a.position.x, 1.0f + 1.0e-5f);
+    }
+    EXPECT_GE(alive, 20u);
+
+    d.simulationMode = SimulationMode::Simulated;
+    Sim sim(d, 2);
+    EXPECT_EQ(std::memcmp(sim.runtime.path().samples, unit.samples, sizeof(unit.samples)), 0);
+    sim.ticks(20);
+    ASSERT_GT(sim.count(), 10u);
+    for (uint32_t i = 0; i < sim.count(); i++){
+        EXPECT_NEAR(sim.ch(ChPosY, i), 0.0f, 1.0e-5f);
+        EXPECT_NEAR(sim.ch(ChPosZ, i), 0.0f, 1.0e-5f);
+    }
+    const uint32_t compiles = ParticleCompiler::compileCount();
+    const uint32_t before = sim.count();
+    const ParticlePath arc = analyticArcPath();
+    sim.runtime.setPath(arc);
+    EXPECT_EQ(ParticleCompiler::compileCount(), compiles) << "a bind compiles nothing";
+    EXPECT_EQ(sim.count(), before) << "a bind keeps the particles";
+    sim.ticks(1);
+    uint32_t newest = 0;
+    for (uint32_t i = 1; i < sim.count(); i++){
+        if (sim.chu(ChSpawnIndex, i) > sim.chu(ChSpawnIndex, newest)) newest = i;
+    }
+    EXPECT_LT(analyticDistanceToPath(arc, Vector3(sim.ch(ChPosX, newest), sim.ch(ChPosY, newest), sim.ch(ChPosZ, newest))), 1.0e-3f);
+    sim.runtime.clearPath();
+    EXPECT_EQ(std::memcmp(sim.runtime.path().samples, unit.samples, sizeof(unit.samples)), 0);
+
+    d.simulationMode = SimulationMode::Analytic;
+    EmitterRuntime runtime;
+    runtime.bind(compileOrFail(d));
+    runtime.setPath(arc);
+    runtime.reset(5);
+    ASSERT_TRUE(runtime.isAnalytic());
+    EXPECT_EQ(std::memcmp(runtime.analytic()->path.samples, arc.samples, sizeof(arc.samples)), 0) << "through the reset's compile";
+    runtime.clearPath();
+    EXPECT_EQ(std::memcmp(runtime.analytic()->path.samples, unit.samples, sizeof(unit.samples)), 0);
 }
 
 }  // namespace AnalyticParticlesTest_cpp
