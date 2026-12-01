@@ -1012,12 +1012,12 @@ void TileRulesWindow::drawRuleList() {
         }
     }
     ImGui::EndDisabled();
-    // R109's dialogs: a button goes on the next line when the panel is too narrow for it (a docked
-    // window), so none is cut off
+    // R109's dialogs: a button goes on the next line when it would pass the visible edge (the list
+    // keeps its width when the window is docked narrower), so none is cut off
     const auto sameLineIfFits = [](const char* label) {
         const ImGuiStyle& style = ImGui::GetStyle();
         const float width = ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
-        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowDrawList()->GetClipRectMax().x) ImGui::SameLine();
     };
     static constexpr const char* kFromTemplate = "New Group from Template...##fromTemplate";
     static constexpr const char* kFromTerrain = "New Group from Terrain Set...##fromTerrain";
