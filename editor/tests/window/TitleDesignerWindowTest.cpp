@@ -8,6 +8,9 @@
 // tests' and the screenshots' (the canvas view draws only once the engine's view is loaded).
 
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <thread>
 #include <gtest/gtest-spi.h>
 
 #include "App.h"
@@ -594,6 +597,35 @@ TEST(TitleDesignerWindowDeathTest, IdleFramesMakeNoDocumentPasses) {
                 EXPECT_EQ(after - before, 0u) << count << " layers, " << panel << " shown: passes on idle frames";
             }
         }
+    });
+}
+
+// R29 and R68 as agents read them: while the canvas will render again without an edit (the view
+// moved less than the settle ago, or an Auto draft waits for its full render), focus_window's state
+// says busy, so a wait for !busy screenshots the finished image (test_title_designer_window's
+// canvas checks caught a draft or the 150 ms before the render on a loaded host). Red control:
+// busy as the running job only reads false right after a zoom, before any job started.
+TEST(TitleDesignerWindowDeathTest, BusyUntilTheCanvasShowsItsFinalImage) {
+    IN_EDITOR("busyfinal", {
+        TitleDesignerWindow* window = w.app->getTitleDesignerWindow();
+        const fs::path file = newTitle(w, "busyfinal");
+        std::string error;
+        ASSERT_TRUE(window->open(file, &error)) << error;
+        auto settle = [&](const char* when) {
+            for (int i = 0; i < 2000; i++) {
+                DesignerAccess::drawFrame(*window);
+                const ta::Json state = window->state();
+                if (!state.value("busy", true) && state["canvas"].value("has_image", false)) return state;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            ADD_FAILURE() << when << ": the canvas never settled";
+            return window->state();
+        };
+        settle("opened");
+        window->setZoom(0.5f);
+        EXPECT_TRUE(window->state().value("busy", false)) << "zoomed, the canvas renders again once the view settles";
+        const ta::Json after = settle("zoomed");
+        EXPECT_FALSE(after["canvas"].value("draft", true)) << "settled on the full render: " << after["canvas"].dump();
     });
 }
 
