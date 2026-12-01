@@ -18,13 +18,6 @@ using namespace jasperengine::editor;
 
 namespace jasperengine::editor::ui {
 
-using timelinebars::Edit;
-using timelinebars::EditKind;
-using timelinebars::Hit;
-using timelinebars::Model;
-using timelinebars::Part;
-using timelinebars::Row;
-
 namespace {
 
     constexpr ImU32 kTbwPlayhead = IM_COL32(240, 80, 70, 255);
@@ -42,9 +35,9 @@ namespace {
         std::snprintf(out, size, "%.*fs", decimals, std::fabs(t) < 1e-6f ? 0.0f : t);
     }
 
-    std::vector<bool> tbwSelection(const Model& model) {
+    std::vector<bool> tbwSelection(const timelinebars::Model& model) {
         std::vector<bool> out;
-        for (const Row& r : model.rows) out.push_back(r.selected);
+        for (const timelinebars::Row& r : model.rows) out.push_back(r.selected);
         return out;
     }
 
@@ -60,11 +53,11 @@ bool TimelineBars::busy() const {
     return drag != Drag::None || renameTarget != RenameTarget::None;
 }
 
-bool TimelineBars::canRun(Command command, const Model& model) const {
+bool TimelineBars::canRun(Command command, const timelinebars::Model& model) const {
     if (busy()) return false;
     switch (command) {
         case Command::DeleteSelection:
-            return !markerSelection.empty() || std::any_of(model.rows.begin(), model.rows.end(), [](const Row& r) { return r.selected; });
+            return !markerSelection.empty() || std::any_of(model.rows.begin(), model.rows.end(), [](const timelinebars::Row& r) { return r.selected; });
         case Command::SelectAll:
             return !model.rows.empty();
         case Command::StepBack:
@@ -80,30 +73,30 @@ bool TimelineBars::canRun(Command command, const Model& model) const {
     return false;
 }
 
-void TimelineBars::deleteMarker(Model& model, const std::string& id, TimelineBarsResult& result) {
-    Edit edit;
+void TimelineBars::deleteMarker(timelinebars::Model& model, const std::string& id, TimelineBarsResult& result) {
+    timelinebars::Edit edit;
     edit.phase = EditPhase::Applied;
-    edit.kind = EditKind::DeleteMarkers;
+    edit.kind = timelinebars::EditKind::DeleteMarkers;
     edit.gesture = nextGesture++;
     edit.label = "Delete Marker";
     edit.ids = {id};
     for (const std::string& row : timelinebars::deleteMarkers(model, edit.ids)) {
-        if (const Row* r = model.findRow(row)) edit.bars.push_back(timelinebars::barValue(model, *r));
+        if (const timelinebars::Row* r = model.findRow(row)) edit.bars.push_back(timelinebars::barValue(model, *r));
     }
     if (markerSelection == id) markerSelection.clear();
     result.edits.push_back(std::move(edit));
 }
 
-void TimelineBars::runCommand(Command command, Model& model, TimelineBarsResult& result) {
+void TimelineBars::runCommand(Command command, timelinebars::Model& model, TimelineBarsResult& result) {
     switch (command) {
         case Command::DeleteSelection: {
             if (!markerSelection.empty() && model.findMarker(markerSelection)) {
                 deleteMarker(model, markerSelection, result);
                 break;
             }
-            Edit edit;
+            timelinebars::Edit edit;
             edit.phase = EditPhase::Applied;
-            edit.kind = EditKind::DeleteRows;
+            edit.kind = timelinebars::EditKind::DeleteRows;
             edit.gesture = nextGesture++;
             edit.ids = timelinebars::selectedRows(model);
             edit.label = edit.ids.size() > 1 ? "Delete Rows" : "Delete Row";
@@ -129,9 +122,9 @@ void TimelineBars::runCommand(Command command, Model& model, TimelineBarsResult&
             view = timelinebars::zoomToFit(view, model.duration, Theme::dpi(12.0f));
             break;
         case Command::AddMarker: {
-            Edit edit;
+            timelinebars::Edit edit;
             edit.phase = EditPhase::Applied;
-            edit.kind = EditKind::AddMarker;
+            edit.kind = timelinebars::EditKind::AddMarker;
             edit.gesture = nextGesture++;
             edit.label = "Add Marker";
             markerSelection = timelinebars::addMarker(model, model.playhead, std::string());
@@ -151,25 +144,25 @@ void TimelineBars::startRename(RenameTarget target, const std::string& id, const
     renameWidth = width;
 }
 
-void TimelineBars::finishRename(Model& model, TimelineBarsResult& result) {
+void TimelineBars::finishRename(timelinebars::Model& model, TimelineBarsResult& result) {
     const std::string name = renameBuffer;
     if (!name.empty()) {
-        Edit edit;
+        timelinebars::Edit edit;
         edit.phase = EditPhase::Applied;
         edit.gesture = nextGesture++;
         edit.name = name;
         if (renameTarget == RenameTarget::Row) {
-            Row* r = model.findRow(renameId);
+            timelinebars::Row* r = model.findRow(renameId);
             if (r && r->name != name) {
                 r->name = name;
-                edit.kind = EditKind::RenameRow;
+                edit.kind = timelinebars::EditKind::RenameRow;
                 edit.label = "Rename";
                 edit.ids = {renameId};
                 result.edits.push_back(std::move(edit));
             }
         } else if (renameTarget == RenameTarget::Marker) {
             if (timelinebars::renameMarker(model, renameId, name)) {
-                edit.kind = EditKind::RenameMarker;
+                edit.kind = timelinebars::EditKind::RenameMarker;
                 edit.label = "Rename Marker";
                 edit.markers.push_back(*model.findMarker(renameId));
                 result.edits.push_back(std::move(edit));
@@ -180,7 +173,7 @@ void TimelineBars::finishRename(Model& model, TimelineBarsResult& result) {
     renameId.clear();
 }
 
-void TimelineBars::drawRename(Model& model, TimelineBarsResult& result) {
+void TimelineBars::drawRename(timelinebars::Model& model, TimelineBarsResult& result) {
     if (renameTarget == RenameTarget::None) return;
     if (renameOpening) ImGui::OpenPopup("##tbrename");
     ImGui::SetNextWindowPos(renamePos);
@@ -208,7 +201,7 @@ void TimelineBars::drawRename(Model& model, TimelineBarsResult& result) {
     }
 }
 
-void TimelineBars::drawMenus(Model& model, TimelineBarsResult& result) {
+void TimelineBars::drawMenus(timelinebars::Model& model, TimelineBarsResult& result) {
     if (ImGui::BeginPopup("##tbmarkermenu")) {
         const timelinebars::Marker* m = model.findMarker(menuMarker);
         if (!m) {
@@ -226,9 +219,9 @@ void TimelineBars::drawMenus(Model& model, TimelineBarsResult& result) {
     }
     if (ImGui::BeginPopup("##tblanemenu")) {
         if (ImGui::MenuItem("Add Marker Here")) {
-            Edit edit;
+            timelinebars::Edit edit;
             edit.phase = EditPhase::Applied;
-            edit.kind = EditKind::AddMarker;
+            edit.kind = timelinebars::EditKind::AddMarker;
             edit.gesture = nextGesture++;
             edit.label = "Add Marker";
             markerSelection = timelinebars::addMarker(model, timelinebars::snapToFrame(menuTime, model.fps), std::string());
@@ -239,7 +232,7 @@ void TimelineBars::drawMenus(Model& model, TimelineBarsResult& result) {
     }
 }
 
-TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size) {
+TimelineBarsResult TimelineBars::draw(const char* id, timelinebars::Model& model, ImVec2 size) {
     TimelineBarsResult result;
     const std::vector<bool> selectionBefore = tbwSelection(model);
     const float playheadBefore = model.playhead;
@@ -300,7 +293,7 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
     scrollY = std::clamp(scrollY, 0.0f, layout.maxScroll(rowCount));
     layout.scrollY = scrollY;
 
-    const Hit hit = timelinebars::hitTest(model, view, layout, mouse.x, mouse.y, edgePx, markerPx);
+    const timelinebars::Hit hit = timelinebars::hitTest(model, view, layout, mouse.x, mouse.y, edgePx, markerPx);
     timelinebars::Modifiers modifiers;
     modifiers.noSnap = io.KeyCtrl;
     modifiers.detach = io.KeyAlt;
@@ -308,11 +301,11 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
     // ---- presses ----
     if (hovered && drag == Drag::None && renameTarget == RenameTarget::None) {
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            if (hit.part == Part::Name && hit.row >= 0) {
-                const Row& r = model.rows[(size_t)hit.row];
+            if (hit.part == timelinebars::Part::Name && hit.row >= 0) {
+                const timelinebars::Row& r = model.rows[(size_t)hit.row];
                 const float x = layout.x0 + 2.0f * layout.iconWidth;
                 startRename(RenameTarget::Row, r.id, r.name, ImVec2(x, layout.rowTop(hit.row)), layout.trackX0() - x);
-            } else if (hit.part == Part::Marker && hit.marker >= 0) {
+            } else if (hit.part == timelinebars::Part::Marker && hit.marker >= 0) {
                 const timelinebars::Marker& m = model.markers[(size_t)hit.marker];
                 startRename(RenameTarget::Marker, m.id, m.name, ImVec2(view.toX(m.time), layout.y0 + layout.rulerHeight), Theme::dpi(140.0f));
             }
@@ -323,53 +316,53 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
             const bool shift = io.KeyShift;
             const bool ctrl = io.KeyCtrl;
             switch (hit.part) {
-                case Part::Ruler:
-                case Part::MarkerLane:
+                case timelinebars::Part::Ruler:
+                case timelinebars::Part::MarkerLane:
                     drag = Drag::Scrub;
                     markerSelection.clear();
                     break;
-                case Part::Marker: {
+                case timelinebars::Part::Marker: {
                     const timelinebars::Marker& m = model.markers[(size_t)hit.marker];
                     markerSelection = m.id;
                     gesture.beginMarker(model, m.id, view.toTime(mouse.x), nextGesture++);
                     drag = Drag::Marker;
                     break;
                 }
-                case Part::Eye: {
-                    Row& r = model.rows[(size_t)hit.row];
+                case timelinebars::Part::Eye: {
+                    timelinebars::Row& r = model.rows[(size_t)hit.row];
                     r.visible = !r.visible;
                     result.eyeToggled = r.id;
                     break;
                 }
-                case Part::Solo: {
-                    Row& r = model.rows[(size_t)hit.row];
+                case timelinebars::Part::Solo: {
+                    timelinebars::Row& r = model.rows[(size_t)hit.row];
                     r.solo = !r.solo;
                     result.soloToggled = r.id;
                     break;
                 }
-                case Part::Name:
-                case Part::BarBody:
-                case Part::BarStart:
-                case Part::BarEnd: {
-                    Row& r = model.rows[(size_t)hit.row];
+                case timelinebars::Part::Name:
+                case timelinebars::Part::BarBody:
+                case timelinebars::Part::BarStart:
+                case timelinebars::Part::BarEnd: {
+                    timelinebars::Row& r = model.rows[(size_t)hit.row];
                     markerSelection.clear();
                     if (r.selected && !shift && !ctrl) clickRow = hit.row;
                     else timelinebars::clickSelect(model, hit.row, shift, ctrl, anchor);
                     if (!r.selected) break;
                     const uint32_t gestureId = nextGesture++;
-                    if (hit.part == Part::Name) {
+                    if (hit.part == timelinebars::Part::Name) {
                         gesture.beginReorder(model, r.id, gestureId);
                         reorderGap = -1;
                         drag = Drag::Reorder;
                     } else {
                         const float t = view.toTime(mouse.x);
-                        if (hit.part == Part::BarBody) gesture.beginMove(model, r.id, t, gestureId);
-                        else gesture.beginRetime(model, r.id, hit.part == Part::BarStart ? timelinebars::Edge::Start : timelinebars::Edge::End, t, gestureId);
+                        if (hit.part == timelinebars::Part::BarBody) gesture.beginMove(model, r.id, t, gestureId);
+                        else gesture.beginRetime(model, r.id, hit.part == timelinebars::Part::BarStart ? timelinebars::Edge::Start : timelinebars::Edge::End, t, gestureId);
                         drag = Drag::Bars;
                     }
                     break;
                 }
-                case Part::Track:
+                case timelinebars::Part::Track:
                     // a drag draws a marquee; a click without a move puts the playhead there
                     marqueeBefore = tbwSelection(model);
                     marqueeMode = ctrl ? timelinebars::MarqueeMode::Toggle : (shift ? timelinebars::MarqueeMode::Add : timelinebars::MarqueeMode::Replace);
@@ -377,20 +370,20 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
                     markerSelection.clear();
                     drag = Drag::Marquee;
                     break;
-                case Part::None:
+                case timelinebars::Part::None:
                     break;
             }
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            if (hit.part == Part::Marker) {
+            if (hit.part == timelinebars::Part::Marker) {
                 menuMarker = model.markers[(size_t)hit.marker].id;
                 markerSelection = menuMarker;
                 renamePos.y = layout.y0 + layout.rulerHeight;
                 ImGui::OpenPopup("##tbmarkermenu");
-            } else if (hit.part == Part::MarkerLane) {
+            } else if (hit.part == timelinebars::Part::MarkerLane) {
                 menuTime = std::clamp(hit.time, 0.0f, model.duration);
                 ImGui::OpenPopup("##tblanemenu");
             } else if (hit.row >= 0) {
-                Row& r = model.rows[(size_t)hit.row];
+                timelinebars::Row& r = model.rows[(size_t)hit.row];
                 if (!r.selected) timelinebars::clickSelect(model, hit.row, false, false, anchor);
                 result.contextRow = r.id;
             }
@@ -538,7 +531,7 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
     dl->PushClipRect(ImVec2(min.x, laneY1), max, true);
     const bool reordering = drag == Drag::Reorder && gesture.reported();
     for (int i = 0; i < rowCount; i++) {
-        const Row& r = model.rows[(size_t)i];
+        const timelinebars::Row& r = model.rows[(size_t)i];
         const float top = layout.rowTop(i);
         const float bottom = top + layout.rowHeight;
         if (bottom < laneY1 || top > max.y) continue;
@@ -570,7 +563,7 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
         const float barAlpha = dim * (r.visible ? 1.0f : 0.5f);
         if (r.bar.tail > 0.0f) dl->AddLine(ImVec2(b, mid), ImVec2(view.toX(r.bar.start + r.bar.duration + r.bar.tail), mid), tbwAlpha(color, barAlpha * 0.7f), Theme::dpi(2.0f));
         dl->AddRectFilled(ImVec2(a, barTop), ImVec2(b, barBottom), tbwAlpha(color, barAlpha), Theme::dpi(3.0f));
-        const bool barHovered = hovered && hit.row == i && (hit.part == Part::BarBody || hit.part == Part::BarStart || hit.part == Part::BarEnd);
+        const bool barHovered = hovered && hit.row == i && (hit.part == timelinebars::Part::BarBody || hit.part == timelinebars::Part::BarStart || hit.part == timelinebars::Part::BarEnd);
         if (r.selected) dl->AddRect(ImVec2(a, barTop), ImVec2(b, barBottom), IM_COL32(255, 255, 255, 220), Theme::dpi(3.0f), Theme::dpi(1.5f));
         if ((r.selected || barHovered) && b - a >= 3.0f * edgePx) {
             // the resize grips
@@ -615,15 +608,15 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
 
     // ---- cursor and tooltips ----
     if (hovered && (drag == Drag::None || drag == Drag::Bars)) {
-        const Part part = drag == Drag::Bars ? (gesture.kind() == timelinebars::GestureKind::Retime ? Part::BarEnd : Part::BarBody) : hit.part;
-        if (part == Part::BarStart || part == Part::BarEnd || hit.part == Part::Marker) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const timelinebars::Part part = drag == Drag::Bars ? (gesture.kind() == timelinebars::GestureKind::Retime ? timelinebars::Part::BarEnd : timelinebars::Part::BarBody) : hit.part;
+        if (part == timelinebars::Part::BarStart || part == timelinebars::Part::BarEnd || hit.part == timelinebars::Part::Marker) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     }
     if (hovered && drag == Drag::None && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-        if (hit.part == Part::Marker) {
+        if (hit.part == timelinebars::Part::Marker) {
             const timelinebars::Marker& m = model.markers[(size_t)hit.marker];
             ImGui::SetTooltip("%s  %.3fs", m.name.c_str(), m.time);
-        } else if ((hit.part == Part::BarBody || hit.part == Part::BarStart || hit.part == Part::BarEnd) && hit.row >= 0) {
-            const Row& r = model.rows[(size_t)hit.row];
+        } else if ((hit.part == timelinebars::Part::BarBody || hit.part == timelinebars::Part::BarStart || hit.part == timelinebars::Part::BarEnd) && hit.row >= 0) {
+            const timelinebars::Row& r = model.rows[(size_t)hit.row];
             const timelinebars::Marker* m = r.bar.marker.empty() ? nullptr : model.findMarker(r.bar.marker);
             if (m) {
                 ImGui::SetTooltip("%s  %.3fs - %.3fs\nFollows %s (%+.3fs); Alt-drag to detach", r.name.c_str(), r.bar.start, r.bar.start + r.bar.duration,
@@ -631,11 +624,11 @@ TimelineBarsResult TimelineBars::draw(const char* id, Model& model, ImVec2 size)
             } else {
                 ImGui::SetTooltip("%s  %.3fs - %.3fs", r.name.c_str(), r.bar.start, r.bar.start + r.bar.duration);
             }
-        } else if (hit.part == Part::Eye) {
+        } else if (hit.part == timelinebars::Part::Eye) {
             ImGui::SetTooltip("Show in the preview");
-        } else if (hit.part == Part::Solo) {
+        } else if (hit.part == timelinebars::Part::Solo) {
             ImGui::SetTooltip("Solo in the preview");
-        } else if (hit.part == Part::Name && hit.row >= 0 && !model.rows[(size_t)hit.row].tooltip.empty()) {
+        } else if (hit.part == timelinebars::Part::Name && hit.row >= 0 && !model.rows[(size_t)hit.row].tooltip.empty()) {
             ImGui::SetTooltip("%s", model.rows[(size_t)hit.row].tooltip.c_str());
         }
     }
