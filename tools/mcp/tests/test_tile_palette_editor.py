@@ -4,8 +4,9 @@ screenshot's view_rect_in_window say things are drawn) on an isolated editor: a 
 GameObject > 2D Object > Tilemap, tiles chosen in the palette, paint, box, flood, erase, pick,
 terrain painting, Esc cancelling a stroke, the undo step names; the Tileset Editor painting
 peering values and applying a template; S104 AC25: the Tile Rules window building a rule by clicks,
-undo, a drag reorder, a delete that asks with its counts and a template dialog. The screenshots go to
-$JE_EVIDENCE_DIR (else the scratch directory) for docs/specs/evidence/s50/ and s104/.
+undo, a drag reorder, a delete that asks with its counts, the template, terrain-set and remap dialogs,
+the window docked beside the Scene view, and Edit Rules from the Layer Inspector. The screenshots go to
+$JE_EVIDENCE_DIR (else the scratch directory for s50/, build/test-results/evidence for s104/).
 """
 
 from __future__ import annotations
@@ -621,8 +622,10 @@ L_ZOOM = 1.0
 
 
 def evidence104(ed: Editor) -> Path:
-    # JASPER_MCP_EVIDENCE_DIR reaches the image (tools/build.sh forwards JASPER_MCP_*); JE_EVIDENCE_DIR on the host
-    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_MCP_EVIDENCE_DIR") or ed.scratch.root) / "s104"
+    # JASPER_MCP_EVIDENCE_DIR reaches the image (tools/build.sh forwards JASPER_MCP_*); JE_EVIDENCE_DIR on the
+    # host; else under build/, as test_level_editor.py keeps them, where the host can fetch them
+    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_MCP_EVIDENCE_DIR")
+                  or harness.REPO / "build" / "test-results" / "evidence") / "s104"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -1024,6 +1027,9 @@ async def test_create_tilemap_from_a_dropped_sheet(ed: Editor):
 
 RULES = "assets/art/cave.tilerules"
 RULES_WINDOW = "Tile Rules"
+# the window's first item (its Name field), found by its whole label wherever the window is docked or scrolled:
+# its window_rect is the Tile Rules window's
+RULES_ROOT_ITEM = "Name##tileRulesName"
 
 
 def rules_doc(ed: Editor) -> dict:
@@ -1098,6 +1104,50 @@ def outlined_cells(ed: Editor) -> int | None:
     return None
 
 
+def overlaps(a: dict, b: dict) -> bool:
+    return a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]
+
+
+async def dock_rules_window(ed: Editor, sid: int) -> None:
+    """The floating Tile Rules window dragged by its title bar onto the middle of the Hierarchy's panel
+    (taller than the bottom one, where the window's lists would be clipped, and leaving the Inspector
+    in view): docked there as a tab, it no longer covers the Scene view"""
+    view = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
+    panel = (await ed.call("focus_window", window="hierarchy"))["rect"]
+    await ui_input.frames(ed, 4)
+    close = await ui(ed).find("#CLOSE", RULES_WINDOW)
+    ed.check(close is not None, "the floating Tile Rules window's title bar")
+    title = (close["rect"]["x"] - 120, close["rect"]["y"] + close["rect"]["height"] / 2)
+    ed.check(title[0] > close["window_rect"]["x"] + 20, f"a point of its title bar left of the close button: {close}")
+    # by way of the Scene view's middle: the title bar may start over the panel already, and a window
+    # docks only once it is dragged onto a dock target
+    start, middle, target = ui(ed).at(title), ui(ed).centre(view), ui(ed).centre(panel)
+    await ui(ed).drag(start, middle, steps=16, release=False)
+    await ui(ed).drag_to(middle, target[0] - middle[0], target[1] - middle[1], steps=24)
+    await ui_input.frames(ed, 8)
+    await ui(ed).release()
+    await ui_input.frames(ed, 8)
+    docked = (await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW))["window_rect"]
+    ed.check(not overlaps(docked, view), f"docked, the window {docked} leaves the Scene view {view} free")
+
+
+async def close_rules_window(ed: Editor) -> None:
+    """The Tile Rules window closed by its close button: the title bar's when it floats, its dock tab's
+    when docked (on the tab bar at the top of its panel)"""
+    await close_window(ed, RULES_WINDOW)
+    root = await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW, frames=8)
+    if root is None:
+        return
+    panel = root["window_rect"]
+    buttons = [i["rect"] for i in (await ed.call("find_ui_item", label="#CLOSE")).get("items", []) if i.get("visible", True)]
+    on_tabs = [b for b in buttons if panel["x"] <= b["x"] + b["width"] / 2 <= panel["x"] + panel["width"]
+               and panel["y"] - 40 <= b["y"] + b["height"] / 2 <= panel["y"] + 40]
+    ed.check(bool(on_tabs), f"the docked Tile Rules tab's close button near {panel}: {buttons}")
+    await ui(ed).click(ui(ed).centre(min(on_tabs, key=lambda b: abs(b["y"] - panel["y"]))))
+    await ui_input.frames(ed, 4)
+    ed.check(await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW, frames=8) is None, "the Tile Rules window closed")
+
+
 async def tile_rules_in_a_scene(ed: Editor) -> None:
     """AC25 with the open scenes (R106, R107, R110): a Values layer of Solid read by a Rule layer of
     the asset; a group turned off in the window changes the art and one undo restores asset and art;
@@ -1155,7 +1205,7 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     rect = (await ed.call_raw("screenshot", {"view": "scene", "scene": sid, "max_width": 0})).structured["view_rect_in_window"]
     # the floating Tile Rules window covers part of the view: the cell is brought to a corner of the
     # view outside it
-    win = (await ui(ed).find("##addValue", RULES_WINDOW))["window_rect"]
+    win = (await ui(ed).find(RULES_ROOT_ITEM, RULES_WINDOW))["window_rect"]
     spot = None
     for fx, fy in ((0.12, 0.15), (0.88, 0.15), (0.12, 0.85), (0.88, 0.85), (0.5, 0.15), (0.5, 0.85)):
         px, py = rect["x"] + rect["width"] * fx, rect["y"] + rect["height"] * fy
@@ -1185,6 +1235,84 @@ async def tile_rules_in_a_scene(ed: Editor) -> None:
     await ed.call("undo", scope="project")
     await until_tile(ed, sid, 2, 1, 5, "undo brought Ground back")
 
+    # R110 with the window docked beside the Scene view: the outline in full sight
+    await dock_rules_window(ed, sid)
+    await click_item(ed, f"##rule{edge}", RULES_WINDOW)
+    count = None
+    for _ in range(20):
+        count = outlined_cells(ed)
+        if count == 6:
+            break
+        await ui_input.frames(ed, 2)
+    ed.check_eq(count, 6, "docked, the edge rule's cells are outlined")
+    await rules_shot(ed, "scene-outline-docked")
+
+
+def tile_ids(tiles: list) -> list:
+    return [t if isinstance(t, int) else t["tile"] for t in tiles]
+
+
+async def terrain_set_and_remap_dialogs(ed: Editor) -> None:
+    """R109 (R30, R31): New Group from Terrain Set... turns the tileset's sides set (Ground: Water) into
+    a group and Water into a value; Duplicate and Remap... copies Ground with Solid mapped to Water and
+    its tiles a column over, greyed out with the reason while the shift leaves the sheet; each dialog
+    is one project undo step"""
+    steps = await project_steps(ed, "New Group from Terrain Set")
+    await click_item(ed, "##fromTerrain", RULES_WINDOW)
+    dialog = await dialog_now(ed, "New Group from Terrain Set")
+    ed.check(dialog is not None, "the terrain-set dialog opened")
+    ed.check({"set", "value_0", "name"} <= {f["name"] for f in dialog.get("fields", [])}, f"its fields: {dialog}")
+    await ed.call("respond_dialog", values={"set": "Ground", "value_0": "New value Water", "name": "Shore"})
+    await ui_input.frames(ed, 8)
+    await rules_shot(ed, "terrain-set-dialog")
+    await ed.call("respond_dialog", choice="ok")
+    ed.check(await no_dialog(ed), "Write closed the dialog")
+    doc = await until_file(ed, lambda d: any(g["name"] == "Shore" for g in walls_groups(ed)), "the terrain set wrote a group")
+    water = next((v for v in doc["values"] if v["name"] == "Water"), None)
+    ed.check(water is not None and water["color"].lower() == "#3a6fd8", f"the terrain became a value in its colour: {doc['values']}")
+    shore = next(g for g in walls_groups(ed) if g["name"] == "Shore")
+    ed.check(len(shore["rules"]) > 0, f"a rule per tile with peering data: {shore}")
+    for rule in shore["rules"]:
+        rows = [row.split(" ") for row in rule["pattern"]]
+        ed.check_eq(rows[len(rows) // 2][len(rows) // 2], "Water", f"a Water tile's rule asks Water at its cell: {rule}")
+        ed.check(all(token in (".", "Water", "!Water") for row in rows for token in row), f"and Water or not around it: {rule}")
+    ed.check_eq(await project_steps(ed, "New Group from Terrain Set") - steps, 1, "one undo step")
+
+    # Duplicate and Remap of the Ground group (selected by its row)
+    groups = walls_groups(ed)
+    ground_index = next(i for i, g in enumerate(groups) if g["name"] == "Ground")
+    await click_item(ed, f"##group{ground_index}", RULES_WINDOW)
+    await ui_input.frames(ed, 4)
+    steps = await project_steps(ed, "Duplicate and Remap")
+    await click_item(ed, "##remap", RULES_WINDOW)
+    dialog = await dialog_now(ed, "Duplicate and Remap")
+    ed.check(dialog is not None, "the remap dialog opened")
+    ed.check({"whole_layer", "name", "shift_x", "shift_y", "map_Solid", "map_Water"} <= {f["name"] for f in dialog.get("fields", [])},
+             f"its fields, a group selected: {dialog}")
+    before = rules_doc(ed)
+    # block_3x3 takes three columns of the four-column sheet: two columns over leaves it
+    await ed.call("respond_dialog", values={"name": "Ground_2", "shift_x": 2, "shift_y": 0, "map_Solid": "Water"})
+    await ui_input.frames(ed, 8)
+    dialog = await dialog_now(ed, "Duplicate and Remap")
+    ed.check("ok" in dialog.get("disabled_choices", []) and dialog.get("error"), f"Write greyed out with the reason: {dialog}")
+    ed.check_eq(rules_doc(ed), before, "nothing written")
+    await ed.call("respond_dialog", values={"shift_x": 1})
+    await ui_input.frames(ed, 8)
+    await rules_shot(ed, "remap-dialog")
+    await ed.call("respond_dialog", choice="ok")
+    ed.check(await no_dialog(ed), "Write closed the dialog")
+    await until_file(ed, lambda d: any(g["name"] == "Ground_2" for g in walls_groups(ed)), "the remap wrote a copy")
+    ground = next(g for g in walls_groups(ed) if g["name"] == "Ground")
+    copy = next(g for g in walls_groups(ed) if g["name"] == "Ground_2")
+    ed.check_eq(len(copy["rules"]), len(ground["rules"]), "a copy of every rule")
+    for a, b in zip(ground["rules"], copy["rules"]):
+        ed.check_eq(b["pattern"], [row.replace("Solid", "Water") for row in a["pattern"]], "Solid became Water")
+        ed.check_eq(tile_ids(b["tiles"]), [t + 1 for t in tile_ids(a["tiles"])], "each tile a column over")
+        ed.check(b["id"] != a["id"] and b["salt"] != a["salt"], f"each copy has its own id and salt: {a} {b}")
+    ed.check_eq(await project_steps(ed, "Duplicate and Remap") - steps, 1, "one undo step")
+    await ed.call("undo", scope="project")
+    await until_file(ed, lambda d: not any(g["name"] == "Ground_2" for g in walls_groups(ed)), "undo took the copy back")
+
 
 async def test_tile_rules_window(ed: Editor):
     """S104 AC25 (R105 to R109): double-click opens the asset; a value added (the least used colour);
@@ -1192,7 +1320,8 @@ async def test_tile_rules_window(ed: Editor):
     grid's ring grows the pattern, a second click flips a cell to "not" and a right click clears it
     (stored trimmed), a tile picked; each a project undo step, and undo restores the file and the
     window; Ctrl+D duplicates with a new id and salt; a drag reorders rules; an unused value deletes at
-    once, a used one asks with its counts in a modal an agent answers; a template dialog writes a group"""
+    once, a used one asks with its counts in a modal an agent answers; the template, terrain-set and remap
+    dialogs write groups; then, with the window docked, the scene parts (tile_rules_in_a_scene)"""
     rows: list = []
     try:
         made = await ed.call("edit_tile_rules", path=RULES, output=True, values=[{"name": "Solid", "collision": "solid"}],
@@ -1209,8 +1338,8 @@ async def test_tile_rules_window(ed: Editor):
         steps = await project_steps(ed, "Add Value")
         await click_item(ed, "##addValue", RULES_WINDOW)
         doc = await until_file(ed, lambda d: len(d.get("values", [])) == 2, "Add Value wrote a second value")
-        # the fixed palette's first colour no value has yet (TileRulesEdit's valueColorPalette)
-        palette = ["#8a6a3f", "#3a6fd8", "#5fa04e"]
+        # the fixed palette's first colour no value has yet (levels::paletteColor, the Levels' palette, as #rrggbb)
+        palette = ["#5ea14f", "#d96b4f", "#4d85d9"]
         expected = next(c for c in palette if c != solid["color"].lower())
         ed.check_eq(doc["values"][1]["color"].lower(), expected, f"the least used colour after {solid['color']} (R108)")
         ed.check_eq(await project_steps(ed, "Add Value") - steps, 1, "one undo step")
@@ -1319,10 +1448,11 @@ async def test_tile_rules_window(ed: Editor):
         await ui_input.frames(ed, 8)
         await rules_shot(ed, "window")
         rows = walls_groups(ed)
+        await terrain_set_and_remap_dialogs(ed)
         await tile_rules_in_a_scene(ed)
     finally:
         await ui(ed).release_all()
-        await close_window(ed, RULES_WINDOW)
+        await close_rules_window(ed)
     ed.check(len(rows) == 2, f"two groups at the end: {[g['name'] for g in rows]}")
 # ---- S104 M7, objects on the grid (docs/specs/S104-level-design.md R96, R98 to R100, R112; the
 # objects part of AC26): an Object Layer made from the menu and from the palette, the Objects tab,
@@ -1880,7 +2010,8 @@ async def test_values_overlay_and_its_toggle(ed: Editor):
 
 async def test_layer_inspector_rows(ed: Editor):
     """R111: a Rule layer shows Tile Rules, Rule Layer, Value Source and a read-only Generated Tiles;
-    a Values layer Runtime Rules instead; both Edit Rules and Refresh. R134: Tile Rules dropped on a
+    a Values layer Runtime Rules instead; both Edit Rules and Refresh, and Edit Rules opens the Tile
+    Rules window on the layer's asset and rule layer. R134: Tile Rules dropped on a
     layer whose plane holds terrains is refused with the fix"""
     sid = V["scene"]
     await close_window(ed, PALETTE)
@@ -1897,6 +2028,35 @@ async def test_layer_inspector_rows(ed: Editor):
     for label in ("Edit Rules", "Refresh##tileRulesRefresh"):
         ed.check(bool(await ui(ed).reveal(label, "Inspector")), f"the {label} button")
     await vshot(ed, "values-inspector-rule-layer")
+
+    # R105, R111: Edit Rules opens the Tile Rules window on the layer's asset and its rule layer, also
+    # when the window shows another rule layer of that asset (a second one, "Shadow", for the test)
+    rules = "assets/art/ground@16x16.tilerules"
+    await ed.call("edit_tile_rules", path=rules, output=True, layers=[{"name": "Shadow"}])
+
+    async def editing(want: str) -> None:
+        shown = None
+        for _ in range(30):
+            shown = probed(ed, "tileRules.editing.")
+            if shown and shown.endswith(want):
+                return
+            await ui_input.frames(ed, 2)
+        ed.fail(f"the Tile Rules window edits {shown!r}, not ...{want}")
+
+    try:
+        await ui(ed).click_revealed("Edit Rules", "Inspector")
+        await editing("ground@16x16.tilerules|Main")
+        await click_item(ed, "Shadow##layer1", RULES_WINDOW)
+        await editing("ground@16x16.tilerules|Shadow")
+        await ed.call("focus_window", window="inspector")
+        await ui_input.frames(ed, 4)
+        await ui(ed).click_revealed("Edit Rules", "Inspector")
+        await editing("ground@16x16.tilerules|Main")
+        await vshot(ed, "values-edit-rules")
+    finally:
+        await close_rules_window(ed)
+        await ed.call("undo", scope="project")
+    ed.check_eq([layer["name"] for layer in json.loads((ed.project / rules).read_text())["layers"]], ["Main"], "undo took Shadow back")
     await ed.call("select_entities", scene=sid, entities=[V["values"]])
     await ui_input.frames(ed, 6)
     rows = {row["label"]: row for row in (await ed.call("get_inspector_layout", scene=sid, entities=[V["values"]]))["rows"]}

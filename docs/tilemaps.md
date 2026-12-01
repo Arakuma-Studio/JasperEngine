@@ -30,15 +30,28 @@ An Aseprite tileset's images follow its file's own import settings.
 
 ## The Tile Palette
 
-Window > 2D > Tile Palette paints tiles in the Scene view. Choose the Active Tilemap, then a tool:
-Select (S), Paint (B), Box (U), Line (L), Flood (G), Eraser (D), Picker (I). Rotate the brush with
-`[` and `]`, flip it with Shift+`[` and Shift+`]`.
+Window > 2D > Tile Palette paints tiles in the Scene view. Choose the active layer, then a tool:
+Select (S), Paint (B), Box (U), Line (L), Flood (G), Eraser (D), Picker (I). The tool keys also work
+while the pointer is over the Scene view and a Grid, a layer or an Object Layer is selected. Rotate the
+brush with `[` and `]`, flip it with Shift+`[` and Shift+`]`.
 
-- Hold Shift while painting to erase, Ctrl to pick a tile from the map, Esc to cancel a stroke.
-  Alt and the right and middle mouse buttons keep moving the camera.
-- The **Tiles** tab: drag a rectangle to make a multi-tile stamp. The **Random** tab paints
-  weighted random tiles, the **Stamps** tab reuses saved stamps.
-- Every stroke is one undo step.
+- The **layers list** shows the selected Grid's Tilemap Layers and Object Layers in draw order, top
+  first, each with its kind's icon (tiles, values, rules, objects), its name, an eye and a lock (the
+  Hierarchy's own visibility and lock). Click a row, or press 1 to 9, to make it the active layer;
+  Shift+click an eye to show only that layer; drag rows to change their Order in Layer. The Grid
+  Inspector's layer rows select a layer too. The palette shows the tabs of the active layer's kind.
+- Hold Shift while painting to erase, Ctrl+click to pick from the active layer, Esc to cancel a stroke.
+  In a 2D view a right-button drag erases with the tool's shape (a short right click still opens the
+  menus; Preferences > Scene View > Right Drag Erases While Painting turns it off).
+- Alt+click picks the topmost visible, unlocked tile, value or object under the pointer among the
+  Grid's layers, makes its layer active and loads it as the brush (with Focus On set to Layer, the
+  active layer only).
+- A locked layer refuses the brushes, and each layer remembers its last tool and brush for the session.
+- The **Tiles** tab: drag a rectangle to make a multi-tile stamp. The **Random** tab paints weighted
+  random tiles, the **Stamps** tab reuses saved stamps.
+- A Grid's first layer takes the project's only tileset (with several, a dialog asks which); a layer
+  the palette adds takes the active layer's.
+- Every stroke is one undo step, and a fast stroke paints every cell on its way.
 
 ## Terrains
 
@@ -66,6 +79,43 @@ layer's cells by their value's collision (see Values). Geometry Outlines makes m
 chains; a body resting on them slides across chunk borders without catching. Outlines have no area,
 so an overlap test at a point inside solid ground misses: use Geometry Polygons when your game
 queries points inside walls.
+
+## Animated tiles
+
+A tile may list frames with durations. Animated tiles run on the game clock, times the layer's
+Animation Speed; in Edit mode they move only while Always Refresh is on.
+
+## Lua
+
+The tile API (values, rules and Levels have theirs in their sections):
+
+```lua
+local grid  = Grid(scene, gridEntity)
+local layer = TilemapLayer(scene, layerEntity)
+local ts    = layer.tileset
+
+local lava = ts:findTile("lava")
+layer:setCell(4, -2, lava)
+layer:setCell(5, -2, lava, TileFlip.X | TileFlip.TRANSPOSE)
+local id, flags = layer:getCell(4, -2)
+layer:fill(0, 0, 9, 3, ts:findTile("stone"))
+layer:eraseCell(4, -2)
+
+local x, y = layer:worldToCell(player.position)
+local p = layer:cellToWorld(x, y)
+local tile, cx, cy = layer:getCellAt(contact.point)
+print(ts:getProperty(tile, "damage"))
+
+layer:setTerrain(3, 3, "Water")
+layer:fillTerrain(0, 0, 15, 15, "Grass")
+print(layer:getTerrain(3, 3))
+layer:refreshAutotile(0, 0, 31, 31)
+
+local r = layer.usedRect
+print(layer.cellCount, grid.cellSize, grid.layout)
+```
+
+Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
 
 ## Values
 
@@ -110,7 +160,8 @@ drew the top tile there: `Cell (12, -3) · Solid · Walls: grass top`.
 take one: clear the terrain or use a new layer), its **Rule Layer** (None: a Values layer), and the rows
 of its kind: a Rule layer's **Value Source** (the Values layers under its Grid), **Enabled Groups** and
 the read-only **Generated Tiles** count; a Values layer's **Runtime Rules**. **Edit Rules** opens the
-asset and **Refresh** reads it again and re-draws the Rule layers that use it.
+asset in the Tile Rules window with the layer's rule layer selected, and **Refresh** reads it again
+and re-draws the Rule layers that use it.
 
 ```lua
 local values = TilemapLayer(scene, valuesEntity)
@@ -152,75 +203,7 @@ for _, t in ipairs(walls:getGeneratedTiles(4, -2)) do print(t.tile, t.alpha, t.o
 local tile, cx, cy = walls:getCellAt(player.position)   -- a generated tile counts, by its cell
 ```
 
-Imported maps can also carry **baked tiles**: stacked, off-grid or translucent tiles saved on a layer
-without Tile Rules. They draw over the layer's cells; painting a cell replaces the baked tiles anchored
-there and erasing it removes them, in the stroke's undo step.
-
-## Animated tiles
-
-A tile may list frames with durations. Animated tiles run on the game clock, times the layer's
-Animation Speed; in Edit mode they move only while Always Refresh is on.
-
-## Importing
-
-Drop a Tiled (`.tmj`, `.tmx`) or LDtk (`.ldtk`) file into the Scene view or the Hierarchy. The import dialog
-shows what the import makes, kind by kind, and every item of the file it leaves out with the reason. Its
-options:
-
-- **Linked**: the import follows the file. A change of the file imports it again, and what the file owns
-  is read-only meanwhile: cells, values and baked tiles, the place and size of Levels and objects, and
-  the script properties named by the file's fields. Turn off Linked on the import's Map Import
-  component to edit them in the engine.
-- **Levels**: all levels, or one (LDtk).
-- **Levels as Prefabs**: each Level written as a prefab beside the scene, placed as its instance. It
-  cannot be combined with Linked.
-- **Auto-layers**: **Baked** (the default) keeps the art LDtk saved as baked tiles. **Rules** turns each
-  layer's rules into the rule layers of a Tile Rules asset, so the art is generated: exact for rules
-  without chance, noise or several tiles; the report names the layers whose art can differ. A linked
-  import is always Baked.
-- The **object mapping**: the prefab each entity identifier (each Tiled class) becomes. Left empty, a
-  prefab of the project named like the identifier is used, else a prefab and a Lua script are
-  generated beside the map.
-- The **tilesets folder**: where the tilesets and Tile Rules go (next to the map by default).
-
-What a map becomes:
-
-| In the file | In the scene |
-|---|---|
-| LDtk world, several levels | a **Level World** (layout Free, Grid for GridVania, Horizontal, Vertical) |
-| LDtk level | a **Level** at its place (over Pixels Per Unit), with its depth, and a Grid per cell size at its top-left corner |
-| IntGrid layer | a **Values** layer with the file's numbers, and a generated `.tilerules` holding the values (name, colour, group) |
-| its auto-layer rules, auto-layer | baked tiles on a Tilemap Layer, or a **Rule** layer (Auto-layers Rules) |
-| Tiles layer | a Tilemap Layer: the first tile of a cell is the cell; the rest of a stack, off-grid and translucent tiles are baked tiles with their offset and alpha |
-| Entities layer, Tiled object layer | an **Object Layer** |
-| entity, Tiled object with a class | a prefab instance at its pivot (size as scale when resizable), its fields as script properties of the instance |
-| entity reference | a GameObject reference, resolved across levels |
-| enum | a `---@enum` Lua module, written once and again only when its values change |
-| level fields | a generated `<Map>Level.lua` script on each Level |
-| level background | a sprite under the Level |
-| a Tiled map | S50's Grid with its tile layers, plus its Object Layers |
-
-A generated prefab's script declares the entity's fields with their types, ranges, defaults, enum and
-gizmo hints, and its placement block takes the entity's colour and count limit. An existing prefab or
-script of the generated name is used, never written over. The mapping and the last options are stored
-in the `import:` section of the map's `.meta` and used by the next import.
-
-LDtk's values carry no collision, so a Values layer gets no Tilemap Collider 2D: give the values a
-collision kind in their Tile Rules, then add a Tilemap Collider 2D with source Values.
-
-The import's root (the Level World, the single Level, or the Tiled Grid) carries the **Map Import**
-component: the map's GUID (so a moved or renamed file stays linked) and the id of every Level, layer and
-object. A linked import matches them by these ids, never by name: renaming or moving one in the file
-renames or moves the same GameObject, and the components, children and properties you added stay. A
-duplicate of the root loses its Map Import component (the Console says so): it is a plain copy.
-
-A Grid imported before Levels existed keeps the old mapping (IntGrid as a terrain set, stacked tiles as
-extra layers) when it re-imports, until **Upgrade Import** in its Inspector converts it, in one undo step.
-
-Aseprite tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
-Convert to Grid Tilemap button in its Inspector.
-
-## Editing Tile Rules
+### The Tile Rules window
 
 Double-click a `.tilerules` in the Project window, or open **Window > 2D > Tile Rules**, to edit an
 asset. Make one with **Assets > Create > 2D > Tile Rules**, or **Create Tile Rules** on a tileset.
@@ -228,7 +211,8 @@ Every change is written at once and is one step of **Edit > Undo**; dragging a s
 
 **Values.** The table lists what a cell can be: a name, a colour, an optional group, a collision kind
 (None, Solid, One Way with its direction, Sensor) and a navigation area. **Add Value** gives the new value
-the colour of the palette that the fewest values use. Drag a row's number to reorder the table. Click a
+the colour of the twelve-colour palette that the fewest values use (new Levels take theirs from the
+same palette). Drag a row's number to reorder the table. Click a
 row's number to draw that value in patterns. Renaming a value keeps every scene and rule that uses it.
 Values that share a group name can be matched together, for example `#Ground` for both Solid and Sand.
 
@@ -283,37 +267,7 @@ one is deleted at once.
 While a rule is selected, the Scene view outlines the cells where it added tiles. With a tile tool up,
 Alt+click on a generated tile selects the rule that made it. **Coverage of the Active Rule Layer**
 lists, by value, the cells of the selected Rule layer that hold a value but got no tile; click a cell
-to centre the Scene view on it.
-
-## Lua
-
-```lua
-local grid  = Grid(scene, gridEntity)
-local layer = TilemapLayer(scene, layerEntity)
-local ts    = layer.tileset
-
-local lava = ts:findTile("lava")
-layer:setCell(4, -2, lava)
-layer:setCell(5, -2, lava, TileFlip.X | TileFlip.TRANSPOSE)
-local id, flags = layer:getCell(4, -2)
-layer:fill(0, 0, 9, 3, ts:findTile("stone"))
-layer:eraseCell(4, -2)
-
-local x, y = layer:worldToCell(player.position)
-local p = layer:cellToWorld(x, y)
-local tile, cx, cy = layer:getCellAt(contact.point)
-print(ts:getProperty(tile, "damage"))
-
-layer:setTerrain(3, 3, "Water")
-layer:fillTerrain(0, 0, 15, 15, "Grass")
-print(layer:getTerrain(3, 3))
-layer:refreshAutotile(0, 0, 31, 31)
-
-local r = layer.usedRect
-print(layer.cellCount, grid.cellSize, grid.layout)
-```
-
-Edits in one frame rebuild each touched chunk once. Edits in Play are not saved.
+to centre the Scene view on it. Docked beside the Scene view, the window leaves the outline in sight.
 
 ## Objects
 
@@ -360,7 +314,8 @@ A **Level** is a GameObject that is one room of a game: a rectangle of the world
 below it (Grids, layers, Object Layers, objects). Its rectangle runs from the GameObject's position,
 its bottom-left corner, Size world units right and up. Depth is data for your game and the editor:
 Levels at different depths may share a rectangle (floors of a building). Level data is ordinary
-scripts on the Level's GameObject. Make a Level a prefab to keep each one in a file of its own.
+scripts on the Level's GameObject. A new Level takes the colour of the twelve-colour palette that
+the fewest of its World's Levels use. Make a Level a prefab to keep each one in a file of its own.
 
 A **Level World** is the parent of Levels: its children with a Level component. Its Layout places
 them: Free (anywhere), Grid (positions and sizes in whole Cell Size steps), Horizontal or Vertical
@@ -447,3 +402,66 @@ select the GameObject it names, or frame the cells it lists in the Scene view:
 Agents run the same checks with `check_level`, which can also test whether a player can reach each
 object (`reachable`: platformer jumps or top-down moves over the solid cells, a warning only). From
 a shell, `jasperengine-editor call check_level` exits 1 when a check fails.
+
+## Importing
+
+Drop a Tiled (`.tmj`, `.tmx`) or LDtk (`.ldtk`) file into the Scene view or the Hierarchy. The import dialog
+shows what the import makes, kind by kind, and every item of the file it leaves out with the reason. Its
+options:
+
+- **Linked**: the import follows the file. A change of the file imports it again, and what the file owns
+  is read-only meanwhile: cells, values and baked tiles, the place and size of Levels and objects, and
+  the script properties named by the file's fields. Turn off Linked on the import's Map Import
+  component to edit them in the engine.
+- **Levels**: all levels, or one (LDtk).
+- **Levels as Prefabs**: each Level written as a prefab beside the scene, placed as its instance. It
+  cannot be combined with Linked.
+- **Auto-layers**: **Baked** (the default) keeps the art LDtk saved as baked tiles. **Rules** turns each
+  layer's rules into the rule layers of a Tile Rules asset, so the art is generated: exact for rules
+  without chance, noise or several tiles; the report names the layers whose art can differ. A linked
+  import is always Baked.
+- The **object mapping**: the prefab each entity identifier (each Tiled class) becomes. Left empty, a
+  prefab of the project named like the identifier is used, else a prefab and a Lua script are
+  generated beside the map.
+- The **tilesets folder**: where the tilesets and Tile Rules go (next to the map by default).
+
+What a map becomes:
+
+| In the file | In the scene |
+|---|---|
+| LDtk world, several levels | a **Level World** (layout Free, Grid for GridVania, Horizontal, Vertical) |
+| LDtk level | a **Level** at its place (over Pixels Per Unit), with its depth, and a Grid per cell size at its top-left corner |
+| IntGrid layer | a **Values** layer with the file's numbers, and a generated `.tilerules` holding the values (name, colour, group) |
+| its auto-layer rules, auto-layer | baked tiles on a Tilemap Layer, or a **Rule** layer (Auto-layers Rules) |
+| Tiles layer | a Tilemap Layer: the first tile of a cell is the cell; the rest of a stack, off-grid and translucent tiles are baked tiles with their offset and alpha |
+| Entities layer, Tiled object layer | an **Object Layer** |
+| entity, Tiled object with a class | a prefab instance at its pivot (size as scale when resizable), its fields as script properties of the instance |
+| entity reference | a GameObject reference, resolved across levels |
+| enum | a `---@enum` Lua module, written once and again only when its values change |
+| level fields | a generated `<Map>Level.lua` script on each Level |
+| level background | a sprite under the Level |
+| a Tiled map | S50's Grid with its tile layers, plus its Object Layers |
+
+A generated prefab's script declares the entity's fields with their types, ranges, defaults, enum and
+gizmo hints, and its placement block takes the entity's colour and count limit. An existing prefab or
+script of the generated name is used, never written over. The mapping and the last options are stored
+in the `import:` section of the map's `.meta` and used by the next import.
+
+LDtk's values carry no collision, so a Values layer gets no Tilemap Collider 2D: give the values a
+collision kind in their Tile Rules, then add a Tilemap Collider 2D with source Values.
+
+The import's root (the Level World, the single Level, or the Tiled Grid) carries the **Map Import**
+component: the map's GUID (so a moved or renamed file stays linked) and the id of every Level, layer and
+object. A linked import matches them by these ids, never by name: renaming or moving one in the file
+renames or moves the same GameObject, and the components, children and properties you added stay. A
+duplicate of the root loses its Map Import component (the Console says so): it is a plain copy.
+
+Imported maps can also carry **baked tiles**: stacked, off-grid or translucent tiles saved on a layer
+without Tile Rules. They draw over the layer's cells; painting a cell replaces the baked tiles anchored
+there and erasing it removes them, in the stroke's undo step.
+
+A Grid imported before Levels existed keeps the old mapping (IntGrid as a terrain set, stacked tiles as
+extra layers) when it re-imports, until **Upgrade Import** in its Inspector converts it, in one undo step.
+
+Aseprite tilemap layers import with "Create Tilemap from Aseprite". Convert an older Free Tilemap with the
+Convert to Grid Tilemap button in its Inspector.

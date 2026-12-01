@@ -1,4 +1,4 @@
-# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `import_tilemap`)
+# Grid tilemaps (`edit_tilemap`, `get_tilemap`, `edit_tileset`, `edit_tile_rules`, `check_level`, `import_tilemap`)
 
 A **Grid** GameObject holds a Layout, a Cell Size and a Cell Gap; each **Tilemap Layer** below it holds the cells of
 one **Tileset** (`.tileset`). `edit_tilemap` and `get_tilemap` are always listed; `edit_tileset`, `edit_tile_rules`,
@@ -58,6 +58,7 @@ with no terrain yet.
 | `convert` | none, first and alone on a Free Tilemap | Grid + layer on the same GameObject; `preview` only checks it |
 | `place` | `grid` + `legend` (char -> prefab path or `{prefab, name, values}`) and `at`, or `prefab`, `name`, `values`, `at`; `layer` | prefab instances on an Object Layer at cells ([Objects](#objects-the-place-op)) |
 | `values` | `grid` + `legend` (char -> value name, number or null) and `at`, `blank: skip\|erase`; or `value` + `cells` or `from`/`to`; `erase` | a Values layer's values ([Values and Tile Rules](#values-and-tile-rules)) |
+| `add_level`, `move_level`, `resize_level` | see [Levels](#levels) | Levels, in a call of their own |
 
 Errors are `{kind, message, fix, field}` and name the op (`ops[2].legend`): `unknown_tile`, `unknown_terrain`,
 `unknown_layer`, `layout_mismatch`, `not_grid_aligned` (convert), `tileset_missing`, `locked_linked`,
@@ -115,11 +116,15 @@ follows the colliding values. Lay out the logic as values, never as tiles: an ed
 
 Recipe: lay out the logic, let rules draw it, place objects, check it.
 
-1. `edit_tilemap` with `create` and a `.tilerules` `tileset`, its `values` op laying out the level (one call).
-2. Read the art: `get_tilemap` on the Rule layer (`image: true`), or `edit_tile_rules check` with the layer. Fix a gap
-   by a rule or a template in the asset (`edit_tile_rules`), never by painting tiles.
-3. `place` the objects in a second `edit_tilemap` call ([Objects](#objects-the-place-op)).
-4. `check_level` (group `tilemaps`) on the Grid or its Level before calling the level done.
+1. The art's rules: `edit_tile_rules` with a `template` over the sheet's block (a preview, then `output: true`).
+2. For a screen of its own, `add_level` first (sized in cells with `cell_size`), then build inside it with
+   `create: {parent: <Level>}`.
+3. `edit_tilemap` with `create` and the `.tilerules` `tileset`: its `values` op lays out the level and a `place` op in
+   the same call puts the objects on it ([Objects](#objects-the-place-op)).
+4. `check_level` with the arguments the result's `next` names, before calling the level done. A coverage finding is
+   fixed by a rule or a template in the asset (`edit_tile_rules`), never by painting tiles.
+5. Read it back: `get_tilemap` on the Grid with `layer`, `include_terrain` and `include_tiles` gives the values, the
+   layers and the objects with their `values`; `image: true` on the Rule layer shows the art.
 
 ## Objects: the place op
 

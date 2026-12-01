@@ -619,6 +619,9 @@ void TileRulesWindow::drawToolbar() {
         const std::string newName = nameBuffer;
         edit("Rename Tile Rules", [&](TileRulesData& data) { data.name = newName; });
     }
+    // what the window edits, for the UI tests (on its first item, never clipped): "<asset>|<rule layer>"
+    if (UIProbe::enabled() && selectedLayer >= 0 && (size_t)selectedLayer < document.layers.size())
+        UIProbe::item("tileRules.editing." + assetPath + "|" + document.layers[(size_t)selectedLayer].name);
     ImGui::SameLine();
     // R110: the coverage of the active Rule layer of this asset (the Tile Palette's, else the selection)
     uint32_t sceneId = 0;
@@ -1009,13 +1012,23 @@ void TileRulesWindow::drawRuleList() {
         }
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    // R109's dialogs: a button goes on the next line when it would pass the visible edge (the list
+    // keeps its width when the window is docked narrower), so none is cut off
+    const auto sameLineIfFits = [](const char* label) {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float width = ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowDrawList()->GetClipRectMax().x) ImGui::SameLine();
+    };
+    static constexpr const char* kFromTemplate = "New Group from Template...##fromTemplate";
+    static constexpr const char* kFromTerrain = "New Group from Terrain Set...##fromTerrain";
+    static constexpr const char* kRemap = "Duplicate and Remap...##remap";
+    sameLineIfFits(kFromTemplate);
     ImGui::BeginDisabled(!tileset);
-    if (ImGui::SmallButton("New Group from Template...##fromTemplate")) templateOpenRequested = true;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("New Group from Terrain Set...##fromTerrain")) terrainOpenRequested = true;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Duplicate and Remap...##remap")) remapOpenRequested = true;
+    if (ImGui::SmallButton(kFromTemplate)) templateOpenRequested = true;
+    sameLineIfFits(kFromTerrain);
+    if (ImGui::SmallButton(kFromTerrain)) terrainOpenRequested = true;
+    sameLineIfFits(kRemap);
+    if (ImGui::SmallButton(kRemap)) remapOpenRequested = true;
     ImGui::EndDisabled();
     if (!tileset) ImGui::SetItemTooltip("Set the rule layer's tileset first");
 

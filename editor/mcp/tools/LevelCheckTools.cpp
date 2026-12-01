@@ -233,6 +233,8 @@ void addCheckLevelHint(Json& result, SceneProject* sceneProject, Entity edited) 
     const std::string hint = "Check the level: check_level {\"scene\": " + std::to_string(sceneProject->id) + ", \"entity\": \"" +
                              McpRefs::entityPath(sceneProject, target) + "\"} (tool_groups: tilemaps).";
     const std::string before = result.contains("next") && result["next"].is_string() ? result["next"].get<std::string>() : std::string();
+    // a call with both a values op and a place op asks for the same check once
+    if (before.find(hint) != std::string::npos) return;
     result["next"] = before.empty() ? hint : before + " " + hint;
 }
 
