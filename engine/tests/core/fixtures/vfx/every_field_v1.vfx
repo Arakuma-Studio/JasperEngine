@@ -323,6 +323,8 @@
       },
       "duration": 1.2,
       "title": "Effects/slash.zan.titleart",
+      "text": "斬",
+      "template": "sfx/slash",
       "animation": "stamp_in",
       "space": "screen",
       "facing": "none",
