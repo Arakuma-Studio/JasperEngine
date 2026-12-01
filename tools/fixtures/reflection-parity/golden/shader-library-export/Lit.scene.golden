@@ -525,6 +525,24 @@ shaderKeys:
   - type: mesh
     properties: 2276366226522
     customShader: library:toon#BLEND_NONE,RIM,SPECULAR
+  - type: depth
+    properties: 6144
+    customShader: library:toon#RAMP
+  - type: depth
+    properties: 268288
+    customShader: library:toon#RAMP
+  - type: depth
+    properties: 6656
+    customShader: library:toon#RAMP,RIM
+  - type: depth
+    properties: 268800
+    customShader: library:toon#RAMP,RIM
+  - type: depth
+    properties: 6656
+    customShader: library:toon#RIM,SPECULAR
+  - type: depth
+    properties: 268800
+    customShader: library:toon#RIM,SPECULAR
   - type: mesh
     properties: 33559640
     customShader: library:triplanar#BLEND_NONE,NOISE_MASK,SPACE_OBJECT
