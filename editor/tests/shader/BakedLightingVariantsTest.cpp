@@ -13,6 +13,7 @@
 #include "component/MeshComponent.h"
 #include "lighting/BakedLightingData.h"
 #include "lighting/BakedLightingRuntime.h"
+#include "model/MeshAsset.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
 #include "object/Primitive.h"
@@ -44,8 +45,8 @@ namespace {
         }
     };
 
-    // a 2 x 2 quad with both UV sets and normals
-    void bakedVariantsQuad(Scene& scene, Mesh& quad){
+    // a 2 x 2 quad with both UV sets and normals (and white vertex colours with `colors`)
+    void bakedVariantsQuad(Scene& scene, Mesh& quad, bool colors = false){
         MeshComponent& mesh = quad.getComponent<MeshComponent>();
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
         mesh.numSubmeshes = 1;
@@ -54,12 +55,16 @@ namespace {
         mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
         mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
         mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        if (colors)
+            mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         const float corners[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
         for (const auto& corner : corners){
             mesh.buffer.addVector3(AttributeType::POSITION, Vector3(corner[0], 0.0f, corner[1]));
             mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2((corner[0] + 1.0f) * 0.5f, (corner[1] + 1.0f) * 0.5f));
             mesh.buffer.addVector2(AttributeType::TEXCOORD2, Vector2((corner[0] + 1.0f) * 0.5f, (corner[1] + 1.0f) * 0.5f));
             mesh.buffer.addVector3(AttributeType::NORMAL, Vector3(0.0f, 1.0f, 0.0f));
+            if (colors)
+                mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
         }
         const std::vector<uint16_t> indices = {0, 3, 2, 0, 2, 1};
         mesh.indices.clear();
@@ -73,6 +78,7 @@ namespace {
         size_t patterns = 0;     // with 'Lpt'
         bool fogTiles = false;   // VOLUMETRIC_FOG 'Btl'
         std::string names;
+        std::set<uint64_t> mesh; // the MESH keys' properties
     };
 
     BakedVariantCounts bakedVariantsCollect(Scene& scene){
@@ -90,6 +96,7 @@ namespace {
             if (type != ShaderType::MESH)
                 continue;
             out.names += " " + ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
+            out.mesh.insert(properties);
             const ShaderPool::BakedLighting field = ShaderPool::getBakedLighting(properties);
             out.masks += field >= ShaderPool::BakedLighting::MASKS ? 1 : 0;
             out.depthTiles += field == ShaderPool::BakedLighting::DEPTH_TILES ? 1 : 0;
@@ -162,6 +169,86 @@ TEST_F(BakedLightingVariants, PatternShipsLpt){
     EXPECT_EQ(bakedVariantsCollect(scene).patterns, 0u);
     light.getComponent<LightComponent>().pattern = LightPattern::ROTOR;
     EXPECT_GT(bakedVariantsCollect(scene).patterns, 0u);
+}
+
+// R38, R43, R87: each draw of a baked scene finds its variant in the build's list. The receiver's
+// masks (field 2 without bounce light, 3 with it), the depth tiles (field 1) of a lit mesh that is
+// not a receiver, also one whose geometry is a .mesh asset the scene has not read (a closed scene, as
+// a build reads it), each with 'Lpt' under a patterned light, and the fog's 'Btl'
+TEST_F(BakedLightingVariants, EveryBakedDrawShipsItsVariant){
+    jasperengine::test::TempDir dir;
+    for (int bounce = 0; bounce < 2; bounce++){
+        Scene scene;
+        Mesh floor(&scene);
+        bakedVariantsQuad(scene, floor);
+        // the moving object: vertex colours, which nothing else here has, so its keys are its own
+        Mesh ball(&scene);
+        bakedVariantsQuad(scene, ball, true);
+        MeshComponent& ballMesh = ball.getComponent<MeshComponent>();
+        const std::filesystem::path ballFile = dir.file("Ball.mesh");
+        std::string error;
+        ASSERT_TRUE(MeshAsset::save(ballFile, ballMesh, &error)) << error;
+        ballMesh.buffer.clear();
+        ballMesh.indices.clear();
+        ballMesh.meshAsset = AssetRef(ballFile.generic_string());
+        Light light(&scene);
+        light.setType(LightType::POINT);
+        light.getComponent<LightComponent>().bakeMode = LightBakeMode::MIXED;
+        light.getComponent<LightComponent>().pattern = LightPattern::ROTOR;
+        Fog fog(&scene);
+        fog.setType(FogType::HEIGHT);
+        fog.setVolumetric(true);
+        fog.setLightShafts(true);
+
+        BakedLightingData data;
+        data.pageSize = 16;
+        data.pageCount = 1;
+        data.maskLayersPerPage = 1;
+        data.bounceLayersPerPage = bounce;
+        data.layers.assign((size_t)data.layerCount() * 16 * 16 * 4, 255);
+        BakedLight baked;
+        baked.entity = light.getEntity();
+        baked.range = 10.0f;
+        baked.maskChannel = 0;
+        baked.bounceChannel = bounce ? 0 : -1;
+        baked.depthTile = 0;
+        data.lights.push_back(baked);
+        BakedReceiver receiver;
+        receiver.entity = floor.getEntity();
+        receiver.size = 8;
+        receiver.lights = {{0, 255}};
+        data.receivers.push_back(receiver);
+        data.depthTileSize = 32;
+        data.depthAtlasSize = 34;
+        data.depth.assign(34 * 34, 0x3C00);
+        const std::filesystem::path file = dir.file(bounce ? "Bounce.lightbake" : "Masks.lightbake");
+        ASSERT_TRUE(bakedlighting::writeFile(file, data, bakedlighting::FileForm::Player, nullptr, error)) << error;
+        scene.setBakedLighting(AssetRef(file.generic_string()));
+
+        const BakedVariantCounts keys = bakedVariantsCollect(scene);
+        const uint64_t vc4 = shaderPropertyBit(10);
+        const uint64_t lpt = ShaderPool::getLightPatternsProperty();
+        const ShaderPool::BakedLighting maskField = bounce ? ShaderPool::BakedLighting::MASKS_AND_BOUNCE : ShaderPool::BakedLighting::MASKS;
+        bool receiverKey = false, receiverOther = false, ballKey = false, ballOther = false;
+        for (uint64_t properties : keys.mesh){
+            const ShaderPool::BakedLighting field = ShaderPool::getBakedLighting(properties);
+            if (!(properties & shaderPropertyBit(3)))
+                continue;   // not pixel-lit: nothing baked
+            EXPECT_NE(properties & lpt, 0u) << "a pixel-lit variant without the pattern: " << ShaderPool::getShaderStr(ShaderType::MESH, properties);
+            if (properties & vc4){
+                ballKey = ballKey || field == ShaderPool::BakedLighting::DEPTH_TILES;
+                ballOther = ballOther || field != ShaderPool::BakedLighting::DEPTH_TILES;
+            }else{
+                receiverKey = receiverKey || field == maskField;
+                receiverOther = receiverOther || (field != maskField && field != ShaderPool::BakedLighting::NONE);
+            }
+        }
+        EXPECT_TRUE(receiverKey) << "bounce " << bounce << ":" << keys.names;
+        EXPECT_FALSE(receiverOther) << "bounce " << bounce << ":" << keys.names;
+        EXPECT_TRUE(ballKey) << "the .mesh asset's depth tile variant, bounce " << bounce << ":" << keys.names;
+        EXPECT_FALSE(ballOther) << "bounce " << bounce << ":" << keys.names;
+        EXPECT_TRUE(keys.fogTiles);
+    }
 }
 
 }  // namespace BakedLightingVariantsTest_cpp

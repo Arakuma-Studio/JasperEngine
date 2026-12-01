@@ -276,6 +276,13 @@ static std::set<ShaderKey>& notPrecompiledShaders(){
     return *set;
 };
 
+// Keys drawn with another variant's program: a build without them, its nearest variant
+// (getFallbackProperties) in their place
+static std::set<ShaderKey>& buildStandInShaders(){
+    static std::set<ShaderKey>* set = new std::set<ShaderKey>();
+    return *set;
+};
+
 static bool isFailedShader(ShaderKey key){
     std::lock_guard<std::mutex> lock(shaderEntriesMutex());
     return failedShaders().count(key) > 0;
@@ -1445,6 +1452,10 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
                         if (loadPrecompiledShader(candidateKey, candidateStr, candidateData)){
                             Log::warn("Shader %s (%s) is not in this build, using %s",
                                       shaderStr.c_str(), getShaderLangStr().c_str(), candidateStr.c_str());
+                            {
+                                std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+                                buildStandInShaders().insert(shaderKey);
+                            }
                             shared->createShader(candidateData);
                             fallback = true;
                             break;
@@ -1462,6 +1473,11 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
     }
 
     return shared;
+}
+
+bool ShaderPool::isBuildStandIn(ShaderType shaderType, uint64_t properties, uint16_t customId){
+    std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+    return buildStandInShaders().count(getShaderKey(shaderType, properties, customId)) > 0;
 }
 
 bool ShaderPool::loadPrecompiledShader(ShaderKey shaderKey, const std::string& shaderStr, ShaderData& shaderData){
@@ -2291,6 +2307,7 @@ void ShaderPool::clear(){
         missingShaderNames().clear();
         failedShaders().clear();
         notPrecompiledShaders().clear();
+        buildStandInShaders().clear();
     }
     for (auto& it: entries) {
         if (it.second)
@@ -2323,6 +2340,7 @@ void ShaderPool::clearUnused(){
         missingShaderNames().clear();
         failedShaders().clear();
         notPrecompiledShaders().clear();
+        buildStandInShaders().clear();
     }
     // its variants are keyed by the custom shader ids reset below
     RuntimeShaderCompiler::shutdown();

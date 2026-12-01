@@ -65,6 +65,7 @@
 #include "util/ProjectChecks.h"
 #include "lighting/BakedLightingData.h"
 #include "lighting/BakedLightingRuntime.h"
+#include "model/MeshAsset.h"
 #include "util/Util.h"
 
 #include <algorithm>
@@ -1117,16 +1118,25 @@ namespace {
                 return;
             }
 
+            // a .mesh asset the scene has not read yet (MeshSystem reads it as the scene loads, S98
+            // F1; a build's list is made without that): the geometry its file gives
+            std::unique_ptr<MeshComponent> fromAsset;
+            if (!mesh.meshAsset.empty() && meshBuffers(mesh).empty()){
+                fromAsset = std::make_unique<MeshComponent>(mesh);
+                if (!MeshAsset::load(mesh.meshAsset.path, *fromAsset))
+                    fromAsset.reset();
+            }
+            const MeshComponent& drawn = fromAsset ? *fromAsset : mesh;
             // A mesh with no geometry is not drawn (RenderSystem::loadMesh)
-            const std::vector<const Buffer*> buffers = meshBuffers(mesh);
+            const std::vector<const Buffer*> buffers = meshBuffers(drawn);
             if (buffers.empty()){
                 return;
             }
-            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+            for (unsigned int s = 0; s < drawn.numSubmeshes; s++){
                 bakedInput = receiverField(registry, entity, s);
-                collectSubmesh(mesh, mesh.submeshes[s], &buffers, nullptr, instmesh, mirror, lattice, vat);
+                collectSubmesh(drawn, drawn.submeshes[s], &buffers, nullptr, instmesh, mirror, lattice, vat);
                 if (s == 0 && lentBaseColor)
-                    collectSubmesh(mesh, lent(mesh.submeshes[s]), &buffers, nullptr, instmesh, mirror, lattice, vat);
+                    collectSubmesh(drawn, lent(drawn.submeshes[s]), &buffers, nullptr, instmesh, mirror, lattice, vat);
             }
             bakedInput = 0;
         }
