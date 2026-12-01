@@ -545,7 +545,7 @@ ta::Json TitleDesignerWindow::state() const {
                                                            {"display_height", v->device.displayHeight}}
                                                      : ta::Json();
     out["tool"] = toolName(currentTool);
-    out["busy"] = canvas ? canvas->info().busy : false;
+    out["busy"] = canvas ? canvas->info().busy || canvasRendersAgain() : false;
     out["staged"] = doc.gestureActive() && doc.hasStaged();
     out["preview_active"] = doc.previewActive();
     out["last_render_ms"] = canvas ? canvas->info().lastRenderMs : 0.0;
