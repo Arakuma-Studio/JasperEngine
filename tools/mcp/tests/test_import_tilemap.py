@@ -240,8 +240,9 @@ async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
     await ed.call("add_component", scene=sid, entity=player, component="audiosource")
     grid_path = layers["Decor"]["path"].rsplit("/", 1)[0]
     await ed.call("create_entity", scene=sid, name="My Layer", parent={"path": grid_path}, components=["tilemaplayer"])
-    tileset_path = first([f for f in made["tileset_files"] if f.endswith("Terrain.tileset")], f"Decor's tileset among {made['tileset_files']}", ed)
-    await ed.call("edit_tileset", path="assets/" + tileset_path, tiles=[{"id": 1, "collision": {"mode": "full"}}], output=True)
+    tileset_file = first([f for f in made["files"] if f.endswith("Terrain.tileset")], f"Decor's tileset among {made['files']}", ed)
+    ed.check((ed.project / tileset_file).exists(), f"the import wrote {tileset_file}: {made['files']}")
+    await ed.call("edit_tileset", path=tileset_file, tiles=[{"id": 1, "collision": {"mode": "full"}}], output=True)
     lua = ed.project / script
     lua.write_text(lua.read_text().replace("    },\n}", "        {name = \"mine\", type = \"int\", default = 0},\n    },\n}"))
     await ed.call("sync_files", paths=[script])
@@ -278,7 +279,7 @@ async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
     await ed.check_error("get_entity", scene=sid, entity=door_a)
     ed.check_eq(await script_value(ed, sid, player, "life"), 9, "the field the file owns is the file's")
     ed.check_eq(await script_value(ed, sid, player, "mine"), 5, "the user's own property stays")
-    stored = json.loads((ed.project / "assets" / tileset_path).read_text())
+    stored = json.loads((ed.project / tileset_file).read_text())
     tile = first([t for t in stored.get("tiles", []) if t.get("id") == 1], f"tile 1 in the .tileset: {str(stored)[:300]}", ed)
     ed.check_eq(tile.get("collision", {}).get("mode"), "full", "the collision edited in the .tileset stays")
     mapimport = (await ed.call("get_entity", scene=sid, entity=root, components=["mapimport"]))["components"]["mapimport"]
@@ -337,7 +338,8 @@ async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
     grid = (await ed.call("find_entities", scene=sid, name="s50"))["entities"][0]["id"]
     # another size too: a change inside the file system's time granularity is still seen
     (folder / "s50.tmj").write_text(json.dumps(tiled_map([2, 2, 2, 0]), indent=1))
-    await ed.call("sync_files", paths=[S50_MAP])
+    synced = await ed.call("sync_files", paths=[S50_MAP])
+    ed.check("s50.tmj" in json.dumps(synced), f"sync_files saw the change: {str(synced)[:400]}")
 
     async def reimported():
         return (await ed.call("get_tilemap", scene=sid, entity=grid))["tiles"] == 3

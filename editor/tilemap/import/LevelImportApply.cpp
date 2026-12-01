@@ -545,7 +545,14 @@ namespace jasperengine::editor::tilemapimport {
             MapImportReport report;
             report.format = plan.format;
             report.notImported = plan.notImported;
-            report.warnings = plan.warnings;
+            // an LDtk plan's warnings include S50's mapping (terrains for IntGrid, stacks as extra
+            // layers, off-grid tiles snapped); this mapping keeps all three, and notImported says
+            // what it leaves out
+            for (const std::string& warning : plan.warnings) {
+                const bool s50Only = plan.format == "ldtk" && (warning.find("snap to it") != std::string::npos || warning.find("stacks tiles") != std::string::npos ||
+                                                               warning.find("terrain") != std::string::npos);
+                if (!s50Only) report.warnings.push_back(warning);
+            }
             const RootKind root = rootKindOf(plan, selection);
             report.root = root == RootKind::Level ? "level" : root == RootKind::World ? "level_world" : root == RootKind::Worlds ? "map" : "grid";
             for (int t : files.usedTilesets) report.tilesets.push_back({plan.tilesets[static_cast<size_t>(t)].data.name, files.tilesets[static_cast<size_t>(t)].assetPath});
