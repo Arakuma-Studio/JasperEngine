@@ -550,8 +550,9 @@ TEST(RenderPrimitive, BrightnessPressTintNeedsNoLayer){
     }
 }
 
-// #265: an image background on a rounded box is clipped by the box's shape (an analytic clip), not a
-// masked layer: the mask layer's image but at the curves' edge pixels
+// #265: an image background on a rounded box, clipped to its border box (under a border too), is clipped by
+// the box's shape (an analytic clip), not a masked layer: the mask layer's image but at the curves' edge
+// pixels. (A clip box inside a border keeps the mask: its feathered edge matches the border's)
 TEST(RenderPrimitive, RoundedImageNeedsNoMaskLayer){
     JASPER_REQUIRE_GPU();
     FrameReuseMode replayed(false);
@@ -560,7 +561,7 @@ TEST(RenderPrimitive, RoundedImageNeedsNoMaskLayer){
                                        " background-image: url(../common/checker.png); }"
                                        ".framed { left: 200px; top: 20px; width: 120px; height: 90px; border-radius: 30px 8px;"
                                        " border: 5px solid #f0f0f0; background-color: #203040; background-image: url(../common/checker.png);"
-                                       " background-repeat: no-repeat; background-size: 100% 100%; background-clip: padding-box; }",
+                                       " background-repeat: no-repeat; background-size: 100% 100%; }",
                                        "<div class=\"box pic\"/><div class=\"box framed\"/>");
     for (int samples : {4, 1}){
         const std::string label = std::to_string(samples) + " samples";

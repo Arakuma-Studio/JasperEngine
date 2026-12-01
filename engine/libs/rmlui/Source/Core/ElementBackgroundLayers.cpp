@@ -848,8 +848,19 @@ bool ElementBackgroundLayers::GetClipShapes(Element* element, ClipMaskGeometryLi
 
 bool ElementBackgroundLayers::ClipsToBox(Element* element, RenderManager& render_manager, const Draw& draw)
 {
-	return draw.clip_mask && draw.fade.empty() && !draw.decorator && !draw.shader && render_manager.SupportsPrimitives() && draw.clip_box_index == 0 &&
-		element->GetNumBoxes() == 1 && (draw.clip_area == BoxArea::Border || draw.clip_area == BoxArea::Padding || draw.clip_area == BoxArea::Content);
+	if (!draw.clip_mask || !draw.fade.empty() || draw.decorator || draw.shader || !render_manager.SupportsPrimitives() || draw.clip_box_index != 0 ||
+		element->GetNumBoxes() != 1)
+		return false;
+	// The border box's edge, or an inner box's where no border lies against it: a clip box inside a border meets the
+	// border mesh's feathered inner edge, which the mask (feathered the same way) complements and the exact analytic
+	// edge does not (a seam at the curves, measured against Chromium: p3/paint/clip-padding-radius)
+	if (draw.clip_area == BoxArea::Border)
+		return true;
+	if (draw.clip_area != BoxArea::Padding && draw.clip_area != BoxArea::Content)
+		return false;
+	const ComputedValues& computed = element->GetComputedValues();
+	return computed.border_top_width() <= 0.f && computed.border_right_width() <= 0.f && computed.border_bottom_width() <= 0.f &&
+		computed.border_left_width() <= 0.f;
 }
 
 bool ElementBackgroundLayers::PaintsWithoutLayers(Element* element)
