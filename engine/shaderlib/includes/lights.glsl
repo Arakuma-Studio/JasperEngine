@@ -528,14 +528,32 @@ vec3 vertexDiffuse(vec3 worldPosition, vec3 worldNormal){
 // dpdx and dpdy are the receiver plane's derivatives (dFdx/dFdy of worldPosition), taken in
 // uniform control flow. On a baked receiver (S104 R33) a Mixed light's term is the minimum of its
 // baked term and its shadow map's, the baked term alone without a shadow map
+#ifndef LIGHTS_BAKED_SHADOW
 float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
     Light light = getLightData(index);
     if (!light.shadows){
-    #ifdef LIGHTS_BAKED_SHADOW
-        return lightBakedShadow(index, worldPosition, worldNormal);
-    #else
         return 1.0;
-    #endif
+    }
+
+    vec3 towardsLight = normalize(getLightVector(light, worldPosition));
+#ifdef DIRECTIONAL_LIGHTS_ONLY
+    return shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+#else
+    if (light.type == LightType_Directional){
+        return shadowDirectional(light.shadowMapIndex, light.numShadowCascades, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+    }else if (light.type == LightType_Spot){
+        return shadowSpot(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+    }
+    return shadowPoint(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
+#endif
+}
+#else
+// (the same with a baked term: a variant without one keeps the function above as it was, so its
+// program is the one it had before S104: ShaderZeroCost.DefaultVariantsUnchanged)
+float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx, vec3 dpdy){
+    Light light = getLightData(index);
+    if (!light.shadows){
+        return lightBakedShadow(index, worldPosition, worldNormal);
     }
 
     vec3 towardsLight = normalize(getLightVector(light, worldPosition));
@@ -551,12 +569,9 @@ float lightShadowMapD(int index, vec3 worldPosition, vec3 worldNormal, vec3 dpdx
         shadowMap = shadowPoint(light.shadowMapIndex, light.position, worldPosition, worldNormal, towardsLight, dpdx, dpdy);
     }
 #endif
-#ifdef LIGHTS_BAKED_SHADOW
     return min(lightBakedShadow(index, worldPosition, worldNormal), shadowMap);
-#else
-    return shadowMap;
-#endif
 }
+#endif
 
 // the light's shadow, with the capsule and contact shadows of the light
 // (includes/light_occlusion.glsl) under LIGHT_OCCLUSION; a caller inside a per-fragment branch
