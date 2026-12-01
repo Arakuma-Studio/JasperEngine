@@ -322,3 +322,39 @@ async def test_script_property_overrides(ed: Editor):
     ed.check_eq((await info(ed, sid, other))["overrides"], [], "and drops the override")
     await ed.call("undo", scene=sid)
     ed.check_eq((await script_values(other))["speed"], 9, "undo gives the override back")
+
+
+WALKER_SCRIPT = """local PrefabWalker = {
+    properties = {
+        {name = "life", type = "int", default = 3},
+        {name = "path", type = "list", of = "vec2"},
+        {name = "type", type = "string", default = "grunt"},
+        {name = "loot", type = "list", of = "int"},
+    },
+}
+
+return PrefabWalker
+"""
+
+
+async def test_several_script_properties_in_one_set_properties(ed: Editor):
+    """Several script properties in one set_properties call (lists, and names like a script entry's
+    own keys) all reach their properties and leave the script whole, on a prefab instance and on a
+    plain GameObject; a name the script does not declare is refused"""
+    sid = (await ed.call("create_scene", name="ScriptBatch", type="3D", path="scenes/ScriptBatch"))["scene"]["id"]
+    source = (await ed.call("create_entity", scene=sid, type="empty", name="Walker"))["entity_id"]
+    created = await ed.call("create_script", scene=sid, kind="lua", name="PrefabWalker", content=WALKER_SCRIPT, entity=source)
+    plain = (await ed.call("create_entity", scene=sid, type="empty", name="Plain"))["entity_id"]
+    await ed.call("attach_script", scene=sid, entity=plain, path=created["path"])
+    await ed.call("create_prefab", scene=sid, entity=source, path="prefabs/PrefabWalker.prefab")
+    other = (await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/PrefabWalker.prefab", name="Other"))["instance"]["id"]
+    values = {"scripts[0].life": 7, "scripts[0].path": [[1, 2], [3, 4]], "scripts[0].type": "archer", "scripts[0].loot": [5, 6]}
+    for entity in (other, plain):
+        await ed.call("set_properties", scene=sid, entity=entity, values={"script": values})
+        listed = (await ed.call("list_scripts", scene=sid, entity=entity))["scripts"]
+        ed.check_eq(len(listed), 1, f"the script stays: {listed}")
+        got = {p["name"]: p.get("value") for p in listed[0]["properties"]}
+        ed.check_eq((got["life"], got["type"], got["loot"]), (7, "archer", [5, 6]), f"every property set: {got}")
+        ed.check_eq([list(p) for p in got["path"]], [[1, 2], [3, 4]], f"the list named path: {got}")
+        ed.check("PrefabWalker.lua" in str(listed[0].get("path")), f"the script's own path untouched: {listed[0]}")
+    await ed.check_error("set_properties", scene=sid, entity=plain, values={"script": {"scripts[0].className": "Other"}}, contains="no such script property")
