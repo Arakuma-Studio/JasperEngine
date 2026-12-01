@@ -1713,6 +1713,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/VfxThumbnails.cpp
     ${EDITOR_DIR}/vfx/VfxBake.cpp
     ${EDITOR_DIR}/vfx/VfxLibraryVerify.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxLibraryPanelLogic.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxBakePanel.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxPanelImage.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
