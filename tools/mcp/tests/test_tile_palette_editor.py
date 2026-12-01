@@ -621,7 +621,8 @@ L_ZOOM = 1.0
 
 
 def evidence104(ed: Editor) -> Path:
-    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or ed.scratch.root) / "s104"
+    # JASPER_MCP_EVIDENCE_DIR reaches the image (tools/build.sh forwards JASPER_MCP_*); JE_EVIDENCE_DIR on the host
+    folder = Path(os.environ.get("JE_EVIDENCE_DIR") or os.environ.get("JASPER_MCP_EVIDENCE_DIR") or ed.scratch.root) / "s104"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

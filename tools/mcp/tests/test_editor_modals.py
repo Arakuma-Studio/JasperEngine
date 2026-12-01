@@ -105,6 +105,10 @@ SITES = {
     ("tilemap/TilesetEditorWindow.cpp", "Apply Terrain Template###TilesetTemplate"): "not driven here: test_tile_palette_editor.py's test_tileset_editor_peering_and_template opens and answers it",
     ("tilemap/import/MapImportDialog.cpp", "Import Map###MapImportDialog"): "not driven here: test_tile_palette_editor.py's test_import_dialog_options_reach_the_importer opens and answers it",
     ("tilemap/CreateTilemap.cpp", "Create Tilemap###CreateTilemap"): "not driven here: test_tile_palette_editor.py's test_create_tilemap_from_a_dropped_sheet opens and answers it",
+    ("tilemap/TileRulesWindow.cpp", "Delete?###TileRulesDelete"): "not driven here: the Tile Rules window's tests drive it; edit_tile_rules force does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "New Group from Template###TileRulesTemplate"): "not driven here: the Tile Rules window's tests; edit_tile_rules template does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "New Group from Terrain Set###TileRulesTerrain"): "not driven here: the Tile Rules window's tests; edit_tile_rules from_terrain_set does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "Duplicate and Remap###TileRulesRemap"): "not driven here: the Tile Rules window's tests; edit_tile_rules remap does the same for agents",
     ("tilemap/CreateTilemap.cpp", "Choose Tileset###ChooseTileset"): "not driven: opens when Create Tilemap makes a layer and the project has several tilesets; edit_tilemap names the tileset for agents",
     ("window/dialog/PixelArtPresetDialog.cpp", "POPUP_NAME"): "not driven here: a button of Project Settings > Pixel Art opens it; test_pixel_art_check_window.py's test_preset_dialog answers it",
     ("window/dialog/CreateTerrainDialog.cpp", "Create Terrain##CreateTerrainModal"): "not driven: from the Hierarchy's create menu and the Terrain window's empty state; create_entity type terrain, then edit_terrain create, does the same for agents (TerrainGenerateSeamTest drives its presets)",
@@ -210,8 +214,8 @@ async def test_sites_table_is_complete(ed: Editor):
     # Terrain Template and the map import dialog (S104 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
     # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99; S104's Create
-    # Tilemap and Choose Tileset: 101
-    ed.check_eq(sum(found.values()), 101, "the 101 sites")
+    # Tilemap and Choose Tileset, and the Tile Rules window's four: 105
+    ed.check_eq(sum(found.values()), 105, "the 105 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

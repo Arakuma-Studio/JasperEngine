@@ -154,6 +154,13 @@ async def poll(ed: Editor, probe, what: str, tries: int = 80):
         if value:
             return value
         await ed.call("wait", frames=5)
+    console = await ed.call("read_console", limit=40)
+    ed.fail(what + ": the Console ends with " + json.dumps([e.get("message", "")[:200] for e in console.get("entries", [])][-15:]))
+
+
+def first(items, what: str, ed: Editor):
+    for item in items:
+        return item
     ed.fail(what)
 
 
@@ -194,7 +201,7 @@ def edited_map(src: str) -> str:
                             field["__value"] = 9
                 kept.append(entity)
             layer["entityInstances"] = kept
-    cave = next(level for level in data["levels"] if level["iid"] == "lv-cave")
+    cave = [level for level in data["levels"] if level["iid"] == "lv-cave"][0]
     new = json.loads(json.dumps(cave).replace("lv-cave", "lv-new").replace("ent-door-b", "ent-door-new"))
     new["identifier"] = "New"
     new["worldX"] = 200
@@ -223,8 +230,9 @@ async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
     layers = {layer["name"]: layer for layer in made["layers"]}
     objects = {obj["name"]: obj["id"] for obj in made["objects"]}
     start, decor, player = levels["Start"], layers["Decor"]["id"], objects["Player"]
-    door_a = next(obj["id"] for obj in made["objects"] if obj["path"].split("/")[1] == "Start" and obj["name"] == "Door")
-    script = next(f for f in made["files"] if f.endswith("/Player.lua"))
+    door_a = first([obj["id"] for obj in made["objects"] if "/Start/" in obj["path"] and obj["name"] == "Door"],
+                   f"Start's Door among the objects: {made['objects']}", ed)
+    script = first([f for f in made["files"] if f.endswith("Player.lua")], f"the generated Player.lua among the files: {made['files']}", ed)
     start_x = (await ed.call("get_entity", scene=sid, entity=start, components=["transform"]))["components"]["transform"]["position"][0]
 
     # the user's things: components, a layer, a collision shape in the tileset, a property of their own
@@ -272,7 +280,7 @@ async def test_linked_ldtk_reimport_matches_by_source_id(ed: Editor):
     ed.check_eq(await script_value(ed, sid, player, "life"), 9, "the field the file owns is the file's")
     ed.check_eq(await script_value(ed, sid, player, "mine"), 5, "the user's own property stays")
     stored = json.loads((ed.project / "assets" / tileset_path).read_text())
-    tile = next(t for t in stored.get("tiles", []) if t.get("id") == 1)
+    tile = first([t for t in stored.get("tiles", []) if t.get("id") == 1], f"tile 1 in the .tileset: {str(stored)[:300]}", ed)
     ed.check_eq(tile.get("collision", {}).get("mode"), "full", "the collision edited in the .tileset stays")
     mapimport = (await ed.call("get_entity", scene=sid, entity=root, components=["mapimport"]))["components"]["mapimport"]
     ed.check("renamed.ldtk" in json.dumps(mapimport.get("source")), f"the source follows the file: {mapimport.get('source')}")
