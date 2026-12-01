@@ -145,8 +145,15 @@ TEST(LuaMaterialTextures, TilingAndOffset){
         "texturedBox:setMaterial(0, m)\n"
         "assert(texturedBox:getMaterial(0).uvScale.y == 2)\n"), "");
     const Material& material = scene.getComponent<MeshComponent>(box.getEntity()).submeshes[0].material;
-    EXPECT_EQ(material.uvScale, Vector2(3.0f, 2.0f));
-    EXPECT_EQ(material.uvOffset, Vector2(0.5f, 0.25f));
+    EXPECT_EQ(material.uvTransform->scale, Vector2(3.0f, 2.0f));
+    EXPECT_EQ(material.uvTransform->offset, Vector2(0.5f, 0.25f));
+    // back at the defaults: nothing kept
+    EXPECT_EQ(runMaterialLua(L,
+        "local m = texturedBox:getMaterial(0)\n"
+        "m.uvScale = Vector2(1, 1)\n"
+        "m.uvOffset = Vector2(0, 0)\n"
+        "texturedBox:setMaterial(0, m)\n"), "");
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(box.getEntity()).submeshes[0].material.uvTransform.isSet());
 }
 
 }  // namespace LuaMaterialTexturesTest_cpp

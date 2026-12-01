@@ -2334,6 +2334,28 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_material_tiling_baked_into_uvs",
+        "kind": "bad",
+        "what_happened": "IT HEARS THE WATER SPLASH generated every mesh of its environment kit with world-scale UVs baked in: the "
+                         "Lit material had no Tiling and Offset (ENGINE-GAPS WS37, #592). The material values now take "
+                         "uvTransform {scale, offset}.",
+        "text_at_issue": "create_material / update_material values: 'uvTransform {scale, offset}'",
+        "source": "#592",
+        "prompt": "The floor tiles in materials/FloorTile.material look stretched: the texture should repeat 4 times across "
+                  "the floor in both directions. Fix the material.",
+        "mocks": [
+            {"tool": "update_material", "result": ok("Updated materials/FloorTile.material (uvTransform).",
+                                                    {"path": "materials/FloorTile.material"})},
+            {"tool": "read_file", "result": ok("name: FloorTile\nbaseColorTexture: {path: textures/tile.png}\n",
+                                              {"path": "materials/FloorTile.material"})},
+            {"tool": "get_asset_info", "result": ok("materials/FloorTile.material: a material (built-in Lit), 3 meshes link it.",
+                                                   {"path": "materials/FloorTile.material"})},
+        ],
+        "checks": {"calls": [{"tool": "update_material", "args": {"values": {"uvTransform": {"scale": [4, 4]}}}}],
+                   "must_not_call": ["write_file", "bake_mesh_colors"], "edits_must_not": [r"\.material$", r"\.(gltf|glb|fbx|obj)$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_ui_atlas_frame_cut_by_hand",
         "kind": "bad",
         "what_happened": "The JasperArcade port cut every 9-slice and icon it needed out of its atlases into separate PNGs "

@@ -3508,7 +3508,6 @@ namespace jasperengine{
 			int normalOffset = -1;
 			int tangentOffset = -1;
 			int uv1Offset = -1;
-			int uv2Offset = -1;
 			int colorOffset = -1;
 			// other attributes baked by role (setBatchAttributeRole)
 			std::vector<std::pair<int, BatchAttributeRole>> extraAttributes;
@@ -4359,7 +4358,7 @@ namespace jasperengine{
 		static void resolveOverrideTextures(const MeshComponent& mesh, Submesh& submesh);
 		static std::string getBaseColorMainTexture(const MeshComponent& mesh, const Submesh& submesh);
 		// the texture rect a submesh draws with: its own (a sprite's frame) with its material's
-		// Tiling and Offset over it (Material::uvScale, uvOffset)
+		// Tiling and Offset over it (Material::uvTransform)
 		static Rect getDrawnTextureRect(const Submesh& submesh);
 		// the base colour texture a loaded submesh's main @texture binds is not the one it would
 		// now (one set, changed or cleared since the load: a reload binds it)

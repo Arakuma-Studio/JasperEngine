@@ -4646,7 +4646,8 @@ void registerAssetTools(McpRegistry& registry) {
     const Json materialValues = anyObject(
         "baseColorFactor [r,g,b,a], metallicFactor, roughnessFactor, alphaMode, alphaCutoff, emissiveFactor, "
         "foliageTransmission, *Texture (path|null), *TexCoord, stochasticTiling (Lit: hides tiling repetition, up to 3x the "
-        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); emissiveStrength; pbr "
+        "reads) with stochasticCellSize (0.25-4) / BlendSharpness / Contrast / Rotation (0-1); uvTransform {scale, offset} "
+        "(Lit Tiling and Offset); emissiveStrength; pbr "
         "{clearcoat|sheen|anisotropy|iridescence|transmission|volume|specular|hex: {enabled, fields, map: path|null}} merged "
         "(jasper://docs/materials); shader (\"library:<name>\"), shaderParams {member: value}, shaderTextures {uniform: path}, "
         "shaderFeatures [defines]|{define: bool}, render state (blendMode, cullMode, depth*, sortPriority, lighting, stencil "

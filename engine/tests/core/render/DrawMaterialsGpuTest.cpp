@@ -32,6 +32,7 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Mesh.h"
+#include "object/Model.h"
 #include "object/Primitive.h"
 #include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
@@ -42,6 +43,7 @@
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 
@@ -872,10 +874,54 @@ namespace {
 
 }
 
-// #592: the built-in Lit's Tiling and Offset (Material::uvScale, uvOffset) move the maps; the
-// defaults draw as before, and with Stochastic Tiling on the variant still takes it
+namespace {
+
+    // a 6 x 6 quad on the XZ plane (u along x) with two UV sets, both 0..1, in a glTF beside it
+    std::string twoUvSetQuad(TempDir& dir){
+        const float positions[12] = {-3, 0, -3, 3, 0, -3, 3, 0, 3, -3, 0, 3};
+        const float normals[12] = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+        const float uvs[8] = {0, 0, 1, 0, 1, 1, 0, 1};
+        const uint16_t indices[6] = {0, 2, 1, 0, 3, 2};
+        std::string bin;
+        bin.append(reinterpret_cast<const char*>(positions), sizeof(positions));
+        bin.append(reinterpret_cast<const char*>(normals), sizeof(normals));
+        bin.append(reinterpret_cast<const char*>(uvs), sizeof(uvs));
+        bin.append(reinterpret_cast<const char*>(uvs), sizeof(uvs));
+        bin.append(reinterpret_cast<const char*>(indices), sizeof(indices));
+        dir.write("quad.bin", bin);
+        const std::string gltf = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TEXCOORD_1": 3}, "indices": 4, "material": 0}]}],
+            "materials": [{"doubleSided": true, "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 1}}],
+            "buffers": [{"uri": "quad.bin", "byteLength": 172}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+                            {"buffer": 0, "byteOffset": 96, "byteLength": 32}, {"buffer": 0, "byteOffset": 128, "byteLength": 32},
+                            {"buffer": 0, "byteOffset": 160, "byteLength": 12}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-3, 0, -3], "max": [3, 0, 3]},
+                          {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+                          {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+                          {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC2"},
+                          {"bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR"}]})";
+        return dir.write("quad.gltf", gltf).generic_string();
+    }
+
+    MeshComponent* firstSubmeshMesh(Scene& scene){
+        auto meshes = scene.getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++){
+            if (meshes->getComponentFromIndex(i).numSubmeshes > 0)
+                return &meshes->getComponentFromIndex(i);
+        }
+        return nullptr;
+    }
+
+}
+
+// #592: the built-in Lit's Tiling and Offset (Material::uvTransform) move the maps of the first UV
+// set; at the defaults nothing is allocated and no variant changes; a tiled submesh draws outside
+// GPU instancing batches; Stochastic Tiling still applies through the material's rect
 TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     JASPER_REQUIRE_GPU();
+    const bool instancing = Engine::isGpuInstancingEnabled();
+    Engine::setGpuInstancingEnabled(true);
     Primitive plane(&scene);
     plane.createPlane(6.0f, 6.0f);
     plane.setReceiveLights(false);
@@ -887,20 +933,26 @@ TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     DrawPixel left = at(Vector3(-1.5f, 0.0f, 0.0f));
     EXPECT_GT(left.r, 200);
     EXPECT_LT(left.g, 40);
+    // at the defaults: no texture rect variant, nothing allocated, its draws batch
+    const MeshComponent& mesh = plane.getComponent<MeshComponent>();
+    EXPECT_FALSE(mesh.submeshes[0].hasTextureRect);
+    EXPECT_FALSE(mesh.submeshes[0].material.uvTransform.isSet());
+    EXPECT_NE(mesh.submeshes[0].batch, nullptr) << "an untiled plane takes the GPU instancing variants";
 
     material = plane.getMaterial();
-    material.uvOffset = Vector2(0.5f, 0.0f);
+    material.uvTransform.edit().offset = Vector2(0.5f, 0.0f);
     plane.setMaterial(material);
     ASSERT_TRUE(settle());
     left = at(Vector3(-1.5f, 0.0f, 0.0f));
     EXPECT_GT(left.g, 200) << "the offset did not move the map";
     EXPECT_LT(left.r, 40);
-    EXPECT_TRUE(plane.getComponent<MeshComponent>().submeshes[0].hasTextureRect);
+    EXPECT_TRUE(mesh.submeshes[0].hasTextureRect);
+    EXPECT_EQ(mesh.submeshes[0].batch, nullptr) << "a tiled submesh draws alone (its rect is per draw)";
 
     // tiled twice: u 0.125 reads 0.25 (red), u 0.375 reads 0.75 (green)
     material = plane.getMaterial();
-    material.uvOffset = Vector2(0.0f, 0.0f);
-    material.uvScale = Vector2(2.0f, 1.0f);
+    material.uvTransform.edit().offset = Vector2(0.0f, 0.0f);
+    material.uvTransform.edit().scale = Vector2(2.0f, 1.0f);
     plane.setMaterial(material);
     ASSERT_TRUE(settle());
     const DrawPixel first = at(Vector3(-2.25f, 0.0f, 0.0f));
@@ -913,8 +965,39 @@ TEST_F(ShaderVariantGpu, LitTilingAndOffset){
     material.stochasticTiling = true;
     plane.setMaterial(material);
     ASSERT_TRUE(settle());
-    EXPECT_NE(plane.getComponent<MeshComponent>().submeshes[0].shaderProperties & shaderPropertyBit(5), 0u)
+    EXPECT_NE(mesh.submeshes[0].shaderProperties & shaderPropertyBit(5), 0u)
         << "Stochastic Tiling left off by the material's Tiling";
+    Engine::setGpuInstancingEnabled(instancing);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #592: the second UV set (lightmaps, secondary maps) is not moved by the material's Tiling and
+// Offset, the first is
+TEST_F(ShaderVariantGpu, LitTilingLeavesTheSecondUvSet){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    Model model(&scene);
+    ASSERT_TRUE(model.loadModel(twoUvSetQuad(dir)));
+    ASSERT_TRUE(settle());
+    MeshComponent* mesh = firstSubmeshMesh(scene);
+    ASSERT_NE(mesh, nullptr);
+    Material& material = mesh->submeshes[0].material;
+    material.baseColorTexture = halvesTexture();
+    material.uvTransform.edit().offset = Vector2(0.5f, 0.0f);
+    // the base colour on the second UV set: the offset does not reach it
+    material.baseColorTexCoord = 1;
+    mesh->receiveLights = false;
+    mesh->needReload = true;
+    ASSERT_TRUE(settle());
+    DrawPixel left = at(Vector3(-1.5f, 0.0f, 0.0f));
+    EXPECT_GT(left.r, 200) << "the second UV set was moved";
+    EXPECT_LT(left.g, 40);
+    // on the first: moved
+    mesh->submeshes[0].material.baseColorTexCoord = 0;
+    mesh->needReload = true;
+    ASSERT_TRUE(settle());
+    left = at(Vector3(-1.5f, 0.0f, 0.0f));
+    EXPECT_GT(left.g, 200) << "the first UV set was not moved";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

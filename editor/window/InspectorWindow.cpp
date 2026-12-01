@@ -8141,9 +8141,9 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
     RowSettings settingsUv = settingsMaterial;
     settingsUv.help = "How many times the maps repeat across the mesh's UVs (x, y). The textures must repeat. A GameObject "
                       "whose material is tiled is not drawn in a GPU instancing batch.";
-    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvScale", "Tiling", sceneProject, entities, settingsUv);
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.scale", "Tiling", sceneProject, entities, settingsUv);
     settingsUv.help = "Moves the maps across the mesh's UVs (x, y), in texture repeats.";
-    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvOffset", "Offset", sceneProject, entities, settingsUv);
+    propertyRow(RowPropertyType::Vector2, cpType, materialPrefix + "uvTransform.offset", "Offset", sceneProject, entities, settingsUv);
 
     // Stochastic Tiling of these maps (includes/pbr.glsl), its values while it is on
     RowSettings settingsStochastic = settingsMaterial;

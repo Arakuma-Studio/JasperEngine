@@ -349,10 +349,9 @@ void main() {
     #endif
 
     #ifdef HAS_UV_SET2
+        // (not through the texture rect: a sprite frame and the material's Tiling and Offset are of
+        // the first UV set; the second holds lightmap and secondary UVs, which Unity never tiles)
         v_uv2 = a_texcoord2;
-        #ifdef HAS_TEXTURERECT
-            v_uv2 = v_uv2 * spriteParams.textureRect.zw + spriteParams.textureRect.xy;
-        #endif
         #ifdef HAS_INSTANCING
             v_uv2 = v_uv2 * i_textureRect.zw + i_textureRect.xy;
         #endif

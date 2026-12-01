@@ -3833,8 +3833,8 @@ namespace {
 }
 
 Rect RenderSystem::getDrawnTextureRect(const Submesh& submesh){
-    const Vector2& scale = submesh.material.uvScale;
-    const Vector2& offset = submesh.material.uvOffset;
+    const Vector2& scale = submesh.material.uvTransform->scale;
+    const Vector2& offset = submesh.material.uvTransform->offset;
     const Rect& rect = submesh.textureRect;
     if (scale == Vector2(1.0f, 1.0f) && offset == Vector2(0.0f, 0.0f))
         return rect;
@@ -4973,6 +4973,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         }
         if (inputs.voxelTier != 0)
             variant.gbufferProperties |= ShaderPool::getGBufferVoxelProperty();
+        // its maps on the first UV set through the texture rect, as the colour pass reads them
+        if (inputs.textureRect && !inputs.terrain && (inputs.baseColorTexture || inputs.metallicRoughnessTexture || g_occlusion))
+            variant.gbufferProperties |= ShaderPool::getGBufferTextureRectProperty();
     }
 
     // T3 R20: every pass cuts the same holes, on every shader of the terrain
@@ -8216,6 +8219,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             // the instance distance fade, as the colour and depth passes shrink it ('Ifd')
             mesh.submeshes[i].slotVSGBufferFade = (mesh.submeshes[i].gbufferShaderProperties & shaderPropertyBit(18)) ?
                 gbufferShaderData.getUniformBlockIndex(UniformBlockType::PBR_VS_FADE) : -1;
+            mesh.submeshes[i].slotVSGBufferSprite = (variant.gbufferProperties & ShaderPool::getGBufferTextureRectProperty()) ?
+                gbufferShaderData.getUniformBlockIndex(UniformBlockType::SPRITE_VS_PARAMS) : -1;
             mesh.submeshes[i].slotFSGBufferMaterial = gbufferShaderData.getUniformBlockIndex(UniformBlockType::GBUFFER_FS_MATERIAL);
             gbufferShaderData.getUniformBlockMembers("u_fs_gbufferMaterial", mesh.submeshes[i].sizeFSGBufferMaterial);
 
@@ -13477,6 +13482,10 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         if (mesh.submeshes[i].sizeFSGBufferMaterial > gbufferMaterialSize)
             gbufferMaterialSize = std::min((unsigned int)sizeof(fs_gbuffer_material_t), mesh.submeshes[i].sizeFSGBufferMaterial);
         gbufferRender.applyUniformBlock(mesh.submeshes[i].slotFSGBufferMaterial, gbufferMaterialSize, &mat);
+        if (mesh.submeshes[i].slotVSGBufferSprite != -1){
+            Rect drawnRect = getDrawnTextureRect(mesh.submeshes[i]);
+            gbufferRender.applyUniformBlock(mesh.submeshes[i].slotVSGBufferSprite, sizeof(float) * 4, &drawnRect);
+        }
 
         if (mesh.submeshes[i].hasSkinning){
             applySkinningUniform(gbufferRender, mesh.submeshes[i].slotVSGBufferSkinning, mesh, mesh.submeshes[i]);
@@ -14790,6 +14799,7 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
 
         submesh.slotVSGBufferParams = -1;
         submesh.slotVSGBufferFade = -1;
+        submesh.slotVSGBufferSprite = -1;
         submesh.slotFSGBufferMaterial = -1;
         submesh.sizeFSGBufferMaterial = 0;
         submesh.slotVSGBufferSkinning = -1;

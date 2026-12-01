@@ -264,6 +264,19 @@ namespace jasperengine{
         bool operator != (const ShaderPropertyOverrides& other) const { return !(*this == other); }
     };
 
+    // Tiling and Offset (Unity's) of a material's maps: the maps on the first UV set sample
+    // uv * scale + offset, applied through the submesh's texture rect
+    // (RenderSystem::getDrawnTextureRect); the second UV set (lightmaps, secondary maps) is left as
+    // it is. The defaults draw as before: no variant, nothing allocated (Material::uvTransform is
+    // out of line). A library shader has its own Tiling property
+    struct JASPERENGINE_API MaterialUvTransform {
+        Vector2 scale = Vector2(1.0f, 1.0f);
+        Vector2 offset = Vector2(0.0f, 0.0f);
+
+        bool operator == (const MaterialUvTransform& other) const { return scale == other.scale && offset == other.offset; }
+        bool operator != (const MaterialUvTransform& other) const { return !(*this == other); }
+    };
+
     // the textures a submesh draws with when its Property Overrides name some (made at load,
     // RenderSystem::resolveOverrideTextures): its material's shader textures with the overrides'
     // over them, and the built-in Lit's base colour texture an override names
@@ -332,12 +345,6 @@ namespace jasperengine{
         int emissiveTexCoord = 0;
         int normalTexCoord = 0;
 
-        // Tiling and Offset (Unity's): the maps sample uv * uvScale + uvOffset (both UV sets),
-        // applied through the submesh's texture rect (RenderSystem::getDrawnTextureRect), so the
-        // defaults draw as before at no cost. A library shader has its own Tiling property
-        Vector2 uvScale = Vector2(1.0f, 1.0f);
-        Vector2 uvOffset = Vector2(0.0f, 0.0f);
-
         // the linked .material file (project-relative), empty when the material is not linked
         AssetRef name;
 
@@ -384,6 +391,9 @@ namespace jasperengine{
         // @palette bindings by uniform name (S43 Palette Swap), out of line: almost no
         // material has one; an unset binding draws unchanged
         OutOfLineValue<pixelart::ShaderPalettes> shaderPalettes;
+        // Tiling and Offset, out of line: few materials set them, and every MeshComponent holds 16
+        // materials inline (MaterialPbr.SizeBudget)
+        OutOfLineValue<MaterialUvTransform> uvTransform;
 
         bool operator == (const Material& other) const {
             return baseColorFactor == other.baseColorFactor &&
@@ -409,8 +419,7 @@ namespace jasperengine{
                    occlusionTexCoord == other.occlusionTexCoord &&
                    emissiveTexCoord == other.emissiveTexCoord &&
                    normalTexCoord == other.normalTexCoord &&
-                   uvScale == other.uvScale &&
-                   uvOffset == other.uvOffset &&
+                   uvTransform == other.uvTransform &&
                    name == other.name &&
                    shader == other.shader &&
                    shaderParams == other.shaderParams &&

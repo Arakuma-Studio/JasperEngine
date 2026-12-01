@@ -170,6 +170,9 @@ namespace jasperengine{
         static uint64_t getPixelSnapProperty(ShaderType shaderType);
         // the G-buffer's HAS_VOXEL ('Vox', T6 R49): Lit defines reach only colour shaders
         static uint64_t getGBufferVoxelProperty();
+        // GBUFFER 'Trt': its UVs through the submesh's texture rect (a sprite frame, the material's
+        // Tiling and Offset), as the colour pass reads its maps
+        static uint64_t getGBufferTextureRectProperty();
         // S52's pixel-art batching inputs (after 'Pxs'): MESH 'Sfx' (the FX slots, a_spriteFx /
         // i_spriteFx), 'Sfr' (the frame rect, a_frameRect), 'Spv' (the snap pivot, a_snapPivot;
         // DEPTH too); 0 for a type without it
