@@ -201,7 +201,7 @@ namespace {
         }
 
         RenderSystem* renderSystem(){
-            return scene.getSystem<RenderSystem>();
+            return scene.getSystem<RenderSystem>().get();
         }
 
         // frames until `ready` (the layers' loads and shaders), then two more

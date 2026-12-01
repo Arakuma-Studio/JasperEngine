@@ -10102,7 +10102,7 @@ CASES = [
                 "assets/fx/hit.vfx: 4 layers, 5 draws and 160 particles at the busiest, 2.1 overdraw layers at the peak. Verdict FAIL. "
                 "Seed 1, state_hash 9f2c41d07ab3e815.\nFAIL one_shot_end: {\"outlive\":[{\"end\":null,\"layer\":\"s1\"}]}. Sparks "
                 "outlives the clip's 1.20 s: a one-shot cuts it off. Give Sparks a duration so its emission stops: edit_vfx retime "
-                "{layer: \"s1\", duration: 0.55}.\nPASS invisible: {\"enabled_layers\":4}\n"
+                "{layer: \"s1\", duration: 0.55}.\nSKIP invisible: not measured\n"
                 "Cost on mobile: 0.08 ms a frame (estimate, not measured on a device).\n"
                 "Fix what fix_hint says, then preview_vfx (or check --vfx) again. Never loosen a threshold.",
                 {"format": "jasperengine.vfx-check", "verdict": "FAIL", "path": "assets/fx/hit.vfx", "checks": [
@@ -10245,8 +10245,8 @@ CASES = [
         "mocks": [
             {"tool": "preview_vfx", "result": real(
                 "assets/fx/blast.vfx: 5 layers, 5 draws and 180 particles at the busiest, 2.6 overdraw layers at the peak. Verdict PASS. "
-                "Seed 1, state_hash 0b77e1c2d9a4f803.\nPASS draw_call_budget: {\"draw_calls_peak\":5}\nPASS overdraw_budget: "
-                "{\"peak_layers\":2.6}\nPASS platform_budget: {\"cpu_ms\":0.09,\"estimate\":true}\n"
+                "Seed 1, state_hash 0b77e1c2d9a4f803.\nPASS draw_call_budget: {\"peak\":5}\nPASS overdraw_budget: "
+                "{\"avg_layers\":1.8,\"peak_layers\":2.6}\nPASS platform_budget: {\"cpu_ms\":0.09,\"estimate\":true}\n"
                 "Cost on mobile: 0.09 ms a frame (estimate, not measured on a device).\n"
                 "Report these numbers; cost is an estimate, not measured on a device, and never says an effect runs on a phone. "
                 "A metric cannot judge the look: look at the filmstrip, or ask the user, before calling it done.",

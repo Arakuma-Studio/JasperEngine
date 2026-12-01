@@ -355,13 +355,12 @@ TEST(VfxGeometry, RibbonFacingModes){
         SCOPED_TRACE(facing);
         RibbonDoc d;
         d.set("mode", tokenValue("full"));
-        d.set("segments", numberValue(4.0f));
         d.set("facing", tokenValue(facing));
         RibbonRun run(d.doc);
         EvalContext context;
         context.cameraPosition = Vector3(2.0f, 3.0f, 4.0f);
         const std::vector<RibbonVertex> v = run.at(0.5f, context);
-        ASSERT_EQ(v.size(), 10u);
+        ASSERT_EQ(v.size(), 18u);
         for (size_t i = 0; i < v.size(); i += 2){
             const Vector3 across = v[i + 1].position - v[i].position;
             const Vector3 middle = (v[i + 1].position + v[i].position) * 0.5f;
