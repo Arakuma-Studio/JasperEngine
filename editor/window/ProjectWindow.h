@@ -320,6 +320,8 @@ namespace jasperengine::editor {
         uint64_t dirTreeGeneration = 1;
         // the SpriteNormalsWatcher revision the badges were last read at
         uint64_t spriteNormalsRevision = 0;
+        // ExcludedFolders::version() of the last listing (a change lists again)
+        uint64_t excludedFoldersVersion = 0;
         // the last time cleanup outputs' sources were compared (they have no watcher of their own)
         double pixelArtCleanupBadgesAt = -1.0;
 

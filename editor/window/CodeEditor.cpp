@@ -23,6 +23,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "window/vcs/VcsOverlay.h"
 #include "window/vcs/VcsUi.h"
+#include "asset/ExcludedFolders.h"
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -448,7 +449,7 @@ void collectProjectSources(const fs::path& projectPath, const std::unordered_set
 
         // '.jasperengine' holds the engine copy and the generated resources, 'build' the artifacts
         const std::string filename = entry.path().filename().string();
-        if (filename.rfind('.', 0) == 0 || filename == "build") {
+        if (filename.rfind('.', 0) == 0 || filename == "build" || ExcludedFolders::isExcluded(entry.path())) {
             if (entry.is_directory(ec)) it.disable_recursion_pending();
             continue;
         }

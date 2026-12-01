@@ -38,6 +38,7 @@
 #include "recorder/RecorderSettings.h"
 #include "ecs/View.h"
 #include "profiler/GpuMemory.h"
+#include "asset/ExcludedFolders.h"
 
 // One stat per file on Linux (std::filesystem asks twice: time, then size); the time is built
 // as libstdc++'s last_write_time builds it, so the cache compares equal either way
@@ -566,7 +567,7 @@ namespace {
         for (const fs::path& part : relative) {
             if (editor::AssetTypes::isSkippedDirectory(part.string())) return true;
         }
-        return false;
+        return editor::ExcludedFolders::isExcludedRelative(relative.generic_string());
     }
 
     // a folder from the project root down to `relative` (itself included) that holds a project.yaml

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Stream.h"
+#include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
@@ -2801,6 +2802,26 @@ editor::InputActionsMigration convertInputManagerNode(editor::Project* project, 
 
 }
 
+std::vector<std::string> editor::Stream::decodeExcludedFolders(const YAML::Node& projectNode, bool report) {
+    std::vector<std::string> globs;
+    const YAML::Node list = projectNode["excludedFolders"];
+    if (!list) return globs;
+    if (!list.IsSequence()) {
+        if (report) Out::warning("project.yaml: excludedFolders is not a list of project-relative folders: ignored (Project Settings > Editor > Excluded Folders)");
+        return globs;
+    }
+    for (const YAML::Node& item : list) {
+        const std::string glob = item.IsScalar() ? item.as<std::string>() : std::string();
+        std::string error;
+        if (!buildglob::isValid(glob, error)) {
+            if (report) Out::warning("project.yaml: excludedFolders entry ignored: %s", error.c_str());
+            continue;
+        }
+        if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+    }
+    return globs;
+}
+
 YAML::Node editor::Stream::encodeProject(Project* project) {
     YAML::Node root;
 
@@ -3013,6 +3034,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
     if (!project->getLuaDir().empty()) {
         root["luaDir"] = portablePath(project->getLuaDir());
+    }
+    // Project Settings > Editor > Excluded Folders: written only when set (old projects have none)
+    if (!project->getExcludedFolders().empty()) {
+        root["excludedFolders"] = project->getExcludedFolders();
     }
     if (!project->getScriptDirs().empty()) {
         YAML::Node scriptDirsNode;
@@ -4075,6 +4100,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (node["luaDir"]) {
         project->setLuaDir(FileUtils::pathFromUtf8(portablePath(node["luaDir"].as<std::string>())));
     }
+
+    project->setExcludedFolders(decodeExcludedFolders(node));
 
     if (node["scriptDirs"]) {
         std::vector<fs::path> scriptDirs;

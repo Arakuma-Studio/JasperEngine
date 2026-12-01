@@ -34,6 +34,7 @@
 #include "AppSettings.h"
 #include "shortcuts/CommandCatalog.h"
 #include "window/EditorModal.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2847,6 +2848,7 @@ void editor::PoseAnimationWindow::collectOpenCandidates(){
     if (!fs::is_directory(assets, ec)) return;
     for (fs::recursive_directory_iterator it(assets, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)){
         if (ec) break;
+        if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPoseAnimationFile(it->path().string())){
             openCandidates.push_back(ProjectChecks::projectRelative(root, it->path()));
         }

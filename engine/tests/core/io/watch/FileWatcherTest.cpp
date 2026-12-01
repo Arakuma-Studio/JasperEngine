@@ -268,6 +268,46 @@ TEST_P(FileWatcherTests, ExcludedFoldersCostNothing) {
     EXPECT_EQ(service.stats().watches, watchesBefore);
 }
 
+// The application's own exclusions (the editor's Excluded Folders, docs/specs/excluded-folders.md):
+// a folder there before the watch starts gets no watch, and what changes in it is never reported
+TEST_P(FileWatcherTests, AnApplicationsExcludedFoldersCostNothing) {
+    struct PredicateReset {
+        ~PredicateReset() { watch::setExcludedPredicate({}); }
+    } predicateReset;
+    writeText(dir.path / "docs" / "deep" / "deeper" / "old.png", "old");
+    writeText(dir.path / "kept" / "old.png", "old");
+    // the same tree watched without it, for the count
+    size_t watchesWithout = 0;
+    {
+        FileWatchService plain;
+        plain.setWarningHandler([](const std::string&) {});
+        ASSERT_TRUE(plain.start(dir.path, GetParam(), POLL_INTERVAL));
+        ASSERT_TRUE(waitFor([&]() { return plain.stats().indexReady; }, timeLimit(fileWatcherMs(5000))));
+        watchesWithout = plain.stats().watches;
+        plain.stop();
+    }
+    watch::setExcludedPredicate([](const std::string& relative) { return relative == "docs" || relative.rfind("docs/", 0) == 0; });
+    EXPECT_TRUE(watch::isExcludedRelative("docs/deep"));
+    EXPECT_FALSE(watch::isExcludedRelative("kept"));
+    EXPECT_TRUE(watch::isExcludedPath(dir.path, dir.path / "docs" / "a.png"));
+    startWatching(true);
+    const size_t watches = service.stats().watches;
+    if (GetParam() == WatchBackendKind::Native && watchesWithout > 0) {
+        // inotify: one per folder; docs/, docs/deep/ and docs/deep/deeper/ get none
+        EXPECT_EQ(watches + 3, watchesWithout);
+    }
+    writeText(dir.path / "docs" / "deep" / "new.png", "ignored");
+    writeText(dir.path / "docs" / "more" / "new.png", "ignored");
+    ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
+    std::vector<FileChange> got = take();
+    EXPECT_TRUE(got.empty()) << fileWatcherDescribe(got);
+    EXPECT_EQ(service.stats().watches, watches);
+    // the folders beside it are watched as before
+    writeText(dir.path / "kept" / "new.png", "seen");
+    got = collect(1);
+    EXPECT_TRUE(names(got, "new.png")) << fileWatcherDescribe(got);
+}
+
 INSTANTIATE_TEST_SUITE_P(Backends, FileWatcherTests, ::testing::Values(WatchBackendKind::Native, WatchBackendKind::Polling),
                          [](const ::testing::TestParamInfo<WatchBackendKind>& info) {
                              return std::string(info.param == WatchBackendKind::Native ? "Native" : "Polling");

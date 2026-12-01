@@ -60,6 +60,7 @@
 #include "window/ProjectWindow.h"
 
 #include "imgui.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -517,6 +518,7 @@ namespace {
             std::error_code ec;
             const std::filesystem::path root = project->getAssetsPath();
             for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)){
+                if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
                 if (it->is_regular_file(ec) && it->path().extension() == ".palette")
                     found.push_back(project->normalizeToAssetsRelative(it->path().string()).generic_string());
             }

@@ -8,6 +8,7 @@
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
 #include "util/FileUtils.h"
+#include "asset/ExcludedFolders.h"
 
 #include <algorithm>
 #include <fstream>
@@ -62,7 +63,7 @@ std::vector<fogprofiles::ProjectFogProfile> jasperengine::editor::fogprofiles::l
         if (error) break;
         const fs::path& file = it->path();
         // hidden folders (.git, editor caches) hold no project profiles
-        if (it->is_directory(error) && !file.filename().empty() && file.filename().string()[0] == '.') {
+        if (it->is_directory(error) && ((!file.filename().empty() && file.filename().string()[0] == '.') || ExcludedFolders::isExcluded(file))) {
             it.disable_recursion_pending();
             continue;
         }

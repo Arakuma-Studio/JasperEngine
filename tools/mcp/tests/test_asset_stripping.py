@@ -321,3 +321,50 @@ async def test_old_project_without_keys_stays_flat(ed: Editor):
             ed.check_eq((old.project / "project.yaml").read_text(), before, "opening it writes no new key")
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+async def test_excluded_folders(ed: Editor):
+    """Excluded Folders (docs/specs/excluded-folders.md, #515) through set_project_settings: the editor never
+    lists, searches, identifies or exports what it names, at once; removing the entry gives the files identity."""
+    if (await ed.call("get_project_settings", keys=["editor.assets_dir"]))["settings"]["editor.assets_dir"] != "assets":
+        await ed.call("set_project_settings", values={"editor.assets_dir": "assets"})
+    await ed.call("set_project_settings", values={"editor.excluded_folders": ["assets/notes", "docs"]})
+    try:
+        settings = (await ed.call("get_project_settings", keys=["editor.excluded_folders"]))["settings"]
+        ed.check_eq(settings["editor.excluded_folders"], ["assets/notes", "docs"])
+        ed.check_in("excludedFolders", (ed.project / "project.yaml").read_text())
+        (ed.project / "assets" / "notes").mkdir(parents=True, exist_ok=True)
+        (ed.project / "assets" / "notes" / "shot.png").write_bytes(png(9))
+        (ed.project / "docs").mkdir(parents=True, exist_ok=True)
+        (ed.project / "docs" / "readme.png").write_bytes(png(10))
+        (ed.project / "docs" / "helper.lua").write_text("return {}\n")
+        await ed.call("editor_status")
+
+        refused = await ed.call_raw("list_assets", {"dir": "docs"})
+        ed.check(refused.is_error and "Excluded Folders" in refused.text, refused.text)
+        found = await ed.call("list_assets", search="shot")
+        ed.check("assets/notes/shot.png" not in [e["path"] for e in found["entries"]], f"not searched: {found}")
+        listed = await ed.call("list_assets", dir="assets")
+        ed.check(all(not e["path"].startswith("assets/notes") for e in listed["entries"]), f"not listed: {listed['entries']}")
+        for path in ("assets/notes/shot.png.meta", "docs/readme.png.meta"):
+            ed.check(not (ed.project / path).exists(), f"no identity written: {path}")
+
+        await ed.call("set_project_settings", values={"player.asset_stripping": "ship_all"})
+        try:
+            job = await source_export(ed, "export-excluded-folders")
+        finally:
+            await ed.call("set_project_settings", values={"player.asset_stripping": "referenced_only"})
+        ed.check("notes/shot.png" not in cooked_textures(job["out"]), "an excluded folder never ships")
+        ed.check(not (job["out"] / "project" / "docs").exists(), "nor what is outside the assets folder")
+    finally:
+        await ed.call("set_project_settings", values={"editor.excluded_folders": []})
+
+    # the entry removed: listed, and the asset database gives the files identity
+    for _ in range(50):
+        listed = await ed.call("list_assets", dir="docs", details=True)
+        entry = next((e for e in listed["entries"] if e["path"] == "docs/readme.png"), None)
+        if entry and entry.get("guid"):
+            break
+        await asyncio.sleep(0.2)
+    ed.check(entry is not None and entry.get("guid"), f"identity once no longer excluded: {listed['entries']}")
+    ed.check((ed.project / "docs" / "readme.png.meta").exists(), "its .meta written now")
