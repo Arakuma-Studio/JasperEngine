@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "UISystem.h"
+#include "profiler/Profile.h"
 #include "localization/Localization.h"
 #include "component/ActionComponent.h"
 #include "component/TweenComponent.h"
@@ -2347,6 +2348,7 @@ bool UISystem::hasViewOnlyLayout() const{
 }
 
 void UISystem::relayoutForReference(){
+    JE_PROFILE_SCOPE("UI Stored Layout");
     // anchors and the layout groups that hold them settle in one update, a nested group's
     // sizes in the next: two, as a frame drawn after each would
     update(0);
@@ -2368,10 +2370,35 @@ void UISystem::popStoredLayout(){
         return;
     // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
     // it was made in, before the view's moves it
-    update(0);
+    {
+        JE_PROFILE_SCOPE("UI Stored Layout");
+        update(0);
+    }
     anchorReferenceWidth = viewReferenceWidth;
     anchorReferenceHeight = viewReferenceHeight;
     relayoutForReference();
+}
+
+void UISystem::anchorOffsetsForRect(Entity entity, const Vector3& localPosition, const Vector2& size,
+                                    int& left, int& top, int& right, int& bottom){
+    const RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+    const Transform& transform = scene->getComponent<Transform>(entity);
+    // as the layout turns a moved or resized element back into offsets (UISystem::update)
+    float rawPosX = localPosition.x;
+    float rawPosY = localPosition.y;
+    if (transform.parent != NULL_ENTITY)
+        convertLocalParentSpaceToLayoutSpace(transform.parent, findNearestLayoutParent(transform.parent), rawPosX, rawPosY);
+    rawPosX -= layout.positionOffset.x;
+    rawPosY -= layout.positionOffset.y;
+    const Rect reference = getAnchorReferenceRect(layout, transform, false);
+    const float abAnchorLeft = (reference.getWidth() * layout.anchorPointLeft) + reference.getX();
+    const float abAnchorRight = (reference.getWidth() * layout.anchorPointRight) + reference.getX();
+    const float abAnchorTop = (reference.getHeight() * layout.anchorPointTop) + reference.getY();
+    const float abAnchorBottom = (reference.getHeight() * layout.anchorPointBottom) + reference.getY();
+    left = static_cast<int>(rawPosX - abAnchorLeft);
+    top = static_cast<int>(rawPosY - abAnchorTop);
+    right = static_cast<int>(size.x - (abAnchorRight - abAnchorLeft) + static_cast<float>(left));
+    bottom = static_cast<int>(size.y - (abAnchorBottom - abAnchorTop) + static_cast<float>(top));
 }
 
 float UISystem::getAnchorReferenceWidth() const{

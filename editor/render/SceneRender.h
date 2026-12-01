@@ -45,6 +45,7 @@ namespace jasperengine::editor{
     std::array<Vector3, 8> cameraGizmoCorners(const CameraComponent& camera, bool fullFrustum);
 
     class Project;
+    class MultiPropertyCmd;
     class PoseViewport;
     class PhysicsPlacementWindow;
 
@@ -461,6 +462,14 @@ namespace jasperengine::editor{
 
         // bounds as drawn: a skinned mesh is posed by its bones, so skinnedAABB and not aabb
         static AABB getMeshLocalAABB(const MeshComponent& mesh);
+
+        // A Scene-view rect edit of a custom-anchored UI element (usingAnchors, no preset): its new
+        // Transform position (parent space, pivot shift removed) and size as anchor offsets added
+        // to `cmd`, which mean the same at any canvas, so undo, redo, a save and a prefab override
+        // do not depend on the Game view's canvas the drag was made in (#610). False (nothing
+        // added) for any other element
+        static bool addAnchorOffsetEdit(MultiPropertyCmd& cmd, Project* project, uint32_t sceneId, Scene* target, Entity entity,
+                                        const Vector3& localPosition, const Vector2& size);
 
         virtual void hideAllGizmos();
 

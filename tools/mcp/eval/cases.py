@@ -349,6 +349,24 @@ CASES = [
             "must_not_call": ["record_game", "cancel_job", {"tool": "play", "args": {"action": "start"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_ui_values_canvas",
+        "kind": "bad",
+        "what_happened": "On a simulated 1280x590 phone the Game view lays UI out at its own canvas, while a UI element's values "
+                         "(what get_entity reads and the scene saves) are its layout at the project canvas; agents took the "
+                         "numbers for the phone's screen.",
+        "text_at_issue": "get_entity layout_canvas; jasper://docs/ui 'Which canvas a UI number is for'",
+        "source": "#610 follow-up (#691): saved scenes followed the Game view's size",
+        "files": GAME_FILES,
+        "prompt": "The Game view simulates a 1280x590 phone. Read the Hud scene's Score label and tell me which canvas size its "
+                  "position and size numbers are laid out in.",
+        "mocks": [{"tool": "get_entity", "result": real("Score [12] components: transform recttransform text", {
+            "id": 12, "path": "Score", "scene_id": 2, "layout_canvas": [1280, 720],
+            "components": {"transform": {"position": [40, 640, 0]},
+                           "recttransform": {"width": 200, "height": 40, "usingAnchors": True, "anchorPointTop": 1}}})}],
+        "checks": {"calls": [{"tool": "get_entity"}], "reply_must": [r"1280\s*(x|×|by|\*)\s*720"]},
+        "max_turns": 8,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",

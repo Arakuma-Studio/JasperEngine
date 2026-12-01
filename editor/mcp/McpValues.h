@@ -290,6 +290,10 @@ namespace jasperengine::editor::mcp {
         // A UI element's Canvas Group chain (ui canvas group spec 7.8): {inherited_alpha,
         // interactable, blocks_raycasts, group: "<path>"}; null outside any group or without a
         // RectTransform; a FLATTEN group adds flatten {layered, layer_alpha, the scene's layer stats}
+        // The canvas a scene's UI element values (RectTransform sizes, positions) are laid out in, as
+        // [width, height]: the project canvas outside Play, whatever the Game view shows (#610); null
+        // without a UI system
+        static Json layoutCanvas(Scene* scene);
         static Json canvasGroupStateToJson(Scene* scene, Entity entity);
         // a Button's Selectable (ui-components): whether navigation reaches it and where each way
         // (and Tab) leads, from the current layout; live adds its state and whether it is selected

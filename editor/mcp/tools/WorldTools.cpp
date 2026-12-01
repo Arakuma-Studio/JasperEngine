@@ -137,6 +137,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -5708,6 +5709,8 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
 void createUiTool(const CallPtr& call) {
     Target target;
     if (!resolveSceneArg(call, target) || !sceneStopped(call, target)) return;
+    // #610: laid out against the layout the scene holds (the project canvas), whatever the Game view shows
+    UISystem::StoredLayout storedLayout(target.engineScene()->findSystem<UISystem>().get());
     const Json& args = call->args();
     std::string error;
     Entity parent = NULL_ENTITY;
@@ -5749,7 +5752,7 @@ void createUiTool(const CallPtr& call) {
     }
     step.commit();
     std::string text = "Created " + std::to_string(build.count) + " UI element(s) under \"" + tree["name"].get<std::string>() + "\" (one undo step).";
-    Json data = {{"root", tree}, {"count", build.count}};
+    Json data = {{"root", tree}, {"count", build.count}, {"layout_canvas", McpValues::layoutCanvas(target.engineScene())}};
     if (target.scene->sceneType == SceneType::SCENE_3D) {
         // a HUD built here moves with the 3D camera and every level needs its own copy
         data["next"] = "In a 3D scene UI widgets sit in its world and move with its camera: build a HUD or menu in a UI "
@@ -5771,6 +5774,9 @@ void createUiTool(const CallPtr& call) {
 void setRectLayoutTool(const CallPtr& call) {
     Target target;
     if (!resolveSceneArg(call, target) || !sceneStopped(call, target)) return;
+    // #610: written and read back in the layout the scene holds (the project canvas)
+    std::optional<UISystem::StoredLayout> storedLayout;
+    storedLayout.emplace(target.engineScene()->findSystem<UISystem>().get());
     const Json& args = call->args();
     if (!has(args, "items") || !args["items"].is_array() || args["items"].empty()) {
         call->fail("items must be a non-empty array of {entity, anchor, size, position, pivot, margins}.");
@@ -5799,15 +5805,19 @@ void setRectLayoutTool(const CallPtr& call) {
         return;
     }
     step.commit();
+    // the edit settles in the stored layout before the view's moves it
+    storedLayout.reset();
     // The UI system resolves anchors on the next frame
     call->afterFrames(2, [call, target, entities]() {
+        UISystem::StoredLayout stored(target.engineScene()->findSystem<UISystem>().get());
         Json list = Json::array();
         for (Entity entity : entities) {
             Json item = entityJson(target, entity);
             item["layout"] = rectLayoutJson(target, entity);
             list.push_back(item);
         }
-        call->ok("Laid out " + std::to_string(entities.size()) + " UI element(s) (one undo step).", Json{{"items", list}});
+        call->ok("Laid out " + std::to_string(entities.size()) + " UI element(s) (one undo step).",
+                 Json{{"items", list}, {"layout_canvas", McpValues::layoutCanvas(target.engineScene())}});
     });
 }
 
