@@ -10,7 +10,11 @@
 //   and a warning (once per process). Shakers of a paused scene (the editor's Play paused, edit
 //   mode) take nothing: the shake is dropped with its own warning (once).
 // - Presets: a built-in name (no extension), a .shake path (ShakePresetPool) or the values. An
-//   unknown name or an unreadable file logs one warning per name and shakes nothing.
+//   unknown name or an unreadable file logs one warning per name and shakes nothing. A shake made
+//   in code without a .shake (a Visual Effect's, VFX R34) is the values:
+//   ShakeSource(camera::makeEnvelopeShakePreset(amplitude, frequency, duration, envelope)), given
+//   to shake, or to shakeAt for a distance falloff; ShakeOptions::unscaled picks its clock, and a
+//   scaled one follows the shaker's hit-stop (HitStop::deltaFor of the shaker's GameObject).
 // - Handles hold weak references: an instance gone (finished, its shaker destroyed, the scene
 //   unloaded) drops out; with none left the handle is invalid and its calls do nothing. On a
 //   grouped handle setters apply to every live member and getters read the first live one.

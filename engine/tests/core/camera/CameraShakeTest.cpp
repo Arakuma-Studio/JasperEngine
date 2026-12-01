@@ -3,7 +3,8 @@
 
 // Camera shake (spec 14, tests 1-10 and section 13): the noise, the MilkShake timeline and
 // formulas, scales and shakeAt, trauma, the view offset (the Transform untouched), 2D, scaled and
-// unscaled time, lifetime, transform mode, the .shake format and pool, the Lua API, the budget.
+// unscaled time, lifetime, transform mode, the .shake format and pool, the Lua API, the budget;
+// section 14, the VFX envelope curve (docs/specs/VFX-visual-effects.md R34, R104, AC21).
 
 #include <gtest/gtest.h>
 
@@ -21,6 +22,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
+#include "math/Curve.h"
 #include "math/Noise.h"
 #include "object/CameraShaker.h"
 #include "component/CameraFollowComponent.h"
@@ -36,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace CameraShakeTest_cpp {
@@ -727,6 +730,10 @@ TEST_F(Shake, LuaApi){
         "local t = CameraShake.shake({type = 'sustained', strength = 1, roughness = 5, rotationInfluence = Vector3(0, 0, 9)})\n"
         "shakeResult.tableValid = t:isValid()\n"
         "t:stop(0)\n"
+        "local e = CameraShake.shake({fadeOut = 1, envelope = AnimationCurve.linear(0, 1, 1, 0)})\n"
+        "shakeResult.envelopeValid = e:isValid()\n"
+        "e:stop(0)\n"
+        "shakeResult.badEnvelope = not pcall(CameraShake.shake, {envelope = 3})\n"
         "CameraShake.addTrauma(0.25)\n"
         "shakeResult.badPreset = not pcall(CameraShake.shake, 42)\n"
         "shakeResult.badOption = not pcall(CameraShake.shake, 'explosion', {seed = 'x'})\n"), LUA_OK) << lua_tostring(L, -1);
@@ -744,9 +751,13 @@ TEST_F(Shake, LuaApi){
     field("tableValid"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
     field("badPreset"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
     field("badOption"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
-    EXPECT_EQ(shaker(cam).runtime->instances.size(), 2u);
+    field("envelopeValid"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
+    field("badEnvelope"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
+    EXPECT_EQ(shaker(cam).runtime->instances.size(), 3u);
     EXPECT_FLOAT_EQ(shaker(cam).runtime->trauma.trauma, 0.25f);
-    EXPECT_EQ(shaker(cam).runtime->instances.back().instance.getPreset().rotationInfluence, Vector3(0, 0, 9));
+    EXPECT_EQ(shaker(cam).runtime->instances[1].instance.getPreset().rotationInfluence, Vector3(0, 0, 9));
+    // the table's envelope reaches the instance (VFX R34)
+    EXPECT_EQ(shaker(cam).runtime->instances.back().instance.getPreset().envelope, Curve::linear(0.0f, 1.0f, 1.0f, 0.0f));
 
     // the per-shaker object and its properties
     lua_pushinteger(L, (lua_Integer)cam);
@@ -778,7 +789,7 @@ TEST_F(Shake, LuaApi){
     field("mode"); EXPECT_STREQ(lua_tostring(L, -1), "2d"); lua_pop(L, 1);
     field("power"); EXPECT_FLOAT_EQ((float)lua_tonumber(L, -1), 4.0f); lua_pop(L, 1);
     field("near"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
-    field("count"); EXPECT_EQ(lua_tointeger(L, -1), 3); lua_pop(L, 1);
+    field("count"); EXPECT_EQ(lua_tointeger(L, -1), 4); lua_pop(L, 1);
     field("follow"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
     field("targetOk"); EXPECT_TRUE(lua_toboolean(L, -1)); lua_pop(L, 1);
     field("space"); EXPECT_STREQ(lua_tostring(L, -1), "target_yaw"); lua_pop(L, 1);
@@ -924,6 +935,344 @@ TEST_F(Shake, FourShakersWithEightInstancesStayWithinBudget){
 #endif
     // idle shakers cost nothing (no runtime touched beyond the early-out)
     for (Entity cam : cams) EXPECT_EQ(shaker(cam).runtime->instances.size(), 8u);
+}
+
+// ---- 14. VFX R34: the envelope curve
+
+namespace {
+
+    // A .shake as today's writer saves it (VFX AC21): guid, pixel units, a tick and an unknown key
+    const char* const kSavedShake =
+        "{\n"
+        "  \"format\": \"jasperengine.shake\",\n"
+        "  \"version\": 1,\n"
+        "  \"guid\": \"0123456789abcdef0123456789abcdef\",\n"
+        "  \"type\": \"one_shot\",\n"
+        "  \"strength\": 0.35,\n"
+        "  \"roughness\": 6,\n"
+        "  \"fade_in\": 0.1,\n"
+        "  \"fade_out\": 0.75,\n"
+        "  \"position_influence\": [1, 0.5, 0],\n"
+        "  \"rotation_influence\": [0, 0, 2.5],\n"
+        "  \"units\": \"pixels\",\n"
+        "  \"tick\": 24,\n"
+        "  \"note\": \"boss stomp\"\n"
+        "}\n";
+
+    const char* const kExplosionShake =
+        "{\n"
+        "  \"format\": \"jasperengine.shake\",\n"
+        "  \"version\": 1,\n"
+        "  \"type\": \"one_shot\",\n"
+        "  \"strength\": 0.2,\n"
+        "  \"roughness\": 15,\n"
+        "  \"fade_in\": 0.05,\n"
+        "  \"fade_out\": 1,\n"
+        "  \"position_influence\": [1, 1, 0],\n"
+        "  \"rotation_influence\": [20, 20, 20]\n"
+        "}\n";
+
+    struct FrozenShakeSample{
+        int step;           // after this many steps of 1/60 s, from 0
+        float strength;     // getCurrentStrength(): preset strength x fade
+        float noiseTime;    // getNoiseTime(), seed 0
+    };
+
+    struct FrozenShake{
+        const char* name;   // a built-in, or "saved" (kSavedShake)
+        int steps;          // the editor graph's sample count (shakePreviewDuration at 60 Hz)
+        std::vector<FrozenShakeSample> samples;
+    };
+
+    // The linear fades before the envelope existed, frozen: each preset played as
+    // sampleShakePreset plays it (seed 0, 60 Hz, a sustained one stopped at fade_in + 1 s),
+    // every 15th step and the last. Values computed in IEEE single precision from the
+    // ShakeInstance step of that time; the kicks have no fade and are checked apart.
+    const std::vector<FrozenShake>& frozenShakes(){
+        static const std::vector<FrozenShake> frozen = {
+            {"explosion", 124, {
+                {14, 0.160000041f, 2.97500014f}, {29, 0.110000089f, 5.53750181f}, {44, 0.060000062f, 7.16250324f},
+                {59, 0.0100000566f, 7.8500042f}, {74, 0.0f, 7.87500429f}, {89, 0.0f, 7.87500429f},
+                {104, 0.0f, 7.87500429f}, {119, 0.0f, 7.87500429f}, {123, 0.0f, 7.87500429f}}},
+            {"light_explosion", 124, {
+                {14, 0.0800000206f, 2.38000059f}, {29, 0.0550000444f, 4.43000174f}, {44, 0.030000031f, 5.7300024f},
+                {59, 0.00500002829f, 6.28000355f}, {74, 0.0f, 6.30000401f}, {89, 0.0f, 6.30000401f},
+                {104, 0.0f, 6.30000401f}, {119, 0.0f, 6.30000401f}, {123, 0.0f, 6.30000401f}}},
+            {"earthquake", 124, {
+                {14, 0.0800000206f, 3.03750014f}, {29, 0.0550000444f, 5.60000181f}, {44, 0.030000031f, 7.22500324f},
+                {59, 0.00500002829f, 7.9125042f}, {74, 0.0f, 7.93750429f}, {89, 0.0f, 7.93750429f},
+                {104, 0.0f, 7.93750429f}, {119, 0.0f, 7.93750429f}, {123, 0.0f, 7.93750429f}}},
+            {"punch", 124, {
+                {14, 0.400000095f, 0.495833397f}, {29, 0.275000215f, 0.922917008f}, {44, 0.150000155f, 1.19375062f},
+                {59, 0.0250001401f, 1.30833411f}, {74, 0.0f, 1.31250083f}, {89, 0.0f, 1.31250083f},
+                {104, 0.0f, 1.31250083f}, {119, 0.0f, 1.31250083f}, {123, 0.0f, 1.31250083f}}},
+            {"shock", 91, {
+                {14, 0.0266666468f, 9.13888741f}, {29, 0.00166664855f, 12.8888817f}, {44, 0.0f, 12.9166594f},
+                {59, 0.0f, 12.9166594f}, {74, 0.0f, 12.9166594f}, {89, 0.0f, 12.9166594f},
+                {90, 0.0f, 12.9166594f}}},
+            {"electrocute", 181, {
+                {14, 0.0500000007f, 4.66666651f}, {29, 0.0500000007f, 9.66666603f}, {44, 0.0500000007f, 14.6666613f},
+                {59, 0.0500000007f, 19.666666f}, {74, 0.0f, 20.0f}, {89, 0.0f, 20.0f},
+                {104, 0.0f, 20.0f}, {119, 0.0f, 20.0f}, {134, 0.0f, 20.0f},
+                {149, 0.0f, 20.0f}, {164, 0.0f, 20.0f}, {179, 0.0f, 20.0f},
+                {180, 0.0f, 20.0f}}},
+            {"drunk", 181, {
+                {14, 0.100000001f, 0.0816666782f}, {29, 0.100000001f, 0.169166654f}, {44, 0.100000001f, 0.256666571f},
+                {59, 0.100000001f, 0.344166487f}, {74, 0.0f, 0.349999815f}, {89, 0.0f, 0.349999815f},
+                {104, 0.0f, 0.349999815f}, {119, 0.0f, 0.349999815f}, {134, 0.0f, 0.349999815f},
+                {149, 0.0f, 0.349999815f}, {164, 0.0f, 0.349999815f}, {179, 0.0f, 0.349999815f},
+                {180, 0.0f, 0.349999815f}}},
+            {"offroad", 181, {
+                {14, 0.0625f, 0.087500006f}, {29, 0.125000045f, 0.362500072f}, {44, 0.187499985f, 0.825000346f},
+                {59, 0.249999925f, 1.47500026f}, {74, 0.25f, 2.22499967f}, {89, 0.25f, 2.97499895f},
+                {104, 0.25f, 3.72499824f}, {119, 0.25f, 4.4749999f}, {134, 0.18750006f, 5.13749981f},
+                {149, 0.125000119f, 5.61249971f}, {164, 0.0625000671f, 5.9000001f}, {179, 6.98491931e-08f, 6.00000048f},
+                {180, 0.0f, 6.00000048f}}},
+            {"jumpscare_2d", 181, {
+                {14, 0.200000003f, 3.5f}, {29, 0.200000003f, 7.25f}, {44, 0.200000003f, 11.0f},
+                {59, 0.200000003f, 14.75f}, {74, 0.0f, 15.0f}, {89, 0.0f, 15.0f},
+                {104, 0.0f, 15.0f}, {119, 0.0f, 15.0f}, {134, 0.0f, 15.0f},
+                {149, 0.0f, 15.0f}, {164, 0.0f, 15.0f}, {179, 0.0f, 15.0f},
+                {180, 0.0f, 15.0f}}},
+            {"eh_shake", 241, {
+                {14, 0.100000001f, 0.350000054f}, {29, 0.100000001f, 0.724999845f}, {44, 0.100000001f, 1.09999955f},
+                {59, 0.100000001f, 1.47499919f}, {74, 0.0916666463f, 1.83541584f}, {89, 0.0833332911f, 2.16458249f},
+                {104, 0.0749999359f, 2.4624989f}, {119, 0.0666665807f, 2.72916555f}, {134, 0.0583332255f, 2.96458173f},
+                {149, 0.0499998704f, 3.1687479f}, {164, 0.0416665152f, 3.34166408f}, {179, 0.03333316f, 3.48333025f},
+                {194, 0.0249998048f, 3.59374619f}, {209, 0.016666472f, 3.67291212f}, {224, 0.00833313912f, 3.72082806f},
+                {239, 0.0f, 3.73749399f}, {240, 0.0f, 3.73749399f}}},
+            {"entity_shake", 601, {
+                {14, 0.00714285765f, 0.0625f}, {29, 0.0142857153f, 0.258928597f}, {44, 0.021428572f, 0.589285731f},
+                {59, 0.0285714306f, 1.05357158f}, {74, 0.0357142873f, 1.65178585f}, {89, 0.042857144f, 2.38392878f},
+                {104, 0.0500000007f, 3.25000024f}, {119, 0.0571429022f, 4.25000048f}, {134, 0.0642858073f, 5.38393068f},
+                {149, 0.0714287087f, 6.65179014f}, {164, 0.0785716102f, 8.05357933f}, {179, 0.0857145116f, 9.58929729f},
+                {194, 0.092857413f, 11.2589455f}, {209, 0.100000314f, 13.0625219f}, {224, 0.107143216f, 15.0000277f},
+                {239, 0.114286117f, 17.0714607f}, {254, 0.121429019f, 19.2768269f}, {269, 0.128571913f, 21.6161232f},
+                {284, 0.135714814f, 24.0893478f}, {299, 0.142857715f, 26.6965008f}, {314, 0.150000617f, 29.437582f},
+                {329, 0.157143518f, 32.3125954f}, {344, 0.16428642f, 35.3215332f}, {359, 0.171429321f, 38.4644089f},
+                {374, 0.178572223f, 41.7411995f}, {389, 0.185715124f, 45.1519394f}, {404, 0.192858025f, 48.6965942f},
+                {419, 0.200000003f, 52.3751831f}, {434, 0.175000027f, 55.9064331f}, {449, 0.150000051f, 58.9689331f},
+                {464, 0.125000075f, 61.5626831f}, {479, 0.100000098f, 63.6876831f}, {494, 0.0750001222f, 65.3439331f},
+                {509, 0.0500001423f, 66.5314331f}, {524, 0.0250001233f, 67.2501831f}, {539, 1.23307117e-07f, 67.5001831f},
+                {554, 0.0f, 67.5001831f}, {569, 0.0f, 67.5001831f}, {584, 0.0f, 67.5001831f},
+                {599, 0.0f, 67.5001831f}, {600, 0.0f, 67.5001831f}}},
+            {"invader_drunk", 181, {
+                {14, 0.100000001f, 0.116666667f}, {29, 0.100000001f, 0.241666764f}, {44, 0.100000001f, 0.366666645f},
+                {59, 0.100000001f, 0.491666526f}, {74, 0.0875000134f, 0.609374881f}, {89, 0.0750000253f, 0.711458266f},
+                {104, 0.0625000373f, 0.797916651f}, {119, 0.0500000492f, 0.868749976f}, {134, 0.0375000611f, 0.923958361f},
+                {149, 0.0250000712f, 0.963541806f}, {164, 0.0125000617f, 0.98750025f}, {179, 6.16535587e-08f, 0.995833635f},
+                {180, 0.0f, 0.995833635f}}},
+            {"invaders_explosion", 98, {
+                {14, 0.183333278f, 1.9120369f}, {29, 0.058333233f, 2.95370293f}, {44, 0.0f, 3.08333206f},
+                {59, 0.0f, 3.08333206f}, {74, 0.0f, 3.08333206f}, {89, 0.0f, 3.08333206f},
+                {97, 0.0f, 3.08333206f}}},
+            {"handheld", 181, {
+                {14, 0.125f, 0.00729166809f}, {29, 0.250000089f, 0.0302083418f}, {44, 0.37499997f, 0.0687500089f},
+                {59, 0.499999851f, 0.122916661f}, {74, 0.5f, 0.185416609f}, {89, 0.5f, 0.247916549f},
+                {104, 0.5f, 0.31041649f}, {119, 0.5f, 0.37291643f}, {134, 0.375000119f, 0.428124756f},
+                {149, 0.250000238f, 0.467708081f}, {164, 0.125000134f, 0.491666436f}, {179, 1.39698386e-07f, 0.499999791f},
+                {180, 0.0f, 0.499999791f}}},
+            {"vibration", 121, {
+                {14, 0.100000001f, 1.16666675f}, {29, 0.200000003f, 4.83333445f}, {44, 0.200000003f, 9.83333397f},
+                {59, 0.200000003f, 14.8333292f}, {74, 0.200000003f, 19.8333359f}, {89, 0.200000003f, 24.8333454f},
+                {104, 0.099999927f, 28.6666794f}, {119, 0.0f, 30.0000095f}, {120, 0.0f, 30.0000095f}}},
+            {"bump", 112, {
+                {14, 1.0f, 0.713333368f}, {29, 0.583333373f, 1.35777783f}, {44, 0.166666731f, 1.66888905f},
+                {59, 0.0f, 1.70000017f}, {74, 0.0f, 1.70000017f}, {89, 0.0f, 1.70000017f},
+                {104, 0.0f, 1.70000017f}, {111, 0.0f, 1.70000017f}}},
+            {"pixel_rumble", 73, {
+                {14, 1.0f, 1.86666667f}, {29, 1.0f, 3.86666822f}, {44, 1.0f, 5.86666632f},
+                {59, 1.0f, 7.86666441f}, {72, 0.0f, 8.73333168f}}},
+            {"saved", 112, {
+                {14, 0.280000001f, 1.07000005f}, {29, 0.163333341f, 2.03666687f}, {44, 0.0466666855f, 2.50333357f},
+                {59, 0.0f, 2.55000019f}, {74, 0.0f, 2.55000019f}, {89, 0.0f, 2.55000019f},
+                {104, 0.0f, 2.55000019f}, {111, 0.0f, 2.55000019f}}},
+        };
+        return frozen;
+    }
+
+    // sampleShakePreset's loop, stepping only: the instance after `steps` steps
+    template<typename F>
+    void playFrozen(const ShakePreset& preset, int steps, F&& atStep){
+        ShakeInstance instance(preset, 0);
+        const float stopAt = preset.fadeIn + 1.0f;
+        bool stopped = false;
+        for (int i = 0; i < steps; i++){
+            if (!stopped && preset.type == ShakeType::Sustained && (float)i * SHAKE_DT >= stopAt){
+                instance.stop();
+                stopped = true;
+            }
+            instance.step(SHAKE_DT);
+            atStep(i, instance);
+        }
+    }
+
+}
+
+TEST(ShakeEnvelope, PresetsWithoutOneShakeAsBefore){
+    ShakeParseResult saved = parseShakePreset(kSavedShake);
+    ASSERT_TRUE(saved.ok()) << saved.errorText();
+    size_t checked = 0;
+    for (const FrozenShake& frozen : frozenShakes()){
+        const ShakePreset* builtin = findBuiltinShakePreset(frozen.name);
+        const ShakePreset preset = builtin ? *builtin : saved.file->preset;
+        ASSERT_TRUE(builtin || std::string(frozen.name) == "saved") << frozen.name;
+        EXPECT_TRUE(preset.envelope.empty()) << frozen.name;
+        size_t next = 0;
+        playFrozen(preset, frozen.steps, [&](int step, const ShakeInstance& instance){
+            if (next >= frozen.samples.size() || frozen.samples[next].step != step) return;
+            const FrozenShakeSample& sample = frozen.samples[next++];
+            EXPECT_NEAR(instance.getCurrentStrength(), sample.strength, 1e-6f + 1e-5f * sample.strength)
+                << frozen.name << " step " << step;
+            EXPECT_NEAR(instance.getNoiseTime(), sample.noiseTime, 1e-4f * std::max(1.0f, sample.noiseTime))
+                << frozen.name << " step " << step;
+        });
+        EXPECT_EQ(next, frozen.samples.size()) << frozen.name;
+        checked++;
+    }
+    // every built-in but the two kicks, and the saved file
+    EXPECT_EQ(checked, builtinShakePresets().size() - 2u + 1u);
+
+    // a kick has no fade to replace: an envelope leaves its jolt as it is
+    for (const char* name : {"pixel_hit", "pixel_heavy"}){
+        const ShakePreset* kick = findBuiltinShakePreset(name);
+        ASSERT_TRUE(kick);
+        ShakePreset shaped = *kick;
+        shaped.envelope = Curve::constant(0.25f);
+        ShakeInstance plain(*kick, 0), withEnvelope(shaped, 0);
+        for (int i = 0; i < 30; i++){
+            const ShakeOffset a = plain.update(SHAKE_DT);
+            const ShakeOffset b = withEnvelope.update(SHAKE_DT);
+            EXPECT_EQ(a.pixels, b.pixels) << name << " step " << i;
+            EXPECT_EQ(plain.isFinished(), withEnvelope.isFinished()) << name << " step " << i;
+        }
+        EXPECT_FLOAT_EQ(ShakeInstance(*kick, 0).getCurrentStrength(), kick->strength);
+    }
+}
+
+TEST(ShakeEnvelope, FilesWithoutOneWriteTheSameText){
+    ShakeParseResult saved = parseShakePreset(kSavedShake);
+    ASSERT_TRUE(saved.ok()) << saved.errorText();
+    EXPECT_EQ(writeShakePreset(*saved.file), kSavedShake);
+    const ShakePreset* explosion = findBuiltinShakePreset("explosion");
+    ASSERT_TRUE(explosion);
+    EXPECT_EQ(writeShakePreset(*explosion), kExplosionShake);
+    for (const BuiltinShakePreset& builtin : builtinShakePresets()){
+        const std::string text = writeShakePreset(builtin.preset);
+        EXPECT_EQ(text.find("envelope"), std::string::npos) << builtin.name;
+        ShakeParseResult again = parseShakePreset(text);
+        ASSERT_TRUE(again.ok()) << builtin.name << ": " << again.errorText();
+        EXPECT_TRUE(again.warnings.empty()) << builtin.name;
+        EXPECT_EQ(again.file->preset, builtin.preset) << builtin.name;
+        EXPECT_EQ(writeShakePreset(*again.file), text) << builtin.name;
+    }
+}
+
+TEST(ShakeEnvelope, TheCurveShapesTheAmplitudeOverTheLife){
+    // up over the first quarter, down over the rest, on a 1 s shake of amplitude 0.5
+    const Curve envelope = Curve::polyline({{0.0f, 0.0f}, {0.25f, 1.0f}, {1.0f, 0.0f}});
+    const ShakePreset preset = makeEnvelopeShakePreset(0.5f, 10.0f, 1.0f, envelope);
+    EXPECT_EQ(preset.type, ShakeType::OneShot);
+    EXPECT_FLOAT_EQ(preset.fadeOut, 1.0f);
+    EXPECT_EQ(preset.rotationInfluence, Vector3(0, 0, 0));
+    ShakeInstance instance(preset, 0);
+    EXPECT_FLOAT_EQ(instance.getCurrentStrength(), 0.0f) << "envelope(0)";
+    // the first step only leaves the (instant) fade in: the life starts with the fade out
+    instance.step(SHAKE_DT);
+    EXPECT_FLOAT_EQ(instance.getLife(), 0.0f);
+    // the noise keeps its speed under an envelope (a fade of 0 would have held it)
+    EXPECT_NEAR(instance.getNoiseTime(), 10.0f * SHAKE_DT, 1e-6f);
+    struct Expected{ int steps; float life; float amplitude; };
+    const Expected expected[] = {
+        {7, 7.0f / 60.0f, 0.5f * (7.0f / 60.0f) / 0.25f},
+        {15, 0.25f, 0.5f},
+        {30, 0.5f, 0.5f * (1.0f - 0.25f / 0.75f)},
+        {45, 0.75f, 0.5f * (1.0f - 0.5f / 0.75f)},
+    };
+    int done = 0;
+    for (const Expected& e : expected){
+        for (; done < e.steps; done++) instance.step(SHAKE_DT);
+        EXPECT_NEAR(instance.getLife(), e.life, 1e-4f) << e.steps << " steps";
+        EXPECT_NEAR(instance.getCurrentStrength(), e.amplitude, 1e-4f) << e.steps << " steps";
+        const ShakeOffset offset = instance.getOffset();
+        const ShakeOffset reference = evaluateShake(preset, 0, instance.getNoiseTime(), instance.getCurrentStrength());
+        EXPECT_EQ(offset.position, reference.position);
+        EXPECT_FLOAT_EQ(offset.position.z, 0.0f) << "x and y only";
+    }
+    for (int i = 0; i < 20 && !instance.isFinished(); i++) instance.step(SHAKE_DT);
+    EXPECT_TRUE(instance.isFinished());
+    EXPECT_FLOAT_EQ(instance.getCurrentStrength(), 0.0f);
+
+    // a sustained shake: the life holds at the end of the fade in until stopped
+    ShakePreset sustained = cameraShakePreset(ShakeType::Sustained, 1.0f, 1.0f, 1.0f, 1.0f);
+    sustained.envelope = Curve::polyline({{0.0f, 0.0f}, {0.5f, 2.0f}, {1.0f, 0.0f}});
+    ShakeInstance held(sustained, 0);
+    for (int i = 0; i < 30; i++) held.step(SHAKE_DT);
+    EXPECT_NEAR(held.getLife(), 0.25f, 1e-4f);
+    EXPECT_NEAR(held.getCurrentStrength(), 1.0f, 1e-4f);
+    for (int i = 0; i < 100; i++) held.step(SHAKE_DT);
+    EXPECT_EQ(held.getState(), ShakeState::Sustained);
+    EXPECT_FLOAT_EQ(held.getLife(), 0.5f);
+    EXPECT_FLOAT_EQ(held.getCurrentStrength(), 2.0f) << "an envelope may go above 1";
+    held.stop();
+    for (int i = 0; i < 30; i++) held.step(SHAKE_DT);
+    EXPECT_NEAR(held.getLife(), 0.75f, 1e-4f);
+    EXPECT_NEAR(held.getCurrentStrength(), 1.0f, 1e-4f);
+}
+
+TEST(ShakeEnvelope, TheFileKeepsItAndDropsABadOne){
+    ShakePreset preset = cameraShakePreset(ShakeType::OneShot, 0.4f, 8.0f, 0.1f, 0.5f);
+    preset.envelope = Curve::polyline({{0.0f, 1.0f}, {0.3f, 0.2f}, {1.0f, 0.0f}});
+    const std::string text = writeShakePreset(preset);
+    EXPECT_NE(text.find("\n  \"envelope\": [["), std::string::npos) << text;
+    ShakeParseResult parsed = parseShakePreset(text);
+    ASSERT_TRUE(parsed.ok()) << parsed.errorText();
+    EXPECT_TRUE(parsed.warnings.empty());
+    EXPECT_EQ(parsed.file->preset, preset);
+    EXPECT_EQ(writeShakePreset(*parsed.file), text);
+
+    ShakeParseResult bad = parseShakePreset("{\"format\": \"jasperengine.shake\", \"version\": 1, \"envelope\": \"loud\"}");
+    ASSERT_TRUE(bad.ok()) << bad.errorText();
+    EXPECT_TRUE(bad.file->preset.envelope.empty());
+    ASSERT_EQ(bad.warnings.size(), 1u);
+    EXPECT_EQ(bad.warnings[0].rfind("envelope", 0), 0u) << bad.warnings[0];
+}
+
+TEST_F(Shake, ACodeShakeFallsOffWithDistanceAndStopsByHandle){
+    Entity nearCam = camera(Vector3(0, 0, 0));
+    Entity farCam = camera(Vector3(100, 0, 0));
+    const ShakePreset preset = makeEnvelopeShakePreset(0.5f, 10.0f, 1.0f, Curve::polyline({{0.0f, 1.0f}, {1.0f, 0.0f}}));
+    ShakeOptions options;
+    options.unscaled = 1;
+    ShakeInstanceHandle handle = CameraShake::shakeAt(Vector3(5, 0, 0), 10.0f, ShakeSource(preset), options);
+    ASSERT_TRUE(handle.isValid());
+    EXPECT_EQ(handle.getCount(), 1) << "the far camera is out of the radius";
+    EXPECT_NEAR(handle.getStrengthScale(), 0.5f, 1e-6f);
+    ASSERT_TRUE(shaker(nearCam).runtime);
+    EXPECT_TRUE(!shaker(farCam).runtime || shaker(farCam).runtime->instances.empty());
+    EXPECT_EQ(shaker(nearCam).runtime->instances.back().instance.getPreset().envelope, preset.envelope);
+
+    // on unscaled time: a frozen game (scaled delta 0) still runs it
+    step(0.0f, 2, SHAKE_DT);
+    {
+        const ShakeInstance& instance = shaker(nearCam).runtime->instances.back().instance;
+        EXPECT_NEAR(instance.getLife(), SHAKE_DT, 1e-6f);
+        // amplitude x envelope(life) x the distance scale
+        EXPECT_NEAR(instance.getCurrentStrength(), 0.5f * (1.0f - SHAKE_DT) * 0.5f, 1e-5f);
+    }
+
+    // with no radius: every global shaker
+    ShakeInstanceHandle everywhere = CameraShake::shake(ShakeSource(preset));
+    EXPECT_EQ(everywhere.getCount(), 2);
+
+    handle.stop(0.0f);
+    step();
+    EXPECT_FALSE(handle.isValid());
+    EXPECT_TRUE(everywhere.isValid());
+    everywhere.stop(0.0f);
+    step();
+    EXPECT_FALSE(everywhere.isValid());
+    EXPECT_TRUE(shaker(nearCam).runtime->instances.empty());
 }
 
 }  // namespace CameraShakeTest_cpp

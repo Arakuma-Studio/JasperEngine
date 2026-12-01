@@ -3082,8 +3082,9 @@ A **preset** is a built-in name (`CameraShake.getPresetNames()`: `explosion`, `l
 `entity_shake`, `invader_drunk`, `invaders_explosion`, `handheld`, `vibration`, `bump`, and in
 art pixels `pixel_hit`, `pixel_heavy`, `pixel_rumble`), a `.shake` path relative to the assets
 folder, or a table `{type = "one_shot"|"sustained"|"kick", strength, roughness, fadeIn, fadeOut,
-positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick}`
-(missing keys: the `.shake` defaults; a kick decays over `fadeOut`). An unknown name logs one warning and shakes nothing.
+positionInfluence = Vector3, rotationInfluence = Vector3, units = "view"|"pixels", tick, envelope}`
+(missing keys: the `.shake` defaults; a kick decays over `fadeOut`; `envelope`, an `AnimationCurve`
+over the life 0..1, sets the amplitude in place of the linear fades). An unknown name logs one warning and shakes nothing.
 **options** (all optional): `{strength, roughness, seed, unscaled, fadeIn, fadeOut}`:
 `strength` / `roughness` scale the preset, the same `seed` shakes the same way, `unscaled`
 overrides the shaker's `unscaledTime`, the fades override the preset's.

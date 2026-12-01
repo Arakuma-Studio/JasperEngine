@@ -31,6 +31,13 @@
 //   (paused like the noise clock); a preset with a tick rate holds its offset between ticks of
 //   its clock; a preset in pixel units reports its position in ShakeOffset::pixels, which the
 //   shaker converts through the art grid.
+// - VFX R34: a preset with an envelope curve takes its amplitude from the curve, not from the
+//   fade: strength = preset strength * max(0, envelope(u)) * strengthScale, and the noise clock
+//   runs at preset roughness * roughnessScale (the fade no longer slows it). The fade and the
+//   states above still time the shake; u, the life in [0, 1], follows them over the share
+//   a = fade_in / (fade_in + fade_out) (0 when both are 0): fade * a while fading in, a while
+//   sustained, and from where stop() found it to 1 as the fade falls to 0 while fading out. A
+//   preset without an envelope is untouched (the AC21 fixture test pins it).
 
 #ifndef SHAKE_INSTANCE_H
 #define SHAKE_INSTANCE_H
@@ -107,6 +114,12 @@ namespace jasperengine::camera{
         bool hasHeld = false;
         ShakeOffset held;
 
+        // VFX R34: the life and the fade when the fade out began (an envelope's u runs on from them)
+        float stopLife = 0.0f;
+        float stopFade = 1.0f;
+
+        bool hasEnvelope() const { return preset.type != ShakeType::Kick && !preset.envelope.empty(); }
+
         // the offset of the state, in the preset's units (position)
         ShakeOffset rawOffset() const;
 
@@ -138,6 +151,11 @@ namespace jasperengine::camera{
         const ShakePreset& getPreset() const { return preset; }
         float getCurrentStrength() const;
         float getCurrentRoughness() const;
+        // the shake's life u in [0, 1] (the envelope's time, above)
+        float getLife() const;
+        // what the preset strength is multiplied by: max(0, envelope(u)), or the fade without an
+        // envelope; 0 once stopped
+        float getAmplitudeFactor() const;
         // overrides the fade times the preset gave (options fadeIn / fadeOut)
         void setFadeTimes(float fadeIn, float fadeOut);
     };

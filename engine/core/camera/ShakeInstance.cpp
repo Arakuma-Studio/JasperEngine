@@ -74,11 +74,34 @@ ShakeInstance::ShakeInstance(const ShakePreset& preset, int seed): preset(preset
 }
 
 float ShakeInstance::getCurrentStrength() const{
-    return preset.strength * fade * strengthScale;
+    if (!hasEnvelope()) return preset.strength * fade * strengthScale;
+    return preset.strength * getAmplitudeFactor() * strengthScale;
 }
 
 float ShakeInstance::getCurrentRoughness() const{
-    return preset.roughness * fade * roughnessScale;
+    // an envelope shapes the amplitude only: the noise keeps its speed
+    if (!hasEnvelope()) return preset.roughness * fade * roughnessScale;
+    return preset.roughness * roughnessScale;
+}
+
+float ShakeInstance::getLife() const{
+    const float span = preset.fadeIn + preset.fadeOut;
+    const float inShare = span > 0.0f ? preset.fadeIn / span : 0.0f;
+    switch (state){
+        case ShakeState::FadingIn: return fade * inShare;
+        case ShakeState::Sustained: return inShare;
+        case ShakeState::FadingOut:
+            // stopped at fade 0 there is nothing left to run through: it ends where it stopped
+            if (!(stopFade > 0.0f)) return stopLife;
+            return stopLife + (1.0f - stopLife) * clamp01(1.0f - fade / stopFade);
+        default: return 1.0f;
+    }
+}
+
+float ShakeInstance::getAmplitudeFactor() const{
+    if (state == ShakeState::Stopped) return 0.0f;
+    if (!hasEnvelope()) return fade;
+    return std::max(0.0f, preset.envelope.evaluate(getLife()));
 }
 
 void ShakeInstance::setFadeTimes(float fadeIn, float fadeOut){
@@ -193,6 +216,9 @@ void ShakeInstance::stop(float fadeTime){
         state = ShakeState::Stopped;
         return;
     }
+    // the envelope's life runs on from here to 1 as the fade falls (read before the state changes)
+    stopLife = getLife();
+    stopFade = fade;
     fadeOutTime = fadeTime >= 0.0f ? fadeTime : preset.fadeOut;
     state = ShakeState::FadingOut;
 }
