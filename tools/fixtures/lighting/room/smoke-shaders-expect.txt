@@ -1,0 +1,4 @@
+# tools/smoke-test.sh: text the names of the shaders the export generates must hold (make_lighting_fixtures.py):
+# the baked variants (MESH bits 60 and 61) ship, so the game compiles none at run time
+Bk1
+Bk2

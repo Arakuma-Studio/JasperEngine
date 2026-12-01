@@ -13,7 +13,8 @@ run of the feature too:
   density. The candle's Effect Speed is 0, so it holds the level it has at time 0 and the game's
   frame is the editor's at any time (recorded at Device Tier Low, the tier the smoke test's software-rendered player
   detects). A Lua script on the camera logs once both lights are BAKED in
-  the game (smoke-expect.txt); smoke-golden.json holds the editor's frame of the scene (record_game)
+  the game (smoke-expect.txt); smoke-shaders-expect.txt names the baked variants the export must generate;
+  smoke-golden.json holds the editor's frame of the scene (record_game)
   that the game's own frame must match (SMOKE_PLAY=1); runtimeShaders is off, so a baked lighting
   variant the build lacks is an error, not a run-time compile.
 - tools/fixtures/lighting/bench (AC20, the spec's Performance section): bench.scene, 32 Mixed point
@@ -85,6 +86,12 @@ function BakedRoomCheck:onUpdate()
 end
 
 return BakedRoomCheck
+"""
+
+ROOM_SHADERS = """# tools/smoke-test.sh: text the names of the shaders the export generates must hold (make_lighting_fixtures.py):
+# the baked variants (MESH bits 60 and 61) ship, so the game compiles none at run time
+Bk1
+Bk2
 """
 
 ROOM_EXPECT = """# tools/smoke-test.sh: lines the exported game logs (tools/fixtures/make_lighting_fixtures.py)
@@ -221,6 +228,7 @@ async def make_room() -> None:
     if "runtimeShaders:" not in yaml:
         (target / "project.yaml").write_text(yaml.rstrip("\n") + "\nruntimeShaders: false\n")
     (target / "smoke-expect.txt").write_text(ROOM_EXPECT)
+    (target / "smoke-shaders-expect.txt").write_text(ROOM_SHADERS)
     (target / "smoke-golden.json").write_text(json.dumps(
         {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.005,
          "about": "the editor's frame of the start scene (record_game) at Device Tier Low, the tier the software-rendered game "
