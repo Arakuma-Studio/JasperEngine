@@ -39,6 +39,7 @@
 #include "util/Base64.h"
 #include "util/FileUtils.h"
 #include "util/Scheduler.h"
+#include "util/ScopedDefaultEntityPool.h"
 
 #include "lua.hpp"
 
@@ -391,7 +392,12 @@ private:
             SceneProject* source = project->getScene(args.scene);
             if (!source || !source->scene) { error = "The source scene was closed: reopen it and retry."; return false; }
             std::unordered_map<Entity, Entity> remap;
-            const auto copies = EntityCloner::clone(source->scene, sourceEntities, scratch.get(), NULL_ENTITY, &remap);
+            // the scene's documents are content: user ids in the scratch, as in their scene (S98 D9)
+            std::vector<Entity> copies;
+            {
+                ScopedDefaultEntityPool contentPool(*scratch, EntityPool::User);
+                copies = EntityCloner::clone(source->scene, sourceEntities, scratch.get(), NULL_ENTITY, &remap);
+            }
             for (Entity entity : copies) {
                 ScriptComponent* scripts = scratch->findComponent<ScriptComponent>(entity);
                 if (!scripts) continue;

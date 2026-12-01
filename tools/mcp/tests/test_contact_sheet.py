@@ -19,6 +19,7 @@ tools/fixtures/pixel-fx copied in:
   scene mode SKIPs the lints that would read the scene behind the target, a verdict is never clean when every check
   skipped, transition_edges compares the read-back frames with the CPU evaluation, and a determinism capture in Play
   says it reloaded the scene.
+- S98 D9: scene mode copies a scene of more GameObjects than the 1000 system ids whole (user ids in its scratch).
 """
 
 from __future__ import annotations
@@ -404,3 +405,20 @@ async def test_budget(ed: Editor):
     over = over_budget("16 frames of 64x64 at scale 4", {"sheet": plain}, 2.0)
     over.update(over_budget("the same with every lint", {"linted": linted}, 5.0))
     ed.check(not over, f"over budget: {over}")
+
+
+async def test_scene_mode_copies_a_scene_past_the_system_ids(ed: Editor):
+    # S98 D9: the scene a scene-mode capture copies is content, user ids in its scratch scene: a scene of more
+    # GameObjects than the 1000 system ids is copied whole (past them each copy failed, the camera too)
+    crowd = (await ed.call("create_scene", name="Crowd", type="2D"))["scene"]["id"]
+    lead = (await ed.call("create_entity", scene=crowd, type="sprite", name="Lead",
+                          values={"mesh": {M + "baseColorTexture": {"path": HERO_PNG, "min_filter": "nearest", "mag_filter": "nearest"}},
+                                  "sprite": {"pivotPreset": "center", "width": 8, "height": 8}}))["entity_id"]
+    group = [(await ed.call("create_entity", scene=crowd, type="empty", name="Extra"))["entity_id"]]
+    while len(group) < 1100:
+        group += [c["id"] for c in (await ed.call("duplicate_entities", scene=crowd, entities=group))["created"]]
+    await ed.call("clear_console")
+    value = (await sheet(ed, target={"entity": lead}, mode="scene", frames=1, scale=1, labels=False))[0]
+    ed.check_eq(value["mode"], "scene")
+    full = await ed.call("read_console", contains="No free system entity", limit=5)
+    ed.check(not full.get("entries"), f"every GameObject of the scene copied: {full.get('entries')}")
