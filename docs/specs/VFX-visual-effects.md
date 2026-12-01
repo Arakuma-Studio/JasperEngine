@@ -920,3 +920,14 @@ Effort in person-weeks, estimates at ±50%. Total about 35 to 50. Each milestone
 The owner asked for the whole spec to be built in one go, without waiting on the look spike's yes
 or no (Risk 1). The reference slash and blast (D16) are still built first, and the PR's screenshots
 are where the look is judged.
+
+### The Visual Effect Designer's window (M6)
+
+- **Core listing.** `focus_window` gains the window value `vfx_designer` and its free-form `vfx_designer` object,
+  and `screenshot` the view `vfx_designer`: 91 characters of the core listing by hand count of the compact schema
+  (15 + 61 + 15), not "Core +0". `tool_budget.py --check` was not run with this change; if core is over its limit,
+  `focus_window`'s description pays for it, as S82's Deviation 15 did.
+- **Keys.** Besides R77's commands, `vfxDesigner.copy`, `.paste` and `.selectAll` (Ctrl+C, Ctrl+V, Ctrl+A) are
+  catalogue commands, so the window's `PanelClaims` claim owns every edit verb it answers.
+- **Reopening.** Whether the window was open, and on which effect, is per project in
+  `.jasperengine/user/visual-effect-designer.yaml`, not in the editor's panel visibility settings.

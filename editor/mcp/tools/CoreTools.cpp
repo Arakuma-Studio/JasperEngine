@@ -45,6 +45,7 @@
 #include "AppSettings.h"
 #include "window/CodeEditor.h"
 #include "window/ParticleEffectWindow.h"
+#include "window/VisualEffectDesignerWindow.h"
 #include "window/ProjectWindow.h"
 #include "window/AssetPanels.h"
 
@@ -762,10 +763,13 @@ void reportEditorStatus(const CallPtr& call) {
         char stateHash[17];
         std::snprintf(stateHash, sizeof(stateHash), "%016llx", static_cast<unsigned long long>(state.stateHash));
         ui["particle_effect"] = {{"open", state.open}, {"focused", state.focused}, {"effect", state.effect}, {"subtree_root", state.subtreeRoot},
+                                 {"vfx", state.vfx}, {"vfx_layer", state.vfxLayer},
                                  {"time", state.time}, {"seed", state.seed}, {"playing", state.playing}, {"speed", state.speed},
                                  {"resimulating", state.resimulating}, {"nodes", state.nodes}, {"hidden", state.hidden},
                                  {"selected", state.selected}, {"live", state.live}, {"state_hash", stateHash}};
     }
+    // the Visual Effect Designer (VFX R78): its scripted API's state
+    if (VisualEffectDesignerWindow* designer = app.getVisualEffectDesignerWindow()) ui["vfx_designer"] = designer->state();
     {
         const ui::CurveWindow::UiState state = ui::CurveWindow::get().uiState();
         ui["curve_window"] = {{"open", state.open}, {"focused", state.focused}, {"selected_keys", state.selectedKeys}, {"clipboard_keys", state.clipboardKeys},

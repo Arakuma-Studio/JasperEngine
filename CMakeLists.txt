@@ -1460,6 +1460,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/SceneWindow.cpp
     ${EDITOR_DIR}/window/ParticleEffectOverlay.cpp
     ${EDITOR_DIR}/window/ParticleEffectWindow.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerWindow.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerTimeline.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerProperties.cpp
+    ${EDITOR_DIR}/window/VisualEffectDesignerLayers.cpp
     ${EDITOR_DIR}/window/ParticleModuleRows.cpp
     ${EDITOR_DIR}/window/PrefabStageBar.cpp
     ${EDITOR_DIR}/window/ExternalChangeBar.cpp
@@ -1721,6 +1725,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/designer/VfxLibraryPanelLogic.cpp
     ${EDITOR_DIR}/vfx/designer/VfxBakePanel.cpp
     ${EDITOR_DIR}/vfx/designer/VfxPanelImage.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerPrefs.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerSelection.cpp
+    ${EDITOR_DIR}/vfx/designer/VfxDesignerModel.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
