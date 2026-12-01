@@ -73,6 +73,10 @@ public:
 	// drawn through a layer).
 	bool GetClipShapes(Element* element, ClipMaskGeometryList& out);
 
+	// Fork (#268): whether the layers (generated first when they are to be) draw only geometry, primitives and gradient
+	// shaders: no decorator, cross-fade or mask layer.
+	bool PaintsWithoutLayers(Element* element);
+
 private:
 	// One image of a cross-fade: its tiles, their colour weighted.
 	struct FadeImage {
@@ -86,7 +90,7 @@ private:
 		CompiledShader shader;
 		SharedPtr<const Decorator> decorator;
 		uintptr_t decorator_data = 0;
-		BoxArea clip_area = BoxArea::Border; // a decorator's (fork, S92-F2: the rounded clip box of GetClipShapes)
+		BoxArea clip_area = BoxArea::Border; // a decorator's or a masked image's (fork, S92-F2: the rounded clip box of GetClipShapes)
 		Geometry clip_mask; // rounded clip box: the anti-aliased shape the layer is masked with
 		// Fork (S92-F4): the clip box's fill area (relative to the element's border offset) and its box: the window of
 		// the mask's layers.
@@ -102,7 +106,14 @@ private:
 	};
 
 	void Generate(Element* element, const Rectanglef* canvas, Element* area_element);
+	// Generates the draws when they are to be (a property, or the offset they depend on, changed).
+	void Update(Element* element, const Rectanglef* canvas, Element* area_element);
+	// Fork (#265): whether the draw is an image under its rounded clip box that RenderClippedToBox draws.
+	static bool ClipsToBox(Element* element, RenderManager& render_manager, const Draw& draw);
 	void ReleaseDraws();
+	// Fork (#265): an image draw under its rounded clip box drawn with the box's shape as one more clip mask, false when the
+	// render interface draws no primitives (no analytic clips) or the box cannot be one.
+	static bool RenderClippedToBox(Element* element, RenderManager& render_manager, Draw& draw, Vector2f offset);
 
 	Kind kind;
 	bool dirty = true;

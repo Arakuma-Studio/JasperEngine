@@ -21,6 +21,8 @@
 
 namespace jasperengine::editor {
 
+    class ZipReader;
+
     struct PlayerInfo {
         static constexpr int SCHEMA_VERSION = 1;
 
@@ -132,8 +134,23 @@ namespace jasperengine::editor {
         // the release archive's size of that id (0 when this editor has no table entry)
         static uint64_t archiveSize(const std::string& id);
 
-        // this release's archive hashes
+        // this release's archive hashes (players, and engine libraries under "enginelib-<id>")
         static const std::vector<PlayerArchiveHash>& releaseHashes();
+
+        // What the engine library archives share with the players' (docs/specs/S102-prebuilt-engine-library.md R3, R4).
+        // `archive` against the table's entry `tableId` (`what` names it in messages); a table
+        // without entries (a development editor) takes it with a warning
+        static bool checkArchiveHash(const std::filesystem::path& archive, const std::string& tableId, const std::string& what,
+                                     const std::vector<PlayerArchiveHash>& known, std::vector<std::string>& warnings, std::string& error);
+        // `zip` extracted into a temporary sibling of root/id, each of `sha256s` (archive-relative
+        // path -> hex) re-hashed (`executables`: and made executable), then renamed into place,
+        // the previous one kept until the swap succeeds; nothing is left behind on a refusal
+        static bool installExtracted(ZipReader& zip, const std::filesystem::path& root, const std::string& id,
+                                     const std::map<std::string, std::string>& sha256s, bool executables, std::string& error);
+        // a release asset's bytes in a temporary file, handed to `use` (it goes after): `cancel`
+        // stops the transfer, `received` follows the bytes that arrived
+        static bool fetch(const std::string& url, const std::atomic<bool>* cancel, std::atomic<uint64_t>* received,
+                          const std::function<bool(const std::filesystem::path& file, std::string& error)>& use, std::string& error);
     };
 
 }

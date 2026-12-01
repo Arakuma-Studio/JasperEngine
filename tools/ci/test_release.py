@@ -2,8 +2,8 @@
 """Tests of tools/ci/release.sh (python3 -I tools/ci/test_release.py), against a stand-in gh on PATH
 that keeps its releases in a scratch directory: a release is a draft until every asset is on it at
 its size, a dry run stays a draft of its own tag, a re-run takes a failed run's draft at its own commit or
-re-uploads to a release of the same commit and refuses one of another, nightlies past the newest 14 go with their tags, and the
-version, channel and commit checks.
+re-uploads to a release of the same commit and refuses one of another, nightlies past the newest 14 go with their tags while
+stable and toolchain releases stay, and the version, channel and commit checks.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ S="$FAKE_STATE"
 echo "gh $*" >> "$S/calls.log"
 case "$1 $2" in
 "release list")
-    while read -r tag draft commit; do [[ "$tag" =~ ^nightly-[0-9]{8}$ ]] && echo "$tag $draft"; done < "$S/releases.txt"; true ;;
+    while read -r tag draft commit; do echo "$tag $draft"; done < "$S/releases.txt"; true ;;
 "release view")
     line="$(grep "^$3 " "$S/releases.txt")" || { echo "release not found" >&2; exit 1; }
     if [[ "$*" == *assets* ]]; then cat "$S/assets.txt" 2>/dev/null; true; else echo "$line" | awk '{print $2}'; fi ;;
@@ -162,6 +162,9 @@ class ReleaseTest(unittest.TestCase):
         lines = [f"nightly-202610{d:02d} false {str(d) * 40}"[:60] for d in range(1, 17)]
         lines.append("nightly-20261020 true x")
         lines.append("v0.7.1 false y")
+        # the permanent toolchain releases (S102 R18), older than every nightly and sorting after them
+        lines.append("toolchain-linux-x64-clang-23.1.6-r1 false z")
+        lines.append("toolchain-linux-x64-clang-22.1.0-r1 false z")
         (self.state / "releases.txt").write_text("\n".join(lines) + "\n")
         p = self.run_script("newest-nightly")
         self.assertEqual(p.stdout.split()[0], "nightly-20261016")
@@ -170,6 +173,9 @@ class ReleaseTest(unittest.TestCase):
         left = self.releases()
         self.assertEqual(sorted(t for t in left if t.startswith("nightly-")), [f"nightly-202610{d:02d}" for d in range(3, 17)])
         self.assertIn("v0.7.1", left)
+        self.assertIn("toolchain-linux-x64-clang-23.1.6-r1", left)
+        self.assertIn("toolchain-linux-x64-clang-22.1.0-r1", left)
+        self.assertNotIn("toolchain-", self.calls())
         self.assertIn("release delete nightly-20261001 --repo o/r --cleanup-tag --yes", self.calls())
 
     def test_check(self):

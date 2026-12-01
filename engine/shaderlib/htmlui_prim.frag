@@ -216,6 +216,8 @@ void main() {
             vec4 border = borderColor(p, v_a, v_b, v_c, v_d, dpdx, dpdy) * max(outer - inner, 0.0);
             color = border + v_color * fill * (1.0 - border.a);
         }
+        // the group opacity over fill and border (#273: an opacity leaf's box, as its layer)
+        color *= v_params.y;
     }else if (mode == 2 || mode == 3){
         // a shadow: its shape blurred by sigma (none: the shape's own antialiased edge), outside the
         // border box (outer), or the shape's outside blurred inside the padding box (inset). The
@@ -311,5 +313,5 @@ void main() {
 
     if (clip.params.x > 0.5)
         color *= htmluiClipCoverage(p, dpdx, dpdy);
-    g_finalColor = color;
+    g_finalColor = vec4(color.rgb * clip.scale.x, color.a);
 }

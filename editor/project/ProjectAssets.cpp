@@ -24,6 +24,8 @@
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
 #include "util/EntityPath.h"
+#include "Log.h"
+#include "registry/EntityRegistry.h"
 
 #include <algorithm>
 
@@ -123,6 +125,16 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
             ref.guid = found.guid;
         }
         if (ref.path != current) {
+            // a path that names another asset than the GUID (a hand-edited path, a stale GUID),
+            // not a moved file: the GUID wins, and that is said once (#348)
+            const AssetDatabase::Resolution named = ref.path.empty() ? AssetDatabase::Resolution() : assetDatabase.lookupPath(hint);
+            if (named.found() && named.guid != found.guid &&
+                    assetRefConflictsLogged.insert(site.locator() + "|" + hint + "|" + found.path).second) {
+                const std::string owner = site.entity != NULL_ENTITY ? "GameObject '" + registry->getEntityName(site.entity) + "' " : std::string();
+                Log::warn("%s%s names '%s', but its GUID is that of '%s', which it uses (the GUID wins): set the field again to use '%s'",
+                          owner.c_str(), (site.component.empty() ? site.field : site.component + "." + site.field).c_str(), ref.path.c_str(),
+                          current.c_str(), ref.path.c_str());
+            }
             ref.path = current;
             hintChanged = true;
         }

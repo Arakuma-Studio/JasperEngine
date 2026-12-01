@@ -221,6 +221,30 @@ async def test_path_fallback_and_prefab_rule(ed: Editor):
     await ed.call("list_missing_assets")
 
 
+async def test_path_and_guid_naming_two_assets_warn(ed: Editor):
+    """#348: a reference whose path and GUID name two existing assets draws the GUID's, and the load
+    says so (a moved file, whose old path is gone, says nothing: test_rename_touches_no_referrers)"""
+    original = (ed.project / "Closed.scene").read_bytes()
+    closed = yaml.safe_load(original)
+    brick = meta_guid(ed, "assets/textures/brick.png")
+    for entity in closed["entities"]:
+        if entity["name"] == "Spot":
+            entity["components"]["light"]["spotMask"]["path"] = "textures/mask.png"
+            entity["components"]["light"]["spotMask"]["guid"] = brick
+    (ed.project / "Closed.scene").write_text(yaml.safe_dump(closed, sort_keys=False))
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    try:
+        await ed.call("open_scene", scene="Closed.scene")
+        spot = await ed.call("get_entity", scene="Closed.scene", entity="Spot", components=["light"], properties=["spotMask"])
+        ed.check("brick.png" in json.dumps(spot), f"the GUID wins: {spot}")
+        console = await ed.call("read_console", since=cursor, limit=200)
+        warned = [e for e in console.get("entries", []) if "names 'textures/mask.png', but its GUID is that of" in e.get("message", "")]
+        ed.check(warned and "Spot" in warned[0]["message"] and "brick.png" in warned[0]["message"], f"no warning: {console}")
+    finally:
+        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
+        (ed.project / "Closed.scene").write_bytes(original)
+
+
 async def test_clear_is_undoable(ed: Editor):
     mask = meta_guid(ed, "assets/textures/mask.png")
     await ed.call("delete_asset", paths=["assets/textures/mask.png"])

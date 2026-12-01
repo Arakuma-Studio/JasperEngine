@@ -10,7 +10,7 @@
 //                bottom-left), i_d = uv rect; i_params.z = the texture slot + 1 (0: untextured)
 //   1 BOX:       i_a = border box (x, y, w, h), i_b/i_c = its radii x/y, i_d = border widths
 //                (top, right, bottom, left), i_e = the fill's insets, i_color = fill,
-//                i_border0..3 = border colours
+//                i_border0..3 = border colours, i_params.y = the group opacity over fill and border
 //   2 SHADOW_OUTER, 3 SHADOW_INSET: i_a = the shadow's shape, i_b/i_c = its radii, i_d = the
 //                clip box, i_e/i_f = its radii, i_params.y = sigma, i_color = the shadow colour
 //   4 GRADIENT:  i_a = the fill area, i_b/i_c = its radii, i_d = p and v, i_e = stop positions (or

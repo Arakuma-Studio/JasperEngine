@@ -789,6 +789,24 @@ bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Pref
     }
 }
 
+void editor::Project::resolveMaterialRefGuids(Material& material) const {
+    if (!assetDatabase.isOpen()) {
+        return;
+    }
+    const AssetIndex::Roots roots = getAssetRoots();
+    AssetRefSchema::forEachMaterialRef(material, std::string(), [&](AssetRef& ref, const AssetRefSite& site) {
+        if (!ref.guid.isNull() || ref.path.empty()) {
+            return;
+        }
+        // as a load resolves them (resolveRegistryAssetRefs): a path the database knows gets its GUID
+        const AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, AssetIndex::toProjectRelative(roots, site.base, ref.path),
+                                                                      site.expected, true, false);
+        if (found.found() && found.by != AssetDatabase::ResolvedBy::PathFallback) {
+            ref.guid = found.guid;
+        }
+    });
+}
+
 bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender, const std::string& document) const {
     if (!registry) {
         return false;
@@ -823,7 +841,12 @@ bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool up
             if (!found->second) continue;
             Material fileMaterial = *found->second;
             fileMaterial.name = AssetRef(normalizedPath, material.name.guid);
-            if (material != fileMaterial) {
+            // a reference by path alone (a file or a copy an older editor wrote) and one with the
+            // GUID its load resolved name the same asset: compared once both have their GUIDs
+            Material resolvedCopy = material;
+            resolveMaterialRefGuids(resolvedCopy);
+            resolveMaterialRefGuids(fileMaterial);
+            if (resolvedCopy != fileMaterial) {
                 updateFlags |= Catalog::getMaterialUpdateFlags(material, fileMaterial);
                 material = fileMaterial;
                 mesh.submeshes[submeshIndex].needUpdateTexture = true;

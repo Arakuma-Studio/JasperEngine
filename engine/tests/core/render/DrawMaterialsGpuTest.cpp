@@ -14,7 +14,11 @@
 //   ShaderVariantGpu: @require vertexnormals feeds a_normal without the v_normal varying
 //     (F13, AC13);
 //   TextureReadyGpu: Texture::isReady (Lua Texture.ready) is true once the GPU texture exists
-//     (F12, AC12).
+//     (F12, AC12);
+//   ShaderVariantGpu.MeshColourReachesTheShadersMainColour: Mesh.color writes a shader's main
+//     colour @property (#358); LibraryShaderMainTextureTakesTheBaseColourTexture: an unset main
+//     @texture draws the material's base colour texture (#47); ToonAlphaClipAndNormalMap:
+//     library:toon's ALPHA_CLIP and NORMAL_MAP (#98).
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -445,6 +449,174 @@ TEST_F(TextureReadyGpu, ReadyAfterLoad){
     ASSERT_NE(texture.getRender(), nullptr);
     EXPECT_TRUE(texture.isReady());
     texture.destroy();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/TintMain: a colour marked main times the vertex colour; shaders/NoColour: no colour
+    // to write and no read of the material's base colour (#358)
+    bool readMeshColour(const std::string& path, std::string& content){
+        if (path == "shaders/TintMain.vert" || path == "shaders/NoColour.vert"){
+            content = drawLibrarySource("library/surface.vert");
+            return !content.empty();
+        }
+        const bool tint = path == "shaders/TintMain.frag";
+        if (tint || path == "shaders/NoColour.frag"){
+            content = std::string("#version 450\n// @shader mesh\n// @require color\n// @state blend=opaque\n") +
+                      (tint ? "// @property tint color (1, 1, 1, 1) \"Tint\" main\n" : "// @property glow color (1, 1, 1, 1)\n") +
+                      "uniform u_fs_customParams { vec4 " + (tint ? "tint" : "glow") + "; } customParams;\n"
+                      "in vec4 v_color;\n"
+                      "out vec4 g_finalColor;\n"
+                      "#include \"includes/output.glsl\"\n"
+                      "void main(){ g_finalColor = finalizeColor(customParams." + (tint ? "tint" : "glow") + " * v_color); }\n";
+            return true;
+        }
+        return false;
+    }
+
+}
+
+// #358: Mesh.color writes the main colour of a library or project shader (which never read the
+// material's base colour, so the colour did nothing), and a shader with none says so once
+TEST_F(ShaderVariantGpu, MeshColourReachesTheShadersMainColour){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readMeshColour);
+    ShaderManifests::clearForks();
+    Primitive unlit(&scene);
+    unlit.createPlane(1.5f, 1.5f);
+    unlit.setPosition(-2.0f, 0.0f, 0.0f);
+    Material material = unlit.getMaterial();
+    material.shader = "library:unlit";
+    unlit.setMaterial(material);
+    Primitive tinted(&scene);
+    tinted.createPlane(1.5f, 1.5f);
+    tinted.setPosition(2.0f, 0.0f, 0.0f);
+    material = tinted.getMaterial();
+    material.shader = "shaders/TintMain";
+    tinted.setMaterial(material);
+    Primitive plain(&scene);
+    plain.createPlane(1.5f, 1.5f);
+    plain.setPosition(0.0f, 0.0f, 2.0f);
+    material = plain.getMaterial();
+    material.shader = "shaders/NoColour";
+    plain.setMaterial(material);
+    camera.setPosition(0.0f, 8.0f, 0.01f);
+    ASSERT_TRUE(settle());
+
+    LogCapture log;
+    unlit.setColor(1.0f, 0.0f, 0.0f);
+    tinted.setColor(0.0f, 1.0f, 0.0f);
+    plain.setColor(0.0f, 0.0f, 1.0f);
+    plain.setColor(0.0f, 0.0f, 1.0f);
+    ASSERT_TRUE(settle());
+    const DrawPixel red = at(Vector3(-2.0f, 0.0f, 0.0f));
+    EXPECT_GT(red.r, 200);
+    EXPECT_LT(red.g, 40) << "library:unlit kept its white base colour";
+    const DrawPixel green = at(Vector3(2.0f, 0.0f, 0.0f));
+    EXPECT_GT(green.g, 200);
+    EXPECT_LT(green.r, 40) << "the main colour was not written";
+    EXPECT_NEAR(unlit.getColor().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(tinted.getColor().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(tinted.getColor().x, 0.0f, 1e-4f);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Mesh color: shader 'shaders/NoColour'"), 1u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Mesh color"), 1u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #47: a model's texture is its material's base colour texture; switched to a library shader,
+// whose main @texture (u_baseTexture) nothing sets, it keeps drawing that texture, one changed
+// after the load too; a texture set on the shader's slot wins
+TEST_F(ShaderVariantGpu, LibraryShaderMainTextureTakesTheBaseColourTexture){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    plane.createPlane(6.0f, 6.0f);
+    plane.setReceiveLights(false);
+    Material material = plane.getMaterial();
+    material.baseColorTexture = solidTexture("p47-red", 255, 0, 0);
+    material.shader = "library:unlit";
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    DrawPixel pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.r, 200);
+    EXPECT_LT(pixel.g, 40) << "library:unlit drew its white default, not the model's texture";
+
+    material = plane.getMaterial();
+    material.baseColorTexture = solidTexture("p47-blue", 0, 0, 255);
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.b, 200);
+    EXPECT_LT(pixel.r, 40) << "the base colour texture changed after the load";
+
+    material = plane.getMaterial();
+    material.shaderTextures.push_back({"u_baseTexture", solidTexture("p47-green", 0, 255, 0)});
+    plane.setMaterial(material);
+    ASSERT_TRUE(settle());
+    pixel = at(Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_GT(pixel.g, 200);
+    EXPECT_LT(pixel.b, 40) << "the shader's own texture wins";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // a 2 x 2 texture of one RGBA colour (kept alive for the GPU upload)
+    Texture rgbaTexture(const std::string& id, uint8_t r, uint8_t g, uint8_t b, uint8_t a){
+        static std::map<std::string, std::vector<uint8_t>> kept;
+        std::vector<uint8_t>& pixels = kept[id];
+        pixels.clear();
+        for (int i = 0; i < 4; i++){
+            pixels.insert(pixels.end(), {r, g, b, a});
+        }
+        Texture texture;
+        texture.setData(id, TextureData(2, 2, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        return texture;
+    }
+
+}
+
+// #98: library:toon's ALPHA_CLIP cuts out what its base map's alpha leaves under the cutoff, and
+// its NORMAL_MAP turns the normal the lights read (a map leaning the surface away from the sun
+// darkens it)
+TEST_F(ShaderVariantGpu, ToonAlphaClipAndNormalMap){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.0f, -1.0f, 0.0f);
+    sun.setIntensity(3.0f);
+    Primitive cut(&scene);
+    cut.createPlane(1.5f, 1.5f);
+    cut.setPosition(-2.0f, 0.0f, 0.0f);
+    Material material = cut.getMaterial();
+    material.shader = "library:toon";
+    material.shaderFeatures = {"ALPHA_CLIP"};
+    material.shaderTextures.push_back({"u_baseTexture", rgbaTexture("p98-clear", 255, 255, 255, 0)});
+    cut.setMaterial(material);
+    Primitive flat(&scene);
+    flat.createPlane(1.5f, 1.5f);
+    flat.setPosition(0.0f, 0.0f, 0.0f);
+    material = flat.getMaterial();
+    material.shader = "library:toon";
+    flat.setMaterial(material);
+    Primitive bumped(&scene);
+    bumped.createPlane(1.5f, 1.5f);
+    bumped.setPosition(2.0f, 0.0f, 0.0f);
+    material = bumped.getMaterial();
+    material.shader = "library:toon";
+    material.shaderFeatures = {"NORMAL_MAP"};
+    // tangent-space (1, 0, 0): the surface turned side-on to the sun
+    material.shaderTextures.push_back({"u_normalTexture", rgbaTexture("p98-lean", 255, 128, 128, 255)});
+    bumped.setMaterial(material);
+    camera.setPosition(0.0f, 8.0f, 0.01f);
+    ASSERT_TRUE(settle());
+
+    const DrawPixel clipped = at(Vector3(-2.0f, 0.0f, 0.0f));
+    EXPECT_LT(clipped.r + clipped.g + clipped.b, 30) << "the clear base map is not cut out";
+    const DrawPixel lit = at(Vector3(0.0f, 0.0f, 0.0f));
+    const DrawPixel leaning = at(Vector3(2.0f, 0.0f, 0.0f));
+    EXPECT_GT(lit.r, 150);
+    EXPECT_LT(leaning.r + 60, lit.r) << "the normal map does not turn the normal: lit " << lit.r << " leaning " << leaning.r;
     EXPECT_NO_ENGINE_ERRORS();
 }
 

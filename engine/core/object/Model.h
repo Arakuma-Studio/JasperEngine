@@ -27,7 +27,8 @@ namespace jasperengine{
     class JASPERENGINE_API Model: public Mesh{
     public:
 
-        // component checkbox (Unity Behaviour.enabled): a disabled Model is skipped by its system
+        // component checkbox (Unity Behaviour.enabled): a disabled Model is skipped by its system,
+        // and its meshes (the parts') are hidden with it, as Mesh::setEnabled does
         void setEnabled(bool enabled);
         bool isEnabled() const;
         Model(Scene* scene);

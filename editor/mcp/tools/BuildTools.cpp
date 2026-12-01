@@ -35,6 +35,7 @@
 #include "Generator.h"
 #include "Out.h"
 #include "Project.h"
+#include "util/NativePluginMerge.h"
 #include "command/type/ShaderOverridesCmd.h"
 #include "cook/BuildReport.h"
 #include "cook/BuildReportHistory.h"
@@ -45,6 +46,7 @@
 #include "platform/AndroidTools.h"
 #include "platform/IosProject.h"
 #include "platform/ExternalTools.h"
+#include "toolchains/Toolchains.h"
 #include "util/BuiltPlayers.h"
 #include "BuildDevices.h"
 #include "pool/ShaderPool.h"
@@ -403,12 +405,17 @@ fs::path defaultOutputDir(Project* project, ExportMode mode) {
     return project->getProjectInternalPath() / "builds" / modeName(mode);
 }
 
-// An output folder an agent may build into: the user's saved export folder for the mode, the
-// default export location (or anything below it), or a folder inside the project's trusted roots.
-// Both outside folders are the user's: an agent can't set either (MCP never persists an output
-// folder, and preferences.default_export_dir is read-only over MCP).
+// The folder a build goes to when no output_dir is given: a player's is its platform's
+fs::path buildDefaultDir(Project* project, ExportMode mode, BuildPlatform platform) {
+    return mode == ExportMode::Player ? defaultPlayerDir(project, platform) : defaultOutputDir(project, mode);
+}
+
+// An output folder an agent may build into: the build's default (buildDefaultDir), the user's saved
+// export folder for the build, the default export location (or anything below one of them), or a
+// folder inside the project's trusted roots. Both outside folders are the user's: an agent can't set
+// either (MCP never persists an output folder, and preferences.default_export_dir is read-only over MCP).
 // "" when allowed, else the refusal (the agent can't make the editor write a build anywhere else)
-std::string outputDirRefusal(Project* project, const fs::path& outputDir, ExportMode mode) {
+std::string outputDirRefusal(Project* project, const fs::path& outputDir, ExportMode mode, BuildPlatform platform) {
     const fs::path where = safewrite::resolvedPath(outputDir);
     auto below = [&](const fs::path& dir) {
         if (dir.empty()) return false;
@@ -428,14 +435,18 @@ std::string outputDirRefusal(Project* project, const fs::path& outputDir, Export
         }
         return false;
     };
+    // the build's own default is the editor's choice, also when it is the project's .jasperengine/builds
+    const fs::path ownDefault = buildDefaultDir(project, mode, platform);
+    if (below(ownDefault) && !hiddenUnder(ownDefault)) return std::string();
     const fs::path file = project->getProjectPath() / "project.yaml";
-    std::vector<fs::path> allowed = { AppSettings::getExportTargetDir(file, settingsModeKey(mode)),
-                                      AppSettings::getDefaultExportDirectory(), defaultOutputDir(project, mode) };
+    const std::string key = mode == ExportMode::Player ? playerSettingsKey(platform) : settingsModeKey(mode);
+    std::vector<fs::path> allowed = { AppSettings::getExportTargetDir(file, key), AppSettings::getDefaultExportDirectory() };
     for (const fs::path& root : McpRefs::trustedRoots(project)) allowed.push_back(root);
+    const std::string fallback = "use " + FileUtils::pathToGenericUtf8(ownDefault) + ", the default output folder.";
     for (const fs::path& dir : allowed) {
         if (hiddenUnder(dir)) {
             return "output_dir " + FileUtils::pathToGenericUtf8(outputDir) + " resolves under a hidden folder (.jasperengine and the "
-                   "like are the editor's): choose an output folder that is not inside one.";
+                   "like are the editor's): choose an output folder that is not inside one, or " + fallback;
         }
     }
     for (const fs::path& dir : allowed) {
@@ -443,7 +454,7 @@ std::string outputDirRefusal(Project* project, const fs::path& outputDir, Export
     }
     return "output_dir " + FileUtils::pathToGenericUtf8(outputDir) + " is not the export folder chosen for this project, the default "
            "export location or a folder of the project. Fix: choose the output folder in Build Settings (or Preferences' default "
-           "export folder), or omit output_dir.";
+           "export folder), or " + fallback;
 }
 
 std::string stripAnsi(const std::string& line) {
@@ -705,6 +716,12 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         result["compile_reasons"] = report.compileReasons;
         result["carried"] = report.carried;
         result["player_id"] = report.playerId;
+        // S103 R15: an Android Compile build's route, template and ABIs
+        if (report.androidRoute != AndroidRoute::None) {
+            result["android_route"] = androidRouteName(report.androidRoute);
+            if (!report.androidTemplate.empty()) result["android_template"] = report.androidTemplate;
+            result["android_abis"] = report.androidAbis;
+        }
         // S34: the engine modules the build ships, and the first reason of each
         result["modules"] = report.modules;
         for (const std::string& module : report.modules)
@@ -714,6 +731,12 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
+    }
+    // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
+    if (!r.result.engineLibrary.empty()) {
+        result["engine_library"] = r.result.engineLibrary == "prebuilt" ? "prebuilt " + r.result.engineLibraryId : r.result.engineLibrary;
+        result["engine_library_reasons"] = r.result.engineLibraryReasons;
+        if (!r.result.engineLibraryNext.empty()) result["next"] = r.result.engineLibraryNext;
     }
     // every mode's warnings (W-..., next to the compiler's: a source export ships the same clips and
     // notices) and notes
@@ -732,7 +755,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["stripped_count"] = r.result.strippedCount;
             result["stripped_bytes"] = r.result.strippedBytes;
             if (r.result.strippedCount > 0)
-                result["next"] = "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
+                result["next"] = (result.contains("next") ? result["next"].get<std::string>() + "; " : std::string()) +
+                                 "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
                                  "player.always_include (set_project_settings)";
         }
         std::string message;
@@ -1088,11 +1112,11 @@ void buildProjectTool(const CallPtr& call) {
         outputDir = FileUtils::pathFromUtf8(profile.outputDir);
         if (outputDir.is_relative()) outputDir = project->getProjectPath() / outputDir;
     } else {
-        outputDir = mode == ExportMode::Player ? defaultPlayerDir(project, platform) : defaultOutputDir(project, mode);
+        outputDir = buildDefaultDir(project, mode, platform);
     }
     outputDir = outputDir.lexically_normal();
     if (outputDir.filename().empty()) outputDir = outputDir.parent_path();
-    if (const std::string refusal = outputDirRefusal(project, outputDir, mode); !refusal.empty()) {
+    if (const std::string refusal = outputDirRefusal(project, outputDir, mode, platform); !refusal.empty()) {
         call->fail(refusal);
         return;
     }
@@ -1457,7 +1481,7 @@ void generateShadersTool(const CallPtr& call) {
     }
     ExportConfig config;
     config.targetDir = FileUtils::pathFromUtf8(target).lexically_normal();
-    if (const std::string refusal = outputDirRefusal(project, config.targetDir, ExportMode::Desktop); !refusal.empty()) {
+    if (const std::string refusal = outputDirRefusal(project, config.targetDir, ExportMode::Desktop, hostBuildPlatform()); !refusal.empty()) {
         call->fail(refusal);
         return;
     }
@@ -1794,9 +1818,19 @@ void getBuildInfoTool(const CallPtr& call) {
         const std::optional<PlayerInfo> runtime =
             PlayerRuntimes::find(Exporter::playerIdFor(config, project->isDevelopmentBuild()), {}, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        // S103: an Android Compile build's route, and the managed tools it lacks
+        if (target == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
+            toolchains::ProbeContext context;
+            context.androidTargetSdk = project->getAndroidProjectSettings().targetSdk;
+            missingTools = Json::array();
+            for (const toolchains::Probe& probe :
+                 toolchains::probeAll({choice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context))
+                if (!probe.ok()) missingTools.push_back(probe.displayName + ": " + probe.message + (probe.next.empty() ? "" : " (" + probe.next + ")"));
+        }
         platforms[buildPlatformName(target)] = {{"target", project->isTargetPlatform(target)},
                                                 {"method", buildMethodName(choice.method)},
                                                 {"compile_reasons", choice.reasons},
+                                                {"android_route", androidRouteName(choice.androidRoute)},
                                                 {"carried", choice.method == BuildMethod::Prebuilt ? choice.carried : std::vector<std::string>{}},
                                                 {"tools_missing", missingTools},
                                                 {"output_dir", FileUtils::pathToGenericUtf8(defaultPlayerDir(project, target))}};
@@ -1884,6 +1918,21 @@ void getBuildInfoTool(const CallPtr& call) {
                 data["shaders_job_id"].get<std::string>() + " until it ends, then get_build_info again.";
     }
     for (const UnreadableScene& scene : list.unreadableScenes) text += " Cannot read scene " + scene.path + ": " + scene.error + ".";
+    // S103 R25: the drop-in native plugins' conflicts and missing values fail builds; each names its fix
+    {
+        const NativePluginMerge::Effective native = NativePluginMerge::compute(*project);
+        const std::string errors = native.errorFor("all");
+        if (!errors.empty()) {
+            Json lines = Json::array();
+            for (const NativePluginMerge::Conflict& conflict : native.conflicts) lines.push_back({{"platforms", conflict.platforms}, {"error", conflict.message}});
+            for (const NativePluginMerge::MissingValue& value : native.missing) {
+                lines.push_back({{"platforms", value.platforms}, {"error", value.message},
+                                 {"next", "set_project_settings {\"values\": {\"native_plugins." + value.plugin + "." + value.value + "\": \"...\"}}"}});
+            }
+            data["native_plugin_errors"] = lines;
+            text += " Native plugins: " + errors;
+        }
+    }
     // the Run Devices (R21): probing spawns processes, so only when asked, off the main thread
     if (args.value("devices", false)) {
         builddevice::replyWithDevices(call, project, text, data);
