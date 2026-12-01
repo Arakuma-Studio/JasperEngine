@@ -50,8 +50,9 @@ using namespace jasperengine::test;
 namespace {
 
     // a square floor of `side` metres at y 0 centred on (cx, cz), facing up, of n x n quads, both UV
-    // sets spanning it (u along x, v along z)
-    void bakedFloor(Mesh& floor, Scene& scene, float side, float cx, float cz, int n = 1){
+    // sets spanning it (u along x, v along z); white vertex colours with `colors` (variants no other
+    // test made: 'Vc4')
+    void bakedFloor(Mesh& floor, Scene& scene, float side, float cx, float cz, int n = 1, bool colors = false){
         MeshComponent& mesh = floor.getComponent<MeshComponent>();
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
         mesh.numSubmeshes = 1;
@@ -60,6 +61,8 @@ namespace {
         mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
         mesh.buffer.addAttribute(AttributeType::TEXCOORD2, 2);
         mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        if (colors)
+            mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         for (int j = 0; j <= n; j++){
             for (int i = 0; i <= n; i++){
                 const float u = (float)i / (float)n;
@@ -68,6 +71,8 @@ namespace {
                 mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2(u, v));
                 mesh.buffer.addVector2(AttributeType::TEXCOORD2, Vector2(u, v));
                 mesh.buffer.addVector3(AttributeType::NORMAL, Vector3(0.0f, 1.0f, 0.0f));
+                if (colors)
+                    mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
             }
         }
         std::vector<uint16_t> indices;
@@ -616,11 +621,12 @@ TEST_F(BakedLightingGpu, NoShadowAtlasBoundWithoutShadowCasters){
 // lighting" warning and no variant_without_baked_lighting entry, before or after its own variant
 // comes. A first floor makes the plain variant ready; the builder holds the baked variants
 // "building" (the ShaderPool hook LightingGpu's OIT test uses) while a second floor, the receiver,
-// loads (a loaded mesh keeps its variant until the new one is made, so only a first load stands in)
+// loads (a loaded mesh keeps its variant until the new one is made, so only a first load stands in).
+// Both floors have vertex colours: the pool keeps what earlier tests made, and none made these
 TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
     JASPER_REQUIRE_GPU();
     Mesh plainFloor(&scene);
-    bakedFloor(plainFloor, scene, 8.0f, 0.0f, -9.0f);
+    bakedFloor(plainFloor, scene, 8.0f, 0.0f, -9.0f, 1, true);
     Light light(&scene);
     roomLight(light, false);
     ASSERT_TRUE(render());
@@ -640,7 +646,7 @@ TEST_F(BakedLightingGpu, StandInIsNotABakedFallback){
 
     LogCapture log;
     Mesh floor(&scene);
-    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f);
+    bakedFloor(floor, scene, 8.0f, 0.0f, 0.0f, 1, true);
     HandBake bake(ROOM_PAGE, 1, 0);
     bake.light(light, 0);
     bake.mask(bake.receiver(floor, 0, 0, ROOM_SIZE), 0, roomCoverage);
