@@ -165,6 +165,7 @@ namespace jasperengine{
 		bool steppingWorld3D = false;
 		// the Jolt world is made when the scene first needs it (a body, a query): editor
 		// previews, thumbnails and UI scenes never pay for it
+		bool editTime = false;
 		bool world3DReady = false;
 		void ensureWorld3D();
 		// pair filter changes asked for inside a step (Jolt's job threads read the filter then),
@@ -958,11 +959,16 @@ namespace jasperengine{
 		void addBroadPhaseLayer3D(uint8_t index, uint32_t groupsToInclude, uint32_t groupsToExclude);
 #endif
 
-		// Bodies exist only in Play: a paused scene (the editor's edit-time scenes, which the
-		// Scene view loads when it shows one) gets none, whenever that happens; loadBodies() makes them
+		// Bodies exist only in Play: an edit-time scene (setEditTime, the editor's; the Scene view
+		// loads one when it shows it) gets none from its load, whenever that comes; any other
+		// scene, a game's paused one included, gets them as before. loadBodies() makes them
 		void load() override;
-		// the bodies and joints of the scene now, paused or not (Play start, the scripts' start)
+		// the bodies and joints of the scene now (Play start, the scripts' start)
 		void loadBodies();
+		// The editor's edit-time scene: load() makes no bodies (the editor clears it when the
+		// scene plays, and sets it again at Stop after releasing what the Play left)
+		void setEditTime(bool value);
+		bool isEditTime() const;
 		// loadBodies() before the scene's scripts start (ScriptRuntime::awakeScene), which is before
 		// the Engine shows the scene: their init queries its colliders (#437). A collider whose
 		// model still parses on a worker has that model loaded now.

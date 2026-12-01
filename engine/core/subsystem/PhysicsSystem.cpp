@@ -4333,10 +4333,18 @@ void PhysicsSystem::load(){
     // Showing an edit-time scene in the Scene view loads it (Engine::setScene): bodies made
     // then were whatever colliders existed at that frame, so an edit-time query saw some or
     // none depending on when the view switched (query_physics' "no collider at edit time")
-    if (paused){
+    if (editTime){
         return;
     }
     loadBodies();
+}
+
+void PhysicsSystem::setEditTime(bool value){
+    editTime = value;
+}
+
+bool PhysicsSystem::isEditTime() const{
+    return editTime;
 }
 
 void PhysicsSystem::loadBodies(){
