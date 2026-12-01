@@ -336,6 +336,8 @@ async def test_an_s50_import_keeps_its_mapping_until_upgraded(ed: Editor):
     await ed.call("sync_files", full=True)
     sid = (await ed.call("open_scene", scene="S50 Import.scene"))["scene"]["id"]
     grid = (await ed.call("find_entities", scene=sid, name="s50"))["entities"][0]["id"]
+    loaded = (await ed.call("get_entity", scene=sid, entity=grid, components=["grid"]))["components"]["grid"]
+    ed.check(loaded.get("linked") and "s50.tmj" in json.dumps(loaded.get("importSource")), f"the fixture's S50 link loaded: {loaded}")
     # another size too: a change inside the file system's time granularity is still seen
     (folder / "s50.tmj").write_text(json.dumps(tiled_map([2, 2, 2, 0]), indent=1))
     synced = await ed.call("sync_files", paths=[S50_MAP])
