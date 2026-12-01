@@ -1,11 +1,13 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// VFX R21, R22, R80-R86, AC33, AC34, AC40: the library reads each kind's file format from the
-// three scopes, lists and searches them, names the nearest id on a miss, saves a Starter, Kit or
-// Layer Preset that reads back, moves deleted items to the trash, refuses denied terms, and its
-// entries drive edit_vfx's use, add_layer, apply_style and apply_color_scheme. Kits merge with fresh
-// ids and leave the effect's layers as they were.
+// VFX R21, R22, R55, R80-R86, AC33, AC34, AC40: the library reads each kind's file format from
+// the three scopes (Starters in family folders too), lists and searches them, names the nearest id
+// on a miss, saves a Starter, Kit or Layer Preset that reads back, moves deleted items to the
+// trash, holds built-ins (not project or user items) to the denied terms and to a clean read, and
+// its entries drive edit_vfx's use, add_layer, apply_style and apply_color_scheme. Kits merge with
+// fresh ids and leave the effect's layers as they were; every built-in Kit merges. The built-in
+// images are embedded with it.
 
 #include "vfx/VfxLibrary.h"
 #include "vfx/VfxOps.h"
@@ -63,8 +65,7 @@ namespace {
                       "placement": {"path": "swing"}, "gradient": "main"},
             "flash": {"name": "Flash", "type": "screen", "order": 1, "start": {"at": "hit"}, "duration": 0.2}
         },
-        "library": {"id": "kit/impact", "name": {"en": "Impact Kit"}, "tags": ["impact"], "provenance": {"source": "test"},
-                    "slots": {"marker": "hit", "path": "swing", "role": "main"}}})";
+        "library": {"id": "kit/impact", "name": {"en": "Impact Kit"}, "tags": ["impact"], "provenance": {"source": "test"}}})";
 
     const char* const kVfxLibStarter = R"({"format": "jasperengine.vfx", "version": 1, "duration": 1.2,
         "layers": {"core": {"name": "Core", "type": "mesh", "order": 0, "duration": 0.7, "shape": "sphere"}},
@@ -88,7 +89,7 @@ namespace {
             {"gradients/fire.json", kVfxLibFire},
             {"color-schemes/blood.json", kVfxLibBlood},
             {"kits/impact.vfx", kVfxLibKit},
-            {"starters/test_burst.vfx", kVfxLibStarter},
+            {"starters/blast/test_burst.vfx", kVfxLibStarter},
         };
     }
 
@@ -241,26 +242,29 @@ TEST(VfxLibrary, ScopesSaveReadBackAndDeleteToTrash){
     EXPECT_TRUE(tmp.exists("project/EditorSettings/VfxLibrary/.trash/1000/layer-presets/blade.json"));
 }
 
-TEST(VfxLibrary, DeniedTermsAreRefused){
+TEST(VfxLibrary, DeniedTermsBindBuiltinsOnly){
     EXPECT_EQ(ev::vfxDeniedTerm("Crescent Slash Remix"), "crescent slash");
     EXPECT_EQ(ev::vfxDeniedTerm("made with VFX.LAB"), "vfx lab");
     EXPECT_EQ(ev::vfxDeniedTerm("Moon Arc"), "");
     // whole words only
     EXPECT_EQ(ev::vfxDeniedTerm("Toon Blaster"), "");
 
+    // AC34 is about what the editor ships: a project or user item may take any name
     test::TempDir tmp;
     ev::VfxLibrary lib;
     lib.setBuiltinFiles(vfxLibBuiltins());
     lib.setProject(tmp.path());
+    lib.setUserDir(tmp.path() / "user");
     ev::VfxLibrarySaveRequest request;
     request.kind = ev::VfxLibraryKind::Starter;
     request.scope = ev::VfxLibraryScope::Project;
     request.slug = "boom";
     request.nameEn = "Toon Blast";
+    request.tags = {"level up"};
     const ev::VfxLibraryWriteResult r = lib.save(vfxLibDoc(), request);
-    EXPECT_FALSE(r.ok);
-    EXPECT_NE(r.error.find("toon blast"), std::string::npos) << r.error;
-    request.nameEn = "Boom";
+    EXPECT_TRUE(r.ok) << r.error;
+    request.scope = ev::VfxLibraryScope::User;
+    EXPECT_TRUE(lib.save(vfxLibDoc(), request).ok);
     request.slug = "Boom!";
     EXPECT_FALSE(lib.save(vfxLibDoc(), request).ok);
 
@@ -269,6 +273,58 @@ TEST(VfxLibrary, DeniedTermsAreRefused){
     entry.nameEn = "Brush Cut";
     ASSERT_EQ(ev::vfxEntryDeniedTerms(entry).size(), 1u);
     EXPECT_EQ(ev::vfxEntryDeniedTerms(entry)[0], "id: ink slash");
+}
+
+TEST(VfxLibrary, StartersInFamilyFoldersInEveryScope){
+    test::TempDir tmp;
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(vfxLibBuiltins());
+    lib.setProject(tmp.path() / "project");
+    const ev::VfxLibraryEntry* builtin = lib.find(ev::VfxLibraryKind::Starter, "blast/test_burst");
+    ASSERT_NE(builtin, nullptr);
+    EXPECT_EQ(builtin->family, "blast");
+    EXPECT_EQ(builtin->builtinPath, "starters/blast/test_burst.vfx");
+
+    // a project Starter in a family folder, beside one directly in starters/
+    tmp.write("project/EditorSettings/VfxLibrary/starters/blast/my_burst.vfx", kVfxLibStarter);
+    tmp.write("project/EditorSettings/VfxLibrary/starters/flat.vfx", kVfxLibStarter);
+    const ev::VfxLibraryEntry* nested = lib.find(ev::VfxLibraryKind::Starter, "project/blast/my_burst");
+    ASSERT_NE(nested, nullptr) << (lib.problems().empty() ? std::string() : lib.problems().front());
+    EXPECT_EQ(nested->family, "blast");
+    EXPECT_EQ(nested->scope, ev::VfxLibraryScope::Project);
+    const ev::VfxLibraryEntry* flat = lib.find(ev::VfxLibraryKind::Starter, "project/flat");
+    ASSERT_NE(flat, nullptr);
+    EXPECT_EQ(flat->family, "project");
+
+    // the trash keeps the family folder
+    const ev::VfxLibraryWriteResult removed = lib.deleteToTrash(ev::VfxLibraryKind::Starter, "project/blast/my_burst", 7);
+    ASSERT_TRUE(removed.ok) << removed.error;
+    ASSERT_EQ(removed.writes.size(), 2u);
+    EXPECT_EQ(removed.writes[0].path.generic_string(),
+              (tmp.path() / "project" / "EditorSettings" / "VfxLibrary" / ".trash" / "7" / "starters" / "blast" / "my_burst.vfx").generic_string());
+    vfxLibCommit(tmp, removed.writes);
+    EXPECT_EQ(lib.find(ev::VfxLibraryKind::Starter, "project/blast/my_burst"), nullptr);
+    EXPECT_NE(lib.find(ev::VfxLibraryKind::Starter, "project/flat"), nullptr);
+}
+
+TEST(VfxLibrary, BuiltinDocumentsMustReadClean){
+    // a member the codec does not know is kept in a project file, but a built-in is a load problem
+    std::string kit = kVfxLibKit;
+    const std::string marker = "\"provenance\": {\"source\": \"test\"}}}";
+    ASSERT_NE(kit.find(marker), std::string::npos);
+    kit.replace(kit.find(marker), marker.size(), "\"provenance\": {\"source\": \"test\"}, \"slots\": {\"marker\": \"hit\"}}}");
+    std::map<std::string, std::string> files = vfxLibBuiltins();
+    files["kits/impact.vfx"] = kit;
+    ev::VfxLibrary lib;
+    lib.setBuiltinFiles(files);
+    EXPECT_TRUE(lib.entries(ev::VfxLibraryKind::Kit).empty());
+    ASSERT_EQ(lib.problems().size(), 1u);
+    EXPECT_NE(lib.problems()[0].find("kits/impact.vfx"), std::string::npos) << lib.problems()[0];
+
+    test::TempDir tmp;
+    tmp.write("user/kits/impact.vfx", kit);
+    lib.setUserDir(tmp.path() / "user");
+    EXPECT_NE(lib.find(ev::VfxLibraryKind::Kit, "user/impact"), nullptr);
 }
 
 TEST(VfxLibrary, ProvenanceAndDeniedTerms){
@@ -286,6 +342,71 @@ TEST(VfxLibrary, BuiltinsReadClean){
     ev::VfxLibrary lib;
     for (const ev::VfxLibraryKind kind : ev::VFX_LIBRARY_KINDS) lib.entries(kind);
     for (const std::string& problem : lib.problems()) ADD_FAILURE() << problem;
+    // R21, R22, R86, R85, R82, R80: every file the editor embeds is an entry
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::LayerPreset).size(), 25u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::SurfaceStyle).size(), 10u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Gradient).size(), 12u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::ColorScheme).size(), 10u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Kit).size(), 5u);
+    EXPECT_EQ(lib.entries(ev::VfxLibraryKind::Starter).size(), 26u);
+
+    // each reads as its kind
+    for (const ev::VfxLibraryEntry& e : lib.entries(ev::VfxLibraryKind::LayerPreset)){
+        ev::VfxLayerPreset preset;
+        std::string error;
+        EXPECT_TRUE(ev::VfxLibrary::layerPreset(e, preset, &error)) << e.builtinPath << ": " << error;
+        EXPECT_EQ(e.id.find('/'), std::string::npos) << e.id;
+    }
+    for (const ev::VfxLibraryEntry& e : lib.entries(ev::VfxLibraryKind::SurfaceStyle)){
+        ev::VfxSurfaceStyle style;
+        std::string error;
+        EXPECT_TRUE(ev::VfxLibrary::surfaceStyle(e, style, &error)) << e.builtinPath << ": " << error;
+        // R22: Halftone, Solid Paint and Hot Glow keep the layer's gradient
+        EXPECT_EQ(style.keepsGradient, e.id == "halftone" || e.id == "solid_paint" || e.id == "hot_glow") << e.id;
+    }
+    const ev::VfxLibraryEntry* shockwave = lib.find(ev::VfxLibraryKind::LayerPreset, "shockwave");
+    ASSERT_NE(shockwave, nullptr);
+    ev::VfxLayerPreset preset;
+    ASSERT_TRUE(ev::VfxLibrary::layerPreset(*shockwave, preset));
+    EXPECT_EQ(preset.layer.name, "Shockwave");
+    EXPECT_TRUE(preset.gradients.contains("main"));
+    const ev::VfxLibraryEntry* starter = lib.find(ev::VfxLibraryKind::Starter, "blast/cartoon_fireball");
+    ASSERT_NE(starter, nullptr);
+    EXPECT_EQ(starter->family, "blast");
+    EXPECT_NE(lib.find(ev::VfxLibraryKind::Kit, "kit/manga_punch"), nullptr);
+}
+
+TEST(VfxLibrary, BuiltinKitsMergeIntoAnEffect){
+    ev::VfxLibrary lib;
+    ev::VfxOpContext ctx;
+    ctx.library = &lib;
+    ASSERT_EQ(lib.entries(ev::VfxLibraryKind::Kit).size(), 5u);
+    for (const ev::VfxLibraryEntry& e : lib.entries(ev::VfxLibraryKind::Kit)){
+        SCOPED_TRACE(e.id);
+        vfx::VfxDocument kit;
+        ASSERT_TRUE(ev::VfxLibrary::document(e, kit));
+        vfx::VfxDocument doc = vfxLibDoc();
+        const size_t before = doc.layers.size();
+        ev::VfxOpResult r;
+        vfx::Json op = ev::VfxLibrary::useOp(e);
+        // onto the effect's impact when the kit has one (its first marker is its anchor)
+        if (!kit.markers.empty()) op["at"] = "impact";
+        ASSERT_TRUE(ev::applyOps(doc, vfx::Json::array({op}), ctx, r)) << ev::vfxOpErrorText(r.error);
+        EXPECT_EQ(doc.layers.size(), before + kit.layers.size());
+        EXPECT_EQ(r.addedLayers.size(), kit.layers.size());
+    }
+}
+
+TEST(VfxLibrary, BuiltinImagesAreEmbedded){
+    std::string bytes;
+    ASSERT_TRUE(ev::vfxBuiltinResource("vfx/patterns/clouds.png", bytes));
+    ASSERT_GT(bytes.size(), 8u);
+    EXPECT_EQ(bytes.substr(1, 3), "PNG");
+    ASSERT_TRUE(ev::vfxBuiltinResource("vfx/sprites/star.png", bytes));
+    EXPECT_EQ(bytes.substr(1, 3), "PNG");
+    EXPECT_FALSE(ev::vfxBuiltinResource("vfx/patterns/none.png", bytes));
+    EXPECT_FALSE(ev::vfxBuiltinResource("patterns/clouds.png", bytes));
+    EXPECT_FALSE(ev::vfxBuiltinResource("vfx/layer-presets/shockwave.json", bytes));
 }
 
 TEST(VfxLibrary, MergeKeepsExistingLayers){
