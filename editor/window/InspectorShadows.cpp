@@ -18,6 +18,7 @@
 #include "command/type/ScenePropertyCmd.h"
 #include "component/LightComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "lighting/LightModeRules.h"
 #include "render/shadow/CascadeFit.h"
 #include "render/shadow/ShadowTiers.h"
 
@@ -69,8 +70,10 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             if (LightComponent* other = scene->findComponent<LightComponent>(entity))
                 mixed = mixed || other->getShadowType() != current;
         }
-        propertyHeader("Shadow Type");
-        ImGui::SetNextItemWidth(-1);
+        // S105 R65: a Mixed light's static shadows come from the bake, these are its moving objects'
+        const bool baked = lightmode::isMixed(light);
+        propertyHeader(baked ? "Dynamic Shadows" : "Shadow Type");
+        ImGui::SetNextItemWidth(baked ? -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
         if (ImGui::BeginCombo("##shadow_type", mixed ? "—" : shadowTypeNames[(int)current])){
             for (int t = 0; t < 3; t++){
                 if (ImGui::Selectable(shadowTypeNames[t], !mixed && (int)current == t)){
@@ -85,9 +88,26 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             }
             ImGui::EndCombo();
         }
+        if (baked){
+            ImGui::SameLine();
+            helpMarker("Shadow maps of the objects that are not baked (moving ones). Static shadows come from the bake: Soft or Hard "
+                       "and the Source Radius are bake inputs of this Mixed light (needs a bake).");
+        }
     }
 
     if (!light.shadows){
+        // S105 R65: the bake reads a Mixed light's Soft Shadows and Source Radius with Dynamic Shadows off too
+        if (lightmode::isMixed(light)){
+            RowSettings settingsSoft;
+            settingsSoft.help = "Soft or hard baked shadows from static geometry. A bake input of this Mixed light (needs a bake).";
+            propertyRow(RowPropertyType::Bool, cpType, "softShadows", "Soft Shadows", sceneProject, entities, settingsSoft);
+            RowSettings settingsRadius;
+            settingsRadius.stepSize = 0.01f;
+            settingsRadius.format = "%.2f";
+            settingsRadius.help = "Metres of the light's emitting sphere: how soft its baked shadows get away from their caster. A bake "
+                                  "input of this Mixed light (needs a bake).";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "shadowSourceRadius", "Source Radius", sceneProject, entities, settingsRadius);
+        }
         endTable();
         return;
     }
@@ -225,7 +245,8 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
         settingsRadius.format = "%.2f";
         settingsRadius.help = "Metres of the light's emitting sphere: how soft its shadows get away from their caster. " +
             std::string(light.type == LightType::POINT ? "Point lights filter with the Vogel disk at High and Ultra (no PCSS across cube faces)."
-                                                       : (pcssTier ? "" : pcssNote));
+                                                       : (pcssTier ? "" : pcssNote)) +
+            (lightmode::isMixed(light) ? " A bake input of this Mixed light (needs a bake)." : "");
         propertyRow(RowPropertyType::FloatPositive, cpType, "shadowSourceRadius", "Source Radius", sceneProject, entities, settingsRadius);
     }
 

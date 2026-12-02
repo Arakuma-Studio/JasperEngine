@@ -18,14 +18,21 @@ namespace jasperengine{
     // wires alone (the editor's line overlay, SceneRender), Shaded Wireframe both, LOD Level
     // tints each mesh by the level it draws (the two of a fade dithered: striped), Overdraw adds
     // a constant heat per layer, without depth, Vertex Color draws each mesh unlit in its raw
-    // vertex colour (V1 R102: ViewVertexColorChannel)
+    // vertex colour (V1 R102: ViewVertexColorChannel). S105 R69's baked lighting modes draw the
+    // baked receivers by their bake (the other meshes in a flat slate): Baked Shadow Mask their
+    // coverage in grey (the selected Mixed light's alone, RenderSystem::setBakedViewLight),
+    // Lightmap Texel Density a checker of their texels tinted blue (dense) to red (sparse), Baked
+    // Bounce their summed bounce light alone. Saved by name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
         SHADED_WIREFRAME,
         LOD_LEVEL,
         OVERDRAW,
-        VERTEX_COLOR
+        VERTEX_COLOR,
+        BAKED_SHADOW_MASK,
+        LIGHTMAP_TEXEL_DENSITY,
+        BAKED_BOUNCE
     };
 
     // What the Vertex Color Draw Mode shows: the colour, or one channel as grey (A over a

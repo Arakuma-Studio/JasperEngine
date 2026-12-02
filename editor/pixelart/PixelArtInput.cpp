@@ -428,8 +428,10 @@ namespace {
         for (Entity entity : sp.entities){
             if (!scene->isEntityCreated(entity) || !selected(entity))
                 continue;
+            // (not gated on numSubmeshes: a sprite or tilemap just created holds its texture in
+            // submeshes[0] before a frame builds its quad, and a check can come first)
             const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-            if (const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity); sprite && mesh && mesh->numSubmeshes > 0){
+            if (const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity); sprite && mesh){
                 PixelArtDrawable d = base(entity, DrawableKind::Sprite);
                 const Material& material = mesh->submeshes[0].material;
                 d.textureField = "mesh.submeshes[0].material.baseColorTexture";
@@ -451,7 +453,7 @@ namespace {
                     facts.spriteMaterials.emplace(d.spriteMaterial, entity);
                 }
                 push(std::move(d), (int)sprite->pivotPreset);
-            }else if (const TilemapComponent* tilemap = scene->findComponent<TilemapComponent>(entity); tilemap && mesh && mesh->numSubmeshes > 0){
+            }else if (const TilemapComponent* tilemap = scene->findComponent<TilemapComponent>(entity); tilemap && mesh){
                 PixelArtDrawable d = base(entity, DrawableKind::Tilemap);
                 const Material& material = mesh->submeshes[0].material;
                 d.textureField = "mesh.submeshes[0].material.baseColorTexture";

@@ -988,6 +988,67 @@ void MeshBvh::raycastAll(const MeshBvhRay& ray, std::vector<MeshBvhHit>& hits) c
     keepNearest(hits, MAX_ALL_HITS);
 }
 
+bool MeshBvh::raycastAny(const MeshBvhRay& ray, const MeshBvhAnyHitFilter* filter) const{
+    const FaceTest faceTest(ray.faces);
+    auto hits = [&](const Triangle& triangle){
+        float t, u, v, det;
+        if (!rayTriangle(ray.origin, ray.direction, triangle.v0, triangle.v1, triangle.v2, t, u, v, det) || t > ray.tMax){
+            return false;
+        }
+        if (!faceTest.isUniform || faceTest.uniform != PickFaces::BOTH){
+            const uint32_t submesh = submeshOf(triangle.index);
+            const PickFaces mode = faceTest.isUniform ? faceTest.uniform : (submesh < ray.faces.size() ? ray.faces[submesh] : PickFaces::BOTH);
+            if (!FaceTest::accepts(mode, det)){
+                return false;
+            }
+        }
+        return !filter || !filter->accept || filter->accept(filter->context, triangle.index, u, v);
+    };
+
+    if (nodes.empty()){
+        for (const Triangle& triangle : triangles){
+            if (hits(triangle)) return true;
+        }
+        return false;
+    }
+
+    SlabRay slab;
+    slab.origin[0] = ray.origin.x;
+    slab.origin[1] = ray.origin.y;
+    slab.origin[2] = ray.origin.z;
+    slab.invDir[0] = safeInverse(ray.direction.x);
+    slab.invDir[1] = safeInverse(ray.direction.y);
+    slab.invDir[2] = safeInverse(ray.direction.z);
+    const SlabTest8 slabTest = activeSlabTest();
+    // the same bound raycast opens boxes with before it has a hit, so every box raycast could
+    // open is opened here too
+    const float bound = ray.tMax * SLAB_ROBUST;
+
+    uint32_t stack[TRAVERSAL_STACK];
+    int top = 0;
+    stack[top++] = 0;
+    while (top > 0){
+        const Node& node = nodes[stack[--top]];
+        float tEnter[8];
+        const uint32_t bits = slabTest(node, slab, bound, tEnter);
+        for (int s = 0; s < 8; s++){
+            if (!(bits & (1u << s)) || node.count[s] == 0) continue;
+            for (uint32_t t = node.first[s]; t < node.first[s] + node.count[s]; t++){
+                if (hits(triangles[t])) return true;
+            }
+        }
+        for (int s = 0; s < 8; s++){
+            if (!(bits & (1u << s)) || node.count[s] != 0) continue;
+            if (top < TRAVERSAL_STACK){
+                stack[top++] = node.first[s];
+            }else{
+                Log::error("MeshBvh: traversal stack overflow (a tree deeper than its build allows)");
+            }
+        }
+    }
+    return false;
+}
+
 bool MeshBvh::overlapping(const AABB& box, std::vector<Triangle>& out, size_t limit) const{
     out.clear();
     if (triangles.empty() || box.isNull()){

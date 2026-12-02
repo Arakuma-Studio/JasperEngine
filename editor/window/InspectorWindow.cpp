@@ -5,6 +5,7 @@
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
+#include "lighting/LightModeRules.h"
 #include "Engine.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "animation/BoneOverlay.h"
@@ -272,6 +273,17 @@ static std::vector<editor::EnumEntry>& entriesLightType = *editor::InspectorWind
 static std::vector<editor::EnumEntry>& entriesShadowCaster2DShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kShadowCaster2DShape);
 static std::vector<editor::EnumEntry>& entriesLightShading = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightShading);
 static std::vector<editor::EnumEntry>& entriesAreaLightShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAreaLightShape);
+static std::vector<editor::EnumEntry>& entriesLightBakeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightBakeMode);
+static std::vector<editor::EnumEntry>& entriesLightEffect = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightEffect);
+static std::vector<editor::EnumEntry>& entriesLightPattern = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightPattern);
+// a Spot light's patterns: all but Discoball, whose beams need a Point light (S105 R44)
+static std::vector<editor::EnumEntry> entriesSpotLightPattern = [](){
+    std::vector<editor::EnumEntry> entries;
+    for (const editor::EnumEntry& entry : entriesLightPattern){
+        if (entry.value != (int)LightPattern::DISCOBALL) entries.push_back(entry);
+    }
+    return entries;
+}();
 static std::vector<editor::EnumEntry>& entriesCullingMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCullingMode);
 static std::vector<editor::EnumEntry>& entriesLodFadeMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLodFadeMode);
 static std::vector<editor::EnumEntry>& entriesFogType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kFogType);
@@ -6536,6 +6548,26 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
         }
         cmd = multi;
     }
+    // S105 R10, R44: a light's type that cannot keep its Mixed mode or Discoball pattern resets them in
+    // the same undo step (as set_properties does)
+    if (cpType == ComponentType::LightComponent && cmd && id == "type"){
+        std::vector<std::pair<Entity, std::vector<float>>> types;
+        const RecordablePropertyCommand* recordable = dynamic_cast<const RecordablePropertyCommand*>(cmd);
+        if (recordable && recordable->newValueFloats(types)){
+            auto* multi = new MultiPropertyCmd();
+            multi->addCommand(std::unique_ptr<Command>(cmd));
+            for (const auto& [entity, value] : types){
+                const LightComponent* light = sceneProject->scene->findComponent<LightComponent>(entity);
+                if (!light || value.empty()) continue;
+                const lightmode::TypeResets resets = lightmode::typeResets(light->bakeMode, light->pattern, (LightType)(int)value[0]);
+                if (resets.bakeMode)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "bakeMode", (int)LightBakeMode::REALTIME);
+                if (resets.pattern)
+                    multi->addPropertyCmd<int>(project, sceneProject->id, entity, cpType, "pattern", (int)LightPattern::NONE);
+            }
+            cmd = multi;
+        }
+    }
     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
 }
 
@@ -8454,7 +8486,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     }
 
     RowSettings lightsSettings;
-    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only.";
+    lightsSettings.help = "Light this mesh with the scene's lights, 2D lights and image-based lighting. Turn off to draw it unlit, in its base and emissive colors only. New sprites and tilemaps start with it off.";
     propertyRow(RowPropertyType::Bool, cpType, "receiveLights", "Receive Lights", sceneProject, entities, lightsSettings);
 
     RowSettings iblSettings;
@@ -8537,6 +8569,26 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     transparencySettings.help = "Just for render ordering";
     propertyRowWithAutoButton(RowPropertyType::Bool, cpType, "transparent", "Transparent", "autoTransparency", "Auto Transparency", sceneProject, entities, transparencySettings);
 
+    endTable();
+
+    // S105 R14, R67: the mesh's part in the scene's baked lighting
+    separatorText("Lighting");
+    beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
+    RowSettings contributeSettings;
+    contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
+                              "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
+    propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
+    if (sceneProject->scene->getComponent<MeshComponent>(entities[0]).contributeBakedLighting){
+        RowSettings scaleSettings;
+        scaleSettings.floatMin = 0.01f;
+        scaleSettings.floatMax = 16.0f;
+        scaleSettings.logarithmic = true;
+        scaleSettings.help = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).";
+        propertyRow(RowPropertyType::Float, cpType, "lightmapScale", "Scale In Lightmap", sceneProject, entities, scaleSettings);
+        // R67: a lightmap UV set the bake cannot use, and its fix
+        if (entities.size() == 1)
+            drawMeshLightmapHelp(sceneProject, entities[0]);
+    }
     endTable();
 
     // the morph target weights (Record keys them, animation clips 9.R5)
@@ -11501,10 +11553,34 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
     RowSettings settingsLightType;
     settingsLightType.enumEntries = &entriesLightType;
 
+    // S105: a Mixed light's bake inputs say so (R11, R65)
+    const bool mixed = lightmode::isMixed(light);
+    const char* const needsBake = " A bake input of this Mixed light (needs a bake).";
+
     beginTable(cpType, std::max(getLabelSize("Volumetric Intensity"), getLabelSize("Culling Mask")));
     propertyRow(RowPropertyType::Enum, cpType, "type", "Type", sceneProject, entities, settingsLightType);
+    // S105 R10: Point and Spot lights only; drawn disabled on the others
+    {
+        const bool takesMixed = lightmode::takesMixed(light.type);
+        RowSettings settingsMode;
+        settingsMode.enumEntries = &entriesLightBakeMode;
+        settingsMode.help = takesMixed
+            ? "Realtime: lit and shadowed at run time. Mixed: lit at run time, its shadows from static geometry come from the scene's "
+              "bake (Window > Rendering > Lighting). Colour, intensity, effects and patterns stay free; moving it, its Range, Soft "
+              "Shadows, Source Radius and Bake Bounce need a bake."
+            : "Only Point and Spot lights can be Mixed: this light is lit and shadowed at run time.";
+        ImGui::BeginDisabled(!takesMixed);
+        propertyRow(RowPropertyType::Enum, cpType, "bakeMode", "Mode", sceneProject, entities, settingsMode);
+        ImGui::EndDisabled();
+        // R65: under Mode, the light's bake status and Bake
+        if (mixed && entities.size() == 1)
+            drawLightBakeStatus(sceneProject, entities[0]);
+    }
     drawLightIntensityRows(cpType, sceneProject, entities, settingsFloat);
-    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsFloat);
+    RowSettings settingsRange = settingsFloat;
+    if (mixed)
+        settingsRange.help = std::string("How far the light reaches.") + needsBake;
+    propertyRow(RowPropertyType::Float, cpType, "range", "Range", sceneProject, entities, settingsRange);
     // with a colour temperature, the colour filters the black body's (Unity's Filter)
     propertyRow(RowPropertyType::Color3L, cpType, "color", light.useColorTemperature ? "Filter" : "Color", sceneProject, entities);
     drawLightTemperatureRows(cpType, sceneProject, entities);
@@ -11564,6 +11640,118 @@ void editor::InspectorWindow::drawLightComponent(ComponentType cpType, SceneProj
                            "Materials lit Per Pixel or Per Vertex evaluate every light their own way.";
     propertyRow(RowPropertyType::Enum, cpType, "shading", "Shading", sceneProject, entities, settingsShading);
     endTable();
+
+    // S105 R65: the Effect group, then only the rows the effect reads (R2)
+    separatorText("Effect");
+    beginTable(cpType, getLabelSize("Minimum"), "light_effect");
+    RowSettings settingsEffect;
+    settingsEffect.enumEntries = &entriesLightEffect;
+    settingsEffect.help = "An animated multiplier on the intensity (Candle, Fire, Strobe...) from the game time: it stops while the game "
+                          "is paused, and holds in edit mode unless the Lighting window's Preview Effects is on. No bake.";
+    propertyRow(RowPropertyType::Enum, cpType, "effect", "Effect", sceneProject, entities, settingsEffect);
+    const uint32_t effectRows = lightmode::effectInputs(light.effect);
+    if (effectRows & lightmode::EFFECT_SPEED){
+        RowSettings settingsSpeed = settingsFloat;
+        settingsSpeed.help = "A multiplier on the effect's own rate.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "effectSpeed", "Speed", sceneProject, entities, settingsSpeed);
+    }
+    if (effectRows & lightmode::EFFECT_MINIMUM){
+        RowSettings settingsMinimum;
+        settingsMinimum.help = "The lowest multiplier the effect reaches (0 to 1).";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectMinimum", "Minimum", sceneProject, entities, settingsMinimum);
+    }
+    if (effectRows & lightmode::EFFECT_PHASE){
+        RowSettings settingsPhase;
+        settingsPhase.help = "An offset into the effect's cycle (0 to 1), so copies of a light do not move together.";
+        propertyRow(RowPropertyType::Float_0_1, cpType, "effectPhase", "Phase", sceneProject, entities, settingsPhase);
+    }
+    if (effectRows & lightmode::EFFECT_RATE){
+        RowSettings settingsRate;
+        settingsRate.floatMin = 1.0f;
+        settingsRate.floatMax = 120.0f;
+        settingsRate.format = "%.0f Hz";
+        settingsRate.help = "The steps a second (1 to 120 Hz): each holds its level for one step. Strobe and Flicker over 3 flashes a "
+                            "second can trouble photosensitive players.";
+        propertyRow(RowPropertyType::Float, cpType, "effectRate", "Rate", sceneProject, entities, settingsRate);
+    }
+    if (effectRows & lightmode::EFFECT_SEED){
+        RowSettings settingsSeed;
+        settingsSeed.help = "The effect's random sequence. 0: derived from the GameObject, so two copies of a light do not move in step.";
+        propertyRow(RowPropertyType::UInt, cpType, "effectSeed", "Seed", sceneProject, entities, settingsSeed);
+    }
+    endTable();
+
+    // S105 R65: the Pattern group of a Point or Spot light, then only the rows the pattern reads (R42)
+    if (lightmode::takesPatterns(light.type)){
+        separatorText("Pattern");
+        beginTable(cpType, getLabelSize("Disco Vertical Speed"), "light_pattern");
+        RowSettings settingsPattern;
+        settingsPattern.enumEntries = light.type == LightType::SPOT ? &entriesSpotLightPattern : &entriesLightPattern;
+        settingsPattern.help = "An animated shape on the light, per pixel (Rotor, Wave, Disco...). Vertex lights, fog and bounce light "
+                               "ignore it. No bake. Discoball needs a Point light.";
+        propertyRow(RowPropertyType::Enum, cpType, "pattern", "Pattern", sceneProject, entities, settingsPattern);
+        const uint32_t patternRows = lightmode::patternInputs(light.pattern);
+        if (patternRows & lightmode::PATTERN_SPEED){
+            RowSettings settingsSpeed = settingsFloat;
+            settingsSpeed.help = "How fast the pattern moves; negative reverses it.";
+            propertyRow(RowPropertyType::Float, cpType, "patternSpeed", "Speed", sceneProject, entities, settingsSpeed);
+        }
+        if (patternRows & lightmode::PATTERN_FREQUENCY){
+            RowSettings settingsFrequency = settingsFloat;
+            settingsFrequency.help = "How many rings, bands, blades or spots the pattern has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "patternFrequency", "Frequency", sceneProject, entities, settingsFrequency);
+        }
+        if (patternRows & lightmode::PATTERN_PHASE){
+            RowSettings settingsPhase;
+            settingsPhase.help = "An offset into the pattern's cycle (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "patternPhase", "Phase", sceneProject, entities, settingsPhase);
+        }
+        if (patternRows & lightmode::PATTERN_ROTOR_CENTER){
+            RowSettings settingsRotor = settingsFloat;
+            settingsRotor.floatMin = -1.0f;
+            settingsRotor.floatMax = 1.0f;
+            settingsRotor.help = "The width of the light at the centre of the blades (-1 dark, 1 lit).";
+            propertyRow(RowPropertyType::Float, cpType, "rotorCenter", "Rotor Center", sceneProject, entities, settingsRotor);
+        }
+        if (patternRows & lightmode::PATTERN_DISCO_VERTICAL_SPEED){
+            RowSettings settingsDisco = settingsFloat;
+            settingsDisco.help = "How fast the spots rise along the light's up axis.";
+            propertyRow(RowPropertyType::Float, cpType, "discoVerticalSpeed", "Disco Vertical Speed", sceneProject, entities, settingsDisco);
+        }
+        // a Spot light draws its cone above; a Discoball gives each beam a Point light's cone
+        if ((patternRows & lightmode::PATTERN_CONE) && light.type == LightType::POINT){
+            propertyRow(RowPropertyType::HalfCone, cpType, "innerConeCos", "Inner Cone", sceneProject, entities, settingsCone);
+            propertyRow(RowPropertyType::HalfCone, cpType, "outerConeCos", "Outer Cone", sceneProject, entities, settingsCone);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_SCALE){
+            RowSettings settingsScale = settingsFloat;
+            settingsScale.help = "How many blocks a metre the shimmer has.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "shimmerScale", "Shimmer Scale", sceneProject, entities, settingsScale);
+        }
+        if (patternRows & lightmode::PATTERN_SHIMMER_MINIMUM){
+            RowSettings settingsMinimum;
+            settingsMinimum.help = "The darkest a block gets (0 to 1).";
+            propertyRow(RowPropertyType::Float_0_1, cpType, "shimmerMinimum", "Shimmer Minimum", sceneProject, entities, settingsMinimum);
+        }
+        endTable();
+    }
+
+    // S105 R65: the Bounce group of a Mixed light (R45)
+    if (mixed){
+        separatorText("Bounce");
+        beginTable(cpType, getLabelSize("Indirect Multiplier"), "light_bounce");
+        RowSettings settingsBounce;
+        settingsBounce.help = "Bake one diffuse bounce of this light off the contributors; its colour, intensity and effect drive it at run "
+                              "time (needs a bake).";
+        propertyRow(RowPropertyType::Bool, cpType, "bakeBounce", "Bake Bounce", sceneProject, entities, settingsBounce);
+        RowSettings settingsMultiplier = settingsFloat;
+        settingsMultiplier.help = "A multiplier on the baked bounce light. No bake.";
+        propertyRow(RowPropertyType::FloatPositive, cpType, "indirectMultiplier", "Indirect Multiplier", sceneProject, entities, settingsMultiplier);
+        RowSettings settingsTint;
+        settingsTint.help = "A colour the baked bounce light is multiplied by. No bake.";
+        propertyRow(RowPropertyType::Color3L, cpType, "bounceTint", "Bounce Tint", sceneProject, entities, settingsTint);
+        endTable();
+    }
 
     drawLightShadows(cpType, sceneProject, entities);
 }

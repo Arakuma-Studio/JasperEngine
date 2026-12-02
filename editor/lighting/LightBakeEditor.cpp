@@ -1,0 +1,788 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#include "lighting/LightBakeEditor.h"
+
+#include "lighting/LightBakeCollector.h"
+#include "lighting/LightBakeInternal.h"
+
+#include "App.h"
+#include "Backend.h"
+#include "Out.h"
+#include "Project.h"
+#include "Scene.h"
+#include "component/LightComponent.h"
+#include "component/MeshComponent.h"
+#include "cook/LightBakeCook.h"
+#include "jobs/JobSystem.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "subsystem/RenderSystem.h"
+#include "lighting/LightingTransforms.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+
+namespace jasperengine::editor {
+
+    namespace fs = std::filesystem;
+
+    namespace {
+
+        // What the Background job shares with the main thread: the job writes `result` and the
+        // progress; the main thread reads `result` only once the task is ready. (Apart from the
+        // Run, which holds the task: the job holding the task's owner would be a cycle.)
+        struct LightBakeJob {
+            std::shared_ptr<const LightBakeInput> input;
+            std::atomic<bool> cancel{false};
+            std::atomic<int> phase{0};
+            std::atomic<float> phaseFraction{0.0f};
+            LightBakeResult result;
+        };
+
+    }
+
+    struct LightBakeEditor::Run {
+        const Scene* scene = nullptr;   // the scene it bakes (an id can be reused by another)
+        std::shared_ptr<LightBakeJob> job;
+        jobs::TaskRef task;
+
+        bool cancelRequested = false;
+        // waiting for its contributors to load (R18): no job yet, `options` says what to start
+        bool waiting = false;
+        StartOptions options;
+        LightBakeOutcome outcome;       // mode, quality, ran, reason, estimate: known at start
+        std::vector<DoneFn> callbacks;
+        std::string sceneName;
+        std::chrono::steady_clock::time_point started;
+        std::string historyKind;
+        double modelSeconds = 0.0;
+        std::unordered_map<Entity, AABB> inputBounds;   // the contributors' world bounds as baked
+    };
+
+    namespace {
+
+        constexpr double kLightBakeCheckSeconds = 1.0;
+
+        double lbeSeconds(std::chrono::steady_clock::time_point since){
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+        }
+
+        bool lbeInside(const fs::path& file, const fs::path& folder){
+            const fs::path relative = file.lexically_normal().lexically_relative(folder.lexically_normal());
+            return !relative.empty() && *relative.begin() != "..";
+        }
+
+        // the share of the whole bake each phase takes (R28's fraction); preview bakes no bounce
+        float lbePhaseWeight(LightBakePhase phase, LightBakeQuality quality){
+            switch (phase){
+                case LightBakePhase::COLLECT: return 0.05f;
+                case LightBakePhase::PACK: return 0.02f;
+                case LightBakePhase::DIRECT: return 0.55f;
+                case LightBakePhase::DEPTH_TILES: return 0.08f;
+                case LightBakePhase::BOUNCE: return quality == LightBakeQuality::FINAL ? 0.25f : 0.0f;
+                case LightBakePhase::WRITE: return 0.05f;
+            }
+            return 0.0f;
+        }
+
+        std::string lbeMegabytes(uint64_t bytes){
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+            return text;
+        }
+
+        // R30's old bounds of every contributor: the world box of its baked triangles
+        std::unordered_map<Entity, AABB> lbeInputBounds(const LightBakeInput& input){
+            std::unordered_map<Entity, AABB> out;
+            for (const LightBakeContributor& contributor : input.contributors){
+                if (contributor.positions.empty()) continue;
+                AABB box;
+                for (const Vector3& p : contributor.positions) box.merge(lightbake::transformPoint(contributor.worldTransform, p));
+                out[contributor.entity] = box;
+            }
+            return out;
+        }
+
+    }
+
+    const char* lightBakeRunModeName(LightBakeRunMode mode){
+        switch (mode){
+            case LightBakeRunMode::DIRTY: return "dirty";
+            case LightBakeRunMode::FULL: return "full";
+            case LightBakeRunMode::CLEAR: return "clear";
+        }
+        return "";
+    }
+
+    void LightBakeEditor::installRenderHooks(){
+        // R55: the materials the renderer drew without baked lighting
+        LightBakeFindings::setFallbacksProvider([](Scene& scene){
+            std::vector<LightBakeVariantFallback> out;
+            if (std::shared_ptr<RenderSystem> render = scene.findSystem<RenderSystem>()){
+                for (const RenderSystem::BakedLightingFallback& fallback : render->getBakedLightingFallbacks())
+                    out.push_back({fallback.entity, fallback.submesh, fallback.material});
+            }
+            return out;
+        });
+    }
+
+    void LightBakeEditor::installBuildHook(){
+        // R86: a light the editor does not hold BAKED as a build runs ships without baked data
+        cook::setUnbakedLightsProvider([](const Scene& scene){ return LightBakeEditor::get().unbakedLights(scene); });
+    }
+
+    LightBakeEditor& LightBakeEditor::get(){
+        static LightBakeEditor instance;
+        return instance;
+    }
+
+    double LightBakeEditor::modelSeconds(uint64_t texels, size_t lights, size_t bounceLights, int samples, int bounceSamples, uint64_t triangles){
+        // a texel reaches a few lights (R22 caps the overlap); rays of a typical 8-core machine
+        const double traced = (double)texels * (double)std::min<size_t>(lights, 8) * (double)samples;
+        const double gathered = (double)texels / 16.0 * (double)bounceLights * (double)bounceSamples;
+        return 0.05 + (double)triangles * 2.0e-6 + traced / 2.0e7 + gathered / 1.0e7;
+    }
+
+    fs::path LightBakeEditor::bakeFileOf(Project* project, const SceneProject& sceneProject){
+        if (sceneProject.scene){
+            const AssetRef& ref = sceneProject.scene->getBakedLighting();
+            if (!ref.path.empty()){
+                const fs::path file = (project->getAssetsPath() / ref.path).lexically_normal();
+                if (lbeInside(file, project->getAssetsPath())) return file;
+            }
+        }
+        // the NavMesh bake's folder, assets/<scene dir>/<SceneName>/ (a scene inside the assets folder
+        // keeps its own folder), named after the scene
+        fs::path sceneDir;
+        std::string sceneName = sceneProject.name;
+        if (!sceneProject.filepath.empty()){
+            fs::path scenePath = sceneProject.filepath;
+            if (scenePath.is_absolute()){
+                std::error_code ec;
+                scenePath = fs::relative(scenePath, project->getProjectPath(), ec);
+            }
+            sceneDir = scenePath.parent_path();
+            sceneName = scenePath.stem().string();
+            const fs::path assetsRelative = project->getAssetsPath().lexically_normal().lexically_relative(project->getProjectPath().lexically_normal());
+            if (!assetsRelative.empty() && lbeInside(project->getProjectPath() / sceneDir, project->getAssetsPath())){
+                sceneDir = sceneDir.lexically_relative(assetsRelative);
+                if (sceneDir == ".") sceneDir.clear();
+            }
+        }
+        std::string safe;
+        for (char c : sceneName) safe += (std::isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.') ? c : '_';
+        if (safe.empty() || safe == "." || safe == "..") safe = "Scene";
+        return (project->getAssetsPath() / sceneDir / safe / ("LightBake-" + safe + bakedlighting::FILE_EXTENSION)).lexically_normal();
+    }
+
+    LightBakeEditor::SceneState* LightBakeEditor::stateOf(Project* project, uint32_t sceneId){
+        SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+        if (!sceneProject || !sceneProject->scene) return nullptr;
+        SceneState& state = scenes[sceneId];
+        if (state.scene != sceneProject->scene){
+            // another scene under this id: nothing of the old one applies (a running bake lands as closed)
+            std::shared_ptr<Run> run = std::move(state.run);
+            state = SceneState();
+            state.run = std::move(run);
+            state.sceneId = sceneId;
+            state.scene = sceneProject->scene;
+        }
+        state.project = project;
+        return &state;
+    }
+
+    void LightBakeEditor::publish(SceneState& state){
+        SceneProject* sceneProject = state.project ? state.project->getScene(state.sceneId) : nullptr;
+        if (!sceneProject || sceneProject->scene != state.scene) return;
+        Scene& scene = *sceneProject->scene;
+        // the editor owns the data of a scene it has open: the runtime gets the editor's copy, once
+        if (state.data){
+            BakedLightingRuntime& runtime = scene.getBakedLightingRuntime();
+            if (runtime.getSharedData() != state.data) runtime.setData(state.data);
+        }else if (BakedLightingRuntime* runtime = scene.findBakedLightingRuntime()){
+            if (runtime->hasData()) runtime->clear();
+        }
+    }
+
+    void LightBakeEditor::setData(SceneState& state, std::shared_ptr<const BakedLightingData> data, const std::string& path){
+        state.data = std::move(data);
+        state.dataPath = path;
+        state.dataRead = true;
+        state.bakedBounds.clear();
+        state.receiverAreas.clear();
+        state.checked = false;
+        state.findingsValid = false;
+        publish(state);
+    }
+
+    void LightBakeEditor::readData(Project* project, SceneProject& sceneProject, SceneState& state){
+        const AssetRef& ref = sceneProject.scene->getBakedLighting();
+        if (state.dataRead && ref.path == state.dataPath) return;
+        if (ref.path.empty()){
+            setData(state, nullptr, "");
+            return;
+        }
+        // the engine's own load of the scene got there first (Scene::load): that data is this file
+        if (!state.dataRead){
+            const BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime();
+            if (runtime && runtime->hasData()){
+                setData(state, runtime->getSharedData(), ref.path);
+                return;
+            }
+        }
+        auto data = std::make_shared<BakedLightingData>();
+        std::string error;
+        const fs::path file = (project->getAssetsPath() / ref.path).lexically_normal();
+        if (!bakedlighting::loadFile(file.generic_string(), *data, error)){
+            // R85: the scene draws as if it had no bake (logged once per reference)
+            Out::error("Baked lighting of '%s': %s", sceneProject.name.c_str(), error.c_str());
+            setData(state, nullptr, ref.path);
+            return;
+        }
+        setData(state, std::move(data), ref.path);
+    }
+
+    void LightBakeEditor::refreshStaleness(SceneProject& sceneProject, SceneState& state){
+        // world values a frame has not propagated yet (an edit made this tick, a headless editor)
+        lightingtransform::updateWorldValues(*sceneProject.scene);
+        state.staleness = computeLightBakeStaleness(*sceneProject.scene, state.data.get(), state.bakedBounds, state.project);
+        // R13, R86: a stale light draws as a Realtime light here, as the build ships it
+        if (BakedLightingRuntime* runtime = sceneProject.scene->findBakedLightingRuntime()){
+            if (runtime->hasData()){
+                for (const LightBakeLightStatus& light : state.staleness.lights) runtime->setLightStale(light.entity, light.state == LightBakeState::STALE);
+            }
+        }
+        state.checkedAt = std::chrono::steady_clock::now();
+        state.checked = true;
+        state.findingsValid = false;
+    }
+
+    std::shared_ptr<const BakedLightingData> LightBakeEditor::bakedData(Project* project, uint32_t sceneId){
+        SceneState* state = stateOf(project, sceneId);
+        if (!state) return nullptr;
+        readData(project, *project->getScene(sceneId), *state);
+        return state->data;
+    }
+
+    const LightBakeStaleness* LightBakeEditor::staleness(Project* project, uint32_t sceneId, bool refresh){
+        SceneState* state = stateOf(project, sceneId);
+        if (!state) return nullptr;
+        SceneProject& sceneProject = *project->getScene(sceneId);
+        readData(project, sceneProject, *state);
+        if (refresh || !state->checked || lbeSeconds(state->checkedAt) >= kLightBakeCheckSeconds) refreshStaleness(sceneProject, *state);
+        return &state->staleness;
+    }
+
+    const std::vector<LightBakeFinding>* LightBakeEditor::findings(Project* project, uint32_t sceneId, bool refresh){
+        const LightBakeStaleness* stale = staleness(project, sceneId, refresh);
+        if (!stale) return nullptr;
+        SceneState& state = scenes[sceneId];
+        if (!refresh && state.findingsValid && lbeSeconds(state.findingsAt) < kLightBakeCheckSeconds) return &state.findings;
+        SceneProject& sceneProject = *project->getScene(sceneId);
+        if (state.data && state.receiverAreas.size() != state.data->receivers.size()){
+            state.receiverAreas.clear();
+            for (const BakedReceiver& receiver : state.data->receivers)
+                state.receiverAreas.push_back(LightBakeCollector::submeshWorldArea(*sceneProject.scene, receiver.entity, receiver.submesh));
+        }
+        LightBakeFindingsInput input;
+        input.scene = sceneProject.scene;
+        input.project = project;
+        input.playing = sceneProject.playState != ScenePlayState::STOPPED;
+        input.data = state.data.get();
+        input.staleness = stale;
+        input.lastBake = state.last ? &state.last->findings : nullptr;
+        input.fallbacks = LightBakeFindings::fallbacksOf(*sceneProject.scene);
+        input.receiverAreas = state.receiverAreas;
+        state.findings = LightBakeFindings::compute(input);
+        state.findingsAt = std::chrono::steady_clock::now();
+        state.findingsValid = true;
+        return &state.findings;
+    }
+
+    std::set<Entity> LightBakeEditor::unbakedLights(const Scene& scene){
+        for (auto& [id, state] : scenes){
+            SceneProject* sceneProject = state.project && state.scene == &scene ? state.project->getScene(id) : nullptr;
+            if (!sceneProject || sceneProject->scene != &scene) continue;
+            readData(state.project, *sceneProject, state);
+            refreshStaleness(*sceneProject, state);
+            return state.staleness.unbaked();
+        }
+        // a scene the editor has not seen yet (a build loads the closed ones): its bake through the
+        // engine's files, which read the project's assets in the editor
+        const AssetRef& ref = scene.getBakedLighting();
+        if (ref.path.empty()) return {};
+        BakedLightingData data;
+        std::string error;
+        if (!bakedlighting::loadFile(ref.path, data, error)) return {};
+        std::unordered_map<Entity, AABB> bounds;
+        return computeLightBakeStaleness(scene, &data, bounds).unbaked();
+    }
+
+    bool LightBakeEditor::isRunning(uint32_t sceneId) const {
+        const auto it = scenes.find(sceneId);
+        return it != scenes.end() && it->second.run != nullptr;
+    }
+
+    bool LightBakeEditor::isBusy() const {
+        for (const auto& [id, state] : scenes){
+            (void)id;
+            if (state.run) return true;
+        }
+        return false;
+    }
+
+    std::vector<uint32_t> LightBakeEditor::runningScenes() const {
+        std::vector<uint32_t> out;
+        for (const auto& [id, state] : scenes){
+            if (state.run) out.push_back(id);
+        }
+        return out;
+    }
+
+    bool LightBakeEditor::progress(uint32_t sceneId, LightBakeProgress& out) const {
+        const auto it = scenes.find(sceneId);
+        if (it == scenes.end() || !it->second.run) return false;
+        const Run& run = *it->second.run;
+        const LightBakeQuality quality = run.outcome.quality;
+        out.title = "Bake lighting of '" + run.sceneName + "'";
+        // (waiting for its contributors: the start of the collect phase)
+        out.phase = run.job ? (LightBakePhase)run.job->phase.load(std::memory_order_relaxed) : LightBakePhase::COLLECT;
+        out.phaseFraction = run.job ? std::clamp(run.job->phaseFraction.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
+        float total = 0.0f, done = 0.0f;
+        for (int p = 0; p < LIGHT_BAKE_PHASE_COUNT; p++){
+            const float weight = lbePhaseWeight((LightBakePhase)p, quality);
+            total += weight;
+            if (p < (int)out.phase) done += weight;
+            else if (p == (int)out.phase) done += weight * out.phaseFraction;
+        }
+        out.fraction = total > 0.0f ? std::clamp(done / total, 0.0f, 1.0f) : 0.0f;
+        out.elapsed = lbeSeconds(run.started);
+        out.estimate = run.outcome.estimate;
+        out.remaining = mcp::jobRemainingSeconds(out.estimate.seconds, out.elapsed, out.fraction);
+        return true;
+    }
+
+    const LightBakeOutcome* LightBakeEditor::lastResult(uint32_t sceneId) const {
+        const auto it = scenes.find(sceneId);
+        return it != scenes.end() ? it->second.last.get() : nullptr;
+    }
+
+    void LightBakeEditor::keep(SceneState& state, const std::string& sceneName, const LightBakeOutcome& outcome){
+        if (outcome.ok){
+            state.last = std::make_unique<LightBakeOutcome>(outcome);
+        }else if (outcome.cancelled){
+            Out::info("Baked lighting of '%s': the bake was cancelled; nothing changed", sceneName.c_str());
+            // a cancel leaves a failure standing: it shows until a bake succeeds
+            if (!state.last || state.last->ok || state.last->cancelled) state.last = std::make_unique<LightBakeOutcome>(outcome);
+        }else{
+            Out::error("Baked lighting of '%s': %s", sceneName.c_str(), outcome.error.c_str());
+            state.last = std::make_unique<LightBakeOutcome>(outcome);
+        }
+        state.findingsValid = false;
+    }
+
+    bool LightBakeEditor::start(Project* project, uint32_t sceneId, StartOptions options, LightBakeOutcome* refused, mcp::JobEstimate* estimate){
+        LightBakeOutcome outcome;
+        outcome.mode = options.mode;
+        outcome.quality = options.quality;
+        SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+        SceneState* state = stateOf(project, sceneId);
+        auto refuse = [&](const std::string& code, const std::string& error){
+            outcome.errorCode = code;
+            outcome.error = error;
+            if (state) keep(*state, sceneProject->name, outcome);
+            else Out::error("Bake lighting: %s", error.c_str());
+            if (refused) *refused = outcome;
+            return false;
+        };
+        if (!state) return refuse("no_scene", "no scene " + std::to_string(sceneId) + " is open");
+        Scene& scene = *sceneProject->scene;
+        if (sceneProject->playState != ScenePlayState::STOPPED)
+            return refuse("playing", "scene '" + sceneProject->name + "' is in Play mode: stop Play mode, then bake (a bake runs only in edit mode)");
+        if (options.mode == LightBakeRunMode::CLEAR){
+            // a running bake would bring the data back: it stops and lands as cancelled
+            cancel(sceneId);
+            if (!clear(project, *sceneProject, *state, outcome)){
+                if (refused) *refused = outcome;
+                return false;
+            }
+            if (options.onDone) options.onDone(outcome);
+            return true;
+        }
+        // a second request for a running bake waits for it
+        if (state->run){
+            if (options.onDone) state->run->callbacks.push_back(std::move(options.onDone));
+            if (estimate) *estimate = state->run->outcome.estimate;
+            return true;
+        }
+
+        // R18: a snapshot only of contributors that finished loading (a mesh asset read, a model
+        // loaded and cooked, a primitive's lightmap set built): until then the bake waits in update()
+        const std::vector<std::pair<Entity, std::string>> loading = LightBakeCollector::loadingContributors(scene, project);
+        if (!loading.empty()){
+            auto run = std::make_shared<Run>();
+            run->waiting = true;
+            run->options = options;
+            run->options.onDone = nullptr;
+            run->outcome = outcome;
+            run->sceneName = sceneProject->name;
+            run->scene = sceneProject->scene;
+            run->started = std::chrono::steady_clock::now();
+            if (options.onDone) run->callbacks.push_back(std::move(options.onDone));
+            state->run = std::move(run);
+            Backend::getApp().requestFrame();
+            return true;
+        }
+        std::vector<DoneFn> callbacks;
+        if (options.onDone) callbacks.push_back(std::move(options.onDone));
+        return begin(project, sceneProject, state, options, std::move(callbacks), false, refused, estimate);
+    }
+
+    bool LightBakeEditor::begin(Project* project, SceneProject* sceneProject, SceneState* state, const StartOptions& options,
+                                std::vector<DoneFn> callbacks, bool deferred, LightBakeOutcome* refused, mcp::JobEstimate* estimate){
+        LightBakeOutcome outcome;
+        outcome.mode = options.mode;
+        outcome.quality = options.quality;
+        Scene& scene = *sceneProject->scene;
+        auto refuse = [&](const std::string& code, const std::string& error){
+            outcome.errorCode = code;
+            outcome.error = error;
+            keep(*state, sceneProject->name, outcome);
+            if (refused) *refused = outcome;
+            // a start that waited for its contributors already said yes: its callers hear the refusal
+            if (deferred){
+                for (DoneFn& callback : callbacks) callback(outcome);
+            }
+            return false;
+        };
+        lightingtransform::updateWorldValues(scene);
+        readData(project, *sceneProject, *state);
+        const std::vector<Entity> lights = LightBakeCollector::bakedLights(scene);
+        if (LightBakeCollector::contributors(scene).empty()){
+            return refuse("no_contributors",
+                          "no_contributors: no mesh has Contribute Baked Lighting on, so there is nothing to bake. Turn it on for the "
+                          "static meshes (Mesh > Lighting > Contribute Baked Lighting; set_properties {entity, values: {\"Mesh\": "
+                          "{\"contributeBakedLighting\": true}}}), then bake again");
+        }
+        auto lightArray = scene.getComponentArray<LightComponent>();
+        for (Entity entity : lights){
+            const LightComponent* light = lightArray->findComponent(entity);
+            if (light->range > 0.0f && std::isfinite(light->range)) continue;
+            const std::string name = scene.getEntityName(entity);
+            return refuse("invalid_input", "invalid_input: Mixed light '" + name + "' has no range, and a Mixed light needs one: set its Range "
+                          "(Light > Range; set_properties {entity: " + std::to_string(entity) + ", values: {\"Light\": {\"range\": 10}}})");
+        }
+
+        // R25: dirty keeps the atlas only when lights alone changed since the bake
+        refreshStaleness(*sceneProject, *state);
+        const LightBakeStaleness& stale = state->staleness;
+        bool dirty = false;
+        if (options.mode == LightBakeRunMode::FULL){
+            outcome.reason = "a full bake was asked for";
+        }else if (!state->data){
+            outcome.reason = "the scene has no bake yet";
+        }else if (stale.settingsChanged){
+            outcome.reason = "the bake settings changed";
+        }else if (!stale.contributors.empty()){
+            const LightBakeContributorChange& first = stale.contributors.front();
+            const std::string name = scene.isEntityCreated(first.entity) ? scene.getEntityName(first.entity) : std::string();
+            outcome.reason = std::string("a contributor changed: '") + (name.empty() ? "Entity " + std::to_string(first.entity) : name) + "' (" +
+                             lightStaleReasonNames(first.reasons).front() + ")";
+            if (stale.contributors.size() > 1) outcome.reason += " and " + std::to_string(stale.contributors.size() - 1) + " more";
+        }else{
+            dirty = true;
+        }
+
+        LightBakeCollector::Options collectOptions;
+        collectOptions.quality = options.quality;
+        collectOptions.bakedAt = (int64_t)std::time(nullptr);
+        collectOptions.project = project;
+        std::shared_ptr<LightBakeInput> input = LightBakeCollector::collect(scene, collectOptions);
+        if (dirty){
+            input->previous = state->data;
+            input->staleLights = stale.retrace();
+        }
+
+        // R20: the receivers' squares, packed before any work (a dirty bake keeps the baked layout)
+        std::vector<lightbake::Receiver> receivers;
+        std::vector<LightBakeUvFinding> uvProblems;
+        lightbake::collectReceivers(*input, receivers, uvProblems);
+        if (!dirty){
+            int pageSize = 0, pageCount = 0;
+            if (!lightbake::packReceivers(receivers, input->settings.maxAtlasSize, pageSize, pageCount)){
+                outcome.findings.atlasFull = true;
+                outcome.findings.suggestedTexelsPerMeter = lightbake::largestFittingDensity(*input, receivers);
+                outcome.findings.uvProblems = uvProblems;
+                std::string message = "atlas_full: the receivers do not fit in " + std::to_string(bakedlighting::MAX_PAGES) + " pages of " +
+                                      std::to_string(input->settings.maxAtlasSize) + " texels; ";
+                if (outcome.findings.suggestedTexelsPerMeter > 0.0f){
+                    char density[32];
+                    std::snprintf(density, sizeof(density), "%.1f", outcome.findings.suggestedTexelsPerMeter);
+                    message += std::string("set Texels Per Meter to ") + density + " or less (bake_lighting {settings: {\"texels_per_meter\": " +
+                               density + "}}), or raise Max Atlas Size";
+                }else{
+                    message += "raise Max Atlas Size (bake_lighting {settings: {\"max_atlas_size\": 4096}}) or lower Scale In Lightmap on the largest meshes";
+                }
+                return refuse("atlas_full", message);
+            }
+        }
+
+        // S99 R13: the estimate at submit
+        uint64_t texels = 0, triangles = 0;
+        for (const lightbake::Receiver& receiver : receivers) texels += (uint64_t)receiver.size * (uint64_t)receiver.size;
+        for (const LightBakeContributor& contributor : input->contributors){
+            for (const LightBakeSubmesh& submesh : contributor.submeshes) triangles += submesh.indices.size() / 3;
+        }
+        size_t bounceLights = 0;
+        for (const LightBakeLight& light : input->lights) bounceLights += light.bakeBounce ? 1 : 0;
+        const bool finalQuality = options.quality == LightBakeQuality::FINAL;
+        const size_t traced = dirty ? input->staleLights.size() : input->lights.size();
+        auto run = std::make_shared<Run>();
+        run->modelSeconds = modelSeconds(texels, traced, finalQuality && input->settings.bounceChannels > 0 ? std::min(bounceLights, traced) : 0,
+                                         finalQuality ? bakedlighting::FINAL_SAMPLES : bakedlighting::PREVIEW_SAMPLES, input->settings.bounceSamples,
+                                         triangles);
+        run->historyKind = std::string("bake_lighting:") + (dirty ? "dirty" : finalQuality ? "final" : "preview");
+        outcome.estimate = mcp::JobHistory::load(mcp::JobHistory::fileFor(project->getProjectPath())).estimate(run->historyKind, run->modelSeconds, 0);
+        outcome.ran = dirty ? "dirty" : "full";
+        if (estimate) *estimate = outcome.estimate;
+
+        run->inputBounds = lbeInputBounds(*input);
+        run->job = std::make_shared<LightBakeJob>();
+        run->job->input = std::move(input);
+        run->outcome = outcome;
+        run->sceneName = sceneProject->name;
+        run->scene = sceneProject->scene;
+        run->started = std::chrono::steady_clock::now();
+        run->callbacks = std::move(callbacks);
+
+        jobs::SubmitOptions submitOptions;
+        submitOptions.lane = jobs::Lane::Background;
+        submitOptions.gate = jobs::GateClass::Heavy;
+        submitOptions.name = "bake-lighting";
+        run->task = jobs::submit([job = run->job](){
+            LightBakeJob* r = job.get();
+            LightBakeOptions bakeOptions;
+            bakeOptions.cancel = &r->cancel;
+            bakeOptions.progress = [r](LightBakePhase phase, float fraction){
+                r->phase.store((int)phase, std::memory_order_relaxed);
+                r->phaseFraction.store(fraction, std::memory_order_relaxed);
+            };
+            r->result = LightBaker::bake(*r->input, bakeOptions);
+        }, submitOptions);
+        state->run = std::move(run);
+        Backend::getApp().requestFrame();
+        return true;
+    }
+
+    bool LightBakeEditor::cancel(uint32_t sceneId){
+        const auto it = scenes.find(sceneId);
+        if (it == scenes.end() || !it->second.run) return false;
+        it->second.run->cancelRequested = true;
+        if (it->second.run->job) it->second.run->job->cancel.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool LightBakeEditor::clear(Project* project, SceneProject& sceneProject, SceneState& state, LightBakeOutcome& outcome){
+        outcome.ran = "clear";
+        outcome.reason = "clear was asked for";
+        Scene& scene = *sceneProject.scene;
+        const AssetRef ref = scene.getBakedLighting();
+        if (!ref.path.empty()){
+            const fs::path file = (project->getAssetsPath() / ref.path).lexically_normal();
+            std::error_code ec;
+            if (lbeInside(file, project->getAssetsPath()) && fs::is_regular_file(file, ec)){
+                if (!fs::remove(file, ec) || ec){
+                    outcome.errorCode = "save_failed";
+                    outcome.error = "the .lightbake '" + ref.path + "' could not be removed: " + ec.message() + "; nothing changed";
+                    keep(state, sceneProject.name, outcome);
+                    return false;
+                }
+                fs::path meta = file;
+                meta += ".meta";
+                fs::remove(meta, ec);
+                project->onAssetFilesChanged(project->getAssetDatabase().removeAssets(file));
+            }
+        }
+        if (ref.isSet()){
+            scene.setBakedLighting(AssetRef());
+            sceneProject.isModified = true;
+        }
+        setData(state, nullptr, "");
+        refreshStaleness(sceneProject, state);
+        // nothing baked any more: no last bake to show
+        state.last.reset();
+        outcome.ok = true;
+        return true;
+    }
+
+    void LightBakeEditor::land(Project* project, SceneState& state){
+        std::shared_ptr<Run> run = std::move(state.run);
+        LightBakeOutcome outcome = run->outcome;
+        LightBakeResult& result = run->job->result;
+        outcome.report = result.report;
+        outcome.findings = result.findings;
+        // a dirty attempt: the baker says whether it kept the layout, or why it ran in full
+        if (outcome.ran == "dirty" && !result.report.reason.empty()) outcome.reason = result.report.reason;
+        if (result.ok()) outcome.ran = result.report.ranDirty ? "dirty" : "full";
+        SceneProject* sceneProject = project->getScene(state.sceneId);
+        const bool open = sceneProject && sceneProject->scene == run->scene && state.scene == run->scene;
+
+        if (run->cancelRequested || result.error == LightBakeError::CANCELLED){
+            outcome.cancelled = true;
+            outcome.errorCode = "cancelled";
+            outcome.error = "the bake was cancelled; nothing changed";
+        }else if (!result.ok()){
+            outcome.errorCode = result.error == LightBakeError::ATLAS_FULL ? "atlas_full"
+                              : result.error == LightBakeError::INVALID_INPUT ? "invalid_input" : "bake_failed";
+            outcome.error = result.message;
+        }else if (!open){
+            outcome.errorCode = "scene_closed";
+            outcome.error = "the scene closed during the bake: nothing was written";
+        }else if (sceneProject->playState != ScenePlayState::STOPPED){
+            outcome.errorCode = "playing";
+            outcome.error = "the scene entered Play mode during the bake: nothing was written; bake again in edit mode";
+        }else{
+            // R29: write, import for the GUID, point the scene at it
+            const fs::path file = bakeFileOf(project, *sceneProject);
+            std::string error;
+            AssetRef ref;
+            if (!lbeInside(file, project->getAssetsPath())){
+                error = "'" + file.generic_string() + "' is outside the assets folder";
+            }else if (cook::writeLightBake(file, result.data, error)){
+                AssetDatabase& database = project->getAssetDatabase();
+                Guid guid = database.getAssetGuid(file);
+                if (guid.isNull()){
+                    project->onAssetFilesChanged(database.importAssets(file));
+                    guid = database.getAssetGuid(file);
+                }
+                ref.set(file.lexically_normal().lexically_relative(project->getAssetsPath().lexically_normal()).generic_string(), guid);
+                error.clear();
+            }
+            if (ref.path.empty()){
+                outcome.errorCode = "save_failed";
+                outcome.error = "the lighting was baked but not saved: " + error + "; the scene keeps its previous bake";
+            }else{
+                Scene& scene = *sceneProject->scene;
+                if (scene.getBakedLighting() != ref){
+                    scene.setBakedLighting(ref);
+                    sceneProject->isModified = true;
+                }
+                std::error_code ec;
+                const uintmax_t size = fs::file_size(file, ec);
+                outcome.diskBytes = ec ? 0 : (uint64_t)size;
+                const uint64_t memory = lightBakeMemoryBytes(result.data);
+                outcome.memory = LightBakeMemory{memory, memory, memory};
+                outcome.file = ref.path;
+                outcome.ok = true;
+                setData(state, std::make_shared<const BakedLightingData>(std::move(result.data)), ref.path);
+                state.bakedBounds = std::move(run->inputBounds);
+                refreshStaleness(*sceneProject, state);
+                sceneProject->needUpdateRender = true;
+            }
+        }
+        outcome.seconds = lbeSeconds(run->started);
+        if (outcome.ok){
+            mcp::JobHistory::record(mcp::JobHistory::fileFor(project->getProjectPath()), run->historyKind, outcome.seconds, run->modelSeconds);
+            // R72: one line on success
+            Out::info("Baked lighting of '%s' (%s, %s): %u lights, %llu texels, %s in memory, %.1f s", run->sceneName.c_str(),
+                      outcome.ran.c_str(), outcome.quality == LightBakeQuality::PREVIEW ? "preview" : "final", outcome.report.lightsBaked,
+                      (unsigned long long)outcome.report.texels, lbeMegabytes(outcome.memory.desktop).c_str(), outcome.seconds);
+        }
+        if (open) keep(state, run->sceneName, outcome);
+        else if (!outcome.cancelled) Out::error("Baked lighting of '%s': %s", run->sceneName.c_str(), outcome.error.c_str());
+        for (DoneFn& callback : run->callbacks) callback(outcome);
+    }
+
+    void LightBakeEditor::update(Project* project){
+        if (!project) return;
+        if (!buildHookInstalled){
+            installBuildHook();
+            installRenderHooks();
+            buildHookInstalled = true;
+        }
+        for (auto it = scenes.begin(); it != scenes.end();){
+            SceneState& state = it->second;
+            if (state.run && state.run->waiting) pollWaiting(project, state);
+            if (state.run && !state.run->waiting && state.run->task.isReady()) land(project, state);
+            SceneProject* sceneProject = project->getScene(it->first);
+            const bool open = sceneProject && sceneProject->scene && sceneProject->scene == state.scene;
+            if (!open){
+                // a closed scene's bake stops; it lands (as closed) once its job ends
+                if (!state.run){
+                    it = scenes.erase(it);
+                    continue;
+                }
+                cancel(it->first);
+            }
+            ++it;
+        }
+        // R30: at most once a second. A scene without the feature costs a scan of its lights
+        if (!scanned || lbeSeconds(scannedAt) >= kLightBakeCheckSeconds){
+            scanned = true;
+            scannedAt = std::chrono::steady_clock::now();
+            for (SceneProject& sceneProject : project->getScenes()){
+                if (!sceneProject.scene || sceneProject.playState != ScenePlayState::STOPPED) continue;
+                const bool known = scenes.count(sceneProject.id) > 0;
+                if (!known && sceneProject.scene->getBakedLighting().empty() && LightBakeCollector::bakedLights(*sceneProject.scene).empty()) continue;
+                SceneState* state = stateOf(project, sceneProject.id);
+                readData(project, sceneProject, *state);
+                if (!state->checked || lbeSeconds(state->checkedAt) >= kLightBakeCheckSeconds) refreshStaleness(sceneProject, *state);
+            }
+        }
+        if (isBusy()) Backend::getApp().requestFrame();
+    }
+
+    void LightBakeEditor::pollWaiting(Project* project, SceneState& state){
+        std::shared_ptr<Run> run = state.run;
+        SceneProject* sceneProject = project->getScene(state.sceneId);
+        const bool open = sceneProject && sceneProject->scene == run->scene && state.scene == run->scene;
+        LightBakeOutcome outcome = run->outcome;
+        if (open && !run->cancelRequested && sceneProject->playState == ScenePlayState::STOPPED){
+            const std::vector<std::pair<Entity, std::string>> loading = LightBakeCollector::loadingContributors(*sceneProject->scene, project);
+            if (loading.empty()){
+                state.run.reset();
+                std::vector<DoneFn> callbacks = std::move(run->callbacks);
+                begin(project, sceneProject, &state, run->options, std::move(callbacks), true, nullptr, nullptr);
+                if (state.run) state.run->started = run->started;
+                return;
+            }
+            if (lbeSeconds(run->started) < run->options.readyTimeoutSeconds) return;
+            outcome.errorCode = "not_ready";
+            outcome.error = "the contributors did not finish loading in " + std::to_string((int)run->options.readyTimeoutSeconds) +
+                            " s, so nothing was baked:";
+            for (size_t i = 0; i < loading.size() && i < 8; i++){
+                const Entity entity = loading[i].first;
+                const std::string name = sceneProject->scene->isEntityCreated(entity) ? sceneProject->scene->getEntityName(entity) : std::string();
+                outcome.error += std::string(i ? "," : "") + " '" + (name.empty() ? "Entity " + std::to_string(entity) : name) + "' (" + loading[i].second + ")";
+            }
+            if (loading.size() > 8) outcome.error += " and " + std::to_string(loading.size() - 8) + " more";
+        }else if (run->cancelRequested){
+            outcome.cancelled = true;
+            outcome.errorCode = "cancelled";
+            outcome.error = "the bake was cancelled; nothing changed";
+        }else if (!open){
+            outcome.errorCode = "scene_closed";
+            outcome.error = "the scene closed before the bake began: nothing was written";
+        }else{
+            outcome.errorCode = "playing";
+            outcome.error = "the scene entered Play mode before the bake began: bake again in edit mode";
+        }
+        state.run.reset();
+        outcome.seconds = lbeSeconds(run->started);
+        if (open) keep(state, run->sceneName, outcome);
+        else Out::error("Baked lighting of '%s': %s", run->sceneName.c_str(), outcome.error.c_str());
+        for (DoneFn& callback : run->callbacks) callback(outcome);
+    }
+
+    void LightBakeEditor::wait(Project* project, uint32_t sceneId){
+        const auto it = scenes.find(sceneId);
+        // (a start still waiting for its contributors needs the editor's frames: update() begins it)
+        if (it == scenes.end() || !it->second.run || it->second.run->waiting) return;
+        it->second.run->task.wait();
+        update(project);
+    }
+
+}

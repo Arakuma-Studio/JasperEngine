@@ -36,8 +36,38 @@ env:
   REBUILD: ${{ github.event_name == 'schedule' || inputs.rebuild == true }}
 
 jobs:
+  # A scheduled run after this workflow already ran on main in the last 120 h (the CI host dispatches the
+  # weekly one at the schedule's time; GitHub's schedule fires late) skips the rebuild and the pruning
+  # (tools/ci/scheduled_guard.py)
+  scheduled:
+    name: Skip a late scheduled run
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read  # this workflow's other runs
+    outputs:
+      skip: ${{ steps.scheduled.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/ci/scheduled_guard.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Skip a late scheduled run
+        id: scheduled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/scheduled_guard.py --window-hours 120
+      - name: "Skipped: another run of this workflow ran"
+        if: steps.scheduled.outputs.skip == 'true'
+        run: echo "::notice::a run of this workflow already ran on main in the last 120 h; this scheduled one skips every job"
+
   images:
     name: ${{ matrix.targets }}
+    needs: scheduled
+    if: ${{ !cancelled() && needs.scheduled.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -92,8 +122,8 @@ jobs:
 
   prune:
     name: Delete old untagged versions
-    needs: images
-    if: always() && github.event_name != 'push'
+    needs: [scheduled, images]
+    if: always() && github.event_name != 'push' && needs.scheduled.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

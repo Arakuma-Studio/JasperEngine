@@ -1,4 +1,4 @@
-<h1 align="center">JasperEngine</h1>
+<h1 align="center"><img src="docs/images/readme/jasperengine-header.svg" alt="JasperEngine" height="140"></h1>
 
 <p align="center">
   <strong>Crea juegos 2D y 3D en un editor al estilo de Unity, prográmalos en Lua o C++<br> y publícalos en escritorio, móviles y la web.</strong>

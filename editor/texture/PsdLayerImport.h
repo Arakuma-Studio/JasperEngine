@@ -73,9 +73,14 @@ namespace jasperengine::editor {
     PsdLayerImportResult importPsdLayers(const std::vector<uint8_t>& bytes, const std::string& assetPath, int pixelsPerUnit,
                                          const sprite::SpriteSkinSet& skins);
 
-    // the prefab file of an import (its `type: Prefab` document)
+    // the prefab file of an import (its `type: Prefab` document). Its Sprites are unlit (#364) but
+    // with `spritesLit`: the prefab of an older editor, whose Sprites were lit, stays so
     YAML::Node psdLayerPrefab(const PsdLayerImportResult& import, const std::string& assetPath, const Guid& sourceGuid,
-                              const Guid& prefabGuid, bool characterRig);
+                              const Guid& prefabGuid, bool characterRig, bool spritesLit = false);
+
+    // a prefab of psdLayerPrefab's has lit Sprites: one an older editor wrote has no receiveLights
+    // in its Meshes, its Sprites were drawn lit and a rewrite keeps them so (#364)
+    bool psdLayerPrefabSpritesLit(const YAML::Node& prefab);
 
     // ".psd" / ".psb", any case
     bool isPsdPath(const std::string& path);

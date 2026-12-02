@@ -232,6 +232,8 @@ namespace {
 
     constexpr uint64_t kMeshReload = UpdateFlags_Mesh_Reload;
 
+    bool meshContributes(const void* mesh) { return static_cast<const MeshComponent*>(mesh)->contributeBakedLighting; }
+
     constexpr FieldDesc kMeshFields[] = {
         JE_FIELD(MeshComponent, enabled),
         // S98 F1: the .mesh asset the geometry comes from (MeshSystem reads it when it changes);
@@ -255,6 +257,15 @@ namespace {
         JE_FIELD(MeshComponent, lodFadeTransitionWidth, .min = 0.0f, .max = 1.0f, .label = "Fade Transition Width"),
         JE_FIELD(MeshComponent, lodCullBelow, .min = 0.0f, .max = 1.0f, .label = "Cull Below Screen Height"),
         JE_FIELD(MeshComponent, renderInReflectionProbes, .updateFlags = UpdateFlags_Reflection_Probe_Recapture_All),
+        // S105 R14 (docs/specs/S105-baked-dynamic-lighting.md): the Lighting group, written only away
+        // from its defaults. A primitive that contributes has a lightmap UV set (R16): it rebuilds
+        JE_FIELD(MeshComponent, contributeBakedLighting, .flags = OmitIfDefault, .updateFlags = kMeshReload,
+                 .tooltip = "Take part in the scene's baked lighting: it occludes Mixed lights in the bake with Cast Shadows on, and "
+                            "receives their baked shadows with Receive Shadows on and a lightmap UV set (needs a bake).",
+                 .group = "Lighting"),
+        JE_FIELD(MeshComponent, lightmapScale, .flags = OmitIfDefault, .min = 0.01f, .max = 16.0f, .label = "Scale In Lightmap",
+                 .tooltip = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).",
+                 .group = "Lighting", .visibleIf = &meshContributes),
         JE_FIELD(MeshComponent, transparent, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, autoTransparency, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, cullingMode, .enumDesc = &enums::kCullingMode, .updateFlags = kMeshReload),
@@ -681,8 +692,8 @@ namespace {
 
     // the keys its codec reads
     constexpr const char* kMeshKnownKeys[] = {"aabb", "allowGpuInstancing", "autoTransparency", "bonesMatrix", "buffer", "castShadows",
-                                              "cullingMode", "customDepthShader", "customShader", "eBuffers", "enabled", "indices",
-                                              "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
+                                              "contributeBakedLighting", "cullingMode", "customDepthShader", "customShader", "eBuffers", "enabled", "indices",
+                                              "lightmapScale", "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
                                               "lodFadeTransitionWidth", "meshAsset", "meshAssetGuid", "mirroredWinding", "morphTargetCount", "morphWeights", "normAdjustJoint",
                                               "normAdjustWeight", "propertyOverrides", "receiveIBL", "receiveLights", "receiveShadows", "renderInReflectionProbes", "renderOnTop",
                                               "shaderUniforms", "shadowsBillboard", "sortingLayer", "sortingOrder", "staticShadowCaster",

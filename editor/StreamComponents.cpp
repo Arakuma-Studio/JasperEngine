@@ -166,6 +166,11 @@ YAML::Node editor::Stream::encodeMeshComponent(const MeshComponent& mesh, bool e
     node["shadowsBillboard"] = YamlNumbers::text(mesh.shadowsBillboard);
     if (mesh.staticShadowCaster)
         node["staticShadowCaster"] = YamlNumbers::text(mesh.staticShadowCaster);
+    // S105 R14: written only away from their defaults
+    if (mesh.contributeBakedLighting)
+        node["contributeBakedLighting"] = YamlNumbers::text(mesh.contributeBakedLighting);
+    if (mesh.lightmapScale != 1.0f)
+        node["lightmapScale"] = YamlNumbers::text(mesh.lightmapScale);
     // (S55) written when off
     if (!mesh.allowGpuInstancing)
         node["allowGpuInstancing"] = YamlNumbers::text(mesh.allowGpuInstancing);
@@ -282,6 +287,8 @@ MeshComponent editor::Stream::decodeMeshComponent(const YAML::Node& node, const 
     if (node["verticesAABB"]) mesh.verticesAABB = decodeAABB(node["verticesAABB"]);
     if (node["worldAABB"]) mesh.worldAABB = decodeAABB(node["worldAABB"]);
 
+    // without the key, the struct's true: a sprite saved so stays lit as it was drawn; only new
+    // sprites and tilemaps start unlit, set where they are made (#364)
     if (node["receiveLights"]) mesh.receiveLights = YamlNumbers::as<bool>(node["receiveLights"]);
     if (node["receiveIBL"]) mesh.receiveIBL = YamlNumbers::as<bool>(node["receiveIBL"]);
     if (node["castShadows"]) mesh.castShadows = YamlNumbers::as<bool>(node["castShadows"]);
@@ -298,6 +305,9 @@ MeshComponent editor::Stream::decodeMeshComponent(const YAML::Node& node, const 
     if (node["shadowsBillboard"]) mesh.shadowsBillboard = YamlNumbers::as<bool>(node["shadowsBillboard"]);
     // omitted when false
     mesh.staticShadowCaster = node["staticShadowCaster"] ? YamlNumbers::as<bool>(node["staticShadowCaster"]) : false;
+    // omitted at their defaults (S105 R14); a scale out of 0.01..16 is clamped into it
+    mesh.contributeBakedLighting = node["contributeBakedLighting"] ? YamlNumbers::as<bool>(node["contributeBakedLighting"]) : false;
+    mesh.lightmapScale = std::clamp(decodeFinite(node["lightmapScale"], 1.0f), 0.01f, 16.0f);
     // omitted when true (scenes from before S55 allow it)
     mesh.allowGpuInstancing = node["allowGpuInstancing"] ? YamlNumbers::as<bool>(node["allowGpuInstancing"]) : true;
     // omitted when false (older scenes have none)
