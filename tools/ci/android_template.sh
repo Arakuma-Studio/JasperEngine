@@ -164,9 +164,11 @@ parity() {  # label, extra arguments
         if grep -q '^android_template:' "$OUT/parity-$label-$format-gradle.log"; then fail "the full Gradle build ($label $format) used a template"; fi
         a="$(ls "$OUT/parity-$label-$format"/*."$format" | head -n 1)"
         b="$(ls "$OUT/parity-$label-$format-gradle"/*."$format" | head -n 1)"
-        # (apksigner and bundletool run on the JDK the editor installed: the image has none)
+        # (apksigner and bundletool run on the JDK the editor installed: the image has none; the bundletool is the
+        # editor's runnable jar, not the library jar in Gradle's cache)
         in_image "export PATH=/src/${KEYTOOL%/keytool}:\$PATH && python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
-            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install /src/$OUT/home/cache/jasperengine/tools -name 'bundletool*.jar' 2>/dev/null | head -n 1) \
+            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install /src/$OUT/home/cache/jasperengine/tools -path '*/gradle-home' -prune \
+                -o -name 'bundletool*.jar' -print 2>/dev/null | head -n 1) \
             --keystore /src/$OUT/project/parity.keystore --ks-pass parity1 --ks-alias parity" | tee "$OUT/parity-$label-$format.txt"
         [[ ${PIPESTATUS[0]} == 0 ]] || fail "AC7: $label $format: the repack is not the Gradle build"
     done
