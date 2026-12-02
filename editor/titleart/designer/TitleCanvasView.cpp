@@ -355,9 +355,10 @@ void TitleCanvasView::updateScene() {
         titleSprite->setScale(Vector3((float)setup.stageScale, (float)setup.stageScale, 1.0f));
         titleSprite->setColor(Vector4(1.0f, 1.0f, 1.0f, setup.dim));
         titleSprite->setVisible(true);
-        status.titleDrawn = true;
+        titlePlaced = true;
     } else {
         titleSprite->setVisible(false);
+        titlePlaced = false;
         status.titleDrawn = false;
     }
 }
@@ -387,7 +388,10 @@ void TitleCanvasView::draw() {
     layer.postProcessing = false;
     Engine::drawView(TITLE_DESIGNER_VIEW_ID, &target, {layer});
     draws++;
-    if (!scene->getSystem<RenderSystem>()->isAllLoaded()) settle = std::max(settle, 1);
+    // a quad or backdrop still loading drew nothing this frame: the view draws again
+    const bool loaded = scene->getSystem<RenderSystem>()->isAllLoaded();
+    if (!loaded) settle = std::max(settle, 1);
+    status.titleDrawn = titlePlaced && loaded;
 }
 
 void TitleCanvasView::requestSceneSnapshot(Scene* scene, Entity camera, int width, int height,
@@ -441,12 +445,16 @@ void TitleCanvasView::processFrame() {
     for (TitleCanvasView* view : views) {
         if (view->snapshotScene) view->drawSnapshot();
         view->step();
-        if (!view->drawRequested) continue;
+        const bool asked = view->drawRequested;
         view->drawRequested = false;
-        if (!view->sceneDirty && view->settle <= 0 && view->draws > 0) continue;
-        if (view->sceneDirty) view->settle = std::max(view->settle, 1);
-        view->settle = std::max(0, view->settle - 1);
-        view->draw();
+        if (asked && (view->sceneDirty || view->settle > 0 || view->draws == 0)) {
+            if (view->sceneDirty) view->settle = std::max(view->settle, 1);
+            view->settle = std::max(0, view->settle - 1);
+            view->draw();
+        }
+        // settle frames left (a draw still loading keeps one): a view its window still asks to
+        // draw draws again
+        view->status.settling = asked && view->settle > 0;
     }
 }
 
