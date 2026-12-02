@@ -2429,9 +2429,13 @@ void focusWindowTool(const CallPtr& call) {
                    "vertex_animation_baker, sprite_normals, pixel_art_cleanup, skinning_editor, title_designer, vfx_designer, graph_editor.");
         return;
     }
+    // the window an action of the call opened comes to the front, as a user's click on it brings it:
+    // the Designer's Open in Particle Effect (R71) was put behind the Designer's own tab again
+    const std::string frontName = window == "vfx_designer" && args.contains("vfx_designer") && args["vfx_designer"].is_object() &&
+                                  args["vfx_designer"].contains("open_particles") ? std::string(ParticleEffectWindow::WINDOW_NAME) : imguiName;
     // A window opened just now exists after its next draw.
-    call->afterFrames(1, [call, imguiName, window]() {
-        if (window != "game") ImGui::SetWindowFocus(imguiName.c_str());
+    call->afterFrames(1, [call, imguiName, frontName, window]() {
+        if (window != "game") ImGui::SetWindowFocus(frontName.c_str());
         call->afterFrames(2, [call, imguiName, window]() {
             ImGuiWindow* w = ImGui::FindWindowByName(imguiName.c_str());
             const bool shown = w && w->WasActive && !w->Hidden;

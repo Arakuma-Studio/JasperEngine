@@ -321,8 +321,17 @@ void vfxedit::drawVfxAssetChecks(Project* project, VisualEffectDocument& documen
 
     const std::vector<ParticleChecksPanel::Row> rows = ParticleChecksPanel::rowsOf(checks.report);
     if (rows.empty() || !ImGui::BeginTable("##vfx_asset_checks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
-    ImGui::TableSetupColumn("Check");
-    ImGui::TableSetupColumn("Status");
+    // the id and the status at their own width: stretched by weight in a narrow Inspector the
+    // Status column was narrower than PASS and SKIP, so only FAIL showed whole
+    float idWidth = ImGui::CalcTextSize("Check").x;
+    float statusWidth = ImGui::CalcTextSize("Status").x;
+    for (const ParticleChecksPanel::Row& row : rows) {
+        idWidth = std::max(idWidth, ImGui::CalcTextSize(row.id.c_str()).x);
+        statusWidth = std::max(statusWidth, ImGui::CalcTextSize(row.status.c_str()).x);
+    }
+    const float pad = ImGui::GetStyle().CellPadding.x * 2.0f;
+    ImGui::TableSetupColumn("Check", ImGuiTableColumnFlags_WidthFixed, idWidth + pad);
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, statusWidth + pad);
     ImGui::TableSetupColumn("Measured");
     ImGui::TableSetupColumn("Why / Fix", ImGuiTableColumnFlags_WidthStretch, 3.0f);
     ImGui::TableHeadersRow();
