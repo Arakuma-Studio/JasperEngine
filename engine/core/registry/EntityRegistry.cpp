@@ -9,6 +9,10 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VertexColorsComponent.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
+#include "component/ObjectLayerComponent.h"
+#include "component/MapImportComponent.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/AudioSourceComponent.h"
@@ -271,6 +275,11 @@ EntityRegistry::EntityRegistry() {
     // docs/specs/S104-audio-listener-occlusion-reverb.md: appended, so no ComponentType moves
     registerComponent<AudioListenerComponent>(ComponentOrder::Insertion, "AudioListenerComponent");
     registerComponent<AudioReverbZoneComponent>(ComponentOrder::Insertion, "AudioReverbZoneComponent");
+    // S106 R55, R56, R48, D12: appended, so no ComponentType moves
+    registerComponent<LevelComponent>(ComponentOrder::Insertion, "LevelComponent");
+    registerComponent<LevelWorldComponent>(ComponentOrder::Insertion, "LevelWorldComponent");
+    registerComponent<ObjectLayerComponent>(ComponentOrder::Insertion, "ObjectLayerComponent");
+    registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

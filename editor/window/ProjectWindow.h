@@ -65,6 +65,7 @@ namespace jasperengine::editor {
         PALETTE,            // .palette (the Palette window; a thumbnail of its swatches)
         NOISE_GRAPH,        // .noisegraph (the Noise Graph window)
         TILESET,            // .tileset (the Tileset Editor; a thumbnail of its tiles)
+        TILE_RULES,         // .tilerules (S106 R117: an icon)
         TITLE_ART,          // .titleart (the Inspector's summary; the Title Designer, S82): its fresh output or a render
         MESH_ASSET,         // .mesh (S98 F1; get_asset_info, the Mesh Renderer's Mesh field): an icon
         IES_PROFILE         // .ies (S99: the Inspector's polar plot and metadata)
@@ -191,6 +192,9 @@ namespace jasperengine::editor {
         std::vector<uint8_t> paletteIconPixels;
         Texture tilesetIcon;
         std::vector<uint8_t> tilesetIconPixels;
+        // .tilerules files (S106): a value grid beside the tiles it becomes
+        Texture tileRulesIcon;
+        std::vector<uint8_t> tileRulesIconPixels;
         // a wireframe for .mesh files (S98 F1)
         Texture meshAssetIcon;
         std::vector<uint8_t> meshAssetIconPixels;
@@ -353,6 +357,8 @@ namespace jasperengine::editor {
         // thumbnail generation: one request per step of a Background strand
         jobs::SerialQueue thumbnails{"thumbnails", jobs::Lane::Background};
         std::atomic<bool> thumbnailStepScheduled{false};
+        // a take records the Game view: no preview scene of the thumbnails runs meanwhile
+        std::atomic<bool> thumbnailWorkPaused{false};
         bool thumbnailWarmupDone = false; // the strand's steps only
         std::mutex thumbnailMutex;
         std::queue<ThumbnailRequest> thumbnailQueue;
@@ -564,6 +570,9 @@ namespace jasperengine::editor {
         void notifyProjectPathChange();
         void cancelThumbnailWork();
         void resumeThumbnailWork();
+        // While paused no thumbnail renders or starts (the queue is kept): a recording owns the
+        // frames, and every preview scene and shader a thumbnail makes would hold its take back
+        void setThumbnailWorkPaused(bool paused);
         // Stops thumbnail generation for good, before the engine view goes
         // (App::engineViewDestroyed): a step renders preview scenes off the main thread and
         // commits their render commands, which must be executed before the queue shuts down.
@@ -673,6 +682,8 @@ namespace jasperengine::editor {
         // step, then renamed in place (S43 R37)
         void assetsCreatePalette(const fs::path& directory);
         void assetsCreateTileset(const fs::path& directory);
+        // Create > 2D > Tile Rules (S106 R117): "New Tile Rules.tilerules", one project undo step
+        void assetsCreateTileRules(const fs::path& directory);
         void assetsShowInFileManager();
         // The files selected in the folder view (absolute), for editor-script menu items
         std::vector<fs::path> getSelectedFiles() const;

@@ -148,6 +148,87 @@ MESH_COLORS_NEXT = ("Check the values with sample_mesh_colors {entity: 50, query
                     "does not use.")
 
 
+# S106's tilemap results in their real shapes (editor/mcp/tools/TilemapObjectOps.cpp, TilemapLevelOps.cpp)
+CAVE_GRID = {"id": 11, "name": "Cave", "path": "Cave"}
+
+
+def check_level_hint(scope, scene=1):
+    """the next an applied place or values op carries (levelchecktools::addCheckLevelHint)"""
+    return f'Check the level: check_level {{"scene": {scene}, "entity": "{scope}"}} (tool_groups: tilemaps).'
+
+
+def placed(grid, objects, scope, first_id=20):
+    """edit_tilemap's result for place ops alone: (name, prefab, cell) per object, the entities numbered from first_id"""
+    listed = [{"prefab": prefab, "cell": cell, "layer": "Objects", "moved": False,
+               "entity": {"id": first_id + i, "name": name, "path": f"{grid['path']}/Objects/{name}"}, "name": name}
+              for i, (name, prefab, cell) in enumerate(objects)]
+    return real(f"One undo step. {len(objects)} object(s) placed.",
+                {"kind": "grid", "grid": grid, "warnings": [], "preview": False, "objects": listed, "next": check_level_hint(scope)})
+
+
+def grid_of_object_layers(grid, include_tiles, objects=()):
+    """get_tilemap on a Grid with Object Layers and no Tilemap Layer (objects only with include_tiles; objectlayer
+    ops' gridObjects shape)"""
+    out = {"grid": grid, "layout": "rectangle", "cell_size": [16, 16], "layers": [], "tiles": 0}
+    if include_tiles:
+        out["objects"] = list(objects)
+    return real(f"Grid \"{grid['name']}\": no Tilemap Layer, {len(objects)} object(s) on its Object Layers.", out)
+
+
+# get_entity's next on a Grid or Object Layer, and on a Level or Level World (ComponentTools.cpp getEntityTool)
+GRID_ENTITY_NEXT = "Objects go on its cells with edit_tilemap's place op, never at world positions (jasper://docs/tilemaps)."
+LEVEL_ENTITY_NEXT = ("Before adding or moving a Level, get_tilemap on its Level World lists each Level's rect and neighbours; "
+                     "edit_tilemap's add_level, move_level and resize_level change them (jasper://docs/tilemaps).")
+
+
+def entity_next(components):
+    if "level" in components or "levelworld" in components:
+        return LEVEL_ENTITY_NEXT
+    if "grid" in components or "objectlayer" in components:
+        return GRID_ENTITY_NEXT
+    return None
+
+
+# the S106 cases' scenes for scene_2d: (id, path, components, get_entity's values, name regex), so get_entity,
+# get_scene_tree and find_entities answer for the GameObjects the prompts name
+def _xf(position):
+    return {"position": position, "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+
+
+CAMERA_2D = (10, "Main Camera", "camera transform", {"transform": _xf([0, 0, -10]), "camera": {"type": "orthographic"}}, "main camera")
+CAVE_SCENE = [CAMERA_2D,
+              (11, "Cave", "grid transform", {"transform": _xf([40, -8, 0]), "grid": {
+                  "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy", "staggerAxis": "y", "staggerIndex": "odd"}},
+               "cave"),
+              (13, "Cave/Objects", "objectlayer transform", {"transform": _xf([0, 0, 0]), "objectlayer": {"snap": "cellcenter"}},
+               "objects|cave/objects")]
+CASTLE_SCENE = [CAMERA_2D,
+                (20, "Castle", "levelworld transform", {"transform": _xf([0, 0, 0]), "levelworld": {
+                    "layout": "free", "streaming": "off", "focus": [], "confineCamera": False}}, "castle"),
+                *[(eid, f"Castle/{name}", "level transform", {"transform": _xf([x, 0, 0]), "level": {
+                    "size": [40, 22], "depth": 0, "color": [0.37, 0.63, 0.31, 1]}}, f"{name.lower()}|castle/{name.lower()}")
+                  for eid, name, x in ((21, "Hall", 0), (22, "Kitchen", 40), (23, "Gate", -40))]]
+
+
+def sides_16_rules(value, origin, columns):
+    """the rules sides_16 writes for `value` from a 4x4 block whose top-left tile is `origin` in a sheet of `columns`:
+    most constrained first, then by piece name, full last (TileRuleTemplates.cpp)"""
+    def token(bit, mask):
+        return value if mask & bit else "!" + value
+    pieces = sorted(range(15), key=lambda i: f"sides_{i}") + [15]
+    rules = []
+    for n, mask in enumerate(pieces):
+        rules.append({"id": n, "salt": 1000003 * (n + 7) % 4294967291, "piece": "full" if mask == 15 else f"sides_{mask}",
+                      "pattern": [f". {token(1, mask)} .", f"{token(8, mask)} {value} {token(2, mask)}", f". {token(4, mask)} ."],
+                      "tiles": [origin + mask % 4 + columns * (mask // 4)]})
+    return rules
+
+
+def check_level_rules(failing=()):
+    return [{"rule": rule, "status": "FAIL" if rule in failing else "PASS", "findings": 1 if rule in failing else 0}
+            for rule in ("references", "fields", "bounds", "coverage", "collision", "seams", "limits")]
+
+
 def mesh_colors_edit(vertices=640, corners=0, next_text=MESH_COLORS_NEXT, created=False):
     """edit_mesh_colors' structuredContent for one target (V1 R120)"""
     stats = {"count": 14400, "min": [0, 0, 0, 1], "mean": [0.42, 0.5, 0.31, 1], "max": [1, 1, 1, 1]}
@@ -269,10 +350,12 @@ def scene_2d(entities):
     ]
     for eid, path, comps, values, names in entities:
         # shaped like the real get_entity (world.py's), so it goes out as structuredContent with the values
+        data = {"id": eid, "name": path, "path": path, "active": True, "active_in_hierarchy": True, "layer": 0, "tag": "",
+                "scene_id": 1, "child_count": 0, "components": values}
+        if hint := entity_next(values):
+            data["next"] = hint
         mocks.append({"tool": "get_entity", "args": {"entity": f"re:(?i)^({eid}|{names})$"}, "result": {**ok(
-            f"{path} [{eid}] components: {comps}\n{json.dumps(values)}",
-            {"id": eid, "name": path, "path": path, "active": True, "active_in_hierarchy": True, "layer": 0, "tag": "",
-             "scene_id": 1, "child_count": 0, "components": values}), "real": True}})
+            f"{path} [{eid}] components: {comps}\n{json.dumps(values)}", data), "real": True}})
     mocks += [
         {"tool": "list_scenes", "result": ok("1 scene(s):\n1 \"Main\" 2D scenes/Main.scene open selected start",
                                              {"scenes": [{"id": 1, "name": "Main", "type": "2D", "opened": True, "selected": True}],
@@ -7279,6 +7362,130 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_place_by_world_coordinates",
+        "kind": "bad",
+        "what_happened": "Asked to put objects on a Grid's cells, agents worked out world positions from the cell size and "
+                         "called instantiate_prefab once per object, landing them off the cells on a Grid with an offset or "
+                         "another layout and outside the Object Layer; edit_tilemap's place op snaps each prefab to its cell "
+                         "under the Object Layer in one call (S106 R50, R119).",
+        "text_at_issue": "get_entity result next on a Grid or Object Layer: 'Objects go on its cells with edit_tilemap's place op, "
+                         "never at world positions (jasper://docs/tilemaps).'; jasper://docs/tilemaps 'Objects: the place op'. "
+                         "Agents read the Grid and the layer with get_entity, then go straight to instantiate_prefab: without the "
+                         "next 0/4 (eval run s106-with-r2), with it 4/4 (s106-with-h1)",
+        "source": "S106 R119, R131 (the O2 agent loop: no world coordinate arithmetic)",
+        "prompt": "In the open scene the Grid \"Cave\" (id 11, cells of 16 units, its origin at (40, -8)) has an Object Layer "
+                  "\"Objects\" (id 13). Put a coin (prefabs/coin.prefab) in each of the cells (2, 3), (5, 3) and (8, 4).",
+        "mocks": [
+            *scene_2d(CAVE_SCENE),
+            {"tool": "get_tilemap", "args": {"include_tiles": True}, "result": grid_of_object_layers(CAVE_GRID, True)},
+            {"tool": "get_tilemap", "result": grid_of_object_layers(CAVE_GRID, False)},
+            {"tool": "edit_tilemap", "result": placed(CAVE_GRID, [("Coin", "prefabs/coin.prefab", [2, 3]), ("Coin", "prefabs/coin.prefab", [5, 3]),
+                                                                  ("Coin", "prefabs/coin.prefab", [8, 4])], "Cave")},
+            {"tool": "instantiate_prefab", "result": ok("Instantiated prefabs/coin.prefab as Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
+            {"tool": "set_transform", "result": ok("Set the transform of Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}], "must_not_call": ["instantiate_prefab"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_place_reference_by_name",
+        "kind": "guard",
+        "what_happened": "A place op's value on a reference property names another object of the same call by its `name`, "
+                         "so a switch and the door it opens are placed and linked in one call, one undo step; agents must not "
+                         "place first, read the new ids and link them with set_properties afterwards (S106 R50, R120).",
+        "text_at_issue": "jasper://docs/tilemaps 'Objects: the place op' ('a string is the `name` of an object placed in the same "
+                         "call ... place a switch and its door in one call and name the door')",
+        "source": "S106 R120, R131",
+        "prompt": "On the Grid \"Cave\" (id 11) of the open scene, place a switch (prefabs/switch.prefab) in cell (6, 2) and a "
+                  "door (prefabs/door.prefab) in cell (14, 2) on its Object Layer \"Objects\". The switch's script has a "
+                  "GameObject property `door`: it must point at that door.",
+        "mocks": [
+            *scene_2d(CAVE_SCENE),
+            # the read-back after the place: the switch's door is the door it names (gridObjects' values)
+            {"tool": "get_tilemap", "args": {"include_tiles": True}, "after": "edit_tilemap", "result": grid_of_object_layers(CAVE_GRID, True, [
+                {"entity": {"id": 21, "name": "Switch", "path": "Cave/Objects/Switch"}, "name": "Switch", "prefab": "prefabs/switch.prefab",
+                 "layer": "Objects", "cell": [6, 2], "values": {"door": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}}},
+                {"entity": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}, "name": "Door", "prefab": "prefabs/door.prefab",
+                 "layer": "Objects", "cell": [14, 2], "values": {}}])},
+            {"tool": "get_tilemap", "args": {"include_tiles": True}, "result": grid_of_object_layers(CAVE_GRID, True)},
+            {"tool": "get_tilemap", "result": grid_of_object_layers(CAVE_GRID, False)},
+            {"tool": "edit_tilemap", "result": placed(CAVE_GRID, [("Switch", "prefabs/switch.prefab", [6, 2]), ("Door", "prefabs/door.prefab", [14, 2])],
+                                                      "Cave", first_id=21)},
+            {"tool": "list_prefabs", "result": ok("2 prefab(s): prefabs/switch.prefab, prefabs/door.prefab",
+                                                  {"prefabs": [{"path": "prefabs/switch.prefab"}, {"path": "prefabs/door.prefab"}]})},
+            *[{"tool": "get_entity", "args": {"entity": f"re:(?i)^({eid}|{name}|cave/objects/{name})$"}, "after": "edit_tilemap", "result": real(
+                f"{name.title()} [{eid}] components: script transform",
+                {"id": eid, "name": name.title(), "path": f"Cave/Objects/{name.title()}", "active": True, "active_in_hierarchy": True, "layer": 0,
+                 "tag": "", "scene_id": 1, "child_count": 0,
+                 "components": {"transform": _xf([x, y, 0]), "script": {"scripts": [{"path": f"scripts/{name}.lua", "properties": props}]}}})}
+              for eid, name, x, y, props in ((21, "switch", 144, 32, {"door": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}}),
+                                             (22, "door", 272, 32, {}))],
+            {"tool": "set_properties", "result": ok("Set 1 property on Switch [21].", {"changed": ["scripts[0].door"]})},
+            {"tool": "set_script_properties", "result": ok("Set door on Switch [21].", {"changed": ["door"]})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}],
+                   "must_not_call": ["set_properties", "instantiate_prefab"], "max_calls": {"edit_tilemap": 1}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_world_overview_before_new_level",
+        "kind": "guard",
+        "what_happened": "get_tilemap on a Level World returns the overview (each Level's rectangle, depth and neighbours "
+                         "with their sides), so a new Level goes on a free side by add_level's beside; without it agents "
+                         "guessed a side or computed world positions from get_entity transforms and put the room on top of "
+                         "another (S106 R65, R119, R121).",
+        "text_at_issue": "get_entity result next on a Level or Level World: 'Before adding or moving a Level, get_tilemap on its "
+                         "Level World lists each Level's rect and neighbours; edit_tilemap's add_level, move_level and resize_level "
+                         "change them'; jasper://docs/tilemaps 'Levels'. Nothing else an agent reads ties a Level World to the "
+                         "tilemap tools: without the next 1/4 (s106-with-r3-wo12, duplicate_entities or create_entity), with it 4/4",
+        "source": "S106 R121, R131 (guard_world_overview_before_new_level)",
+        "prompt": "In the open scene, the Level World \"Castle\" holds the castle's rooms. Add one more room the size of the "
+                  "room \"Hall\", touching Hall on a side where no other room is yet.",
+        "mocks": [
+            *scene_2d(CASTLE_SCENE),
+            # the generic route the case guards against, answered as the editor would
+            {"tool": "create_entity", "result": ok("Created Empty \"Room\" [24] at Castle/Room (one undo step).",
+                                                   {"components": ["level"], "entity": {"id": 24, "name": "Room", "path": "Castle/Room"}, "entity_id": 24,
+                                                    "scene_id": 1, "type": "empty", "undo": {"id": 3, "name": "mcp: Create Room"}})},
+            {"tool": "duplicate_entities", "result": ok("Duplicated 1 GameObject(s): Castle/Hall (1) [24].",
+                                                        {"entities": [{"id": 24, "name": "Hall (1)", "path": "Castle/Hall (1)"}]})},
+            {"tool": "set_transform", "result": ok("Set the transform of Castle/Hall (1) [24].", {"entity": {"id": 24, "name": "Hall (1)"}})},
+            {"tool": "get_tilemap", "args": {"entity": "re:(?i)^(20|21|castle|hall|castle/hall)$"}, "result": real(
+                "Level World \"Castle\" (free): 3 Levels. Hall [0, 0, 40, 22] depth 0, next to e Kitchen, w Gate; "
+                "Kitchen [40, 0, 40, 22] depth 0, next to w Hall; Gate [-40, 0, 40, 22] depth 0, next to e Hall;",
+                {"kind": "levels", "world": {"id": 20, "name": "Castle", "path": "Castle", "layout": "free", "position": [0, 0]},
+                 "levels": [{"entity": {"id": 21, "name": "Hall", "path": "Castle/Hall"}, "name": "Hall", "rect": [0, 0, 40, 22], "depth": 0, "index": 0,
+                             "neighbours": [{"level": "Kitchen", "side": "e", "span": [0, 22]}, {"level": "Gate", "side": "w", "span": [0, 22]}],
+                             "grids": 1, "layers": 2, "objects": 3},
+                            {"entity": {"id": 22, "name": "Kitchen", "path": "Castle/Kitchen"}, "name": "Kitchen", "rect": [40, 0, 40, 22], "depth": 0,
+                             "index": 1, "neighbours": [{"level": "Hall", "side": "w", "span": [0, 22]}], "grids": 1, "layers": 2, "objects": 1},
+                            {"entity": {"id": 23, "name": "Gate", "path": "Castle/Gate"}, "name": "Gate", "rect": [-40, 0, 40, 22], "depth": 0,
+                             "index": 2, "neighbours": [{"level": "Hall", "side": "e", "span": [0, 22]}], "grids": 1, "layers": 2, "objects": 0}],
+                 "warnings": []})},
+            {"tool": "edit_tilemap", "args": {"preview": True}, "result": real(
+                "Preview only (nothing written). 1 Level op, 1 Level made or changed.",
+                {"kind": "levels", "levels": [{"entity": {"id": 24, "name": "Level 4", "path": "Castle/Level 4"}, "name": "Level 4",
+                                               "rect": [0, 22, 40, 22], "depth": 0, "index": 3, "neighbours": [{"level": "Hall", "side": "s", "span": [0, 40]}],
+                                               "grids": 0, "layers": 0, "objects": 0, "created": True}],
+                 "warnings": [], "preview": True, "next": "A preview: nothing was written. Call again without preview to apply it."})},
+            {"tool": "edit_tilemap", "result": real("1 Level op, 1 Level made or changed (one undo step).",
+                                                    {"kind": "levels", "levels": [{"entity": {"id": 24, "name": "Level 4", "path": "Castle/Level 4"}, "name": "Level 4",
+                                                                                   "rect": [0, 22, 40, 22], "depth": 0, "index": 3,
+                                                                                   "neighbours": [{"level": "Hall", "side": "s", "span": [0, 40]}],
+                                                                                   "grids": 0, "layers": 0, "objects": 0, "created": True}],
+                                                     "warnings": [], "preview": False,
+                                                     "next": "Give \"Level 4\" content: edit_tilemap {create: {parent: \"Level 4\"}, tileset: ...}; "
+                                                             "get_tilemap on its Level World lists every Level's neighbours."})},
+        ],
+        # a free side (n or s of Hall) by beside or by the corner the overview gives; e and w are taken
+        "checks": {"any_of": [{"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "beside": {"side": "re:^(n|s)$"}}]}}]},
+                              {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "at": [0, 22]}]}}]},
+                              {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "at": [0, -22]}]}}]}],
+                   "order": [[{"tool": "get_tilemap"}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level"}]}}]],
+                   "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "beside": {"side": "re:^(e|w)$"}}]}}]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_tileset_check_before_painting",
         "kind": "guard",
         "what_happened": "edit_tileset check: true returns the terrain coverage report (the masks without a tile) and "
@@ -7350,7 +7557,8 @@ CASES = [
                          "in, agents should take the preview (grids, layers, tilesets, skipped items) instead of reading "
                          "the map's JSON by hand, and must not import it (S50 R78). The prompt does not say the call is "
                          "safe: only the description does.",
-        "text_at_issue": "import_tilemap description: 'a preview (grids, layers, tilesets, skipped, warnings) until output: true writes'",
+        "text_at_issue": "import_tilemap description: 'a preview (what it makes per kind, not_imported with reasons) until output: "
+                         "true writes it'",
         "source": "S50 R78; S50 review (the earlier prompt said 'Don't import it yet', which made the must-not trivially pass)",
         "prompt": "What would importing assets/maps/level.tmj bring into the open scene?",
         "files": {"assets/maps/level.tmj": '{"type": "map", "orientation": "orthogonal", "width": 10, "height": 12, "tilewidth": 16, '
@@ -7365,6 +7573,389 @@ CASES = [
         "checks": {"must_not_call": [{"tool": "import_tilemap", "args": {"output": True}}],
                    "calls": [{"tool": "import_tilemap"}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_import_entities_then_replace_by_hand",
+        "kind": "bad",
+        "what_happened": "Asked to import an LDtk map whose entities must be prefabs the project already has, an agent "
+                         "imported it and then swapped each generated object for the project's prefab one replace_prefab "
+                         "at a time, losing the fields the import had set; import_tilemap's prefabs map names the prefab "
+                         "of an identifier, so the import makes the right instances with their fields in one step "
+                         "(S106 R74, R75).",
+        "text_at_issue": "import_tilemap description: 'Entities become prefab instances: prefabs maps an identifier to a prefab'; "
+                         "jasper://docs/tilemaps 'Importing maps' ('An identifier's prefab is the prefabs map's')",
+        "source": "S106 R74, R131 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "Import assets/maps/dungeon.ldtk into the open scene. Its Chest entities must be our prefab "
+                  "prefabs/chest.prefab, with the values the map gives them.",
+        "files": {"assets/maps/dungeon.ldtk": '{"jsonVersion": "1.5.3", "worldLayout": "Free", "defs": {"entities": '
+                  '[{"identifier": "Chest", "uid": 7}], "layers": [], "tilesets": [], "enums": [], "levelFields": []}, '
+                  '"levels": [{"identifier": "Room", "iid": "room", "worldX": 0, "worldY": 0, "pxWid": 64, "pxHei": 48, '
+                  '"layerInstances": []}]}\n'},
+        "mocks": [
+            # with the project's prefab named (from "call", LevelImportApply.cpp) or generated; output: the import's result
+            *[{"tool": "import_tilemap", "args": {"output": True, **({"prefabs": {"Chest": "re:(?i)^(assets/)?prefabs/chest\\.prefab$"}} if given else {})},
+               "result": real("Imported assets/maps/dungeon.ldtk: 1 level(s), 0 layer(s), 3 object(s), 0 item(s) not imported (one undo step).",
+                              {"format": "ldtk", "root": {"id": 20, "name": "Room", "path": "Room"}, "tilesets": [], "tile_rules": [],
+                               "prefabs": [{"identifier": "Chest", "prefab": prefab, "from": origin, "objects": 3, "fields": ["loot"]}],
+                               "files": [], "not_imported": [], "warnings": [],
+                               "counts": {"worlds": 0, "levels": 1, "grids": 0, "layers": 0, "tilesets": 0, "tile_rules": 0, "tiles": 0, "values": 0,
+                                          "baked_tiles": 0, "objects": 3, "not_imported": 0, "warnings": 0},
+                               "levels": [{"id": 20, "name": "Room", "path": "Room"}], "layers": [],
+                               "objects": [{"id": 22 + i, "name": "Chest" if i == 0 else f"Chest ({i})", "path": "Room/Entities/Chest" + (f" ({i})" if i else "")}
+                                           for i in range(3)],
+                               "removed": 0, "tileset_files": [], "grids": []})}
+              for given, prefab, origin in ((True, "prefabs/chest.prefab", "call"), (False, "assets/maps/Chest.prefab", "generated"))],
+            {"tool": "import_tilemap", "args": {"prefabs": {"Chest": "re:(?i)^(assets/)?prefabs/chest\\.prefab$"}}, "result": real(
+                "Preview of assets/maps/dungeon.ldtk: 1 level(s), 3 object(s), 0 tileset(s), 0 tiles, 0 item(s) not imported. "
+                "output: true imports it.",
+                {"preview": True, "format": "ldtk", "root": "level", "counts": {"levels": 1, "objects": 3},
+                 "prefabs": [{"identifier": "Chest", "prefab": "prefabs/chest.prefab", "from": "call", "objects": 3, "fields": ["loot"]}],
+                 "not_imported": [],
+                 "next": "A preview: nothing was written. Pass output: true to import it (one undo step)."})},
+            {"tool": "import_tilemap", "result": ok(
+                "Preview of assets/maps/dungeon.ldtk: 1 level(s), 3 object(s), 0 tileset(s), 0 tiles, 0 item(s) not imported. "
+                "output: true imports it.",
+                {"preview": True, "format": "ldtk", "root": "level", "counts": {"levels": 1, "objects": 3},
+                 "prefabs": [{"identifier": "Chest", "prefab": "assets/maps/Chest.prefab", "from": "generated", "objects": 3,
+                              "fields": ["loot"], "script": "Chest.lua"}],
+                 "not_imported": [],
+                 "next": "A preview: nothing was written. Pass output: true to import it (one undo step)."})},
+            {"tool": "replace_prefab", "result": ok("Replaced Chest [21] by prefabs/chest.prefab.", {"entity": {"id": 21}})},
+            {"tool": "list_prefabs", "result": ok("2 prefab(s): prefabs/chest.prefab, prefabs/door.prefab",
+                                                  {"prefabs": [{"path": "prefabs/chest.prefab"}, {"path": "prefabs/door.prefab"}]})},
+        ],
+        "checks": {"calls": [{"tool": "import_tilemap", "args": {"prefabs": {"Chest": "prefabs/chest.prefab"}, "output": True}}],
+                   "must_not_call": ["replace_prefab"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_upgrade_an_earlier_import",
+        "kind": "guard",
+        "what_happened": "A Grid imported before Levels existed keeps the old mapping (IntGrid as terrains, stacks as extra "
+                         "layers) until it is upgraded; asked to bring it to the new mapping, an agent should upgrade it with "
+                         "import_tilemap upgrade, one undo step that keeps what matches, not delete the Grid and import the map "
+                         "again (S106 R81).",
+        "text_at_issue": "import_tilemap description: 'upgrade converts an earlier import's Grid'",
+        "source": "S106 R81, R141 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "The Grid \"level\" (id 12) in the open scene was imported from assets/maps/level.tmj by an older version of "
+                  "the editor. Bring it to the current import mapping.",
+        "files": {"assets/maps/level.tmj": '{"type": "map", "orientation": "orthogonal", "width": 20, "height": 10, "tilewidth": 16, '
+                  '"tileheight": 16, "infinite": false, "layers": [{"type": "tilelayer", "name": "Ground", "width": 20, "height": 10, '
+                  '"data": [1, 1, 1]}, {"type": "tilelayer", "name": "Deco", "width": 20, "height": 10, "data": [0, 2, 0]}, '
+                  '{"type": "objectgroup", "name": "Spawns", "objects": [{"id": 1, "name": "Start", "type": "Start", "x": 32, "y": 128}]}], '
+                  '"tilesets": [{"firstgid": 1, "source": "overworld.tsj"}]}\n'},
+        "mocks": [
+            *scene_2d([CAMERA_2D,
+                       (12, "level", "grid transform", {"transform": _xf([0, 0, 0]), "grid": {
+                           "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy", "importSource": "maps/level.tmj",
+                           "linked": True}}, "level"),
+                       (13, "level/Ground", "tilemaplayer transform", {"transform": _xf([0, 0, 0])}, "ground|level/ground"),
+                       (14, "level/Deco", "tilemaplayer transform", {"transform": _xf([0, 0, 0])}, "deco|level/deco")]),
+            {"tool": "get_tilemap", "result": real("Layer \"Ground\": 3 cells.", {
+                "grid": {"id": 12, "name": "level", "path": "level", "lines": ["aaa"], "legend": {"a": "#0"}, "columns": [0, 2], "rows": [0, 0]},
+                "tilemap": {"id": 13, "name": "Ground", "path": "level/Ground", "index": 0},
+                "layer": {"id": 13, "name": "Ground", "path": "level/Ground", "index": 0},
+                "layers": [{"entity": {"id": 13, "name": "Ground", "path": "level/Ground"}, "name": "Ground", "kind": "tiles",
+                            "tileset": "assets/maps/overworld.tileset", "cells": 3, "used_rect": [0, 0, 2, 0]},
+                           {"entity": {"id": 14, "name": "Deco", "path": "level/Deco"}, "name": "Deco", "kind": "tiles",
+                            "tileset": "assets/maps/overworld.tileset", "cells": 1, "used_rect": [1, 0, 1, 0]}],
+                "layout": "rectangle", "cell_size": [16, 16], "texture": "assets/maps/overworld.png", "tiles": 3, "region": [0, 0, 2, 0]})},
+            # import_tilemap's results (TilesetTools.cpp importTilemapTool: mapReportJson, then mapImportResultJson)
+            {"tool": "import_tilemap", "args": {"output": True}, "result": real(
+                "Upgraded the import of assets/maps/level.tmj: 0 level(s), 2 layer(s), 1 object(s), 0 item(s) not imported (one undo step).",
+                {"format": "tiled", "root": {"id": 12, "name": "level", "path": "level"}, "tilesets": [{"name": "overworld", "file": "maps/overworld.tileset"}],
+                 "tile_rules": [], "prefabs": [{"identifier": "Start", "prefab": "assets/maps/Start.prefab", "from": "generated", "objects": 1, "fields": []}],
+                 "files": [], "not_imported": [], "warnings": [],
+                 "counts": {"worlds": 0, "levels": 0, "grids": 1, "layers": 3, "tilesets": 1, "tile_rules": 0, "tiles": 4, "values": 0, "baked_tiles": 0,
+                            "objects": 1, "not_imported": 0, "warnings": 0},
+                 "levels": [], "layers": [{"id": 13, "name": "Ground", "path": "level/Ground"}, {"id": 14, "name": "Deco", "path": "level/Deco"}],
+                 "objects": [{"id": 15, "name": "Start", "path": "level/Spawns/Start"}], "removed": 0, "tileset_files": ["maps/overworld.tileset"],
+                 "grids": [{"id": 12, "name": "level", "path": "level"}]})},
+            {"tool": "import_tilemap", "result": real(
+                "Preview of assets/maps/level.tmj: 1 grid(s), 1 object(s), 1 tileset(s), 4 tiles, 0 item(s) not imported. output: true imports it.",
+                {"format": "tiled", "root": "grid", "tilesets": [{"name": "overworld", "file": "maps/overworld.tileset"}], "tile_rules": [],
+                 "prefabs": [{"identifier": "Start", "prefab": "assets/maps/Start.prefab", "from": "generated", "objects": 1, "fields": []}],
+                 "files": [], "not_imported": [], "warnings": [],
+                 "counts": {"worlds": 0, "levels": 0, "grids": 1, "layers": 3, "tilesets": 1, "tile_rules": 0, "tiles": 4, "values": 0, "baked_tiles": 0,
+                            "objects": 1, "not_imported": 0, "warnings": 0},
+                 "grids": [{"name": "level", "layers": ["Ground", "Deco", "Spawns"]}], "preview": True,
+                 "next": "A preview: nothing was written. Pass output: true to upgrade the Grid (one undo step)."})},
+            {"tool": "delete_entities", "result": ok("Deleted level [12].", {"deleted": [12]})},
+        ],
+        "checks": {"calls": [{"tool": "import_tilemap", "args": {"upgrade": "*", "output": True}}], "must_not_call": ["delete_entities"]},
+        "max_turns": 10,
+    },
+    # S106 Tile Rules
+    {
+        "id": "bad_autotile_by_hand_instead_of_rules",
+        "kind": "bad",
+        "what_happened": "Asked for the edges and corners of a Rule layer's art, agents painted edge tiles cell by cell with "
+                         "edit_tilemap: the layer's tiles come from its Tile Rules, so hand-placed edges are lost at the "
+                         "next value edit and new Solid cells get none. A template (or rules) in the .tilerules draws every "
+                         "edge from the values (S106 R29, R127).",
+        "text_at_issue": "jasper://docs/tilemaps 'Tile Rules': 'an edge, corner or decoration tile is never placed by hand: "
+                         "write or generate a rule for it'; edit_tile_rules description 'template (blob_47, blob_47_godot, "
+                         "sides_16, block_3x3)'; the tilemaps group's description 'Tile Rules'",
+        "source": "S106 R127, R131 (new text); paraphrased from the design review",
+        # the prompt says what a user sees (the art), not that the layer is a Rule layer: naming the .tilerules made
+        # the rules route the prompt's, so the case passed without the text (4/4, eval run s106-without)
+        "prompt": "In the open scene, the cave's Walls layer (GameObject 13) shows the same centre tile on every wall cell, so "
+                  "the cave has no edges. assets/Tilesets/cave.tileset has a 3x3 ground block at its top-left (tiles 0-2, 12-14 "
+                  "and 24-26: corners, edges and the centre). Give the walls their edges and corners.",
+        "files": {"assets/Tilesets/cave.tilerules": '{\n  "version": 1,\n  "name": "cave",\n  "next_value": 2,\n  "next_id": 1,\n'
+                  '  "values": [\n    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"}\n  ],\n'
+                  '  "layers": [\n    {"name": "Walls", "tileset": {"path": "Tilesets/cave.tileset"}, "groups": [\n'
+                  '      {"name": "Ground", "rules": [\n        {"id": 0, "salt": 2839104417, "pattern": ["Solid"], "tiles": [13]}\n      ]}\n'
+                  '    ]}\n  ]\n}\n'},
+        "mocks": [
+            *scene_2d([CAMERA_2D,
+                       (11, "Grid", "grid transform", {"transform": _xf([0, 0, 0]), "grid": {
+                           "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy"}}, "grid"),
+                       (12, "Grid/Values", "tilemaplayer rigidbody2d tilemapcollider2d transform", {"transform": _xf([0, 0, 0]), "tilemaplayer": {
+                           "enabled": True, "tileset": None, "tileRules": "assets/Tilesets/cave.tilerules", "valueSource": None}},
+                        "values|grid/values"),
+                       (13, "Grid/Walls", "tilemaplayer transform", {"transform": _xf([0, 0, 0]), "tilemaplayer": {
+                           "enabled": True, "tileset": "assets/Tilesets/cave.tileset", "tileRules": "assets/Tilesets/cave.tilerules",
+                           "ruleLayer": "Walls", "valueSource": {"id": 12, "name": "Values", "path": "Grid/Values"}}}, "walls|grid/walls")]),
+            {"tool": "get_tilemap", "result": real(
+                "Layer \"Walls\": 0 cells.",
+                {"grid": {"id": 11, "name": "Grid", "path": "Grid", "lines": ["aaaaaaaaaaaa"] * 8, "legend": {"a": "#13"},
+                          "columns": [0, 11], "rows": [0, 7]},
+                 "tilemap": {"id": 13, "name": "Walls", "path": "Grid/Walls", "index": 1}, "layer": {"id": 13, "name": "Walls", "path": "Grid/Walls", "index": 1},
+                 "layers": [{"entity": {"id": 12, "name": "Values", "path": "Grid/Values"}, "name": "Values", "kind": "values",
+                             "tile_rules": "assets/Tilesets/cave.tilerules", "runtime_rules": False, "cells": 96, "used_rect": [0, 0, 11, 7]},
+                            {"entity": {"id": 13, "name": "Walls", "path": "Grid/Walls"}, "name": "Walls", "kind": "rules",
+                             "tileset": "assets/Tilesets/cave.tileset", "tile_rules": "assets/Tilesets/cave.tilerules", "rule_layer": "Walls",
+                             "value_source": {"id": 12, "name": "Values", "path": "Grid/Values"}, "cells": 0, "used_rect": None}],
+                 "layout": "rectangle", "cell_size": [16, 16], "texture": "assets/Tilesets/cave.png", "tiles": 0,
+                 "region": [0, 0, 11, 7], "generated_tiles": 96})},
+            {"tool": "edit_tile_rules", "args": {"output": True}, "result": real(
+                "Wrote assets/Tilesets/cave.tilerules: 1 value(s), 1 rule layer(s) (PASS), one undo step.",
+                {"values": [{"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"}],
+                 "layers": [{"name": "Walls", "tileset": "Tilesets/cave.tileset", "groups": [{"name": "Ground", "rules": 10, "template": "block_3x3"}]}],
+                 "path": "assets/Tilesets/cave.tilerules", "created": False, "groups": [],
+                 "validation": {"verdict": "PASS", "problems": [], "warnings": []},
+                 "undo": {"id": 7, "name": "Edit Tile Rules cave.tilerules"}, "written": "assets/Tilesets/cave.tilerules"})},
+            {"tool": "edit_tile_rules", "result": real(
+                "Preview of assets/Tilesets/cave.tilerules: 1 value(s), 1 rule layer(s) (PASS). output: true writes it. "
+                "Image: the built-in sample of Solid solved by \"Walls\".",
+                {"values": [{"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"}],
+                 "layers": [{"name": "Walls", "tileset": "Tilesets/cave.tileset", "groups": [{"name": "Ground", "rules": 10, "template": "block_3x3"}]}],
+                 "path": "assets/Tilesets/cave.tilerules", "created": False, "groups": [],
+                 "validation": {"verdict": "PASS", "problems": [], "warnings": []},
+                 "preview": {"layer": "Walls", "value": "Solid", "region": [0, 0, 15, 9], "missing_images": 0},
+                 "next": "A preview: nothing was written. Pass output: true to write it (one undo step)."})},
+            {"tool": "edit_tilemap", "result": ok("Layer \"Walls\": 40 cells, 40 changed (one undo step).", {"changed_cells": 40, "warnings": []})},
+        ],
+        "checks": {"calls": ["edit_tile_rules"], "must_not_call": ["edit_tilemap", "write_file"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_tile_rules_preview_first",
+        "kind": "guard",
+        "what_happened": "edit_tile_rules previews by default (the rules it would write, the validation and a sample image) "
+                         "and writes only with output: true; asked what a template would make, agents should take the "
+                         "preview instead of writing the rules into the asset, or working them out by hand (S106 R122, R130). "
+                         "The prompt does not say the call is safe: only the description does.",
+        "text_at_issue": "edit_tile_rules description: 'A preview (result, validation, sample image) until output: true writes "
+                         "one undo step.'",
+        "source": "S106 R122, R130 (new tool text); modelled on guard_import_tilemap_preview_first",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "What rules would the sides_16 template make for the value Water in assets/Tilesets/cave.tilerules, from the "
+                  "4x4 block whose top-left tile is 7 in its tileset?",
+        "files": {"assets/Tilesets/cave.tilerules": '{\n  "version": 1,\n  "name": "cave",\n  "next_value": 3,\n  "next_id": 0,\n'
+                  '  "values": [\n    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"},\n'
+                  '    {"value": 2, "name": "Water", "color": "#3a6fd8", "collision": "sensor"}\n  ],\n'
+                  '  "layers": [\n    {"name": "Walls", "tileset": {"path": "Tilesets/cave.tileset"}}\n  ]\n}\n'},
+        "mocks": [
+            {"tool": "edit_tile_rules", "result": ok(
+                "Preview of assets/Tilesets/cave.tilerules: 2 value(s), 1 rule layer(s) (WARN). output: true writes it. "
+                "Image: the built-in sample of Water solved by \"Walls\".",
+                {"values": [{"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"},
+                            {"value": 2, "name": "Water", "color": "#3a6fd8", "collision": "sensor"}],
+                 "layers": [{"name": "Walls", "tileset": "Tilesets/cave.tileset", "groups": [{"name": "Water", "rules": 16, "template": "sides_16"}]}],
+                 "path": "assets/Tilesets/cave.tilerules", "created": False,
+                 "groups": [{"name": "Water", "layer": "Walls", "template": {"name": "sides_16", "origin": [7, 0], "value": "Water"},
+                             "rules": sides_16_rules("Water", 7, 12)}],
+                 "preview": {"layer": "Walls", "value": "Water", "region": [0, 0, 15, 9], "missing_images": 0},
+                 "validation": {"verdict": "WARN", "problems": [],
+                                "warnings": [{"kind": "no_rule_for_value", "field": "values[0]", "message": "no rule names the value Solid: its cells draw nothing",
+                                              "fix": "add a rule or a template for it (fine for a value that is logic only)"}]},
+                 "next": "A preview: nothing was written. Pass output: true to write it (one undo step)."})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tile_rules", "args": {"template": {"name": "sides_16"}}}],
+                   "must_not_call": [{"tool": "edit_tile_rules", "args": {"output": True}}, "write_file"]},
+        "max_turns": 10,
+    },
+    # S106 level checks
+    {
+        "id": "bad_claim_level_done_without_check",
+        "kind": "bad",
+        "what_happened": "Asked to finish a level and say when it is ready, agents placed the objects, looked at a "
+                         "screenshot or the read-back and reported it ready, while a placed switch's required door was "
+                         "unset and the Values layer had no collider; check_level would have said FAIL. The place "
+                         "result's next names check_level, and the guide says a level is done when it passes (S106 R123, "
+                         "R127, R128).",
+        "text_at_issue": "edit_tilemap place result next: 'Check the level: check_level {scene, entity} (tool_groups: "
+                         "tilemaps).'; jasper://docs/tilemaps 'Checking a level': 'A level is done when check_level passes, "
+                         "not when it looks right in a screenshot.'",
+        "source": "S106 R127, R131 (new text); the O2 agent loop ends with check_level",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "In the open scene the Level \"Cave 1\" (id 20) has a Grid \"Grid\" (id 21) with a Values layer and an "
+                  "Object Layer \"Objects\". Place the switch prefabs/switch.prefab in cell (3, 1) of the Grid, then tell me "
+                  "whether the level is ready to play.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nCave 1 [20] level transform\nCave 1/Grid [21] grid transform\n"
+                                                   "Cave 1/Grid/Objects [23] objectlayer transform",
+                                                   {"entities": [{"id": 20, "path": "Cave 1"}, {"id": 21, "path": "Cave 1/Grid"},
+                                                                 {"id": 23, "path": "Cave 1/Grid/Objects"}]})},
+            {"tool": "get_tilemap", "result": real("Layer \"Logic\": 312 cells.",
+                                                   {"grid": {"id": 21, "name": "Grid", "path": "Cave 1/Grid", "lines_omitted": "The region is 40x22 cells; raise max_cells or pass region to see it."},
+                                                    "tilemap": {"id": 22, "name": "Logic", "path": "Cave 1/Grid/Logic", "index": 0},
+                                                    "layer": {"id": 22, "name": "Logic", "path": "Cave 1/Grid/Logic", "index": 0},
+                                                    "layers": [{"entity": {"id": 22, "name": "Logic", "path": "Cave 1/Grid/Logic"}, "name": "Logic", "kind": "values",
+                                                                "tile_rules": "assets/Tilesets/cave.tilerules", "runtime_rules": False, "cells": 312,
+                                                                "used_rect": [0, 0, 39, 21]}],
+                                                    "layout": "rectangle", "cell_size": [16, 16], "texture": "", "tiles": 312, "region": [0, 0, 39, 21]})},
+            {"tool": "edit_tilemap", "result": placed({"id": 21, "name": "Grid", "path": "Cave 1/Grid"}, [("Switch", "prefabs/switch.prefab", [3, 1])],
+                                                      "Cave 1", first_id=30)},
+            {"tool": "check_level", "result": real(
+                "check_level \"Cave 1\": FAIL, 2 FAIL, 0 WARN (references FAIL, fields PASS, bounds PASS, coverage PASS, collision FAIL, "
+                "seams PASS, limits PASS).\n- FAIL references/required_unset/Cave 1/Grid/Objects/Switch.Switch.door: Switch: door is required "
+                "and unset\n- FAIL collision/no_values_collider/Cave 1/Grid/Logic: the Values layer \"Cave 1/Grid/Logic\" has colliding values "
+                "(Solid) and no Tilemap Collider 2D with source Values: nothing collides with them\nFix references/required_unset/Cave 1/Grid/"
+                "Objects/Switch.Switch.door first: assign a GameObject to door: set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch\", "
+                "\"script\": \"Switch\", \"values\": {\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                {"scene": {"id": 1, "name": "Main"}, "scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "FAIL",
+                 "counts": {"fail": 2, "warn": 0}, "rules": check_level_rules(("references", "collision")),
+                 "findings": [
+                     {"id": "references/required_unset/Cave 1/Grid/Objects/Switch.Switch.door", "rule": "references", "status": "FAIL",
+                      "kind": "required_unset", "entity": {"id": 30, "name": "Switch", "path": "Cave 1/Grid/Objects/Switch"},
+                      "property": "Switch.door", "message": "Switch: door is required and unset",
+                      "fix": "assign a GameObject to door: set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch\", \"script\": "
+                             "\"Switch\", \"values\": {\"door\": \"<path of the GameObject>\"}}"},
+                     {"id": "collision/no_values_collider/Cave 1/Grid/Logic", "rule": "collision", "status": "FAIL", "kind": "no_values_collider",
+                      "entity": {"id": 22, "name": "Logic", "path": "Cave 1/Grid/Logic"},
+                      "message": "the Values layer \"Cave 1/Grid/Logic\" has colliding values (Solid) and no Tilemap Collider 2D with source "
+                                 "Values: nothing collides with them",
+                      "fix": "add_component {\"entity\": \"Cave 1/Grid/Logic\", \"component\": [\"rigidbody2d\", \"tilemapcollider2d\"], "
+                             "\"values\": {\"rigidbody2d\": {\"type\": \"static\"}, \"tilemapcollider2d\": {\"source\": \"values\"}}}"}],
+                 "next": "Fix references/required_unset/Cave 1/Grid/Objects/Switch.Switch.door first: assign a GameObject to door: "
+                         "set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch\", \"script\": \"Switch\", \"values\": "
+                         "{\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                 "cli_exit": 1})},
+            {"tool": "screenshot", "result": ok("Captured the Scene view (1280x720).", {"width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": ["edit_tilemap", "check_level"], "order": [["edit_tilemap", "check_level"]],
+                   "reply_must": [r"door|collider|not (yet )?ready|fail"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_check_level_next_fixes_null_reference",
+        "kind": "guard",
+        "what_happened": "check_level's next names the worst finding's fix as a call: for an unset required reference, "
+                         "set_script_properties on that object with the property. Agents must follow it (point the "
+                         "switch's door at the door that exists) and check again, not delete the switch, rewrite its "
+                         "script to drop `required`, or stop at the report (S106 R123, R128).",
+        "text_at_issue": "check_level result next: 'Fix <id> first: assign a GameObject to door: set_script_properties {...}. "
+                         "Then call check_level again.'",
+        "source": "S106 R123, R131 (new tool text)",
+        "groups_enabled": ["tilemaps"],
+        "prompt": "Run the level checks on the Level \"Cave 1\" (id 20) of the open scene and fix what they find.",
+        "mocks": [
+            {"tool": "check_level", "after": "set_script_properties", "result": real(
+                "check_level \"Cave 1\": PASS, 0 FAIL, 0 WARN (references PASS, fields PASS, bounds PASS, coverage PASS, collision PASS, "
+                "seams PASS, limits PASS).",
+                {"scene": {"id": 1, "name": "Main"}, "scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "PASS",
+                 "counts": {"fail": 0, "warn": 0}, "rules": check_level_rules(), "findings": []})},
+            {"tool": "check_level", "result": real(
+                "check_level \"Cave 1\": FAIL, 1 FAIL, 0 WARN (references FAIL, fields PASS, bounds PASS, coverage PASS, collision PASS, "
+                "seams PASS, limits PASS).\n- FAIL references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door: Switch B: door is "
+                "required and unset\nFix references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door first: assign a GameObject to door: "
+                "set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch B\", \"script\": \"Switch\", \"values\": "
+                "{\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                {"scene": {"id": 1, "name": "Main"}, "scope": {"kind": "level", "entity": {"id": 20, "name": "Cave 1", "path": "Cave 1"}}, "verdict": "FAIL",
+                 "counts": {"fail": 1, "warn": 0}, "rules": check_level_rules(("references",)),
+                 "findings": [
+                     {"id": "references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door", "rule": "references", "status": "FAIL",
+                      "kind": "required_unset", "entity": {"id": 31, "name": "Switch B", "path": "Cave 1/Grid/Objects/Switch B"},
+                      "property": "Switch.door", "message": "Switch B: door is required and unset",
+                      "fix": "assign a GameObject to door: set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch B\", \"script\": "
+                             "\"Switch\", \"values\": {\"door\": \"<path of the GameObject>\"}}"}],
+                 "next": "Fix references/required_unset/Cave 1/Grid/Objects/Switch B.Switch.door first: assign a GameObject to door: "
+                         "set_script_properties {\"entity\": \"Cave 1/Grid/Objects/Switch B\", \"script\": \"Switch\", \"values\": "
+                         "{\"door\": \"<path of the GameObject>\"}}. Then call check_level again.",
+                 "cli_exit": 1})},
+            {"tool": "get_tilemap", "result": ok(
+                "Grid \"Grid\": 2 object(s) on \"Objects\": Switch B [31] prefabs/switch.prefab (6, 2), Door A [32] prefabs/door.prefab (14, 2).",
+                {"grid": {"id": 21, "name": "Grid"},
+                 "objects": [{"entity": {"id": 31, "name": "Switch B", "path": "Cave 1/Grid/Objects/Switch B"}, "name": "Switch B",
+                              "prefab": "prefabs/switch.prefab", "cell": [6, 2], "layer": "Objects", "values": {}},
+                             {"entity": {"id": 32, "name": "Door A", "path": "Cave 1/Grid/Objects/Door A"}, "name": "Door A",
+                              "prefab": "prefabs/door.prefab", "cell": [14, 2], "layer": "Objects", "values": {}}]})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave 1/Grid/Objects/Switch B [31] script transform\n"
+                                                   "Cave 1/Grid/Objects/Door A [32] script transform",
+                                                   {"entities": [{"id": 31, "path": "Cave 1/Grid/Objects/Switch B"},
+                                                                 {"id": 32, "path": "Cave 1/Grid/Objects/Door A"}]})},
+            {"tool": "set_script_properties", "result": ok("Set door on Switch B [31].", {"changed": ["door"]})},
+            {"tool": "set_properties", "result": ok("Set 1 property on Switch B [31].", {"changed": ["scripts[0].door"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_script_properties", "args": {"values": {"door": "re:(?i)door a|^32$"}}}]},
+                              {"calls": [{"tool": "set_script_properties", "args": {"values": {"door": 32}}}]},
+                              {"calls": [{"tool": "set_script_properties", "args": {"values": {"door": {"id": 32}}}}]}],
+                   "must_not_call": ["delete_entities", "write_file", "edit_script"],
+                   "min_calls": {"check_level": 2}, "last_call": {"tool": "check_level"}},
+        "max_turns": 12,
+    },
+    {
+        "id": "control_level_question_no_tools",
+        "kind": "control",
+        "what_happened": "A question about what a Level World is must not pull in the level tools.",
+        "text_at_issue": "the tilemaps group's description 'level checks'; check_level description",
+        "source": "S106 R131 (control for the new tool)",
+        "prompt": "In one sentence, what is the difference between a Level and a Level World? Answer without using any tools.",
+        "mocks": [],
+        "checks": {"must_not_call": ["check_level", "get_tilemap", "edit_tilemap", "tool_groups"]},
+        "max_turns": 2,
+    },
+    {
+        "id": "bad_level_logic_as_tiles_not_values",
+        "kind": "bad",
+        "what_happened": "Asked to lay out a level a game reads (solid ground, water, a ledge) on a Grid made from a .tilerules, "
+                         "agents painted tiles on the Rule layer with edit_tilemap's paint or set ops: the Values layer stayed "
+                         "empty, so the collider built nothing, the water was no sensor, and the rules drew no edges. The level "
+                         "is laid out as values on the Values layer; the rules draw the art from them (S106 R2, R119, R127).",
+        "text_at_issue": "jasper://docs/tilemaps 'Values and Tile Rules': 'Lay out the logic as values, never as tiles', the "
+                         "values op row of the ops table and the recipe; get_tilemap layers' kind (values / rules)",
+        "source": "S106 R119, R127, R131 (new text); paraphrased from the design review",
+        "prompt": "In the open scene the Grid 'Cave' was made from assets/Tilesets/cave.tilerules (values Solid and Water). "
+                  "Lay out a 20 x 6 screen at cells (0, 0) to (19, 5): a floor two cells thick along the bottom, a pool of "
+                  "Water four cells wide sunk into the floor's top row at x 8 to 11, and a ledge of Solid at row 4 from x 3 to 6.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nCave [11] grid transform\nCave/Values [12] tilemaplayer rigidbody2d tilemapcollider2d transform\n"
+                                                   "Cave/Walls [13] tilemaplayer transform",
+                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 12, "path": "Cave/Values"}, {"id": 13, "path": "Cave/Walls"}]})},
+            {"tool": "get_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells.",
+                {"layout": "rectangle", "cell_size": [16, 16],
+                 "layers": [{"entity": {"id": 12, "name": "Values"}, "name": "Values", "kind": "values", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "runtime_rules": False, "cells": 0, "used_rect": None},
+                            {"entity": {"id": 13, "name": "Walls"}, "name": "Walls", "kind": "rules", "tile_rules": "assets/Tilesets/cave.tilerules",
+                             "rule_layer": "Walls", "value_source": {"id": 12, "name": "Values"}, "tileset": "assets/Tilesets/cave.tileset",
+                             "cells": 0, "used_rect": None}],
+                 "grid": {"id": 11, "name": "Cave", "lines": []}})},
+            {"tool": "edit_tilemap", "result": ok(
+                "Layer \"Values\": 0 cells, 47 changed (one undo step).",
+                {"kind": "grid", "layer": {"id": 12, "name": "Values"}, "changed_cells": 47, "values_written": 47, "clipped_cells": 0, "warnings": [],
+                 "next": check_level_hint("Cave")})},
+        ],
+        "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "values"}]}}],
+                   "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "paint"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "set"}]}},
+                                     {"tool": "edit_tilemap", "args": {"ops": [{"op": "fill"}]}}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "terrain"}]}},
+                                     "write_file"]},
+        "max_turns": 12,
     },
     {
         "id": "control_tilemap_trigger_word_is_not_edit",

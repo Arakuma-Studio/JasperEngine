@@ -4,6 +4,9 @@
 // Grid tilemaps (docs/specs/S50-grid-tilemap.md §6.3): the Grid, Tilemap Layer and Tilemap
 // Collider 2D components. Field order is the YAML key order. A layer's cells are one field, its
 // "chunks": a map of "<cx>,<cy>" to the chunk's base64 runs (R86), in the save order (cy, cx).
+// S106 (docs/specs/S106-level-design.md §6.3, R133-R136): the Tile Rules fields, all optional and
+// left out at their defaults (old scenes re-save byte for byte); "bakedTiles" maps "<cx>,<cy>" to a
+// chunk of entries in the same way (R135); the value table is a cooked scene's only (R138).
 
 #include "reflect/Components.h"
 
@@ -13,6 +16,7 @@
 #include "component/GridComponent.h"
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TilemapLayerComponent.h"
+#include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
 
 #include <algorithm>
@@ -63,6 +67,7 @@ namespace enums {
         constexpr EnumItem kTileColliderSourceItems[] = {
             {tileValue(TileColliderSource::Tiles), "tiles", "Tiles", "TileColliderSource::Tiles"},
             {tileValue(TileColliderSource::Terrain), "terrain", "Terrain", "TileColliderSource::Terrain"},
+            {tileValue(TileColliderSource::Values), "values", "Values", "TileColliderSource::Values"},
         };
         constexpr EnumItem kTileColliderGeometryItems[] = {
             {tileValue(TileColliderGeometry::Outlines), "outlines", "Outlines", "TileColliderGeometry::Outlines"},
@@ -150,24 +155,141 @@ namespace {
         return true;
     }
 
-    // R89: a layer whose tileset does not load keeps its cells (saved as they are) and draws
-    // nothing; the load report says which tileset and how many cells wait for it
-    void tilemapLayerPostDecode(void* comp, const DecodeContext& ctx) {
-        const TilemapLayerComponent& layer = *static_cast<const TilemapLayerComponent*>(comp);
-        if (layer.tileset.empty() || !ScopedLoadReport::current() || TilesetPool::get(layer.tileset.path)) return;
-        const std::string why = TilesetPool::lastError(layer.tileset.path);
+    void recordTilemapIssue(const DecodeContext& ctx, const char* field, const std::string& value, std::string message) {
         LoadIssue issue;
         issue.kind = LoadIssueKind::Fallback;
         issue.fate = LoadIssueFate::Info;
         issue.entity = ctx.entity;
         if (ctx.registry && ctx.entity != NULL_ENTITY) issue.entityPath = StreamLoad::entityPath(ctx.registry, ctx.entity);
         issue.component = ctx.component ? ctx.component : "tilemaplayer";
-        issue.field = "tileset";
-        issue.value = layer.tileset.path;
-        issue.message = "tileset_missing: the tileset did not load" + (why.empty() ? std::string() : " (" + why + ")") + ": the layer keeps its " +
-                        std::to_string(layer.cells.read().cellCount()) + " cells and draws nothing until it does";
+        issue.field = field;
+        issue.value = value;
+        issue.message = std::move(message);
         recordLoadIssue(std::move(issue));
     }
+
+    // R89: a layer whose tileset does not load keeps its cells (saved as they are) and draws
+    // nothing; the load report says which tileset and how many cells wait for it. S106 R136 the
+    // same for its Tile Rules: the values stay, no generated tiles, no Values collider or areas
+    void tilemapLayerPostDecode(void* comp, const DecodeContext& ctx) {
+        const TilemapLayerComponent& layer = *static_cast<const TilemapLayerComponent*>(comp);
+        if (!ScopedLoadReport::current()) return;
+        if (!layer.tileset.empty() && !TilesetPool::get(layer.tileset.path)) {
+            const std::string why = TilesetPool::lastError(layer.tileset.path);
+            recordTilemapIssue(ctx, "tileset", layer.tileset.path,
+                               "tileset_missing: the tileset did not load" + (why.empty() ? std::string() : " (" + why + ")") + ": the layer keeps its " +
+                                   std::to_string(layer.cells.read().cellCount()) + " cells and draws nothing until it does");
+        }
+        if (!layer.tileRules.empty() && !layer.valueTable.isSet() && !TileRulesPool::get(layer.tileRules)) {
+            const std::string why = TileRulesPool::lastError(TileRulesPool::pathOf(layer.tileRules));
+            size_t values = 0;
+            layer.cells.read().forEachUsed([&](CellCoord, uint32_t, uint8_t value) { values += value != 0 ? 1u : 0u; });
+            recordTilemapIssue(ctx, "tileRules", layer.tileRules.path,
+                               "tile_rules_missing: the Tile Rules did not load" + (why.empty() ? std::string() : " (" + why + ")") +
+                                   (layer.ruleLayer.empty() ? ": the Values layer keeps its " + std::to_string(values) +
+                                                                  " values and builds no Values collider or NavGrid areas until it does"
+                                                            : ": the Rule layer draws no generated tiles until it does"));
+        }
+    }
+
+    // ---- S106 bakedTiles (R135): "<cx>,<cy>" -> the chunk's entries, base64, in the save order
+
+    YAML::Node entriesToYaml(const FieldDesc&, const void* value, const EncodeContext&) {
+        const TileEntries& entries = static_cast<const TileEntriesRef*>(value)->read();
+        YAML::Node node(YAML::NodeType::Map);
+        for (const ChunkCoord& coord : entries.sortedChunks()) {
+            char key[32];
+            std::snprintf(key, sizeof(key), "%d,%d", coord.x, coord.y);
+            node[key] = entries.encodeChunk(coord);
+        }
+        return node;
+    }
+
+    bool entriesFromYaml(const FieldDesc&, const YAML::Node& node, void* value, const DecodeContext&, std::string& reason) {
+        TileEntriesRef decoded;
+        if (!node.IsMap()) return cellsRefused(node, "bakedTiles is not a map of \"<cx>,<cy>\" to chunk strings", reason);
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            if (!it->first.IsScalar()) return cellsRefused(node, "a bakedTiles key is not \"<cx>,<cy>\"", reason);
+            const std::string key = it->first.Scalar();
+            ChunkCoord coord;
+            if (!chunkKeyOf(key, coord)) return cellsRefused(node, "bakedTiles key \"" + key + "\" is not \"<cx>,<cy>\" (two 32-bit integers)", reason);
+            if (!it->second.IsScalar()) return cellsRefused(node, "bakedTiles chunk \"" + key + "\" is not a base64 string", reason);
+            std::string error;
+            if (!decoded.edit().decodeChunk(coord, it->second.Scalar(), error)) return cellsRefused(node, "bakedTiles chunk \"" + key + "\": " + error, reason);
+            if (!chunkInRange(coord, decoded.read().getChunkSize()))
+                return cellsRefused(node, "bakedTiles chunk \"" + key + "\" lies outside the 32-bit cell range", reason);
+        }
+        *static_cast<TileEntriesRef*>(value) = std::move(decoded);
+        return true;
+    }
+
+    bool entriesEqual(const void* a, const void* b, float) {
+        return *static_cast<const TileEntriesRef*>(a) == *static_cast<const TileEntriesRef*>(b);
+    }
+
+    bool entriesSkip(const FieldDesc&, const void* value) {
+        return static_cast<const TileEntriesRef*>(value)->read().empty();
+    }
+
+    constexpr TypeOps kEntriesOps{"TileEntries", Kind::Custom, PropertyType::Custom, sizeof(TileEntriesRef),
+        &detail::construct<TileEntriesRef>, &detail::destroy<TileEntriesRef>, &detail::copy<TileEntriesRef>, &entriesEqual,
+        &entriesToYaml, &entriesFromYaml, nullptr, nullptr, &entriesSkip, false, &detail::customSchema};
+
+    // ---- S106 valueTable (R138): a cooked scene's; a document has none (the editor never fills it)
+
+    YAML::Node valueTableToYaml(const FieldDesc&, const void* value, const EncodeContext&) {
+        const TileValueTable& table = *static_cast<const TileValueTable*>(value);
+        YAML::Node node(YAML::NodeType::Sequence);
+        for (const TileValueDef& def : table.values) {
+            YAML::Node entry(YAML::NodeType::Map);
+            entry["value"] = def.value;
+            entry["name"] = def.name;
+            entry["color"] = def.color;
+            if (!def.group.empty()) entry["group"] = def.group;
+            entry["collision"] = tilerules::collisionName(def.collision);
+            if (def.collision == TileValueCollision::OneWay) entry["direction"] = static_cast<int>(def.oneWay);
+            if (def.navArea >= 0) entry["navArea"] = def.navArea;
+            node.push_back(entry);
+        }
+        return node;
+    }
+
+    bool valueTableFromYaml(const FieldDesc&, const YAML::Node& node, void* value, const DecodeContext&, std::string& reason) {
+        if (!node.IsSequence()) return cellsRefused(node, "valueTable is not a list of values", reason);
+        TileValueTable table;
+        table.cooked = true;
+        try {
+            for (const auto& entry : node) {
+                TileValueDef def;
+                def.value = entry["value"].as<int>();
+                def.name = entry["name"].as<std::string>();
+                if (entry["color"]) def.color = entry["color"].as<std::string>();
+                if (entry["group"]) def.group = entry["group"].as<std::string>();
+                const std::string collision = entry["collision"] ? entry["collision"].as<std::string>() : std::string("none");
+                for (TileValueCollision kind : {TileValueCollision::None, TileValueCollision::Solid, TileValueCollision::OneWay, TileValueCollision::Sensor})
+                    if (collision == tilerules::collisionName(kind)) def.collision = kind;
+                if (entry["direction"]) def.oneWay = static_cast<TileOneWayDirection>(std::clamp(entry["direction"].as<int>(), 0, 3));
+                if (entry["navArea"]) def.navArea = entry["navArea"].as<int>();
+                table.values.push_back(std::move(def));
+            }
+        } catch (const YAML::Exception& e) {
+            return cellsRefused(node, std::string("valueTable: ") + e.what(), reason);
+        }
+        *static_cast<TileValueTable*>(value) = std::move(table);
+        return true;
+    }
+
+    bool valueTableEqual(const void* a, const void* b, float) {
+        return *static_cast<const TileValueTable*>(a) == *static_cast<const TileValueTable*>(b);
+    }
+
+    bool valueTableSkip(const FieldDesc&, const void* value) {
+        return !static_cast<const TileValueTable*>(value)->isSet();
+    }
+
+    constexpr TypeOps kValueTableOps{"TileValueTable", Kind::Custom, PropertyType::Custom, sizeof(TileValueTable),
+        &detail::construct<TileValueTable>, &detail::destroy<TileValueTable>, &detail::copy<TileValueTable>, &valueTableEqual,
+        &valueTableToYaml, &valueTableFromYaml, nullptr, nullptr, &valueTableSkip, false, &detail::customSchema};
 
     bool cellsEqual(const void* a, const void* b, float) {
         return *static_cast<const TileCellsRef*>(a) == *static_cast<const TileCellsRef*>(b);
@@ -197,6 +319,16 @@ namespace {
         JE_FIELD(TilemapLayerComponent, version, .flags = ReadOnly | NoMcpWrite),
         JE_FIELD(TilemapLayerComponent, enabled, .updateFlags = kTile),
         JE_FIELD(TilemapLayerComponent, tileset, .updateFlags = kTile, .asset = AssetKind::Tileset),
+        JE_FIELD(TilemapLayerComponent, tileRules, .flags = OmitIfDefault, .updateFlags = kTile, .asset = AssetKind::TileRules, .label = "Tile Rules",
+                 .tooltip = "A Tile Rules asset. Without a Rule Layer this layer is a Values layer: its cells hold values and it draws nothing. With one it draws that rule layer's tiles."),
+        JE_FIELD(TilemapLayerComponent, ruleLayer, .flags = OmitIfDefault, .updateFlags = kTile, .label = "Rule Layer",
+                 .tooltip = "The rule layer of the Tile Rules this layer draws. Empty: a Values layer."),
+        JE_FIELD(TilemapLayerComponent, valueSource, .ops = &ops::Entity, .flags = OmitIfDefault, .updateFlags = kTile, .label = "Value Source",
+                 .tooltip = "The Values layer whose values the rules read. It must be under the same Grid."),
+        JE_FIELD(TilemapLayerComponent, enabledGroups, .flags = OmitIfDefault | ListWhole, .updateFlags = kTile, .label = "Enabled Groups",
+                 .tooltip = "The optional rule groups this layer applies."),
+        JE_FIELD(TilemapLayerComponent, runtimeRules, .flags = OmitIfDefault, .updateFlags = kTile, .label = "Runtime Rules",
+                 .tooltip = "Values layers: value changes in Play re-tile the Rule layers reading this layer, and its Tile Rules ship with the game. Off: the game draws the tiles solved when it was built."),
         JE_FIELD(TilemapLayerComponent, tint, .updateFlags = kTile),
         JE_FIELD(TilemapLayerComponent, mode, .enumDesc = &enums::kTilemapRenderMode, .updateFlags = kTile),
         JE_FIELD(TilemapLayerComponent, chunkSize, .updateFlags = kTile, .min = 8.0f, .max = 64.0f, .label = "Chunk Size"),
@@ -206,8 +338,12 @@ namespace {
         JE_FIELD(TilemapLayerComponent, seed, .updateFlags = kTile),
         JE_FIELD(TilemapLayerComponent, gpuResidency, .enumDesc = &enums::kTilemapGpuResidency, .flags = OmitIfDefault, .label = "GPU Residency"),
         JE_FIELD_NAMED(TilemapLayerComponent, cells, "chunks", .ops = &kCellsOps),
+        JE_FIELD(TilemapLayerComponent, bakedTiles, .ops = &kEntriesOps, .flags = Hidden | NoMcpWrite, .updateFlags = kTile, .label = "Baked Tiles"),
+        JE_FIELD(TilemapLayerComponent, valueTable, .ops = &kValueTableOps, .flags = Hidden | NoMcpWrite, .updateFlags = kTile, .label = "Value Table"),
         JE_FIELD(TilemapLayerComponent, cellCount, .flags = kRuntimeCount, .label = "Cells"),
         JE_FIELD(TilemapLayerComponent, chunkCount, .flags = kRuntimeCount, .label = "Chunks"),
+        JE_FIELD(TilemapLayerComponent, generatedTiles, .flags = kRuntimeCount, .label = "Generated Tiles"),
+        JE_FIELD(TilemapLayerComponent, ruleSolves, .flags = kRuntimeCount, .label = "Rule Solves"),
     };
 
     constexpr FieldDesc kTilemapColliderFields[] = {

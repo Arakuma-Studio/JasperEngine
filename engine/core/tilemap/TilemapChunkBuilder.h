@@ -13,6 +13,14 @@
 // down) first, then flip X, then flip Y. Flips are a negative texture rect, transpose swaps the
 // quad's axes in the instance matrix (exact zeros: S41's every-vertex snap applies).
 //
+// Entries (docs/specs/S106-level-design.md R35-R39, R26, R40): a layer's generated or baked tiles
+// (TileEntries, the same chunk size as its cells) are instances too: each at its anchor cell's
+// anchor + the tile's own offset + the entry's pixel offset, its alpha in the instance colour.
+// Within a cell the cell's own tile draws first, then the entries bottom to top in reverse rule
+// order (a higher `order` first), so the first rule ends on top; a chunk with an offset entry or
+// with stacked cells on several pages takes the painter's path. On a Rule layer a painted cell
+// hides the entries anchored there (R26).
+//
 // Edges (S41 R13): in pixels, through pixelart::snap under a Pixel Perfect Camera, from values that
 // coincide exactly for neighbouring tiles, so a shared edge lands on one pixel at every camera
 // position; the UVs are the tile's rect with no inset (the shaders clamp inside the frame: 'Tcl').
@@ -21,6 +29,7 @@
 #include "math/AABB.h"
 #include "render/sprite/SpriteInstanceBatch.h"
 #include "tilemap/TileCells.h"
+#include "tilemap/TileEntries.h"
 #include "tilemap/TileGridLayout.h"
 #include "tilemap/TilesetPool.h"
 
@@ -49,6 +58,10 @@ namespace jasperengine{
         uint32_t seed = 0;               // the random_start hash's
         int64_t animationMs = 0;
         bool individual = false;         // Individual mode: painter's order, and out.rows
+        // S106: the entries drawn with the cells (null: none), and whether a painted cell hides
+        // the entries anchored at it (a Rule layer, R26)
+        const TileEntries* entries = nullptr;
+        bool cellsHideEntries = false;
     };
 
     // one anchor row of a chunk's instances (Individual mode: a sort item of its own)

@@ -103,7 +103,13 @@ SITES = {
     ("window/dialog/SpriteConversionDialog.cpp", "title"): "test_sprite_conversion_dialog",
     ("window/PixelArtCheckWindow.cpp", "kPreviewName"): "not driven here: it needs findings; test_pixel_art_check_window.py's test_fix_all_preview_counts_the_plan opens and answers it",
     ("tilemap/TilesetEditorWindow.cpp", "Apply Terrain Template###TilesetTemplate"): "not driven here: test_tile_palette_editor.py's test_tileset_editor_peering_and_template opens and answers it",
-    ("window/HierarchyWindow.cpp", "Import Tile Map###HierarchyTilemapImport"): "not driven: a .tmj/.tmx/.ldtk dropped in the Hierarchy opens it; import_tilemap gives the same report for agents",
+    ("tilemap/import/MapImportDialog.cpp", "Import Map###MapImportDialog"): "not driven here: test_tile_palette_editor.py's test_import_dialog_options_reach_the_importer opens and answers it",
+    ("tilemap/CreateTilemap.cpp", "Create Tilemap###CreateTilemap"): "not driven here: test_tile_palette_editor.py's test_create_tilemap_from_a_dropped_sheet opens and answers it",
+    ("tilemap/TileRulesWindow.cpp", "Delete?###TileRulesDelete"): "not driven here: the Tile Rules window's tests drive it; edit_tile_rules force does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "New Group from Template###TileRulesTemplate"): "not driven here: the Tile Rules window's tests; edit_tile_rules template does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "New Group from Terrain Set###TileRulesTerrain"): "not driven here: the Tile Rules window's tests; edit_tile_rules from_terrain_set does the same for agents",
+    ("tilemap/TileRulesWindow.cpp", "Duplicate and Remap###TileRulesRemap"): "not driven here: the Tile Rules window's tests; edit_tile_rules remap does the same for agents",
+    ("tilemap/CreateTilemap.cpp", "Choose Tileset###ChooseTileset"): "not driven: opens when Create Tilemap makes a layer and the project has several tilesets; edit_tilemap names the tileset for agents",
     ("window/dialog/PixelArtPresetDialog.cpp", "POPUP_NAME"): "not driven here: a button of Project Settings > Pixel Art opens it; test_pixel_art_check_window.py's test_preset_dialog answers it",
     ("window/dialog/ProjectSettingsWindow.cpp", "New Plugin Folder"): "not driven: Project Settings > Native Plugins > New Plugin Folder... opens it; native_plugins creates a plugin folder for agents",
     ("toolchains/ToolchainInstallTask.cpp", "LICENCE_TITLE"): "not driven: S103's Android SDK install shows Google's licence text it downloads, and waits for the answer; it needs the network and an install task",
@@ -208,12 +214,13 @@ async def test_sites_table_is_complete(ed: Editor):
     # S42's Fix All and Apply Pixel Art Preset: 78; T1's Create Terrain and its three Terrain Settings
     # dialogs, T4's three Terrain World dialogs, T5's Remove Tree Prototype and Mass Place Trees, T6's
     # Create Voxel Volume: 88; S82's Expose as Parameter and Replace the whole title: 90; S50's Apply
-    # Terrain Template and the Hierarchy's map import preview: 92; S87's Edit Languages, Remove
+    # Terrain Template and the map import dialog (S106 R117: the Hierarchy's preview before): 92; S87's Edit Languages, Remove
     # Language and Import Title Art (ImGui modals before, which the lint refused): 95; V1's Export as
     # Model and Bake to Texture, and the project test runner's Save Snapshot and Create Test Script: 99;
-    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101;
-    # the Lighting window's Clear Baked Data? (an ImGui modal before, which the lint refused): 102
-    ed.check_eq(sum(found.values()), 102, "the 102 sites")
+    # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101; S106's
+    # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107; the Lighting window's Clear
+    # Baked Data? (an ImGui modal before, which the lint refused): 108
+    ed.check_eq(sum(found.values()), 108, "the 108 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

@@ -96,7 +96,9 @@
 #include "command/type/ReflectedValueCmd.h"
 #include "component/GridComponent.h"
 #include "reflect/Reflect.h"
-#include "tilemap/import/TilemapImportApply.h"
+#include "tilemap/CreateTilemap.h"
+#include "tilemap/import/MapImportDialog.h"
+#include "tilemap/LevelEdit.h"
 #include "window/EditorModal.h"
 #include "command/type/MoveEntityOrderCmd.h"
 #include "component/Rigidbody2DComponent.h"
@@ -636,6 +638,11 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"2D Object", "Lattice", ICON_FA_BORDER_NONE, T::LATTICE, "Lattice", CREATE_IN_2D, true},
         // a Sprite showing a .titleart (S81 R6)
         {"2D Object", "Title Art", ICON_FA_WAND_MAGIC_SPARKLES, T::TITLE_ART_SPRITE, "Title Art", CREATE_IN_WORLD, true},
+        // S106 R117 (leveledit): a Level in the selected Level World or beside the selected Level, a
+        // Level World with its first Level, an Object Layer under the selected Grid (else a new one)
+        {"2D Object", "Level", ICON_FA_SQUARE_FULL, T::LEVEL, "Level", CREATE_IN_WORLD},
+        {"2D Object", "Level World", ICON_FA_MAP, T::LEVEL_WORLD, "Level World", CREATE_IN_WORLD},
+        {"2D Object", "Object Layer", ICON_FA_OBJECT_GROUP, T::OBJECT_LAYER, "Objects", CREATE_IN_WORLD},
 
         {"Effects", "Particle System", ICON_FA_FIRE, T::PARTICLE_SYSTEM, "Particle System", CREATE_IN_WORLD},
         {"Effects", "Force Field", ICON_FA_WIND, T::FORCE_FIELD, "Force Field", CREATE_IN_3D},
@@ -827,6 +834,23 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
     }
     if (entry.type == EntityCreationType::TILEMAP_GRID) {
         createTilemapGrid(entry, parent, addToPrefab);
+        return;
+    }
+    if (entry.type == EntityCreationType::LEVEL || entry.type == EntityCreationType::LEVEL_WORLD ||
+            entry.type == EntityCreationType::OBJECT_LAYER) {
+        // each one undo step, placed by the Level World's layout rule (S106 R65, R117); from the
+        // GameObject menu a Level and an Object Layer go by the selection (a World, a Level, a Grid)
+        const std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
+        const Entity target = parent != NULL_ENTITY ? parent : (selected.size() == 1 ? selected[0] : NULL_ENTITY);
+        Entity made = NULL_ENTITY;
+        if (entry.type == EntityCreationType::LEVEL) made = leveledit::createLevelFromMenu(project, sceneProject->id, target, addToPrefab);
+        else if (entry.type == EntityCreationType::LEVEL_WORLD) made = leveledit::createLevelWorld(project, sceneProject->id, parent, addToPrefab);
+        else made = leveledit::createObjectLayer(project, sceneProject->id, target, addToPrefab);
+        if (made != NULL_ENTITY) {
+            project->setSelectedEntity(sceneProject->id, made);
+            openParent = parent;
+            revealEntity(sceneProject->id, made);
+        }
         return;
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, entry.type, parent, addToPrefab);
@@ -1600,84 +1624,17 @@ void editor::HierarchyWindow::createTilemapGrid(const CreateMenuEntry& entry, En
     }
     auto* createLayer = new CreateEntityCmd(project, sceneProject->id, "Tilemap", EntityCreationType::TILEMAP_LAYER, grid, addToPrefab);
     history->addCommandNoMerge(createLayer);
+    // S106 R102: the first layer paints with the project's only tileset, or asks which of several
+    const std::vector<std::string> tilesets = tilemap::projectTilesets(*project);
+    if (tilesets.size() == 1) {
+        history->addCommandNoMerge(new PropertyCmd<AssetRef>(project, sceneProject->id, createLayer->getEntity(), ComponentType::TilemapLayerComponent,
+                                                             "tileset", project->makeAssetRef(tilesets.front(), AssetPathBase::Assets)));
+    }
     history->groupSince(mark, "Create Tilemap");
     project->setSelectedEntity(sceneProject->id, createLayer->getEntity());
     openParent = parent;
     revealEntity(sceneProject->id, createLayer->getEntity());
-}
-
-// a Tiled or LDtk map dropped here (R46, R63): the plan's report, Import makes it one undo step
-void editor::HierarchyWindow::openTilemapImportPreview(const std::string& mapFile, Entity parent) {
-    tilemapImport = TilemapImportPreview();
-    tilemapImport.file = mapFile;
-    tilemapImport.parent = parent;
-    tilemapImport.opening = true;
-    std::vector<tilemapimport::ImportProblem> problems;
-    tilemapImport.loaded = tilemapimport::loadPlan(project, std::filesystem::path(mapFile), tilemapImport.plan, problems);
-    if (!tilemapImport.loaded) {
-        tilemapImport.error = problems.empty() ? std::string("The map could not be read") : problems.front().message;
-    } else {
-        tilemapimport::ImportTarget target;
-        target.project = project;
-        target.sceneId = project->getSelectedSceneId();
-        target.parent = parent;
-        target.mapFile = std::filesystem::path(mapFile);
-        tilemapImport.report = tilemapimport::previewReport(tilemapImport.plan, target);
-    }
-}
-
-void editor::HierarchyWindow::showTilemapImportPreview() {
-    if (tilemapImport.opening) {
-        ImGui::OpenPopup("Import Tile Map###HierarchyTilemapImport");
-        tilemapImport.opening = false;
-    }
-    if (!EditorModal::begin("Import Tile Map###HierarchyTilemapImport", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    const std::string title = "Import " + std::filesystem::path(tilemapImport.file).filename().string();
-    ImGui::TextUnformatted(title.c_str());
-    ImGui::Separator();
-    bool canImport = false;
-    if (!tilemapImport.loaded) {
-        EditorModal::error(tilemapImport.error);
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", tilemapImport.error.c_str());
-    } else {
-        const tilemapimport::ImportReport& report = tilemapImport.report;
-        const tilemapimport::ImportCounts& counts = report.counts;
-        const std::string summary = std::to_string(counts.grids) + " Grid(s), " + std::to_string(counts.layers) + " layer(s), " +
-            std::to_string(counts.tilesets) + " tileset(s), " + std::to_string(counts.tiles) + " tile(s)";
-        EditorModal::message(summary);
-        ImGui::TextUnformatted(summary.c_str());
-        for (const tilemapimport::ImportReport::Grid& grid : report.grids) {
-            ImGui::BulletText("Grid %s: %d layer(s)", grid.name.c_str(), (int)grid.layers.size());
-        }
-        for (const tilemapimport::ImportReport::Tileset& tileset : report.tilesets) {
-            ImGui::BulletText("Tileset %s (%s)", tileset.name.c_str(), tileset.file.c_str());
-        }
-        for (const tilemapimport::ImportSkipped& skipped : report.skipped) {
-            ImGui::TextDisabled("Skipped: %s (%s) x%d", skipped.kind.c_str(), skipped.name.c_str(), skipped.count);
-        }
-        for (const std::string& warning : report.warnings) ImGui::TextColored(Theme::Colors::WarningText, "%s", warning.c_str());
-        canImport = true;
-    }
-    ImGui::Separator();
-    ImGui::BeginDisabled(!canImport);
-    if (EditorModal::button("Import", "ok")) {
-        tilemapimport::ImportTarget target;
-        target.project = project;
-        target.sceneId = project->getSelectedSceneId();
-        target.parent = tilemapImport.parent;
-        target.mapFile = std::filesystem::path(tilemapImport.file);
-        const tilemapimport::ImportResult result = tilemapimport::apply(tilemapImport.plan, target);
-        if (!result.ok) {
-            Out::error("Import %s: %s", tilemapImport.file.c_str(), result.problem.message.c_str());
-        } else if (!result.grids.empty()) {
-            project->setSelectedEntity(target.sceneId, result.grids.front());
-        }
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    if (tilesets.size() > 1) tilemap::CreateTilemapDialog::get().chooseTileset(project, sceneProject->id, createLayer->getEntity(), tilesets);
 }
 
 void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::string>& filePaths, Entity parent) {
@@ -1689,7 +1646,8 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             if (!project->isInsideAssetsPath(path)) {
                 Backend::getApp().registerOutsideAssetsAlert(filePath);
             } else {
-                openTilemapImportPreview(filePath, parent);
+                // S106 R117: the import dialog (options, mapping, report)
+                tilemapimport::MapImportDialog::get().open(project, project->getSelectedSceneId(), filePath, parent);
             }
             continue;
         }
@@ -1715,6 +1673,16 @@ void editor::HierarchyWindow::handleEntityFilesDrop(const std::vector<std::strin
             // onto a Sprite: its sheet; onto an Animation Player: its clips; else a child Sprite
             pixelart::aseprite::dropAseprite(project, project->getSelectedSceneId(), project->normalizeToAssetsRelative(path).generic_string(),
                                              parent, parent, Vector3(0, 0, 0));
+            continue;
+        }
+
+        // S106 R94: a tile sheet, a .tileset or a .tilerules opens Create Tilemap
+        if (Util::isTilesetFile(filePath) || Util::isTileRulesFile(filePath) || Util::isImageFile(filePath)) {
+            if (!project->isInsideAssetsPath(path)) {
+                Backend::getApp().registerOutsideAssetsAlert(filePath);
+            } else {
+                tilemap::CreateTilemapDialog::get().open(project, project->getSelectedSceneId(), project->normalizeToAssetsRelative(path).generic_string(), parent);
+            }
             continue;
         }
 
@@ -4037,7 +4005,7 @@ void editor::HierarchyWindow::show(bool covered){
                     std::string path(data + offset);
                     if (!path.empty()) {
                         if (Util::isSceneFile(path) || Util::isPrefabFile(path) || acceptsModelDrop(path) || Util::isTilemapImportFile(path) || Util::isTitleArtFile(path) ||
-                            Util::isMeshAssetFile(path)) {
+                            Util::isMeshAssetFile(path) || Util::isTilesetFile(path) || Util::isTileRulesFile(path) || Util::isImageFile(path)) {
                             allowResourceDragDrop = true;
                             break;
                         }
@@ -4096,7 +4064,6 @@ void editor::HierarchyWindow::show(bool covered){
         JE_PROFILE_SCOPE("Hierarchy Popups");
         showReplacePrefabPopup();
         showRestructurePopup();
-        showTilemapImportPreview();
     }
 
     ImGui::End();

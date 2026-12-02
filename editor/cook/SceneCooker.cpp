@@ -17,6 +17,10 @@
 #include "component/SkyboxComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TextComponent.h"
+#include "component/TilemapLayerComponent.h"
+#include "cook/TileRulesCook.h"
+#include "Log.h"
+#include "Scene.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "subsystem/MeshSystem.h"
@@ -185,6 +189,17 @@ namespace {
                 shipped.setWrapU(copy.texture.getWrapU());
                 shipped.setWrapV(copy.texture.getWrapV());
                 copy.texture = shipped;
+                rt::writeComponent(w, *table, &copy, ctx);
+            } else if (std::string_view(table->cppName) == "TilemapLayerComponent" &&
+                       !static_cast<const TilemapLayerComponent*>(component)->tileRules.empty()) {
+                // S106 R138: a Rule layer ships its solved tiles, a Values layer its value table,
+                // so a player needs no .tilerules (and solves nothing at load)
+                TilemapLayerComponent copy = *static_cast<const TilemapLayerComponent*>(component);
+                copy.state.reset();
+                std::string warning;
+                if (!editor::cook::cookTilemapLayer(dynamic_cast<Scene*>(registry), entity, copy, warning))
+                    Log::warn("Cook: Tilemap Layer '%s': %s; it ships without its %s", registry->getEntityName(entity).c_str(), warning.c_str(),
+                              copy.ruleLayer.empty() ? "value table" : "generated tiles");
                 rt::writeComponent(w, *table, &copy, ctx);
             } else {
                 rt::writeComponent(w, *table, component, ctx);

@@ -9,6 +9,13 @@
 #include "SceneWindow.h"
 #include "lighting/LightingWindow.h"
 #include "scenetool/SceneTool.h"
+#include "tilemap/import/MapImportDialog.h"
+#include "tilemap/CreateTilemap.h"
+#include "tilemap/ObjectPlacementTool.h"
+#include "tilemap/ValueOverlay.h"
+#include "tilemap/LevelFrames.h"
+#include "tilemap/TileRulesSceneLink.h"
+#include "render/gizmo/FieldGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -108,6 +115,19 @@ static editor::VoxelAltGesture& sceneToolAltGesture(){
 static bool& sceneToolRightDrag(){
     static bool dragging = false;
     return dragging;
+}
+
+// S106 D10: a plain right press in a 2D view, the tool's once it travels past the click threshold
+struct SceneToolRightGesture {
+    bool pending = false;       // pressed, under the threshold: still a click
+    bool active = false;        // the tool took it
+    float travel = 0.0f;        // view pixels, as the 2D view's rightClickTravel counts them
+    ImVec2 start = ImVec2(0.0f, 0.0f);
+    size_t sceneId = 0;         // the view it began in
+};
+static SceneToolRightGesture& sceneToolPlainRight(){
+    static SceneToolRightGesture gesture;
+    return gesture;
 }
 
 namespace {
@@ -779,6 +799,28 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                             focusSceneWindow(*sceneProject);
                         }
                     }
+                } else if (Util::isTilemapImportFile(droppedRelativePath)) {
+                    // S106 R117: a Tiled or LDtk map opens its import dialog
+                    if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
+                        if (ImGui::AcceptDragDropPayload("resource_files")) {
+                            if (!insideAssets) Backend::getApp().registerOutsideAssetsAlert(receivedStrings[0]);
+                            else tilemapimport::MapImportDialog::get().open(project, sceneProject->id, receivedStrings[0], NULL_ENTITY);
+                            focusSceneWindow(*sceneProject);
+                        }
+                    }
+                } else if (sceneProject->sceneType != SceneType::SCENE_3D && insideAssets &&
+                           (Util::isTilesetFile(droppedRelativePath) || Util::isTileRulesFile(droppedRelativePath) ||
+                            (isImage && !(selEntity != NULL_ENTITY && (sceneProject->scene->findComponent<MeshComponent>(selEntity) ||
+                                                                       sceneProject->scene->findComponent<UIComponent>(selEntity))) &&
+                             tilemap::isTileSheet(*project, droppedAssetPath)))) {
+                    // S106 R94: a .tileset, a .tilerules, or a tile sheet where no Sprite or UI element takes
+                    // it as its texture, opens Create Tilemap (any other image still makes a Sprite below)
+                    if (sceneProject->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying()) {
+                        if (ImGui::AcceptDragDropPayload("resource_files")) {
+                            tilemap::CreateTilemapDialog::get().open(project, sceneProject->id, droppedAssetPath, NULL_ENTITY);
+                            focusSceneWindow(*sceneProject);
+                        }
+                    }
                 } else if (selEntity != NULL_ENTITY) {
                     bool accept = false;
                     if (isFont && sceneProject->scene->findComponent<TextComponent>(selEntity)) {
@@ -1158,8 +1200,13 @@ void editor::SceneWindow::updatePrefabDrag(SceneProject* sceneProject, const std
     }
 
     SceneSurfaceHit surface;
-    const Vector3 position = getPrefabDropPosition(sceneProject, x, y, keepZ, &surface);
+    Vector3 position = getPrefabDropPosition(sceneProject, x, y, keepZ, &surface);
     const bool onSurface = sceneProject->sceneType == SceneType::SCENE_3D;
+    // S106 R112: in 2D, over a Grid with an Object Layer, the drop snaps by the place rule and goes
+    // under the layer (tilemap/ObjectPlacementTool.h)
+    const Entity objectLayer = onSurface ? NULL_ENTITY : tilemap::objectDropLayer(project, sceneProject);
+    const Ray objectRay = sceneProject->sceneRender->screenToRay(x, y);
+    if (objectLayer != NULL_ENTITY) tilemap::objectDropPosition(project, sceneProject, objectLayer, objectRay, prefabs.front(), position);
     const bool align = AppSettings::getSceneViewSettings().alignToSurface || ImGui::GetIO().KeyAlt;
     if (prefabDragPreview) {
         if (Transform* transform = sceneProject->scene->findComponent<Transform>(prefabDragPreview->getRootEntity())) {
@@ -1195,6 +1242,11 @@ void editor::SceneWindow::updatePrefabDrag(SceneProject* sceneProject, const std
 
     // The drop: the preview goes, the real instances come as one undo step
     cancelPrefabDrag();
+    if (objectLayer != NULL_ENTITY) {
+        tilemap::objectDrop(project, sceneProject, objectLayer, objectRay, prefabs);
+        focusSceneWindow(*sceneProject);
+        return;
+    }
     std::vector<ImportPrefabCmd*> commands;
     for (const fs::path& prefab : prefabs) {
         ImportPrefabCmd* cmd = new ImportPrefabCmd(project, sceneProject->id, prefab, NULL_ENTITY, true);
@@ -1436,6 +1488,13 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         toEngineCanvas(sceneId, x, y);
         sceneTool->drag(sceneToolEvent(x, y, 0));
     }
+    // S106 R46: a held point handle follows the pointer, past the view's edges too (Ctrl: no snap)
+    if (FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        float x = mousePos.x - windowPos.x;
+        float y = mousePos.y - windowPos.y;
+        toEngineCanvas(sceneId, x, y);
+        FieldGizmoView::mouseDrag(project, sceneProject, x, y, io.KeyCtrl || io.KeySuper);
+    }
 
     if (isMouseInWindow){
 
@@ -1476,6 +1535,16 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
         }
         if (sceneTool && !sceneToolCapture[sceneId]) sceneTool->hover(sceneToolEvent(x, y, 0));
+
+        // S106 R46: a handle of the selected objects' points takes the press before anything below
+        if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
+                !poseHandleClick && FieldGizmoView::mousePress(project, sceneProject, x, y)) {
+            suppressLeftMouseUntilRelease[sceneId] = true;
+            suppressLeftMouse = true;
+            subSelectionClickConsumesRelease[sceneId] = true;
+            mouseLeftDown = false;
+            mouseLeftDraggedInside = false;
+        }
 
         // the spline tools take the press next: the Draw Spline tool, then the edited spline's
         // knots and handles (SplineSceneTools); a captured press is theirs until its release
@@ -2076,6 +2145,10 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             sceneTool->release(sceneToolEvent(x, y, 0));
             sceneToolCapture[sceneId] = false;
         }
+        // S106 R46: the handle's drag ends with the button, one undo step
+        if (FieldGizmoView::isDragging((uint32_t)sceneId)) {
+            FieldGizmoView::mouseRelease(project, sceneProject);
+        }
 
         if (suppressLeftMouse){
             suppressLeftMouseUntilRelease[sceneId] = false;
@@ -2205,9 +2278,49 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 toolRight = false;
             }
         }
+        // S106 D10, R98: a plain right drag in 2D, offered past the click threshold; the press still
+        // starts the camera's look below, so a shorter click opens the menus as before. 3D keeps it.
+        SceneToolRightGesture& plainRight = sceneToolPlainRight();
+        const auto rightEvent = [&](ImVec2 at) {
+            float rx = at.x - windowPos.x;
+            float ry = at.y - windowPos.y;
+            toEngineCanvas(sceneId, rx, ry);
+            return sceneToolEvent(rx, ry, 1);
+        };
+        if (isMouseInWindow && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && sceneProject->sceneType != SceneType::SCENE_3D && !toolRight &&
+                !altHeld && !io.KeyCtrl && !io.KeySuper && !io.KeyShift && AppSettings::getSceneViewSettings().rightDragErases) {
+            plainRight = SceneToolRightGesture();
+            plainRight.pending = true;
+            plainRight.start = mousePos;
+            plainRight.sceneId = sceneId;
+        }
+        // one pointer, several views: only the view it began in follows it
+        const bool rightHere = plainRight.sceneId == sceneId;
+        if (rightHere && plainRight.pending) {
+            plainRight.travel += std::fabs(mouseDelta.x) + std::fabs(mouseDelta.y);
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                plainRight.pending = false;
+            } else if (plainRight.travel >= SceneTool::RIGHT_DRAG_THRESHOLD) {
+                plainRight.pending = false;
+                if (sceneTool->rightPress(rightEvent(plainRight.start)) == SceneToolPress::Captured) {
+                    plainRight.active = true;
+                    // a drag, not a look: no menu on its release, and the pointer stays where it is
+                    lookActive[sceneId] = false;
+                    sceneTool->rightMove(rightEvent(mousePos));
+                }
+            }
+        } else if (rightHere && plainRight.active) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                if (mouseDelta.x != 0.0f || mouseDelta.y != 0.0f) sceneTool->rightMove(rightEvent(mousePos));
+            } else {
+                plainRight.active = false;
+                sceneTool->rightRelease(rightEvent(mousePos));
+            }
+        }
     } else {
         if (toolAlt.isActive()) toolAlt.cancel();
         sceneToolRightDrag() = false;
+        if (sceneToolPlainRight().sceneId == sceneId) sceneToolPlainRight() = SceneToolRightGesture();
     }
     const bool toolRightDrag = sceneTool && sceneToolRightDrag();
 
@@ -2550,6 +2663,10 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         if (escapeTaken && sceneToolCapture[sceneId]) {
             sceneToolCapture[sceneId] = false;
         }
+    }
+    // S106 R46: Esc puts a dragged point handle back
+    if (!escapeTaken && sceneViewInput && !popupOpen && FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        escapeTaken = FieldGizmoView::cancelDrag(project, sceneProject);
     }
     if (!escapeTaken && physics && sceneViewInput && !popupOpen && project->getSelectedSceneId() == sceneId && !io.WantTextInput &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -2933,6 +3050,15 @@ void editor::SceneWindow::drawGizmosMenu(SceneProject& sceneProject) {
         drawSettingRow(ICON_FA_TRIANGLE_EXCLAMATION " Frame Checks", sceneProject.displaySettings.frameChecks);
         ImGui::SetItemTooltip("Lists what looks wrong in this view at its corner: exposure, nothing in view, the selection "
                               "out of frame or too small, missing textures, z-fighting");
+
+        // S106 R113: every GameObject's script-field gizmos (the selected ones' are always drawn)
+        drawSettingRow(ICON_FA_DRAW_POLYGON " Field Gizmos", sceneProject.displaySettings.fieldGizmos);
+        ImGui::SetItemTooltip("Draw the gizmo hints of every GameObject's script properties (radius, area, points, path, "
+                              "loop, link, label, tint) and their error marks, not only the selected ones'");
+
+        // S106 R104: every Values layer's values (the active one's show while a tile tool is up)
+        drawSettingRow(ICON_FA_TABLE_CELLS_LARGE " Show Values", sceneProject.displaySettings.showValues);
+        ImGui::SetItemTooltip("Draw the cells of every Values layer in their value colours over the art");
 
         ImGui::EndTable();
     }
@@ -3597,6 +3723,14 @@ void editor::SceneWindow::show() {
                     }
                     drawDrawModeOverlays(sceneProject, canvasMin, ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y));
                     drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
+                    // S106: the frames of placed objects that draw nothing
+                    tilemap::drawObjectFrames(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S106 R104: the values over the art
+                    tilemap::drawValueOverlay(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S106 R110: the cells where the Tile Rules window's selected rule added tiles
+                    tilemap::drawSelectedRuleCells(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // S106 R92, R116: the Level frames and thumbnails (editor/tilemap/LevelFrames.h)
+                    levelframes::LevelFrames::get().draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // an item over the image again, after the panel's widgets: the drop targets
                     // below (BeginDragDropTarget) take the last item, and an empty one a line
                     // lower would make them unreachable and give the canvas a scrollbar (which
@@ -3620,6 +3754,9 @@ void editor::SceneWindow::show() {
                             return true;
                         });
                     }
+
+                    // S106 R113: the script fields' gizmos, the selected objects' point handles
+                    FieldGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
 
                     // Physics: the HUD, and the labels at their objects
                     if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {
@@ -3711,6 +3848,11 @@ void editor::SceneWindow::show() {
                         suppressLeftMouseUntilRelease[sceneProject.id] = true;
                     }
                     if (viewController->handleInput(sceneProject, pointerX, pointerY, viewHovered, viewFocused) && pressed) {
+                        suppressLeftMouseUntilRelease[sceneProject.id] = true;
+                    }
+                    // S106 R116: a press on a Level frame, its handles or its "+" marks (editor/tilemap/LevelFrames.h)
+                    if (levelframes::LevelFrames::get().input(project, sceneProject, pointerX, pointerY, viewHovered, canvasEngineScale(sceneProject.id),
+                                                              suppressLeftMouseUntilRelease[sceneProject.id]) && pressed) {
                         suppressLeftMouseUntilRelease[sceneProject.id] = true;
                     }
                 }

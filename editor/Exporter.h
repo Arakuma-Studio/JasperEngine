@@ -371,6 +371,10 @@ namespace jasperengine::editor {
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
         std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
+        // S106 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
+        // on); the others ship cooked into the scenes. Unknown (every one ships) until the scan ran
+        std::set<std::string> tileRulesShipped;
+        bool tileRulesKnown = false;
         std::shared_ptr<PlayerInfo> player;
         // S34: what the project reaches of the optional modules, found while every scene was
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
@@ -657,6 +661,8 @@ namespace jasperengine::editor {
         // S50: a .tileset written with each source's current path (its GUID resolved) and no GUIDs,
         // so the game loads its images by path; false (it ships as it is) when it does not parse or write
         bool writeResolvedTileset(const fs::path& source, const fs::path& destination);
+        // S106 R138: a .tilerules a game reads, likewise with its rule layers' tilesets by path
+        bool writeResolvedTileRules(const fs::path& source, const fs::path& destination);
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
         bool checkMissingAssets();
