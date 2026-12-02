@@ -7,6 +7,8 @@
 #   - once by the editor before the change (the previous nightly's): byte-identical to this one's, unless an input
 #     of the exports changed between the two commits (EXPORT_INPUTS), which is then listed and the difference shown,
 #     not failed: a deliberate export change shows once, on the night it lands.
+# The comparisons leave out build-report.json (the run's time and id). A fixture neither editor exports is listed, not
+# compared.
 #
 #   tools/build.sh exec runtime tools/ci/export_parity.sh <this editor> <the editor before> <its commit>
 #   tools/ci/export_parity.sh fetch-previous <this run's version> <dir>
@@ -17,7 +19,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # what an exported Android or Xcode project is made from: a change here may change an export on purpose
 EXPORT_INPUTS=(editor/Exporter.cpp editor/ExporterPrebuilt.cpp editor/util/NativeExport* editor/util/NativePlugins* engine/workspaces/)
@@ -54,8 +56,10 @@ done
 [[ -f tools/test-projects/upgrade-from-main/project/project.yaml ]] && projects+=(tools/test-projects/upgrade-from-main/project)
 [[ ${#projects[@]} -gt 0 ]] || fail "no project to export"
 
+# (every export of a project and platform from one copy path: an export may name the project's files by their path,
+# e.g. the Android keystore)
 export_one() {  # editor, project, platform, output
-    local editor="$1" project="$2" platform="$3" out="$4" copy="$4.project"
+    local editor="$1" project="$2" platform="$3" out="$4" copy="$(dirname "$4")/project"
     rm -rf "$copy" "$out" && cp -R "$project" "$copy"
     # the copy's export folder, as Build Settings chooses it: build_project writes only into a folder the user chose
     # (or the project's own .jasperengine/builds), and both editors read this file
@@ -73,21 +77,32 @@ else
     [[ -n "$changed" ]] && explained="export inputs changed since $BEFORE_COMMIT: $(echo "$changed" | paste -sd' ')"
 fi
 
-failures=0 differences=0
+# (build-report.json records when and as which run the export was made: it differs every time)
+compare() { diff -r -x build-report.json "$1" "$2"; }
+failures=0 differences=0 skipped=0
 for project in "${projects[@]}"; do
     name="$(basename "$(dirname "$project")")"
     [[ "$(basename "$project")" != project ]] && name="$(basename "$project")"
     for platform in android ios; do
         dir="$OUT/$name-$platform"
         mkdir -p "$dir"
-        export_one "$AFTER" "$project" "$platform" "$dir/after-1" || { echo "FAIL: $name $platform: this editor's export failed"; failures=$((failures + 1)); continue; }
+        if ! export_one "$AFTER" "$project" "$platform" "$dir/after-1"; then
+            # a fixture neither editor exports (made for another test: no scene saved, a file it names missing) has
+            # nothing to compare; one the editor before exports is a regression
+            if export_one "$BEFORE" "$project" "$platform" "$dir/before"; then
+                echo "FAIL: $name $platform: this editor's export failed (the editor before exported it)"; failures=$((failures + 1))
+            else
+                echo "skip: $name $platform: neither editor exports this fixture"; skipped=$((skipped + 1))
+            fi
+            continue
+        fi
         export_one "$AFTER" "$project" "$platform" "$dir/after-2" || { echo "FAIL: $name $platform: the second export failed"; failures=$((failures + 1)); continue; }
-        if ! diff -r "$dir/after-1" "$dir/after-2" > "$dir/determinism.diff"; then
+        if ! compare "$dir/after-1" "$dir/after-2" > "$dir/determinism.diff"; then
             echo "FAIL: $name $platform: two exports by one editor differ (determinism):"; head -n 20 "$dir/determinism.diff"
             failures=$((failures + 1)); continue
         fi
         export_one "$BEFORE" "$project" "$platform" "$dir/before" || { echo "FAIL: $name $platform: the editor before failed to export"; failures=$((failures + 1)); continue; }
-        if diff -r "$dir/before" "$dir/after-1" > "$dir/before-after.diff"; then
+        if compare "$dir/before" "$dir/after-1" > "$dir/before-after.diff"; then
             echo "ok: $name $platform: byte-identical twice, and as the editor before exported it"
         elif [[ -n "$explained" ]]; then
             differences=$((differences + 1))
@@ -98,5 +113,6 @@ for project in "${projects[@]}"; do
         fi
     done
 done
-echo "export_parity: ${#projects[@]} project(s) x android, ios: $failures failure(s), $differences explained difference(s)"
+echo "export_parity: ${#projects[@]} project(s) x android, ios: $failures failure(s), $differences explained difference(s), $skipped not exportable by either editor"
+[[ $skipped -lt $((${#projects[@]} * 2)) ]] || fail "no project exported: nothing was compared"
 [[ $failures == 0 ]]
