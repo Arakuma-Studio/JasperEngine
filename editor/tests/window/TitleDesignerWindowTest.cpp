@@ -636,9 +636,11 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
         for (int i = 0; i < 400 && !settled; i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             DesignerAccess::drawFrame(*window);
+            // the Layers thumbnails' renders run (and fail: no device here), or busy waits for them (#646)
+            TitlePreviewQueue::editor().runFrame();
             settled = !window->state().value("busy", true);
         }
-        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state()["canvas"].dump();
+        EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state().dump();
     });
 }
 
@@ -659,10 +661,10 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         auto frame = [&]() {
             DesignerAccess::drawFrame(*window);
             titledesigner::TitleCanvasView::processFrame();
+            // the thumbnails' renders run (and fail: no device here), or busy waits for them
+            TitlePreviewQueue::editor().runFrame();
         };
         ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
-        // the Layers thumbnails would keep it busy here (no queue runs them)
-        ASSERT_TRUE(window->setPanel("properties", &error)) << error;
         titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
         ASSERT_TRUE(canvas);
         canvas->clear();
@@ -674,16 +676,16 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
         EXPECT_TRUE(state["canvas"].value("settling", false)) << state["canvas"].dump();
         EXPECT_TRUE(state.value("busy", false)) << "the view draws the new image on its next frames: " << state["canvas"].dump();
         int frames = 1;
-        while (window->state().value("busy", false) && frames < 100) {
+        while (window->state()["canvas"].value("settling", false) && frames < 100) {
             frame();
             frames++;
         }
-        EXPECT_LE(frames, titledesigner::TitleCanvasView::SETTLE_FRAMES + 1) << "busy ends with the settle frames";
+        EXPECT_LE(frames, titledesigner::TitleCanvasView::SETTLE_FRAMES + 1) << "settling ends with the settle frames";
         // idle: nothing more to draw, no frames wanted for it
         const int draws = canvas->drawCount();
         for (int i = 0; i < 30; i++) frame();
         EXPECT_FALSE(canvas->info().settling);
-        EXPECT_FALSE(window->state().value("busy", true));
+        EXPECT_FALSE(window->state().value("busy", true)) << window->state().dump();
         EXPECT_EQ(canvas->drawCount(), draws) << "an idle canvas draws nothing";
     });
 }
