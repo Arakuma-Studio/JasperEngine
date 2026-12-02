@@ -354,6 +354,20 @@ template<> struct TextureVisit<VehicleAntiRollBar> {
     static void visit(VehicleAntiRollBar& value, const TextureVisitor& f);
 };
 #endif // JASPERENGINE_PHYSICS_3D
+template<> struct Codec<VisualEffectPathBinding> {
+    static void write(Writer& w, const VisualEffectPathBinding& value);
+    static void read(Reader& r, VisualEffectPathBinding& value);
+};
+template<> struct TextureVisit<VisualEffectPathBinding> {
+    static void visit(VisualEffectPathBinding& value, const TextureVisitor& f);
+};
+template<> struct Codec<VisualEffectOverride> {
+    static void write(Writer& w, const VisualEffectOverride& value);
+    static void read(Reader& r, VisualEffectOverride& value);
+};
+template<> struct TextureVisit<VisualEffectOverride> {
+    static void visit(VisualEffectOverride& value, const TextureVisitor& f);
+};
 
 }
 
@@ -1109,6 +1123,30 @@ void Codec<VehicleAntiRollBar>::write(Writer& w, const VehicleAntiRollBar& value
 void Codec<VehicleAntiRollBar>::read(Reader& r, VehicleAntiRollBar& value) { readStruct(r, kStruct_VehicleAntiRollBar, &value); }
 void TextureVisit<VehicleAntiRollBar>::visit(VehicleAntiRollBar& value, const TextureVisitor& f) { visitStructTextures(kStruct_VehicleAntiRollBar, &value, f); }
 #endif // JASPERENGINE_PHYSICS_3D
+
+const FieldEntry kStruct_VisualEffectPathBinding_fields[] = {
+    JE_RF(VisualEffectPathBinding, path, 0x516f70e1u, String),
+    JE_RF(VisualEffectPathBinding, mode, 0x7739bc69u, Enum),
+    JE_RF(VisualEffectPathBinding, from, 0x417af106u, Vector3),
+    JE_RF(VisualEffectPathBinding, to, 0x99009057u, Vector3),
+    JE_RF_ENTITY(VisualEffectPathBinding, spline, 0xcb138533u, Entity),
+};
+const StructTable kStruct_VisualEffectPathBinding{"VisualEffectPathBinding", kStruct_VisualEffectPathBinding_fields, std::size(kStruct_VisualEffectPathBinding_fields)};
+void Codec<VisualEffectPathBinding>::write(Writer& w, const VisualEffectPathBinding& value) { writeStruct(w, kStruct_VisualEffectPathBinding, &value); }
+void Codec<VisualEffectPathBinding>::read(Reader& r, VisualEffectPathBinding& value) { readStruct(r, kStruct_VisualEffectPathBinding, &value); }
+void TextureVisit<VisualEffectPathBinding>::visit(VisualEffectPathBinding& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectPathBinding, &value, f); }
+
+const FieldEntry kStruct_VisualEffectOverride_fields[] = {
+    JE_RF(VisualEffectOverride, name, 0xf72e38f1u, String),
+    JE_RF(VisualEffectOverride, type, 0xfc36848au, String),
+    JE_RF(VisualEffectOverride, value, 0xdc10a6d3u, Float),
+    JE_RF(VisualEffectOverride, color, 0x26e9ebbdu, Vector4),
+    JE_RF(VisualEffectOverride, gradient, 0x016d359eu, Custom),
+};
+const StructTable kStruct_VisualEffectOverride{"VisualEffectOverride", kStruct_VisualEffectOverride_fields, std::size(kStruct_VisualEffectOverride_fields)};
+void Codec<VisualEffectOverride>::write(Writer& w, const VisualEffectOverride& value) { writeStruct(w, kStruct_VisualEffectOverride, &value); }
+void Codec<VisualEffectOverride>::read(Reader& r, VisualEffectOverride& value) { readStruct(r, kStruct_VisualEffectOverride, &value); }
+void TextureVisit<VisualEffectOverride>::visit(VisualEffectOverride& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectOverride, &value, f); }
 
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
@@ -3065,6 +3103,25 @@ const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
 };
 const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
 
+const FieldEntry kBody_VisualEffectComponent_fields[] = {
+    JE_RF(VisualEffectComponent, enabled, 0xff3979b7u, Bool),
+    JE_RF(VisualEffectComponent, effect, 0x8edb8587u, AssetPath),
+    JE_RF(VisualEffectComponent, playOnAwake, 0x35a83ec4u, Bool),
+    JE_RF(VisualEffectComponent, loop, 0x259ee808u, Enum),
+    JE_RF(VisualEffectComponent, speed, 0x10d95c3du, Float),
+    JE_RF(VisualEffectComponent, time, 0xfa02c6dbu, Float),
+    JE_RF(VisualEffectComponent, driveTime, 0x9371fff7u, Bool),
+    JE_RF(VisualEffectComponent, useUnscaledTime, 0xfce11f75u, Bool),
+    JE_RF(VisualEffectComponent, autoRandomSeed, 0xc895b0f3u, Bool),
+    JE_RF(VisualEffectComponent, seed, 0x5f95ae7bu, UInt),
+    JE_RF(VisualEffectComponent, stopAction, 0x87f0f970u, Enum),
+    JE_RF(VisualEffectComponent, screenEffects, 0xbafcc938u, Bool),
+    JE_RF(VisualEffectComponent, renderMode, 0xaa0616d5u, Enum),
+    JE_RF(VisualEffectComponent, paths, 0x9e8fca0eu, Array),
+    JE_RF(VisualEffectComponent, overrides, 0x82c606f3u, Array),
+};
+const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3199,6 +3256,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
     JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
     JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
+    JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENTS_END
 };
 
