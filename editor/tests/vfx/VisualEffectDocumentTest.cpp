@@ -611,6 +611,14 @@ TEST(VfxReduceFlashingSetting, RoundTripsInProjectYaml) {
 // (ModuleUsage): this project ships no title, so a Lettering layer's titleart is off and
 // module_off fails; a request that names the modules keeps them
 TEST_F(VisualEffectDocumentTest, ChecksKnowTheProjectsModules) {
+    // the effects the suite's other tests left in the shared project go first: a Lettering layer
+    // among them (IndexFindsEveryAssetFieldKind's) makes the project need titleart
+    std::vector<fs::path> left;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(vfxRoot() / "assets", ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() == ".vfx") left.push_back(it->path());
+    }
+    for (const fs::path& path : left) fs::remove(path, ec);
     vfx::VfxDocument doc = vfxedit::makeNewVisualEffect();
     vfx::Layer word = vfxLayer("word", vfx::LayerType::Lettering, 0);
     ASSERT_NO_FATAL_FAILURE(vfxSet(word, "title", "Titles/zan.titleart"));

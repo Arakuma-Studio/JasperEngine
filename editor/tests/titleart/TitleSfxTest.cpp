@@ -281,7 +281,11 @@ TEST_F(TitleSfx, EveryTemplateScattersOutlinesCoversAndPunchesIn) {
             EXPECT_FALSE(t.orphan) << t.field;
             if (punches.count(t.fromPreset) && !t.keys.empty() && t.field != "opacity") {
                 punch = true;
-                EXPECT_LE(t.keys.back().key.time, 0.2f + 1e-4f) << t.fromPreset << " " << t.field;
+                // Stamp In's landing shake (transform.position) starts at the landing and runs
+                // its own 0.25 s past it (editor/resources/titleart/animation-presets/stamp_in.json)
+                const bool landingShake = t.fromPreset == "stamp_in" && t.field == "transform.position";
+                const float doneBy = landingShake ? t.keys.front().key.time : t.keys.back().key.time;
+                EXPECT_LE(doneBy, 0.2f + 1e-4f) << t.fromPreset << " " << t.field;
             }
             if (t.layer.empty() && t.field == "opacity" && !t.keys.empty()) {
                 fade = true;
