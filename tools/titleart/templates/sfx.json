@@ -11,6 +11,10 @@
         "ja": "漫画の描き文字：一文字ずつ散らした重く傾いた文字。白から黄色の面、太い暗色の縁と白い外縁。大きく打ち込み、行き過ぎて戻り、短く震えて止まり、消える。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
@@ -176,6 +180,10 @@
         "ja": "縦書きで字間を広げた漫画の描き文字：暗い縁と白い外縁の淡い紫の文字が現れ、消えるまでゆっくり震え続ける。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
@@ -355,6 +363,10 @@
         "ja": "漫画の描き文字：明るい黄色からオレンジの太い縦長の文字、太い暗色の縁と白い外縁。中心から閃光と短い揺れではじけ出て、止まり、消える。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
@@ -549,6 +561,10 @@
         "ja": "強く斜めに傾けた筆文字の漫画の描き文字：鋭い暗色の縁と白い外縁の冷たい白の文字が、ベースラインに沿って切り込み、行き過ぎて止まり、消える。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
@@ -713,6 +729,10 @@
         "ja": "丸く親しみやすい書体の漫画の描き文字：暗い縁と白い外縁のピンクの文字が一文字ずつ弾むように飛び出し、つぶれて戻り、止まり、消える。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
@@ -881,6 +901,10 @@
         "ja": "小さな漫画のリアクション文字：暗い縁と白い外縁の明るいクリーム色の文字がぽんと現れ、上へ漂って消える。驚き、疑問、ドキッとした瞬間に。"
       },
       "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
       "tags": [
         "sfx",
         "comic",
