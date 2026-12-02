@@ -135,9 +135,12 @@ in_image "cd /src/$OUT && GRADLE_OPTS='-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPo
     > "$OUT/offline.log" 2>&1 || { tail -n 40 "$OUT/offline.log"; fail "an offline rebuild of a cached fingerprint failed"; }
 grep -q '^android_template: built' "$OUT/offline.log" || fail "the offline rebuild did not build the template"
 echo "ok: offline, the template of the same fingerprint rebuilt from Gradle's cache"
-yaml_set "s|$coords:$version|$coords:${version}9|"
+# another released version of the dependency, which Gradle resolves (the fixture's gson: 2.10.1)
+other=2.10.1
+[[ "$other" != "$version" ]] || fail "the fixture's dependency is already at $other: choose another released version here"
+yaml_set "s|$coords:$version|$coords:$other|"
 build maven-version built --android-format apk
-yaml_set "s|$coords:${version}9|$coords:999.999.999-missing|"
+yaml_set "s|$coords:$other|$coords:999.999.999-missing|"
 status=0
 in_image "cd /src/$OUT && JASPER_ANDROID_KS_PASS=parity1 JASPER_ANDROID_KEY_PASS=parity1 dbus-run-session -- /src/$EDITOR build \
     --project project --platform android --method compile --out missing" > "$OUT/missing.log" 2>&1 || status=$?
