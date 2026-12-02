@@ -9,7 +9,10 @@
 //   property's changed default says so in the Console, and none follows under Changed Property
 //   Defaults: Keep (#580);
 // - ScriptAttach, the one attach path of the Inspector, the Hierarchy and MCP attach_script;
-// - ModelLoadCmd carrying the mesh settings of a model's parts across a rebuild.
+// - ModelLoadCmd carrying the mesh settings of a model's parts across a rebuild;
+// - S106 R43 to R46 (AC11): every attribute key, the enum type (inline options and ---@enum modules),
+//   gizmo hints, the R45 errors of stored values (kept, flagged), clamped edits, and scenes whose
+//   bytes no attribute changes.
 
 #include <gtest/gtest.h>
 
@@ -27,7 +30,12 @@
 #include "component/ModelComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
+#include "dataasset/DataAssets.h"
+#include "mcp/McpValues.h"
+#include "script/ScriptPropertyAttributes.h"
+#include "util/ProjectUtils.h"
 #include "util/ScriptAttach.h"
+#include "util/ScriptFieldInfo.h"
 #include "util/ScriptPropertyCache.h"
 #include "window/CodeEditor.h"
 #include "log/Logger.h"
@@ -41,6 +49,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -488,6 +497,344 @@ TEST_F(ScriptingEditor, PartMeshSettingsSurviveRebuild) {
     ASSERT_TRUE(CommandHandle::get(id)->undo());
     ASSERT_NE(eyes(), NULL_ENTITY);
     EXPECT_FALSE(scene->getComponent<MeshComponent>(eyes()).castShadows);
+}
+
+
+// ---- S106 R43 to R46 (AC11) ----
+
+namespace {
+
+    const char* kFieldsScript = R"(return { properties = {
+    { name = 'speed', type = 'float', default = 2, min = 0, max = 10, step = 0.5, tooltip = 'Cells per second', header = 'Motion' },
+    { name = 'lives', type = 'int', min = 1, max = 9 },
+    { name = 'note', type = 'string', multiline = true },
+    { name = 'door', type = 'entity', required = true, gizmo = 'link' },
+    { name = 'sight', type = 'float', default = 4, gizmo = 'radius', unit = 'cells' },
+    { name = 'zone', type = 'vec2', gizmo = 'area' },
+    { name = 'patrol', type = 'list', of = 'vec2', gizmo = 'path' },
+    { name = 'tint', type = 'color4', gizmo = 'tint' },
+    { name = 'kind', type = 'enum', options = { 'Grunt', { name = 'Archer', color = '#FF8000' } }, default = 'Archer', gizmo = 'label' },
+    { name = 'family', type = 'enum', enum = 'EnemyKind' },
+    { name = 'byPath', type = 'enum', enum = 'enums/EnemyKind.lua' },
+    { name = 'drops', type = 'list', of = 'enum', options = { 'Key', 'Coin' }, default = { 'Coin' } },
+} }
+)";
+    const char* kEnemyKindModule = "---@enum\nreturn { 'Slime', { 'Bat', '#202020' }, { name = 'Ghost', color = { 1, 1, 1, 0.5 } } }\n";
+
+    const ScriptProperty& fieldNamed(const std::vector<ScriptProperty>& properties, const std::string& name) {
+        static const ScriptProperty none;
+        for (const ScriptProperty& property : properties) {
+            if (property.name == name) return property;
+        }
+        ADD_FAILURE() << "no property " << name;
+        return none;
+    }
+
+    std::vector<std::string> enumNames(const ScriptPropertyAttributes& attributes) {
+        std::vector<std::string> names;
+        for (const ScriptEnumOption& option : attributes.enumOptions) names.push_back(option.name);
+        return names;
+    }
+
+    std::vector<ScriptPropertyIssueKind> issueKinds(const std::vector<ScriptPropertyIssue>& issues) {
+        std::vector<ScriptPropertyIssueKind> kinds;
+        for (const ScriptPropertyIssue& issue : issues) kinds.push_back(issue.kind);
+        return kinds;
+    }
+
+    std::string fieldsFileText(const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        return text.str();
+    }
+
+    // a GameObject of a new scene holding the script, its properties read
+    struct FieldsObject {
+        SceneProject* scene = nullptr;
+        Entity entity = NULL_ENTITY;
+        ScriptEntry& entry() { return scene->scene->getComponent<ScriptComponent>(entity).scripts[0]; }
+    };
+
+    FieldsObject fieldsObject(const std::string& sceneName, const std::string& file) {
+        FieldsObject object;
+        std::vector<Entity> entities;
+        object.scene = scriptingNewScene(sceneName, entities, 1);
+        object.entity = entities[0];
+        ScriptComponent component;
+        component.scripts = {luaEntry(file)};
+        object.scene->scene->addComponent<ScriptComponent>(object.entity, component);
+        scriptingProject()->updateScriptProperties(object.scene, object.entity, object.scene->scene->getComponent<ScriptComponent>(object.entity).scripts);
+        return object;
+    }
+
+}
+
+TEST_F(ScriptingEditor, LuaScriptDeclaresEveryAttributeKey) {
+    scriptingWriteFile(lua("enums/EnemyKind.lua"), kEnemyKindModule);
+    scriptingWriteFile(lua("fields.lua"), kFieldsScript);
+    FieldsObject object = fieldsObject("Fields", "fields.lua");
+    const std::vector<ScriptProperty>& properties = object.entry().properties;
+    ASSERT_EQ(properties.size(), 12u);
+
+    const ScriptPropertyAttributes speed = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "speed");
+    EXPECT_TRUE(speed.hasMin && speed.hasMax);
+    EXPECT_EQ(speed.min, 0.0);
+    EXPECT_EQ(speed.max, 10.0);
+    EXPECT_EQ(speed.step, 0.5);
+    EXPECT_EQ(speed.tooltip, "Cells per second");
+    EXPECT_EQ(speed.header, "Motion");
+    // the merge keeps the record's own copy too
+    EXPECT_EQ(fieldNamed(properties, "speed").attributes, speed);
+
+    const ScriptProperty& lives = fieldNamed(properties, "lives");
+    EXPECT_EQ(std::get<int>(lives.defaultValue), 1) << "no default: the nearest value of the range";
+    EXPECT_TRUE(ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "note").multiline);
+    const ScriptPropertyAttributes door = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "door");
+    EXPECT_TRUE(door.required);
+    EXPECT_EQ(door.gizmo, ScriptPropertyGizmo::Link);
+    const ScriptPropertyAttributes sight = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "sight");
+    EXPECT_EQ(sight.gizmo, ScriptPropertyGizmo::Radius);
+    EXPECT_EQ(sight.unit, ScriptPropertyUnit::Cells);
+    EXPECT_EQ(ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "zone").gizmo, ScriptPropertyGizmo::Area);
+    EXPECT_EQ(ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "patrol").gizmo, ScriptPropertyGizmo::Path);
+    EXPECT_EQ(ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "tint").gizmo, ScriptPropertyGizmo::Tint);
+
+    // the enum by inline options: stored by name, with its colours
+    const ScriptProperty& kind = fieldNamed(properties, "kind");
+    EXPECT_EQ(kind.type, ScriptPropertyType::Enum);
+    EXPECT_EQ(std::get<std::string>(kind.value), "Archer");
+    const ScriptPropertyAttributes kindAttributes = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "kind");
+    EXPECT_EQ(enumNames(kindAttributes), (std::vector<std::string>{"Grunt", "Archer"}));
+    EXPECT_FALSE(kindAttributes.enumOptions[0].hasColor);
+    ASSERT_TRUE(kindAttributes.enumOptions[1].hasColor);
+    EXPECT_NEAR(kindAttributes.enumOptions[1].color.y, 128.0f / 255.0f, 1e-6f);
+    EXPECT_EQ(kindAttributes.gizmo, ScriptPropertyGizmo::Label);
+
+    // by module, named and by path; no default: the first name
+    for (const char* name : {"family", "byPath"}) {
+        const ScriptPropertyAttributes family = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), name);
+        EXPECT_EQ(family.enumError, "") << name;
+        EXPECT_EQ(enumNames(family), (std::vector<std::string>{"Slime", "Bat", "Ghost"})) << name;
+        EXPECT_TRUE(family.enumOptions[2].hasColor);
+        EXPECT_EQ(family.enumOptions[2].color.w, 0.5f);
+        EXPECT_EQ(std::get<std::string>(fieldNamed(properties, name).value), "Slime") << name;
+    }
+
+    // a list of enum
+    const ScriptProperty& drops = fieldNamed(properties, "drops");
+    EXPECT_EQ(drops.elementType, ScriptPropertyType::Enum);
+    ASSERT_EQ(std::get<ScriptPropertyList>(drops.value).items.size(), 1u);
+    EXPECT_EQ(std::get<std::string>(std::get<ScriptPropertyList>(drops.value).items[0]), "Coin");
+
+    // the defaults are clean: only the unset required reference is an error
+    std::vector<ScriptPropertyIssue> issues;
+    for (const ScriptProperty& property : properties) {
+        for (const ScriptPropertyIssue& issue : ScriptFieldInfo::issues(scriptingProject(), object.entry(), property)) issues.push_back(issue);
+    }
+    ASSERT_EQ(issues.size(), 1u);
+    EXPECT_EQ(issues[0].kind, ScriptPropertyIssueKind::RequiredUnset);
+    EXPECT_EQ(issues[0].property, "door");
+    EXPECT_EQ(issues[0].fix, "assign a GameObject to door");
+}
+
+TEST_F(ScriptingEditor, AttributeMistakesAreScriptErrors) {
+    const char* mistakes[][2] = {
+        {"{ name = 'a', type = 'string', min = 1 }", "`min`, `max` and `step` go with int and float"},
+        {"{ name = 'a', type = 'float', min = 5, max = 1 }", "is above `max`"},
+        {"{ name = 'a', type = 'float', step = 0 }", "`step` must be above 0"},
+        {"{ name = 'a', type = 'float', default = 20, max = 10 }", "its default"},
+        {"{ name = 'a', type = 'vec2', gizmo = 'radius' }", "needs an int or float property"},
+        {"{ name = 'a', type = 'float', gizmo = 'circle' }", "is none of radius"},
+        {"{ name = 'a', type = 'vec2', unit = 'cells' }", "`unit` goes with"},
+        {"{ name = 'a', type = 'float', multiline = true }", "`multiline` goes with string"},
+        {"{ name = 'a', type = 'float', required = true }", "`required` goes with"},
+        {"{ name = 'a', type = 'enum' }", "an enum needs its names"},
+        {"{ name = 'a', type = 'enum', options = { 'A' }, enum = 'X' }", "not both"},
+        {"{ name = 'a', type = 'enum', options = { 'A', 'A' } }", "listed twice"},
+        {"{ name = 'a', type = 'enum', options = { 'A' }, default = 'B' }", "its default"},
+        {"{ name = 'a', type = 'float', options = { 'A' } }", "go with type = \"enum\""},
+        {"{ name = 'a', type = 'string', tooltip = 5 }", "`tooltip` must be a string"},
+    };
+    for (const auto& mistake : mistakes) {
+        ScriptEntry entry = luaEntry("mistake.lua");
+        const std::string code = std::string("return { properties = { ") + mistake[0] + " } }\n";
+        const ProjectUtils::LuaPropertiesResult result = ProjectUtils::readLuaScriptProperties(entry, code, "mistake.lua");
+        EXPECT_EQ(result.status, ProjectUtils::LuaPropertiesResult::PropertyError) << mistake[0];
+        EXPECT_NE(result.message.find(mistake[1]), std::string::npos) << mistake[0] << ": " << result.message;
+    }
+
+    // an enum module that is not there is no mistake of the entry: its values are flagged instead
+    ScriptEntry entry = luaEntry("missing.lua");
+    const ProjectUtils::LuaPropertiesResult result = ProjectUtils::readLuaScriptProperties(
+        entry, "return { properties = { { name = 'a', type = 'enum', enum = 'NoSuchEnum', default = 'X' } } }\n", "missing.lua");
+    ASSERT_EQ(result.status, ProjectUtils::LuaPropertiesResult::Ok) << result.message;
+    ASSERT_EQ(entry.properties.size(), 1u);
+    EXPECT_NE(entry.properties[0].attributes.enumError.find("no enum module 'NoSuchEnum'"), std::string::npos);
+    EXPECT_EQ(issueKinds(scriptPropertyIssues(entry.properties[0])), std::vector<ScriptPropertyIssueKind>{ScriptPropertyIssueKind::InvalidEnum});
+}
+
+TEST_F(ScriptingEditor, DataClassDeclaresEveryAttributeKey) {
+    scriptingWriteFile(lua("enums/EnemyKind.lua"), kEnemyKindModule);
+    scriptingWriteFile(lua("data/Loot.lua"), R"(---@dataasset
+return { properties = {
+    { name = 'weight', type = 'float', default = 1, min = 0, max = 5, step = 0.25, tooltip = 'Kilograms', header = 'Body' },
+    { name = 'story', type = 'string', multiline = true },
+    { name = 'icon', type = 'asset', assetType = 'texture', required = true },
+    { name = 'rarity', type = 'enum', options = { 'Common', 'Rare' }, gizmo = 'label' },
+    { name = 'family', type = 'enum', enum = 'EnemyKind' },
+    { name = 'tags', type = 'list', of = 'enum', enum = 'EnemyKind' },
+} }
+)");
+    DataAssets::Class dataClass;
+    ASSERT_TRUE(DataAssets::findClass(scriptingProject()->getLuaPath(), "Loot", dataClass));
+    std::vector<ScriptProperty> schema;
+    std::string error;
+    ASSERT_TRUE(DataAssets::readSchema(dataClass, schema, error)) << error;
+    ASSERT_EQ(schema.size(), 6u);
+    const ScriptPropertyAttributes& weight = fieldNamed(schema, "weight").attributes;
+    EXPECT_TRUE(weight.hasMin && weight.hasMax);
+    EXPECT_EQ(weight.max, 5.0);
+    EXPECT_EQ(weight.step, 0.25);
+    EXPECT_EQ(weight.tooltip, "Kilograms");
+    EXPECT_EQ(weight.header, "Body");
+    EXPECT_TRUE(fieldNamed(schema, "story").attributes.multiline);
+    EXPECT_TRUE(fieldNamed(schema, "icon").attributes.required);
+    EXPECT_EQ(fieldNamed(schema, "rarity").attributes.gizmo, ScriptPropertyGizmo::Label);
+    EXPECT_EQ(enumNames(fieldNamed(schema, "rarity").attributes), (std::vector<std::string>{"Common", "Rare"}));
+    EXPECT_EQ(enumNames(fieldNamed(schema, "family").attributes), (std::vector<std::string>{"Slime", "Bat", "Ghost"}));
+    EXPECT_EQ(fieldNamed(schema, "tags").elementType, ScriptPropertyType::Enum);
+    EXPECT_EQ(enumNames(fieldNamed(schema, "tags").attributes), (std::vector<std::string>{"Slime", "Bat", "Ghost"}));
+
+    // the export's index names the enum modules for the game's reader
+    const DataAsset::Index index = DataAssets::buildIndex(scriptingProject());
+    ASSERT_EQ(index.enums.count("EnemyKind"), 1u);
+    EXPECT_EQ(index.enums.at("EnemyKind"), "enums/EnemyKind.lua");
+    DataAsset::Index decoded;
+    ASSERT_TRUE(DataAsset::decodeIndex(DataAsset::encodeIndex(index), decoded, &error)) << error;
+    EXPECT_EQ(decoded.enums, index.enums);
+
+    // a Data Asset's stored values: a name the list lacks reads as stored, an edit (strict) refuses it
+    ScriptPropertyValue value;
+    EXPECT_TRUE(DataAssets::fromJson(scriptingProject(), fieldNamed(schema, "rarity"), nlohmann::json("Legendary"), false, value, error));
+    EXPECT_EQ(std::get<std::string>(value), "Legendary");
+    EXPECT_FALSE(DataAssets::fromJson(scriptingProject(), fieldNamed(schema, "rarity"), nlohmann::json("Legendary"), true, value, error));
+    EXPECT_NE(error.find("Common, Rare"), std::string::npos) << error;
+}
+
+TEST_F(ScriptingEditor, StoredValuesOutsideTheDeclarationAreKeptAndFlagged) {
+    scriptingWriteFile(lua("enums/EnemyKind.lua"), kEnemyKindModule);
+    scriptingWriteFile(lua("kept.lua"), kFieldsScript);
+    FieldsObject object = fieldsObject("Kept", "kept.lua");
+    auto value = [&](const std::string& name) -> ScriptPropertyValue& {
+        for (ScriptProperty& property : object.entry().properties) {
+            if (property.name == name) return property.value;
+        }
+        static ScriptPropertyValue none;
+        ADD_FAILURE() << name;
+        return none;
+    };
+    // values stored by an older script, by hand or before the range existed
+    value("speed") = 12.0f;
+    value("kind") = std::string("Wizard");
+    value("family") = std::string("Bat");
+    value("drops") = ScriptPropertyList{{std::string("Key"), std::string("Gem")}};
+
+    // the module loses Bat: a refresh keeps every stored value
+    scriptingWriteFile(lua("enums/EnemyKind.lua"), "---@enum\nreturn { 'Slime', 'Ghost' }\n");
+    scriptingProject()->updateScriptProperties(object.scene, object.entity, object.scene->scene->getComponent<ScriptComponent>(object.entity).scripts);
+    EXPECT_EQ(std::get<float>(value("speed")), 12.0f);
+    EXPECT_EQ(std::get<std::string>(value("kind")), "Wizard");
+    EXPECT_EQ(std::get<std::string>(value("family")), "Bat");
+    EXPECT_EQ(enumNames(ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "family")), (std::vector<std::string>{"Slime", "Ghost"}));
+
+    std::vector<ScriptPropertyIssue> issues;
+    for (const ScriptProperty& property : object.entry().properties) {
+        for (const ScriptPropertyIssue& issue : ScriptFieldInfo::issues(scriptingProject(), object.entry(), property)) issues.push_back(issue);
+    }
+    ASSERT_EQ(issues.size(), 5u);
+    EXPECT_EQ(issues[0].kind, ScriptPropertyIssueKind::OutOfRange);
+    EXPECT_EQ(issues[0].message, "speed is 12, outside its range (between 0 and 10)");
+    EXPECT_EQ(issues[0].fix, "set speed between 0 and 10");
+    EXPECT_EQ(issues[1].kind, ScriptPropertyIssueKind::RequiredUnset);
+    EXPECT_EQ(issues[2].kind, ScriptPropertyIssueKind::InvalidEnum);
+    EXPECT_EQ(issues[2].fix, "set kind to one of: Grunt, Archer");
+    EXPECT_EQ(issues[3].kind, ScriptPropertyIssueKind::InvalidEnum);
+    EXPECT_EQ(issues[3].property, "family");
+    EXPECT_EQ(issues[4].kind, ScriptPropertyIssueKind::InvalidEnum);
+    EXPECT_EQ(issues[4].property, "drops");
+    EXPECT_EQ(issues[4].element, 1);
+}
+
+TEST_F(ScriptingEditor, EditsAreClampedToTheRange) {
+    scriptingWriteFile(lua("enums/EnemyKind.lua"), kEnemyKindModule);
+    scriptingWriteFile(lua("clamped.lua"), kFieldsScript);
+    FieldsObject object = fieldsObject("Clamped", "clamped.lua");
+    const ScriptPropertyAttributes speed = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "speed");
+    const ScriptPropertyAttributes lives = ScriptFieldInfo::attributes(scriptingProject(), object.entry(), "lives");
+
+    // the Inspector's edit
+    EXPECT_EQ(std::get<float>(scriptPropertyClamped(speed, ScriptPropertyValue(12.5f))), 10.0f);
+    EXPECT_EQ(std::get<float>(scriptPropertyClamped(speed, ScriptPropertyValue(-1.0f))), 0.0f);
+    EXPECT_EQ(std::get<float>(scriptPropertyClamped(speed, ScriptPropertyValue(3.0f))), 3.0f);
+    EXPECT_EQ(std::get<int>(scriptPropertyClamped(lives, ScriptPropertyValue(0))), 1);
+    EXPECT_EQ(std::get<int>(scriptPropertyClamped(lives, ScriptPropertyValue(40))), 9);
+
+    // an agent's (MCP set_script_properties / set_properties)
+    nlohmann::json out;
+    std::string error, fix;
+    Scene* scene = object.scene->scene;
+    ASSERT_TRUE(mcp::McpValues::scriptFieldValue(scriptingProject(), scene, object.entity, "scripts[0].speed", nlohmann::json(99), out, error));
+    EXPECT_EQ(out.get<float>(), 10.0f);
+    ASSERT_TRUE(mcp::McpValues::scriptFieldValue(scriptingProject(), scene, object.entity, "scripts[0].lives", nlohmann::json(-3), out, error));
+    EXPECT_EQ(out.get<int>(), 1);
+    ASSERT_TRUE(mcp::McpValues::scriptFieldValue(scriptingProject(), scene, object.entity, "scripts[0].kind", nlohmann::json("Grunt"), out, error));
+    EXPECT_FALSE(mcp::McpValues::scriptFieldValue(scriptingProject(), scene, object.entity, "scripts[0].kind", nlohmann::json("Wizard"), out, error, &fix));
+    EXPECT_EQ(fix, "set scripts[0].kind to one of: Grunt, Archer");
+    EXPECT_FALSE(mcp::McpValues::scriptFieldValue(scriptingProject(), scene, object.entity, "scripts[0].drops",
+                                                  nlohmann::json::array({"Coin", "Gem"}), out, error));
+    EXPECT_NE(error.find("scripts[0].drops[1]"), std::string::npos) << error;
+}
+
+TEST_F(ScriptingEditor, AttributesLeaveTheSceneFileUnchanged) {
+    // the same names, types and defaults, without and with every attribute key
+    const char* plain = R"(return { properties = {
+    { name = 'speed', type = 'float', default = 2 },
+    { name = 'door', type = 'entity' },
+    { name = 'patrol', type = 'list', of = 'vec2' },
+    { name = 'kind', type = 'enum', options = { 'Grunt', 'Archer' }, default = 'Archer' },
+} }
+)";
+    const char* attributed = R"(return { properties = {
+    { name = 'speed', type = 'float', default = 2, min = 0, max = 10, step = 0.5, tooltip = 'Cells per second', header = 'Motion' },
+    { name = 'door', type = 'entity', required = true, gizmo = 'link' },
+    { name = 'patrol', type = 'list', of = 'vec2', gizmo = 'loop' },
+    { name = 'kind', type = 'enum', options = { 'Grunt', 'Archer', 'Mage' }, default = 'Archer', gizmo = 'label' },
+} }
+)";
+    scriptingWriteFile(lua("resave.lua"), plain);
+    FieldsObject object = fieldsObject("Resave", "resave.lua");
+    for (ScriptProperty& property : object.entry().properties) {
+        if (property.name == "kind") property.value = std::string("Grunt");
+    }
+    const fs::path path = scriptingProject()->getProjectPath() / "Resave.scene";
+    const uint32_t id = object.scene->id;
+    ASSERT_TRUE(scriptingProject()->saveSceneToPath(id, path));
+    const std::string before = fieldsFileText(path);
+    // an enum is stored as type Enum with its name as a string (R137)
+    EXPECT_NE(before.find("type: Enum"), std::string::npos);
+    EXPECT_NE(before.find("value: Grunt"), std::string::npos);
+
+    std::vector<Entity> none;
+    scriptingNewScene("AfterResave", none, 0);
+    std::string error;
+    ASSERT_TRUE(scriptingProject()->closeSceneNow(id, UnsavedChoice::Discard, &error)) << error;
+    scriptingWriteFile(lua("resave.lua"), attributed);
+    const uint32_t opened = scriptingProject()->openSceneNow(path, false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(opened, NULL_PROJECT_SCENE) << error;
+    EXPECT_FALSE(scriptingProject()->getScene(opened)->isModified) << "attributes are no edit of the scene";
+    ASSERT_TRUE(scriptingProject()->saveSceneToPath(opened, path));
+    EXPECT_EQ(fieldsFileText(path), before);
 }
 
 }  // namespace ScriptingEditorTest_cpp

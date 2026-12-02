@@ -32,6 +32,10 @@
 #include "component/FogZoneComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "object/DecalProjector.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
+#include "component/ObjectLayerComponent.h"
+#include "level/LevelQueries.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/MirrorComponent.h"
 #include "component/ModelComponent.h"
@@ -720,6 +724,23 @@ bool editor::CreateEntityCmd::execute(){
 
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<FogZoneComponent>(entity, {});
+
+    }else if (type == EntityCreationType::LEVEL){
+
+        LevelComponent level;
+        level.color = levels::newLevelColor(scene);
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<LevelComponent>(entity, level);
+
+    }else if (type == EntityCreationType::LEVEL_WORLD){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<LevelWorldComponent>(entity, {});
+
+    }else if (type == EntityCreationType::OBJECT_LAYER){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<ObjectLayerComponent>(entity, {});
 
     }else if (type == EntityCreationType::VOLUMETRIC_CLOUDS){
 

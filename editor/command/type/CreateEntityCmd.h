@@ -151,7 +151,12 @@ namespace jasperengine::editor{
         QUAD,
         // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
         // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
-        LIGHT_PRESET
+        LIGHT_PRESET,
+        // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
+        // component (a Level in the scene's least used palette colour, R108)
+        LEVEL,
+        LEVEL_WORLD,
+        OBJECT_LAYER
     };
 
     class CreateEntityCmd: public Command{

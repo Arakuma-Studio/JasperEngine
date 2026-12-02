@@ -191,6 +191,9 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "A .procmat graph (a noise on a Material Output), opened in the Procedural Material window";
     b.menu("assets.createTileset", "Create Tileset", AppMenuCommand::AssetsCreateTileset).description =
         "A new .tileset (edit it in the Tileset Editor)";
+    // S106 R117
+    b.menu("assets.createTileRules", "Create Tile Rules", AppMenuCommand::AssetsCreateTileRules).description =
+        "A new .tilerules: a value table (Solid) and one rule layer; values drive art, colliders and navigation";
     // S45
     b.menu("assets.createSpriteAtlas", "Create Sprite Atlas", AppMenuCommand::AssetsCreateSpriteAtlas);
     b.menu("assets.createSpriteAtlasFromSelection", "Create Sprite Atlas from Selection", AppMenuCommand::AssetsCreateSpriteAtlasFromSelection);
@@ -300,6 +303,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "The tile brushes: tools, terrains, random brushes and stamps of the active Tilemap Layer";
     b.menu("window.tilesetEditor", "Tileset Editor", AppMenuCommand::ToggleTilesetEditor).description =
         "Edit a .tileset: collision, animation, terrains and properties of its tiles";
+    b.menu("window.tileRules", "Tile Rules", AppMenuCommand::ToggleTileRules).description =
+        "Edit a .tilerules: its values, rule layers, groups and rules, with a live preview";
     b.menu("window.pixelArtCheck", "Pixel Art Check", AppMenuCommand::TogglePixelArtCheck).description =
         "The pixel-art rules on the project: findings, measured values and one-click fixes";
     b.menu("window.pixelArtCleanup", "Pixel Art Cleanup", AppMenuCommand::TogglePixelArtCleanup).description =
@@ -368,6 +373,29 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("tilePalette.flipY", "Flip Brush Vertically", C::TilePalette, "Shift+]").repeat = true;
     b.add("tilePalette.copySelection", "Copy Cells into the Brush", C::TilePalette, "Ctrl+C");
     b.add("tilePalette.deleteSelection", "Delete Selected Cells", C::TilePalette, "Delete", "Backspace");
+    // S106 R95, R98, R99: the layers list's rows by number; the right button and Alt+click in a 2D view
+    {
+        static const char* layerIds[] = {"tilePalette.layer1", "tilePalette.layer2", "tilePalette.layer3", "tilePalette.layer4",
+                                         "tilePalette.layer5", "tilePalette.layer6", "tilePalette.layer7", "tilePalette.layer8",
+                                         "tilePalette.layer9"};
+        static const char* layerNames[] = {"Active Layer 1", "Active Layer 2", "Active Layer 3", "Active Layer 4", "Active Layer 5",
+                                           "Active Layer 6", "Active Layer 7", "Active Layer 8", "Active Layer 9"};
+        static const char* layerKeys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+        for (int row = 0; row < 9; row++) {
+            b.add(layerIds[row], layerNames[row], C::TilePalette, layerKeys[row]).description = "Make the layers list's row the active layer";
+        }
+    }
+    b.gesture("tilePalette.rightDragErase", "Erase with the Tool's Shape", C::TilePalette, "Right Drag",
+              "In a 2D Scene view with a paint tool up; a right click keeps opening menus (Preferences > Scene View)");
+    b.gesture("tilePalette.altPick", "Pick Across Layers", C::TilePalette, "Alt+Click",
+              "The topmost visible, unlocked layer's cell under the pointer: its layer becomes active, its tile the brush");
+
+    // S106 R105: the Tile Rules window's rules and groups, while it has the focus
+    b.group = "Tile Rules";
+    b.add("tileRules.copy", "Copy Rule or Group", C::TileRules, "Ctrl+C");
+    b.add("tileRules.paste", "Paste Rules or Group", C::TileRules, "Ctrl+V").description = "After the selected rule, or after the selected group";
+    b.add("tileRules.duplicate", "Duplicate Rule or Group", C::TileRules, "Ctrl+D").description = "The copy gets new ids and salts";
+    b.add("tileRules.delete", "Delete Rule or Group", C::TileRules, "Delete", "Backspace").description = "A group in use asks first";
 
     b.group = "Tools";
     b.add("tools.hand", "Hand Tool", C::Editor, "Q").description = "Pan the Scene view";
@@ -404,6 +432,11 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Measure distances: drag from A to B (Esc ends it)";
     b.add("sceneView.deleteMeasure", "Delete Measure", C::SceneView, "Delete", "Backspace").description =
         "Delete the selected measure (while one is selected)";
+    // S106 R116: the depth whose Levels the Level frames edit (a Level or Level World selected)
+    b.add("sceneView.levelDepthUp", "Level Depth Up", C::SceneView, "PageUp").description =
+        "With a Level or Level World selected: edit the Levels one depth up (the others are dimmed)";
+    b.add("sceneView.levelDepthDown", "Level Depth Down", C::SceneView, "PageDown").description =
+        "With a Level or Level World selected: edit the Levels one depth down (the others are dimmed)";
     // S75 R25: rebindable, no default key
     b.add("navigation.pathTester", "Path Tester", C::SceneView).description =
         "Query navigation paths in the Scene view: Shift+click the start, click the end (Esc ends it)";

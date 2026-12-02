@@ -6,10 +6,13 @@
 #include "Out.h"
 #include "Project.h"
 #include "dataasset/DataAssets.h"
+#include "scenetool/ReferencePickTool.h"
+#include "script/ScriptPropertyAttributes.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/AssetDatabase.h"
 #include "util/EntityPayload.h"
 #include "util/FileUtils.h"
+#include "util/UIProbe.h"
 #include "util/Util.h"
 #include "widget/ColorField.h"
 
@@ -17,6 +20,8 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
+#include <cmath>
 #include <cstdio>
 
 using namespace jasperengine;
@@ -148,7 +153,8 @@ namespace {
     }
 
     // a GameObject reference: its name, a drop target from the Hierarchy, None
-    bool editEntity(Project* project, SceneProject* scene, ScriptPropertyValue& value) {
+    // pick: the referrers' property for Pick in Scene (S106 R114), element its list row (-1: none)
+    bool editEntity(Project* project, SceneProject* scene, ScriptPropertyValue& value, const ScriptValuePick* pick, int element) {
         EntityReference ref = std::get_if<EntityReference>(&value) ? std::get<EntityReference>(value) : EntityReference{};
         std::string name = "None (GameObject)";
         if (ref.entity != NULL_ENTITY && scene && scene->scene && ref.sceneId == 0) {
@@ -158,7 +164,10 @@ namespace {
         }
         bool changed = false;
         const float buttonWidth = ImGui::GetFrameHeight();
-        ImGui::Button((ICON_FA_CUBES " " + name + "##entity").c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x), 0));
+        const bool pickable = pick && project && scene && element >= 0;
+        const int buttons = pickable ? 2 : 1;
+        ImGui::Button((ICON_FA_CUBES " " + name + "##entity").c_str(),
+                      ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons * (buttonWidth + ImGui::GetStyle().ItemSpacing.x)), 0));
         ImGui::SetItemTooltip("Drag a GameObject here from the Hierarchy");
         if (project && scene && ImGui::BeginDragDropTarget()) {
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("entity", ImGuiDragDropFlags_AcceptBeforeDelivery)) {
@@ -176,6 +185,10 @@ namespace {
                 }
             }
             ImGui::EndDragDropTarget();
+        }
+        if (pickable) {
+            ImGui::SameLine();
+            drawPickInSceneButton(project, scene, pick->referrers, pick->scriptIndex, pick->property, element);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(ref.entity == NULL_ENTITY);
@@ -205,8 +218,91 @@ namespace {
         return phase == ui::EditPhase::Changing || phase == ui::EditPhase::Applied || phase == ui::EditPhase::Cancelled;
     }
 
+    // ---- S106 R115: the editors of declared attributes (a range, a multiline box, an enum's names) ----
+
+    const ImVec4 kScriptFieldErrorColor(0.95f, 0.35f, 0.35f, 1.0f);
+
+    // the value fails R45's check (out of range, a name the enum lacks): drawn in the error colour
+    bool scriptFieldValueFlagged(const ScriptProperty& field, const ScriptPropertyValue& value) {
+        for (const ScriptPropertyIssue& issue : scriptPropertyIssues(field.name, field.type, field.elementType, field.attributes, value)) {
+            if (issue.kind != ScriptPropertyIssueKind::RequiredUnset) return true;
+        }
+        return false;
+    }
+
+    // an int with a range: a slider between both bounds, else a drag held to the one bound. Clamped on
+    // edit only: a stored value outside stays until changed
+    bool scriptFieldEditInt(const ScriptPropertyAttributes& a, ScriptPropertyValue& value) {
+        int v = std::get_if<int>(&value) ? std::get<int>(value) : 0;
+        const int low = a.hasMin ? static_cast<int>(std::max(std::ceil(a.min), static_cast<double>(INT_MIN))) : INT_MIN;
+        const int high = a.hasMax ? static_cast<int>(std::min(std::floor(a.max), static_cast<double>(INT_MAX))) : INT_MAX;
+        const float speed = a.step > 0.0 ? static_cast<float>(a.step) : 1.0f;
+        bool changed = false;
+        if (a.hasMin && a.hasMax) changed = ImGui::SliderInt("##v", &v, low, high, "%d", ImGuiSliderFlags_AlwaysClamp);
+        else if (a.hasRange()) changed = ImGui::DragInt("##v", &v, speed, low, high, "%d", ImGuiSliderFlags_AlwaysClamp);
+        else changed = ImGui::DragInt("##v", &v, speed);
+        if (changed) value = scriptPropertyClamped(a, ScriptPropertyValue(v));
+        return changed;
+    }
+
+    bool scriptFieldEditFloat(const ScriptPropertyAttributes& a, ScriptPropertyValue& value) {
+        float v = std::get_if<float>(&value) ? std::get<float>(value) : 0.0f;
+        const float low = a.hasMin ? static_cast<float>(a.min) : -FLT_MAX;
+        const float high = a.hasMax ? static_cast<float>(a.max) : FLT_MAX;
+        const float speed = a.step > 0.0 ? static_cast<float>(a.step) : 0.01f;
+        bool changed = false;
+        if (a.hasMin && a.hasMax) changed = ImGui::SliderFloat("##v", &v, low, high, "%.3g", ImGuiSliderFlags_AlwaysClamp);
+        else if (a.hasRange()) changed = ImGui::DragFloat("##v", &v, speed, low, high, "%.3g", ImGuiSliderFlags_AlwaysClamp);
+        else changed = ImGui::DragFloat("##v", &v, speed);
+        if (changed) value = scriptPropertyClamped(a, ScriptPropertyValue(v));
+        return changed;
+    }
+
+    // `multiline = true`: a box of a few lines
+    bool scriptFieldEditMultiline(std::string& value, bool& editing) {
+        char buffer[4096];
+        std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+        const bool changed = ImGui::InputTextMultiline("##v", buffer, sizeof(buffer), ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.5f));
+        if (changed) value = buffer;
+        editing |= ImGui::IsItemActive();
+        return changed;
+    }
+
+    // an enum: a dropdown of its names (with their colours); a stored name the list lacks shows as invalid
+    bool scriptFieldEditEnum(const ScriptPropertyAttributes& a, ScriptPropertyValue& value) {
+        const std::string current = std::get_if<std::string>(&value) ? std::get<std::string>(value) : std::string();
+        const bool known = a.enumIndex(current) >= 0;
+        const std::string preview = known ? current : (current.empty() ? std::string("(none)") : current) + " (invalid)";
+        bool changed = false;
+        if (!known) ImGui::PushStyleColor(ImGuiCol_Text, kScriptFieldErrorColor);
+        const bool open = ImGui::BeginCombo("##v", preview.c_str());
+        if (!known) ImGui::PopStyleColor();
+        if (!a.enumError.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("Enum '%s': %s", a.enumModule.c_str(), a.enumError.c_str());
+        if (open) {
+            for (const ScriptEnumOption& option : a.enumOptions) {
+                ImGui::PushID(option.name.c_str());
+                if (option.hasColor) {
+                    ImGui::ColorButton("##swatch", ImVec4(option.color.x, option.color.y, option.color.z, option.color.w),
+                                       ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                                       ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+                    ImGui::SameLine();
+                }
+                if (ImGui::Selectable(option.name.c_str(), option.name == current) && option.name != current) {
+                    value = option.name;
+                    changed = true;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    }
+
+    // ---- end of S106 R115 ----
+
     // one value (not a list)
-    bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing) {
+    bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing,
+                    const ScriptValuePick* pick = nullptr, int element = -1) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         bool changed = false;
         switch (field.type) {
@@ -215,21 +311,28 @@ namespace {
                 if ((changed = ImGui::Checkbox("##v", &v))) value = v;
                 break;
             }
-            case ScriptPropertyType::Int: {
-                int v = std::get_if<int>(&value) ? std::get<int>(value) : 0;
-                if ((changed = ImGui::DragInt("##v", &v))) value = v;
-                break;
-            }
+            case ScriptPropertyType::Int:
             case ScriptPropertyType::Float: {
-                float v = std::get_if<float>(&value) ? std::get<float>(value) : 0.0f;
-                if ((changed = ImGui::DragFloat("##v", &v, 0.01f))) value = v;
+                // S106 R43: a range is a slider (or a clamped drag); a value outside it is drawn as an error
+                const bool flagged = scriptFieldValueFlagged(field, value);
+                if (flagged) ImGui::PushStyleColor(ImGuiCol_Text, kScriptFieldErrorColor);
+                changed = field.type == ScriptPropertyType::Int ? scriptFieldEditInt(field.attributes, value)
+                                                                : scriptFieldEditFloat(field.attributes, value);
+                if (flagged) ImGui::PopStyleColor();
+                UIProbe::item("scriptValue." + field.name);
                 break;
             }
             case ScriptPropertyType::String: {
                 std::string v = std::get_if<std::string>(&value) ? std::get<std::string>(value) : std::string();
-                if ((changed = editString("##v", v, editing))) value = v;
+                if (field.attributes.multiline) changed = scriptFieldEditMultiline(v, editing);
+                else changed = editString("##v", v, editing);
+                if (changed) value = v;
                 return changed;
             }
+            case ScriptPropertyType::Enum:
+                changed = scriptFieldEditEnum(field.attributes, value);
+                UIProbe::item("scriptValue." + field.name);
+                break;
             case ScriptPropertyType::Vector2: {
                 Vector2 v = std::get_if<Vector2>(&value) ? std::get<Vector2>(value) : Vector2(0, 0);
                 if ((changed = ImGui::DragFloat2("##v", &v.x, 0.01f))) value = v;
@@ -259,7 +362,7 @@ namespace {
             case ScriptPropertyType::Asset:
                 return editReference(project, field, value);
             case ScriptPropertyType::EntityReference:
-                return editEntity(project, scene, value);
+                return editEntity(project, scene, value, pick, element);
             case ScriptPropertyType::List:
                 break;
         }
@@ -270,7 +373,7 @@ namespace {
 }
 
 ScriptValueEdit jasperengine::editor::drawScriptValue(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value,
-                                                      const std::string& id) {
+                                                      const std::string& id, const ScriptValuePick* pick) {
     ScriptValueEdit edit;
     ImGui::PushID(id.c_str());
     if (field.type != ScriptPropertyType::List) {
@@ -303,7 +406,7 @@ ScriptValueEdit jasperengine::editor::drawScriptValue(Project* project, ScenePro
         ImGui::BeginChild("##element", ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons), ImGui::GetFrameHeight()),
                           ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
         ScriptPropertyValue item = scriptPropertyValueOf(list.items[i]);
-        if (editSingle(project, scene, element, item, edit.editing)) {
+        if (editSingle(project, scene, element, item, edit.editing, pick, static_cast<int>(i))) {
             list.items[i] = scriptPropertyElementOf(item);
             edit.changed = true;
         }

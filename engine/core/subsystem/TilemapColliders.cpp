@@ -140,7 +140,8 @@ void tilemapcolliders::release(Scene* scene, Entity entity, TilemapCollider2DCom
 
 void tilemapcolliders::update(Scene* scene, Entity entity, const TilemapLayerComponent& layer,
                               TilemapCollider2DComponent& collider, const TileGridSpec& grid,
-                              const TilesetRuntime* tileset){
+                              const TilesetRuntime* tileset, const std::vector<TileValueDef>* values,
+                              const TileLayerBounds& bounds){
     TileColliderState& state = colliderStateOf(collider);
     Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
     if (!body){
@@ -202,6 +203,9 @@ void tilemapcolliders::update(Scene* scene, Entity entity, const TilemapLayerCom
     settings.offset = TilePoint{(double)collider.offset.x * pixelsPerUnit, (double)collider.offset.y * pixelsPerUnit};
     settings.tileAnchor = TilePoint{(double)layer.tileAnchor.x, (double)layer.tileAnchor.y};
     settings.dualGrid = layer.dualGrid;
+    settings.values = values;
+    settings.bounded = bounds.bounded;
+    settings.bounds = bounds.cells;
     if (collider.source == TileColliderSource::Terrain && settings.tileset){
         for (const std::string& name : collider.solidTerrains){
             const int terrain = settings.tileset->findTerrain(name);
@@ -285,7 +289,8 @@ using namespace jasperengine;
 
 void tilemapcolliders::markDirty(TilemapCollider2DComponent&, std::span<const ChunkCoord>){}
 void tilemapcolliders::markAll(TilemapCollider2DComponent&){}
-void tilemapcolliders::update(Scene*, Entity, const TilemapLayerComponent&, TilemapCollider2DComponent&, const TileGridSpec&, const TilesetRuntime*){}
+void tilemapcolliders::update(Scene*, Entity, const TilemapLayerComponent&, TilemapCollider2DComponent&, const TileGridSpec&, const TilesetRuntime*,
+                              const std::vector<TileValueDef>*, const TileLayerBounds&){}
 void tilemapcolliders::release(Scene*, Entity, TilemapCollider2DComponent&){}
 
 #endif

@@ -361,6 +361,13 @@ template<> struct TextureVisit<VehicleAntiRollBar> {
     static void visit(VehicleAntiRollBar& value, const TextureVisitor& f);
 };
 #endif // JASPERENGINE_PHYSICS_3D
+template<> struct Codec<MapImportId> {
+    static void write(Writer& w, const MapImportId& value);
+    static void read(Reader& r, MapImportId& value);
+};
+template<> struct TextureVisit<MapImportId> {
+    static void visit(MapImportId& value, const TextureVisitor& f);
+};
 
 }
 
@@ -1126,6 +1133,15 @@ void Codec<VehicleAntiRollBar>::write(Writer& w, const VehicleAntiRollBar& value
 void Codec<VehicleAntiRollBar>::read(Reader& r, VehicleAntiRollBar& value) { readStruct(r, kStruct_VehicleAntiRollBar, &value); }
 void TextureVisit<VehicleAntiRollBar>::visit(VehicleAntiRollBar& value, const TextureVisitor& f) { visitStructTextures(kStruct_VehicleAntiRollBar, &value, f); }
 #endif // JASPERENGINE_PHYSICS_3D
+
+const FieldEntry kStruct_MapImportId_fields[] = {
+    JE_RF(MapImportId, id, 0xd48b64d4u, String),
+    JE_RF_ENTITY(MapImportId, entity, 0xbfca0c86u, Entity),
+};
+const StructTable kStruct_MapImportId{"MapImportId", kStruct_MapImportId_fields, std::size(kStruct_MapImportId_fields)};
+void Codec<MapImportId>::write(Writer& w, const MapImportId& value) { writeStruct(w, kStruct_MapImportId, &value); }
+void Codec<MapImportId>::read(Reader& r, MapImportId& value) { readStruct(r, kStruct_MapImportId, &value); }
+void TextureVisit<MapImportId>::visit(MapImportId& value, const TextureVisitor& f) { visitStructTextures(kStruct_MapImportId, &value, f); }
 
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
@@ -2889,6 +2905,11 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, version, 0xf62e9c74u, Int),
     JE_RF(TilemapLayerComponent, enabled, 0x29852799u, Bool),
     JE_RF(TilemapLayerComponent, tileset, 0xaef943f4u, AssetPath),
+    JE_RF(TilemapLayerComponent, tileRules, 0x84169b23u, AssetPath),
+    JE_RF(TilemapLayerComponent, ruleLayer, 0xeeb4165bu, String),
+    JE_RF_ENTITY(TilemapLayerComponent, valueSource, 0xc89a3664u, Entity),
+    JE_RF(TilemapLayerComponent, enabledGroups, 0x171529f9u, Array),
+    JE_RF(TilemapLayerComponent, runtimeRules, 0x56f6b843u, Bool),
     JE_RF(TilemapLayerComponent, tint, 0xb4bb818du, Vector4),
     JE_RF(TilemapLayerComponent, mode, 0x5e09679bu, Enum),
     JE_RF(TilemapLayerComponent, chunkSize, 0x4dcc4cdcu, Int),
@@ -2898,6 +2919,8 @@ const FieldEntry kBody_TilemapLayerComponent_fields[] = {
     JE_RF(TilemapLayerComponent, seed, 0x5ef5fb7du, UInt),
     JE_RF(TilemapLayerComponent, gpuResidency, 0xa006c136u, Enum),
     JE_RF(TilemapLayerComponent, cells, 0xc612bda2u, Custom),
+    JE_RF(TilemapLayerComponent, bakedTiles, 0x6ffabb0cu, Custom),
+    JE_RF(TilemapLayerComponent, valueTable, 0xf6c050d3u, Custom),
 };
 const StructTable kBody_TilemapLayerComponent{"tilemaplayer", kBody_TilemapLayerComponent_fields, std::size(kBody_TilemapLayerComponent_fields)};
 
@@ -3104,6 +3127,37 @@ const FieldEntry kBody_AudioReverbZoneComponent_fields[] = {
 };
 const StructTable kBody_AudioReverbZoneComponent{"audioreverbzone", kBody_AudioReverbZoneComponent_fields, std::size(kBody_AudioReverbZoneComponent_fields)};
 
+const FieldEntry kBody_LevelComponent_fields[] = {
+    JE_RF(LevelComponent, size, 0x306189b8u, Vector2),
+    JE_RF(LevelComponent, depth, 0x4244e3eeu, Int),
+    JE_RF(LevelComponent, color, 0x3804828cu, Vector4),
+};
+const StructTable kBody_LevelComponent{"level", kBody_LevelComponent_fields, std::size(kBody_LevelComponent_fields)};
+
+const FieldEntry kBody_LevelWorldComponent_fields[] = {
+    JE_RF(LevelWorldComponent, layout, 0x8c5cb5d5u, Enum),
+    JE_RF(LevelWorldComponent, cellSize, 0x7ac7c2b2u, Vector2),
+    JE_RF(LevelWorldComponent, spacing, 0x8fa9797cu, Float),
+    JE_RF(LevelWorldComponent, streaming, 0xc8542729u, Enum),
+    JE_RF(LevelWorldComponent, neighbourSteps, 0x6da78ac1u, Int),
+    JE_RF_ENTITIES(LevelWorldComponent, focus, 0x812d5af1u, Array),
+    JE_RF(LevelWorldComponent, confineCamera, 0xf5ae693eu, Bool),
+};
+const StructTable kBody_LevelWorldComponent{"levelworld", kBody_LevelWorldComponent_fields, std::size(kBody_LevelWorldComponent_fields)};
+
+const FieldEntry kBody_ObjectLayerComponent_fields[] = {
+    JE_RF(ObjectLayerComponent, snap, 0xd14feeabu, Enum),
+};
+const StructTable kBody_ObjectLayerComponent{"objectlayer", kBody_ObjectLayerComponent_fields, std::size(kBody_ObjectLayerComponent_fields)};
+
+const FieldEntry kBody_MapImportComponent_fields[] = {
+    JE_RF(MapImportComponent, source, 0xb978e5cfu, AssetPath),
+    JE_RF(MapImportComponent, linked, 0x9748d2fbu, Bool),
+    JE_RF(MapImportComponent, autoLayers, 0x09f5b3d7u, Enum),
+    JE_RF(MapImportComponent, ids, 0x709ec8e4u, Array),
+};
+const StructTable kBody_MapImportComponent{"mapimport", kBody_MapImportComponent_fields, std::size(kBody_MapImportComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3238,6 +3292,10 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(DecalProjectorComponent, "decalprojector", 0x664ae616u),
     JE_RF_COMPONENT(AudioListenerComponent, "audiolistener", 0x05db817du),
     JE_RF_COMPONENT(AudioReverbZoneComponent, "audioreverbzone", 0xe1dedfbbu),
+    JE_RF_COMPONENT(LevelComponent, "level", 0x9b99e7ddu),
+    JE_RF_COMPONENT(LevelWorldComponent, "levelworld", 0x4da2735bu),
+    JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
+    JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENTS_END
 };
 

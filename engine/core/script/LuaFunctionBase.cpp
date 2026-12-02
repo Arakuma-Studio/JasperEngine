@@ -31,6 +31,7 @@
 #include "Log.h"
 #include "animation/AnimationEvent.h"
 #include "object/VideoPlayer.h"
+#include "object/level/WorldLevel.h"
 
 #include "lua.hpp"
 #include "LuaBridge.h"
@@ -291,6 +292,15 @@ void LuaFunctionBase::push_value(lua_State *vm, nav::PathFailure o){
 
 void LuaFunctionBase::push_value(lua_State *vm, const VideoPlayer &o){
     if (!luabridge::push<VideoPlayer>(vm, o))
+        throw luabridge::makeErrorCode(luabridge::ErrorCode::LuaStackOverflow);
+}
+
+void LuaFunctionBase::push_value(lua_State *vm, const WorldLevel &o){
+    if (o.getEntity() == NULL_ENTITY){
+        lua_pushnil(vm);
+        return;
+    }
+    if (!luabridge::push<WorldLevel>(vm, o))
         throw luabridge::makeErrorCode(luabridge::ErrorCode::LuaStackOverflow);
 }
 

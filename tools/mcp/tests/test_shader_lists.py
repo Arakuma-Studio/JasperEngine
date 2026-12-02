@@ -1,7 +1,8 @@
 """The project's shader list with closed scenes (docs/specs/S64-shader-lists.md): get_build_info, generate_shaders, Play's startup and an export name
 the same shaders whatever each closed scene's file saved (AC1, AC2, R5), an unchanged project answers
 from the cache by file hash, also after a restart (AC3), work past the budget is a job (R3), and a
-scene that cannot be read is named (R4)."""
+scene that cannot be read is named (R4). An export that starts as the editor opens its scene ships what one of the drawn
+scene does (S103 AC12's export parity)."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from harness import Editor, over_budget
+from harness import REPO, Editor, over_budget
 from shader_lists import build_info, check_lists_match, exported, finish_job, generated, listed
 
 CI = True
@@ -325,3 +326,17 @@ async def test_play_startup_builds_what_closed_scenes_need():
         built = {p.name[:-len("_glsl410.sdat")] for p in ed.scratch.root.rglob("*_glsl410.sdat")}
         from_export, _ = await exported(ed, ed.scratch.root / "export")
         ed.check_eq(sorted(from_export - built), [], f"Play's startup did not build them ({len(built)} built)")
+
+
+async def test_an_export_as_the_editor_starts_ships_what_its_scene_loads():
+    """S103 AC12's export parity: two source exports of pixel-fonts, each by an editor started for it, differed: one that
+    started before the editor had drawn the open scene missed ui_Tex, the variant its bitmap font's Text loads with
+    (no file names it). The export waits for the scene the editor draws, so every one ships it."""
+    shipped: list[set[str]] = []
+    for attempt in range(3):
+        async with Editor(project=REPO / "tools" / "fixtures" / "pixel-fonts", label=f"fonts-{attempt}") as ed:
+            names, _ = await exported(ed, ed.scratch.root / "export")
+            ed.check("ui_Tex" in names, f"export {attempt + 1} ships what the drawn scene loads: {sorted(names)}")
+            shipped.append(names)
+    for attempt, names in enumerate(shipped[1:], 2):
+        assert names == shipped[0], f"exports 1 and {attempt} differ: {sorted(names ^ shipped[0])}"

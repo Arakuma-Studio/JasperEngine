@@ -291,6 +291,10 @@ namespace jasperengine::editor{
         inline static bool isTilesetFile(const std::string& path) {
             return fileExtension(path) == ".tileset";
         }
+        // Tile Rules (S106 R10)
+        inline static bool isTileRulesFile(const std::string& path) {
+            return fileExtension(path) == ".tilerules";
+        }
         inline static bool isTilemapImportFile(const std::string& path) {
             const std::string extension = fileExtension(path);
             return extension == ".tmj" || extension == ".tmx" || extension == ".ldtk";

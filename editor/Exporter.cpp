@@ -20,6 +20,7 @@
 #include "titleart/three_d/Title3DExport.h"
 #include "titleart/runtime/TitleArtRuntimeExport.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
+#include "cook/TileRulesCook.h"
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "io/watch/LinkedFolders.h"
@@ -66,7 +67,9 @@
 #include "util/FbxImporter.h"
 #include "util/CubeLut.h"
 #include "pixelart/BitmapFont.h"
+#include "tilemap/TileRules.h"
 #include "tilemap/Tileset.h"
+#include "tilemap/TilesetPool.h"
 #include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
@@ -75,7 +78,12 @@
 #include "util/MsBuildProgress.h"
 #include "util/ShaderHeaderBuilder.h"
 #include "pool/ShaderPool.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/SplineSystem.h"
+#include "subsystem/UISystem.h"
+#include "component/SplineComponent.h"
+#include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "render/shadow/ShadowTiers.h"
@@ -1611,8 +1619,77 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     return platforms;
 }
 
+namespace {
+    // An open scene's keys include what its objects were loaded with (Project::collectSceneShaderKeys),
+    // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
+    // that update), its splines built and nothing of it loading
+    bool exportSceneSettled(const editor::SceneProject& sceneProject) {
+        if (sceneProject.sceneRender->getRenderSystemUpdates() == 0) {
+            return false;
+        }
+        Scene* scene = sceneProject.scene;
+        std::shared_ptr<RenderSystem> renderSystem = scene->findSystem<RenderSystem>();
+        if (!renderSystem || !renderSystem->isAllLoaded()) {
+            return false;
+        }
+        if (std::shared_ptr<MeshSystem> meshSystem = scene->findSystem<MeshSystem>()) {
+            if (meshSystem->hasPendingAsyncModelLoads() || meshSystem->hasPendingFoliageUpdates()) {
+                return false;
+            }
+        }
+        if (std::shared_ptr<UISystem> uiSystem = scene->findSystem<UISystem>(); uiSystem && uiSystem->hasPendingImages()) {
+            return false;
+        }
+        if (std::shared_ptr<SplineSystem> splines = scene->findSystem<SplineSystem>()) {
+            auto splineArray = scene->getComponentArray<SplineComponent>();
+            for (size_t i = 0; i < splineArray->size(); ++i) {
+                if (splines->isRebuildPending(splineArray->getEntity(i))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+// The open scenes the editor draws (the selected one, a visible tab), settled (exportSceneSettled)
+// before their keys are read: an export that starts as a scene opens (a call right after the
+// editor starts) ships what one a moment later does. A scene not settled is asked for frames.
+void editor::Exporter::waitForDrawnScenes() {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!isCancelled()) {
+        std::promise<std::string> checked;
+        auto future = checked.get_future();
+        editor::getEditorHost().enqueueMainThreadTask([this, &checked]() {
+            std::string loading;
+            for (SceneProject& sceneProject : project->getScenes()) {
+                if (!sceneProject.opened || !sceneProject.scene || !sceneProject.sceneRender || !sceneProject.inBuild ||
+                        sceneProject.playState != ScenePlayState::STOPPED ||
+                        (sceneProject.id != project->getSelectedSceneId() && !sceneProject.isVisible)) {
+                    continue;
+                }
+                if (!exportSceneSettled(sceneProject)) {
+                    sceneProject.needUpdateRender = true;
+                    if (loading.empty()) loading = sceneProject.name;
+                }
+            }
+            checked.set_value(loading);
+        });
+        const std::string loading = future.get();
+        if (loading.empty()) {
+            return;
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            Out::warning("Scene '%s' is still loading: this build's shaders are what its objects have loaded so far.", loading.c_str());
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 // Runs after loadAndCookAllScenes(): the open scenes' keys come from what they hold now, the
-// closed ones' from their files, before the overrides apply.
+// closed ones' from their files, before the overrides apply. On the main thread, whose frames
+// load the open scenes' objects.
 void editor::Exporter::resolveShaderKeys() {
     if (!project) {
         return;
@@ -1621,18 +1698,31 @@ void editor::Exporter::resolveShaderKeys() {
     std::set<ShaderKey> keys;
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
-    if (!config.shaderKeysOverride.empty()) {
-        // an explicit --shader list is the user's word: a fork that can't build fails it
-        for (ShaderKey key : config.shaderKeysOverride) {
-            keys.insert(ShaderPool::normalizeKey(key));
-        }
-    } else {
-        // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
-        // keys and, where it is loaded, what its objects were loaded with and what its content needs
-        // now (a save writes no loaded state: Project::collectSavedShaderKeys)
-        project->collectBuildShaderKeys(keys, &deadForks);
+    if (config.shaderKeysOverride.empty()) {
+        waitForDrawnScenes();
     }
-    keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+    std::promise<void> collected;
+    auto collectedFuture = collected.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+        try {
+            if (!config.shaderKeysOverride.empty()) {
+                // an explicit --shader list is the user's word: a fork that can't build fails it
+                for (ShaderKey key : config.shaderKeysOverride) {
+                    keys.insert(ShaderPool::normalizeKey(key));
+                }
+            } else {
+                // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
+                // keys and, where it is loaded, what its objects were loaded with and what its content needs
+                // now (a save writes no loaded state: Project::collectSavedShaderKeys)
+                project->collectBuildShaderKeys(keys, &deadForks);
+            }
+            keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            collected.set_value();
+        } catch (...) {
+            collected.set_exception(std::current_exception());
+        }
+    });
+    collectedFuture.get();
     for (const std::string& fork : deadForks) {
         warn("W-SHADER-FORK-MISSING", "the variants of " + (fork.empty() ? std::string("an unknown shader fork") : fork) +
              " were left out: its files are gone");
@@ -2972,6 +3062,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
             moduleUsageKnown = false;
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            tileRulesShipped.clear();
+            tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it keeps
@@ -2989,6 +3081,14 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
                 voxelKeptGenerators = cook::voxelVolumesGeneratedAtRuntime(shipped);
+                // S106 R138: the .tilerules a game reads at run time, as the asset tree names them
+                const std::string assetsPrefix = project->getAssetRoots().assetsDir.empty() ? std::string() : project->getAssetRoots().assetsDir + "/";
+                for (const std::string& path : cook::tileRulesShippedAtRuntime(shipped)) {
+                    tileRulesShipped.insert(path);
+                    // a reference written project-relative ("assets/...")
+                    if (!assetsPrefix.empty() && path.rfind(assetsPrefix, 0) == 0) tileRulesShipped.insert(path.substr(assetsPrefix.size()));
+                }
+                tileRulesKnown = true;
                 std::vector<std::string> voxelProblems;
                 voxelTerrainBases = cook::voxelTerrainBases(shipped, project->getAssetsPath(), voxelProblems);
                 if (!voxelProblems.empty()) {
@@ -4441,6 +4541,12 @@ bool editor::Exporter::copyAssets() {
             leaveOut(entry, relPath, isDirectory, "title_art_unused");
             return TreeStep::Enter;
         }
+        // S106 R138: a .tilerules ships only for a Values layer with Runtime Rules on: the scenes
+        // carry the others' tiles and value tables cooked
+        if (!isDirectory && relPath.extension() == ".tilerules" && tileRulesKnown && !tileRulesShipped.count(relPath.generic_string())) {
+            leaveOut(entry, relPath, isDirectory, "tile_rules_cooked");
+            return removeStale(assetsDst / relPath) ? TreeStep::Enter : stop();
+        }
         // S87 R25: the sets of the languages the build leaves out
         if (titleLanguages.droppedFiles.count(relPath.generic_string())) {
             leaveOut(entry, relPath, isDirectory, "language_dropped");
@@ -4639,6 +4745,8 @@ bool editor::Exporter::copyAssets() {
         // A .tileset ships with its images' current paths (S50): their GUIDs follow a move in the
         // editor, a game loads by path
         if (relPath.extension() == ".tileset" && writeResolvedTileset(entry.path(), destPath)) return TreeStep::Skip;
+        // and a .tilerules a game reads, its rule layers' tilesets by path (S106 R138)
+        if (relPath.extension() == ".tilerules" && writeResolvedTileRules(entry.path(), destPath)) return TreeStep::Skip;
 
         // A .dataasset likewise (S95): its references' GUIDs follow a move in the editor
         if (Util::isDataAssetFile(relPath.generic_string()) && writeResolvedDataAsset(entry.path(), destPath)) return TreeStep::Skip;
@@ -4742,6 +4850,12 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
     TilesetData data;
     std::vector<TilesetProblem> problems;
     if (!tileset::parse(text, data, problems)) return false;
+    // S106 R140: a game cannot read pixels, so the tiles the editor finds opaque ship as a list
+    // (resolved before the sources lose their GUIDs; the editor's opacity provider reads the pages)
+    if (const std::shared_ptr<const TilesetRuntime> runtime = TilesetPool::resolve(project->normalizeToAssetsRelative(source).generic_string(),
+                                                                                   std::make_shared<const TilesetData>(data))) {
+        data.opaque = runtime->opaqueIds();
+    }
     for (TilesetSource& tilesetSource : data.sources) {
         if (tilesetSource.asset.guid.isNull()) continue;
         const std::string hint = project->assetHintToProjectPath(tilesetSource.asset.path, AssetPathBase::Assets);
@@ -4755,6 +4869,35 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
         tilesetSource.asset.guid = Guid();
     }
     const std::string bytes = tileset::write(data);
+    io::AtomicWriteOptions options;
+    options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
+    const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
+    if (!written.ok()) {
+        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool editor::Exporter::writeResolvedTileRules(const fs::path& source, const fs::path& destination) {
+    std::string text;
+    if (!assetio::readFile(source, text)) return false;
+    TileRulesData data;
+    std::vector<TilesetProblem> problems;
+    if (!tilerules::parse(text, data, problems)) return false;
+    for (TileRuleLayer& layer : data.layers) {
+        if (layer.tileset.guid.isNull()) continue;
+        const std::string hint = project->assetHintToProjectPath(layer.tileset.path, AssetPathBase::Assets);
+        const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(layer.tileset.guid, hint, AssetType::Unknown, true);
+        if (found.found()) {
+            layer.tileset.path = project->projectPathToAssetHint(found.path, AssetPathBase::Assets);
+        } else {
+            Out::warning("%s: rule layer %s's tileset (%s) resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(),
+                         layer.name.c_str(), layer.tileset.path.c_str());
+        }
+        layer.tileset.guid = Guid();
+    }
+    const std::string bytes = tilerules::write(data);
     io::AtomicWriteOptions options;
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);

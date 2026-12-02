@@ -32,7 +32,8 @@ namespace jasperengine {
             case ScriptPropertyType::Bool: return false;
             case ScriptPropertyType::Int: return 0;
             case ScriptPropertyType::Float: return 0.0f;
-            case ScriptPropertyType::String: return std::string();
+            case ScriptPropertyType::String:
+            case ScriptPropertyType::Enum: return std::string();
             case ScriptPropertyType::Vector2: return Vector2(0, 0);
             case ScriptPropertyType::Vector3:
             case ScriptPropertyType::Color3: return Vector3(0, 0, 0);
@@ -61,6 +62,7 @@ namespace jasperengine {
             {"prefab", ScriptPropertyType::Prefab}, {"prefabasset", ScriptPropertyType::Prefab},
             {"asset", ScriptPropertyType::Asset}, {"assetref", ScriptPropertyType::Asset},
             {"list", ScriptPropertyType::List},
+            {"enum", ScriptPropertyType::Enum},
             {"entity", ScriptPropertyType::EntityReference}, {"entitypointer", ScriptPropertyType::EntityReference},
             {"pointer", ScriptPropertyType::EntityReference},
         };
@@ -98,6 +100,7 @@ namespace jasperengine {
                     out = static_cast<float>(lua_tonumber(L, index));
                     return true;
                 case ScriptPropertyType::String:
+                case ScriptPropertyType::Enum:
                     if (lua_type(L, index) != LUA_TSTRING) return false;
                     out = std::string(lua_tostring(L, index));
                     return true;
@@ -191,6 +194,7 @@ namespace jasperengine {
                     }
                     break;
                 case ScriptPropertyType::String:
+                case ScriptPropertyType::Enum:
                     if (std::holds_alternative<std::string>(value)) {
                         *static_cast<std::string*>(memberPtr) = std::get<std::string>(value);
                     }
@@ -284,6 +288,7 @@ namespace jasperengine {
                     }
                     break;
                 case ScriptPropertyType::String:
+                case ScriptPropertyType::Enum:
                     if (std::holds_alternative<std::string>(value)) {
                         lua_pushstring(L, std::get<std::string>(value).c_str());
                     } else {
@@ -357,6 +362,7 @@ namespace jasperengine {
                     value = *static_cast<float*>(memberPtr);
                     break;
                 case ScriptPropertyType::String:
+                case ScriptPropertyType::Enum:
                     value = *static_cast<std::string*>(memberPtr);
                     break;
                 case ScriptPropertyType::Vector2:
@@ -413,6 +419,7 @@ namespace jasperengine {
                     }
                     break;
                 case ScriptPropertyType::String:
+                case ScriptPropertyType::Enum:
                     if (lua_isstring(L, -1)) {
                         value = std::string(lua_tostring(L, -1));
                     }

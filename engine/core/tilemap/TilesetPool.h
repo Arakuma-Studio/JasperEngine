@@ -21,6 +21,7 @@
 #include "tilemap/Tileset.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,6 +59,12 @@ namespace jasperengine{
         std::vector<int> pageHeights;
         std::vector<TileRenderInfo> tiles;   // by id (size data->nextId)
         std::vector<TileAnimationRuntime> animations;
+        // by id (size of tiles): 1 when the tile is opaque (every pixel at full alpha) and its
+        // image fills its cell exactly (S106 R22, R140), so a Tile Rules tile above it in a cell
+        // hides everything below (tilerules::SolveContext::opaque takes this vector). From the
+        // opacity provider when one is set (the editor reads the page pixels), else from the
+        // document's `opaque` list (exported games)
+        std::vector<uint8_t> opaque;
         // warnings of the last resolve (a source that did not load, a frame not in its sheet)
         std::vector<std::string> warnings;
         // moves on with every reload, so layers rebuild their chunks
@@ -68,7 +75,14 @@ namespace jasperengine{
         }
         // the tile an animated tile shows at `ms` (its own id when still)
         int32_t animatedTile(int32_t id, int64_t ms) const;
+        // the ids whose opaque bit is set, sorted (what an export writes as the `opaque` list)
+        std::vector<int32_t> opaqueIds() const;
     };
+
+    // S106 R140: computes each tile's opaque bit of a resolved runtime (pages, rects and sizes are
+    // set) into `opaque` (sized like runtime.tiles); false when it cannot (a page did not load):
+    // the document's list is used then
+    using TileOpacityProvider = std::function<bool(const TilesetRuntime& runtime, std::vector<uint8_t>& opaque)>;
 
     class JASPERENGINE_API TilesetPool{
     public:
@@ -88,6 +102,9 @@ namespace jasperengine{
         static uint64_t revision();
         // the error of the last failed load of `path` ("" when it loaded)
         static std::string lastError(const std::string& path);
+        // the editor's opacity source (null: none, the documents' lists are used); called from
+        // whichever thread resolves a tileset, so it must be thread-safe
+        static void setOpacityProvider(TileOpacityProvider provider);
     };
 
 }

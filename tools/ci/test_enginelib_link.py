@@ -18,6 +18,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -268,7 +269,7 @@ class WhereItBuilt(unittest.TestCase):
 
 
 class Routes(unittest.TestCase):
-    """iOS's game is the exported Xcode project (R9)."""
+    """iOS's game is the exported Xcode project (R9); Android's emulator check builds its own image."""
 
     def ns(self, d: Path, platform: str):
         return el.argparse.Namespace(platform=platform, out=d, libs=d / "engine-libs", toolchains=d / "toolchains", editor=d / "editor",
@@ -296,6 +297,32 @@ class Routes(unittest.TestCase):
                 el.run = saved
             self.assertEqual(seen["args"][seen["args"].index("--android-format") + 1], "apk")
             self.assertEqual(seen["args"][seen["args"].index("--players-dir") + 1], str(d / "players"))
+
+    def test_the_android_emulator_check_builds_its_own_image(self):
+        # CI's image action exports the Android build image as JASPER_DOCKER_IMAGE, which the emulator check would
+        # run as its emulator image (no emulator in it: EMULATOR_API unbound)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ns = self.ns(d, "android")
+            ns.out = d / "build" / "enginelib-link"
+            build = el.Build(ns, "prebuilt")
+            build.game_out.mkdir(parents=True)
+            (build.game_out / "game.apk").write_bytes(b"apk")
+            seen = {}
+
+            def run(args, **kwargs):
+                seen["args"], seen["env"] = [str(a) for a in args], kwargs.get("env")
+                return el.subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+            exists = Path.exists
+            with mock.patch.object(el, "run", run), mock.patch.object(el, "REPO", d), \
+                    mock.patch.dict(el.os.environ, {"JASPER_DOCKER_IMAGE": "ghcr.io/x/jasperengine-android-build:0"}), \
+                    mock.patch.object(Path, "exists", lambda p, *a, **k: str(p) == "/dev/kvm" or exists(p, *a, **k)):
+                el.run_game(build)
+            self.assertTrue(seen["args"][0].endswith("tools/android-emulator-test.sh"))
+            self.assertIsNotNone(seen["env"])
+            self.assertNotIn("JASPER_DOCKER_IMAGE", seen["env"])
+            self.assertEqual(seen["env"]["PATH"], el.os.environ["PATH"])
 
     def test_the_ios_xcode_project_and_what_it_links(self):
         with tempfile.TemporaryDirectory() as d:

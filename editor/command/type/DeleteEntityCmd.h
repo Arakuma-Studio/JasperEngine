@@ -83,6 +83,11 @@ namespace jasperengine::editor{
         std::vector<PrefabInstanceSnapshot> prefabInstanceSnapshots;
         // Buttons whose label was deleted without them (button, label): undo gives the label back
         std::vector<std::pair<Entity, Entity>> detachedLabels;
+        // S106 R53: the script properties of surviving GameObjects that referenced a deleted one,
+        // set to None by this delete (one command per property), put back by undo; and how many
+        // references (a list counts each element) they held
+        std::vector<std::unique_ptr<Command>> unsetReferences;
+        size_t unsetReferenceCount = 0;
 
         bool wasModified;
 
@@ -97,6 +102,8 @@ namespace jasperengine::editor{
         std::vector<size_t> prepareDeleteSet();
         void snapshotEntities();
         void recordTransformOrder();
+        // after the GameObjects are gone: the references to them set to None, and the Console told
+        void unsetDeletedReferences(SceneProject* sceneProject);
 
         DeleteEntityCmd(Project* project, uint32_t sceneId, const std::vector<Entity>& entities,
             bool allowLockedRoots, const std::vector<Entity>& preservedEntities);
@@ -135,10 +142,13 @@ namespace jasperengine::editor{
         }
         size_t memoryBytes() const override;
         // Off-thread release: the destructor only frees YAML snapshots and prefab records (the
-        // snapshots through BackgroundRelease); no editor/engine/GPU state (S24 R8).
+        // snapshots through BackgroundRelease) and the reference edits' values; no editor/engine/GPU
+        // state (S24 R8).
         bool releaseOffThread() const override { return true; }
 
         uint32_t getSceneId() const { return sceneId; }
+        // the script references to the deleted GameObjects its last execute set to None (R53)
+        size_t getUnsetReferenceCount() const { return unsetReferenceCount; }
         const std::vector<Entity>& getRequestedEntities() const { return requestedEntities; }
     };
 

@@ -88,6 +88,10 @@
 #include "component/UIDocumentComponent.h"
 #include "component/VertexAnimatorComponent.h"
 #include "component/VertexColorsComponent.h"
+#include "component/LevelComponent.h"
+#include "component/LevelWorldComponent.h"
+#include "component/ObjectLayerComponent.h"
+#include "component/MapImportComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/WaterExcluderComponent.h"
 #include "component/WaterVolumeComponent.h"
@@ -1008,11 +1012,13 @@ void prepare<SpriteBatchComponent>(SpriteBatchComponent& batch, Entity, CloneCon
 }
 
 template<>
-void prepare<TilemapLayerComponent>(TilemapLayerComponent& layer, Entity, CloneContext&) {
+void prepare<TilemapLayerComponent>(TilemapLayerComponent& layer, Entity, CloneContext& ctx) {
     // the cells are shared until one of the copies writes (TileCellsRef); chunks and GPU buffers
     // are the copy's own
     layer.state.reset();
     layer.needUpdate = true;
+    // a Rule layer copied with its Values layer reads the copy (S106 R3)
+    layer.valueSource = ctx.remap(layer.valueSource);
 }
 
 template<>
@@ -1021,6 +1027,41 @@ void prepare<TilemapCollider2DComponent>(TilemapCollider2DComponent& collider, E
     collider.generatedChains = 0;
     collider.generatedPolygons = 0;
     collider.needUpdate = true;
+}
+
+template<>
+void prepare<LevelWorldComponent>(LevelWorldComponent& world, Entity, CloneContext& ctx) {
+    for (Entity& focus : world.focus) focus = ctx.remap(focus);
+    // a copy follows its focuses on its own (LevelWorldSystem); a moved World keeps its session
+    if (ctx.move) {
+        for (Entity& focus : world.addedFocus) focus = ctx.remap(focus);
+        for (Entity& focus : world.removedFocus) focus = ctx.remap(focus);
+        for (Entity& level : world.deactivated) level = ctx.remap(level);
+        for (Entity& level : world.levels) level = ctx.remap(level);
+        for (Entity& level : world.focusLevels) level = ctx.remap(level);
+        world.currentLevel = ctx.remap(world.currentLevel);
+        world.enteredLevel = ctx.remap(world.enteredLevel);
+        world.dirty = true;
+        return;
+    }
+    const LevelWorldComponent defaults;
+    world.addedFocus.clear();
+    world.removedFocus.clear();
+    world.deactivated.clear();
+    world.levels.clear();
+    world.focusLevels.clear();
+    world.currentLevel = defaults.currentLevel;
+    world.enteredLevel = defaults.enteredLevel;
+    world.seenLevels = defaults.seenLevels;
+    world.dirty = true;
+    world.lastWork = defaults.lastWork;
+    world.forEachEvent([](auto& event) { event.clear(); });
+}
+
+template<>
+void prepare<MapImportComponent>(MapImportComponent& mapImport, Entity, CloneContext& ctx) {
+    // what each source item became: the copies of those GameObjects (D12)
+    for (MapImportId& id : mapImport.ids) id.entity = ctx.remap(id.entity);
 }
 
 template<>
@@ -1510,6 +1551,10 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<GridComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TilemapLayerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TilemapCollider2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LevelComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LevelWorldComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<ObjectLayerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<MapImportComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<LightComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<Light2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<ShadowCaster2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

@@ -70,6 +70,10 @@
 #include "component/SimulationCullingComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/VertexColorsComponent.h"   // V1
+#include "component/LevelComponent.h"          // S106
+#include "component/LevelWorldComponent.h"
+#include "component/ObjectLayerComponent.h"
+#include "component/MapImportComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/SpriteAnimationComponent.h"

@@ -50,6 +50,8 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
 - **Capture Audio** takes the game's sound from the deterministic audio driver, in step with the frames (you hear nothing
   while it records; the window says so) and muxes it in at the end (AAC 192 kb/s in MP4, PCM in
   MOV). It needs the recording to start with Play; started mid-play, audio is off with a warning.
+- While it records, the Project window's thumbnails wait (their preview scenes and shaders would hold the frames
+  back: a large project makes them for minutes after it opens); they go on when the recording ends.
 - No frame shows a stand-in: a frame drawn while a shader, pipeline, texture or model was still
   loading is drawn again with the game held (in game time: the recording's clock does not move)
   until one is drawn with everything ready. A load that finishes nothing for 120 s fails the

@@ -20,6 +20,7 @@
 #include "command/type/AddEntityToPrefabCmd.h"
 #include "window/HierarchyWindow.h"
 #include "window/ProjectWindow.h"
+#include "util/ScriptOverrideNames.h"
 #include "util/UIUtils.h"
 #include "App.h"
 #include "Backend.h"
@@ -121,7 +122,29 @@ std::vector<std::string> editor::InspectorWindow::prefabOverridesOf(SceneProject
     }else{
         names = project->getOverriddenProperties(sceneProject->id, entity, type);
     }
-    return matchingPrefabOverrides(names, property);
+    if (type != ComponentType::ScriptComponent || !sceneProject->scene){
+        return matchingPrefabOverrides(names, property);
+    }
+    // a script property's override names its script by class, its row by index (PREFABS.md 7):
+    // matched by the row's name, the stored names returned (what Apply and Revert take)
+    std::multimap<std::string, std::string> stored;
+    std::set<std::string> rowNames;
+    for (const std::string& name : names){
+        const std::string row = ScriptOverrideNames::indexName(sceneProject->scene, entity, type, name);
+        stored.emplace(row, name);
+        rowNames.insert(row);
+    }
+    std::vector<std::string> matching;
+    for (const std::string& row : matchingPrefabOverrides(rowNames, property)){
+        auto range = stored.equal_range(row);
+        if (range.first == range.second){
+            matching.push_back(row);  // the row itself, for a whole-component override
+        }
+        for (auto it = range.first; it != range.second; ++it){
+            matching.push_back(it->second);
+        }
+    }
+    return matching;
 }
 
 std::vector<std::string> editor::InspectorWindow::matchingPrefabOverrides(const std::set<std::string>& names, const std::string& property){

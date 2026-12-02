@@ -87,12 +87,30 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
         for (const ScriptProperty& field : schema) {
+            ScriptPropertyValue value = DataAssets::valueOf(project, field, document);
+            // S106 R115: the field's header, its tooltip, and R45's error mark
+            if (!field.attributes.header.empty()) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushFont(App::getBoldFont(), 0.0f);
+                ImGui::TextUnformatted(field.attributes.header.c_str());
+                ImGui::PopFont();
+            }
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
+            std::string issueText;
+            for (const ScriptPropertyIssue& issue : scriptPropertyIssues(field.name, field.type, field.elementType, field.attributes, value)) {
+                issueText += (issueText.empty() ? "" : "\n") + issue.message + ": " + issue.fix;
+            }
+            if (!issueText.empty()) {
+                ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), ICON_FA_CIRCLE_EXCLAMATION);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", issueText.c_str());
+                ImGui::SameLine();
+            }
             ImGui::TextUnformatted((field.displayName.empty() ? field.name : field.displayName).c_str());
+            if (!field.attributes.tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.attributes.tooltip.c_str());
             ImGui::TableNextColumn();
-            ScriptPropertyValue value = DataAssets::valueOf(project, field, document);
             const ScriptValueEdit edit = drawScriptValue(project, nullptr, field, value, field.name);
             editing |= edit.editing;
             if (!edit.changed) continue;

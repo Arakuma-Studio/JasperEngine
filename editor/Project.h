@@ -3672,9 +3672,10 @@ namespace jasperengine::editor{
         YAML::Node encodeComponentForPrefab(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type, bool* outside = nullptr,
             const std::filesystem::path& level = {});
         // Whether a component of a scene GameObject refers to something outside the instance
-        // rooted at instanceRoot and the instances nested in it (what no prefab can hold)
+        // rooted at instanceRoot and the instances nested in it (what no prefab can hold); only
+        // in the properties named when some are (a script property by either name, PREFABS.md 7)
         bool componentReferencesOutside(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type,
-            const std::filesystem::path& level = {});
+            const std::filesystem::path& level = {}, const std::vector<std::string>& properties = {});
         // The root of the instance of `target` holding (at any depth) the instance rooted at
         // instanceRoot (itself when it is one of `target`), NULL_ENTITY when none. The
         // variants an instance is the base of hold it too, at the same root.

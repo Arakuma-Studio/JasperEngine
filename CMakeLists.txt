@@ -845,6 +845,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/SceneCooker.cpp
     ${EDITOR_DIR}/cook/TerrainWorldCooker.cpp
     ${EDITOR_DIR}/cook/VoxelVolumeCook.cpp
+    ${EDITOR_DIR}/cook/TileRulesCook.cpp
     ${EDITOR_DIR}/voxel/VoxelAssetFile.cpp
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
     ${EDITOR_DIR}/voxel/VoxelProjectSettings.cpp
@@ -1087,7 +1088,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/SpriteNormalsTools.cpp
     ${EDITOR_DIR}/mcp/tools/PaletteTools.cpp
     ${EDITOR_DIR}/mcp/tools/TilemapGridTools.cpp
+    ${EDITOR_DIR}/mcp/tools/TilemapLevelOps.cpp
     ${EDITOR_DIR}/mcp/tools/TilesetTools.cpp
+    ${EDITOR_DIR}/mcp/tools/TileRulesTools.cpp
 
     ${EDITOR_DIR}/util/ShaderHeaderBuilder.cpp
     ${EDITOR_DIR}/util/BidiText.cpp
@@ -1151,6 +1154,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/ModelSubAssets.cpp
     ${EDITOR_DIR}/asset/TextReferences.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
+    ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp
     ${EDITOR_DIR}/util/WaterEditorUtils.cpp
     ${EDITOR_DIR}/util/TerrainSplineBake.cpp
@@ -1187,6 +1191,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ScriptParser.cpp
     ${EDITOR_DIR}/util/ScriptAttach.cpp
     ${EDITOR_DIR}/util/ScriptPropertyCache.cpp
+    ${EDITOR_DIR}/util/ScriptFieldInfo.cpp
+    ${EDITOR_DIR}/util/ScriptReferences.cpp
     ${EDITOR_DIR}/util/ScriptReloadService.cpp
     ${EDITOR_DIR}/util/ScriptStatus.cpp
     ${EDITOR_DIR}/util/SourceLocation.cpp
@@ -1548,6 +1554,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/Object2DGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/AnchorGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
@@ -1607,6 +1615,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/dataasset/DataAssets.cpp
     ${EDITOR_DIR}/window/InspectorDataAsset.cpp
     ${EDITOR_DIR}/window/ScriptValueEditor.cpp
+    ${EDITOR_DIR}/window/InspectorReferencedBy.cpp
+    ${EDITOR_DIR}/scenetool/ReferencePickTool.cpp
     ${EDITOR_DIR}/mcp/tools/DataAssetTools.cpp
     ${EDITOR_DIR}/window/InspectorIesProfile.cpp
     ${EDITOR_DIR}/window/InspectorAudioEffects.cpp
@@ -1753,6 +1763,14 @@ include(${EDITOR_DIR}/pixelart/PixelArtEditorSources.cmake)
 
 # grid tilemaps (S50): tileset editing, brushes, importers, the Tile Palette and Tileset Editor
 include(${EDITOR_DIR}/tilemap/TilemapEditorSources.cmake)
+# levels (S106): the Level components' reflection and the Level edits
+include(${EDITOR_DIR}/tilemap/LevelEditorSources.cmake)
+# objects on the grid (S106): the placement block, the place operation and tool, the place op
+include(${EDITOR_DIR}/tilemap/ObjectEditorSources.cmake)
+# values and Tile Rules (S106): value brushes, the values overlay, tilemaps from Tile Rules, the values op
+include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
+# level checks (S106): the check library, check_level and the Inspectors' Check Level button
+include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)
