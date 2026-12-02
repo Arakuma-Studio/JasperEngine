@@ -2516,6 +2516,7 @@ namespace jasperengine{
 		float dynamicResolutionOverride = 0.0f;
 		// > 0: GPU milliseconds given to the controller in place of a measurement (MCP fake_gpu_ms)
 		float dynamicResolutionFakeGpuMs = 0.0f;
+		float dynamicResolutionFedFakeGpuMs = 0.0f;   // the pin the controller's measurements came from
 		// running, it keeps the GPU timer on for its GPU law (S15 R5)
 		bool dynamicResolutionGpuTiming = false;
 		void setDynamicResolutionGpuTiming(bool on);

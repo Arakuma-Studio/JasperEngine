@@ -7249,6 +7249,14 @@ void RenderSystem::updateDynamicResolution(){
         return;
     }
 
+    // a GPU time pinned, changed or released is another source: the laws drop what they learned from the
+    // last one (blended with it, a pinned constant walks the ladder rung by rung, and the fit reads it as
+    // content the scale does not move)
+    if (dynamicResolutionFakeGpuMs != dynamicResolutionFedFakeGpuMs){
+        dynamicResolutionFedFakeGpuMs = dynamicResolutionFakeGpuMs;
+        dynamicResolution.resetMeasurements();
+    }
+
     // the last frame: its period and CPU time, and its GPU time when there is one
     DynamicResolutionSample sample;
     sample.framePeriodMs = (float)(Engine::getFramePeriod() * 1000.0);

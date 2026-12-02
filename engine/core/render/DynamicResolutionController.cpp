@@ -156,6 +156,10 @@ void DynamicResolutionController::reset(float startScale){
     stats.lastRequestedScale = scale;
 }
 
+void DynamicResolutionController::resetMeasurements(){
+    resetLaws();
+}
+
 void DynamicResolutionController::resetLaws(){
     smoothedGpuMs = 0.0f;
     hasGpuSample = false;
