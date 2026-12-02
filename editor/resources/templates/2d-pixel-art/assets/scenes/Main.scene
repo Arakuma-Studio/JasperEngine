@@ -1,6 +1,6 @@
 formatVersion: 11
-guid: 07c08ef7e9c96f88a86d1f74ef70bcbe
-id: 2367212326
+guid: 40e7b970bfb7c2a9cc521441c6c17454
+id: 2892471572
 name: Main
 scene:
   backgroundColor: [0.231, 0.298, 0.475, 1]
@@ -135,7 +135,7 @@ entities:
             hasMorphTangent: false
         normAdjustJoint: 1
         normAdjustWeight: 1
-        receiveLights: true
+        receiveLights: false
         receiveIBL: false
         castShadows: true
         receiveShadows: true
