@@ -45,8 +45,8 @@ namespace jasperengine{
         std::shared_ptr<const TileRulesRuntime> rules;   // keeps the asset's table alive
         const std::vector<TileValueDef>* values = nullptr;
         bool known() const { return values != nullptr; }
-        const TileValueDef* find(int value) const;
-        int findByName(std::string_view name) const;     // 0 when none
+        JASPERENGINE_API const TileValueDef* find(int value) const;
+        JASPERENGINE_API int findByName(std::string_view name) const;     // 0 when none
     };
 
     // what a value write did (R4): cells written, cells dropped outside the bounds (`clipped_cells`)
