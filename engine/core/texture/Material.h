@@ -5,6 +5,7 @@
 #define MATERIAL_H
 
 #include "asset/AssetRef.h"
+#include "math/Vector2.h"
 #include "math/Vector3.h"
 #include "pixelart/PaletteBinding.h"
 #include "texture/Texture.h"
@@ -263,6 +264,19 @@ namespace jasperengine{
         bool operator != (const ShaderPropertyOverrides& other) const { return !(*this == other); }
     };
 
+    // Tiling and Offset (Unity's) of a material's maps: the maps on the first UV set sample
+    // uv * scale + offset, applied through the submesh's texture rect
+    // (RenderSystem::getDrawnTextureRect); the second UV set (lightmaps, secondary maps) is left as
+    // it is. The defaults draw as before: no variant, nothing allocated (Material::uvTransform is
+    // out of line). A library shader has its own Tiling property
+    struct JASPERENGINE_API MaterialUvTransform {
+        Vector2 scale = Vector2(1.0f, 1.0f);
+        Vector2 offset = Vector2(0.0f, 0.0f);
+
+        bool operator == (const MaterialUvTransform& other) const { return scale == other.scale && offset == other.offset; }
+        bool operator != (const MaterialUvTransform& other) const { return !(*this == other); }
+    };
+
     // the textures a submesh draws with when its Property Overrides name some (made at load,
     // RenderSystem::resolveOverrideTextures): its material's shader textures with the overrides'
     // over them, and the built-in Lit's base colour texture an override names
@@ -318,7 +332,7 @@ namespace jasperengine{
         // offset (and turn) per hex cell, blended, so a tiled texture shows no repetition. Off by
         // default; the four values above shape it. The colour, depth (alpha clip) and G-buffer
         // passes all sample the same way. Not for terrains (their layers have their own), sprite
-        // atlases (Texture Rect: the offsets would read neighbouring frames) or shaders with a
+        // atlases (a Texture Rect frame: the offsets would read neighbouring frames) or shaders with a
         // manifest (the library shaders' STOCHASTIC feature).
         bool stochasticTiling = false;
 
@@ -377,6 +391,9 @@ namespace jasperengine{
         // @palette bindings by uniform name (S43 Palette Swap), out of line: almost no
         // material has one; an unset binding draws unchanged
         OutOfLineValue<pixelart::ShaderPalettes> shaderPalettes;
+        // Tiling and Offset, out of line: few materials set them, and every MeshComponent holds 16
+        // materials inline (MaterialPbr.SizeBudget)
+        OutOfLineValue<MaterialUvTransform> uvTransform;
 
         bool operator == (const Material& other) const {
             return baseColorFactor == other.baseColorFactor &&
@@ -402,6 +419,7 @@ namespace jasperengine{
                    occlusionTexCoord == other.occlusionTexCoord &&
                    emissiveTexCoord == other.emissiveTexCoord &&
                    normalTexCoord == other.normalTexCoord &&
+                   uvTransform == other.uvTransform &&
                    name == other.name &&
                    shader == other.shader &&
                    shaderParams == other.shaderParams &&

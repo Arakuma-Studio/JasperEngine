@@ -13,6 +13,8 @@
 #include "Scene.h"
 #include "object/Model.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/GltfNormalize.h"
+#include "component/MeshComponent.h"
 
 #include "GltfTriangleSoup.h"
 #include "LogCapture.h"
@@ -261,6 +263,82 @@ TEST(GltfExtensionsTest, TextureTransformIsBakedIntoTheUvs){
     // the transform's own texCoord (0) wins over the slot's (1)
     expectUvs(model, primitiveOf(model, "Set override"), 0, a[0], a[1], a[2], a[3], a[4]);
     EXPECT_EQ(model.materials[3].pbrMetallicRoughness.baseColorTexture.texCoord, 0);
+}
+
+namespace {
+
+    // plain.gltf with a 1 x 1 image on its base colour and normal map, both moved by `transform`
+    std::string texturedPlainWithTransform(TempDir& dir, const std::string& transform){
+        std::ifstream in(JASPER_TEST_ASSET_DIR "/gltf/plain.gltf");
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string slot = "{\"index\": 0, \"extensions\": {\"KHR_texture_transform\": " + transform + "}}";
+        const std::string pbr = "\"pbrMetallicRoughness\": {";
+        const size_t at = text.find(pbr);
+        if (at == std::string::npos)
+            return std::string();
+        text.insert(at + pbr.size(), "\"baseColorTexture\": " + slot + ", ");
+        text.insert(at, "\"normalTexture\": " + slot + ", ");
+        const size_t asset = text.find("\"asset\"");
+        text.insert(asset, "\"extensionsUsed\": [\"KHR_texture_transform\"], \"textures\": [{\"source\": 0}], "
+                           "\"images\": [{\"uri\": \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\"}], ");
+        return dir.write("transformed.gltf", text).generic_string();
+    }
+
+    // plain.gltf's triangle UVs (0,0 1,0 0,1) through a transform
+    void expectTriangleUvs(const tinygltf::Model& model, double ou, double ov, double rotation, double su, double sv){
+        const tinygltf::Primitive& primitive = model.meshes[0].primitives[0];
+        std::vector<double> uvs;
+        int components = 0;
+        ASSERT_TRUE(primitive.attributes.count("TEXCOORD_0"));
+        ASSERT_TRUE(soupRead(model, primitive.attributes.at("TEXCOORD_0"), uvs, components));
+        const double authored[6] = {0, 0, 1, 0, 0, 1};
+        ASSERT_EQ(uvs.size(), 6u);
+        for (int i = 0; i < 3; i++){
+            double u = authored[i * 2], v = authored[i * 2 + 1];
+            transformUv(ou, ov, rotation, su, sv, u, v);
+            EXPECT_NEAR(uvs[i * 2], u, 1e-5) << "vertex " << i;
+            EXPECT_NEAR(uvs[i * 2 + 1], v, 1e-5) << "vertex " << i;
+        }
+    }
+
+}
+
+// #592: one transform without rotation on every map of the first UV set is the material's Tiling
+// and Offset (editable, the UVs as authored); with a rotation it is baked into the UVs as before
+TEST(GltfExtensionsTest, OneTextureTransformIsTheMaterialsTiling){
+    TempDir dir;
+    const std::string path = texturedPlainWithTransform(dir, "{\"offset\": [0.25, 0.5], \"scale\": [4, 2]}");
+    ASSERT_FALSE(path.empty());
+    tinygltf::Model model;
+    std::string error;
+    ASSERT_TRUE(MeshSystem::parseGLTFFile(path, model, &error)) << error;
+    ASSERT_EQ(model.materials.size(), 1u);
+    EXPECT_TRUE(model.materials[0].extras.Has(GltfNormalize::MATERIAL_UV_TRANSFORM));
+    EXPECT_FALSE(model.materials[0].pbrMetallicRoughness.baseColorTexture.extensions.count("KHR_texture_transform"));
+    expectTriangleUvs(model, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+    Scene scene;
+    Model loaded(&scene);
+    ASSERT_TRUE(loaded.loadModel(path));
+    bool found = false;
+    auto meshes = scene.getComponentArray<MeshComponent>();
+    for (size_t i = 0; i < meshes->size(); i++){
+        const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+        if (mesh.numSubmeshes == 0)
+            continue;
+        found = true;
+        EXPECT_EQ(mesh.submeshes[0].material.uvTransform->scale, Vector2(4.0f, 2.0f));
+        EXPECT_EQ(mesh.submeshes[0].material.uvTransform->offset, Vector2(0.25f, 0.5f));
+    }
+    EXPECT_TRUE(found);
+
+    // a rotation: baked, no Tiling and Offset
+    TempDir rotated;
+    const std::string turned = texturedPlainWithTransform(rotated, "{\"offset\": [0.25, 0.5], \"rotation\": 0.3, \"scale\": [4, 2]}");
+    tinygltf::Model bakedModel;
+    ASSERT_TRUE(MeshSystem::parseGLTFFile(turned, bakedModel, &error)) << error;
+    EXPECT_FALSE(bakedModel.materials[0].extras.Has(GltfNormalize::MATERIAL_UV_TRANSFORM));
+    expectTriangleUvs(bakedModel, 0.25, 0.5, 0.3, 4.0, 2.0);
 }
 
 TEST(GltfExtensionsTest, TextureTransformLoadsWithoutAWarningPerTexture){
