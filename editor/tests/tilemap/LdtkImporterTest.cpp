@@ -728,7 +728,7 @@ TEST(LdtkImporterTest, RulesBecomeATileRulesDocument) {
     // a stamp's pivot (0.5, 1) of 2 x 2 tiles: the bottom-left tile on the cell, half a cell left
     EXPECT_EQ(ruleWithId(doc, 110)["stamps"], (J{{{"tiles", J{J{16, 17}, J{24, 25}}}, {"anchor", J{0, 0}}}}));
     EXPECT_EQ(ruleWithId(doc, 110)["offset"], (J{-8, 0}));
-    EXPECT_EQ(ruleWithId(doc, 111)["stamps"], (J{{{"tiles", J{J{40, 41, 42}}}, {"anchor", J{0, 0}}}}));
+    EXPECT_EQ(ruleWithId(doc, 111)["stamps"], (J{{{"tiles", J::array({J{40, 41, 42}})}, {"anchor", J{0, 0}}}}));
     EXPECT_EQ(ruleWithId(doc, 111)["mirror"], "x");
     EXPECT_EQ(ruleWithId(doc, 111)["offset"], (J{1, 0}));
     EXPECT_EQ(ruleWithId(doc, 112)["enabled"], false);
@@ -797,7 +797,7 @@ TEST(LdtkImporterTest, RuleFeaturesConvertOrAreReported) {
     EXPECT_EQ(ruleWithId(doc, 203)["tiles"], (J{3, 4, 5}));
     // LDtk's random y offset of -1 to 4 down is -4 to 1 up
     EXPECT_EQ(ruleWithId(doc, 204)["jitter"], (J{{"x", J{-2, 3}}, {"y", J{-4, 1}}}));
-    EXPECT_EQ(ruleWithId(doc, 211)["stamps"], (J{{{"tiles", J{J{0, nullptr, 2}}}, {"anchor", J{0, 0}}}}));
+    EXPECT_EQ(ruleWithId(doc, 211)["stamps"], (J{{{"tiles", J::array({J{0, nullptr, 2}})}, {"anchor", J{0, 0}}}}));
     EXPECT_EQ(ruleWithId(doc, 212)["stamps"].size(), 2u);
     EXPECT_EQ(ruleWithId(doc, 212)["offset"], (J{-8, 0}));
     EXPECT_EQ(ruleWithId(doc, 214)["outside"], "fail");   // 300 is not in the table
