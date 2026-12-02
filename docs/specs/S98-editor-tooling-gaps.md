@@ -964,6 +964,15 @@ Avoiding conflicts:
   red on the merged tree). `copyCustomShaderSources` now also ships the entry points of every
   referenced fork that resolves only that way at the name it is referenced by: such a fork has two
   copies, an unreferenced or project-relative one still one.
+- **REQ-11, a fork a script names relative to the assets directory.** The build's list of shader
+  keys knows only the forks scenes, additions and the warm-up list name, so one a Lua script names
+  that way (`material.shader = "shaders/sprite_mask"`, `tools/fixtures/stencil`) shipped only at its
+  project-relative path and the game drew it with the built-in shader (the nightly's `parity` and
+  `smoke-*` lanes). An export's `game.json` now carries the assets directory
+  (`shaderForkAssetsDir`, written only when it is not the project root), and the game reads a fork
+  file it does not find at its path below it (`ShaderManifests::setForkAssetsDir`, set by
+  `player::applySettings`), as the editor does (`Project::findShaderFile`). The second copy above
+  stays for a game that reads a manifest before its settings apply.
 - **Integration, Android emulator (open):** `tools/ci/android_packaging.sh` on the merged tree passes
   every packaging, signing, bundletool and content check, and the source export (cooked content under
   `project/content`, no scene sources) builds with Gradle into a signed APK and bundle. On the
