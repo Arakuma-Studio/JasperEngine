@@ -11,7 +11,10 @@
 #include "vfx/VfxCompiled.h"
 #include "vfx/VfxDocument.h"
 #include "vfx/VfxEvaluator.h"
+#include "vfx/VfxLibrary.h"
+#include "vfx/VfxLibraryVerify.h"
 #include "vfx/VfxPreviewMath.h"
+#include "vfx/VfxPreviewRender.h"
 
 #include <gtest/gtest.h>
 
@@ -261,6 +264,34 @@ TEST(VfxPreviewRender, CaptureTimesStepAtTheirRate){
     EXPECT_EQ(vfxCaptureTimes(60.0, 0.0, 10.0, 256).size(), 256u);
     EXPECT_TRUE(vfxCaptureTimes(30.0, 1.0, 1.0, 256).empty());
     EXPECT_TRUE(vfxCaptureTimes(0.0, 0.0, 1.0, 256).empty());
+}
+
+// R93: a render frames where a Particles layer's particles go (its analytic reach), not its
+// emitter point alone: a burst of debris alone was framed a few centimetres wide and drew nothing
+TEST(VfxPreviewRender, FramingHoldsWhereParticlesGo){
+    VfxLibrary library;
+    const VfxLibraryEntry* debris = library.find(VfxLibraryKind::LayerPreset, "debris");
+    ASSERT_TRUE(debris);
+    vx::VfxDocument doc;
+    std::string error;
+    ASSERT_TRUE(vfxLibraryEntryDocument(*debris, library, doc, error)) << error;
+    VfxPreviewRequest request;
+    request.hasDocument = true;
+    request.document = doc;
+    request.frames = 0;
+    VfxRunInputs inputs;
+    ASSERT_TRUE(buildVfxRunInputs(nullptr, request, inputs, error)) << error;
+    vx::EvalContext base;
+    base.seed = inputs.seed;
+    const vx::VfxBounds emitters = vx::boundsOverRun(inputs.compiled, 33, &base);
+    const vx::VfxBounds framed = vfxRenderFraming(inputs);
+    ASSERT_FALSE(framed.empty);
+    const float emitterSize = emitters.empty ? 0.0f : (emitters.max - emitters.min).length();
+    EXPECT_GT((framed.max - framed.min).length(), emitterSize + 0.5f);
+    if (!emitters.empty){
+        EXPECT_TRUE(framed.contains(emitters.min, 1e-4f));
+        EXPECT_TRUE(framed.contains(emitters.max, 1e-4f));
+    }
 }
 
 }

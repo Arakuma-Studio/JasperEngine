@@ -111,12 +111,6 @@ namespace {
         return selected ? selected->scene : nullptr;
     }
 
-    vfx::VfxBounds vfxRenderBounds(const vfx::CompiledEffect& compiled, uint32_t seed){
-        vfx::EvalContext base;
-        base.seed = seed;
-        return vfx::boundsOverRun(compiled, kVfxRenderBoundsSamples, &base);
-    }
-
     PoseImage vfxRenderImage(VfxPixels&& pixels){
         PoseImage image;
         const int width = pixels.width;
@@ -189,7 +183,7 @@ namespace {
     // document's preview camera for the default view), the cells' size, background and Look
     bool vfxRenderPrepare(Project* project, const std::string& view, const std::string& background, const std::string& look,
                           const vfx::VfxDocument& document, bool outsideProject, uint32_t seed, const vfx::VfxBounds& bounds, int width,
-                          int height, VfxRenderSetup& setup, std::string& error){
+                          int height, VfxRenderSetup& setup, std::string& error, bool frameFigure = true){
         if (!vfxPreviewViewKnown(view)){
             error = "view is front, side, top or three_quarter. Nothing was rendered.";
             return false;
@@ -200,10 +194,16 @@ namespace {
         setup.height = std::clamp(height, 16, kVfxRenderMaxSide);
         const float aspect = (float)setup.width / (float)setup.height;
         // R9: the document's camera is what the default view shows
+        vfx::VfxBounds framed = bounds;
+        if (frameFigure && document.preview.figure){
+            // the 1.75 m dummy is in view whole (an effect of screen layers alone frames nothing else)
+            framed.add(Vector3(-0.3f, 0.0f, -0.3f));
+            framed.add(Vector3(0.3f, 1.75f, 0.3f));
+        }
         if (view == "three_quarter" && !(document.preview.camera == vfx::PreviewCamera()))
             setup.camera = vfxOrbitCamera(document.preview.camera, aspect);
         else
-            setup.camera = vfxFrameBounds(bounds, view, aspect);
+            setup.camera = vfxFrameBounds(framed, view, aspect);
         if (!vfxRenderBackground(project, background, document, setup, error))
             return false;
         if (!vfxRenderLook(look, setup, error))
@@ -481,6 +481,15 @@ namespace {
 
 }
 
+vfx::VfxBounds vfxRenderFraming(const VfxRunInputs& inputs){
+    vfx::EvalContext base;
+    base.seed = inputs.seed;
+    vfx::VfxBounds bounds = vfx::boundsOverRun(inputs.compiled, kVfxRenderBoundsSamples, &base);
+    // the evaluator knows where an emitter is, not where its particles go
+    bounds.add(estimateVfx(inputs).bounds);
+    return bounds;
+}
+
 // ---------------------------------------------------------------- filmstrip
 
 bool renderVfxFilmstrip(Project* project, const VfxPreviewRequest& request, VfxRunInputs& inputs, VfxFilmstrip& out, std::string& error){
@@ -495,7 +504,7 @@ bool renderVfxFilmstrip(Project* project, const VfxPreviewRequest& request, VfxR
     VfxRenderSetup setup;
     const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
     if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, request.path.empty(), inputs.seed,
-                          vfxRenderBounds(inputs.compiled, inputs.seed), width, height, setup, error))
+                          vfxRenderFraming(inputs), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
     vfxRenderConfigure(scene, setup);
@@ -543,7 +552,7 @@ bool renderVfxVariants(Project* project, const VfxPreviewRequest& request, const
             error = "Variant \"" + variants[i].label + "\": " + error;
             return false;
         }
-        bounds.add(vfxRenderBounds(runs[i].compiled, runs[i].seed));
+        bounds.add(vfxRenderFraming(runs[i]));
         screenLayers = screenLayers || vfxHasScreenLayers(runs[i].compiled);
         columns = std::max(columns, runs[i].times.size());
     }
@@ -614,7 +623,7 @@ bool renderVfxStill(Project* project, const VfxPreviewRequest& request, double t
     VfxRenderSetup setup;
     const std::string& look = request.look.empty() ? inputs.document.preview.look : request.look;
     if (!vfxRenderPrepare(project, request.view, request.background, look, inputs.document, request.path.empty(), inputs.seed,
-                          vfxRenderBounds(inputs.compiled, inputs.seed), width, height, setup, error))
+                          vfxRenderFraming(inputs), width, height, setup, error))
         return false;
     VfxPreviewScene& scene = vfxRenderScene();
     vfxRenderConfigure(scene, setup);
@@ -787,7 +796,7 @@ bool captureVfxFrames(Project* project, const VfxCaptureRequest& request, VfxCap
     VfxRenderSetup setup;
     const std::string look = request.includeLook ? (request.look.empty() ? document.preview.look : request.look) : std::string();
     if (!vfxRenderPrepare(project, request.view, request.background, look, document, request.path.empty(), inputs.seed,
-                          vfxRenderBounds(inputs.compiled, inputs.seed), request.cellWidth, request.cellHeight, setup, error))
+                          vfxRenderFraming(inputs), request.cellWidth, request.cellHeight, setup, error, false))
         return false;
     // a capture holds the effect, not the preview's dummy
     setup.figure = false;
