@@ -36,9 +36,6 @@ namespace vcd = jasperengine::editor::vertexcolor::detail;
 
 namespace {
 
-    constexpr ComponentType kVcInspectorType = ComponentType::VertexColorsComponent;
-    constexpr const char* kVcChannelName[4] = {"R", "G", "B", "A"};
-
     // the channels the paint holds something other than the initial value in, per file revision
     struct VcPaintedChannels {
         const jasperengine::vertexcolor::Data* data = nullptr;

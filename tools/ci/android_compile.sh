@@ -48,7 +48,10 @@ JAVA="$(find "$TOOLS" -maxdepth 4 -type f -path '*/jdk-*/bin/java' | head -n 1)"
 export JAVA_HOME="${JAVA%/bin/java}"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-python3 tools/ci/enginelib_fetch.py extract "$ARCHIVES"/jasperengine-enginelib-android-*.zip --out "$OUT/engine-libs" > /dev/null \
+# (not their -symbols.zip, which hold no enginelib-info.json: the editor skips them too)
+archives=()
+for zip in "$ARCHIVES"/jasperengine-enginelib-android-*.zip; do [[ "$zip" == *-symbols.zip ]] || archives+=("$zip"); done
+python3 tools/ci/enginelib_fetch.py extract "${archives[@]}" --out "$OUT/engine-libs" > /dev/null \
     || fail "the Android archives would not unpack"
 cp -R tools/fixtures/prefab-runtime "$OUT/project"
 cat >> "$OUT/project/project.yaml" <<'YAML'

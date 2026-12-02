@@ -30,6 +30,7 @@
 #include "window/EditorModal.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -180,7 +181,9 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
                 return method;
             }();
             if (chosen == BuildMethod::Auto && canCompile) return false;
-            why = "The " + m_playerRuntimeId + " player runtime is not installed: Download it above.";
+            why = "The " + m_playerRuntimeId + " player runtime is not installed: " +
+                  (PlayerRuntimes::isReleaseEditor() ? std::string("Download it above.")
+                                                     : PlayerRuntimes::localRuntimeHint(m_playerRuntimeId, buildPlatformName(hostBuildPlatform())) + ".");
             return true;
         }
         if (platform == ShipPlatform::Android && !m_androidMissing.empty()) {
@@ -477,8 +480,9 @@ void ExportWindow::drawRuntimeDownload() {
         ImGui::TextDisabled("%s", m_playerRuntimeId.c_str());
     } else {
         ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s not installed", m_playerRuntimeId.c_str());
-        ImGui::SetItemTooltip("A development editor uses local runtimes: tools/build.sh players, then JASPER_PLAYERS_DIR "
-                              "(or Preferences > External Tools > Install from file...).");
+        const std::string hint = PlayerRuntimes::localRuntimeHint(m_playerRuntimeId, buildPlatformName(hostBuildPlatform()));
+        ImGui::SetItemTooltip("%s", (std::string(1, (char)std::toupper((unsigned char)hint[0])) + hint.substr(1) +
+                                     " (or Preferences > External Tools > Install from file...).").c_str());
     }
     if (m_download) {
         std::lock_guard<std::mutex> lock(m_download->mutex);

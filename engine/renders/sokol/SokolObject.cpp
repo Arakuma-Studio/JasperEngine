@@ -1662,6 +1662,8 @@ namespace {
         bool currentOpen = false;
         HeldDraw head;
         bool headOpen = false;
+        // the object whose draw last opened or joined the held batch (appendInstance)
+        SokolObject* lastHeld = nullptr;
         uint32_t heldInstances = 0;
         std::vector<float> instanceData;
         std::vector<uint8_t> objectBlocks;
@@ -1964,6 +1966,7 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
         if (packInstance(draw.variant->batchLayout, block, draw.lodFade, state.instanceData)){
             state.objectBlocks.insert(state.objectBlocks.end(), block, block + OBJECT_BLOCK_BYTES);
             state.heldInstances++;
+            state.lastHeld = object;
             return true;
         }
         state.instanceData.resize(instanceFirst);
@@ -1974,6 +1977,7 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
         if (packInstance(draw.variant->batchLayout, block, draw.lodFade, state.instanceData)){
             std::swap(state.head, state.current);
             state.headOpen = true;
+            state.lastHeld = object;
             state.heldInstances = 1;
             state.objectBlocks.assign(block, block + OBJECT_BLOCK_BYTES);
             // (its draws are one instance each: drawn with N)
@@ -2226,6 +2230,29 @@ const char* SokolObject::getBatchLinkFailure() const{
 
 bool SokolObject::isBatchVariant() const{
     return batchLayout != BatchLayout::NONE;
+}
+
+bool SokolDrawBatch::appendInstance(SokolObject* last, const void* objectBlock, unsigned int size){
+    BatchState& state = batchState();
+    if (!state.recording || !state.headOpen || state.currentOpen || state.lastHeld != last || !last ||
+            size != OBJECT_BLOCK_BYTES || !state.head.variant)
+        return false;
+    // (holdDraw's join, for a draw batchesWith already took: the head's layout and fade)
+    state.frame.offeredDraws++;
+    const size_t instanceFirst = state.instanceData.size();
+    const uint8_t* block = static_cast<const uint8_t*>(objectBlock);
+    if (!packInstance(state.head.variant->batchLayout, block, state.head.lodFade, state.instanceData)){
+        state.instanceData.resize(instanceFirst);
+        return false;
+    }
+    state.objectBlocks.insert(state.objectBlocks.end(), block, block + OBJECT_BLOCK_BYTES);
+    state.heldInstances++;
+    state.frame.appendedInstances++;
+    return true;
+}
+
+bool SokolObject::appendBatchInstance(const void* objectBlock, unsigned int size){
+    return SokolDrawBatch::appendInstance(this, objectBlock, size);
 }
 
 void SokolObject::setNextDrawBatch(SokolObject* variant, int objectSlot, float lodFade){

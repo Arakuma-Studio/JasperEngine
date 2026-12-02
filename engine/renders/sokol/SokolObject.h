@@ -143,6 +143,7 @@ namespace jasperengine{
             uint32_t splitUniforms = 0;     // another uniform block or its bytes
             uint32_t splitUniformSlots = 0; // the slots whose bytes differed (bit 31: other blocks)
             uint32_t splitBindingParts = 0; // 1 vertex buffers, 2 their offsets, 4 index buffer, 8 views, 16 samplers
+            uint32_t appendedInstances = 0; // instances appended without a draw of their own (appendInstance)
         };
 
         static void setEnabled(bool enabled);
@@ -177,6 +178,10 @@ namespace jasperengine{
         static void beginHeld(SokolObject* object, sg_pipeline pipeline);
         static bool holdUniforms(SokolObject* object, int slot, unsigned int size, const void* data);
         static bool holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances);
+        // (docs/specs/instance-fast-path.md) one more instance of the held batch: what a draw equal to
+        // `last`'s last held draw in all but its object block would have added. False (nothing appended)
+        // when no batch is held, its last draw was not `last`'s, or the block is not an object block
+        static bool appendInstance(SokolObject* last, const void* objectBlock, unsigned int size);
     };
 
     class SokolObject{
@@ -451,6 +456,8 @@ namespace jasperengine{
         // the next draw of this object may join a batch drawn by variant (linked to it), its object
         // block in uniform slot objectSlot, with this LOD fade (spec S54: 0 none)
         void setNextDrawBatch(SokolObject* variant, int objectSlot, float lodFade);
+        // SokolDrawBatch::appendInstance after this object's held draw
+        bool appendBatchInstance(const void* objectBlock, unsigned int size);
         // per-instance data of this draw in the frame's stream buffer instead of the vertex buffer
         // fromBufferId (the same layout): false when it does not fit this frame
         bool bindStreamVertexBuffer(uint32_t fromBufferId, const void* data, size_t bytes);

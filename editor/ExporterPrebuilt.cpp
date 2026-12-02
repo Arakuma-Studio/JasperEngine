@@ -1341,7 +1341,13 @@ bool editor::Exporter::finalizeIOS() {
         return false;
     }
     for (const BuildWarning& warning : warnings) warn(warning.code, warning.message);
-    for (const std::string& note : notes) Out::info("%s", note.c_str());
+    // a note names the project where the build ends up, not the staging folder it is swapped from
+    const std::string staged = stagingDir.string(), published = config.destinationDir.string();
+    for (std::string& note : notes) {
+        for (size_t at = note.find(staged); at != std::string::npos; at = note.find(staged, at + published.size()))
+            note.replace(at, staged.size(), published);
+        Out::info("%s", note.c_str());
+    }
     std::lock_guard<std::mutex> lock(progressMutex);
     result.notes = notes;
     result.artifacts = artifacts;

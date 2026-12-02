@@ -1138,8 +1138,14 @@ endif()
 option(JASPERENGINE_RELEASE_LTO "The release link of a Linux game with link-time optimisation (Clang ThinLTO or GCC LTO)" ${jasperengineReleaseLtoDefault})
 # Android's ThinLTO (below). OFF compiles machine code: the tree an Android engine library archive is
 # made from, whose bitcode passes R14's 150 MB (docs/specs/S102-prebuilt-engine-library.md §9;
-# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off.
-option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ON)
+# tools/players/android_enginelib.sh). A game links that archive with ThinLTO on or off. A first
+# configure takes its default from the environment, as JASPERENGINE_RELEASE_LTO's (OFF: the shared-tree
+# game S102 AC6 compares with the archive's, tools/ci/enginelib_link.py)
+set(jasperengineAndroidThinLtoDefault ON)
+if(DEFINED ENV{JASPERENGINE_ANDROID_THINLTO})
+    set(jasperengineAndroidThinLtoDefault "$ENV{JASPERENGINE_ANDROID_THINLTO}")
+endif()
+option(JASPERENGINE_ANDROID_THINLTO "ThinLTO objects and link of an Android release game (OFF: machine-code objects)" ${jasperengineAndroidThinLtoDefault})
 # A shipped game (a prebuilt player or a Compile build, release or Development) ships stripped:
 # it is built with debug information, which the link's post-build step moves into the build
 # tree's symbols/ (desktop: <exe>.debug with a debug link, <exe>.dSYM, the PDB). Publish prepare
@@ -3035,6 +3041,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(jasperengineSymbols "${CMAKE_BINARY_DIR}/symbols")
         if(MSVC)
             set_target_properties(${APP_NAME} PROPERTIES PDB_OUTPUT_DIRECTORY "${jasperengineSymbols}")
+        elseif(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode")
+            # Xcode writes the dSYM and strips the product itself: under it $<TARGET_FILE> holds
+            # ${EFFECTIVE_PLATFORM_NAME}, which a post-build command's script leaves unexpanded (an
+            # exported iOS project's simulator build failed in dsymutil)
+            set_target_properties(${APP_NAME} PROPERTIES
+                XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
+                XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "${jasperengineSymbols}"
+                XCODE_ATTRIBUTE_DEPLOYMENT_POSTPROCESSING "YES"
+                XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT "YES"
+                XCODE_ATTRIBUTE_STRIP_STYLE "non-global")
         elseif(APPLE)
             add_custom_command(TARGET ${APP_NAME} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${jasperengineSymbols}"
