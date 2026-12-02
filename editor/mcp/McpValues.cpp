@@ -46,6 +46,8 @@
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
 #include "component/RectTransformComponent.h"
+#include "component/LightComponent.h"
+#include "lighting/LightModeRules.h"
 #include "component/TextComponent.h"
 #include "component/SafeAreaComponent.h"
 #include "component/UIDocumentComponent.h"
@@ -4337,6 +4339,56 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
     return true;
 }
 
+// A Light's Mode and Pattern follow its type (docs/specs/S105-baked-dynamic-lighting.md R10, R44): a
+// write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
+// change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
+// A call that writes none of the three leaves an odd value a file holds as it is.
+static bool withLightModeWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
+    const LightComponent* light = scene->findComponent<LightComponent>(entity);
+    if (!light) return true;
+    LightType type = light->type;
+    LightBakeMode bakeMode = light->bakeMode;
+    LightPattern pattern = light->pattern;
+    bool typeSet = false;
+    bool bakeModeSet = false;
+    bool patternSet = false;
+    for (const McpValues::Change& change : changes) {
+        if (change.component != ComponentType::LightComponent || change.op != "set") continue;
+        const bool isType = change.property == "type";
+        const bool isBakeMode = change.property == "bakeMode";
+        const bool isPattern = change.property == "pattern";
+        if (!isType && !isBakeMode && !isPattern) continue;
+        const McpValues::EnumOptions* options = McpValues::enumOptions(ComponentType::LightComponent, change.property);
+        int value = 0;
+        std::string why;
+        // (a value that does not parse is the property command's error)
+        if (!options || !McpValues::enumFromJson(change.value, *options, value, why)) continue;
+        if (isType) {
+            type = static_cast<LightType>(value);
+            typeSet = true;
+        } else if (isBakeMode) {
+            bakeMode = static_cast<LightBakeMode>(value);
+            bakeModeSet = true;
+        } else {
+            pattern = static_cast<LightPattern>(value);
+            patternSet = true;
+        }
+    }
+    if (bakeModeSet && bakeMode == LightBakeMode::MIXED && !lightmode::takesMixed(type)) {
+        error = lightmode::mixedRefused(type);
+        return false;
+    }
+    if (patternSet && !lightmode::takesPattern(type, pattern)) {
+        error = lightmode::discoballRefused();
+        return false;
+    }
+    if (!typeSet) return true;
+    const lightmode::TypeResets resets = lightmode::typeResets(bakeMode, pattern, type);
+    if (resets.bakeMode) changes.push_back({ComponentType::LightComponent, "bakeMode", "set", Json("realtime"), -1});
+    if (resets.pattern) changes.push_back({ComponentType::LightComponent, "pattern", "set", Json("none"), -1});
+    return true;
+}
+
 namespace {
 
     // The numbers of a value outside [min, max] (a number, or the lanes of a vector or colour)
@@ -4438,7 +4490,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
         const std::string label = "GameObject " + std::to_string(entity) + " \"" + scene->scene->getEntityName(entity) + "\"";
         std::vector<Change> changes = withCameraTargetWrites(scene->scene, entity,
             withCameraClipWrites(scene->scene, entity, withPlayerLayerList(project, scene->scene, entity, allChanges)));
-        if (!withAnchorWrites(scene->scene, entity, changes, error)) {
+        if (!withAnchorWrites(scene->scene, entity, changes, error) || !withLightModeWrites(scene->scene, entity, changes, error)) {
             error += " (" + label + ")";
             return false;
         }

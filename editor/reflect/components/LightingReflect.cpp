@@ -19,6 +19,7 @@
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/VolumetricCloudsComponent.h"
+#include "lighting/LightModeRules.h"
 
 namespace jasperengine::editor::reflect {
 
@@ -28,11 +29,19 @@ namespace {
 
     bool lightNotPoint(const void* light) { return static_cast<const LightComponent*>(light)->type != LightType::POINT; }
     bool lightNotDirectional(const void* light) { return static_cast<const LightComponent*>(light)->type != LightType::DIRECTIONAL; }
-    bool lightSpot(const void* light) { return static_cast<const LightComponent*>(light)->type == LightType::SPOT; }
+    // S105 R42: a Discoball pattern reads a point light's inner and outer cone (one per beam)
+    bool lightDiscoball(const LightComponent* l) {
+        return l->type == LightType::POINT && l->pattern == LightPattern::DISCOBALL;
+    }
+    bool lightSpot(const void* light) {
+        const LightComponent* l = static_cast<const LightComponent*>(light);
+        return l->type == LightType::SPOT || lightDiscoball(l);
+    }
     bool lightSpotUnmasked(const void* light) {
         const LightComponent* l = static_cast<const LightComponent*>(light);
-        return l->type == LightType::SPOT && l->spotMask.empty();
+        return (l->type == LightType::SPOT && l->spotMask.empty()) || lightDiscoball(l);
     }
+    bool lightSpotOnly(const void* light) { return static_cast<const LightComponent*>(light)->type == LightType::SPOT; }
 
     // contact shadows march towards a directional or spot light that casts shadows
     bool lightCastsContactShadows(const void* light) {
@@ -55,6 +64,21 @@ namespace {
         return type == LightType::SPOT || type == LightType::POINT;
     }
 
+    // S105: the Mode row is enabled on the types that take Mixed (R10), the Effect and Pattern
+    // groups show the rows their value reads (R2, R42), the Bounce group a Mixed light's (R45)
+    bool lightTakesMixed(const void* light) { return lightmode::takesMixed(static_cast<const LightComponent*>(light)->type); }
+    bool lightTakesPatterns(const void* light) { return lightmode::takesPatterns(static_cast<const LightComponent*>(light)->type); }
+    bool lightMixed(const void* light) { return lightmode::isMixed(*static_cast<const LightComponent*>(light)); }
+    template<uint32_t Input>
+    bool effectReads(const void* light) {
+        return (lightmode::effectInputs(static_cast<const LightComponent*>(light)->effect) & Input) != 0;
+    }
+    template<uint32_t Input>
+    bool patternReads(const void* light) {
+        const LightComponent* l = static_cast<const LightComponent*>(light);
+        return lightmode::takesPatterns(l->type) && (lightmode::patternInputs(l->pattern) & Input) != 0;
+    }
+
     constexpr uint64_t kShadowCamera = UpdateFlags_LightShadowCamera;
 
     constexpr FieldDesc kLightFields[] = {
@@ -64,7 +88,8 @@ namespace {
         JE_FIELD(LightComponent, direction, .updateFlags = UpdateFlags_Transform, .drawer = "direction", .visibleIf = &lightNotPoint),
         JE_FIELD(LightComponent, worldDirection, .flags = Derived | Hidden | NotWritten),
         JE_FIELD(LightComponent, color, .flags = ColorLinear),
-        JE_FIELD(LightComponent, range, .updateFlags = kShadowCamera, .unit = Unit::Meters),
+        JE_FIELD(LightComponent, range, .updateFlags = kShadowCamera, .unit = Unit::Meters,
+                 .tooltip = "How far the light reaches. A bake input of a Mixed light (needs a bake)."),
         JE_FIELD(LightComponent, intensity),
         JE_FIELD(LightComponent, innerConeCos, .updateFlags = kShadowCamera, .label = "Inner Cone", .drawer = "halfCone",
                  .visibleIf = &lightSpotUnmasked),
@@ -72,10 +97,13 @@ namespace {
         JE_FIELD(LightComponent, spotMask, .updateFlags = kShadowCamera, .label = "Mask",
                  .tooltip = "Optional image projected by the spotlight. Alpha controls intensity when transparency is present; otherwise "
                             "luminance is used. Empty uses the default circular cone.",
-                 .visibleIf = &lightSpot),
+                 .visibleIf = &lightSpotOnly),
         JE_FIELD(LightComponent, cullingMask, .ops = &ops::LayerMask,
                  .tooltip = "Layers this light lights. GameObjects on other layers get no light and cast no shadow from it."),
-        JE_FIELD(LightComponent, shadows, .updateFlags = kShadowCamera | UpdateFlags_Scene_Mesh_Variant, .group = "Shadows"),
+        JE_FIELD(LightComponent, shadows, .updateFlags = kShadowCamera | UpdateFlags_Scene_Mesh_Variant,
+                 .tooltip = "Shadow maps. On a Mixed light these are its Dynamic Shadows, of moving objects: static shadows come from the "
+                            "bake.",
+                 .group = "Shadows"),
         JE_FIELD(LightComponent, automaticShadowCamera, .updateFlags = kShadowCamera, .label = "Auto Near Plane", .group = "Shadows"),
         JE_FIELD(LightComponent, shadowBias, .min = 0.0f, .label = "Bias", .group = "Shadows"),
         JE_FIELD(LightComponent, mapResolution, .updateFlags = UpdateFlags_LightShadowMap | UpdateFlags_Scene_Mesh_Variant, .label = "Resolution",
@@ -89,7 +117,8 @@ namespace {
                             "or Per Vertex (diffuse only, cheapest). Both leaves it to the material (per pixel under Mixed). Materials lit "
                             "Per Pixel or Per Vertex evaluate every light their own way."),
         // the shadow settings added with S10 (docs/rendering/shadows.md), written only away from their defaults
-        JE_FIELD(LightComponent, softShadows, .flags = OmitIfDefault, .group = "Shadows"),
+        JE_FIELD(LightComponent, softShadows, .flags = OmitIfDefault,
+                 .tooltip = "Soft shadows, widened by the Source Radius. A bake input of a Mixed light (needs a bake).", .group = "Shadows"),
         JE_FIELD(LightComponent, shadowStrength, .flags = OmitIfDefault, .min = 0.0f, .max = 1.0f, .label = "Strength",
                  .tooltip = "How dark the shadows are: 0 casts none, 1 full shadow.", .group = "Shadows"),
         JE_FIELD(LightComponent, shadowNormalBias, .flags = OmitIfDefault, .min = 0.0f, .label = "Normal Bias", .group = "Shadows"),
@@ -101,6 +130,8 @@ namespace {
         JE_FIELD(LightComponent, shadowAngularDiameter, .flags = OmitIfDefault, .unit = Unit::Degrees, .min = 0.0f, .label = "Angular Diameter",
                  .group = "Shadows"),
         JE_FIELD(LightComponent, shadowSourceRadius, .flags = OmitIfDefault, .unit = Unit::Meters, .min = 0.0f, .label = "Source Radius",
+                 .tooltip = "The radius of the light's emitting sphere: how soft its shadows get away from their caster. A bake input of a "
+                            "Mixed light with Soft Shadows (needs a bake).",
                  .group = "Shadows"),
         JE_FIELD(LightComponent, shadowUpdateMode, .enumDesc = &enums::kShadowUpdateMode, .flags = OmitIfDefault,
                  .label = "Update Mode", .group = "Shadows"),
@@ -148,6 +179,63 @@ namespace {
                  .tooltip = "An .ies photometric file shaping the light, turned with it (vertical angle 0 along its forward axis). "
                             "Intensity stays the profile's peak.",
                  .visibleIf = &lightTakesIesProfile),
+        // S105 (docs/specs/S105-baked-dynamic-lighting.md R1, R10, R41, R45): Mode, the Effect, Pattern and
+        // Bounce groups, written only away from their defaults. effectValue is the frame's multiplier,
+        // never a property
+        JE_FIELD(LightComponent, bakeMode, .enumDesc = &enums::kLightBakeMode, .flags = OmitIfDefault,
+                 .updateFlags = kShadowCamera, .label = "Mode",
+                 .tooltip = "Realtime: lit and shadowed at run time. Mixed: lit at run time, its shadows from static geometry come from "
+                            "the scene's bake (needs a bake). Point and Spot lights only.",
+                 .enabledIf = &lightTakesMixed),
+        JE_FIELD(LightComponent, effect, .enumDesc = &enums::kLightEffect, .flags = OmitIfDefault, .label = "Effect",
+                 .tooltip = "An animated multiplier on the intensity (Candle, Fire, Strobe...), from the game time: no bake.",
+                 .group = "Effect"),
+        JE_FIELD(LightComponent, effectSpeed, .flags = OmitIfDefault, .min = 0.0f, .label = "Speed",
+                 .tooltip = "A multiplier on the effect's own rate.", .group = "Effect", .visibleIf = &effectReads<lightmode::EFFECT_SPEED>),
+        JE_FIELD(LightComponent, effectMinimum, .flags = OmitIfDefault, .min = 0.0f, .max = 1.0f, .label = "Minimum",
+                 .tooltip = "The lowest multiplier the effect reaches.", .group = "Effect",
+                 .visibleIf = &effectReads<lightmode::EFFECT_MINIMUM>),
+        JE_FIELD(LightComponent, effectPhase, .flags = OmitIfDefault, .min = 0.0f, .max = 1.0f, .label = "Phase",
+                 .tooltip = "An offset into the effect's cycle or noise, so copies of a light do not move together.", .group = "Effect",
+                 .visibleIf = &effectReads<lightmode::EFFECT_PHASE>),
+        JE_FIELD(LightComponent, effectRate, .flags = OmitIfDefault, .unit = Unit::Hertz, .min = 1.0f, .max = 120.0f, .label = "Rate",
+                 .tooltip = "The steps a second of Flicker, Random and Strobe: each holds its level for one step.", .group = "Effect",
+                 .visibleIf = &effectReads<lightmode::EFFECT_RATE>),
+        JE_FIELD(LightComponent, effectSeed, .flags = OmitIfDefault, .label = "Seed",
+                 .tooltip = "The effect's random sequence. 0: derived from the GameObject, so two copies of a light do not move in step.",
+                 .group = "Effect", .visibleIf = &effectReads<lightmode::EFFECT_SEED>),
+        JE_FIELD(LightComponent, pattern, .enumDesc = &enums::kLightPattern, .flags = OmitIfDefault,
+                 .updateFlags = UpdateFlags_Scene_Mesh_Variant, .label = "Pattern",
+                 .tooltip = "An animated shape on the light per pixel (Rotor, Wave, Disco...): no bake. Discoball needs a Point light.",
+                 .group = "Pattern", .visibleIf = &lightTakesPatterns),
+        JE_FIELD(LightComponent, patternSpeed, .flags = OmitIfDefault, .label = "Speed",
+                 .tooltip = "How fast the pattern moves; negative reverses it.", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_SPEED>),
+        JE_FIELD(LightComponent, patternFrequency, .flags = OmitIfDefault, .min = 0.0f, .label = "Frequency",
+                 .tooltip = "How many rings, bands, blades or spots the pattern has.", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_FREQUENCY>),
+        JE_FIELD(LightComponent, patternPhase, .flags = OmitIfDefault, .min = 0.0f, .max = 1.0f, .label = "Phase",
+                 .tooltip = "An offset into the pattern's cycle.", .group = "Pattern", .visibleIf = &patternReads<lightmode::PATTERN_PHASE>),
+        JE_FIELD(LightComponent, rotorCenter, .flags = OmitIfDefault, .min = -1.0f, .max = 1.0f,
+                 .tooltip = "Rotor: the width of the light at the centre of the blades (-1 dark, 1 lit).", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_ROTOR_CENTER>),
+        JE_FIELD(LightComponent, discoVerticalSpeed, .flags = OmitIfDefault,
+                 .tooltip = "Disco: how fast the spots rise along the light's up axis.", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_DISCO_VERTICAL_SPEED>),
+        JE_FIELD(LightComponent, shimmerScale, .flags = OmitIfDefault, .min = 0.01f,
+                 .tooltip = "Water and Fire Shimmer: how many blocks a metre the shimmer has.", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_SHIMMER_SCALE>),
+        JE_FIELD(LightComponent, shimmerMinimum, .flags = OmitIfDefault, .min = 0.0f, .max = 1.0f,
+                 .tooltip = "Water and Fire Shimmer: the darkest a block gets.", .group = "Pattern",
+                 .visibleIf = &patternReads<lightmode::PATTERN_SHIMMER_MINIMUM>),
+        JE_FIELD(LightComponent, bakeBounce, .flags = OmitIfDefault,
+                 .tooltip = "Bake one diffuse bounce of this light off the contributors; its colour, intensity and effect drive it at run "
+                            "time (needs a bake).",
+                 .group = "Bounce", .visibleIf = &lightMixed),
+        JE_FIELD(LightComponent, indirectMultiplier, .flags = OmitIfDefault, .min = 0.0f,
+                 .tooltip = "A multiplier on the baked bounce light: no bake.", .group = "Bounce", .visibleIf = &lightMixed),
+        JE_FIELD(LightComponent, bounceTint, .flags = ColorLinear | OmitIfDefault,
+                 .tooltip = "A colour the baked bounce light is multiplied by: no bake.", .group = "Bounce", .visibleIf = &lightMixed),
         JE_PROXY(LightComponent, "shadowCameraNear", shadowCameraNearFar.x, .flags = NoDefault, .updateFlags = kShadowCamera, .min = 0.0f,
                  .label = "Near Plane", .group = "Shadows"),
         JE_PROXY(LightComponent, "shadowCameraFar", shadowCameraNearFar.y, .flags = NoDefault, .updateFlags = kShadowCamera, .min = 0.0f,

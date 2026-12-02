@@ -64,6 +64,8 @@ make its fix (or tell the user why not) before judging the image. The kinds:
   Game view's moves and aims its main camera.
 - `texture_missing`: a visible renderer's material references a missing asset
   (`list_missing_assets`, `retarget_asset_references`).
+- `baked_lighting_stale`: a Mixed light in view is stale, not baked or found no shadow mask
+  channel, so it draws without its baked shadows (`bake_lighting`; `get_lighting_info` says why).
 - `z_fighting`: two renderers with coplanar, same-facing faces overlapping within 1 mm.
 - `checks_skipped` (info): the checks passed their 30 ms budget; the rest were not run.
 

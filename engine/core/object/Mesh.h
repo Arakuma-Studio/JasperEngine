@@ -117,6 +117,10 @@ namespace jasperengine{
 
         void setReceiveShadows(bool receiveShadows);
         bool isReceiveShadows() const;
+        // Baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md R14), set in the
+        // editor: a contributor to the scene's bake, and its Scale In Lightmap
+        bool isContributeBakedLighting() const;
+        float getLightmapScale() const;
 
         void setLodEnabled(bool lodEnabled);
         bool isLodEnabled() const;

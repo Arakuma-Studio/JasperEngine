@@ -64,7 +64,9 @@ namespace jasperengine::editor::vcsfiles {
             // T6 R77: a volume is a binary, and big
             "*.voxelvolume",
             // V1 R131: an object's vertex colors, a binary
-            "*.vcolors"
+            "*.vcolors",
+            // S105 R84: a scene's baked lighting, a binary
+            "*.lightbake"
         };
         // binaries LFS adds (art sources, HDR images, cooked textures, video)
         const char* const lfsOnlyPatterns[] = {

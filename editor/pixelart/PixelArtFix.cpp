@@ -162,7 +162,7 @@ namespace {
                 Json current = Json::object();
                 if (e != NULL_ENTITY){
                     const Texture* texture = nullptr;
-                    if (const MeshComponent* mesh = sp->scene->findComponent<MeshComponent>(e); mesh && component == "mesh" && mesh->numSubmeshes > 0)
+                    if (const MeshComponent* mesh = sp->scene->findComponent<MeshComponent>(e); mesh && component == "mesh")
                         texture = &mesh->submeshes[0].material.baseColorTexture;
                     if (const UIComponent* ui = sp->scene->findComponent<UIComponent>(e); ui && component == "ui")
                         texture = &ui->texture;

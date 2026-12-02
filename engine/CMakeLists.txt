@@ -1679,6 +1679,11 @@ set(JASPERENGINE_SRCS
     core/pixelart/BitmapTextRaster.cpp
     core/pixelart/BuiltinPixelFont.cpp
     core/pixelart/FontPixelReport.cpp
+    # baked dynamic lighting (S105): light effects and light presets, the bake at run time
+    core/lighting/BakedLightingRuntime.cpp
+    core/lighting/LightEffects.cpp
+    core/lighting/LightPatterns.cpp
+    core/lighting/LightPresets.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp
@@ -2113,6 +2118,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/FoliageSystem.cpp
     core/subsystem/FoliagePhysics.cpp
     core/subsystem/RenderSystemBatch.cpp
+    core/subsystem/RenderSystemBakedLighting.cpp
     core/subsystem/RenderSystemLighting.cpp
     core/subsystem/RenderSystemLightProfiles.cpp
     core/subsystem/RenderSystemTerrain.cpp
@@ -2204,6 +2210,7 @@ set(JASPERENGINE_SRCS
     core/util/TextShaper.cpp
     core/util/TitleArtBakeInfo.cpp
     core/util/TitleArtLanguage.cpp
+    core/lighting/BakedLightingData.cpp
     core/localization/Localization.cpp
     core/localization/MessageFormat.cpp
     core/localization/PluralRules.cpp
@@ -2474,7 +2481,7 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them (the headers declare the same whatever the define)
-    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp renders/sokol/SokolObject.cpp
+    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp
@@ -2751,6 +2758,16 @@ jasperengine_skip_unity_build(
 jasperengine_skip_unity_build(
     REASON "the noise kernels build with their own floating-point flags"
     SOURCES ${JASPERENGINE_NOISE_SRCS} ${JASPERENGINE_NOISE_COMPAT_SRCS})
+# the light effects (S105 R3) give the same value on every CPU only without floating-point
+# contraction: a fused multiply-add could tip a step or a threshold
+if(MSVC)
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(core/lighting/LightEffects.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+jasperengine_skip_unity_build(
+    REASON "the light effects: no floating-point contraction, per unit"
+    SOURCES core/lighting/LightEffects.cpp)
 
 # the mip chain and the import processing: no fused multiply-adds, so the levels (and the cook
 # cache keys built on them) are the same bytes on every CPU, like stb_image_resize2's

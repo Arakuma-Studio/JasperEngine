@@ -1926,6 +1926,14 @@
   },
   {
    "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
    "group": "Submesh 0",
    "kind": "Material",
    "label": "Material",
@@ -2017,6 +2025,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": true
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -2068,6 +2084,14 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
    "read_only": false
   }
  ],
@@ -2123,6 +2147,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": true
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -2174,6 +2206,14 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
    "read_only": false
   }
  ],
@@ -4770,6 +4810,14 @@
   },
   {
    "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
    "group": "Submesh 0",
    "kind": "Material",
    "label": "Material",
@@ -5000,6 +5048,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -5557,6 +5613,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -5616,6 +5680,22 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Pattern",
+   "kind": "Enum",
+   "label": "Pattern",
+   "path": "pattern",
    "read_only": false
   }
  ],
@@ -7391,6 +7471,14 @@
   {
    "component": "light",
    "group": "",
+   "kind": "Enum",
+   "label": "Mode",
+   "path": "bakeMode",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "",
    "kind": "Float",
    "label": "Intensity",
    "path": "intensity",
@@ -7482,6 +7570,22 @@
    "kind": "Enum",
    "label": "Shading",
    "path": "shading",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Effect",
+   "kind": "Enum",
+   "label": "Effect",
+   "path": "effect",
+   "read_only": false
+  },
+  {
+   "component": "light",
+   "group": "Pattern",
+   "kind": "Enum",
+   "label": "Pattern",
+   "path": "pattern",
    "read_only": false
   }
  ],
@@ -7660,6 +7764,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -8056,6 +8168,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
@@ -8636,6 +8756,14 @@
    "kind": "Bool",
    "label": "Transparent",
    "path": "transparent",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Bool",
+   "label": "Contribute Baked Lighting",
+   "path": "contributeBakedLighting",
    "read_only": false
   },
   {
