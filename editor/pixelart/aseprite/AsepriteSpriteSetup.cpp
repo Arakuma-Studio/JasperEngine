@@ -106,7 +106,8 @@ namespace jasperengine::editor::pixelart::aseprite {
             // the page itself coming from the sheet
             const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
             Texture sampler;
-            if (mesh && mesh->numSubmeshes > 0) {
+            // (a sprite just created holds it before a frame builds its quad)
+            if (mesh) {
                 sampler.setWrapU(mesh->submeshes[0].material.baseColorTexture.getWrapU());
                 sampler.setWrapV(mesh->submeshes[0].material.baseColorTexture.getWrapV());
             }

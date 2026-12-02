@@ -6,14 +6,18 @@
 # build itself runs without a cap (ccache-restore): a cleanup in the middle of a build evicts the restored
 # entries it has not reached yet, and every miss after that evicts more.
 #
-#   LANE=<lane> EVENT=<event> REF=<ref> .github/actions/ccache-save/trim.sh
+#   LANE=<lane> EVENT=<event> REF=<ref> [JOB_STATUS=<job.status>] .github/actions/ccache-save/trim.sh
 #
 # A Namespace cache volume (ccache-restore's JASPER_CCACHE_VOLUME) is trimmed and cut the same way, in
-# place: Namespace commits the volume as the job ends, from a push's jobs only (tools/ci/plan_lanes.py
-# namespace_labels). On a push it is also uploaded, as the lane's Actions-cache entry, when that entry,
-# the seed of an empty volume (ccache-restore), is missing or SEED_MAX_AGE old and the cache fits the
-# entry's cap (max-size); `gh` lists the entries. What main keeps names the run that kept it (SAVED_BY,
-# which ccache-restore prints).
+# place: Namespace commits the volume as the job ends, from the jobs of a push and of the merge queue
+# (tools/ci/plan_lanes.py namespace_labels; the queue builds what main gets next, and its Actions-cache
+# entries, scoped to its own branch, would reach no other run, so off a volume it saves nothing). A job
+# that failed or was cancelled (JOB_STATUS) keeps its volume whole, only cut to the cap: its working set
+# lacks what the build did not reach, all of it when a step before the build failed, and Namespace
+# commits a job whose runner exits cleanly, a failed one too. On a push the volume is also uploaded, as
+# the lane's Actions-cache entry, when that entry, the seed of an empty volume (ccache-restore), is missing
+# or SEED_MAX_AGE old and the cache fits the entry's cap (max-size); `gh` lists the entries. What is kept
+# names the run that kept it (SAVED_BY, which ccache-restore prints).
 # A read-only cache (ccache-restore's JASPER_CCACHE_READONLY: a CI lane's, which the nightly reads) gets
 # its statistics printed and nothing else: no eviction, cut or save.
 #
@@ -77,8 +81,9 @@ if [[ "${JASPER_CCACHE_READONLY:-}" == 1 ]]; then
 fi
 
 save=false
-kept=false   # whether main keeps this run's cache (a volume Namespace commits, or an entry)
-if [[ "$EVENT" == schedule || ( "$EVENT" == push && "$REF" == refs/heads/main ) ]]; then
+kept=false   # whether this run's cache is kept (a volume Namespace commits, or an entry)
+if [[ "$EVENT" == schedule || ( "$EVENT" == push && "$REF" == refs/heads/main ) \
+    || ( "$EVENT" == merge_group && "${JASPER_CCACHE_VOLUME:-}" == 1 ) ]]; then
     kept=true
     # an object or manifest written since the restore (ccache rewrites its stats files on every hit)
     new="$(find "$DIR" -type f -newer "$JASPER_CCACHE_MARKER" ! -name stats ! -name '*.lock' \
@@ -92,11 +97,17 @@ echo "ccache-save: restored $JASPER_CCACHE_RESTORED_SIZE; this run's statistics:
 run_ccache --show-stats --verbose || { echo "ccache-save: ccache did not run; nothing saved"; out false; exit 0; }
 du -sh "$DIR"
 
-# (one second more: an entry touched in the restore's second stays)
-age=$(( $(date +%s) - JASPER_CCACHE_START + 1 ))
-run_ccache --evict-older-than "${age}s" > /dev/null || { echo "ccache-save: eviction failed; nothing saved"; out false; exit 0; }
-echo "ccache-save: the run's working set (entries used or written), cap $JASPER_CCACHE_CAP:"
-du -sh "$DIR"
+whole=""   # the job's status when a volume it ended without success is kept whole (above)
+if [[ "$kept" == true && "${JASPER_CCACHE_VOLUME:-}" == 1 && -n "${JOB_STATUS:-}" && "$JOB_STATUS" != success ]]; then
+    whole="$JOB_STATUS"
+    echo "ccache-save: the job's status is $JOB_STATUS: the volume keeps what it restored and what the run added, cut to $JASPER_CCACHE_CAP at most"
+else
+    # (one second more: an entry touched in the restore's second stays)
+    age=$(( $(date +%s) - JASPER_CCACHE_START + 1 ))
+    run_ccache --evict-older-than "${age}s" > /dev/null || { echo "ccache-save: eviction failed; nothing saved"; out false; exit 0; }
+    echo "ccache-save: the run's working set (entries used or written), cap $JASPER_CCACHE_CAP:"
+    du -sh "$DIR"
+fi
 
 if [[ "$save" == true ]]; then
     # only a working set over the cap is cut: ccache's cleanup holds each of its 16 subdirectories to a
@@ -133,8 +144,9 @@ fi
 if [[ "$kept" == true && ( "$save" == true || "${JASPER_CCACHE_VOLUME:-}" == 1 ) ]]; then
     # which run made what main keeps: a restore that came up empty or older than the pushes before it
     # (6 of 105 volume restores, 2026-11-28) could not be traced to one
-    printf 'run %s attempt %s (%s %s), commit %s, lane %s, %s\n' "${GITHUB_RUN_ID:-?}" "${GITHUB_RUN_ATTEMPT:-?}" \
-        "${GITHUB_WORKFLOW:-?}" "$EVENT" "${GITHUB_SHA:-?}" "$LANE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$DIR/$SAVED_BY"
+    printf 'run %s attempt %s (%s %s), commit %s, lane %s, %s%s\n' "${GITHUB_RUN_ID:-?}" "${GITHUB_RUN_ATTEMPT:-?}" \
+        "${GITHUB_WORKFLOW:-?}" "$EVENT" "${GITHUB_SHA:-?}" "$LANE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        "${whole:+, untrimmed: the job $whole}" > "$DIR/$SAVED_BY"
     echo "ccache-save: kept by $(cat "$DIR/$SAVED_BY")"
 fi
 
