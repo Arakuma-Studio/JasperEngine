@@ -755,10 +755,10 @@ with measurements.
   shared-tree game with the modules of the archive variant the prebuilt build linked (Strip Engine Code off in its copy:
   only the full variant can be compared so) and, for a machine-code archive, without LTO (`JASPERENGINE_RELEASE_LTO=OFF`).
   A machine-code release link through lld folds identical code (`--icf=safe`) as the ThinLTO one does, and packaging
-  keeps each object's `.llvm_addrsig` table valid through the strip. The Android leg is not like with like yet:
-  `JASPERENGINE_ANDROID_THINLTO` takes no default from the environment, so Android's shared-tree build still links with
-  ThinLTO against the machine-code archive. It needs that switch, as `JASPERENGINE_RELEASE_LTO` has, before its
-  sections can compare within 1 %.
+  keeps each object's `.llvm_addrsig` table valid through the strip. Android's shared-tree build is made like with like
+  the same way: `JASPERENGINE_ANDROID_THINLTO` takes its first configure's default from the environment, as
+  `JASPERENGINE_RELEASE_LTO` does, and the check sets it OFF. Without that switch the first archive nightly's Android
+  leg linked the shared tree with ThinLTO, and its `.text` was 8.5 % smaller than the prebuilt game's.
 - **(o) R7's Apple slices: a game of any slice of a universal archive fits it.** R7 hashes the toolchain identity, whose
   `toolchain-arch` line names the configure's `CMAKE_OSX_ARCHITECTURES`. The macOS archives are universal (R2), and the
   editor's game configure names no architecture: the compiler builds the host's slice, as a shared-tree build does. The
