@@ -18,6 +18,7 @@
 #include "project/ProjectFileList.h"
 #include "reload/HotReloadService.h"
 #include "shader/ShaderListCache.h"
+#include "util/ProjectChecks.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <set>
@@ -74,6 +76,10 @@ namespace {
         projectFileListWrite(root / "levels" / "Models.scene", kModelScene);
         projectFileListWrite(root / "docs" / "notes.lua", "-- Transition createMeshCollider\n");
         projectFileListWrite(root / "node_modules" / "lib" / "util.lua", "return {}\n");
+        // what only ProjectChecks' walk enters: a nested project, Recordings
+        projectFileListWrite(root / "sample" / "project.yaml", "name: Sample\n");
+        projectFileListWrite(root / "sample" / "effects.lua", "-- effect(glow)\n");
+        projectFileListWrite(root / "Recordings" / "take.lua", "-- effect(blur)\n");
         YAML::Node yaml = YAML::LoadFile((root / "project.yaml").string());
         yaml["scenes"].push_back(YAML::Load("{filepath: Level2.scene}"));
         yaml["scenes"].push_back(YAML::Load("{filepath: Level3.scene}"));
@@ -90,6 +96,7 @@ namespace {
     // what the answers are, for one state of the disk
     struct Answers {
         std::vector<std::string> files;
+        std::vector<fs::path> checksFiles;
         std::set<ShaderKey> mainKeys;
         std::set<ShaderKey> buildKeys;
         std::vector<std::string> scriptReaders;
@@ -138,6 +145,7 @@ namespace {
         Answers answers(ModelUsageIndex& index) {
             Answers out;
             out.files = project->getProjectFileList()->files();
+            out.checksFiles = ProjectChecks::findProjectFiles(dir.path(), {".lua", ".prefab", ".scene"});
             project->collectRequiredShaderKeys(mainScene(), out.mainKeys);
             out.buildKeys = projectFileListBuildKeys(*project);
             index.refresh(*project);
@@ -166,6 +174,7 @@ namespace {
             (void)list.files();
 
             EXPECT_EQ(journal.files, walked.files) << after;
+            EXPECT_EQ(journal.checksFiles, walked.checksFiles) << after;
             EXPECT_EQ(journal.mainKeys, walked.mainKeys) << after;
             EXPECT_EQ(journal.buildKeys, walked.buildKeys) << after;
             EXPECT_EQ(journal.scriptReaders, walked.scriptReaders) << after;
@@ -190,6 +199,10 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     EXPECT_TRUE(listed("prefabs/Wheel.prefab"));
     EXPECT_FALSE(listed("docs/notes.lua")) << "an Excluded Folder";
     EXPECT_TRUE(listed("node_modules/lib/util.lua")) << "the walk enters it, the watcher does not";
+    EXPECT_FALSE(listed("sample/effects.lua")) << "a nested project";
+    const std::vector<fs::path> checks = ProjectChecks::findProjectFiles(dir.path(), {".lua"});
+    EXPECT_NE(std::find(checks.begin(), checks.end(), dir.path() / "sample" / "effects.lua"), checks.end()) << "ProjectChecks' walk enters it";
+    EXPECT_NE(std::find(checks.begin(), checks.end(), dir.path() / "Recordings" / "take.lua"), checks.end());
 
     // added and written: a script the keys and the index read, a prefab, a scene, a nested prefab edited
     projectFileListWrite(dir.path() / "scripts" / "Fade.lua", "-- Transition.play()\nself.body:createMeshCollider()\n");
@@ -213,6 +226,7 @@ TEST_F(ProjectFileListTest, TheJournalAnswersAsAColdWalkDoes) {
     fs::copy(dir.path() / "stages", dir.path() / "copied", fs::copy_options::recursive);
     projectFileListWrite(dir.path() / "docs" / "more.lua", "-- Outline\n");
     projectFileListWrite(dir.path() / "node_modules" / "lib" / "fade.lua", "-- Transition createMeshCollider\n");
+    projectFileListWrite(dir.path() / "Recordings" / "second.lua", "-- effect(glow)\n");
     expectTheSame("a folder copied in, an excluded and an unwatched one written");
     EXPECT_TRUE(listed("copied/More.scene"));
     EXPECT_TRUE(listed("node_modules/lib/fade.lua"));

@@ -8,6 +8,7 @@
 #include "util/FileUtils.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 
 using namespace jasperengine;
@@ -28,6 +29,18 @@ namespace {
         return name == "project.yaml" && slash != std::string::npos;
     }
 
+    // the open project's list (main thread)
+    ProjectFileList* projectFileListOpen = nullptr;
+
+    std::string projectFileListLowerExtension(const std::string& path) {
+        const size_t slash = path.rfind('/');
+        const size_t dot = path.rfind('.');
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
+        std::string ext = path.substr(dot);
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return ext;
+    }
+
     bool projectFileListUnder(const std::string& path, const std::string& folder) {
         return folder.empty() || (path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '/');
     }
@@ -46,6 +59,32 @@ ProjectFileList::ProjectFileList() = default;
 
 ProjectFileList::~ProjectFileList() {
     if (pending) pending->task.wait();
+    if (projectFileListOpen == this) projectFileListOpen = nullptr;
+}
+
+ProjectFileList* ProjectFileList::forRoot(const fs::path& rootIn) {
+    if (!projectFileListOpen || projectFileListOpen->root.empty()) return nullptr;
+    std::error_code ec;
+    const fs::path normal = rootIn.lexically_normal();
+    if (normal == projectFileListOpen->root.lexically_normal() || fs::equivalent(normal, projectFileListOpen->root, ec)) return projectFileListOpen;
+    return nullptr;
+}
+
+bool ProjectFileList::checksFiles(const fs::path& base, const std::vector<std::string>& extensions, std::vector<fs::path>& out,
+                                  const std::function<std::vector<fs::path>(const fs::path&)>& walkFolder) {
+    const std::vector<std::string>& all = files();
+    if (!journalVouched) return false;
+    out.clear();
+    for (const std::string& file : all) {
+        const std::string ext = projectFileListLowerExtension(file);
+        if (std::find(extensions.begin(), extensions.end(), ext) != extensions.end()) out.push_back(base / FileUtils::pathFromUtf8(file));
+    }
+    for (const std::string& folder : checksOnly) {
+        for (fs::path& file : walkFolder(base / FileUtils::pathFromUtf8(folder))) out.push_back(std::move(file));
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return true;
 }
 
 void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, const Keeps& keepsIn) {
@@ -55,6 +94,7 @@ void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, con
     walk = walkIn;
     keeps = keepsIn;
     clear();
+    projectFileListOpen = root.empty() ? (projectFileListOpen == this ? nullptr : projectFileListOpen) : this;
 }
 
 void ProjectFileList::setRulesVersion(uint64_t version) {
@@ -67,6 +107,7 @@ void ProjectFileList::clear() {
     valid = false;
     entries.clear();
     blind.clear();
+    checksOnly.clear();
     blindEntries.clear();
     sorted.clear();
     sortedDirty = true;
@@ -111,6 +152,7 @@ void ProjectFileList::adopt(Walked walked, uint64_t journalCursor) {
     entries.clear();
     for (std::string& file : walked.files) entries.emplace(std::move(file), nextSerial++);
     blind = std::move(walked.blindFolders);
+    checksOnly = std::move(walked.checksOnlyFolders);
     blindEntries.clear();
     linked = walked.linked;
     cursor = journalCursor;
@@ -146,8 +188,13 @@ void ProjectFileList::eraseUnder(const std::string& relative) {
 }
 
 void ProjectFileList::addFolder(const std::string& relative) {
-    // the folder's own name and rules (a nested project, an Excluded Folder): asked of a file in it
-    if (!keeps(relative) || !keeps(relative + "/_")) return;
+    // the folder's own name and rules (a nested project, an Excluded Folder): asked of a file in it.
+    // One the project walk leaves out but ProjectChecks' may enter (Recordings arriving): walked again
+    if (!keeps(relative)) return;
+    if (!keeps(relative + "/_")) {
+        valid = false;
+        return;
+    }
     Walked walked = walk(relative);
     if (walked.linked || !walked.blindFolders.empty()) {
         // a link or a folder the watcher does not see arrived: from now on the whole walk decides
@@ -155,6 +202,7 @@ void ProjectFileList::addFolder(const std::string& relative) {
         return;
     }
     for (std::string& file : walked.files) entries[std::move(file)] = nextSerial++;
+    for (std::string& folder : walked.checksOnlyFolders) checksOnly.push_back(std::move(folder));
     touched();
 }
 

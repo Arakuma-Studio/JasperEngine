@@ -37,6 +37,9 @@ namespace jasperengine::editor {
         struct Walked {
             std::vector<std::string> files;          // project-relative, generic UTF-8
             std::vector<std::string> blindFolders;   // walked on every call (see above)
+            // the folders the project walk leaves out that ProjectChecks' walk enters (a nested
+            // project, Recordings, EditorSettings, a Tests root): walked by checksFiles
+            std::vector<std::string> checksOnlyFolders;
             bool linked = false;                     // met a link: no journal
         };
         // The project walk of `relativeFolder` ("" = the project): what findProjectFiles keeps
@@ -66,6 +69,15 @@ namespace jasperengine::editor {
         // The last files() came from the journal (or a walk it can follow from)
         bool vouched() const { return journalVouched; }
 
+        // ProjectChecks::findProjectFiles of the project (its rules: only hidden, build and Excluded
+        // folders left out), absolute and sorted: this list, the folders only it enters walked.
+        // False when this list cannot answer (no journal, a link): the caller walks
+        // (`base`: the root as the caller names it, which the paths start with)
+        bool checksFiles(const std::filesystem::path& base, const std::vector<std::string>& extensions, std::vector<std::filesystem::path>& out,
+                         const std::function<std::vector<std::filesystem::path>(const std::filesystem::path&)>& walkFolder);
+        // The list of the project at `root` (the open one's), or null (main thread)
+        static ProjectFileList* forRoot(const std::filesystem::path& root);
+
         struct Stats {
             size_t walks = 0;         // whole-project walks (prime's included)
             size_t journalReads = 0;  // calls answered from the journal
@@ -89,6 +101,7 @@ namespace jasperengine::editor {
         uint64_t listVersion = 0;
         std::map<std::string, uint64_t> entries;   // relative -> serial of its last change
         std::vector<std::string> blind;
+        std::vector<std::string> checksOnly;
         std::map<std::string, uint64_t> blindEntries;
         std::vector<std::string> sorted;
         bool sortedDirty = true;

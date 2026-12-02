@@ -11314,6 +11314,10 @@ namespace {
             const bool directory = entry.is_directory(ec);
             if (filename.rfind('.', 0) == 0 || filename == "build" || (directory && project.isNonAssetDir(entry.path()))) {
                 if (directory) it.disable_recursion_pending();
+                // (ProjectChecks' walk leaves out only hidden, build and Excluded folders)
+                if (directory && filename.rfind('.', 0) != 0 && filename != "build" && !ExcludedFolders::isExcluded(entry.path())) {
+                    walked.checksOnlyFolders.push_back(editor::FileUtils::pathToGenericUtf8(entry.path().lexically_relative(projectPath)));
+                }
                 continue;
             }
             std::error_code linkEc;
