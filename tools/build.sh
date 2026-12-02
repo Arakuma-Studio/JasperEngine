@@ -106,6 +106,9 @@ EDITOR_MIN_TESTS=150
 # VatEndToEndTest.* without tools/vat_e2e.sh's bundle and HtmlUIRenderPerf.ProfileTarget without
 # JASPER_HTMLUI_PROFILE=1; one more for headroom, so a run whose GPU tests skip ("no GPU") fails.
 HTMLUI_MAX_SKIPPED=10
+# A Debug build (every sanitizer build) has no performance targets: the Release-only perf gates
+# (CompatCssPerf.*, CompatFocusTest.PerFrameCost) skip with this reason and are listed, not counted
+HTMLUI_ALLOWED_SKIP='performance targets are measured in Release builds'
 
 usage() {
     sed -n '2,80p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -820,7 +823,7 @@ htmlui-tests)
         status=0
         env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \
             $TESTS_DIR/tests/htmlui/jasperengine-htmlui-tests --gtest_output=xml:$RESULTS/$RESULT.xml ${HTMLUI_TEST_ARGS:-} || status=1
-        $GTEST_GATE --xml $RESULTS/$RESULT.xml --max-skipped $HTMLUI_MAX_SKIPPED || status=1
+        $GTEST_GATE --xml $RESULTS/$RESULT.xml --max-skipped $HTMLUI_MAX_SKIPPED --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' || status=1
         exit \$status
     "
     ;;
