@@ -103,6 +103,12 @@ std::string ModelUsageIndex::modelAssetPath(Project& project, const std::string&
     return modelPaths.emplace(filename, modelAssetPathUncached(project, filename)).first->second;
 }
 
+struct ModelUsageIndex::Pending {
+    jobs::Task<void> task;
+    Plan plan;
+    fs::path root;
+};
+
 ModelUsageIndex::ModelUsageIndex() = default;
 
 ModelUsageIndex::~ModelUsageIndex(){
@@ -239,12 +245,6 @@ void ModelUsageIndex::readDocument(Project& project, const fs::path& absolute, c
         }
     }
 }
-
-struct ModelUsageIndex::Pending {
-    jobs::Task<void> task;
-    Plan plan;
-    fs::path root;
-};
 
 ModelUsageIndex::Plan ModelUsageIndex::plan(Project& project){
     Plan out;
