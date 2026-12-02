@@ -37,14 +37,14 @@ using namespace jasperengine::editor;
 
 namespace jasperengine::editor::objectplacement {
 
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+using mcp::McpRefs;
+using mcp::McpValues;
+
 // file-local, in a namespace of its own: unity builds merge the editor's sources, and a helper here
 // is found before any of theirs
 namespace placementdetail {
-
-    namespace fs = std::filesystem;
-    using Json = nlohmann::json;
-    using mcp::McpRefs;
-    using mcp::McpValues;
 
     PixelProblem problem(const std::string& kind, const std::string& field, const std::string& message, const std::string& fix) {
         PixelProblem p;
@@ -188,32 +188,30 @@ namespace placementdetail {
 
 }
 
-using namespace placementdetail;
-
 // ---- the placement block
 
 std::optional<PrefabPlacement> ownPlacementOf(Project* project, const fs::path& prefab) {
     if (!project || prefab.empty()) return std::nullopt;
     // the file is the truth: setPlacement writes it at once (memory and file alike), and a block an
     // agent or another tool writes there is seen before the asset reloads
-    return fileBlock(project->getProjectPath() / relativeOf(project, prefab));
+    return placementdetail::fileBlock(project->getProjectPath() / placementdetail::relativeOf(project, prefab));
 }
 
 std::optional<PrefabPlacement> placementOf(Project* project, const fs::path& prefab) {
     if (!project || prefab.empty()) return std::nullopt;
-    fs::path current = relativeOf(project, prefab);
+    fs::path current = placementdetail::relativeOf(project, prefab);
     std::set<fs::path> seen;
     // R49: a variant without a block uses its base's, the nearest one that has one
     while (!current.empty() && seen.insert(current).second) {
         if (std::optional<PrefabPlacement> own = ownPlacementOf(project, current)) return own;
-        current = relativeOf(project, project->getPrefabFileBase(current));
+        current = placementdetail::relativeOf(project, project->getPrefabFileBase(current));
     }
     return std::nullopt;
 }
 
 bool setPlacement(Project* project, const fs::path& prefab, std::optional<PrefabPlacement> placement,
                   const std::string& stepName, std::string& error) {
-    const fs::path relative = project ? relativeOf(project, prefab) : fs::path();
+    const fs::path relative = project ? placementdetail::relativeOf(project, prefab) : fs::path();
     if (relative.empty() || !project->loadPrefabAsset(relative)) {
         error = "the prefab " + relative.generic_string() + " could not be read";
         return false;
@@ -252,7 +250,7 @@ std::vector<fs::path> placeablePrefabs(Project* project) {
     std::vector<fs::path> out;
     if (!project) return out;
     for (const fs::path& file : project->findPrefabFiles()) {
-        const fs::path relative = relativeOf(project, file);
+        const fs::path relative = placementdetail::relativeOf(project, file);
         if (placementOf(project, relative)) out.push_back(relative);
     }
     std::sort(out.begin(), out.end());
@@ -380,7 +378,7 @@ std::vector<ObjectValue> differingValues(Project* project, SceneProject* scenePr
     if (!project || !sceneProject || !sceneProject->scene) return out;
     Scene* scene = sceneProject->scene;
     const ScriptComponent* own = scene->findComponent<ScriptComponent>(object);
-    const fs::path prefab = instancePrefab(project, scene, object);
+    const fs::path prefab = placementdetail::instancePrefab(project, scene, object);
     if (!own || prefab.empty()) return out;
     Prefab* asset = project->loadPrefabAsset(prefab);
     const ScriptComponent* source = asset && asset->registry && asset->root != NULL_ENTITY ? asset->registry->findComponent<ScriptComponent>(asset->root) : nullptr;
@@ -436,7 +434,7 @@ std::vector<Entity> limitScope(Project* project, SceneProject* sceneProject, Ent
     std::vector<Entity> out;
     if (!project || !sceneProject || !sceneProject->scene) return out;
     Scene* scene = sceneProject->scene;
-    const fs::path relative = relativeOf(project, prefab);
+    const fs::path relative = placementdetail::relativeOf(project, prefab);
     const std::string guid = project->getPrefabGuid(relative);
     // R51 (R66): the Level holding the layer, or none: the scene's objects outside every Level
     const Entity level = levels::levelOf(scene, layerOrGrid);
@@ -467,7 +465,7 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
     PlaceResult result;
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     if (!sceneProject || !sceneProject->scene) {
-        result.error = problem("invalid_value", "scene", "the scene is not loaded", "open the scene first");
+        result.error = placementdetail::problem("invalid_value", "scene", "the scene is not loaded", "open the scene first");
         return result;
     }
     Scene* scene = sceneProject->scene;
@@ -476,7 +474,7 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
         const std::string& name = request.items[i].name;
         if (name.empty()) continue;
         if (names.count(name)) {
-            result.error = problem("invalid_value", "items[" + std::to_string(i) + "].name", "the name \"" + name + "\" is given to two objects of the call",
+            result.error = placementdetail::problem("invalid_value", "items[" + std::to_string(i) + "].name", "the name \"" + name + "\" is given to two objects of the call",
                                    "give each named object its own name");
             return result;
         }
@@ -493,46 +491,46 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
             LayerInfo info;
             if (!layerInfo(scene, item.layer, info)) {
                 const std::string name = scene->isEntityCreated(item.layer) ? scene->getEntityName(item.layer) : std::to_string(item.layer);
-                result.error = problem("not_object_layer", where + ".layer", "\"" + name + "\" is no Object Layer under a Grid",
+                result.error = placementdetail::problem("not_object_layer", where + ".layer", "\"" + name + "\" is no Object Layer under a Grid",
                                        "name an Object Layer of the Grid, or a new name (the place op makes it)");
                 return result;
             }
         } else if (item.grid == NULL_ENTITY || !scene->isEntityCreated(item.grid) || !scene->findComponent<GridComponent>(item.grid)) {
-            result.error = problem("not_object_layer", where + ".layer", "no Object Layer and no Grid to make one under", "target a Grid or an Object Layer");
+            result.error = placementdetail::problem("not_object_layer", where + ".layer", "no Object Layer and no Grid to make one under", "target a Grid or an Object Layer");
             return result;
         } else {
             scopeEntity = item.grid;
         }
 
-        const fs::path relative = relativeOf(project, item.prefab);
+        const fs::path relative = placementdetail::relativeOf(project, item.prefab);
         std::error_code exists;
         if (relative.empty() || !Util::isPrefabFile(relative.string()) || !fs::exists(project->getProjectPath() / relative, exists)) {
-            result.error = problem("unknown_prefab", where + ".prefab", "no prefab at \"" + item.prefab.generic_string() + "\"",
+            result.error = placementdetail::problem("unknown_prefab", where + ".prefab", "no prefab at \"" + item.prefab.generic_string() + "\"",
                                    "give a project-relative .prefab path (list_prefabs lists them)");
             return result;
         }
         if (!project->loadPrefabAsset(relative)) {
-            result.error = problem("unknown_prefab", where + ".prefab", "the prefab \"" + relative.generic_string() + "\" could not be read",
+            result.error = placementdetail::problem("unknown_prefab", where + ".prefab", "the prefab \"" + relative.generic_string() + "\" could not be read",
                                    "fix the prefab file (get_load_report says what it lacks), or place another prefab");
             return result;
         }
 
-        const ScriptComponent* scripts = prefabScripts(project, relative);
+        const ScriptComponent* scripts = placementdetail::prefabScripts(project, relative);
         if (!item.values.is_null() && !item.values.is_object()) {
-            result.error = problem("invalid_value", where + ".values", "values is an object {property: value}", "pass the script properties to set by name");
+            result.error = placementdetail::problem("invalid_value", where + ".values", "values is an object {property: value}", "pass the script properties to set by name");
             return result;
         }
         if (item.values.is_object()) {
             for (auto it = item.values.begin(); it != item.values.end(); ++it) {
                 const std::string field = where + ".values." + it.key();
-                const ScriptProperty* property = findProperty(scripts, it.key());
+                const ScriptProperty* property = placementdetail::findProperty(scripts, it.key());
                 if (!property) {
-                    const std::string listing = propertyNames(scripts);
-                    result.error = problem("unknown_property", field, stemOf(relative) + " has no script property \"" + it.key() + "\"",
+                    const std::string listing = placementdetail::propertyNames(scripts);
+                    result.error = placementdetail::problem("unknown_property", field, placementdetail::stemOf(relative) + " has no script property \"" + it.key() + "\"",
                                            listing.empty() ? "the prefab's scripts declare no properties: drop values" : "use one of: " + listing);
                     return result;
                 }
-                if (isReference(*property)) {
+                if (placementdetail::isReference(*property)) {
                     const Json list = it.value().is_array() ? it.value() : Json::array({it.value()});
                     for (const Json& target : list) {
                         if (!target.is_string()) continue;
@@ -540,17 +538,17 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
                         if (text.empty() || names.count(text)) continue;
                         std::string why;
                         if (McpRefs::resolveEntity(sceneProject, Json{{"path", text}}, why) == NULL_ENTITY) {
-                            result.error = problem("unresolved_reference", field,
+                            result.error = placementdetail::problem("unresolved_reference", field,
                                                    "\"" + text + "\" names no object placed in this call and no GameObject of the scene",
                                                    "name an object of this call (its legend `name`), or give a GameObject's path from the scene root");
                             return result;
                         }
                     }
-                } else if (wantsCells(*property, it.value())) {
+                } else if (placementdetail::wantsCells(*property, it.value())) {
                     std::vector<CellCoord> cells;
                     bool single = false;
-                    if (!cellsValue(*property, it.value(), cells, single)) {
-                        result.error = problem("invalid_value", field, "a cell value is {\"cell\": [x, y]} on a vec2 or vec3, {\"cells\": [[x, y], ...]} on a list of them",
+                    if (!placementdetail::cellsValue(*property, it.value(), cells, single)) {
+                        result.error = placementdetail::problem("invalid_value", field, "a cell value is {\"cell\": [x, y]} on a vec2 or vec3, {\"cells\": [[x, y], ...]} on a list of them",
                                                "give integer cell coordinates");
                         return result;
                     }
@@ -567,8 +565,8 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
             if (count->second >= static_cast<size_t>(block->maxPerLevel)) {
                 if (block->limit == PlacementLimit::Prevent) {
                     const std::string scope = key.second != NULL_ENTITY ? "the Level \"" + scene->getEntityName(key.second) + "\"" : std::string("the scene");
-                    result.error = problem("limit_reached", where + ".prefab",
-                                           stemOf(relative) + " allows " + std::to_string(block->maxPerLevel) + " per Level and " + scope + " has " +
+                    result.error = placementdetail::problem("limit_reached", where + ".prefab",
+                                           placementdetail::stemOf(relative) + " allows " + std::to_string(block->maxPerLevel) + " per Level and " + scope + " has " +
                                                std::to_string(count->second),
                                            "delete or move the one placed already, or set the prefab's placement limit to Move Existing");
                     return result;
@@ -579,10 +577,10 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
             }
         }
         if (block && !block->chain.empty() && !chainWarned.count(relative.generic_string())) {
-            const ScriptProperty* chained = findProperty(scripts, block->chain);
+            const ScriptProperty* chained = placementdetail::findProperty(scripts, block->chain);
             if (!chained || chained->type != ScriptPropertyType::EntityReference) {
                 chainWarned.insert(relative.generic_string());
-                result.warnings.push_back("placement.chain of " + stemOf(relative) + " names \"" + block->chain +
+                result.warnings.push_back("placement.chain of " + placementdetail::stemOf(relative) + " names \"" + block->chain +
                                           "\", which is no GameObject reference property of its scripts: nothing is chained");
             }
         }
@@ -599,7 +597,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
     Scene* scene = sceneProject->scene;
     CommandHistory* history = CommandHandle::get(sceneId);
     const auto fail = [&](const std::string& kind, const std::string& field, const std::string& message, const std::string& fix) {
-        result.error = problem(kind, field, message, fix);
+        result.error = placementdetail::problem(kind, field, message, fix);
         result.placed.clear();
         return result;
     };
@@ -613,7 +611,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
         if (!layerInfo(scene, item.layer, info)) {
             return fail("not_object_layer", where + ".layer", "the item has no Object Layer to go under", "make the Object Layer first");
         }
-        const fs::path relative = relativeOf(project, item.prefab);
+        const fs::path relative = placementdetail::relativeOf(project, item.prefab);
         const TilePoint point = request.exact && item.dropped ? *item.dropped : snapPoint(info.spec, snapOf(project, relative, info.snap), item.cell, item.dropped);
         const std::optional<PrefabPlacement> block = request.exact ? std::nullopt : placementOf(project, relative);
         Entity entity = NULL_ENTITY;
@@ -686,7 +684,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
         std::string error;
         if (!McpValues::appendChangeCommands(project, sceneProject, {entity}, changes, *multi, error)) {
             delete multi;
-            result.error = problem("invalid_value", field, error, "give each property a value of its type (get_entity lists them)");
+            result.error = placementdetail::problem("invalid_value", field, error, "give each property a value of its type (get_entity lists them)");
             return false;
         }
         if (multi->empty()) {
@@ -694,7 +692,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
             return true;
         }
         if (!history->addCommandNoMerge(multi)) {
-            result.error = problem("invalid_value", field, "the values could not be set", "give each property a value of its type (get_entity lists them)");
+            result.error = placementdetail::problem("invalid_value", field, "the values could not be set", "give each property a value of its type (get_entity lists them)");
             return false;
         }
         return true;
@@ -710,22 +708,22 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
         std::vector<McpValues::Change> changes;
         for (auto it = item.values.begin(); it != item.values.end(); ++it) {
             size_t index = 0;
-            const ScriptProperty* property = findProperty(scripts, it.key(), &index);
+            const ScriptProperty* property = placementdetail::findProperty(scripts, it.key(), &index);
             if (!property) {
                 return fail("unknown_property", where + "." + it.key(), scene->getEntityName(entities[i]) + " has no script property \"" + it.key() + "\"",
-                            "use one of: " + propertyNames(scripts));
+                            "use one of: " + placementdetail::propertyNames(scripts));
             }
             Json value = it.value();
-            if (isReference(*property)) {
+            if (placementdetail::isReference(*property)) {
                 if (value.is_array()) {
                     for (Json& element : value) element = referenceJson(element);
                 } else {
                     value = referenceJson(value);
                 }
-            } else if (wantsCells(*property, value)) {
+            } else if (placementdetail::wantsCells(*property, value)) {
                 std::vector<CellCoord> cells;
                 bool single = false;
-                cellsValue(*property, value, cells, single);
+                placementdetail::cellsValue(*property, value, cells, single);
                 if (single) {
                     value = pointJson(info, entities[i], property->type, cells.front());
                 } else {
@@ -748,11 +746,11 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
     // R52: each new instance of a chained prefab goes on its chain property of the one placed before
     std::map<std::string, std::pair<Entity, int>> previous;   // prefab -> (instance, its item; -1: the session's)
     if (request.chainFrom != NULL_ENTITY && scene->isEntityCreated(request.chainFrom)) {
-        const fs::path prefab = instancePrefab(project, scene, request.chainFrom);
+        const fs::path prefab = placementdetail::instancePrefab(project, scene, request.chainFrom);
         if (!prefab.empty()) previous[prefab.generic_string()] = {request.chainFrom, -1};
     }
     for (size_t i = 0; i < request.items.size() && !request.exact; i++) {
-        const fs::path relative = relativeOf(project, request.items[i].prefab);
+        const fs::path relative = placementdetail::relativeOf(project, request.items[i].prefab);
         const std::optional<PrefabPlacement> block = placementOf(project, relative);
         if (!block || block->chain.empty()) continue;
         const std::string key = relative.generic_string();
@@ -761,7 +759,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
             const int item = it->second.second;
             const bool given = item >= 0 && request.items[(size_t)item].values.is_object() && request.items[(size_t)item].values.contains(block->chain);
             size_t index = 0;
-            const ScriptProperty* chained = findProperty(scene->findComponent<ScriptComponent>(it->second.first), block->chain, &index);
+            const ScriptProperty* chained = placementdetail::findProperty(scene->findComponent<ScriptComponent>(it->second.first), block->chain, &index);
             if (!given && chained && chained->type == ScriptPropertyType::EntityReference) {
                 McpValues::Change change;
                 change.component = ComponentType::ScriptComponent;
@@ -783,13 +781,13 @@ PlaceResult place(Project* project, uint32_t sceneId, const PlaceRequest& reques
     const size_t mark = history->mark();
     PlaceResult result = applyPlace(project, sceneId, request);
     if (!result.ok()) {
-        rollBack(history, mark);
+        placementdetail::rollBack(history, mark);
         return result;
     }
     std::string name = request.undoName;
     if (name.empty()) {
         std::set<std::string> prefabs;
-        for (const PlaceItem& item : request.items) prefabs.insert(stemOf(item.prefab));
+        for (const PlaceItem& item : request.items) prefabs.insert(placementdetail::stemOf(item.prefab));
         name = prefabs.size() == 1 ? "Place " + *prefabs.begin() : std::string("Place Objects");
     }
     if (history->position() > mark) history->groupSince(mark, name);

@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-namespace DataAssetTest_cpp {
+namespace script_DataAssetTest_cpp {
 
 using namespace jasperengine;
 
@@ -229,4 +229,4 @@ TEST_F(DataAssetTest, IndexCarriesEnumModules) {
     EXPECT_TRUE(decoded.enums.empty());
 }
 
-}  // namespace DataAssetTest_cpp
+}  // namespace script_DataAssetTest_cpp

@@ -859,8 +859,6 @@ namespace levelcheckdetail {
 
 }
 
-using namespace levelcheckdetail;
-
 // ---- names
 
 const char* statusName(Status status) {
@@ -1047,15 +1045,15 @@ Entity checkScopeOf(Scene* scene, Entity edited) {
     if (!scene || edited == NULL_ENTITY) return NULL_ENTITY;
     const Entity level = levels::levelOf(scene, edited);
     if (level != NULL_ENTITY) return level;
-    const Entity grid = gridOf(scene, edited);
+    const Entity grid = levelcheckdetail::gridOf(scene, edited);
     return grid != NULL_ENTITY ? grid : edited;
 }
 
 bool cellsWorldBounds(Scene* scene, Entity layer, const std::vector<CellCoord>& cells, Vector3& min, Vector3& max) {
-    const Entity grid = scene ? gridOf(scene, layer) : NULL_ENTITY;
+    const Entity grid = scene ? levelcheckdetail::gridOf(scene, layer) : NULL_ENTITY;
     const Transform* transform = grid != NULL_ENTITY ? scene->findComponent<Transform>(grid) : nullptr;
     if (!transform || cells.empty()) return false;
-    const TileGridSpec spec = specOf(scene, grid);
+    const TileGridSpec spec = levelcheckdetail::specOf(scene, grid);
     bool first = true;
     for (const CellCoord& cell : cells) {
         TilePoint low, high;
@@ -1097,7 +1095,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
     Result result;
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     if (!sceneProject || !sceneProject->scene) {
-        result.error = problem("invalid_value", "scene", "the scene is not loaded", "open the scene first (open_scene)");
+        result.error = levelcheckdetail::problem("invalid_value", "scene", "the scene is not loaded", "open the scene first (open_scene)");
         return result;
     }
     std::vector<std::string> rules = options.rules;
@@ -1105,7 +1103,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         if (!isRule(rule)) {
             std::string names;
             for (const std::string& id : ruleIds()) names += (names.empty() ? "" : ", ") + id;
-            result.error = problem("invalid_value", "rules", "\"" + rule + "\" is no rule of check_level", "use one of: " + names);
+            result.error = levelcheckdetail::problem("invalid_value", "rules", "\"" + rule + "\" is no rule of check_level", "use one of: " + names);
             return result;
         }
     }
@@ -1116,7 +1114,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
     }
     const auto wants = [&](const char* id) { return std::find(rules.begin(), rules.end(), id) != rules.end(); };
 
-    Ctx c;
+    levelcheckdetail::Ctx c;
     c.project = project;
     c.sceneProject = sceneProject;
     c.scene = sceneProject->scene;
@@ -1129,7 +1127,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
     c.scope = options.scope;
     if (c.scope != NULL_ENTITY) {
         if (!scene->isEntityCreated(c.scope)) {
-            result.error = problem("unknown_level", "entity", "GameObject " + std::to_string(c.scope) + " does not exist",
+            result.error = levelcheckdetail::problem("unknown_level", "entity", "GameObject " + std::to_string(c.scope) + " does not exist",
                                    "pass a Level World, a Level or a Grid, or no entity for the whole scene");
             return result;
         }
@@ -1137,7 +1135,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         else if (scene->findComponent<LevelComponent>(c.scope)) c.scopeKind = ScopeKind::Level;
         else if (scene->findComponent<GridComponent>(c.scope)) c.scopeKind = ScopeKind::Grid;
         else {
-            result.error = problem("unknown_level", "entity", "\"" + scene->getEntityName(c.scope) + "\" is no Level World, Level or Grid",
+            result.error = levelcheckdetail::problem("unknown_level", "entity", "\"" + scene->getEntityName(c.scope) + "\" is no Level World, Level or Grid",
                                    "pass a Level World, a Level or a Grid (get_tilemap lists a Level World's Levels), or no entity for the whole scene");
             return result;
         }
@@ -1152,28 +1150,28 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         if (entity != NULL_ENTITY && owned.count(entity)) c.order.push_back(entity);
     }
     for (Entity entity : c.order) {
-        if (c.scope == NULL_ENTITY || isUnder(scene, entity, c.scope)) c.inScope.insert(entity);
+        if (c.scope == NULL_ENTITY || levelcheckdetail::isUnder(scene, entity, c.scope)) c.inScope.insert(entity);
     }
     c.paths = mcp::McpRefs::entityPaths(sceneProject);
 
-    const std::vector<ValuesLayer> values = valuesLayers(c, [](Entity) { return true; });
-    const std::vector<PlacedObject> objects = placedObjects(c);
+    const std::vector<levelcheckdetail::ValuesLayer> values = levelcheckdetail::valuesLayers(c, [](Entity) { return true; });
+    const std::vector<levelcheckdetail::PlacedObject> objects = levelcheckdetail::placedObjects(c);
     for (const std::string& rule : ruleIds()) {
         if (!wants(rule.c_str())) continue;
         const size_t before = c.findings.size();
-        if (rule == "references") checkScripts(c, true, false);
-        else if (rule == "fields") checkScripts(c, false, true);
-        else if (rule == "bounds") checkBounds(c, objects, values);
-        else if (rule == "coverage") checkCoverage(c);
-        else if (rule == "collision") checkCollision(c, values);
-        else if (rule == "seams") checkSeams(c, values);
-        else if (rule == "limits") checkLimits(c);
-        else if (rule == "reachable" && !checkReachable(c, objects, values, result)) return result;
+        if (rule == "references") levelcheckdetail::checkScripts(c, true, false);
+        else if (rule == "fields") levelcheckdetail::checkScripts(c, false, true);
+        else if (rule == "bounds") levelcheckdetail::checkBounds(c, objects, values);
+        else if (rule == "coverage") levelcheckdetail::checkCoverage(c);
+        else if (rule == "collision") levelcheckdetail::checkCollision(c, values);
+        else if (rule == "seams") levelcheckdetail::checkSeams(c, values);
+        else if (rule == "limits") levelcheckdetail::checkLimits(c);
+        else if (rule == "reachable" && !levelcheckdetail::checkReachable(c, objects, values, result)) return result;
         RuleSummary summary;
         summary.rule = rule;
         summary.findings = c.findings.size() - before;
-        for (size_t i = before; i < c.findings.size(); i++) summary.status = worse(summary.status, c.findings[i].status);
-        result.verdict = worse(result.verdict, summary.status);
+        for (size_t i = before; i < c.findings.size(); i++) summary.status = levelcheckdetail::worse(summary.status, c.findings[i].status);
+        result.verdict = levelcheckdetail::worse(result.verdict, summary.status);
         result.rules.push_back(summary);
     }
     result.findings = std::move(c.findings);
