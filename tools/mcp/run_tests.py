@@ -539,8 +539,10 @@ def main() -> int:
                        "editors": written.get("editors", [])})
         return chunk, p.returncode, out, results
 
-    # -j N: each worker takes the first chunk whose runtimes are built (or, when only chunks that
-    # wait for one are left, the first of those); a GPU chunk when one of the GPU's displays is free
+    # -j N: each worker takes the first chunk whose runtimes are built, and waits while only chunks
+    # that wait for one are left (the prewarm sets every event, built or failed): a test's own time and
+    # TIMEOUT never hold the wait (nightly 46746928762: 57 min waits in export tests, one timed out);
+    # a GPU chunk when one of the GPU's displays is free
     needs = {c.file: [n for n in prebuilt_players([c.file]) if n in ready] for c in chunks} if ready else {}
     queue = list(enumerate(chunks))
     queue_lock = threading.Lock()
@@ -557,12 +559,12 @@ def main() -> int:
                     if all(ready[n].is_set() for n in needs.get(c.file, ())):
                         break
                 else:
-                    i, (index, c) = eligible[0] if eligible else (None, (None, None))
+                    i, (index, c) = None, (None, None)
                 if c is not None:
                     queue.pop(i)
                     display = free_displays.pop(0) if gpu_env and c.lane == "gpu" and gpu_displays else ""
                     return index, c, display
-            time.sleep(1.0)   # only GPU chunks left, every display taken: one comes free
+            time.sleep(1.0)   # a runtime is built, or a GPU display comes free
 
     def parallel():
         done: list = []
