@@ -4975,6 +4975,19 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     // to avoid delay when move objects with gizmo
     sceneRender->updateRenderSystem();
+    // A held game (a recording waiting for a frame's loads, auto_pause) runs no scene update, and
+    // the line above serves the played scene only: the other scenes the game runs (its layers, a
+    // scene a load put in its place) would keep a pending load or variant swap until the hold ends,
+    // which never comes while the recorder waits for them
+    if (Engine::isSimulationHeld()) {
+        for (Scene* running : Engine::getSceneLayers()) {
+            if (!running || running == sceneProject.scene) continue;
+            running->getSystem<MeshSystem>()->update(0);
+            running->getSystem<UISystem>()->update(0);
+            running->getSystem<UIDocumentSystem>()->update(0);
+            running->getSystem<RenderSystem>()->update(0);
+        }
+    }
 
     // A paused game advances one frame here when Step was pressed
     const bool steppingFrame = project.beginStepFrame(sceneProject.id);
