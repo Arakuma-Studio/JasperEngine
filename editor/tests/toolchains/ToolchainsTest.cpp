@@ -13,6 +13,7 @@
 #include "util/TestHttpServer.h"
 
 #include "AppSettings.h"
+#include "Generator.h"
 #include "toolchains/ToolchainArchive.h"
 #include "toolchains/ToolchainHashes.gen.h"
 #include "toolchains/ToolchainPins.h"
@@ -24,6 +25,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -634,6 +636,40 @@ TEST(ToolchainInstall, TheLinuxToolchainChecksItsStampsAndReportsEachReason) {
     EXPECT_NE(own.message.find("parity"), std::string::npos);
     EXPECT_TRUE(tc::linuxToolchain(context).system);
 }
+
+// A Linux game builds with the pinned toolchain alone (S102 AC4): installed, with no g++ or clang++ on
+// PATH, the build's check names no missing compiler (red before: "C++ compiler (g++ or clang++): not
+// found" in AC4's no-compiler container, nightly 2026-12-01)
+#if !defined(__APPLE__) && !defined(_WIN32) && !defined(__aarch64__)
+TEST(ToolchainInstall, ThePinnedLinuxToolchainIsTheBuildsCompiler) {
+    TestTempDir dir("toolchain-linux-alone");
+    ToolPreference pinnedCompiler("linuxCompiler", "");
+    const std::string name = tc::pins::LINUX_TOOLCHAIN_NAME;
+    const std::string stamp = "{\"name\": \"" + name + "\", \"llvm_version\": \"" + tc::pins::LINUX_LLVM_VERSION + "\", \"revision\": \"" +
+                              tc::pins::LINUX_TOOLCHAIN_REVISION + "\"}";
+    const fs::path root = dir / "root" / name;
+    TestTempDir::write(root / ".jasper-toolchain.json", "{\"version\": \"" + name + "\"}");
+    TestTempDir::write(root / "jasper-toolchain.json", stamp);
+    TestTempDir::write(root / "sysroot" / "jasper-sysroot.json", stamp);
+    TestTempDir::write(root / "bin" / "clang++", "#!/bin/sh\n");
+    fs::create_directories(dir / "empty-path");
+    const char* savedPath = std::getenv("PATH");
+    const char* savedRoot = std::getenv("JASPER_TOOLCHAINS_DIR");
+    const std::string pathBefore = savedPath ? savedPath : "", rootBefore = savedRoot ? savedRoot : "";
+    ::setenv("PATH", (dir / "empty-path").string().c_str(), 1);
+    ::setenv("JASPER_TOOLCHAINS_DIR", (dir / "root").string().c_str(), 1);
+    const bool ready = !tc::linuxToolchain({}).problem.has_value();
+    const std::string withIt = Generator::checkBuildTools();
+    fs::remove_all(root);
+    const std::string without = Generator::checkBuildTools();
+    ::setenv("PATH", pathBefore.c_str(), 1);
+    if (savedRoot) ::setenv("JASPER_TOOLCHAINS_DIR", rootBefore.c_str(), 1);
+    else ::unsetenv("JASPER_TOOLCHAINS_DIR");
+    EXPECT_TRUE(ready);
+    EXPECT_EQ(withIt.find("C++ compiler"), std::string::npos) << withIt;
+    EXPECT_NE(without.find("C++ compiler"), std::string::npos) << without;
+}
+#endif
 
 TEST(ToolchainInstall, AToolOfTheUsersOwnIsUsedUnpinnedOnlyWhenChosen) {
     TestTempDir dir("toolchain-own");

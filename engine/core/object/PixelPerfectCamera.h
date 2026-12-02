@@ -54,6 +54,15 @@ namespace jasperengine{
         void setLetterboxColor(Vector4 color);
         Vector4 getLetterboxColor() const;
 
+        // S41 addendum A (#350): the world on the integer grid over the project's view, the canvas
+        // and HTML UI left as they are; a perspective camera draws its z = 0 plane at k pixels
+        void setKeepProjectCanvas(bool keepProjectCanvas);
+        bool isKeepProjectCanvas() const;
+
+        // Unity's Assets Pixels Per Unit (0: the project's Pixels Per Unit), at most 256
+        void setAssetsPixelsPerUnit(unsigned int pixelsPerUnit);
+        unsigned int getAssetsPixelsPerUnit() const;
+
         // the layout in effect (read only)
         int getPixelRatio() const;
         Vector2 getBaseResolution() const;

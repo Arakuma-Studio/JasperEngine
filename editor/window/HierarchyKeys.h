@@ -31,4 +31,21 @@ namespace jasperengine::editor {
     // `current`: the selected row (-1: none of the rows is selected)
     HierarchyKeyStep hierarchyKeyStep(const std::vector<HierarchyKeyRow>& rows, int current, HierarchyKey key);
 
+    // The parent rows of the rows as they are recorded, top to bottom: the nearest row above that is
+    // shallower, -1 when there is none or a row of another scene comes first. O(1) a row (the
+    // rows still open above, by depth): a scan back over the rows above was quadratic in a
+    // scene of 10,000 GameObjects at the root (#104).
+    class HierarchyKeyParents {
+    public:
+        void clear();
+        // the parent of the next row (its index is the count of rows added before it)
+        int add(unsigned int sceneId, int depth);
+    private:
+        struct Open { int row; int depth; };
+        std::vector<Open> open;     // rows by increasing depth, the last one the latest
+        int rows = 0;
+        int sceneStart = 0;         // the first row of the latest run of one scene's rows
+        unsigned int scene = 0;
+    };
+
 }

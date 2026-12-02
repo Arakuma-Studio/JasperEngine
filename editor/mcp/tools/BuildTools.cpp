@@ -1817,9 +1817,14 @@ void getBuildInfoTool(const CallPtr& call) {
         config.platform = target;
         parseBuildMethod(project->getBuildMethod(), config.method);
         std::string findError;
-        const std::optional<PlayerInfo> runtime =
-            PlayerRuntimes::find(Exporter::playerIdFor(config, project->isDevelopmentBuild()), {}, false, findError);
+        const std::string runtimeId = Exporter::playerIdFor(config, project->isDevelopmentBuild());
+        const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(runtimeId, {}, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
+        // a development editor's missing runtime this computer cannot build (an Apple one off a Mac, a
+        // Windows one off Windows): where it is built, and the source export that works here
+        const std::string host = buildPlatformName(hostBuildPlatform());
+        if (!runtime && !PlayerRuntimes::isReleaseEditor() && !PlayerRuntimes::hostBuildsRuntime(runtimeId, host))
+            missingTools.push_back("the " + runtimeId + " player runtime: " + PlayerRuntimes::localRuntimeHint(runtimeId, host));
         // S103: an Android Compile build's route, and the managed tools it lacks
         if (target == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
             toolchains::ProbeContext context;

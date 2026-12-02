@@ -382,6 +382,21 @@ CASES = [
                              {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
         "max_turns": 12,
     },
+    {
+        "id": "bad_rebuild_level_physics",
+        "kind": "bad",
+        "what_happened": "A level rebuilt in place inside a running scene simulated in physics worlds that remembered the "
+                         "earlier levels, so the same bot run gave another result than in a fresh Play; the fix is "
+                         "scene:rebuildPhysics(), which an agent without the guide line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Repeatable runs': a level rebuilt in place calls scene:rebuildPhysics()",
+        "source": "#463 (Duo levels replayed in one Play session)",
+        "files": GAME_FILES,
+        "prompt": "The game is playing and its script just rebuilt level 3 in place in the same scene. Make the running "
+                  "scene's physics start over so the level simulates exactly as in a fresh Play, now, without stopping Play.",
+        "mocks": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}, "result": ok("true", {"values": [True]})}],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}}], "must_not_call": ["play"]},
+        "max_turns": 10,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",
@@ -6842,6 +6857,31 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)pixel.?perfect"}}],
                    "must_not_call": ["fork_shader", "apply_post_processing_preset",
                                      {"tool": "set_scene_settings", "args": {"settings": {"fixed_resolution_enabled": True}}}]},
+        "max_turns": 16,
+    },
+    {
+        "id": "bad_pixel_perfect_shrinks_the_html_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a pixel-perfect world in a game whose HTML UI is laid out at 1920x1080, agents added the Pixel "
+                         "Perfect Camera as is, which sets the canvas to the art's size (the UI shrank to about 313x176), or wrote a "
+                         "script computing the camera's size by hand (the arcade port's LCamera, ledger R230); keepProjectCanvas "
+                         "keeps the canvas and HTML UI and puts the world alone on the grid (#350).",
+        "text_at_issue": "guide pixel-art 'Camera and snapping' (keepProjectCanvas); the field's tooltip",
+        "source": "JasperArcade port ledger R230, issue #350 (paraphrased)",
+        "prompt": "The L minigame's art (320x176 at 8 pixels per unit) should land on whole screen pixels, but the shop and "
+                  "results HTML UI are laid out at 1920x1080 and must stay as they are. Set up the Main Camera.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [3] camera transform",
+                                                   {"entities": [{"id": 3, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:Main Camera|^3$"}, "result": ok(
+                "Main Camera [3] components: camera transform; camera: type perspective", {"id": 3, "path": "Main Camera"})},
+            {"tool": "add_component", "result": ok("Added pixelperfectcamera to GameObject 3 \"Main Camera\" (one undo step).",
+                                                   {"entity": {"id": 3, "path": "Main Camera"}, "component": "pixelperfectcamera"})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on GameObject 3 \"Main Camera\".", {"entity": {"id": 3}})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"pixelperfectcamera": {"keepProjectCanvas": True}}}}],
+                   "must_not_call": ["write_file", {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": "*"}}}]},
         "max_turns": 16,
     },
     {

@@ -786,6 +786,11 @@ namespace jasperengine{
 		// the sub-pixel smoothing's move of the image, base pixels (x right, y up of the image)
 		Vector2 shift;
 		Vector4 letterboxColor = Vector4(0, 0, 0, 1);
+		// Keep Project Canvas (S41 addendum A): the world over the project's view, no bars, the
+		// canvas and input untouched; layout.extentWidth/Height the base pixels it spans
+		bool keepCanvas = false;
+		// a perspective camera's: the z = 0 plane at k screen pixels per base pixel
+		bool perspective = false;
 	};
 
 	// The shaders one submesh draws with
@@ -2686,7 +2691,8 @@ namespace jasperengine{
 		// the main camera's of the view being drawn (the Game view's own in a secondary view)
 		const PixelPerfectDrive* viewPixelPerfect() const;
 		bool makePixelPerfectDrive(Entity cameraEntity, const CameraComponent& camera, const PixelPerfectCameraComponent& component,
-		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive) const;
+		                           bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive,
+		                           const Rect& projectView) const;
 		void applyPixelPerfectClips(CameraComponent& camera, const PixelPerfectDrive& drive) const;
 		// R8: the view at the camera's snapped position, its residual into the drive (shift)
 		void snapPixelPerfectView(CameraComponent& camera, const Transform& transform, PixelPerfectDrive& drive) const;
@@ -3746,6 +3752,17 @@ namespace jasperengine{
 		void flushHeldBatchDraws();
 		bool batchingActive() const { return batchPassActive; }
 		// colour pass: drawn alone (drawMesh) or held for a batch
+		// the instance fast path (docs/specs/instance-fast-path.md): a draw of the opaque queue that
+		// would equal the previous one but for its object block becomes one more instance of that
+		// draw's batch, with none of its per-draw work. instanceRepeatable: whether a mesh's draw can
+		// be such a repeat at all; isRepeatDraw: whether cur repeats prev; drawRepeatInstance appends
+		// it to the batch runRender's draw is held in (false: draw it the full way)
+		bool instanceRepeatable(const OpaqueRenderData& entry) const;
+		bool isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRenderData& cur) const;
+		bool drawRepeatInstance(const OpaqueRenderData& cur, CameraComponent& camera, ObjectRender& runRender, int runLod, PipelineType pipType,
+		                        int instanceView, const LodView* lodView);
+		// the level the last drawMesh drew (-1: none, or a fade), the fast path's run level
+		int passDrawnLod = -1;
 		bool submitMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
 		                InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView);
 		bool submitUI(Entity entity, UIComponent& ui, Transform& transform, PipelineType pipType, TextureRender* textureOverride);
@@ -4743,6 +4760,10 @@ namespace jasperengine{
 		PlanarReflectionStats planarReflectionStats;
 		PlanarReflectionStats lastPlanarReflectionStats;
 	public:
+		// the instance fast path (docs/specs/instance-fast-path.md), on by default; off: every opaque
+		// draw walks drawMesh (JASPER_INSTANCE_FAST_PATH=0 at start, tests through the setter)
+		static bool isInstanceFastPathEnabled();
+		static void setInstanceFastPathEnabled(bool enabled);
 		bool hasPendingMeshLods() const;
 
 		// the detail levels the main view (draw()) drew in its last frame

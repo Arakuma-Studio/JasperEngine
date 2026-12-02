@@ -3067,13 +3067,7 @@ void editor::HierarchyWindow::recordKeyRow(const TreeNode& node) {
     const int depth = ImGui::GetCurrentWindow()->DC.TreeDepth;
     HierarchyKeyRow row;
     // the nearest row above that is shallower, in the same scene, is the parent
-    for (int i = static_cast<int>(k.rows.size()) - 1; i >= 0; i--) {
-        if (k.entities[static_cast<size_t>(i)].sceneId != sceneId) break;
-        if (k.depths[static_cast<size_t>(i)] < depth) {
-            row.parent = i;
-            break;
-        }
-    }
+    row.parent = k.parents.add(sceneId, depth);
     row.hasChildren = !node.children.empty();
     if (row.hasChildren) {
         auto collapsed = collapsedEntities.find(sceneId);

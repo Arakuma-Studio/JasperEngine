@@ -12001,7 +12001,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     PhysicsSystem* physics = scene->getSystem<PhysicsSystem>().get();
                     physics->setEditTime(false);
                     physics->restartWorlds();
-                    physics->loadBodies();
+                    // in hierarchy order, as scene:rebuildPhysics makes them: a level a script rebuilds
+                    // in place runs as it does at a Play's start
+                    physics->loadBodies(true);
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);

@@ -47,7 +47,10 @@ in_image() { tools/build.sh exec runtime bash -euo pipefail -c "
     $1"; }
 in_image 'for c in java gradle sdkmanager; do if command -v "$c"; then echo "FAIL: $c is preinstalled"; exit 1; fi; done' \
     || fail "the image has a JDK, Gradle or the SDK: AC4 proves nothing there"
-python3 tools/ci/enginelib_fetch.py extract "$ARCHIVES"/jasperengine-enginelib-android-*.zip --out "$OUT/engine-libs" > /dev/null
+# (not their -symbols.zip, which hold no enginelib-info.json: the editor skips them too)
+archives=()
+for zip in "$ARCHIVES"/jasperengine-enginelib-android-*.zip; do [[ "$zip" == *-symbols.zip ]] || archives+=("$zip"); done
+python3 tools/ci/enginelib_fetch.py extract "${archives[@]}" --out "$OUT/engine-libs" > /dev/null || fail "the Android archives would not unpack"
 # R1's tools with Gradle (the "android-template" group); CI answers the SDK licences' prompt, as its Android image does
 in_image "printf 'y\\n%.0s' {1..20} | $EDITOR toolchains install android-template" > "$OUT/install.log" 2>&1 || { tail -n 40 "$OUT/install.log"; fail "toolchains install android-template"; }
 TOOLS="$OUT/toolchains/android"
@@ -92,7 +95,9 @@ build first-apk cached --android-format apk
 grep -q "^android_template: built" "$OUT/first.log" && echo "ok: Gradle built the template once; the APK came from the cache"
 if [[ -e /dev/kvm ]]; then
     apk="$(ls "$OUT"/first-apk/*.apk | head -n 1)"
-    tools/android-emulator-test.sh "$apk" --expect-file "$FIXTURE/expect-android.txt" --forbid E/JasperEngine --out "$OUT/emulator" \
+    # (JASPER_DOCKER_IMAGE is the no-compiler image the builds run in, which CI's image action sets: the emulator
+    # check builds its own emulator image instead)
+    env -u JASPER_DOCKER_IMAGE tools/android-emulator-test.sh "$apk" --expect-file "$FIXTURE/expect-android.txt" --forbid E/JasperEngine --out "$OUT/emulator" \
         || fail "the plugins did not log their results on the emulator"
     echo "ok: the Kotlin and Java plugins answered through the native bridge on the emulator"
 else
@@ -130,9 +135,12 @@ in_image "cd /src/$OUT && GRADLE_OPTS='-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPo
     > "$OUT/offline.log" 2>&1 || { tail -n 40 "$OUT/offline.log"; fail "an offline rebuild of a cached fingerprint failed"; }
 grep -q '^android_template: built' "$OUT/offline.log" || fail "the offline rebuild did not build the template"
 echo "ok: offline, the template of the same fingerprint rebuilt from Gradle's cache"
-yaml_set "s|$coords:$version|$coords:${version}9|"
+# another released version of the dependency, which Gradle resolves (the fixture's gson: 2.10.1)
+other=2.10.1
+[[ "$other" != "$version" ]] || fail "the fixture's dependency is already at $other: choose another released version here"
+yaml_set "s|$coords:$version|$coords:$other|"
 build maven-version built --android-format apk
-yaml_set "s|$coords:${version}9|$coords:999.999.999-missing|"
+yaml_set "s|$coords:$other|$coords:999.999.999-missing|"
 status=0
 in_image "cd /src/$OUT && JASPER_ANDROID_KS_PASS=parity1 JASPER_ANDROID_KEY_PASS=parity1 dbus-run-session -- /src/$EDITOR build \
     --project project --platform android --method compile --out missing" > "$OUT/missing.log" 2>&1 || status=$?
@@ -156,8 +164,11 @@ parity() {  # label, extra arguments
         if grep -q '^android_template:' "$OUT/parity-$label-$format-gradle.log"; then fail "the full Gradle build ($label $format) used a template"; fi
         a="$(ls "$OUT/parity-$label-$format"/*."$format" | head -n 1)"
         b="$(ls "$OUT/parity-$label-$format-gradle"/*."$format" | head -n 1)"
-        in_image "python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
-            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install /src/$OUT/home/cache/jasperengine/tools -name 'bundletool*.jar' 2>/dev/null | head -n 1) \
+        # (apksigner and bundletool run on the JDK the editor installed: the image has none; the bundletool is the
+        # editor's runnable jar, not the library jar in Gradle's cache)
+        in_image "export PATH=/src/${KEYTOOL%/keytool}:\$PATH && python3 tools/ci/android_parity.py $format /src/$a /src/$b --build-tools /src/$BT \
+            --bundletool \$(find /src/$TOOLS /src/build/linux/editor-install /src/$OUT/home/cache/jasperengine/tools -path '*/gradle-home' -prune \
+                -o -name 'bundletool*.jar' -print 2>/dev/null | head -n 1) \
             --keystore /src/$OUT/project/parity.keystore --ks-pass parity1 --ks-alias parity" | tee "$OUT/parity-$label-$format.txt"
         [[ ${PIPESTATUS[0]} == 0 ]] || fail "AC7: $label $format: the repack is not the Gradle build"
     done
