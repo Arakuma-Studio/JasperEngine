@@ -11410,7 +11410,6 @@ std::vector<std::filesystem::path> editor::Project::findProjectFiles(const std::
     if (projectPath.empty()) {
         return files;
     }
-    std::vector<std::string> relative;
     if (projectFileList && jobs::isMainThread()) {
         projectFileList->setRulesVersion(ExcludedFolders::version());
         for (const std::string& file : projectFileList->files()) {
