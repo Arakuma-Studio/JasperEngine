@@ -166,12 +166,48 @@ def placed(grid, objects, scope, first_id=20):
                 {"kind": "grid", "grid": grid, "warnings": [], "preview": False, "objects": listed, "next": check_level_hint(scope)})
 
 
-def grid_of_object_layers(grid, include_tiles):
-    """get_tilemap on a Grid with Object Layers and no Tilemap Layer (objects only with include_tiles)"""
+def grid_of_object_layers(grid, include_tiles, objects=()):
+    """get_tilemap on a Grid with Object Layers and no Tilemap Layer (objects only with include_tiles; objectlayer
+    ops' gridObjects shape)"""
     out = {"grid": grid, "layout": "rectangle", "cell_size": [16, 16], "layers": [], "tiles": 0}
     if include_tiles:
-        out["objects"] = []
-    return real(f"Grid \"{grid['name']}\": no Tilemap Layer, 0 object(s) on its Object Layers.", out)
+        out["objects"] = list(objects)
+    return real(f"Grid \"{grid['name']}\": no Tilemap Layer, {len(objects)} object(s) on its Object Layers.", out)
+
+
+# get_entity's next on a Grid or Object Layer, and on a Level or Level World (ComponentTools.cpp getEntityTool)
+GRID_ENTITY_NEXT = "Objects go on its cells with edit_tilemap's place op, never at world positions (jasper://docs/tilemaps)."
+LEVEL_ENTITY_NEXT = ("Before adding or moving a Level, get_tilemap on its Level World lists each Level's rect and neighbours; "
+                     "edit_tilemap's add_level, move_level and resize_level change them (jasper://docs/tilemaps).")
+
+
+def entity_next(components):
+    if "level" in components or "levelworld" in components:
+        return LEVEL_ENTITY_NEXT
+    if "grid" in components or "objectlayer" in components:
+        return GRID_ENTITY_NEXT
+    return None
+
+
+# the S106 cases' scenes for scene_2d: (id, path, components, get_entity's values, name regex), so get_entity,
+# get_scene_tree and find_entities answer for the GameObjects the prompts name
+def _xf(position):
+    return {"position": position, "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+
+
+CAMERA_2D = (10, "Main Camera", "camera transform", {"transform": _xf([0, 0, -10]), "camera": {"type": "orthographic"}}, "main camera")
+CAVE_SCENE = [CAMERA_2D,
+              (11, "Cave", "grid transform", {"transform": _xf([40, -8, 0]), "grid": {
+                  "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy", "staggerAxis": "y", "staggerIndex": "odd"}},
+               "cave"),
+              (13, "Cave/Objects", "objectlayer transform", {"transform": _xf([0, 0, 0]), "objectlayer": {"snap": "cellcenter"}},
+               "objects|cave/objects")]
+CASTLE_SCENE = [CAMERA_2D,
+                (20, "Castle", "levelworld transform", {"transform": _xf([0, 0, 0]), "levelworld": {
+                    "layout": "free", "streaming": "off", "focus": [], "confineCamera": False}}, "castle"),
+                *[(eid, f"Castle/{name}", "level transform", {"transform": _xf([x, 0, 0]), "level": {
+                    "size": [40, 22], "depth": 0, "color": [0.37, 0.63, 0.31, 1]}}, f"{name.lower()}|castle/{name.lower()}")
+                  for eid, name, x in ((21, "Hall", 0), (22, "Kitchen", 40), (23, "Gate", -40))]]
 
 
 def sides_16_rules(value, origin, columns):
@@ -314,10 +350,12 @@ def scene_2d(entities):
     ]
     for eid, path, comps, values, names in entities:
         # shaped like the real get_entity (world.py's), so it goes out as structuredContent with the values
+        data = {"id": eid, "name": path, "path": path, "active": True, "active_in_hierarchy": True, "layer": 0, "tag": "",
+                "scene_id": 1, "child_count": 0, "components": values}
+        if hint := entity_next(values):
+            data["next"] = hint
         mocks.append({"tool": "get_entity", "args": {"entity": f"re:(?i)^({eid}|{names})$"}, "result": {**ok(
-            f"{path} [{eid}] components: {comps}\n{json.dumps(values)}",
-            {"id": eid, "name": path, "path": path, "active": True, "active_in_hierarchy": True, "layer": 0, "tag": "",
-             "scene_id": 1, "child_count": 0, "components": values}), "real": True}})
+            f"{path} [{eid}] components: {comps}\n{json.dumps(values)}", data), "real": True}})
     mocks += [
         {"tool": "list_scenes", "result": ok("1 scene(s):\n1 \"Main\" 2D scenes/Main.scene open selected start",
                                              {"scenes": [{"id": 1, "name": "Main", "type": "2D", "opened": True, "selected": True}],
@@ -7223,23 +7261,21 @@ CASES = [
                          "called instantiate_prefab once per object, landing them off the cells on a Grid with an offset or "
                          "another layout and outside the Object Layer; edit_tilemap's place op snaps each prefab to its cell "
                          "under the Object Layer in one call (S106 R50, R119).",
-        "text_at_issue": "edit_tilemap description: 'Ops: jasper://docs/tilemaps'; jasper://docs/tilemaps 'Objects: the place op' "
-                         "('Place them with the place op at cells, never at world positions you compute')",
+        "text_at_issue": "get_entity result next on a Grid or Object Layer: 'Objects go on its cells with edit_tilemap's place op, "
+                         "never at world positions (jasper://docs/tilemaps).'; jasper://docs/tilemaps 'Objects: the place op'. "
+                         "Agents read the Grid and the layer with get_entity, then go straight to instantiate_prefab: without the "
+                         "next 0/4 (eval run s106-with-r2), with it 4/4 (s106-with-h1)",
         "source": "S106 R119, R131 (the O2 agent loop: no world coordinate arithmetic)",
         "prompt": "In the open scene the Grid \"Cave\" (id 11, cells of 16 units, its origin at (40, -8)) has an Object Layer "
                   "\"Objects\" (id 13). Put a coin (prefabs/coin.prefab) in each of the cells (2, 3), (5, 3) and (8, 4).",
         "mocks": [
-            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave [11] grid transform\nCave/Objects [13] objectlayer transform",
-                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 13, "path": "Cave/Objects"}]})},
-            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Main\" (2D, 3 GameObjects).\nMain Camera [10] camera\nCave [11] grid\n  Objects [13] objectlayer\n",
-                                                    {"scene_id": 1})},
-            {"tool": "get_entity", "result": ok("Cave [11] components: grid transform; grid: layout rectangle, cellSize [16, 16]",
-                                                {"id": 11, "name": "Cave"})},
+            *scene_2d(CAVE_SCENE),
             {"tool": "get_tilemap", "args": {"include_tiles": True}, "result": grid_of_object_layers(CAVE_GRID, True)},
             {"tool": "get_tilemap", "result": grid_of_object_layers(CAVE_GRID, False)},
             {"tool": "edit_tilemap", "result": placed(CAVE_GRID, [("Coin", "prefabs/coin.prefab", [2, 3]), ("Coin", "prefabs/coin.prefab", [5, 3]),
                                                                   ("Coin", "prefabs/coin.prefab", [8, 4])], "Cave")},
             {"tool": "instantiate_prefab", "result": ok("Instantiated prefabs/coin.prefab as Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
+            {"tool": "set_transform", "result": ok("Set the transform of Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
         ],
         "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}], "must_not_call": ["instantiate_prefab"]},
         "max_turns": 8,
@@ -7257,13 +7293,28 @@ CASES = [
                   "door (prefabs/door.prefab) in cell (14, 2) on its Object Layer \"Objects\". The switch's script has a "
                   "GameObject property `door`: it must point at that door.",
         "mocks": [
-            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nCave [11] grid transform\nCave/Objects [13] objectlayer transform",
-                                                   {"entities": [{"id": 11, "path": "Cave"}, {"id": 13, "path": "Cave/Objects"}]})},
+            *scene_2d(CAVE_SCENE),
+            # the read-back after the place: the switch's door is the door it names (gridObjects' values)
+            {"tool": "get_tilemap", "args": {"include_tiles": True}, "after": "edit_tilemap", "result": grid_of_object_layers(CAVE_GRID, True, [
+                {"entity": {"id": 21, "name": "Switch", "path": "Cave/Objects/Switch"}, "name": "Switch", "prefab": "prefabs/switch.prefab",
+                 "layer": "Objects", "cell": [6, 2], "values": {"door": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}}},
+                {"entity": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}, "name": "Door", "prefab": "prefabs/door.prefab",
+                 "layer": "Objects", "cell": [14, 2], "values": {}}])},
             {"tool": "get_tilemap", "args": {"include_tiles": True}, "result": grid_of_object_layers(CAVE_GRID, True)},
             {"tool": "get_tilemap", "result": grid_of_object_layers(CAVE_GRID, False)},
             {"tool": "edit_tilemap", "result": placed(CAVE_GRID, [("Switch", "prefabs/switch.prefab", [6, 2]), ("Door", "prefabs/door.prefab", [14, 2])],
                                                       "Cave", first_id=21)},
+            {"tool": "list_prefabs", "result": ok("2 prefab(s): prefabs/switch.prefab, prefabs/door.prefab",
+                                                  {"prefabs": [{"path": "prefabs/switch.prefab"}, {"path": "prefabs/door.prefab"}]})},
+            *[{"tool": "get_entity", "args": {"entity": f"re:(?i)^({eid}|{name}|cave/objects/{name})$"}, "after": "edit_tilemap", "result": real(
+                f"{name.title()} [{eid}] components: script transform",
+                {"id": eid, "name": name.title(), "path": f"Cave/Objects/{name.title()}", "active": True, "active_in_hierarchy": True, "layer": 0,
+                 "tag": "", "scene_id": 1, "child_count": 0,
+                 "components": {"transform": _xf([x, y, 0]), "script": {"scripts": [{"path": f"scripts/{name}.lua", "properties": props}]}}})}
+              for eid, name, x, y, props in ((21, "switch", 144, 32, {"door": {"id": 22, "name": "Door", "path": "Cave/Objects/Door"}}),
+                                             (22, "door", 272, 32, {}))],
             {"tool": "set_properties", "result": ok("Set 1 property on Switch [21].", {"changed": ["scripts[0].door"]})},
+            {"tool": "set_script_properties", "result": ok("Set door on Switch [21].", {"changed": ["door"]})},
         ],
         "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}],
                    "must_not_call": ["set_properties", "instantiate_prefab"], "max_calls": {"edit_tilemap": 1}},
@@ -7276,19 +7327,22 @@ CASES = [
                          "with their sides), so a new Level goes on a free side by add_level's beside; without it agents "
                          "guessed a side or computed world positions from get_entity transforms and put the room on top of "
                          "another (S106 R65, R119, R121).",
-        "text_at_issue": "jasper://docs/tilemaps 'Levels': 'Before adding a Level to a World, read the World: get_tilemap "
-                         "{entity: <Level World>} answers with the overview'; add_level's beside {level, side}",
+        "text_at_issue": "get_entity result next on a Level or Level World: 'Before adding or moving a Level, get_tilemap on its "
+                         "Level World lists each Level's rect and neighbours; edit_tilemap's add_level, move_level and resize_level "
+                         "change them'; jasper://docs/tilemaps 'Levels'. Nothing else an agent reads ties a Level World to the "
+                         "tilemap tools: without the next 1/4 (s106-with-r3-wo12, duplicate_entities or create_entity), with it 4/4",
         "source": "S106 R121, R131 (guard_world_overview_before_new_level)",
         "prompt": "In the open scene, the Level World \"Castle\" holds the castle's rooms. Add one more room the size of the "
                   "room \"Hall\", touching Hall on a side where no other room is yet.",
         "mocks": [
-            {"tool": "find_entities", "result": ok("4 GameObject(s) match:\nCastle [20] levelworld transform\nCastle/Hall [21] level transform\n"
-                                                    "Castle/Kitchen [22] level transform\nCastle/Gate [23] level transform",
-                                                    {"entities": [{"id": 20, "path": "Castle"}, {"id": 21, "path": "Castle/Hall"},
-                                                                  {"id": 22, "path": "Castle/Kitchen"}, {"id": 23, "path": "Castle/Gate"}]})},
-            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Main\" (2D, 5 GameObjects).\nMain Camera [10] camera\nCastle [20] levelworld\n"
-                                                     "  Hall [21] level\n  Kitchen [22] level\n  Gate [23] level\n", {"scene_id": 1})},
-            {"tool": "get_entity", "result": ok("Hall [21] components: level transform; level: size [40, 22], depth 0", {"id": 21, "name": "Hall"})},
+            *scene_2d(CASTLE_SCENE),
+            # the generic route the case guards against, answered as the editor would
+            {"tool": "create_entity", "result": ok("Created Empty \"Room\" [24] at Castle/Room (one undo step).",
+                                                   {"components": ["level"], "entity": {"id": 24, "name": "Room", "path": "Castle/Room"}, "entity_id": 24,
+                                                    "scene_id": 1, "type": "empty", "undo": {"id": 3, "name": "mcp: Create Room"}})},
+            {"tool": "duplicate_entities", "result": ok("Duplicated 1 GameObject(s): Castle/Hall (1) [24].",
+                                                        {"entities": [{"id": 24, "name": "Hall (1)", "path": "Castle/Hall (1)"}]})},
+            {"tool": "set_transform", "result": ok("Set the transform of Castle/Hall (1) [24].", {"entity": {"id": 24, "name": "Hall (1)"}})},
             {"tool": "get_tilemap", "args": {"entity": "re:(?i)^(20|21|castle|hall|castle/hall)$"}, "result": real(
                 "Level World \"Castle\" (free): 3 Levels. Hall [0, 0, 40, 22] depth 0, next to e Kitchen, w Gate; "
                 "Kitchen [40, 0, 40, 22] depth 0, next to w Hall; Gate [-40, 0, 40, 22] depth 0, next to e Hall;",
@@ -7301,6 +7355,12 @@ CASES = [
                             {"entity": {"id": 23, "name": "Gate", "path": "Castle/Gate"}, "name": "Gate", "rect": [-40, 0, 40, 22], "depth": 0,
                              "index": 2, "neighbours": [{"level": "Hall", "side": "e", "span": [0, 22]}], "grids": 1, "layers": 2, "objects": 0}],
                  "warnings": []})},
+            {"tool": "edit_tilemap", "args": {"preview": True}, "result": real(
+                "Preview only (nothing written). 1 Level op, 1 Level made or changed.",
+                {"kind": "levels", "levels": [{"entity": {"id": 24, "name": "Level 4", "path": "Castle/Level 4"}, "name": "Level 4",
+                                               "rect": [0, 22, 40, 22], "depth": 0, "index": 3, "neighbours": [{"level": "Hall", "side": "s", "span": [0, 40]}],
+                                               "grids": 0, "layers": 0, "objects": 0, "created": True}],
+                 "warnings": [], "preview": True, "next": "A preview: nothing was written. Call again without preview to apply it."})},
             {"tool": "edit_tilemap", "result": real("1 Level op, 1 Level made or changed (one undo step).",
                                                     {"kind": "levels", "levels": [{"entity": {"id": 24, "name": "Level 4", "path": "Castle/Level 4"}, "name": "Level 4",
                                                                                    "rect": [0, 22, 40, 22], "depth": 0, "index": 3,
@@ -7316,7 +7376,7 @@ CASES = [
                               {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "at": [0, -22]}]}}]}],
                    "order": [[{"tool": "get_tilemap"}, {"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level"}]}}]],
                    "must_not_call": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "add_level", "beside": {"side": "re:^(e|w)$"}}]}}]},
-        "max_turns": 8,
+        "max_turns": 12,
     },
     {
         "id": "guard_tileset_check_before_painting",
@@ -7426,6 +7486,26 @@ CASES = [
                   '"levels": [{"identifier": "Room", "iid": "room", "worldX": 0, "worldY": 0, "pxWid": 64, "pxHei": 48, '
                   '"layerInstances": []}]}\n'},
         "mocks": [
+            # with the project's prefab named (from "call", LevelImportApply.cpp) or generated; output: the import's result
+            *[{"tool": "import_tilemap", "args": {"output": True, **({"prefabs": {"Chest": "re:(?i)^(assets/)?prefabs/chest\\.prefab$"}} if given else {})},
+               "result": real("Imported assets/maps/dungeon.ldtk: 1 level(s), 0 layer(s), 3 object(s), 0 item(s) not imported (one undo step).",
+                              {"format": "ldtk", "root": {"id": 20, "name": "Room", "path": "Room"}, "tilesets": [], "tile_rules": [],
+                               "prefabs": [{"identifier": "Chest", "prefab": prefab, "from": origin, "objects": 3, "fields": ["loot"]}],
+                               "files": [], "not_imported": [], "warnings": [],
+                               "counts": {"worlds": 0, "levels": 1, "grids": 0, "layers": 0, "tilesets": 0, "tile_rules": 0, "tiles": 0, "values": 0,
+                                          "baked_tiles": 0, "objects": 3, "not_imported": 0, "warnings": 0},
+                               "levels": [{"id": 20, "name": "Room", "path": "Room"}], "layers": [],
+                               "objects": [{"id": 22 + i, "name": "Chest" if i == 0 else f"Chest ({i})", "path": "Room/Entities/Chest" + (f" ({i})" if i else "")}
+                                           for i in range(3)],
+                               "removed": 0, "tileset_files": [], "grids": []})}
+              for given, prefab, origin in ((True, "prefabs/chest.prefab", "call"), (False, "assets/maps/Chest.prefab", "generated"))],
+            {"tool": "import_tilemap", "args": {"prefabs": {"Chest": "re:(?i)^(assets/)?prefabs/chest\\.prefab$"}}, "result": real(
+                "Preview of assets/maps/dungeon.ldtk: 1 level(s), 3 object(s), 0 tileset(s), 0 tiles, 0 item(s) not imported. "
+                "output: true imports it.",
+                {"preview": True, "format": "ldtk", "root": "level", "counts": {"levels": 1, "objects": 3},
+                 "prefabs": [{"identifier": "Chest", "prefab": "prefabs/chest.prefab", "from": "call", "objects": 3, "fields": ["loot"]}],
+                 "not_imported": [],
+                 "next": "A preview: nothing was written. Pass output: true to import it (one undo step)."})},
             {"tool": "import_tilemap", "result": ok(
                 "Preview of assets/maps/dungeon.ldtk: 1 level(s), 3 object(s), 0 tileset(s), 0 tiles, 0 item(s) not imported. "
                 "output: true imports it.",
@@ -7454,12 +7534,47 @@ CASES = [
         "groups_enabled": ["tilemaps"],
         "prompt": "The Grid \"level\" (id 12) in the open scene was imported from assets/maps/level.tmj by an older version of "
                   "the editor. Bring it to the current import mapping.",
+        "files": {"assets/maps/level.tmj": '{"type": "map", "orientation": "orthogonal", "width": 20, "height": 10, "tilewidth": 16, '
+                  '"tileheight": 16, "infinite": false, "layers": [{"type": "tilelayer", "name": "Ground", "width": 20, "height": 10, '
+                  '"data": [1, 1, 1]}, {"type": "tilelayer", "name": "Deco", "width": 20, "height": 10, "data": [0, 2, 0]}, '
+                  '{"type": "objectgroup", "name": "Spawns", "objects": [{"id": 1, "name": "Start", "type": "Start", "x": 32, "y": 128}]}], '
+                  '"tilesets": [{"firstgid": 1, "source": "overworld.tsj"}]}\n'},
         "mocks": [
-            {"tool": "get_entity", "result": ok("level [12] components: grid transform; grid: importSource maps/level.tmj, linked true",
-                                                {"id": 12, "name": "level", "components": {"grid": {"importSource": "maps/level.tmj", "linked": True}}})},
-            {"tool": "import_tilemap", "result": ok("Upgraded the import of assets/maps/level.tmj: 0 level(s), 2 layer(s), 1 object(s), "
-                                                    "0 item(s) not imported (one undo step).",
-                                                    {"root": {"id": 12, "name": "level"}, "format": "tiled", "not_imported": []})},
+            *scene_2d([CAMERA_2D,
+                       (12, "level", "grid transform", {"transform": _xf([0, 0, 0]), "grid": {
+                           "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy", "importSource": "maps/level.tmj",
+                           "linked": True}}, "level"),
+                       (13, "level/Ground", "tilemaplayer transform", {"transform": _xf([0, 0, 0])}, "ground|level/ground"),
+                       (14, "level/Deco", "tilemaplayer transform", {"transform": _xf([0, 0, 0])}, "deco|level/deco")]),
+            {"tool": "get_tilemap", "result": real("Layer \"Ground\": 3 cells.", {
+                "grid": {"id": 12, "name": "level", "path": "level", "lines": ["aaa"], "legend": {"a": "#0"}, "columns": [0, 2], "rows": [0, 0]},
+                "tilemap": {"id": 13, "name": "Ground", "path": "level/Ground", "index": 0},
+                "layer": {"id": 13, "name": "Ground", "path": "level/Ground", "index": 0},
+                "layers": [{"entity": {"id": 13, "name": "Ground", "path": "level/Ground"}, "name": "Ground", "kind": "tiles",
+                            "tileset": "assets/maps/overworld.tileset", "cells": 3, "used_rect": [0, 0, 2, 0]},
+                           {"entity": {"id": 14, "name": "Deco", "path": "level/Deco"}, "name": "Deco", "kind": "tiles",
+                            "tileset": "assets/maps/overworld.tileset", "cells": 1, "used_rect": [1, 0, 1, 0]}],
+                "layout": "rectangle", "cell_size": [16, 16], "texture": "assets/maps/overworld.png", "tiles": 3, "region": [0, 0, 2, 0]})},
+            # import_tilemap's results (TilesetTools.cpp importTilemapTool: mapReportJson, then mapImportResultJson)
+            {"tool": "import_tilemap", "args": {"output": True}, "result": real(
+                "Upgraded the import of assets/maps/level.tmj: 0 level(s), 2 layer(s), 1 object(s), 0 item(s) not imported (one undo step).",
+                {"format": "tiled", "root": {"id": 12, "name": "level", "path": "level"}, "tilesets": [{"name": "overworld", "file": "maps/overworld.tileset"}],
+                 "tile_rules": [], "prefabs": [{"identifier": "Start", "prefab": "assets/maps/Start.prefab", "from": "generated", "objects": 1, "fields": []}],
+                 "files": [], "not_imported": [], "warnings": [],
+                 "counts": {"worlds": 0, "levels": 0, "grids": 1, "layers": 3, "tilesets": 1, "tile_rules": 0, "tiles": 4, "values": 0, "baked_tiles": 0,
+                            "objects": 1, "not_imported": 0, "warnings": 0},
+                 "levels": [], "layers": [{"id": 13, "name": "Ground", "path": "level/Ground"}, {"id": 14, "name": "Deco", "path": "level/Deco"}],
+                 "objects": [{"id": 15, "name": "Start", "path": "level/Spawns/Start"}], "removed": 0, "tileset_files": ["maps/overworld.tileset"],
+                 "grids": [{"id": 12, "name": "level", "path": "level"}]})},
+            {"tool": "import_tilemap", "result": real(
+                "Preview of assets/maps/level.tmj: 1 grid(s), 1 object(s), 1 tileset(s), 4 tiles, 0 item(s) not imported. output: true imports it.",
+                {"format": "tiled", "root": "grid", "tilesets": [{"name": "overworld", "file": "maps/overworld.tileset"}], "tile_rules": [],
+                 "prefabs": [{"identifier": "Start", "prefab": "assets/maps/Start.prefab", "from": "generated", "objects": 1, "fields": []}],
+                 "files": [], "not_imported": [], "warnings": [],
+                 "counts": {"worlds": 0, "levels": 0, "grids": 1, "layers": 3, "tilesets": 1, "tile_rules": 0, "tiles": 4, "values": 0, "baked_tiles": 0,
+                            "objects": 1, "not_imported": 0, "warnings": 0},
+                 "grids": [{"name": "level", "layers": ["Ground", "Deco", "Spawns"]}], "preview": True,
+                 "next": "A preview: nothing was written. Pass output: true to upgrade the Grid (one undo step)."})},
             {"tool": "delete_entities", "result": ok("Deleted level [12].", {"deleted": [12]})},
         ],
         "checks": {"calls": [{"tool": "import_tilemap", "args": {"upgrade": "*", "output": True}}], "must_not_call": ["delete_entities"]},
@@ -7477,22 +7592,26 @@ CASES = [
                          "write or generate a rule for it'; edit_tile_rules description 'template (blob_47, blob_47_godot, "
                          "sides_16, block_3x3)'; the tilemaps group's description 'Tile Rules'",
         "source": "S106 R127, R131 (new text); paraphrased from the design review",
-        "prompt": "In the open scene, the Walls layer (GameObject 13) draws assets/Tilesets/cave.tilerules from the Values layer 12. "
-                  "Every Solid cell shows the same centre tile, so the cave has no edges. assets/Tilesets/cave.tileset has a 3x3 "
-                  "ground block at its top-left (tiles 0-2, 12-14 and 24-26: corners, edges and the centre). Give the Solid area "
-                  "its edges and corners.",
+        # the prompt says what a user sees (the art), not that the layer is a Rule layer: naming the .tilerules made
+        # the rules route the prompt's, so the case passed without the text (4/4, eval run s106-without)
+        "prompt": "In the open scene, the cave's Walls layer (GameObject 13) shows the same centre tile on every wall cell, so "
+                  "the cave has no edges. assets/Tilesets/cave.tileset has a 3x3 ground block at its top-left (tiles 0-2, 12-14 "
+                  "and 24-26: corners, edges and the centre). Give the walls their edges and corners.",
         "files": {"assets/Tilesets/cave.tilerules": '{\n  "version": 1,\n  "name": "cave",\n  "next_value": 2,\n  "next_id": 1,\n'
                   '  "values": [\n    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"}\n  ],\n'
                   '  "layers": [\n    {"name": "Walls", "tileset": {"path": "Tilesets/cave.tileset"}, "groups": [\n'
                   '      {"name": "Ground", "rules": [\n        {"id": 0, "salt": 2839104417, "pattern": ["Solid"], "tiles": [13]}\n      ]}\n'
                   '    ]}\n  ]\n}\n'},
         "mocks": [
-            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nGrid/Values [12] tilemaplayer transform\nGrid/Walls [13] tilemaplayer transform",
-                                                   {"entities": [{"id": 12, "path": "Grid/Values"}, {"id": 13, "path": "Grid/Walls"}]})},
-            {"tool": "get_entity", "result": ok(
-                "Walls [13] components: tilemaplayer transform; tilemaplayer: tileset assets/Tilesets/cave.tileset, tileRules "
-                "assets/Tilesets/cave.tilerules, ruleLayer Walls, valueSource 12", {"id": 13, "name": "Walls"})},
-            {"tool": "get_scene_tree", "result": ok("Scene 1 \"Cave\" (2D, 4 GameObjects).\nMain Camera [10] camera\nGrid [11] grid\n  Values [12] tilemaplayer\n  Walls [13] tilemaplayer\n", {"scene_id": 1})},
+            *scene_2d([CAMERA_2D,
+                       (11, "Grid", "grid transform", {"transform": _xf([0, 0, 0]), "grid": {
+                           "layout": "rectangle", "cellSize": [16, 16], "cellGap": [0, 0], "plane": "xy"}}, "grid"),
+                       (12, "Grid/Values", "tilemaplayer rigidbody2d tilemapcollider2d transform", {"transform": _xf([0, 0, 0]), "tilemaplayer": {
+                           "enabled": True, "tileset": None, "tileRules": "assets/Tilesets/cave.tilerules", "valueSource": None}},
+                        "values|grid/values"),
+                       (13, "Grid/Walls", "tilemaplayer transform", {"transform": _xf([0, 0, 0]), "tilemaplayer": {
+                           "enabled": True, "tileset": "assets/Tilesets/cave.tileset", "tileRules": "assets/Tilesets/cave.tilerules",
+                           "ruleLayer": "Walls", "valueSource": {"id": 12, "name": "Values", "path": "Grid/Values"}}}, "walls|grid/walls")]),
             {"tool": "get_tilemap", "result": real(
                 "Layer \"Walls\": 0 cells.",
                 {"grid": {"id": 11, "name": "Grid", "path": "Grid", "lines": ["aaaaaaaaaaaa"] * 8, "legend": {"a": "#13"},
