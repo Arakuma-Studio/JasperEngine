@@ -3035,6 +3035,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(jasperengineSymbols "${CMAKE_BINARY_DIR}/symbols")
         if(MSVC)
             set_target_properties(${APP_NAME} PROPERTIES PDB_OUTPUT_DIRECTORY "${jasperengineSymbols}")
+        elseif(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode")
+            # Xcode writes the dSYM and strips the product itself: under it $<TARGET_FILE> holds
+            # ${EFFECTIVE_PLATFORM_NAME}, which a post-build command's script leaves unexpanded (an
+            # exported iOS project's simulator build failed in dsymutil)
+            set_target_properties(${APP_NAME} PROPERTIES
+                XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
+                XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "${jasperengineSymbols}"
+                XCODE_ATTRIBUTE_DEPLOYMENT_POSTPROCESSING "YES"
+                XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT "YES"
+                XCODE_ATTRIBUTE_STRIP_STYLE "non-global")
         elseif(APPLE)
             add_custom_command(TARGET ${APP_NAME} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${jasperengineSymbols}"
