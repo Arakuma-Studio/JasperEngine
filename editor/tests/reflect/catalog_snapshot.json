@@ -1221,6 +1221,16 @@
      8,
      true
     ],
+    "submeshes[].material.uvTransform.offset": [
+     4,
+     0,
+     true
+    ],
+    "submeshes[].material.uvTransform.scale": [
+     4,
+     0,
+     true
+    ],
     "submeshes[].primitiveType": [
      13,
      8,
@@ -31550,6 +31560,16 @@
    "submeshes[N].material.stochasticTiling": [
     0,
     8,
+    true
+   ],
+   "submeshes[N].material.uvTransform.offset": [
+    4,
+    0,
+    true
+   ],
+   "submeshes[N].material.uvTransform.scale": [
+    4,
+    0,
     true
    ],
    "submeshes[N].primitiveType": [

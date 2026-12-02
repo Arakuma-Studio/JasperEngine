@@ -113,6 +113,19 @@ number. A unit the type cannot take draws as its neighbour (lux and candela, the
 a black body; its `color` then filters that (the Inspector labels it Filter). The conversion is
 on the CPU, only when a light or the EV100 changes.
 
+## Tiling and Offset
+
+Tiling (`uvTransform.scale`, default `[1, 1]`) and Offset (`uvTransform.offset`, default
+`[0, 0]`) of a built-in Lit material repeat and move its maps on the first UV set: the UV read is
+`uv * scale + offset`. The second UV set (lightmaps, secondary maps) is not moved, as in Unity.
+Set them in the material's Inspector rows, with `set_properties`
+`submeshes[i].material.uvTransform.scale` / `.offset`, a material's `uvTransform` in
+`create_material` / `update_material` and `.material` files, or Lua `m.uvScale` / `m.uvOffset`.
+They work with Stochastic Tiling and hex tiling. A submesh away from the defaults draws through
+its texture rect, so it draws outside GPU instancing batches; at the defaults nothing changes.
+A glTF's one `KHR_texture_transform` for the material's maps loads as them. A library shader
+has its own `tiling` property.
+
 ## Hex tiling
 
 - On a material (`pbr.hex.enabled`): every texture of UV set 0 is sampled on three randomly
@@ -144,8 +157,9 @@ keeps them. Desktop exports and the editor draw everything. The Inspector footer
 `_specular`, `_ior` and `_emissive_strength` load into the lobes, clamped to the
 specifications' ranges (a non-finite value takes its default, with one warning per model).
 `KHR_materials_unlit` loads as the library Unlit shader (Lighting None). An extension the
-engine does not read is named in one warning (`KHR_texture_transform`: the textures draw
-untransformed); a required one is an error, and the model still loads. An edited lobe of a
+engine does not read is named in one warning; a required one is an error, and the model still
+loads. `KHR_texture_transform` loads as Tiling and Offset (above) or is baked into the UVs
+(docs/model-loading.md). An edited lobe of a
 model's submesh survives a reload of the model.
 
 ## Presets

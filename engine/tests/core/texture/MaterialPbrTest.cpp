@@ -109,9 +109,11 @@ namespace {
 }
 
 TEST(MaterialPbr, SizeBudget){
-    // the pointer, emissiveStrength and their padding: no more than 16 bytes in each of the 16
-    // materials inline in a MeshComponent
-    EXPECT_LE(sizeof(Material), sizeof(PreLobesMaterial) + 16);
+    // the pointers (the lobes, the palette bindings and, since #592 with the owner's approval of
+    // 2026-12-01, Tiling and Offset), emissiveStrength and their padding: no more than 24 bytes in
+    // each of the 16 materials inline in a MeshComponent (2736 bytes before #592, 2744 after, on
+    // x86-64 GCC)
+    EXPECT_LE(sizeof(Material), sizeof(PreLobesMaterial) + 24);
     EXPECT_EQ(sizeof(OutOfLineValue<MaterialPbrExtensions>), sizeof(void*));
 }
 

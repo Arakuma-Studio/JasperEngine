@@ -16,7 +16,7 @@ A file that uses none of these extensions costs a walk over its JSON objects.
 |---|---|---|
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` | decodes every compressed bufferView (all modes and filters) into its fallback buffer, after checking its stride, count, sizes and offsets | yes |
 | `KHR_mesh_quantization` | widens integer positions (and what the vertex layout cannot bind) to floats; keeps normalized normals, tangents, UVs and colours on the GPU (BYTE4N, SHORT4N, SHORT2N, USHORT2N, UBYTE4N); the node's dequantization transform applies as any node transform | yes |
-| `KHR_texture_transform` | bakes the transform into the UVs of each texture set (see below) | yes |
+| `KHR_texture_transform` | one shared transform: the material's Tiling and Offset; otherwise baked into the UVs of each texture set (see below) | yes |
 | `KHR_texture_basisu` | the KTX2 image is the texture, transcoded by the Basis transcoder (the editor and web players have it) | web; native games load the cooked texture |
 | `EXT_mesh_gpu_instancing` | the node's copies draw as the instances of its mesh (an Instanced Mesh, TRANSLATION, ROTATION and SCALE) | yes |
 | `MSFT_lod` | loads the highest level only; the lower levels are kept for the cook, which folds them into the mesh's LOD levels | yes |
@@ -29,10 +29,16 @@ Normalized animation outputs (rotation keys as 16-bit integers) are converted to
 
 ### Texture transforms
 
-The engine draws two UV sets and has no per-texture UV transform, so the transform is baked into
-the UVs (a copy per primitive and transform; the source data stays as it was):
+A material has one Tiling and Offset (`Material::uvTransform`, of the first UV set), and the
+engine draws two UV sets with no per-texture transform:
 
-- One transform on a UV set (the usual case, also gltfpack's quantized UVs): that set's UVs move.
+- One transform without rotation on every texture of the first UV set, none on the second, the
+  UVs floats (not a quantized model's, whose transform is its dequantization): the material's
+  Tiling (`scale`) and Offset (`offset`), editable in the Inspector; the UVs stay as authored.
+- Otherwise the transform is baked into the UVs (a copy per primitive and transform; the source
+  data stays as it was):
+- One transform on a UV set (with a rotation, on the second set, or gltfpack's quantized UVs):
+  that set's UVs move.
 - Two on one set and the second set free: the second transform goes to a new second UV set, and
   its textures read it.
 - More than that: the first texture's transform is used for all the textures of that set, with a

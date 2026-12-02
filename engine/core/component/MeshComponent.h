@@ -88,6 +88,8 @@ namespace jasperengine{
         SubmeshOverride_ShaderPalettes           = 1ull << 34,
         // the submesh's Property Overrides (S94 F7): a model file never sets them
         SubmeshOverride_PropertyOverrides        = 1ull << 35,
+        // material.uvTransform (Tiling and Offset, #592)
+        SubmeshOverride_UvTransform              = 1ull << 36,
 
         SubmeshOverride_ShaderLibrary = SubmeshOverride_Shader | SubmeshOverride_ShaderParams |
                                         SubmeshOverride_ShaderTextures | SubmeshOverride_ShaderFeatures |
@@ -379,6 +381,7 @@ namespace jasperengine{
         int slotVSGBufferParams = -1;
         int slotVSGBufferFoliage = -1;
         int slotVSGBufferFade = -1;
+        int slotVSGBufferSprite = -1;   // 'Trt': the texture rect
         int slotFSGBufferMaterial = -1;
         unsigned int sizeFSGBufferMaterial = 0; // reflected: 3 vec4 with Stochastic Tiling, else 2
         int slotVSGBufferSkinning = -1;
