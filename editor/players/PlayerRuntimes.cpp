@@ -324,19 +324,19 @@ std::string PlayerRuntimes::localRuntimeHint(const std::string& id, const std::s
         where = "a Mac with Xcode";
         label = "iOS";
         sourcePlatform = "ios";
-        sourceBuild = "./jasperengine.py --platform ios-xcode on a Mac";
+        sourceBuild = "./jasperengine.py --platform ios-xcode builds on a Mac";
     } else if (platform == "macos") {
         script = "tools/ci/players-apple.sh macos-" + (backend.empty() ? std::string("metal") : backend) + " " + flavour;
         where = "a Mac with Xcode and Ninja";
         label = "macOS";
         sourcePlatform = "macos";
-        sourceBuild = "./jasperengine.py --platform macos on a Mac";
+        sourceBuild = "./jasperengine.py --platform macos builds on a Mac";
     } else if (platform == "windows") {
         script = "tools/ci/players-windows.sh " + (backend.empty() ? std::string("d3d11") : backend) + " " + flavour;
         where = "Windows with Visual Studio (Git Bash in an x64 developer prompt)";
         label = "Windows";
         sourcePlatform = "windows";
-        sourceBuild = "./jasperengine.py --platform windows on Windows";
+        sourceBuild = "./jasperengine.py --platform windows builds on Windows";
     } else {
         return "a development editor uses local players: tools/build.sh players, then --players-dir or JASPER_PLAYERS_DIR";
     }
@@ -345,7 +345,7 @@ std::string PlayerRuntimes::localRuntimeHint(const std::string& id, const std::s
     return "a development editor uses local players, and " + label + " player runtimes are built on " + where + ": " + script +
            " there, from this editor's commit, then --players-dir or JASPER_PLAYERS_DIR at its build/players (a released editor "
            "downloads them). On this computer, Export source (`jasperengine-editor export --platform " + sourcePlatform +
-           "`) writes the project that " + sourceBuild + " builds";
+           "`) writes the project that " + sourceBuild;
 }
 
 const std::vector<PlayerArchiveHash>& PlayerRuntimes::releaseHashes() {
