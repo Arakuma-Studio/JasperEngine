@@ -112,6 +112,47 @@ namespace {
         float previousUpdateTime = 0.0f;
         std::vector<Entity> bodies;
         uint64_t stepsRun = 0;
+        // the levels' inputs from C++ instead of their Lua scripts (runRebuilt): the same per step,
+        // whatever the script runtime does with GameObjects made in a scene that ran before
+        struct Driven {
+            Entity entity;
+            std::string script;
+            Vector3 base;
+            int steps = 0;
+        };
+        bool scriptedInputs = true;
+        Scene* drivenScene = nullptr;
+        std::vector<Driven> driven;
+
+        // the scripts' work (PUSHER_3D, LIFT_3D, PUSHER_2D, LIFT_2D) for one fixed step
+        void driveInputs() {
+            for (Driven& d : driven) {
+                const int n = ++d.steps;
+                const double t = n;
+                if (d.script == "Lift3D") {
+                    Rigidbody(drivenScene, d.entity).movePosition(Vector3(d.base.x + 2.0f * (float)std::sin(t * 0.03), d.base.y + 0.5f * (float)std::sin(t * 0.05), d.base.z));
+                } else if (d.script == "Pusher3D") {
+                    Rigidbody rb(drivenScene, d.entity);
+                    if (n % 37 < 9) rb.applyForce(Vector3(1500.0f * (float)std::sin(t * 0.1), 0.0f, 900.0f));
+                    if (n == 50) rb.applyImpulse(Vector3(0.0f, 2500.0f, -400.0f));
+                } else if (d.script == "Lift2D") {
+                    Rigidbody2D(drivenScene, d.entity).movePosition(Vector2(d.base.x + 96.0f * (float)std::sin(t * 0.04), d.base.y + 32.0f * (float)std::sin(t * 0.07)));
+                } else if (d.script == "Pusher2D") {
+                    Rigidbody2D rb(drivenScene, d.entity);
+                    if (n % 29 < 7) rb.applyForceToCenter(Vector2(40.0f * (float)std::sin(t * 0.13), 0.0f), true);
+                    if (n == 40) rb.applyLinearImpulseToCenter(Vector2(-3.0f, 6.0f), true);
+                }
+            }
+        }
+
+        void input(Scene* scene, Entity e, const std::string& script) {
+            if (scriptedInputs) {
+                addScript(scene, e, script);
+                return;
+            }
+            drivenScene = scene;
+            driven.push_back({e, script, scene->getComponent<Transform>(e).position, 0});
+        }
 
         void SetUp() override {
             ScriptTest::SetUp();
@@ -121,7 +162,10 @@ namespace {
             writeScript("Lift3D", LIFT_3D);
             writeScript("Pusher2D", PUSHER_2D);
             writeScript("Lift2D", LIFT_2D);
-            Engine::onFixedUpdate.add("determinism-steps", std::function<void()>([this]() { stepsRun++; }));
+            Engine::onFixedUpdate.add("determinism-steps", std::function<void()>([this]() {
+                stepsRun++;
+                driveInputs();
+            }));
         }
 
         void TearDown() override {
@@ -180,10 +224,10 @@ namespace {
                        BodyType::DYNAMIC, hull(i));
             }
             const Entity lift = body3D(scene, "Lift", Vector3(3, 0.3f, 3), BodyType::KINEMATIC, box(Vector3(2, 0.2f, 2)));
-            addScript(scene, lift, "Lift3D");
+            input(scene, lift, "Lift3D");
             body3D(scene, "Rider", Vector3(3, 1.0f, 3), BodyType::DYNAMIC, box(Vector3(0.5f, 0.5f, 0.5f)));
             const Entity pushed = body3D(scene, "Pushed", Vector3(-4, 0.6f, -2), BodyType::DYNAMIC, box(Vector3(1, 1, 1)));
-            addScript(scene, pushed, "Pusher3D");
+            input(scene, pushed, "Pusher3D");
         }
 
         Entity body2D(Scene* scene, const std::string& name, const Vector3& position, BodyType type) {
@@ -212,12 +256,12 @@ namespace {
             }
             const Entity lift = body2D(scene, "Lift", Vector3(420, 200, 0), BodyType::KINEMATIC);
             Rigidbody2D(scene, lift).createCenteredBoxCollider(128.0f, 16.0f);
-            addScript(scene, lift, "Lift2D");
+            input(scene, lift, "Lift2D");
             const Entity rider = body2D(scene, "Rider", Vector3(420, 240, 0), BodyType::DYNAMIC);
             Rigidbody2D(scene, rider).createCenteredBoxCollider(24.0f, 24.0f);
             const Entity ball = body2D(scene, "Ball", Vector3(-500, 40, 0), BodyType::DYNAMIC);
             Rigidbody2D(scene, ball).createCircleCollider(Vector2(0, 0), 20.0f);
-            addScript(scene, ball, "Pusher2D");
+            input(scene, ball, "Pusher2D");
         }
 
         // a body's pose and velocity, as floats
@@ -333,6 +377,83 @@ namespace {
             return "";
         }
 
+        // a level rebuilt in place (#463): a scene running with a player body that stays, the level
+        // made after `history` (other levels and the same one run, their GameObjects destroyed
+        // with their scripts, the player knocked about), the player put back where it started,
+        // scene:rebuildPhysics() before the level's first step, then `steps` steps. With an empty history it is the
+        // level's first load in a fresh Play
+        template <typename Player, typename Level>
+        Trace runRebuilt(Player player, Level level, const std::vector<Level>& history, int steps) {
+            Engine::removeAllScenes();
+            bodies.clear();
+            stepsRun = 0;
+            scriptedInputs = false;
+            driven.clear();
+            Scene* scene = newScene();
+            const Entity kept = player(scene);
+            const Transform start = scene->getComponent<Transform>(kept);
+            Engine::setScene(scene);
+            setScene("rebuildScene", scene);
+            auto clearLevel = [&]() {
+                for (Entity e : bodies) {
+                    if (e != kept) lua("GameObject.destroy(GameObject(rebuildScene, " + std::to_string(e) + "))");
+                }
+                bodies.assign(1, kept);
+                driven.clear();
+                frame();
+            };
+            Trace before;
+            for (const Level& earlier : history) {
+                earlier(scene);
+                LuaBinding::initializeLuaScripts(scene);
+                runFrames(scene, before, 1, 40);
+                clearLevel();
+            }
+            level(scene);
+            LuaBinding::initializeLuaScripts(scene);
+            Transform& transform = scene->getComponent<Transform>(kept);
+            transform.position = start.position;
+            transform.rotation = start.rotation;
+            transform.needUpdate = true;
+            scene->getSystem<RenderSystem>()->updateTransform(transform, kept);
+            transform.needUpdate = false;
+            EXPECT_EQ(lua("return rebuildScene:rebuildPhysics()"), "true") << "outside the physics step it rebuilds at once";
+            lua("rebuildScene = nil");
+            stepsRun = 0;
+            Trace trace;
+            runFrames(scene, trace, 1, steps);
+            driven.clear();
+            scriptedInputs = true;
+            return trace;
+        }
+
+        Entity player2D(Scene* scene) {
+            const Entity e = body2D(scene, "Player", Vector3(-320, 200, 0), BodyType::DYNAMIC);
+            Rigidbody2D(scene, e).createCenteredBoxCollider(30.0f, 40.0f);
+            return e;
+        }
+
+        Entity player3D(Scene* scene) {
+            return body3D(scene, "Player", Vector3(6, 1.5f, 6), BodyType::DYNAMIC, box(Vector3(0.8f, 1.6f, 0.8f)));
+        }
+
+        // another 2D level: other bodies in other places
+        void otherLevel2D(Scene* scene) {
+            const Entity ground = body2D(scene, "Floor", Vector3(0, -40, 0), BodyType::STATIC);
+            Rigidbody2D(scene, ground).createCenteredBoxCollider(1600.0f, 40.0f);
+            for (int i = 0; i < 6; i++) {
+                const Entity e = body2D(scene, "Crate" + std::to_string(i), Vector3(-300.0f + 90.0f * (float)i, 120.0f + 30.0f * (float)i, 0), BodyType::DYNAMIC);
+                Rigidbody2D(scene, e).createCenteredBoxCollider(40.0f, 40.0f);
+            }
+        }
+
+        void otherLevel3D(Scene* scene) {
+            body3D(scene, "Floor", Vector3(0, -1.0f, 0), BodyType::STATIC, box(Vector3(30, 1, 30)));
+            for (int i = 0; i < 6; i++) {
+                body3D(scene, "Crate" + std::to_string(i), Vector3(-2.0f + 0.9f * (float)i, 1.0f + 1.2f * (float)i, 0.5f), BodyType::DYNAMIC, box(Vector3(1, 1, 1)));
+            }
+        }
+
         static size_t firstDifference(const Trace& a, const Trace& b) {
             for (size_t i = 0; i < a.hashes.size() && i < b.hashes.size(); i++) {
                 if (a.hashes[i] != b.hashes[i]) return i;
@@ -422,6 +543,94 @@ TEST_F(SimulationDeterminism, ARestarted2DWorldRunsALevelAsAFreshOne) {
     EXPECT_EQ(firstDifference(fresh, reused), (size_t)-1) << "the level in restarted worlds left the fresh run at frame "
                                                           << firstDifference(fresh, reused) << "; after frame 0: "
                                                           << firstBodyDifference(fresh, reused);
+}
+
+// #463: a level rebuilt in place inside one running scene, after other levels and after itself,
+// runs bit for bit as its first load in a fresh Play once scene:rebuildPhysics() makes the worlds
+// again from the components (the bodies in hierarchy order, still, where their Transforms are)
+TEST_F(SimulationDeterminism, ALevelRebuiltInPlaceRunsAsAFreshPlay2D) {
+    using Level = std::function<void(Scene*)>;
+    auto player = [this](Scene* scene) { return player2D(scene); };
+    const Level level = [this](Scene* scene) { level2D(scene); };
+    const Level other = [this](Scene* scene) { otherLevel2D(scene); };
+    const Trace fresh = runRebuilt(player, level, {}, STEPS);
+    const Trace again = runRebuilt(player, level, {other, level, other}, STEPS);
+    EXPECT_EQ(firstDifference(fresh, again), (size_t)-1) << "the rebuilt level left the fresh Play at frame "
+                                                        << firstDifference(fresh, again) << "; after frame 0: "
+                                                        << firstBodyDifference(fresh, again);
+    EXPECT_NE(fresh.hashes.front(), fresh.hashes.back()) << "the level moved";
+}
+
+TEST_F(SimulationDeterminism, ALevelRebuiltInPlaceRunsAsAFreshPlay3D) {
+    using Level = std::function<void(Scene*)>;
+    auto player = [this](Scene* scene) { return player3D(scene); };
+    const Level level = [this](Scene* scene) { level3D(scene); };
+    const Level other = [this](Scene* scene) { otherLevel3D(scene); };
+    const Trace fresh = runRebuilt(player, level, {}, STEPS);
+    const Trace again = runRebuilt(player, level, {other, level, other}, STEPS);
+    EXPECT_EQ(firstDifference(fresh, again), (size_t)-1) << "the rebuilt level left the fresh Play at frame "
+                                                        << firstDifference(fresh, again) << "; after frame 0: "
+                                                        << firstBodyDifference(fresh, again);
+    EXPECT_NE(fresh.hashes.front(), fresh.hashes.back()) << "the level moved";
+}
+
+// what scripts see of a rebuild: no collision Exit or Enter for the contacts that still touch, the
+// same Rigidbody2D handle working, a raycast in the same frame hitting the new ground, the
+// velocities zeroed (kept with rebuildPhysics(true)), and a call from a contact callback deferred
+// to the end of that step (it returns false)
+TEST_F(SimulationDeterminism, ARebuildKeepsWhatScriptsHold) {
+    writeScript("ContactCount",
+        "local M = {}\n"
+        "function M:init() contacts = { enter = 0, exit = 0 } end\n"
+        "function M:onCollisionEnter2D(c) contacts.enter = contacts.enter + 1 end\n"
+        "function M:onCollisionExit2D(c) contacts.exit = contacts.exit + 1 end\n"
+        "return M\n");
+    Engine::setFixedDeltatime(STEP);
+    Scene* scene = newScene();
+    const Entity ground = body2D(scene, "Ground", Vector3(0, 0, 0), BodyType::STATIC);
+    Rigidbody2D(scene, ground).createCenteredBoxCollider(2000.0f, 40.0f);
+    const Entity crate = body2D(scene, "Crate", Vector3(0, 60, 0), BodyType::DYNAMIC);
+    Rigidbody2D(scene, crate).createCenteredBoxCollider(40.0f, 40.0f);
+    addScript(scene, crate, "ContactCount");
+    const Entity mover = body2D(scene, "Mover", Vector3(-600, 400, 0), BodyType::DYNAMIC);
+    Rigidbody2D(scene, mover).createCircleCollider(Vector2(0, 0), 10.0f);
+    Rigidbody2D(scene, mover).setGravityScale(0.0f);
+    LuaBinding::initializeLuaScripts(scene);
+    Engine::setScene(scene);
+    setScene("keepScene", scene);
+    lua("crateBody = Rigidbody2D(keepScene, " + std::to_string(crate) + ")");
+    for (int i = 0; i < 90; i++) frame();
+    ASSERT_EQ(lua("return contacts.enter .. ' ' .. contacts.exit"), "1 0") << "the crate landed and rests";
+    Rigidbody2D(scene, mover).setLinearVelocity(Vector2(120.0f, 0.0f));
+    frame();
+
+    // kept: the moving body goes on as fast
+    const Vector2 moving = Rigidbody2D(scene, mover).getLinearVelocity();
+    EXPECT_EQ(lua("return keepScene:rebuildPhysics(true)"), "true");
+    EXPECT_EQ(Rigidbody2D(scene, mover).getLinearVelocity().x, moving.x) << "rebuildPhysics(true) keeps the velocity";
+    // default: still
+    EXPECT_EQ(lua("return keepScene:rebuildPhysics()"), "true");
+    EXPECT_EQ(Rigidbody2D(scene, mover).getLinearVelocity().x, 0.0f) << "rebuildPhysics() makes the bodies still";
+    // the handle a script kept, and a query in the same frame
+    EXPECT_EQ(lua("return string.format('%.0f', crateBody.position.y)"), "40") << "the old handle reads the new body";
+    EXPECT_EQ(lua("local hit = Physics2D.raycast(keepScene, Vector2(300, 200), Vector2(0, -1), 1000) return hit ~= nil and hit.hit"), "true")
+        << "a raycast right after the rebuild hits the new ground";
+    for (int i = 0; i < 30; i++) frame();
+    EXPECT_EQ(lua("return contacts.enter .. ' ' .. contacts.exit"), "1 0") << "no Exit, no second Enter for a contact that still touches";
+
+    // from a contact callback: after the step
+    writeScript("RebuildOnHit",
+        "local M = {}\n"
+        "function M:onCollisionEnter2D(c) rebuildAnswer = tostring(self.scene:rebuildPhysics()) end\n"
+        "return M\n");
+    const Entity ball = body2D(scene, "Ball", Vector3(200, 200, 0), BodyType::DYNAMIC);
+    Rigidbody2D(scene, ball).createCircleCollider(Vector2(0, 0), 12.0f);
+    addScript(scene, ball, "RebuildOnHit");
+    LuaBinding::initializeLuaScripts(scene);
+    for (int i = 0; i < 120 && lua("return rebuildAnswer") == ""; i++) frame();
+    EXPECT_EQ(lua("return rebuildAnswer"), "false") << "inside the step's callbacks the rebuild is deferred";
+    EXPECT_EQ(Rigidbody2D(scene, ball).getLinearVelocity().y, 0.0f) << "and ran when the step was over";
+    lua("keepScene = nil; crateBody = nil; contacts = nil; rebuildAnswer = nil");
 }
 
 }  // namespace SimulationDeterminismTest_cpp

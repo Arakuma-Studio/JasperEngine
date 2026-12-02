@@ -4336,7 +4336,7 @@ void PhysicsSystem::load(){
     if (editTime){
         return;
     }
-    loadBodies();
+    loadBodies(false);
 }
 
 void PhysicsSystem::setEditTime(bool value){
@@ -4347,57 +4347,86 @@ bool PhysicsSystem::isEditTime() const{
     return editTime;
 }
 
-void PhysicsSystem::loadBodies(){
+
+namespace {
+
+    // the entities with a component of type T: in the component array's order, or in the
+    // scene's hierarchy order (the Transforms' array), which follows what made them and not
+    // what came and went before (a rebuild's creation order)
+    template <typename T>
+    std::vector<Entity> physicsEntitiesInOrder(Scene* scene, bool hierarchyOrder){
+        std::vector<Entity> out;
+        auto components = scene->getComponentArray<T>();
+        out.reserve(components->size());
+        if (!hierarchyOrder){
+            for (size_t i = 0; i < components->size(); i++) out.push_back(components->getEntity(i));
+            return out;
+        }
+        auto transforms = scene->getComponentArray<Transform>();
+        for (size_t i = 0; i < transforms->size(); i++){
+            const Entity entity = transforms->getEntity(i);
+            if (scene->findComponent<T>(entity)) out.push_back(entity);
+        }
+        // one without a Transform (none in a scene the editor makes) after the others
+        if (out.size() < components->size()){
+            for (size_t i = 0; i < components->size(); i++){
+                const Entity entity = components->getEntity(i);
+                if (!scene->findComponent<Transform>(entity)) out.push_back(entity);
+            }
+        }
+        return out;
+    }
+
+}
+
+void PhysicsSystem::loadBodies(bool hierarchyOrder){
     // A newly loaded scene can receive a variable-timestep gameplay update before
     // the fixed-step accumulator has enough time for its first physics update.
     // Materialize physics objects now so Rigidbody2D/Rigidbody APIs are valid from the
     // first gameplay callback, but do not advance either physics world here.
 #ifdef JASPERENGINE_PHYSICS_2D
-    auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
-    for (size_t i = 0; i < bodies2d->size(); i++){
-        Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
-        Entity entity = bodies2d->getEntity(i);
-
+    for (Entity entity : physicsEntitiesInOrder<Rigidbody2DComponent>(scene, hierarchyOrder)){
+        Rigidbody2DComponent& body = scene->getComponent<Rigidbody2DComponent>(entity);
         if (body.attachToParentBody && attachChild2D(entity, body)){
             continue;
         }
-        if (loadRigidbody2D(entity) && b2Body_IsValid(body.body)){
-            updateRigidbody2DPosition(scene->getSignature(entity), entity, body);
+        if (loadRigidbody2D(entity)){
+            // made again: a component reference may have moved with the arrays
+            Rigidbody2DComponent& made = scene->getComponent<Rigidbody2DComponent>(entity);
+            if (b2Body_IsValid(made.body)){
+                updateRigidbody2DPosition(scene->getSignature(entity), entity, made);
+            }
         }
     }
     composeAttached2D();
 
-    auto joints2d = scene->getComponentArray<Joint2DComponent>();
-    for (size_t i = 0; i < joints2d->size(); i++){
-        Joint2DComponent& joint = joints2d->getComponentFromIndex(i);
-        if ((joint.needUpdateJoint || !b2Joint_IsValid(joint.joint))
-            && loadJoint2D(joints2d->getEntity(i), joint)){
+    for (Entity entity : physicsEntitiesInOrder<Joint2DComponent>(scene, hierarchyOrder)){
+        Joint2DComponent& joint = scene->getComponent<Joint2DComponent>(entity);
+        if ((joint.needUpdateJoint || !b2Joint_IsValid(joint.joint)) && loadJoint2D(entity, joint)){
             joint.needUpdateJoint = false;
         }
     }
 #endif
 
 #ifdef JASPERENGINE_PHYSICS_3D
-    auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
-    for (size_t i = 0; i < bodies3d->size(); i++){
-        RigidbodyComponent& body = bodies3d->getComponentFromIndex(i);
-        Entity entity = bodies3d->getEntity(i);
-
+    for (Entity entity : physicsEntitiesInOrder<RigidbodyComponent>(scene, hierarchyOrder)){
+        RigidbodyComponent& body = scene->getComponent<RigidbodyComponent>(entity);
         if (body.attachToParentBody && attachChild3D(entity, body)){
             continue;
         }
-        if (loadRigidbody(entity) && !body.body.IsInvalid()){
-            updateRigidbodyPosition(scene->getSignature(entity), entity, body);
+        if (loadRigidbody(entity)){
+            RigidbodyComponent& made = scene->getComponent<RigidbodyComponent>(entity);
+            if (!made.body.IsInvalid()){
+                updateRigidbodyPosition(scene->getSignature(entity), entity, made);
+            }
         }
     }
     // S96 WP-C: the children's colliders in their ancestors' bodies from the first frame
     composeAttached3D();
 
-    auto joints3d = scene->getComponentArray<Joint3DComponent>();
-    for (size_t i = 0; i < joints3d->size(); i++){
-        Joint3DComponent& joint = joints3d->getComponentFromIndex(i);
-        if ((joint.needUpdateJoint || !joint.joint)
-            && loadJoint3D(joints3d->getEntity(i), joint)){
+    for (Entity entity : physicsEntitiesInOrder<Joint3DComponent>(scene, hierarchyOrder)){
+        Joint3DComponent& joint = scene->getComponent<Joint3DComponent>(entity);
+        if ((joint.needUpdateJoint || !joint.joint) && loadJoint3D(entity, joint)){
             joint.needUpdateJoint = false;
         }
     }
@@ -4441,7 +4470,7 @@ void PhysicsSystem::loadForScripts(){
     loadBodies();
 }
 
-void PhysicsSystem::restartWorlds(){
+void PhysicsSystem::restartWorlds(bool keepContactPairs){
 #ifdef JASPERENGINE_PHYSICS_2D
     if (!steppingWorld2D && b2World_IsValid(world2D)){
         // the controllers hold the bodies they stand on
@@ -4475,7 +4504,7 @@ void PhysicsSystem::restartWorlds(){
         pendingRefilter2D.clear();
         movedBodies2D.clear();
         contacts2D = makeContactState2D();
-        contactTracker2D.clear();
+        if (!keepContactPairs) contactTracker2D.clear();
     }
 #endif
 #ifdef JASPERENGINE_PHYSICS_3D
@@ -4524,11 +4553,76 @@ void PhysicsSystem::restartWorlds(){
         pendingTypeChanges3D.clear();
         pendingFreezes3D.clear();
         rawContacts3D->clear();
-        contactTracker3D.clear();
+        if (!keepContactPairs) contactTracker3D.clear();
         characters3D = std::make_unique<CharacterControllerSystem>(scene, this);
         vehicles3D = std::make_unique<VehicleSystem>(scene, this);
     }
 #endif
+}
+
+bool PhysicsSystem::rebuildWorlds(bool keepVelocities){
+    if (inPhysicsUpdate){
+        // inside the step or its callbacks: at the end of this fixedUpdate, the last call's option
+        rebuildPending = true;
+        rebuildPendingKeepVelocities = keepVelocities;
+        return false;
+    }
+    // the bodies' velocities in the units of their worlds, read before the worlds go
+#ifdef JASPERENGINE_PHYSICS_2D
+    std::vector<std::pair<Entity, b2Vec2>> linear2D;
+    std::vector<std::pair<Entity, float>> angular2D;
+    if (keepVelocities && b2World_IsValid(world2D)){
+        auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
+        for (size_t i = 0; i < bodies2d->size(); i++){
+            const Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
+            if (!b2Body_IsValid(body.body) || body.type == BodyType::STATIC) continue;
+            linear2D.emplace_back(bodies2d->getEntity(i), b2Body_GetLinearVelocity(body.body));
+            angular2D.emplace_back(bodies2d->getEntity(i), b2Body_GetAngularVelocity(body.body));
+        }
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    struct Velocity3D{ Entity entity; JPH::Vec3 linear; JPH::Vec3 angular; };
+    std::vector<Velocity3D> velocities3D;
+    if (keepVelocities && world3DReady){
+        JPH::BodyInterface& bodies = getBodyInterface3D();
+        auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
+        for (size_t i = 0; i < bodies3d->size(); i++){
+            const RigidbodyComponent& body = bodies3d->getComponentFromIndex(i);
+            if (body.body.IsInvalid() || body.type == BodyType::STATIC) continue;
+            velocities3D.push_back({bodies3d->getEntity(i), bodies.GetLinearVelocity(body.body), bodies.GetAngularVelocity(body.body)});
+        }
+    }
+#endif
+    // the pairs touching stay known: what still touches after the rebuild stays (no Exit and Enter
+    // again), what no longer does exits at the next step as it would have
+    restartWorlds(true);
+    // the editor's edit-time scene keeps its worlds empty (load)
+    if (editTime){
+        return true;
+    }
+    // made in the scene's hierarchy order, which follows what made the GameObjects and not what
+    // came and went before: the same scene state gives the same worlds
+    loadBodies(true);
+#ifdef JASPERENGINE_PHYSICS_2D
+    for (size_t i = 0; i < linear2D.size(); i++){
+        const Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(linear2D[i].first);
+        if (!body || !b2Body_IsValid(body->body) || body->type == BodyType::STATIC) continue;
+        b2Body_SetLinearVelocity(body->body, linear2D[i].second);
+        b2Body_SetAngularVelocity(body->body, angular2D[i].second);
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    if (!velocities3D.empty()){
+        JPH::BodyInterface& bodies = getBodyInterface3D();
+        for (const Velocity3D& velocity : velocities3D){
+            const RigidbodyComponent* body = scene->findComponent<RigidbodyComponent>(velocity.entity);
+            if (!body || body->body.IsInvalid() || body->type == BodyType::STATIC) continue;
+            bodies.SetLinearAndAngularVelocity(body->body, velocity.linear, velocity.angular);
+        }
+    }
+#endif
+    return true;
 }
 
 void PhysicsSystem::destroy(){
@@ -4545,6 +4639,18 @@ void PhysicsSystem::fixedUpdate(double dt){
     if (paused) {
         return;
     }
+    // a rebuild asked for in the step or its callbacks runs when they are over
+    struct UpdateScope {
+        PhysicsSystem* system;
+        explicit UpdateScope(PhysicsSystem* s): system(s) { s->inPhysicsUpdate = true; }
+        ~UpdateScope() {
+            system->inPhysicsUpdate = false;
+            if (system->rebuildPending){
+                system->rebuildPending = false;
+                system->rebuildWorlds(system->rebuildPendingKeepVelocities);
+            }
+        }
+    } updateScope(this);
 
     [[maybe_unused]] const float fixedStep = (float)dt;
 

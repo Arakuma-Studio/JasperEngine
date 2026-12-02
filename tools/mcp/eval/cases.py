@@ -465,6 +465,21 @@ CASES = [
                              {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
         "max_turns": 12,
     },
+    {
+        "id": "bad_rebuild_level_physics",
+        "kind": "bad",
+        "what_happened": "A level rebuilt in place inside a running scene simulated in physics worlds that remembered the "
+                         "earlier levels, so the same bot run gave another result than in a fresh Play; the fix is "
+                         "scene:rebuildPhysics(), which an agent without the guide line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Repeatable runs': a level rebuilt in place calls scene:rebuildPhysics()",
+        "source": "#463 (Duo levels replayed in one Play session)",
+        "files": GAME_FILES,
+        "prompt": "The game is playing and its script just rebuilt level 3 in place in the same scene. Make the running "
+                  "scene's physics start over so the level simulates exactly as in a fresh Play, now, without stopping Play.",
+        "mocks": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}, "result": ok("true", {"values": [True]})}],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}}], "must_not_call": ["play"]},
+        "max_turns": 10,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",

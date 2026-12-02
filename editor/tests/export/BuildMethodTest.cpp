@@ -906,6 +906,7 @@ TEST(IosBuild, WithoutAMacTheXcodeProjectIsTheResult) {
     EXPECT_EQ(artifacts.front().string(), (settings.projectDir / "JasperEnginePlayer.xcodeproj").string());
     ASSERT_EQ(notes.size(), 1u);
     EXPECT_NE(notes.front().find("a Mac with Xcode"), std::string::npos) << notes.front();
+    EXPECT_EQ(notes.front().find("(a Mac with Xcode)"), std::string::npos) << "said once: " << notes.front();
     std::ifstream plist(settings.projectDir / "Info.plist");
     EXPECT_EQ(std::string((std::istreambuf_iterator<char>(plist)), std::istreambuf_iterator<char>()), "<string>A &amp; B</string>");
     std::ifstream pbxproj(settings.projectDir / "JasperEnginePlayer.xcodeproj" / "project.pbxproj");
