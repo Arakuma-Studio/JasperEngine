@@ -1,0 +1,474 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// S105's baked lighting at run time without a device (docs/specs/S105-baked-dynamic-lighting.md
+// AC4, AC12, AC13): the runtime's entity resolution (R85), its states (R12, R13), R35's guards run
+// on change only, the receivers' light lists the selection reads (R23, R32), what the renderer
+// packs for each light (R56), the batching rule (R34) and the lightmap coordinate (R34). The bake
+// is made by hand here, as the baker would write it (BakedLightingData.h).
+
+#include "Scene.h"
+#include "component/LightComponent.h"
+#include "component/MeshComponent.h"
+#include "component/Transform.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "object/Light.h"
+#include "object/Mesh.h"
+#include "pool/ShaderPool.h"
+#include "shader/ShaderVariantCompiler.h"
+#include "subsystem/RenderSystem.h"
+#include "LogCapture.h"
+
+#include "TempDir.h"
+
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <sstream>
+#include <string>
+
+namespace BakedLightingRuntimeTest_cpp {
+
+using namespace jasperengine;
+
+namespace {
+
+    // two Mixed point lights and a receiver mesh with two submeshes: light A reaches both
+    // submeshes, light B only the second; a third mesh is no receiver
+    struct BakedRoom {
+        Scene scene;
+        Light lightA{&scene};
+        Light lightB{&scene};
+        Mesh floor{&scene};
+        Mesh other{&scene};
+        std::shared_ptr<BakedLightingData> data = std::make_shared<BakedLightingData>();
+
+        BakedRoom(){
+            for (Light* light : {&lightA, &lightB}){
+                LightComponent& component = light->getComponent<LightComponent>();
+                component.type = LightType::POINT;
+                component.bakeMode = LightBakeMode::MIXED;
+                component.range = 5.0f;
+                component.shadowStrength = 0.75f;
+            }
+            lightA.getComponent<Transform>().worldPosition = Vector3(-1.0f, 2.0f, 0.0f);
+            lightB.getComponent<Transform>().worldPosition = Vector3(1.0f, 2.0f, 0.0f);
+            floor.getComponent<MeshComponent>().numSubmeshes = 2;
+            floor.getComponent<Transform>().modelMatrix = Matrix4::translateMatrix(0.0f, 0.5f, 0.0f);
+
+            data->pageSize = 32;
+            data->pageCount = 1;
+            data->maskLayersPerPage = 1;
+            data->bounceLayersPerPage = 1;
+            data->layers.assign((size_t)data->layerCount() * 32 * 32 * 4, 255);
+            const Light* lights[2] = {&lightA, &lightB};
+            for (int i = 0; i < 2; i++){
+                BakedLight light;
+                light.entity = lights[i]->getEntity();
+                light.position = lights[i]->getComponent<Transform>().worldPosition;
+                light.range = 5.0f;
+                light.maskChannel = i;
+                light.bounceChannel = i == 0 ? 1 : -1;
+                light.bounceScale = 0.5f;
+                data->lights.push_back(light);
+            }
+            // submesh 0: 4 x 4 texels, light A at full coverage; submesh 1: 8 x 8, A at 0 and B at 128
+            BakedReceiver first;
+            first.entity = floor.getEntity();
+            first.submesh = 0;
+            first.x = 0;
+            first.y = 0;
+            first.size = 4;
+            first.lights = {{0, 255}};
+            BakedReceiver second = first;
+            second.submesh = 1;
+            second.x = 8;
+            second.size = 8;
+            second.lights = {{0, 0}, {1, 128}};
+            for (BakedReceiver* receiver : {&first, &second}){
+                const Matrix4& model = floor.getComponent<Transform>().modelMatrix;
+                for (int c = 0; c < 4; c++)
+                    for (int r = 0; r < 4; r++)
+                        receiver->worldTransform[c * 4 + r] = model.get(c, r);
+                data->receivers.push_back(*receiver);
+            }
+        }
+
+        BakedLightingRuntime& runtime(){
+            return scene.getBakedLightingRuntime();
+        }
+
+        bool samples(Light& light){
+            BakedLightingRuntime::LightSampling sampling;
+            return runtime().getLightSampling(light.getEntity(), sampling);
+        }
+    };
+
+}
+
+// R85: entries whose entity is missing, or is no longer a light or a mesh, are ignored
+TEST(BakedLightingCore, MissingEntityIgnored){
+    BakedRoom room;
+    BakedLight missing = room.data->lights[0];
+    missing.entity = 60000;
+    BakedLight notALight = room.data->lights[0];
+    notALight.entity = room.other.getEntity();
+    room.data->lights.push_back(missing);
+    room.data->lights.push_back(notALight);
+    BakedReceiver notAMesh = room.data->receivers[0];
+    notAMesh.entity = room.lightB.getEntity();
+    room.data->receivers.push_back(notAMesh);
+    room.runtime().setData(room.data);
+
+    EXPECT_TRUE(room.samples(room.lightA));
+    BakedLightingRuntime::LightSampling sampling;
+    EXPECT_FALSE(room.runtime().getLightSampling(60000, sampling));
+    EXPECT_FALSE(room.runtime().getLightSampling(room.other.getEntity(), sampling));
+    EXPECT_FALSE(room.runtime().isReceiver(room.lightB.getEntity(), 0));
+    EXPECT_TRUE(room.runtime().isReceiver(room.floor.getEntity(), 0));
+    EXPECT_EQ(room.runtime().getLightState(60000), LightBakeState::NONE);
+}
+
+// R35: a BAKED light more than 1 cm off its baked place draws as a Realtime light until it is back
+TEST(BakedLightingCore, MovedLightDrawsRealtimeAndReturns){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    ASSERT_TRUE(room.samples(room.lightA));
+    Transform& transform = room.lightA.getComponent<Transform>();
+    const Vector3 baked = transform.worldPosition;
+
+    transform.worldPosition = baked + Vector3(0.008f, 0.0f, 0.0f);
+    room.runtime().lightChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_TRUE(room.samples(room.lightA)) << "within 1 cm counts as unchanged (R11)";
+
+    transform.worldPosition = baked + Vector3(0.02f, 0.0f, 0.0f);
+    room.runtime().lightChanged(room.lightA.getEntity());
+    EXPECT_TRUE(room.runtime().update());
+    EXPECT_FALSE(room.samples(room.lightA));
+    EXPECT_TRUE(room.runtime().isLightDemoted(room.lightA.getEntity()));
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::BAKED);
+    EXPECT_TRUE(room.samples(room.lightB)) << "the other light did not move";
+
+    transform.worldPosition = baked;
+    room.runtime().lightChanged(room.lightA.getEntity());
+    EXPECT_TRUE(room.runtime().update());
+    EXPECT_TRUE(room.samples(room.lightA));
+}
+
+TEST(BakedLightingCore, LargerRangeDemotes){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    room.lightA.getComponent<LightComponent>().range = 5.5f;
+    room.runtime().lightChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_FALSE(room.samples(room.lightA));
+    room.lightA.getComponent<LightComponent>().range = 5.0f;
+    room.runtime().lightChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_TRUE(room.samples(room.lightA));
+}
+
+TEST(BakedLightingCore, SmallerRangeKeeps){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    room.lightA.getComponent<LightComponent>().range = 3.0f;
+    room.runtime().lightChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_TRUE(room.samples(room.lightA));
+}
+
+// R35: a receiver whose world transform differs from the baked one stops sampling until it is back
+TEST(BakedLightingCore, MovedReceiverStopsSampling){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    BakedLightingRuntime::ReceiverPlacement placement;
+    ASSERT_TRUE(room.runtime().getReceiver(room.floor.getEntity(), 1, placement));
+    // the inner square of the second receiver, in the page's [0,1] (BakedLightingData.h)
+    EXPECT_FLOAT_EQ(placement.scaleOffset.x, 8.0f / 32.0f);
+    EXPECT_FLOAT_EQ(placement.scaleOffset.z, 10.0f / 32.0f);
+    EXPECT_FLOAT_EQ(placement.scaleOffset.w, 2.0f / 32.0f);
+    EXPECT_EQ(placement.firstBounceLayer, 1);
+
+    Transform& transform = room.floor.getComponent<Transform>();
+    const Matrix4 baked = transform.modelMatrix;
+    transform.modelMatrix = Matrix4::translateMatrix(0.0f, 0.5f, 0.05f);
+    room.runtime().transformChanged(room.floor.getEntity());
+    EXPECT_TRUE(room.runtime().update());
+    EXPECT_FALSE(room.runtime().getReceiver(room.floor.getEntity(), 1, placement));
+    EXPECT_FALSE(room.runtime().isSamplingReceiver(room.floor.getEntity()));
+    EXPECT_TRUE(room.runtime().isReceiver(room.floor.getEntity(), 1)) << "the variant stays (no rebuild while it moves)";
+
+    transform.modelMatrix = baked;
+    room.runtime().transformChanged(room.floor.getEntity());
+    room.runtime().update();
+    EXPECT_TRUE(room.runtime().getReceiver(room.floor.getEntity(), 1, placement));
+}
+
+// R35: Mode set to Realtime from a script stops the sampling at once, with no update
+TEST(BakedLightingCore, ScriptSettingRealtimeStopsSampling){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    ASSERT_TRUE(room.samples(room.lightA));
+    room.lightA.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
+    EXPECT_FALSE(room.samples(room.lightA));
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::NONE);
+    EXPECT_EQ(RenderSystem::packBakedLight(&room.runtime(), room.lightA.getEntity(), room.lightA.getComponent<LightComponent>()),
+              Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+}
+
+// R61: the guards run for what was reported changed, never in a still frame
+TEST(BakedLightingCore, NoGuardWorkInAStillFrame){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    room.runtime().update();
+    const uint64_t checks = room.runtime().getGuardChecks();
+    const uint64_t state = room.runtime().getStateRevision();
+    for (int frame = 0; frame < 10; frame++)
+        EXPECT_FALSE(room.runtime().update());
+    EXPECT_EQ(room.runtime().getGuardChecks(), checks);
+    EXPECT_EQ(room.runtime().getStateRevision(), state);
+    // a report of a light that is not in the bake costs nothing either
+    room.runtime().lightChanged(room.other.getEntity());
+    room.runtime().transformChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_EQ(room.runtime().getGuardChecks(), checks);
+    room.runtime().lightChanged(room.lightA.getEntity());
+    room.runtime().update();
+    EXPECT_EQ(room.runtime().getGuardChecks(), checks + 1);
+}
+
+// R23, R32: a sampling receiver lists the lights that reach it, by direct light or bounce (a light
+// listed for its bounce alone has mean coverage 0 and stays selectable); Per Object never selects
+// another, and a mesh that does not sample has no restriction
+TEST(BakedLightingCore, PerObjectSkipsUnlistedLights){
+    BakedRoom room;
+    room.data->receivers[0].lights = {{0, 255}};
+    room.data->receivers[1].lights = {{0, 64}};
+    room.runtime().setData(room.data);
+    const Entity floor = room.floor.getEntity();
+    EXPECT_GT(room.runtime().getReceiverCoverage(floor, room.lightA.getEntity()), 0.0f);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), BakedLightingRuntime::NOT_LISTED);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(room.other.getEntity(), room.lightB.getEntity()), BakedLightingRuntime::NO_RESTRICTION);
+
+    // listed for its bounce alone: mean coverage 0, still in the list
+    room.data->receivers[1].lights = {{0, 64}, {1, 0}};
+    room.runtime().setData(room.data);
+    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), 0.0f);
+    // moved off its baked place it takes the moving-object path, with every light
+    room.floor.getComponent<Transform>().modelMatrix = Matrix4::translateMatrix(1.0f, 0.0f, 0.0f);
+    room.runtime().transformChanged(floor);
+    room.runtime().update();
+    EXPECT_EQ(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), BakedLightingRuntime::NO_RESTRICTION);
+}
+
+// a bake with no receivers (the baker writes pageCount 0 and no layers) is taken: its lights resolve
+TEST(BakedLightingCore, BakeWithoutReceiversAccepted){
+    BakedRoom room;
+    room.data->receivers.clear();
+    room.data->pageCount = 0;
+    room.data->pageSize = 0;
+    room.data->maskLayersPerPage = 0;
+    room.data->bounceLayersPerPage = 0;
+    room.data->layers.clear();
+    for (BakedLight& light : room.data->lights){
+        light.maskChannel = -1;
+        light.bounceChannel = -1;
+    }
+    room.runtime().setData(room.data);
+    ASSERT_TRUE(room.runtime().hasData());
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::BAKED);
+    EXPECT_FALSE(room.samples(room.lightA)) << "no channel: nothing to sample";
+    EXPECT_FALSE(room.runtime().isReceiver(room.floor.getEntity(), 0));
+}
+
+// R38: with no receiver baked, a light with a depth tile still samples it: a mesh that is no
+// receiver takes its shadow from the tile, with no mask channel
+TEST(BakedLightingCore, NoReceiversShadowsFromTheTile){
+    BakedRoom room;
+    room.data->receivers.clear();
+    room.data->pageCount = 0;
+    room.data->pageSize = 0;
+    room.data->maskLayersPerPage = 0;
+    room.data->bounceLayersPerPage = 0;
+    room.data->layers.clear();
+    room.data->depthTileSize = 32;
+    room.data->depthAtlasSize = 68;
+    room.data->depth.assign(68u * 68u, 0x3C00);
+    for (size_t i = 0; i < room.data->lights.size(); i++){
+        room.data->lights[i].maskChannel = -1;
+        room.data->lights[i].bounceChannel = -1;
+        room.data->lights[i].depthTile = (int)i;
+    }
+    room.runtime().setData(room.data);
+    BakedLightingRuntime::LightSampling sampling;
+    ASSERT_TRUE(room.runtime().getLightSampling(room.lightA.getEntity(), sampling));
+    EXPECT_EQ(sampling.maskChannel, -1);
+    EXPECT_EQ(sampling.bounceChannel, -1);
+    EXPECT_EQ(sampling.depthTile, 0);
+    EXPECT_FALSE(room.runtime().isSamplingReceiver(room.other.getEntity())) << "the mesh takes the tile, not a mask";
+}
+
+// R32: the coverage a folded light is scaled by is the mesh's mean, weighted by its receivers' texels
+TEST(BakedLightingCore, ShFoldScaledByMeanCoverage){
+    BakedRoom room;
+    room.runtime().setData(room.data);
+    const Entity floor = room.floor.getEntity();
+    // A: 255 over 16 texels and 0 over 64; B: 128 over the 64
+    EXPECT_NEAR(room.runtime().getReceiverCoverage(floor, room.lightA.getEntity()), 16.0f / 80.0f, 1e-5f);
+    EXPECT_NEAR(room.runtime().getReceiverCoverage(floor, room.lightB.getEntity()), (64.0f * 128.0f / 255.0f) / 80.0f, 1e-5f);
+}
+
+// R34: a baked receiver is never auto-instanced (its atlas placement is per draw)
+TEST(BakedLightingCore, ReceiversAreNotAutoInstanced){
+    const bool instancing = Engine::isGpuInstancingEnabled();
+    Engine::setGpuInstancingEnabled(true);
+    MeshComponent mesh;
+    mesh.numSubmeshes = 2;
+    mesh.allowGpuInstancing = true;
+    mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+    SubmeshShaderInputs inputs;
+    inputs.normal = true;
+    inputs.texCoord1 = true;
+    inputs.texCoord2 = true;
+    MeshShaderEnvironment environment;
+    environment.lights = true;
+
+    const SubmeshShaderVariant plain = RenderSystem::getSubmeshShaderVariant(environment, inputs);
+    EXPECT_EQ(plain.properties & ShaderPool::getBakedLightingMask(), 0u);
+    EXPECT_NE(RenderSystem::getSubmeshBatchVariant(mesh, mesh.submeshes[0], inputs, plain, "", "").properties, 0u)
+        << "the control: the same submesh without the bake is instanced";
+
+    inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
+    const SubmeshShaderVariant baked = RenderSystem::getSubmeshShaderVariant(environment, inputs);
+    EXPECT_EQ(ShaderPool::getBakedLighting(baked.properties), ShaderPool::BakedLighting::MASKS_AND_BOUNCE);
+    EXPECT_EQ(RenderSystem::getSubmeshBatchVariant(mesh, mesh.submeshes[0], inputs, baked, "", "").properties, 0u);
+    Engine::setGpuInstancingEnabled(instancing);
+}
+
+// R34: the lightmap coordinate is the second UV set as it is: neither the sprite rect nor an
+// instance rect touches it (they still move the material's v_uv2)
+TEST(BakedLightingCore, LightmapCoordinateIgnoresSpriteAndInstanceRects){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    SubmeshShaderInputs inputs;
+    inputs.normal = true;
+    inputs.texCoord1 = true;
+    inputs.texCoord2 = true;
+    inputs.baseColorTexture = true;
+    inputs.textureRect = true;
+    MeshShaderEnvironment environment;
+    environment.lights = true;
+    // a rect and instancing on a receiver variant (the renderer gives an instanced mesh none; the
+    // shader is checked with both rects present)
+    const uint64_t properties = RenderSystem::getSubmeshShaderVariant(environment, inputs).properties |
+                                shaderPropertyBit(18) | ShaderPool::getBakedLightingProperty(ShaderPool::BakedLighting::MASKS);
+    std::string vertex, fragment, error;
+    ASSERT_TRUE(ShaderVariantCompiler::preprocess(ShaderPool::getShaderKey(ShaderType::MESH, properties, 0), ShaderBackend::GLCore,
+                                                  nullptr, vertex, fragment, &error)) << error;
+    ASSERT_NE(vertex.find("textureRect"), std::string::npos) << "the control: the variant has a sprite rect";
+    ASSERT_NE(vertex.find("i_textureRect"), std::string::npos) << "the control: the variant has an instance rect";
+    std::istringstream lines(vertex);
+    std::string line;
+    int writes = 0;
+    while (std::getline(lines, line)){
+        const size_t at = line.find("v_lightmapUV");
+        if (at == std::string::npos || line.find("out ") != std::string::npos)
+            continue;
+        writes++;
+        EXPECT_NE(line.find("v_lightmapUV = a_texcoord2;"), std::string::npos) << line;
+    }
+    EXPECT_EQ(writes, 1);
+    EXPECT_NE(fragment.find("in vec2 v_lightmapUV"), std::string::npos);
+}
+
+// R13: a light that is not BAKED (Realtime, NOT_BAKED, STALE, OVERFLOWED) packs nothing, so it draws
+// exactly as a Realtime light; a BAKED one packs its channels, strength and bounce
+TEST(LightBakeModeTest, NotBakedDrawsAsRealtime){
+    BakedRoom room;
+    room.data->lights[1].state = LightBakeState::OVERFLOWED;
+    room.data->lights[1].maskChannel = -1;
+    room.runtime().setData(room.data);
+    const Vector4 none(0.0f, 0.0f, 0.0f, 0.0f);
+    auto packed = [&](Light& light){
+        return RenderSystem::packBakedLight(&room.runtime(), light.getEntity(), light.getComponent<LightComponent>());
+    };
+
+    const Vector4 baked = packed(room.lightA);
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::BAKED);
+    EXPECT_EQ((int)baked.x & 31, 1) << "mask channel 0, plus one";
+    EXPECT_EQ(((int)baked.x >> 5) & 15, 2) << "bounce channel 1, plus one";
+    EXPECT_FLOAT_EQ(baked.y, 0.75f);
+    EXPECT_FLOAT_EQ(baked.z, 0.5f);
+    EXPECT_FLOAT_EQ(baked.w, (float)(255 | (255 << 8) | (255 << 16)));
+
+    EXPECT_EQ(room.runtime().getLightState(room.lightB.getEntity()), LightBakeState::OVERFLOWED);
+    EXPECT_EQ(packed(room.lightB), none);
+
+    room.runtime().setLightStale(room.lightA.getEntity(), true);
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::STALE);
+    EXPECT_EQ(packed(room.lightA), none);
+    room.runtime().setLightStale(room.lightA.getEntity(), false);
+
+    // not in the bake
+    room.data->lights.erase(room.data->lights.begin());
+    for (BakedReceiver& receiver : room.data->receivers)
+        receiver.lights.clear();
+    room.runtime().setData(room.data);
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::NOT_BAKED);
+    EXPECT_EQ(packed(room.lightA), none);
+
+    room.lightA.getComponent<LightComponent>().bakeMode = LightBakeMode::REALTIME;
+    EXPECT_EQ(room.runtime().getLightState(room.lightA.getEntity()), LightBakeState::NONE);
+    EXPECT_EQ(packed(room.lightA), none);
+    EXPECT_EQ(RenderSystem::packBakedLight(nullptr, room.lightA.getEntity(), room.lightA.getComponent<LightComponent>()), none);
+}
+
+// R31, R62: the engine reads the scene's .lightbake itself (a player's load), here through a
+// build's listing of the variants, which waits for it
+TEST(BakedLightingCore, EngineLoadsTheSceneBake){
+    BakedRoom room;
+    test::TempDir dir;
+    const std::filesystem::path file = dir.file("Room.lightbake");
+    std::string error;
+    ASSERT_TRUE(bakedlighting::writeFile(file, *room.data, bakedlighting::FileForm::Player, nullptr, error)) << error;
+    room.scene.setBakedLighting(AssetRef(file.generic_string()));
+    ASSERT_EQ(room.scene.findBakedLightingRuntime(), nullptr);
+
+    std::vector<ShaderKey> keys;
+    room.scene.getSystem<RenderSystem>()->getShaderVariants(room.floor.getEntity(), keys);
+    ASSERT_NE(room.scene.findBakedLightingRuntime(), nullptr);
+    EXPECT_TRUE(room.scene.getBakedLightingRuntime().hasData());
+    EXPECT_TRUE(room.samples(room.lightA));
+    EXPECT_TRUE(room.scene.getBakedLightingRuntime().isReceiver(room.floor.getEntity(), 1));
+
+    // R85: a reference to a file that is not there is one error, and no bake
+    BakedRoom missing;
+    missing.scene.setBakedLighting(AssetRef(dir.file("Gone.lightbake").generic_string()));
+    test::LogCapture log;
+    missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
+    missing.scene.getSystem<RenderSystem>()->getShaderVariants(missing.floor.getEntity(), keys);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Baked lighting"), 1u);
+    EXPECT_TRUE(missing.scene.findBakedLightingRuntime() == nullptr || !missing.scene.findBakedLightingRuntime()->hasData());
+}
+
+// R31: the editor hands its own data over first; the engine then never reads the file again nor
+// replaces it (the editor adopts what the runtime holds)
+TEST(BakedLightingCore, EngineLoadSkippedWhenTheRuntimeHasData){
+    BakedRoom room;
+    test::TempDir dir;
+    const std::filesystem::path file = dir.file("Room.lightbake");
+    std::string error;
+    BakedLightingData onDisk = *room.data;
+    bakedlighting::dropLights(onDisk, {room.lightB.getEntity()});
+    ASSERT_TRUE(bakedlighting::writeFile(file, onDisk, bakedlighting::FileForm::Player, nullptr, error)) << error;
+    room.scene.setBakedLighting(AssetRef(file.generic_string()));
+    room.runtime().setData(room.data);
+    const std::shared_ptr<const BakedLightingData> handed = room.runtime().getSharedData();
+
+    std::vector<ShaderKey> keys;
+    room.scene.getSystem<RenderSystem>()->getShaderVariants(room.floor.getEntity(), keys);
+    EXPECT_EQ(room.runtime().getSharedData(), handed);
+    EXPECT_EQ(room.runtime().getData()->lights.size(), 2u) << "the file (one light) replaced the editor's data";
+}
+
+}  // namespace BakedLightingRuntimeTest_cpp

@@ -10,6 +10,9 @@
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "lighting/LightBakeEditor.h"
+#include "lighting/LightBakeStaleness.h"
+#include "math/Plane.h"
 #include "math/Quaternion.h"
 #include "math/Vector4.h"
 #include "picking/MeshBvh.h"
@@ -44,7 +47,7 @@ namespace {
 
     // the order findings of one severity are listed in: what hides the most first
     const char* const KIND_ORDER[] = {"empty_frame", "exposure_dark", "exposure_clipped", "subject_out_of_frame",
-                                      "texture_missing", "subject_too_small", "z_fighting"};
+                                      "texture_missing", "baked_lighting_stale", "subject_too_small", "z_fighting"};
 
     int kindRank(const std::string& kind){
         for (size_t i = 0; i < sizeof(KIND_ORDER) / sizeof(KIND_ORDER[0]); i++){
@@ -522,6 +525,47 @@ namespace {
                 std::move(entities));
     }
 
+    // S105 R77: a Mixed light the frame shows (its range reaches the view) that is stale, not baked
+    // or found no channel draws as a Realtime light, not with its baked shadows. A scene without a
+    // Mixed light asks for no staleness.
+    void checkBakedLighting(Run& run){
+        auto lights = run.scene->getComponentArray<LightComponent>();
+        bool mixed = false;
+        for (size_t i = 0; i < lights->size() && !mixed; i++){
+            mixed = lights->getComponentFromIndex(i).bakeMode == LightBakeMode::MIXED;
+        }
+        if (!mixed) return;
+        const LightBakeStaleness* staleness = LightBakeEditor::get().staleness(run.project, run.sceneProject->id);
+        if (!staleness) return;
+        std::vector<Entity> entities;
+        std::string first;
+        for (const LightBakeLightStatus& status : staleness->lights){
+            if (status.state == LightBakeState::BAKED) continue;
+            const LightComponent* light = lights->findComponent(status.entity);
+            const Transform* transform = run.scene->findComponent<Transform>(status.entity);
+            if (!light || !transform || !light->enabled) continue;
+            if (!math::sphereInFrustum(run.planes, run.camera.farClip, transform->worldPosition, std::max(light->range, 0.0f))) continue;
+            if (entities.empty()){
+                std::string why;
+                if (status.state == LightBakeState::STALE){
+                    for (const char* name : lightStaleReasonNames(status.reasons)) why += (why.empty() ? "" : ", ") + std::string(name);
+                    why = "is stale (" + why + ")";
+                }else if (status.state == LightBakeState::OVERFLOWED){
+                    why = "found no free shadow mask channel in the bake";
+                }else{
+                    why = "is not baked";
+                }
+                first = label(run.scene, status.entity) + " " + why + ": it draws as a Realtime light, without its baked shadows.";
+            }
+            entities.push_back(status.entity);
+        }
+        if (entities.empty()) return;
+        if (entities.size() > 1) first += " " + std::to_string(entities.size() - 1) + " more Mixed light(s) in view too.";
+        if (entities.size() > MAX_FINDINGS) entities.resize(MAX_FINDINGS);
+        run.add("baked_lighting_stale", std::move(first),
+                "bake_lighting {scene: \"" + run.sceneProject->name + "\"} (get_lighting_info lists why)", std::move(entities));
+    }
+
     struct MeshCandidate {
         Entity entity = NULL_ENTITY;
         AABB bounds;
@@ -960,6 +1004,7 @@ framechecks::Result framechecks::run(const Request& request){
         {"empty_frame", [&](){ checkEmpty(run); }},
         {"subject", [&](){ checkSubject(run); }},
         {"texture_missing", [&](){ checkMissingTextures(run); }},
+        {"baked_lighting_stale", [&](){ checkBakedLighting(run); }},
         {"z_fighting", [&](){ zPartial = checkZFighting(run, overBudget); }},
     };
     std::string skipped;

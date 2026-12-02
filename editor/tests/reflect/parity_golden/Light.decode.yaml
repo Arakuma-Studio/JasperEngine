@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 43144c248d2ca0f6
+digest 3eaffe197a49f083
 --- 0
 enabled: false
 type: area
@@ -36,6 +36,24 @@ areaWidth: 6102.1255
 areaHeight: -54
 areaRadius: -117.57143
 iesProfile: a b/c.png
+bakeMode: mixed
+effect: random
+effectSpeed: -78
+effectMinimum: -54
+effectPhase: 8822.464
+effectRate: 8818.179
+effectSeed: 3934
+pattern: water_shimmer
+patternSpeed: 41
+patternFrequency: 19
+patternPhase: -55
+rotorCenter: .nan
+discoVerticalSpeed: 3e+38
+shimmerScale: 15.857142
+shimmerMinimum: .inf
+bakeBounce: true
+indirectMultiplier: 4968.1113
+bounceTint: [0, 0, 3e+38]
 --- 1
 enabled: false
 type: area
@@ -68,6 +86,12 @@ colorTemperature: 8442.921
 areaShape: disc
 areaWidth: -0.5027192
 areaHeight: -.inf
+effect: lightning
+patternSpeed: -0
+patternPhase: -5
+discoVerticalSpeed: 1652.7747
+shimmerMinimum: 38.42857
+indirectMultiplier: 1e-45
 --- 2
 enabled: false
 type: point
@@ -106,6 +130,23 @@ areaWidth: 17.285715
 areaHeight: 0.9875748
 areaRadius: 0.44096464
 iesProfile: a b/c.png
+bakeMode: mixed
+effect: lightning
+effectSpeed: 3354.5188
+effectMinimum: 90
+effectPhase: -134.85715
+effectRate: .inf
+effectSeed: 4046
+pattern: fire_shimmer
+patternSpeed: .inf
+patternFrequency: .nan
+patternPhase: 46
+rotorCenter: 8773.4795
+discoVerticalSpeed: 7
+shimmerScale: 86.14286
+shimmerMinimum: 138.71428
+indirectMultiplier: -.inf
+bounceTint: [56, 3e+38, -0.34713945]
 --- 3
 enabled: false
 type: directional
@@ -145,6 +186,19 @@ intensityUnit: lux
 colorTemperature: 1000
 areaWidth: .inf
 iesProfile: fonts/Main.ttf
+bakeMode: mixed
+effectMinimum: -.inf
+effectPhase: -68
+effectRate: -109.85714
+effectSeed: 2416
+pattern: fire_shimmer
+patternSpeed: 2
+patternPhase: -43
+rotorCenter: 5918.359
+shimmerScale: 3e+38
+shimmerMinimum: -0
+bakeBounce: true
+indirectMultiplier: 3e+38
 --- 4
 enabled: false
 type: area
@@ -183,6 +237,23 @@ areaWidth: -22
 areaHeight: 6161.0815
 areaRadius: 2898.999
 iesProfile: fonts/Main.ttf
+bakeMode: mixed
+effect: fire
+effectSpeed: 3894.3906
+effectMinimum: -29
+effectPhase: 976.354
+effectRate: 0.8113334
+effectSeed: 3810
+pattern: rotor
+patternSpeed: -.inf
+patternFrequency: -.inf
+patternPhase: -117.71429
+rotorCenter: 8524.898
+discoVerticalSpeed: 2915.9104
+shimmerScale: 1e-45
+shimmerMinimum: 0.050722025
+indirectMultiplier: 0.3129468
+bounceTint: [0, 3445.7234, 5667.8906]
 --- 5
 enabled: true
 type: directional
@@ -221,6 +292,16 @@ useColorTemperature: true
 areaHeight: 72.71429
 areaRadius: -.inf
 iesProfile: sounds/hit.wav
+bakeMode: mixed
+effect: lightning
+effectPhase: 82.71429
+effectRate: -0.101199
+pattern: interference
+patternPhase: 3e+38
+rotorCenter: 27
+shimmerScale: 3737.0957
+indirectMultiplier: 5775.0996
+bounceTint: [-0.9535994, 3e+38, 35.42857]
 --- 6
 enabled: false
 type: spot
@@ -267,6 +348,22 @@ areaWidth: 8044.8306
 areaHeight: .inf
 areaRadius: -88
 iesProfile: a b/c.png
+effect: fire
+effectSpeed: -54
+effectMinimum: -0
+effectPhase: -0.077673085
+effectRate: -0
+effectSeed: 4658
+pattern: discoball
+patternSpeed: -72.85714
+patternFrequency: 53.42857
+patternPhase: 61.857143
+rotorCenter: 5389.6245
+discoVerticalSpeed: -34.42857
+shimmerScale: 1e-45
+shimmerMinimum: -85
+indirectMultiplier: 2053.658
+bounceTint: [-0.7647792, -14, 4019.745]
 --- 7
 enabled: true
 type: spot
@@ -308,3 +405,11 @@ areaShape: disc
 areaHeight: -.inf
 areaRadius: 0.8137276
 iesProfile: a b/c.png
+bakeMode: mixed
+effect: random
+effectPhase: 1e-45
+effectRate: 2365.2522
+patternSpeed: -19
+rotorCenter: 0.7862402
+discoVerticalSpeed: -70
+shimmerMinimum: 142.14285

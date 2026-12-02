@@ -531,6 +531,12 @@ void main() {
             #endif
         #endif
 
+        #if defined(LIGHTS_BAKED) && defined(BAKED_LIGHTING_BOUNCE)
+            // S105 R49: the Mixed lights' baked bounce, indirect light that the occlusions below
+            // darken as they darken the environment's
+            f_diffuse += bakedBounceLight() * materialInfo.albedoColor;
+        #endif
+
         #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
             float ao = getOcclusionTexture().r;
             f_diffuse = mix(f_diffuse, f_diffuse * ao, occlusionStrength);
@@ -580,6 +586,10 @@ void main() {
                 vec3 shadowDpdx = dFdx(v_position);
                 vec3 shadowDpdy = dFdy(v_position);
             #endif
+            #ifdef LIGHTS_BAKED
+                // S105 R33: the receiver's shadow masks, once for every light
+                bakedLightingBegin();
+            #endif
             for (int i = 0; i < LIGHT_CAPACITY; ++i){
                 if (i >= pixelLightCount()) break;
 
@@ -616,6 +626,13 @@ void main() {
                         if (NdotL > 0.0 || pbrParams.foliageTransmission > 0.0){
                             shadow = lightShadowD(i, v_position, n, shadowDpdx, shadowDpdy);
                         }
+                    #elif defined(LIGHTS_BAKED_SHADOW)
+                        // (with no shadow-casting light: the baked term alone, R33, R38)
+                        shadow = lightBakedShadow(i, v_position, n);
+                    #endif
+                    #ifdef LIGHTS_PATTERNS
+                        // R43: the light's pattern on its radiance at this pixel
+                        shadow *= lightPattern(i, v_position);
                     #endif
 
                     if (pbrParams.foliageTransmission > 0.0) {
@@ -679,6 +696,16 @@ void main() {
             // mixed scene: 2D lights add on top of the PBR result (scene ambient is
             // already applied above, so skip the 2D ambient here)
             color.rgb += baseColor.rgb * getLight2DIntensity(v_position, n, false);
+        #endif
+
+        #ifdef LIGHTS_BAKED
+            // the Scene view's baked Draw Modes replace the shading (includes/baked_lighting.glsl)
+            vec4 bakedView = bakedLightingViewColor(v_position);
+            if (bakedView.a > 0.5){
+                LOD_FADE_CLIP()
+                g_finalColor = vec4(linearTosRGB(bakedView.rgb), 1.0);
+                return;
+            }
         #endif
 
         #if defined(USE_SHADOWS) && defined(USE_PUNCTUAL)

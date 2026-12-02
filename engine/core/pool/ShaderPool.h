@@ -92,6 +92,9 @@ namespace jasperengine{
         // have the precompiled shader. The pool stops re-invoking the (expensive, error-spamming)
         // builder until the failure is cleared by remove()/destroyCustomShaders().
         static bool isShaderBuildFailed(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
+        // True when the key draws with another variant's program because the build lacks it
+        // (getFallbackProperties: the "is not in this build" warning said it)
+        static bool isBuildStandIn(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
 
         // ---- Warm-up (Unity: ShaderVariantCollection.WarmUp, Shader.WarmupAllShaders) ----
         // A variant is ready once its GPU program exists. Asking for one that is not
@@ -194,6 +197,14 @@ namespace jasperengine{
         // and their mask
         static uint64_t getVertexColorViewProperties(int channel);
         static uint64_t getVertexColorViewMask();
+        // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
+        // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
+        // light) and bit 62 ('Lpt') for light patterns; their mask. Bit 63 stays free.
+        enum class BakedLighting { NONE, DEPTH_TILES, MASKS, MASKS_AND_BOUNCE };
+        static uint64_t getBakedLightingProperty(BakedLighting field);
+        static BakedLighting getBakedLighting(uint64_t properties);
+        static uint64_t getLightPatternsProperty();
+        static uint64_t getBakedLightingMask();
         static uint64_t getVatProperties(ShaderType shaderType);
         // the variant bit of automatic GPU instancing (HAS_AUTO_INSTANCING: the object block per
         // instance, spec S55) of MESH and DEPTH, 0 for another type

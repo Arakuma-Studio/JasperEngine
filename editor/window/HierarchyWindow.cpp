@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "HierarchyWindow.h"
+#include "lighting/LightingWindow.h"
 #include "util/TextFit.h"
 #include "titleart/runtime/TitleArtCreate.h"
+#include "command/type/LightPresetCmd.h"
 #include "pixelart/PaletteUse.h"
 #include "pixelart/PixelSnap.h"
 #include "pixelart/particles/PixelParticlePresets.h"
@@ -578,10 +580,24 @@ bool editor::HierarchyWindow::isOpen() const{
     return windowOpen;
 }
 
+// GameObject > Light > Presets (docs/specs/S105-baked-dynamic-lighting.md R71): one row per light
+// preset LightPresetCmd lists, after the Light rows, labelled and named as the light it creates
+static std::vector<editor::CreateMenuEntry> withLightPresetEntries(std::vector<editor::CreateMenuEntry> entries){
+    auto after = std::find_if(entries.begin(), entries.end(),
+                              [](const editor::CreateMenuEntry& entry) { return entry.type == editor::EntityCreationType::REFLECTION_PROBE; });
+    std::vector<editor::CreateMenuEntry> presets;
+    for (const LightPreset* preset : editor::LightPresetCmd::listed()) {
+        presets.push_back({"Light/Presets", preset->name, ICON_FA_LIGHTBULB, editor::EntityCreationType::LIGHT_PRESET, preset->name,
+                           editor::CREATE_IN_3D});
+    }
+    entries.insert(after == entries.end() ? after : after + 1, presets.begin(), presets.end());
+    return entries;
+}
+
 const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMenuEntries(){
     using T = EntityCreationType;
     // submenu, label, icon, type, new GameObject name, scenes, separatorBefore, rootOnly, command id
-    static const std::vector<CreateMenuEntry> entries = {
+    static const std::vector<CreateMenuEntry> entries = withLightPresetEntries({
         {nullptr, "Create Empty", ICON_FA_CUBE, T::GAMEOBJECT, "GameObject", CREATE_IN_ALL, false, false, "gameobject.createEmpty"},
         {nullptr, "Create Empty (No Transform)", ICON_FA_CIRCLE_DOT, T::EMPTY, "GameObject", CREATE_IN_ALL, false, true},
 
@@ -717,7 +733,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"Spline", "Circle", ICON_FA_CIRCLE_NOTCH, T::SPLINE_CIRCLE_2D, "Circle", CREATE_IN_2D},
 
         {nullptr, "Camera", ICON_FA_VIDEO, T::CAMERA, "Camera", CREATE_IN_ALL},
-    };
+    });
     return entries;
 }
 
@@ -805,6 +821,10 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
         createPixelParticles(entry, parent, addToPrefab);
         return;
     }
+    if (entry.type == EntityCreationType::LIGHT_PRESET) {
+        createLightPreset(entry, parent, addToPrefab);
+        return;
+    }
     if (entry.type == EntityCreationType::TILEMAP_GRID) {
         createTilemapGrid(entry, parent, addToPrefab);
         return;
@@ -860,6 +880,30 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
     createCmd->addProperty<Vector3>(ComponentType::Transform, "position", pivot);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);
     if (wrote) pixelart::linkPaletteCopy(*project, sceneProject->id);
+    openParent = parent;
+    std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
+    if (selected.size() == 1) {
+        revealEntity(sceneProject->id, selected[0]);
+    }
+}
+
+// GameObject > Light > Presets > <preset> (S105 R71): the preset's light, placed on the surface under
+// the Scene view's centre (else 10 m ahead), as one Create step: the command MCP apply_light_preset runs
+void editor::HierarchyWindow::createLightPreset(const CreateMenuEntry& entry, Entity parent, bool addToPrefab){
+    SceneProject* sceneProject = project->getSelectedScene();
+    if (!sceneProject || !sceneProject->scene) {
+        return;
+    }
+    const LightPreset* preset = nullptr;
+    for (const LightPreset* listed : LightPresetCmd::listed()) {
+        if (std::string(listed->name) == entry.label) preset = listed;
+    }
+    if (!preset) {
+        return;
+    }
+    const LightPresetPlacement placement = LightPresetCmd::placeAtSceneView(sceneProject);
+    CommandHandle::get(sceneProject->id)->addCommandNoMerge(
+        LightPresetCmd::create(project, sceneProject->id, *preset, parent, placement, addToPrefab));
     openParent = parent;
     std::vector<Entity> selected = project->getSelectedEntities(sceneProject->id);
     if (selected.size() == 1) {
@@ -2073,6 +2117,10 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (!renamingNode) {
         drawPrefabRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         drawVcsRowOverlay(node, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        // S105 R70: a Mixed light's bake state on its icon
+        if (nodeSceneProject && !node.isScene && !node.isChildScene)
+            LightingWindow::drawHierarchyBadge(project, *nodeSceneProject, node.id, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                               ImGui::GetItemRectMin().x + ImGui::GetTreeNodeToLabelSpacing(), node.icon);
     }
 
     // Pop color if we pushed it

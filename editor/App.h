@@ -120,6 +120,7 @@ namespace jasperengine::editor{
     class UndoHistoryWindow;
     class InputActionsWindow;
     class NavigationWindow;
+    class LightingWindow;
     class VoxelEditWindow;
     class VoxelSliceView;
     class PlayModeChangesWindow;
@@ -325,6 +326,8 @@ namespace jasperengine::editor{
         InputActionsWindow* inputActionsWindow;
         // Window > AI > Navigation (S19)
         NavigationWindow* navigationWindow;
+        // Window > Rendering > Lighting (S105 R66)
+        LightingWindow* lightingWindow;
         VoxelEditWindow* voxelEditWindow;
         VoxelSliceView* voxelSliceView;
         PlayModeChangesWindow* playModeChangesWindow;
@@ -775,6 +778,7 @@ namespace jasperengine::editor{
         ProfilerWindow* getProfilerWindow() const { return profilerWindow; }
         FrameDebuggerWindow* getFrameDebuggerWindow() const { return frameDebuggerWindow; }
         UndoHistoryWindow* getUndoHistoryWindow() const { return undoHistoryWindow; }
+        LightingWindow* getLightingWindow() const { return lightingWindow; }
         vcs::VcsUi* getVcsUi() const { return vcsUi; }
         PlayModeChangesWindow* getPlayModeChangesWindow() const { return playModeChangesWindow; }
         TextureSynthesisWindow* getTextureSynthesisWindow() const;

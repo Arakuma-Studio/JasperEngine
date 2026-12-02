@@ -179,12 +179,14 @@
     "bonesMatrix",
     "buffer",
     "castShadows",
+    "contributeBakedLighting",
     "cullingMode",
     "customDepthShader",
     "customShader",
     "eBuffers",
     "enabled",
     "indices",
+    "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
     "lodCullBelow",
@@ -232,6 +234,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -249,6 +256,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -409,6 +421,11 @@
      8,
      true
     ],
+    "contributeBakedLighting": [
+     0,
+     8,
+     true
+    ],
     "cullingMode": [
      13,
      8,
@@ -426,6 +443,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightmapScale": [
+     2,
      0,
      true
     ],
@@ -1942,6 +1964,18 @@
       "Disc"
      ]
     ],
+    "bakeMode": [
+     [
+      0,
+      "realtime",
+      "Realtime"
+     ],
+     [
+      1,
+      "mixed",
+      "Mixed"
+     ]
+    ],
     "cascadeSplitMode": [
      [
       0,
@@ -1952,6 +1986,83 @@
       1,
       "manual",
       "Manual"
+     ]
+    ],
+    "effect": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "pulse",
+      "Pulse"
+     ],
+     [
+      2,
+      "flicker",
+      "Flicker"
+     ],
+     [
+      3,
+      "random",
+      "Random"
+     ],
+     [
+      4,
+      "strobe",
+      "Strobe"
+     ],
+     [
+      5,
+      "candle",
+      "Candle"
+     ],
+     [
+      6,
+      "fire",
+      "Fire"
+     ],
+     [
+      7,
+      "generator",
+      "Generator"
+     ],
+     [
+      8,
+      "lightning",
+      "Lightning"
+     ],
+     [
+      9,
+      "pulsar",
+      "Pulsar"
+     ],
+     [
+      10,
+      "fluorescent_starter",
+      "Fluorescent Starter"
+     ],
+     [
+      11,
+      "fluorescent_clicker",
+      "Fluorescent Clicker"
+     ],
+     [
+      12,
+      "fluorescent_random",
+      "Fluorescent Random"
+     ],
+     [
+      13,
+      "cloudy",
+      "Cloudy"
+     ],
+     [
+      14,
+      "overcast",
+      "Overcast"
      ]
     ],
     "intensityUnit": [
@@ -1979,6 +2090,53 @@
       4,
       "nits",
       "Nits"
+     ]
+    ],
+    "pattern": [
+     [
+      0,
+      "none",
+      "None"
+     ],
+     [
+      1,
+      "wave",
+      "Wave"
+     ],
+     [
+      2,
+      "interference",
+      "Interference"
+     ],
+     [
+      3,
+      "rotor",
+      "Rotor"
+     ],
+     [
+      4,
+      "shock",
+      "Shock"
+     ],
+     [
+      5,
+      "disco",
+      "Disco"
+     ],
+     [
+      6,
+      "discoball",
+      "Discoball"
+     ],
+     [
+      7,
+      "water_shimmer",
+      "Water Shimmer"
+     ],
+     [
+      8,
+      "fire_shimmer",
+      "Fire Shimmer"
      ]
     ],
     "shading": [
@@ -2047,6 +2205,9 @@
     "areaShape",
     "areaWidth",
     "automaticShadowCamera",
+    "bakeBounce",
+    "bakeMode",
+    "bounceTint",
     "cascadeSplitMode",
     "cascadeSplits",
     "color",
@@ -2057,15 +2218,28 @@
     "contactShadows",
     "cullingMask",
     "direction",
+    "discoVerticalSpeed",
+    "effect",
+    "effectMinimum",
+    "effectPhase",
+    "effectRate",
+    "effectSeed",
+    "effectSpeed",
     "enabled",
     "iesProfile",
+    "indirectMultiplier",
     "innerConeCos",
     "intensity",
     "intensityUnit",
     "mapResolution",
     "numShadowCascades",
     "outerConeCos",
+    "pattern",
+    "patternFrequency",
+    "patternPhase",
+    "patternSpeed",
     "range",
+    "rotorCenter",
     "shading",
     "shadowAngularDiameter",
     "shadowBias",
@@ -2076,6 +2250,8 @@
     "shadowStrength",
     "shadowUpdateMode",
     "shadows",
+    "shimmerMinimum",
+    "shimmerScale",
     "softShadows",
     "spotMask",
     "type",
@@ -2108,6 +2284,21 @@
     "automaticShadowCamera": [
      0,
      4096,
+     true
+    ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
      true
     ],
     "cascadeSplitMode": [
@@ -2160,6 +2351,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2167,6 +2393,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2200,9 +2431,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2258,6 +2514,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -2312,6 +2578,21 @@
      4096,
      true
     ],
+    "bakeBounce": [
+     0,
+     0,
+     true
+    ],
+    "bakeMode": [
+     13,
+     4096,
+     true
+    ],
+    "bounceTint": [
+     5,
+     0,
+     true
+    ],
     "cascadeSplitMode": [
      13,
      4096,
@@ -2362,6 +2643,41 @@
      1,
      true
     ],
+    "discoVerticalSpeed": [
+     2,
+     0,
+     true
+    ],
+    "effect": [
+     13,
+     0,
+     true
+    ],
+    "effectMinimum": [
+     2,
+     0,
+     true
+    ],
+    "effectPhase": [
+     2,
+     0,
+     true
+    ],
+    "effectRate": [
+     2,
+     0,
+     true
+    ],
+    "effectSeed": [
+     9,
+     0,
+     true
+    ],
+    "effectSpeed": [
+     2,
+     0,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -2369,6 +2685,11 @@
     ],
     "iesProfile": [
      18,
+     0,
+     true
+    ],
+    "indirectMultiplier": [
+     2,
      0,
      true
     ],
@@ -2402,9 +2723,34 @@
      4096,
      true
     ],
+    "pattern": [
+     13,
+     137438953472,
+     true
+    ],
+    "patternFrequency": [
+     2,
+     0,
+     true
+    ],
+    "patternPhase": [
+     2,
+     0,
+     true
+    ],
+    "patternSpeed": [
+     2,
+     0,
+     true
+    ],
     "range": [
      2,
      4096,
+     true
+    ],
+    "rotorCenter": [
+     2,
+     0,
      true
     ],
     "shading": [
@@ -2460,6 +2806,16 @@
     "shadows": [
      0,
      137438957568,
+     true
+    ],
+    "shimmerMinimum": [
+     2,
+     0,
+     true
+    ],
+    "shimmerScale": [
+     2,
+     0,
      true
     ],
     "softShadows": [
@@ -29900,6 +30256,21 @@
     4096,
     true
    ],
+   "bakeBounce": [
+    0,
+    0,
+    true
+   ],
+   "bakeMode": [
+    13,
+    4096,
+    true
+   ],
+   "bounceTint": [
+    5,
+    0,
+    true
+   ],
    "cascadeSplitMode": [
     13,
     4096,
@@ -29950,6 +30321,41 @@
     1,
     true
    ],
+   "discoVerticalSpeed": [
+    2,
+    0,
+    true
+   ],
+   "effect": [
+    13,
+    0,
+    true
+   ],
+   "effectMinimum": [
+    2,
+    0,
+    true
+   ],
+   "effectPhase": [
+    2,
+    0,
+    true
+   ],
+   "effectRate": [
+    2,
+    0,
+    true
+   ],
+   "effectSeed": [
+    9,
+    0,
+    true
+   ],
+   "effectSpeed": [
+    2,
+    0,
+    true
+   ],
    "enabled": [
     0,
     0,
@@ -29957,6 +30363,11 @@
    ],
    "iesProfile": [
     18,
+    0,
+    true
+   ],
+   "indirectMultiplier": [
+    2,
     0,
     true
    ],
@@ -29990,9 +30401,34 @@
     4096,
     true
    ],
+   "pattern": [
+    13,
+    137438953472,
+    true
+   ],
+   "patternFrequency": [
+    2,
+    0,
+    true
+   ],
+   "patternPhase": [
+    2,
+    0,
+    true
+   ],
+   "patternSpeed": [
+    2,
+    0,
+    true
+   ],
    "range": [
     2,
     4096,
+    true
+   ],
+   "rotorCenter": [
+    2,
+    0,
     true
    ],
    "shading": [
@@ -30048,6 +30484,16 @@
    "shadows": [
     0,
     137438957568,
+    true
+   ],
+   "shimmerMinimum": [
+    2,
+    0,
+    true
+   ],
+   "shimmerScale": [
+    2,
+    0,
     true
    ],
    "softShadows": [
@@ -30316,6 +30762,11 @@
     8,
     true
    ],
+   "contributeBakedLighting": [
+    0,
+    8,
+    true
+   ],
    "cullingMode": [
     13,
     8,
@@ -30333,6 +30784,11 @@
    ],
    "enabled": [
     0,
+    0,
+    true
+   ],
+   "lightmapScale": [
+    2,
     0,
     true
    ],
@@ -31187,6 +31643,16 @@
     0,
     true
    ],
+   "bonesNameMapping[Root]": [
+    16,
+    0,
+    true
+   ],
+   "bonesNameMapping[Tip]": [
+    16,
+    0,
+    true
+   ],
    "bonesNameMapping[foot.L]": [
     16,
     0,
@@ -31533,6 +31999,11 @@
     true
    ],
    "meshNodesMapping[N]": [
+    16,
+    0,
+    true
+   ],
+   "nodesIdMapping[N]": [
     16,
     0,
     true
