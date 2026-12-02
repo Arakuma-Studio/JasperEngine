@@ -22448,7 +22448,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             }
         }
         // a Pixel Perfect Camera's target: its inner base image, its bars and its Stretch Fill
-        if (mainPixelDrive){
+        // (a kept project canvas has the project's own bars: S41 addendum A)
+        if (mainPixelDrive && !mainPixelDrive->keepCanvas){
             if (useFixedRes && !chainResult)
                 uberInnerUV = pixelPerfectInnerUV(*mainPixelDrive);
             uberClearColor = &mainPixelDrive->letterboxColor;
@@ -22487,7 +22488,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
     }
 
-    const Vector4* barsColor = mainPixelDrive ? &mainPixelDrive->letterboxColor : nullptr;
+    const Vector4* barsColor = (mainPixelDrive && !mainPixelDrive->keepCanvas) ? &mainPixelDrive->letterboxColor : nullptr;
     // the scene drawn offscreen for its scene-colour copy, onto the swapchain
     if (useSceneColorRedirect){
         renderBlit(&rv().sceneColorRedirect.getRender().getColorTexture(), targetViewRect(), barsColor);
@@ -23829,9 +23830,11 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     if (desc.pixelPerfect && scene->isComponentRegistered<PixelPerfectCameraComponent>()){
         if (PixelPerfectCameraComponent* component = scene->findComponent<PixelPerfectCameraComponent>(desc.camera)){
             if (makePixelPerfectDrive(desc.camera, *sceneCamera, *component, desc.baseLayer, (int)desc.target->getWidth(),
-                                      (int)desc.target->getHeight(), view.pixelPerfect)){
+                                      (int)desc.target->getHeight(), view.pixelPerfect, desc.viewRect)){
                 view.pixelPerfectActive = true;
-                view.viewRect = view.pixelPerfect.layout.viewport;
+                // keeping the project canvas, the world fills the view's own rect (S41 addendum A)
+                if (!view.pixelPerfect.keepCanvas)
+                    view.viewRect = view.pixelPerfect.layout.viewport;
                 // the Game view's layout is what the component reports outside Play
                 if (!desc.editorOverlays && !Engine::isSceneRunning(scene))
                     component->layout = view.pixelPerfect.layout;

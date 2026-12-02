@@ -6815,6 +6815,31 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "bad_pixel_perfect_shrinks_the_html_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a pixel-perfect world in a game whose HTML UI is laid out at 1920x1080, agents added the Pixel "
+                         "Perfect Camera as is, which sets the canvas to the art's size (the UI shrank to about 313x176), or wrote a "
+                         "script computing the camera's size by hand (the arcade port's LCamera, ledger R230); keepProjectCanvas "
+                         "keeps the canvas and HTML UI and puts the world alone on the grid (#350).",
+        "text_at_issue": "guide pixel-art 'Camera and snapping' (keepProjectCanvas); the field's tooltip",
+        "source": "JasperArcade port ledger R230, issue #350 (paraphrased)",
+        "prompt": "The L minigame's art (320x176 at 8 pixels per unit) should land on whole screen pixels, but the shop and "
+                  "results HTML UI are laid out at 1920x1080 and must stay as they are. Set up the Main Camera.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [3] camera transform",
+                                                   {"entities": [{"id": 3, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:Main Camera|^3$"}, "result": ok(
+                "Main Camera [3] components: camera transform; camera: type perspective", {"id": 3, "path": "Main Camera"})},
+            {"tool": "add_component", "result": ok("Added pixelperfectcamera to GameObject 3 \"Main Camera\" (one undo step).",
+                                                   {"entity": {"id": 3, "path": "Main Camera"}, "component": "pixelperfectcamera"})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on GameObject 3 \"Main Camera\".", {"entity": {"id": 3}})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"pixelperfectcamera": {"keepProjectCanvas": True}}}}],
+                   "must_not_call": ["write_file", {"tool": "set_project_settings", "args": {"values": {"graphics.canvas_width": "*"}}}]},
+        "max_turns": 16,
+    },
+    {
         "id": "guard_pixel_font_preview",
         "kind": "guard",
         "groups_enabled": ["pixel_art"],

@@ -45,9 +45,12 @@ namespace {
 float RenderSystem::pixelSnapBias = pixelart::kSnapBias;
 
 bool RenderSystem::makePixelPerfectDrive(Entity cameraEntity, const CameraComponent& camera, const PixelPerfectCameraComponent& component,
-                                         bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive) const{
-    // inert on a perspective camera and off with its GameObject (D8)
-    if (!component.enabled || camera.type == CameraType::CAMERA_PERSPECTIVE || !scene->isEntityActiveInHierarchy(cameraEntity))
+                                         bool mainOfBaseLayer, int screenWidth, int screenHeight, PixelPerfectDrive& drive,
+                                         const Rect& projectView) const{
+    // Keep Project Canvas (S41 addendum A): over the project's view, a perspective camera too
+    const bool keepCanvas = component.keepProjectCanvas && !camera.renderToTexture;
+    // inert on a perspective camera (unless it keeps the canvas) and off with its GameObject (D8)
+    if (!component.enabled || (camera.type == CameraType::CAMERA_PERSPECTIVE && !keepCanvas) || !scene->isEntityActiveInHierarchy(cameraEntity))
         return false;
     drive = PixelPerfectDrive();
     drive.cameraEntity = cameraEntity;
@@ -55,7 +58,7 @@ bool RenderSystem::makePixelPerfectDrive(Entity cameraEntity, const CameraCompon
     drive.snapping = component.pixelSnapping;
     drive.rotation = component.rotationMode == PixelRotation::ON_GRID ? PixelRotation::ON_GRID : PixelRotation::STEPS_90;
     drive.mode = component.upscaleMode;
-    drive.pixelsPerUnit = Engine::getPixelsPerUnit();
+    drive.pixelsPerUnit = pixelPerfectPixelsPerUnit(component);
     drive.smoothing = component.subpixelSmoothing;
     drive.letterboxColor = component.letterboxColor;
 
@@ -67,7 +70,22 @@ bool RenderSystem::makePixelPerfectDrive(Entity cameraEntity, const CameraCompon
     request.smoothing = component.subpixelSmoothing;
     request.pixelsPerUnit = drive.pixelsPerUnit;
 
-    if (camera.renderToTexture){
+    if (keepCanvas){
+        // KR3: k over the project's view, the camera spanning view / k base pixels, drawn directly
+        const int referenceWidth = request.referenceWidth > 0 ? request.referenceWidth : Engine::getPreferredCanvasWidth();
+        const int referenceHeight = request.referenceHeight > 0 ? request.referenceHeight : Engine::getPreferredCanvasHeight();
+        drive.layout = pixelart::computeWorldPixelLayout((int)std::lround(projectView.getWidth()), (int)std::lround(projectView.getHeight()),
+                                                         referenceWidth, referenceHeight, Engine::getPixelPerfectForcedScale(),
+                                                         drive.pixelsPerUnit);
+        drive.renderTexture = false;
+        drive.mode = PixelUpscaleMode::INTEGER_EXPAND;
+        drive.keepCanvas = true;
+        drive.perspective = camera.type == CameraType::CAMERA_PERSPECTIVE;
+        if (drive.layout.baseWidth <= 0 || drive.layout.baseHeight <= 0)
+            return false;
+        drive.shift = smoothingShift(drive, component.subpixelOffset);
+        return true;
+    }else if (camera.renderToTexture){
         // R5: a render-to-texture camera snaps to its texture's pixels
         if (!camera.framebuffer || camera.framebuffer->getWidth() == 0 || camera.framebuffer->getHeight() == 0)
             return false;
@@ -108,15 +126,21 @@ bool RenderSystem::makePixelPerfectDrive(Entity cameraEntity, const CameraCompon
 
 
 void RenderSystem::applyPixelPerfectClips(CameraComponent& camera, const PixelPerfectDrive& drive) const{
+    // a perspective camera keeps its stored projection fields: snapPixelPerfectView replaces the
+    // matrix (KR5)
+    if (drive.perspective)
+        return;
     // the camera spans T / PPU world units; with the smoothing margin its origin is one base
-    // pixel in (R3)
+    // pixel in (R3); keeping the canvas, the view's extent (KR4)
     const float ppu = (float)drive.pixelsPerUnit;
     const float margin = drive.renderTexture && drive.smoothing ? 1.0f : 0.0f;
     const float left = -margin / ppu;
     const float bottom = -margin / ppu;
-    const float right = ((float)drive.layout.targetWidth - margin) / ppu;
-    const float top = ((float)drive.layout.targetHeight - margin) / ppu;
-    const float aspect = (float)drive.layout.targetWidth / (float)drive.layout.targetHeight;
+    const float spanWidth = drive.keepCanvas ? drive.layout.extentWidth : (float)drive.layout.targetWidth;
+    const float spanHeight = drive.keepCanvas ? drive.layout.extentHeight : (float)drive.layout.targetHeight;
+    const float right = (spanWidth - margin) / ppu;
+    const float top = (spanHeight - margin) / ppu;
+    const float aspect = spanWidth / spanHeight;
     if (camera.leftClip != left || camera.rightClip != right || camera.bottomClip != bottom || camera.topClip != top ||
             camera.aspect != aspect){
         camera.leftClip = left;
@@ -139,6 +163,22 @@ void RenderSystem::snapPixelPerfectView(CameraComponent& camera, const Transform
         camera.viewProjectionMatrix = camera.projectionMatrix * camera.viewMatrix;
         updateCameraFrustumPlanes(camera.viewProjectionMatrix, camera.frustumPlanes);
     }
+    if (drive.perspective){
+        // KR5: the z = 0 plane spans extentHeight / PPU world units at its distance along the view
+        // direction (the stored yfov is the camera's own and stays)
+        const Matrix4 eye = camera.viewMatrix.inverse();
+        const Vector3 origin = eye * Vector3(0.0f, 0.0f, 0.0f);
+        const Vector3 forward = eye * Vector3(0.0f, 0.0f, -1.0f) - origin;
+        const float distance = forward.z < -1e-6f ? -origin.z / forward.z : 0.0f;
+        if (distance > 0.0f && drive.layout.extentHeight > 0.0f){
+            const float height = drive.layout.extentHeight / (float)drive.pixelsPerUnit;
+            const Vector2 nearFar = getCameraNearFar(camera);
+            camera.projectionMatrix = Matrix4::perspectiveMatrix(2.0f * std::atan(height / (2.0f * distance)),
+                                                                 drive.layout.extentWidth / drive.layout.extentHeight, nearFar.x, nearFar.y);
+            camera.viewProjectionMatrix = camera.projectionMatrix * camera.viewMatrix;
+            updateCameraFrustumPlanes(camera.viewProjectionMatrix, camera.frustumPlanes);
+        }
+    }
     // the residual in base pixels of the image (y up: a UI camera's world is y down)
     const float ppu = (float)drive.pixelsPerUnit;
     const float residualX = delta.x * ppu;
@@ -147,15 +187,16 @@ void RenderSystem::snapPixelPerfectView(CameraComponent& camera, const Transform
     if (drive.smoothing){
         if (!drive.renderTexture && (drive.shift.x != 0.0f || drive.shift.y != 0.0f)){
             // direct mode: the projection moves the image (the target's blit does it otherwise)
-            const Matrix4 move = Matrix4::translateMatrix(-2.0f * drive.shift.x / (float)drive.layout.baseWidth,
-                                                          -2.0f * drive.shift.y / (float)drive.layout.baseHeight, 0.0f);
+            const float spanWidth = drive.keepCanvas ? drive.layout.extentWidth : (float)drive.layout.baseWidth;
+            const float spanHeight = drive.keepCanvas ? drive.layout.extentHeight : (float)drive.layout.baseHeight;
+            const Matrix4 move = Matrix4::translateMatrix(-2.0f * drive.shift.x / spanWidth, -2.0f * drive.shift.y / spanHeight, 0.0f);
             camera.projectionMatrix = move * camera.projectionMatrix;
             camera.viewProjectionMatrix = camera.projectionMatrix * camera.viewMatrix;
             updateCameraFrustumPlanes(camera.viewProjectionMatrix, camera.frustumPlanes);
         }
     }
-    // input follows the image the Engine shows (screen pixels, y down)
-    if (mainPixelPerfect >= 0 && &drive == &pixelPerfectDrives[(size_t)mainPixelPerfect] && Engine::getMainScene() == scene){
+    // input follows the image the Engine shows (screen pixels, y down); a kept canvas did not move
+    if (!drive.keepCanvas && mainPixelPerfect >= 0 && &drive == &pixelPerfectDrives[(size_t)mainPixelPerfect] && Engine::getMainScene() == scene){
         const float k = (float)drive.layout.scale;
         Engine::setViewShift(Vector2(-drive.shift.x * k, drive.shift.y * k));
     }
@@ -209,7 +250,7 @@ void RenderSystem::updatePixelPerfect(Entity mainCameraEntity){
                 continue;
             const bool main = entity == mainCameraEntity && !camera->renderToTexture;
             PixelPerfectDrive drive;
-            if (!makePixelPerfectDrive(entity, *camera, component, main && !layerScene, screenWidth, screenHeight, drive))
+            if (!makePixelPerfectDrive(entity, *camera, component, main && !layerScene, screenWidth, screenHeight, drive, Engine::getViewRect()))
                 continue;
             // the cached matrices hold the policy, the snap and the shift: a change makes them again
             const PixelPerfectDrive* before = nullptr;
@@ -327,8 +368,8 @@ void RenderSystem::fillPassPixelSnap(frame_t& frame, const CameraComponent& came
         if (!drive->snapping)
             return;
         passPixelPerfect = drive;
-        grid.width = (float)drive->layout.targetWidth;
-        grid.height = (float)drive->layout.targetHeight;
+        grid.width = drive->keepCanvas ? drive->layout.extentWidth : (float)drive->layout.targetWidth;
+        grid.height = drive->keepCanvas ? drive->layout.extentHeight : (float)drive->layout.targetHeight;
         scale = (float)drive->layout.scale;
         if (!drive->renderTexture){
             // R12 direct mode: the projection moved the image, the grid moves with it
@@ -434,6 +475,9 @@ TextureFilter RenderSystem::fixedResolutionFilter() const{
 }
 
 bool RenderSystem::renderPixelPerfectBars(const PixelPerfectDrive& drive, const Rect& viewport){
+    // a kept canvas has the project's view and no bars of its own (KR3)
+    if (drive.keepCanvas)
+        return false;
     // only bars of another colour than the background need the pass
     Framebuffer* target = targetFramebuffer();
     const float targetWidth = target ? (float)target->getWidth() : (float)System::instance().getScreenWidth();

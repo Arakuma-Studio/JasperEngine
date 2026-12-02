@@ -29,6 +29,24 @@ namespace jasperengine::editor::pixelart {
     }
 
     bool computeEditLayout(const Project& project, Scene* scene, Entity camera, jasperengine::pixelart::PixelPerfectLayout& layout){
+        // Keep Project Canvas (S41 addendum A): k over the project's view in the Game view
+        if (const PixelPerfectCameraComponent* kept = scene && scene->isComponentRegistered<PixelPerfectCameraComponent>()
+                                                          ? scene->findComponent<PixelPerfectCameraComponent>(camera) : nullptr;
+                kept && kept->enabled && kept->keepProjectCanvas && scene->findComponent<CameraComponent>(camera)){
+            int width = 0, height = 0;
+            gameViewSize(project, width, height);
+            int canvasWidth = 0, canvasHeight = 0;
+            Rect view;
+            Engine::computeViewLayout(width, height, (int)project.getCanvasWidth(), (int)project.getCanvasHeight(), project.getScalingMode(),
+                                      canvasWidth, canvasHeight, view);
+            const int referenceWidth = kept->referenceWidth > 0 ? (int)kept->referenceWidth : (int)project.getCanvasWidth();
+            const int referenceHeight = kept->referenceHeight > 0 ? (int)kept->referenceHeight : (int)project.getCanvasHeight();
+            layout = jasperengine::pixelart::computeWorldPixelLayout((int)std::lround(view.getWidth()), (int)std::lround(view.getHeight()),
+                                                                     referenceWidth, referenceHeight, Engine::getPixelPerfectForcedScale(),
+                                                                     kept->assetsPixelsPerUnit > 0 ? (int)kept->assetsPixelsPerUnit
+                                                                                                   : project.getPixelsPerUnit());
+            return layout.baseWidth > 0;
+        }
         PixelPerfectViewRequest request;
         if (!Engine::getPixelPerfectRequest(scene, camera, request))
             return false;
@@ -61,6 +79,14 @@ namespace jasperengine::editor::pixelart {
     }
 
     std::string describeLayout(const jasperengine::pixelart::PixelPerfectLayout& layout, int screenWidth, int screenHeight){
+        if (layout.extentWidth > 0.0f){
+            // Keep Project Canvas: the world's span over the view, the canvas untouched
+            char kept[160];
+            std::snprintf(kept, sizeof(kept), "%dx - %.1fx%.1f in %dx%d, canvas kept%s", layout.scale, layout.extentWidth, layout.extentHeight,
+                          (int)std::lround(layout.viewport.getWidth()), (int)std::lround(layout.viewport.getHeight()),
+                          layout.cropped ? " (cropped)" : "");
+            return kept;
+        }
         const int barsX = std::max(0, (int)std::lround(layout.viewport.getX()));
         const int barsY = std::max(0, (int)std::lround(layout.viewport.getY()));
         char text[160];
@@ -95,6 +121,12 @@ namespace jasperengine::editor::pixelart {
     bool scenePixelViews(const Project* project, const SceneProject* sceneProject){
         if (scenePixelPerfect(sceneProject))
             return true;
+        // a main camera keeping the project canvas (S41 addendum A) draws on the grid too
+        if (sceneProject && sceneProject->scene && sceneProject->scene->isComponentRegistered<PixelPerfectCameraComponent>()){
+            const PixelPerfectCameraComponent* kept = sceneProject->scene->findComponent<PixelPerfectCameraComponent>(sceneProject->mainCamera);
+            if (kept && kept->enabled && kept->keepProjectCanvas)
+                return true;
+        }
         return project && sceneProject && sceneProject->scene && sceneProject->sceneType == SceneType::SCENE_2D &&
                project->getPixelArtSettings().enabled;
     }
@@ -168,14 +200,17 @@ namespace jasperengine::editor::pixelart {
             warnings.push_back("Pixel Perfect Camera needs a Camera on the same GameObject.");
             return warnings;
         }
-        if (cameraComponent->type == CameraType::CAMERA_PERSPECTIVE)
-            warnings.push_back("Pixel Perfect Camera needs an orthographic or UI camera: it does nothing on a perspective one.");
+        if (cameraComponent->type == CameraType::CAMERA_PERSPECTIVE && !component->keepProjectCanvas)
+            warnings.push_back("On a perspective camera it does nothing unless Keep Project Canvas is on (then it draws the z = 0 plane "
+                               "on whole pixels).");
         if (mainCamera != camera && !cameraComponent->renderToTexture)
             warnings.push_back("Not the main camera of its scene: it lays out nothing until it is.");
         if (component->rotationMode == PixelRotation::ON_GRID && !component->upscaleRenderTexture)
             warnings.push_back("Rotate On Grid without Upscale Render Texture rotates at the screen's resolution (mixels).");
         if (component->enabled && scene->isFixedResolutionEnabled())
-            warnings.push_back("Overrides the scene's Fixed Resolution (kept, not used while this drives the camera).");
+            warnings.push_back(component->keepProjectCanvas
+                                   ? "The scene's Fixed Resolution is not used while Keep Project Canvas draws the world directly."
+                                   : "Overrides the scene's Fixed Resolution (kept, not used while this drives the camera).");
         if (Engine::getPixelsPerUnit() > 1 && scene->getComponentArray<UIComponent>()->size() > 0)
             warnings.push_back("Pixels Per Unit above 1 with UI in this scene: the UI stays in camera units (its texels are not "
                                "base pixels). Draw the HUD in a layer scene.");

@@ -20,7 +20,8 @@ namespace jasperengine::pixelart {
                targetWidth == other.targetWidth && targetHeight == other.targetHeight &&
                viewport.getX() == other.viewport.getX() && viewport.getY() == other.viewport.getY() &&
                viewport.getWidth() == other.viewport.getWidth() && viewport.getHeight() == other.viewport.getHeight() &&
-               canvasWidth == other.canvasWidth && canvasHeight == other.canvasHeight && cropped == other.cropped;
+               canvasWidth == other.canvasWidth && canvasHeight == other.canvasHeight && cropped == other.cropped &&
+               extentWidth == other.extentWidth && extentHeight == other.extentHeight;
     }
 
     int fitScale(int screenWidth, int screenHeight, int referenceWidth, int referenceHeight){
@@ -66,6 +67,30 @@ namespace jasperengine::pixelart {
         layout.targetHeight = layout.baseHeight + (smoothing ? 2 : 0);
         layout.canvasWidth = (float)layout.baseWidth / (float)ppu;
         layout.canvasHeight = (float)layout.baseHeight / (float)ppu;
+        return layout;
+    }
+
+    PixelPerfectLayout computeWorldPixelLayout(int viewWidth, int viewHeight, int referenceWidth, int referenceHeight,
+            int forcedScale, int pixelsPerUnit){
+        PixelPerfectLayout layout;
+        layout.viewport = Rect(0.0f, 0.0f, 0.0f, 0.0f);
+        if (referenceWidth <= 0 || referenceHeight <= 0 || viewWidth <= 0 || viewHeight <= 0)
+            return layout;
+        const int ppu = std::max(1, pixelsPerUnit);
+        int k = fitScale(viewWidth, viewHeight, referenceWidth, referenceHeight);
+        if (forcedScale > 0)
+            k = std::min(k, forcedScale);
+        layout.scale = k;
+        layout.cropped = viewWidth < referenceWidth || viewHeight < referenceHeight;
+        layout.extentWidth = (float)viewWidth / (float)k;
+        layout.extentHeight = (float)viewHeight / (float)k;
+        layout.baseWidth = viewWidth / k;
+        layout.baseHeight = viewHeight / k;
+        layout.targetWidth = layout.baseWidth;
+        layout.targetHeight = layout.baseHeight;
+        layout.viewport = Rect(0.0f, 0.0f, (float)viewWidth, (float)viewHeight);
+        layout.canvasWidth = layout.extentWidth / (float)ppu;
+        layout.canvasHeight = layout.extentHeight / (float)ppu;
         return layout;
     }
 
