@@ -103,6 +103,13 @@ std::string ModelUsageIndex::modelAssetPath(Project& project, const std::string&
     return modelPaths.emplace(filename, modelAssetPathUncached(project, filename)).first->second;
 }
 
+ModelUsageIndex::ModelUsageIndex() = default;
+
+ModelUsageIndex::~ModelUsageIndex(){
+    if (pending)
+        pending->task.wait();
+}
+
 ModelUsageIndex& ModelUsageIndex::get(){
     static ModelUsageIndex* index = new ModelUsageIndex();
     return *index;
@@ -412,8 +419,10 @@ bool ModelUsageIndex::refreshInBackground(Project& project){
     jobs::SubmitOptions options;
     options.name = "model-usage";
     options.lane = jobs::Lane::Background;
+    // (the task is waited for before the plan goes: finishPending, clear, the destructor)
     Project* reader = &project;
-    job->task = jobs::submit([job, reader](){ read(*reader, job->plan); }, options);
+    Plan* plan = &job->plan;
+    job->task = jobs::submit([plan, reader](){ read(*reader, *plan); }, options);
     pending = std::move(job);
     return false;
 }

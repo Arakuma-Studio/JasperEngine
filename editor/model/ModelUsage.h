@@ -63,6 +63,10 @@ namespace jasperengine::editor {
     class ModelUsageIndex {
     public:
         static ModelUsageIndex& get();
+        ModelUsageIndex();
+        ~ModelUsageIndex();
+        ModelUsageIndex(const ModelUsageIndex&) = delete;
+        ModelUsageIndex& operator=(const ModelUsageIndex&) = delete;
 
         // reads the documents and scripts changed since the last call (cheap when none did)
         void refresh(Project& project);

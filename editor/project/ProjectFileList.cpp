@@ -90,7 +90,9 @@ void ProjectFileList::prime() {
     result->cursor = FileWatchService::get().journalHead();
     jobs::SubmitOptions options;
     options.name = "project-file-list";
-    result->task = jobs::submit([result, walkFn = walk]() { result->walked = walkFn(""); }, options);
+    // (the task is waited for before the result goes: takePrime, setProject, the destructor)
+    PrimeResult* out = result.get();
+    result->task = jobs::submit([out, walkFn = walk]() { out->walked = walkFn(""); }, options);
     pending = std::move(result);
 }
 
