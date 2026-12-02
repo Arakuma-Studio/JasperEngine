@@ -634,8 +634,13 @@ TEST(PostProcessingPresets, ApplyingALookIsOneUndoStep) {
     Project* project = presetsTestProject();
     ASSERT_NE(project, nullptr);
     if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
-    const uint32_t sceneId = project->createNewScene("Looks", SceneType::SCENE_3D);
-    Scene* scene = project->getScene(sceneId)->scene;
+    // createNewScene answers NULL_PROJECT_SCENE (it may ask about unsaved changes first): the new
+    // scene is the selected one
+    project->createNewScene("Looks", SceneType::SCENE_3D);
+    const uint32_t sceneId = project->getSelectedSceneId();
+    SceneProject* sceneProject = project->getScene(sceneId);
+    ASSERT_TRUE(sceneProject && sceneProject->scene);
+    Scene* scene = sceneProject->scene;
     CommandHistory* history = CommandHandle::get(sceneId);
     ASSERT_NE(history, nullptr);
 
