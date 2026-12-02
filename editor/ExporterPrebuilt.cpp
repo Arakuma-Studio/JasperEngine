@@ -1112,7 +1112,7 @@ std::string editor::Exporter::composeWebPage(std::string page, const std::string
     if (resize)
         extra += "<style>html, body { margin: 0; width: 100%; min-height: 100%; } #canvas { width: 100% !important; height: 100vh !important; "
                  "height: 100dvh !important; display: block; border: 0; padding: 0; }</style>\n";
-    if (hideUi) extra += "<style>#status { display: none !important; }</style>\n";
+    if (hideUi) extra += "<style>#loading { display: none !important; }</style>\n";
     extra += nativeScripts;
     if (page.find("{{JASPERENGINE_HEAD_INCLUDE}}") == std::string::npos) {
         const size_t head = page.find("</head>");
