@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <vector>
 
 namespace TilemapColliderTest_cpp {
@@ -204,10 +206,12 @@ TEST(TilemapColliderSlide, ChunksClosingTheirOwnOutlineCatchTheBox) {
     EXPECT_GT(worst, 0.5);
 }
 
-// #445: a capsule landing fast on an outline stops at its surface (Box2D's chain test skipped the
-// time of impact whenever the capsule's centre ended above the floor's line, so its bottom sank up
-// to half its height in for a step: the "chain continuous" patch, README.jasper.md), with and
-// without being a bullet, and on a floor of polygons as before
+// #445: a capsule landing fast on an outline stops at its surface when the world sweeps chain landings
+// (Box2D's chain test skipped the time of impact whenever the capsule's centre ended above the floor's
+// line, so its bottom sank up to half its height in for a step: the "chain continuous" patch,
+// README.jasper.md), with and without being a bullet, and on a floor of polygons either way. Without
+// the sweep (Box2D's default and the scene setting's, as scenes stepped before it) it still sinks into
+// the outline for a step.
 TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
     const TilesetData tileset = tilemapColliderMakeTileset();
     const TileCells cells = makeFloor();
@@ -217,34 +221,149 @@ TEST(TilemapColliderLanding, FastCapsuleStopsAtTheSurface) {
         settings.tileset = &tileset;
         settings.geometry = geometry;
         const TileColliderBuilder builder(settings);
-        for (bool bullet : {false, true}) {
-            TilemapColliderWorld world;
-            for (int x = 0; x < 3; x++) {
-                world.addChunk(builder.build(ChunkCoord{x, 0}));
+        for (bool sweep : {true, false}) {
+            for (bool bullet : {false, true}) {
+                TilemapColliderWorld world;
+                b2World_EnableChainSweep(world.id, sweep);
+                for (int x = 0; x < 3; x++) {
+                    world.addChunk(builder.build(ChunkCoord{x, 0}));
+                }
+                // 0.3 m radius, 1.1 m tall, its bottom 1.05 m over the floor (y = 0.5 m) at 10 m/s: the
+                // step before it lands leaves 0.05 m, past the speculative reach
+                b2BodyDef def = b2DefaultBodyDef();
+                def.type = b2_dynamicBody;
+                def.gravityScale = 0.0f;
+                def.isBullet = bullet;
+                def.fixedRotation = true;
+                def.position = {3.0f, 0.5f + 1.05f + 0.55f};
+                const b2BodyId body = b2CreateBody(world.id, &def);
+                b2ShapeDef shape = b2DefaultShapeDef();
+                shape.friction = 0.0f;
+                const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
+                b2CreateCapsuleShape(body, &shape, &capsule);
+                b2Body_SetLinearVelocity(body, {0.0f, -10.0f});
+                float lowest = 1e9f;
+                for (int i = 0; i < 30; i++) {
+                    world.step();
+                    lowest = std::min(lowest, b2Body_GetPosition(body).y - 0.55f - 0.5f);
+                }
+                const bool outlines = geometry == TileColliderGeometry::Outlines;
+                if (sweep || !outlines) {
+                    EXPECT_GT(lowest, -0.02f) << (outlines ? "outlines" : "polygons") << (bullet ? ", bullet" : "") << (sweep ? ", swept" : "")
+                                              << ": the capsule's bottom went this far (m) into the floor";
+                } else {
+                    EXPECT_LT(lowest, -0.02f) << "outlines" << (bullet ? ", bullet" : "")
+                                              << ", not swept: Box2D 3.1's step, as scenes stepped before the setting";
+                }
             }
-            // 0.3 m radius, 1.1 m tall, its bottom 1.05 m over the floor (y = 0.5 m) at 10 m/s: the
-            // step before it lands leaves 0.05 m, past the speculative reach
-            b2BodyDef def = b2DefaultBodyDef();
-            def.type = b2_dynamicBody;
-            def.gravityScale = 0.0f;
-            def.isBullet = bullet;
-            def.fixedRotation = true;
-            def.position = {3.0f, 0.5f + 1.05f + 0.55f};
-            const b2BodyId body = b2CreateBody(world.id, &def);
-            b2ShapeDef shape = b2DefaultShapeDef();
-            shape.friction = 0.0f;
-            const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
-            b2CreateCapsuleShape(body, &shape, &capsule);
-            b2Body_SetLinearVelocity(body, {0.0f, -10.0f});
-            float lowest = 1e9f;
-            for (int i = 0; i < 30; i++) {
-                world.step();
-                lowest = std::min(lowest, b2Body_GetPosition(body).y - 0.55f - 0.5f);
-            }
-            EXPECT_GT(lowest, -0.02f) << (geometry == TileColliderGeometry::Outlines ? "outlines" : "polygons") << (bullet ? ", bullet" : "")
-                                      << ": the capsule's bottom went this far (m) into the floor";
         }
     }
+}
+
+namespace {
+
+    // The pinned level: tile-outline chains (a floor with two stairs, as a Tilemap Collider 2D's Outlines
+    // make them), two Continuous capsules running and jumping on them, a third Discrete one slammed onto
+    // them, and a Continuous ball dropped fast onto a Continuous capsule. Returns FNV-1a 64 of every
+    // body's position and velocity bits after each of 240 steps at 1/60 s, 4 sub-steps.
+    uint64_t pinnedLevelTrace(void (*configure)(b2WorldId)) {
+        b2WorldDef worldDef = b2DefaultWorldDef();
+        worldDef.gravity = {0.0f, -10.0f};
+        const b2WorldId world = b2CreateWorld(&worldDef);
+        if (configure) configure(world);
+        b2BodyDef groundDef = b2DefaultBodyDef();
+        const b2BodyId ground = b2CreateBody(world, &groundDef);
+        // counter-clockwise outline (px, 64 a metre): solid below y = 32, 64 and 96 px
+        const float outline[][2] = {{0, 0}, {960, 0}, {960, 96}, {640, 96}, {640, 64}, {320, 64}, {320, 32}, {0, 32}};
+        b2Vec2 points[8];
+        for (int i = 0; i < 8; i++) points[i] = {outline[i][0] / 64.0f, outline[i][1] / 64.0f};
+        b2ChainDef chain = b2DefaultChainDef();
+        chain.points = points;
+        chain.count = 8;
+        chain.isLoop = true;
+        chain.friction = 0.4f;
+        b2CreateChain(ground, &chain);
+
+        const b2Capsule capsule = {{0.0f, -0.25f}, {0.0f, 0.25f}, 0.3f};
+        auto addCapsule = [&](float x, float y, bool bullet) {
+            b2BodyDef def = b2DefaultBodyDef();
+            def.type = b2_dynamicBody;
+            def.isBullet = bullet;
+            def.fixedRotation = true;
+            def.enableSleep = false;
+            def.position = {x, y};
+            const b2BodyId body = b2CreateBody(world, &def);
+            b2ShapeDef shape = b2DefaultShapeDef();
+            shape.friction = 0.0f;
+            b2CreateCapsuleShape(body, &shape, &capsule);
+            return body;
+        };
+        const b2BodyId runner = addCapsule(1.0f, 2.0f, true);
+        const b2BodyId follower = addCapsule(2.5f, 1.2f, true);
+        const b2BodyId slammer = addCapsule(7.0f, 4.0f, false);
+        const b2BodyId resting = addCapsule(13.0f, 2.06f, true);
+        b2BodyDef ballDef = b2DefaultBodyDef();
+        ballDef.type = b2_dynamicBody;
+        ballDef.isBullet = true;
+        ballDef.gravityScale = 0.0f;
+        ballDef.position = {13.0f, 1.5f + 0.55f + 0.55f + 1.05f + 0.3f};
+        const b2BodyId ball = b2CreateBody(world, &ballDef);
+        b2ShapeDef ballShape = b2DefaultShapeDef();
+        const b2Circle circle = {{0.0f, 0.0f}, 0.3f};
+        b2CreateCircleShape(ball, &ballShape, &circle);
+
+        const b2BodyId bodies[] = {runner, follower, slammer, resting, ball};
+        uint64_t hash = 14695981039346656037ull;
+        auto fold = [&](const void* data, size_t size) {
+            const unsigned char* bytes = static_cast<const unsigned char*>(data);
+            for (size_t i = 0; i < size; i++) {
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            }
+        };
+        for (int step = 0; step < 240; step++) {
+            auto run = [&](b2BodyId body, float speed, bool jump) {
+                b2Vec2 velocity = b2Body_GetLinearVelocity(body);
+                velocity.x = speed;
+                if (jump) velocity.y = 7.0f;
+                b2Body_SetLinearVelocity(body, velocity);
+            };
+            run(runner, 3.0f, step % 45 == 20);
+            run(follower, 2.0f, step % 60 == 50);
+            if (step == 10 || step == 120) {
+                b2Body_SetLinearVelocity(slammer, {1.0f, -14.0f});
+            }
+            if (step == 30) {
+                b2Body_SetLinearVelocity(ball, {0.0f, -10.0f});
+            }
+            b2World_Step(world, 1.0f / 60.0f, 4);
+            for (b2BodyId body : bodies) {
+                const b2Vec2 position = b2Body_GetPosition(body);
+                const b2Vec2 velocity = b2Body_GetLinearVelocity(body);
+                fold(&position, sizeof(position));
+                fold(&velocity, sizeof(velocity));
+            }
+        }
+        b2DestroyWorld(world);
+        return hash;
+    }
+
+    void enableChainSweep(b2WorldId world) { b2World_EnableChainSweep(world, true); }
+    void enableBulletSweep(b2WorldId world) { b2World_EnableBulletSweep(world, true); }
+
+}
+
+// A level made before the chain and bullet sweeps steps bit for bit as it did: with both off (Box2D's
+// defaults and the scene settings') its trace is the one the engine before those patches gave
+// (3f86234104, the same level built against that commit's Box2D: 29febd90a128b35f; Box2D is
+// deterministic across platforms by design and pins its own trace hash the same way). Each sweep
+// alone changes it, so the level exercises both. Red: the sweeps always on (main before the settings).
+TEST(TilemapColliderLanding, ALevelStepsAsBeforeTheSweeps) {
+    const uint64_t before = pinnedLevelTrace(nullptr);
+    std::printf("[pinned level] default %016llx\n", (unsigned long long)before);
+    EXPECT_EQ(before, 0x29febd90a128b35full) << "an old level's 2D physics trace changed";
+    EXPECT_EQ(pinnedLevelTrace(nullptr), before) << "the same level twice";
+    EXPECT_NE(pinnedLevelTrace(enableChainSweep), before) << "the level lands on its outline fast enough for the chain sweep";
+    EXPECT_NE(pinnedLevelTrace(enableBulletSweep), before) << "the level drops a Continuous body on another";
 }
 
 TEST(TilemapColliderOneWay, PassesFromBelowAndBlocksFromAbove) {

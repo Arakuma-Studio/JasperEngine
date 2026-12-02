@@ -711,6 +711,14 @@ WP-B (queries):
   whose settings changed and went back with one that never changed (no recorded poses: they would
   pin one compiler's floats). The AC-30 test is `CoroutineTest.FixedStepCapFollowsMaximumDeltaTime`
   (the fixture of `ScriptSchedulerTest.cpp`).
+- **REQ-34, two sweeps as settings.** The Box2D patches "chain continuous" and "bullets against
+  bullets" (`engine/libs/box2d/README.jasper.md`, issues #445 and #444) changed how levels made before
+  them play (a recorded run of a level took another path), so each is a 2D world setting, off by
+  default as Box2D 3.1 steps: `physics2DContinuousChainLandings` and `physics2DContinuousPairs`
+  (Inspector > World "Continuous Chain Landings", "Continuous Against Continuous"). Box2D is
+  deterministic across platforms by design (it pins its own trace hash), so
+  `TilemapColliderLanding.ALevelStepsAsBeforeTheSweeps` pins a level's trace with both off to the one
+  the engine gave before the patches.
 
 WP-C (bodies and colliders):
 - The decompose command and its job runner are `editor/command/type/DecomposeColliderCmd.{h,cpp}`

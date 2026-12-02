@@ -528,6 +528,10 @@ namespace jasperengine{
         bool isPhysics2DContinuous() const;
         void setPhysics2DSleep(bool sleep);
         bool isPhysics2DSleep() const;
+        void setPhysics2DContinuousChainLandings(bool continuousChainLandings);
+        bool isPhysics2DContinuousChainLandings() const;
+        void setPhysics2DContinuousPairs(bool continuousPairs);
+        bool isPhysics2DContinuousPairs() const;
         void setPhysics3DVelocityIterations(int velocityIterations);
         int getPhysics3DVelocityIterations() const;
         void setPhysics3DPositionIterations(int positionIterations);

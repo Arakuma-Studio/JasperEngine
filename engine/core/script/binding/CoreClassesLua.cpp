@@ -4372,6 +4372,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("physics2DWarmStarting", &Scene::isPhysics2DWarmStarting, &Scene::setPhysics2DWarmStarting)
         .addProperty("physics2DContinuous", &Scene::isPhysics2DContinuous, &Scene::setPhysics2DContinuous)
         .addProperty("physics2DSleep", &Scene::isPhysics2DSleep, &Scene::setPhysics2DSleep)
+        .addProperty("physics2DContinuousChainLandings", &Scene::isPhysics2DContinuousChainLandings, &Scene::setPhysics2DContinuousChainLandings)
+        .addProperty("physics2DContinuousPairs", &Scene::isPhysics2DContinuousPairs, &Scene::setPhysics2DContinuousPairs)
         .addProperty("physics3DVelocityIterations", &Scene::getPhysics3DVelocityIterations, &Scene::setPhysics3DVelocityIterations)
         .addProperty("physics3DPositionIterations", &Scene::getPhysics3DPositionIterations, &Scene::setPhysics3DPositionIterations)
         .addProperty("physics3DBounceThreshold", &Scene::getPhysics3DBounceThreshold, &Scene::setPhysics3DBounceThreshold)

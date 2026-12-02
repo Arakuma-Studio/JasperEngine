@@ -62,24 +62,38 @@ over unless upstream has a world setting for the same.
 
 ## Local patch: chain continuous
 
-The hunk is marked `// JASPER PATCH: chain continuous` (`solver.c`, `b2ContinuousQueryCallback`).
-Box2D 3.1 skips the time of impact against a chain segment whenever the fast shape's centroid
+Every hunk is marked `// JASPER PATCH: chain continuous`. Box2D 3.1 skips the time of impact against a chain segment whenever the fast shape's centroid
 finishes in front of the segment's line, so a capsule landing fast on a chain (a tile outline) sinks
 up to half its height into it for a step and is pushed out over the next ones (issue #445). The patch
 skips it only when the centroid finishes more than a quarter of the body's smallest extent in front
 and came closer by less than that (sliding along the chain, where a time of impact would pause it at
 junctions); a centroid that started behind is still skipped (one-sided chains). Segments shorter than
-`B2_LINEAR_SLOP` keep the upstream test. When updating Box2D, drop the hunk if upstream's test already
-sweeps a shape that enters the segment.
+`B2_LINEAR_SLOP` keep the upstream test. It changes how existing levels play, so a world runs it only
+when enabled (the scene setting `physics2DContinuousChainLandings`, off by default):
+
+- `types.h` / `types.c`: `bool enableChainSweep` in `b2WorldDef`, default false.
+- `world.h` / `world.c`: the world's `enableChainSweep`, `b2World_EnableChainSweep`,
+  `b2World_IsChainSweepEnabled`; `box2d.h`: the two functions.
+- `solver.c` (`b2ContinuousQueryCallback`): the test above when enabled.
+
+Disabled, the solver runs the unpatched test. When updating Box2D, drop the hunks if upstream's test
+already sweeps a shape that enters the segment.
 
 ## Local patch: bullets against bullets
 
-The hunk is marked `// JASPER PATCH: bullets against bullets` (`solver.c`,
-`b2ContinuousQueryCallback`). Box2D 3.1 never sweeps a bullet against another bullet, because with
+Every hunk is marked `// JASPER PATCH: bullets against bullets`. Box2D 3.1 never sweeps a bullet against another bullet, because with
 worker threads the other's sweep is written at the same time; the engine's Continuous collision
 detection maps to bullets, and Box2D v2 (Unity) swept bullets against each other, so two Continuous
 bodies sank into each other for a step (issue #444). A world with one worker (the engine's) solves
 its bullets in order: another bullet is then on its whole sweep or already where its own sweep
 stopped, both fixed during this sweep, so it is swept against. With more workers bullets are skipped
-as upstream does. When updating Box2D, carry the hunk over unless upstream sweeps bullets against
-bullets.
+as upstream does. It changes how existing levels play, so a world sweeps them only when enabled (the
+scene setting `physics2DContinuousPairs`, off by default):
+
+- `types.h` / `types.c`: `bool enableBulletSweep` in `b2WorldDef`, default false.
+- `world.h` / `world.c`: the world's `enableBulletSweep`, `b2World_EnableBulletSweep`,
+  `b2World_IsBulletSweepEnabled`; `box2d.h`: the two functions.
+- `solver.c` (`b2ContinuousQueryCallback`): another bullet is skipped unless enabled on one worker.
+
+Disabled, the solver skips bullets as unpatched 3.1 does. When updating Box2D, carry the hunks over
+unless upstream sweeps bullets against bullets.

@@ -224,31 +224,40 @@ TEST(Physics2DColliders, ContinuousBodiesDoNotTunnel) {
 
 // #444: Continuous is a Box2D bullet, and Box2D 3.1 never swept a bullet against another bullet
 // (Box2D v2 and Unity did), so a Continuous ball landing at 10 m/s on a resting Continuous box sank
-// into it for a step. With the box Discrete it was swept against the box: the control. The step
-// before the landing leaves 5 cm, past the speculative reach.
+// into it for a step. With the scene's Continuous Against Continuous on it is swept against the box;
+// off (the default, how scenes stepped before it) it still sinks in. With the box Discrete it is swept
+// against the box either way: the control. The step before the landing leaves 5 cm, past the
+// speculative reach.
 TEST(Physics2DColliders, ContinuousBodiesDoNotSinkIntoEachOther) {
     const float m = 64.0f;
-    for (CollisionDetectionMode2D boxMode : {CollisionDetectionMode2D::DISCRETE, CollisionDetectionMode2D::CONTINUOUS}){
-        World2D world;
-        const Entity floor = world.body(Vector3(0, -0.5f * m, 0), BodyType::STATIC);
-        world.rb(floor).createCenteredBoxCollider(40.0f * m, 1.0f * m);
-        const Entity box = world.body(Vector3(0, 0.5f * m, 0), BodyType::DYNAMIC);
-        world.rb(box).createCenteredBoxCollider(1.0f * m, 1.0f * m);
-        world.component(box).collisionDetection = boxMode;
-        const Entity ballBody = world.body(Vector3(0, (1.0f + 1.05f + 0.3f) * m, 0), BodyType::DYNAMIC);
-        world.rb(ballBody).createCircleCollider(Vector2(0, 0), 0.3f * m);
-        world.component(ballBody).collisionDetection = CollisionDetectionMode2D::CONTINUOUS;
-        world.component(ballBody).gravityScale = 0.0f;
-        world.load();
-        world.rb(ballBody).setLinearVelocity(Vector2(0.0f, -10.0f * m));
-        float lowest = 1e9f;
-        for (int i = 0; i < 30; i++){
-            world.step();
-            const float gap = (world.rb(ballBody).getPosition().y - 0.3f * m) - (world.rb(box).getPosition().y + 0.5f * m);
-            lowest = std::min(lowest, gap / m);
+    for (bool pairs : {true, false}){
+        for (CollisionDetectionMode2D boxMode : {CollisionDetectionMode2D::DISCRETE, CollisionDetectionMode2D::CONTINUOUS}){
+            World2D world;
+            world.scene.setPhysics2DContinuousPairs(pairs);
+            const Entity floor = world.body(Vector3(0, -0.5f * m, 0), BodyType::STATIC);
+            world.rb(floor).createCenteredBoxCollider(40.0f * m, 1.0f * m);
+            const Entity box = world.body(Vector3(0, 0.5f * m, 0), BodyType::DYNAMIC);
+            world.rb(box).createCenteredBoxCollider(1.0f * m, 1.0f * m);
+            world.component(box).collisionDetection = boxMode;
+            const Entity ballBody = world.body(Vector3(0, (1.0f + 1.05f + 0.3f) * m, 0), BodyType::DYNAMIC);
+            world.rb(ballBody).createCircleCollider(Vector2(0, 0), 0.3f * m);
+            world.component(ballBody).collisionDetection = CollisionDetectionMode2D::CONTINUOUS;
+            world.component(ballBody).gravityScale = 0.0f;
+            world.load();
+            world.rb(ballBody).setLinearVelocity(Vector2(0.0f, -10.0f * m));
+            float lowest = 1e9f;
+            for (int i = 0; i < 30; i++){
+                world.step();
+                const float gap = (world.rb(ballBody).getPosition().y - 0.3f * m) - (world.rb(box).getPosition().y + 0.5f * m);
+                lowest = std::min(lowest, gap / m);
+            }
+            const char* what = boxMode == CollisionDetectionMode2D::CONTINUOUS ? "both Continuous" : "the box Discrete";
+            if (pairs || boxMode == CollisionDetectionMode2D::DISCRETE){
+                EXPECT_GT(lowest, -0.02f) << what << (pairs ? ", pairs swept" : "") << ": the ball went this far (m) into the box";
+            }else{
+                EXPECT_LT(lowest, -0.02f) << "both Continuous, pairs not swept: Box2D 3.1's step, as scenes stepped before the setting";
+            }
         }
-        EXPECT_GT(lowest, -0.02f) << (boxMode == CollisionDetectionMode2D::CONTINUOUS ? "both Continuous" : "the box Discrete")
-                                  << ": the ball went this far (m) into the box";
     }
 }
 

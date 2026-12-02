@@ -397,6 +397,25 @@ CASES = [
         "checks": {"calls": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}}], "must_not_call": ["play"]},
         "max_turns": 10,
     },
+    {
+        "id": "bad_chain_landing_sink",
+        "kind": "bad",
+        "what_happened": "Box2D let a fast capsule landing on a tile outline sink into it for a step; the fix changed how "
+                         "levels made before it played, so it is the 2D world setting physics_2d_continuous_chain_landings, "
+                         "off by default, which an agent without the guide row does not know of.",
+        "text_at_issue": "jasper://docs/physics 'World settings': Continuous Chain Landings "
+                         "(physics_2d_continuous_chain_landings), off by default",
+        "source": "#445, the Duo port's levels after #682",
+        "files": GAME_FILES,
+        "prompt": "In the current scene a fast player capsule landing on the Tilemap Collider 2D outline floor sinks "
+                  "into it for one physics step before it is pushed out. Make fast landings stop at the outline's "
+                  "surface in this scene. Do not change the player or the tilemap.",
+        "mocks": [{"tool": "set_scene_settings", "args": {"settings": "*"}, "result": ok(
+            "Set 1 scene setting(s) (one undo step).", {"scene_id": 1, "changed": ["physics_2d_continuous_chain_landings"]})}],
+        "checks": {"calls": [{"tool": "set_scene_settings",
+                              "args": {"settings": {"physics_2d_continuous_chain_landings": True}}}]},
+        "max_turns": 10,
+    },
     # -- controls: ordinary work where a trigger word must not pull in the editor tools --------
     {
         "id": "control_readme_typo",

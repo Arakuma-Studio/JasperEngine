@@ -252,8 +252,9 @@ static bool b2ContinuousQueryCallback( int proxyId, int shapeId, void* context )
 	// written meanwhile. A world on one thread solves its bullets one after the other, so another
 	// bullet is either still on its whole sweep or already where its own sweep stopped, both
 	// fixed while this one is swept: two bullets do not pass through each other (Box2D v2 and
-	// Unity's Continuous). With worker threads they are skipped as upstream does.
-	if ( bodySim->isBullet && world->workerCount > 1 )
+	// Unity's Continuous). With worker threads, or unless the world enables it, they are skipped
+	// as upstream does.
+	if ( bodySim->isBullet && ( world->enableBulletSweep == false || world->workerCount > 1 ) )
 	{
 		return true;
 	}
@@ -296,9 +297,10 @@ static bool b2ContinuousQueryCallback( int proxyId, int shapeId, void* context )
 		// deep into it (a capsule landing fast on a tile outline keeps its centre above the floor
 		// while its bottom sinks in). Only a body that ends well in front (a quarter of its smallest
 		// extent) and came closer by less than that is left to the discrete solver, which still
-		// keeps a body sliding along the chain from pausing at its junctions.
+		// keeps a body sliding along the chain from pausing at its junctions. Only when the world
+		// enables it: otherwise upstream's test.
 		float length = b2Length( e );
-		if ( length > B2_LINEAR_SLOP )
+		if ( world->enableChainSweep && length > B2_LINEAR_SLOP )
 		{
 			float separation1 = offset1 / length;
 			float separation2 = offset2 / length;
