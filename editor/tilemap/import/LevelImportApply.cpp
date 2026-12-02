@@ -1070,9 +1070,15 @@ namespace jasperengine::editor::tilemapimport {
         // R78: the level's background colour and image as sprites under the Level
         bool ImportRun::buildBackground(const ImportLevel& level, Entity levelEntity) {
             const ImportLevelBackground& bg = level.background;
+            // A Sprite counts its submesh when its mesh is first built, a frame later: the create step
+            // counts it (on redo too), so the colour and the image set below are part of the Sprite at
+            // once, for a prefab written in this same step as well
+            const auto withSubmesh = [](CreateEntityCmd& create) {
+                create.addProperty<unsigned int>(ComponentType::MeshComponent, "numSubmeshes", 1u);
+            };
             Vector4 color;
             if (hexColor(bg.color, color)) {
-                const Entity sprite = ensure(level.sourceId + "#background", "Background", EntityCreationType::SPRITE, levelEntity);
+                const Entity sprite = ensure(level.sourceId + "#background", "Background", EntityCreationType::SPRITE, levelEntity, withSubmesh);
                 if (sprite == NULL_ENTITY) return false;
                 auto fields = std::make_unique<MultiPropertyCmd>();
                 setIf<unsigned int>(*fields, sprite, ComponentType::SpriteComponent, "width", static_cast<unsigned int>(std::max(0.0, level.width)));
@@ -1094,13 +1100,14 @@ namespace jasperengine::editor::tilemapimport {
                 return true;
             }
             if (bg.mode == "repeat") note("background", level.name, "the background image's repeat is not imported: it is drawn once");
-            const Entity sprite = ensure(level.sourceId + "#backgroundImage", "Background Image", EntityCreationType::SPRITE, levelEntity);
+            const Entity sprite = ensure(level.sourceId + "#backgroundImage", "Background Image", EntityCreationType::SPRITE, levelEntity, withSubmesh);
             if (sprite == NULL_ENTITY) return false;
             const double cropW = bg.cropWidth > 0.0 ? bg.cropWidth : width;
             const double cropH = bg.cropHeight > 0.0 ? bg.cropHeight : height;
             auto texture = std::make_unique<MultiPropertyCmd>();
             const std::string texturePath = project->normalizeToAssetsRelative(image).generic_string();
-            PropertyData textureProperty = Catalog::findProperty(scene, sprite, ComponentType::MeshComponent, "submeshes[0].material.baseColorTexture");
+            // (a write's lookup: a Sprite made in this step has no slot for its submesh until a write adds it)
+            PropertyData textureProperty = Catalog::findProperty(scene, sprite, ComponentType::MeshComponent, "submeshes[0].material.baseColorTexture", true);
             std::string error;
             if (textureProperty.ref && static_cast<const Texture*>(textureProperty.ref)->getPath() != texturePath) {
                 Command* set = mcp::McpValues::buildPropertyCommand(project, sceneId, sprite, ComponentType::MeshComponent, "submeshes[0].material.baseColorTexture",

@@ -33842,6 +33842,96 @@
     131072,
     true
    ],
+   "colliders[N]": [
+    15,
+    131072,
+    true
+   ],
+   "colliders[N].contactEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].density": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].enableHitEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].friction": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].loop": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].material": [
+    1,
+    131072,
+    true
+   ],
+   "colliders[N].pointA": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].pointB": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].points[N]": [
+    4,
+    131072,
+    true
+   ],
+   "colliders[N].preSolveEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].radius": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].receiver": [
+    16,
+    131072,
+    true
+   ],
+   "colliders[N].restitution": [
+    2,
+    131072,
+    true
+   ],
+   "colliders[N].sensor": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].sensorEvents": [
+    0,
+    131072,
+    true
+   ],
+   "colliders[N].slice": [
+    1,
+    131072,
+    true
+   ],
+   "colliders[N].type": [
+    13,
+    131072,
+    true
+   ],
    "collisionDetection": [
     13,
     281474976710656,
@@ -34193,6 +34283,11 @@
    ],
    "scripts[N].enemyPrefab": [
     15,
+    0,
+    true
+   ],
+   "scripts[N].floorY": [
+    2,
     0,
     true
    ],

@@ -1262,3 +1262,14 @@ beside M2 to M5; M7 needs M2 and M6.
   include `Transform.h`, whose rebuild fan-out is at `tools/check_fanout.py`'s limit.
 - **Measurement.** Mobile and web timings are not measured (no devices on the build hosts); the desktop budgets gate
   through `perfSlack()`, as S50's.
+- **R88 (what the 0.5 ms covers).** R88 gives one figure for "100 value writes" wherever they fall, which R87 contradicts:
+  100 writes scattered over 24 × 24 cells merge into a region of about 700 cells, and R87 allows a 1,000-cell box 3 ms.
+  The test asserts both: 100 writes in a 10 × 10 block within 0.5 ms (0.36 to 0.48 ms on the build servers), and 100
+  scattered writes within R87's 3 ms (0.68 to 0.83 ms).
+- **R127 (one more hint).** `get_entity` on a Grid or an Object Layer answers with a `next` that names `edit_tilemap`'s
+  `place` op, and on a Level or a Level World one that names the `get_tilemap` overview and the Level ops. The eval
+  showed agents reading those GameObjects and then placing objects and rooms at world positions they computed (two
+  cases failed 0 of 4 without the hint and pass 4 of 4 with it).
+- **R131 (eval).** Of the eleven cases, `bad_autotile_by_hand_instead_of_rules`, `bad_import_entities_then_replace_by_hand`
+  and `guard_upgrade_an_earlier_import` pass without S106's guide and description text too: the tools' parameter names
+  (`prefabs`, `upgrade`), the layer kinds `get_tilemap` reports and the preview's own `next` already carry the decision.

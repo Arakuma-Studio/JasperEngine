@@ -32,6 +32,7 @@
 #include "component/ObjectLayerComponent.h"
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
+#include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TilemapLayerComponent.h"
@@ -359,7 +360,18 @@ TEST_F(LevelImportApplyTest, LevelsValuesAndBakedTilesAreOneUndoStep) {
     const Entity background = made(world, "lv-start#background");
     ASSERT_NE(background, NULL_ENTITY);
     EXPECT_EQ(scene()->getComponent<SpriteComponent>(background).width, 64u);
-    ASSERT_NE(made(world, "lv-start#backgroundImage"), NULL_ENTITY);
+    // the colour and the image are on the Sprites after the first import (a new Sprite has no submesh
+    // until its mesh is built)
+    const MeshComponent& backgroundMesh = scene()->getComponent<MeshComponent>(background);
+    ASSERT_EQ(backgroundMesh.numSubmeshes, 1u);
+    EXPECT_NE(backgroundMesh.submeshes[0].material.baseColorFactor, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+    const Entity backgroundImage = made(world, "lv-start#backgroundImage");
+    ASSERT_NE(backgroundImage, NULL_ENTITY);
+    const MeshComponent& imageMesh = scene()->getComponent<MeshComponent>(backgroundImage);
+    ASSERT_EQ(imageMesh.numSubmeshes, 1u);
+    EXPECT_EQ(imageMesh.submeshes[0].material.baseColorTexture.getPath(), "maps/art/sky.png");
+    EXPECT_EQ(scene()->getComponent<SpriteComponent>(backgroundImage).width, 40u);
+    EXPECT_EQ(scene()->getComponent<SpriteComponent>(backgroundImage).height, 26u);
 
     // one undo takes it all back, the files it wrote too
     ASSERT_TRUE(fs::exists(maps / "Terrain.tilerules"));
