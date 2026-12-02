@@ -20938,6 +20938,8 @@ bool RenderSystem::isRepeatDraw(const OpaqueRenderData& prev, const OpaqueRender
     const unsigned int s = (unsigned int)std::countr_zero(cur.submeshMask);
     const MeshComponent& a = *prev.mesh;
     const MeshComponent& b = *cur.mesh;
+    const Submesh& sa = a.submeshes[s];
+    const Submesh& sb = b.submeshes[s];
     // the variant and its buffers (the batch key holds the pipeline, the mesh's buffers and part of
     // the material: the rest of what the draw applies is compared here)
     if (sa.shader.get() != sb.shader.get() || sa.shaderProperties != sb.shaderProperties ||
