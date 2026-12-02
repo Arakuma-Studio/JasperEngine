@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # (c) JasperDev and contributors
 # SPDX-License-Identifier: MIT
-"""Writes tools/fixtures/level-design (docs/specs/S104-level-design.md AC28: R84, R85, R133, R135,
+"""Writes tools/fixtures/level-design (docs/specs/S106-level-design.md AC28: R84, R85, R133, R135,
 R136, R138, R140), the smoke test's level design project: an editor-made project (driven over MCP,
 tools/mcp/harness.py) whose start scene holds a Level World "World" with two Levels side by side:
 
@@ -285,7 +285,7 @@ async def main() -> int:
     (target / "smoke-golden.json").write_text(json.dumps(
         {"image": "smoke-golden.png", "tolerance": 24, "max_fraction": 0.01,
          "about": "the editor's Game view of the start scene (record_game); the game's own frame (SMOKE_PLAY=1) must match it: "
-                  "the Rule layers drawn from the cooked entries, the baked tiles, both Levels (S104 AC28)"},
+                  "the Rule layers drawn from the cooked entries, the baked tiles, both Levels (S106 AC28)"},
         indent=1) + "\n")
     print(f"[fixture] wrote {target}: {sorted(str(p.relative_to(target)) for p in target.rglob('*') if p.is_file())}")
     return 0

@@ -10,7 +10,7 @@ Oracles: the exported files read by Python, get_tilemap's CPU image and get_text
 in the editor, the player's screenshot. The asset index's .tileset edges (editor/asset/AssetIndex.cpp)
 are what the inferred type and the export's texture list come from.
 
-S104 AC28 (R84, R138) on tools/fixtures/level-design (a Values layer, two Rule layers of one
+S106 AC28 (R84, R138) on tools/fixtures/level-design (a Values layer, two Rule layers of one
 .tilerules, baked tiles, a Values collider, an Object Layer with two prefab instances, a Level World
 with two Levels): a source export ships no .tilerules while Runtime Rules is off, and with it on
 ships the asset with its rule layers' tilesets by path; with JASPER_SLOW_BUILD=1 the prebuilt
