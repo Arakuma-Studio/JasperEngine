@@ -2361,6 +2361,9 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     const std::vector<std::string>& metas = scan.metas;
     std::unordered_set<std::string> present;
     for (const DiskScan::File& file : scan.assets) {
+        // a walk from before Excluded Folders changed lists what they cover now: no asset any more
+        // (its entry goes as a deleted file's would; its .meta stays on disk)
+        if (!AssetTypes::find(file.relative, assetsDir)) continue;
         present.insert(relativeKeyOf(file.relative));
     }
     for (auto alias = hardLinks.begin(); alias != hardLinks.end();) {
@@ -2371,6 +2374,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     for (const DiskScan::File& file : scan.assets) {
         const std::string& relative = file.relative;
         const std::string k = relativeKeyOf(relative);
+        if (!present.count(k)) continue;
         auto it = byPath.find(k);
         const AssetType type = AssetTypes::find(relative, assetsDir)->type;
         if (it == byPath.end() || it->second.type != type) {

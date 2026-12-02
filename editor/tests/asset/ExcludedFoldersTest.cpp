@@ -277,6 +277,26 @@ TEST_F(ExcludedFoldersProject, ChangedAtOnceAndUndone) {
     EXPECT_EQ(project->getExcludedFolders(), std::vector<std::string>{"docs"});
 }
 
+// the editor's poll walks on a worker: a walk from before the setting changed still lists the
+// folder's files, which are no assets any more when it is applied
+TEST_F(ExcludedFoldersProject, AWalkFromBeforeTheChange) {
+    load();
+    project->setExcludedFolders({});
+    project->refreshAssetDatabase(true);
+    ASSERT_FALSE(guidOf("docs/shot.png").empty());
+    const size_t metas = countMetas(dir.path() / "docs");
+    AssetDatabase& database = project->getAssetDatabase();
+    const AssetDatabase::DiskScan scan = database.scanDisk();
+    ASSERT_TRUE(scan.valid);
+
+    project->setExcludedFolders({"docs"});
+    database.refresh(scan);
+    EXPECT_TRUE(guidOf("docs/shot.png").empty()) << "left the database like a deleted file";
+    EXPECT_TRUE(guidOf("docs/deep/inner.png").empty());
+    EXPECT_FALSE(guidOf("tools/kept.png").empty());
+    EXPECT_EQ(countMetas(dir.path() / "docs"), metas) << "its .meta files stay";
+}
+
 // a project without the key loads as before: nothing excluded, nothing written
 TEST(ExcludedFoldersOldProject, LoadsUnchanged) {
     UndoStatics statics;
