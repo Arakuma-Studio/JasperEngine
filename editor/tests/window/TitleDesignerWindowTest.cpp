@@ -87,6 +87,7 @@ namespace jasperengine::editor {
         }
         static bool hasCanvas(W& w) { return w.canvas != nullptr; }
         static titledesigner::TitleCanvasView* canvas(W& w) { return w.canvas.get(); }
+        static void tick(W& w) { w.tick(); }
         static void notice(W& w, const std::string& text, double seconds) {
             w.notice = text;
             w.noticeUntil = w.now() + seconds;
@@ -638,6 +639,7 @@ TEST(TitleDesignerWindowDeathTest, BusyUntilTheViewSettles) {
             DesignerAccess::drawFrame(*window);
             // the Layers thumbnails' renders run (and fail: no device here), or busy waits for them (#646)
             TitlePreviewQueue::editor().runFrame();
+            DesignerAccess::tick(*window);
             settled = !window->state().value("busy", true);
         }
         EXPECT_TRUE(settled) << "busy ends once the view settled and its render is done: " << window->state().dump();
@@ -663,6 +665,7 @@ TEST(TitleDesignerWindowDeathTest, BusyWhileTheCanvasViewStillDraws) {
             titledesigner::TitleCanvasView::processFrame();
             // the thumbnails' renders run (and fail: no device here), or busy waits for them
             TitlePreviewQueue::editor().runFrame();
+            DesignerAccess::tick(*window);
         };
         ASSERT_TRUE(window->setPreviewAs("baked", &error)) << error;
         titledesigner::TitleCanvasView* canvas = DesignerAccess::canvas(*window);
