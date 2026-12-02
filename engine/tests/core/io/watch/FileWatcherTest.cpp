@@ -292,10 +292,14 @@ TEST_P(FileWatcherTests, AnApplicationsExcludedFoldersCostNothing) {
     EXPECT_TRUE(watch::isExcludedPath(dir.path, dir.path / "docs" / "a.png"));
     startWatching(true);
     const size_t watches = service.stats().watches;
-    if (GetParam() == WatchBackendKind::Native && watchesWithout > 0) {
-        // inotify: one per folder; docs/, docs/deep/ and docs/deep/deeper/ get none
+    EXPECT_LE(watches, watchesWithout);
+#if defined(__linux__)
+    // inotify: one per folder; docs/, docs/deep/ and docs/deep/deeper/ get none (ReadDirectoryChangesW
+    // and FSEvents watch the root alone)
+    if (GetParam() == WatchBackendKind::Native) {
         EXPECT_EQ(watches + 3, watchesWithout);
     }
+#endif
     writeText(dir.path / "docs" / "deep" / "new.png", "ignored");
     writeText(dir.path / "docs" / "more" / "new.png", "ignored");
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
