@@ -864,6 +864,9 @@ qa::Json vfxedit::buildVfxReport(const VfxRunInputs& inputs) {
         maxLuma = std::max(maxLuma, (double)f.composite.maxLuma);
         VfxrJson item = {{"t", vfxrRound3(f.time)}, {"coverage", vfxrRound3(coverage)}, {"max_luma", vfxrRound3(f.composite.maxLuma)},
                      {"clipped_percent", vfxrRound2(clipped)}};
+        // where the effect drew in the frame, in its pixels (min inclusive, max exclusive)
+        if (!f.composite.bounds.empty)
+            item["drawn_box"] = {(int)f.composite.bounds.minX, (int)f.composite.bounds.minY, (int)f.composite.bounds.maxX, (int)f.composite.bounds.maxY};
         if (!f.layers.empty()) {
             VfxrJson perLayer = VfxrJson::object();
             for (const VfxLayerStats& l : f.layers) {

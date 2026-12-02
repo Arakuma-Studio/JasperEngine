@@ -75,9 +75,11 @@ namespace jasperengine::editor::vfxedit {
 
     // The still from the busiest frame and the hover strip from the hover frames (the middle of each
     // eighth of the run), all opaque and of one size (see the contract); `whole` keeps the whole view
-    // (an effect with screen layers). False with `error` when every frame is the bare background.
+    // (an effect with screen layers). `drawn` (x0, y0, x1, y1, max exclusive), when given, is where
+    // the effect drew in the frames, measured without the Look: a Look's vignette or grain leaves no
+    // flat background to find it by. False with `error` when every frame is the bare background.
     bool vfxThumbnailImages(const PoseImage& busiest, const std::vector<PoseImage>& hover, bool whole, PoseImage& still, PoseImage& strip,
-                            std::string& error);
+                            std::string& error, const int* drawn = nullptr);
 
     struct VfxLibraryFinding {
         std::string item;           // "<kind name>:<id>", or the file for a load problem

@@ -331,7 +331,7 @@ bool vfxEncodePngWithText(const PoseImage& image, std::string_view key, std::str
 }
 
 bool vfxThumbnailImages(const PoseImage& busiest, const std::vector<PoseImage>& hover, bool whole, PoseImage& still, PoseImage& strip,
-                        std::string& error) {
+                        std::string& error, const int* drawn) {
     if (busiest.isEmpty() || hover.empty()) {
         error = "no frames";
         return false;
@@ -346,7 +346,17 @@ bool vfxThumbnailImages(const PoseImage& busiest, const std::vector<PoseImage>& 
     }
     const PoseColor bg = vfxVerifyBackground(frames);
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    if (!vfxVerifyBounds(frames, bg, x0, y0, x1, y1)) {
+    if (drawn) {
+        if (drawn[2] <= drawn[0] || drawn[3] <= drawn[1]) {
+            error = "every frame is the bare background: the effect draws nothing the preview shows";
+            return false;
+        }
+        const int pad = std::max(2, (drawn[2] - drawn[0] + drawn[3] - drawn[1]) / 20);
+        x0 = drawn[0] - pad;
+        y0 = drawn[1] - pad;
+        x1 = drawn[2] - 1 + pad;
+        y1 = drawn[3] - 1 + pad;
+    } else if (!vfxVerifyBounds(frames, bg, x0, y0, x1, y1)) {
         error = "every frame is the bare background: the effect draws nothing the preview shows";
         return false;
     }

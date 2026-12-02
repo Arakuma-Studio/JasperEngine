@@ -367,8 +367,22 @@ namespace {
             if (why.empty()) {
                 const PoseImage busiest = cells.front();
                 cells.erase(cells.begin());
+                // where the effect drew, measured on black and white without the Look (the shown cells
+                // have its vignette and grain): the union over the frames
+                int drawn[4] = {1 << 30, 1 << 30, -1, -1};
+                const nlohmann::json& report = at[i] < results.size() ? results[at[i]].structured : nlohmann::json();
+                if (report.is_object() && report.contains("frame_stats")) {
+                    for (const nlohmann::json& frame : report["frame_stats"]) {
+                        const nlohmann::json& box = frame.contains("drawn_box") ? frame["drawn_box"] : nlohmann::json();
+                        if (!box.is_array() || box.size() != 4) continue;
+                        drawn[0] = std::min(drawn[0], box[0].get<int>());
+                        drawn[1] = std::min(drawn[1], box[1].get<int>());
+                        drawn[2] = std::max(drawn[2], box[2].get<int>());
+                        drawn[3] = std::max(drawn[3], box[3].get<int>());
+                    }
+                }
                 // a 16:9 cell: the effect has screen layers (vfxCellSize), whose whole view is the effect
-                vfxedit::vfxThumbnailImages(busiest, cells, busiest.getWidth() != busiest.getHeight(), still, strip, why);
+                vfxedit::vfxThumbnailImages(busiest, cells, busiest.getWidth() != busiest.getHeight(), still, strip, why, drawn[2] >= 0 ? drawn : nullptr);
             }
             std::string stillPng, stripPng;
             if (why.empty() && (!vfxedit::vfxEncodePngWithText(still, vfxedit::VFX_THUMBNAIL_TEXT_KEY, item.recipe, stillPng) ||
