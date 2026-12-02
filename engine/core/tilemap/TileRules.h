@@ -189,7 +189,7 @@ namespace jasperengine{
         float alpha = 1.0f;                  // 0-1
         TileOutside outside;                 // Inherit: the rule layer's
         bool hasJitter() const { return jitterMinX != 0 || jitterMaxX != 0 || jitterMinY != 0 || jitterMaxY != 0; }
-        bool operator==(const TileRule& o) const;
+        JASPERENGINE_API bool operator==(const TileRule& o) const;
     };
 
     struct TileRuleTemplateRef{
