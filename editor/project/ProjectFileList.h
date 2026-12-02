@@ -97,7 +97,6 @@ namespace jasperengine::editor {
         Walk walk;
         Keeps keeps;
         uint64_t rules = 0;
-        uint64_t primedRules = 0;
         bool valid = false;
         bool linked = false;
         bool journalVouched = false;
