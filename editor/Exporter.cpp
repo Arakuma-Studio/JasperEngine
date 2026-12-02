@@ -392,7 +392,7 @@ namespace {
                 const std::string name = path.filename().string();
                 std::error_code entryError;
                 if (it->is_directory(entryError)) {
-                    if ((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
+                    if ((!name.empty() && name[0] == '.') || editor::ExcludedFolders::isExcluded(path)) it.disable_recursion_pending();
                     continue;
                 }
                 std::string extension = path.extension().string();

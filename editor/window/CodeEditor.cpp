@@ -449,7 +449,7 @@ void collectProjectSources(const fs::path& projectPath, const std::unordered_set
 
         // '.jasperengine' holds the engine copy and the generated resources, 'build' the artifacts
         const std::string filename = entry.path().filename().string();
-        if (filename.rfind('.', 0) == 0 || filename == "build" || ExcludedFolders::isExcluded(entry.path())) {
+        if (filename.rfind('.', 0) == 0 || filename == "build" || editor::ExcludedFolders::isExcluded(entry.path())) {
             if (entry.is_directory(ec)) it.disable_recursion_pending();
             continue;
         }
