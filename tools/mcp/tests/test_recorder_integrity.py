@@ -558,6 +558,34 @@ async def test_layer_scene_settles_while_held():
         ed.check_eq(r["warnings"], [], "the child scene settled while the take held the game")
 
 
+async def test_thumbnails_wait_during_a_take():
+    """The Project window's thumbnails render no preview scene while a take records: their scenes and the
+    shaders they make kept the arcade's frames from settling (a large project makes thumbnails for minutes
+    after it opens). A material thumbnail held loading (JASPER_TEST_MATERIAL_THUMBNAIL_STUCK) gives up after
+    600 frames of tries: none of them may fall inside the take"""
+    async with Editor(create=True, name="Thumbs Wait", env={"JASPER_TEST_MATERIAL_THUMBNAIL_STUCK": "stuck.marker"}) as ed:
+        await small_scene(ed)
+        (ed.project / "stuck.marker").write_text("held\n")
+        await ed.call("write_file", path="assets/materials/Held.material", content="name: materials/Held.material\nbaseColorFactor: [0, 1, 0, 1]\n")
+
+        async def given_up() -> list:
+            return (await ed.call("read_console", contains="No thumbnail for material", limit=5))["entries"]
+
+        # asks for the thumbnail (and waits up to 15 s for it) while the take runs
+        asked = asyncio.create_task(ed.call_raw("view_asset", {"path": "assets/materials/Held.material"}, timeout=120))
+        r = await ed.call("record_game", frames=900, fps=30, format="png", width=64, height=64, output=str(ed.scratch.root / "seq"),
+                          timeout_seconds=600)
+        ed.check_eq(r["frames"], 900, f"{json.dumps(r)[:400]}")
+        ed.check_eq(await given_up(), [], "no thumbnail render ran during the take (it gives up after 600 frames of tries)")
+        await asked
+        # after the take the thumbnail work goes on: the held one gives up as before
+        for _ in range(240):
+            if await given_up():
+                break
+            await asyncio.sleep(0.5)
+        ed.check(await given_up(), "the thumbnail work resumes after the take")
+
+
 async def test_loading_past_the_limit_fails():
     """A load past the wait's limit fails the recording, naming it: it never records the stand-in. The
     delay holds every texture decode: the box starts without a texture, or frame 0 waits for red.png

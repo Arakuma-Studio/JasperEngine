@@ -784,6 +784,13 @@ void editor::ProjectWindow::resumeThumbnailWork(){
     notifyThumbnailWork();
 }
 
+void editor::ProjectWindow::setThumbnailWorkPaused(bool paused){
+    if (thumbnailWorkPaused.exchange(paused) == paused)
+        return;
+    if (!paused)
+        notifyThumbnailWork();
+}
+
 void editor::ProjectWindow::notifyThumbnailWork(){
     thumbnailCondition.notify_all();
     scheduleThumbnailStep();
@@ -881,6 +888,8 @@ namespace {
 }
 
 void editor::ProjectWindow::processMaterialThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     ThumbnailRequest pending;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
@@ -996,6 +1005,8 @@ void editor::ProjectWindow::processMaterialThumbnails() {
 }
 
 void editor::ProjectWindow::processModelThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     ThumbnailRequest pending;
     {
         std::lock_guard<std::mutex> lock(thumbnailMutex);
@@ -1168,6 +1179,8 @@ void editor::ProjectWindow::cancelPrefabThumbnails() {
 }
 
 void editor::ProjectWindow::processPrefabThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     if (!hasActivePrefabThumbnail) {
         if (!Engine::isViewLoaded()) {
             return;
@@ -4004,7 +4017,8 @@ void editor::ProjectWindow::scheduleThumbnailStep() {
 // schedules when it clears that state.
 void editor::ProjectWindow::thumbnailStep() {
     thumbnailStepScheduled.store(false);
-    if (stopThumbnailThread) {
+    // (setThumbnailWorkPaused(false) schedules the next step)
+    if (stopThumbnailThread || thumbnailWorkPaused.load()) {
         return;
     }
 
@@ -5714,6 +5728,8 @@ void editor::ProjectWindow::assetsCreateSoundEventFromClips() {
 }
 
 void editor::ProjectWindow::processPoseThumbnails() {
+    if (thumbnailWorkPaused.load())
+        return;
     poseThumbnailer.process();
     if (poseThumbnailer.busy() || poseThumbnailQueue.empty() || !Engine::isViewLoaded()) {
         return;

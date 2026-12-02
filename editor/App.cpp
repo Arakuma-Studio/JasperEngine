@@ -4538,6 +4538,9 @@ void editor::App::engineRender(){
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
+    // the thumbnails wait while a take records: their preview scenes and the shaders they make
+    // would keep its frames from settling (a large project's first open makes them for minutes)
+    if (projectWindow) projectWindow->setThumbnailWorkPaused(recorder::RecorderSession::get().recording());
 
     // a frame that began drawing (EditorFrame: frameReady): PoseRender::renderNow may draw
     // from here on, main-thread tasks included, until the end of this function
